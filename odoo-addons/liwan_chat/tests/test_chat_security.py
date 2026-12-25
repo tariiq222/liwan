@@ -6,6 +6,7 @@ from odoo.tests import tagged
 from odoo.tests.common import new_test_user
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 PDF = b'%PDF-1.7\nprivate chat\n'
 
@@ -40,6 +41,13 @@ class TestChatSecurity(LiwanApiCase):
         cls.env['liwan.access.service']._liwan_replace_assignments(
             cls.managed_empty,
             [{'role_id': cls.empty_role.id, 'company_id': cls.env.company.id}],
+        )
+        cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write({
+            'support_access_enabled': True,
+        })
+        cls.support = new_test_user(
+            cls.env, login='sec_support', password='sec_support_pass_123',
+            name='SecSupport', groups='liwan_core.group_vendor_support',
         )
 
     def _direct(self):
@@ -95,6 +103,10 @@ class TestChatSecurity(LiwanApiCase):
         self.env['liwan.access.service'].with_company(other)._liwan_replace_assignments(
             managed_elsewhere, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': other.id}],
         )
+        # An account that holds the employee group beside the support one: the employee group must not bring it back.
+        employed_support = new_test_user(
+            self.env, login='eq_employed_support', groups='liwan_core.group_employee,liwan_core.group_vendor_support',
+        )
 
         service = self.env['liwan.chat.service'].with_user(self.employee)
         visible = service.env['res.users'].with_context(active_test=False).search([('id', '!=', self.employee.id)])
@@ -102,7 +114,70 @@ class TestChatSecurity(LiwanApiCase):
         by_domain = set(service.env['res.users'].search(service._liwan_recipient_domain()).ids)
         self.assertEqual(by_domain, by_predicate)
         self.assertLessEqual({self.peer.id, self.managed_empty.id, legacy.id}, by_domain)
-        self.assertFalse(by_domain & {no_access.id, portal.id, outside.id, legacy_elsewhere.id, managed_elsewhere.id})
+        self.assertFalse(by_domain & {
+            no_access.id, portal.id, outside.id, legacy_elsewhere.id, managed_elsewhere.id, self.support.id,
+            employed_support.id,
+        })
+
+    def test_recipient_search_never_offers_vendor_support(self):
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        everyone = self.api('GET', '/api/v1/chat/recipients').json()
+        ids = {item['id'] for item in everyone['items']}
+        self.assertIn(self.peer.id, ids)
+        self.assertNotIn(self.support.id, ids)
+        self.assertEqual(self.api('GET', '/api/v1/chat/recipients?q=SecSupport').json(), {'items': [], 'total': 0})
+
+    def test_a_conversation_or_a_new_member_cannot_name_vendor_support(self):
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        channels = self.env['discuss.channel'].search_count([])
+        for payload in ({'user_ids': [self.support.id]}, {'user_ids': [self.peer.id, self.support.id], 'type': 'group'}):
+            refused = self.api('POST', '/api/v1/chat/conversations', payload)
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'user_ids'), refused.text)
+        self.assertEqual(self.env['discuss.channel'].search_count([]), channels)
+        group = self.api('POST', '/api/v1/chat/conversations', {
+            'user_ids': [self.peer.id, self.outsider.id], 'type': 'group',
+        }).json()
+        path = f"/api/v1/chat/conversations/{group['id']}/members"
+        refused = self.api('POST', path, {'user_ids': [self.support.id]})
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'user_ids'), refused.text)
+        self.assertEqual(self.api('POST', path, {'user_ids': [self.managed_empty.id]}).status_code, 200)
+
+    def _conversation_with_support(self):
+        """A group that already has support as a member and a message of it, as one made before support left the chat."""
+        partners = (self.employee | self.peer | self.support).partner_id
+        channel = self.env['discuss.channel'].with_user(self.employee)._create_group(partners.ids, name='With support')
+        channel.with_user(self.support).message_post(
+            body='from support', message_type='comment', subtype_xmlid='mail.mt_comment',
+        )
+        return f'/api/v1/chat/conversations/{channel.id}'
+
+    def test_a_conversation_that_has_vendor_support_stays_readable_to_the_customer(self):
+        path = self._conversation_with_support()
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        listed = self.api('GET', '/api/v1/chat/conversations?filter=groups').json()['items']
+        self.assertEqual([(item['name'], item['member_count']) for item in listed], [('With support', 3)])
+        (message,) = self.api('GET', f'{path}/messages').json()['items']
+        self.assertEqual((message['body'], message['author']['name']), ('from support', 'SecSupport'))
+        members = {item['id'] for item in self.api('GET', f'{path}/members').json()['items']}
+        self.assertEqual(members, {self.employee.id, self.peer.id})
+        posted = self.api('POST', f'{path}/messages', {'body': 'still ours'})
+        self.assertEqual(posted.status_code, 201, posted.text)
+
+    def test_vendor_support_neither_reads_nor_posts_and_still_administers_the_settings(self):
+        path = self._conversation_with_support()
+        self.authenticate('sec_support', 'sec_support_pass_123')
+        for method, route, body in (
+            ('GET', '/api/v1/chat/conversations', None), ('GET', '/api/v1/chat/recipients', None), ('GET', f'{path}/messages', None),
+            ('POST', f'{path}/messages', {'body': 'again'}), ('POST', '/api/v1/chat/conversations', {'user_ids': [self.peer.id]}),
+        ):
+            refused = self.api(method, route, body)
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), f'{method} {route}')
+        settings = self.api('GET', '/api/v1/chat/settings')
+        self.assertEqual(settings.status_code, 200, settings.text)
+        saved = self.api('PATCH', '/api/v1/chat/settings', {
+            'revision': settings.json()['revision'], 'values': {'message_delete_mode': 'permanent'},
+        })
+        self.assertEqual((saved.status_code, saved.json()['values']), (200, {'message_delete_mode': 'permanent'}), saved.text)
 
     def test_recipient_search_is_paged(self):
         service = self.env['liwan.chat.service'].with_user(self.employee)
@@ -180,9 +255,10 @@ class TestChatSecurity(LiwanApiCase):
                 'data': base64.b64encode(PDF).decode(),
             },
         }).json()
-        self.authenticate('admin', 'admin')
-        download = self.api('GET', sent['attachments'][0]['url'])
-        self.assertEqual(download.status_code, 404)
+        # The stock administrator is the vendor support account of the workspace, which is no chat user at all.
+        for login, password, status in (('sec_admin', 'sec_admin_pass_123', 404), ('admin', 'admin', 403)):
+            self.authenticate(login, password)
+            self.assertEqual(self.api('GET', sent['attachments'][0]['url']).status_code, status, login)
 
     def test_inactive_or_self_recipients_are_rejected(self):
         self.authenticate('api_emp', 'api_emp_pass_123')

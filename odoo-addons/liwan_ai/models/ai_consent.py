@@ -36,6 +36,8 @@ class LiwanAiConsent(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        # The acknowledgement is the tenant's own signature, never vendor support's.
+        self.env['liwan.access.service']._liwan_require_decider()
         # Signing is the tenant's own write, not a read's bookkeeping: the read-only allowance covers the revocation below
         # only, so a signature needs a tenant that may write and a policy that includes the assistant, and the platform's
         # fence refuses it from a read-only seat or in a read-only branch like any other write.
@@ -43,6 +45,8 @@ class LiwanAiConsent(models.Model):
         return super().create(vals_list)
 
     def write(self, vals):
+        # Withdrawing the acknowledgement is the tenant's decision too, whatever may be written otherwise.
+        self.env['liwan.access.service']._liwan_require_decider()
         if not self:
             # A revocation of nothing revokes nothing: the pass through the read-only fence and the index reset are for a
             # live consent only, never for an empty write that would reset the index under it.

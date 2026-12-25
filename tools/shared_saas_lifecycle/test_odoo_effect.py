@@ -1,5 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import ast
+import base64
 import contextlib
+import hashlib
 import io
 import json
 from types import SimpleNamespace
@@ -10,7 +13,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from deploy.release import tenant_template
-from tools.shared_saas_lifecycle import odoo_effect
+from tools.shared_saas_lifecycle import effect_schema, odoo_effect
 from tools.shared_saas_lifecycle.test_tenant_drop_effect import (
     POSTGRES, POSTGRES_AVAILABLE, PostgresCluster, assert_no_hostile_effect, plant_hostile_code,
 )
@@ -80,16 +83,35 @@ class AdministratorScriptTests(unittest.TestCase):
     HOST = 't' + 'c' * 32 + '.example.test'
     CONTROL_TENANT = '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b'
 
-    def run_script(self, *, snapshot=False, support=True, count=None, limit=None, origin=None, marker=CONTROL_TENANT):
+    def run_script(self, *, snapshot=False, support=True, count=None, limit=None, origin=None, marker=CONTROL_TENANT,
+                   founding=None, skipped=(), account=None, failing=None):
         writes = []
+        rollbacks = []
+
+        def closing(step):
+            if step == failing:
+                raise RuntimeError(step)
+            writes.append((step,))
+        # The ORM and the script share one cursor, as in Odoo: any ORM access may query, and then the unfetched row is gone.
+        unfetched = []
+
+        class Record(SimpleNamespace):
+            def __getattribute__(self, name):
+                if name != 'id':
+                    unfetched.clear()
+                return super().__getattribute__(name)
+        # The team account as the bootstrap leaves it; `account` states a broken one on purpose.
+        team = Record(**{'id': 7, 'active': True, 'share': False, 'email': False, 'password': None, 'support_member': True,
+                         'excluded': True, 'login': founding and founding['supportAccount']['login'], **(account or {})})
+        team.has_group = lambda xmlid: xmlid == 'liwan_core.group_vendor_support' and team.support_member
         # A snapshot reads what an earlier apply pinned; `origin` and `marker` state other values on purpose.
         params = ({'web.base.url': origin or 'https://' + self.HOST, 'web.base.url.freeze': 'True',
                    **({} if marker is None else {odoo_effect.TENANT_MARKER_PARAMETER: marker})} if snapshot else {})
         roles = {'existing_customer_role'}
-        company = SimpleNamespace(id=1, name='Company')
+        company = Record(id=1, name='Company')
         company.write = lambda values: (writes.append(('company', values)), setattr(company, 'name', values['name']))
 
-        class Admin:
+        class Admin(Record):
             id = 2
             active = True
             share = False
@@ -131,6 +153,17 @@ class AdministratorScriptTests(unittest.TestCase):
             def _liwan_set_public_origin(self, host):
                 writes.append(('origin', host))
                 params.update({'web.base.url': 'https://' + host, 'web.base.url.freeze': 'True'})
+            def _liwan_ensure_support_account(self, name, login):
+                writes.append(('account', name, login))
+                return team
+
+        class Founding:
+            def with_context(self, **context):
+                assert context == {'operator-context': True}
+                return self
+            def _liwan_apply_founding(self, profile, logo):
+                writes.append(('founding', profile, logo))
+                return list(skipped)
 
         class Assignments:
             def search(self, domain):
@@ -143,27 +176,34 @@ class AdministratorScriptTests(unittest.TestCase):
         class Cursor:
             dbname = 'liwan_scratch_' + 'a' * 32
             def rollback(self):
-                pass
+                rollbacks.append(1)
+                if failing == 'rollback' and len(rollbacks) == 2:  # the one that ends a snapshot
+                    raise RuntimeError(failing)
             def commit(self):
-                writes.append(('commit',))
+                closing('commit')
             def execute(self, sql, params=None):
                 assert sql == 'SET TRANSACTION READ ONLY' or sql == 'SELECT password FROM res_users WHERE id=%s'
+                row = (team.password if params and params[0] == team.id else 'hash',)
+                unfetched[:] = [row]
             def fetchone(self):
-                return ('hash',)
+                return unfetched.pop() if unfetched else None
 
         class Environment:
             su = True
             uid = 1
             cr = Cursor()
-            registry = SimpleNamespace(signal_changes=lambda: writes.append(('signal',)))
+            registry = SimpleNamespace(signal_changes=lambda: closing('signal'))
             def __getitem__(self, model):
+                unfetched.clear()
                 if model == 'liwan.tenant.profile':
                     return SimpleNamespace(search=lambda *args, **kwargs: Records([1]))
+                if model == 'liwan.tenant.founding':
+                    return Founding()
                 if model == 'liwan.access.assignment':
                     return Assignments()
                 if model == 'liwan.entitlement.service':
                     return SimpleNamespace(
-                        _liwan_excluded_user_ids=lambda: (1, 2) if admin.support_member else (1,),
+                        _liwan_excluded_user_ids=lambda: ((1, 2) if admin.support_member else (1,)) + ((team.id,) if team.excluded else ()),
                         _liwan_count_users=lambda: count if count is not None else (0 if admin.support_member else 1),
                         _liwan_entitled_admin_roles=lambda: ['system_admin', 'pmo_manager', 'hr_manager'],
                         _liwan_limit_value=lambda key: limit if key == 'users.limit' else None,
@@ -174,10 +214,13 @@ class AdministratorScriptTests(unittest.TestCase):
                     return SimpleNamespace(get_param=params.get, set_param=lambda key, value: (writes.append(('param', key, value)), params.update({key: value})))
                 raise AssertionError(model)
             def ref(self, xmlid):
+                unfetched.clear()
                 if xmlid == 'base.user_admin':
                     return admin
                 if xmlid == 'liwan_core.group_vendor_support':
                     return SimpleNamespace(id=99)
+                if xmlid == 'liwan_platform.support_account' and founding and team.id:
+                    return team
                 raise AssertionError(xmlid)
             def invalidate_all(self, **kwargs):
                 pass
@@ -189,6 +232,8 @@ class AdministratorScriptTests(unittest.TestCase):
         runner.request = {'admin': {'name': 'Customer administrator', 'login': 'customer@example.test'},
                           'companyName': 'Company', 'host': self.HOST,
                           'controlTenantId': self.CONTROL_TENANT, 'job': {'policy': {'modules': ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_hr']}}}
+        if founding:
+            runner.request['founding'] = founding
         output = io.StringIO()
         platform = SimpleNamespace(OPERATOR_CONTEXT='operator-context')
         with unittest.mock.patch.dict('sys.modules', {'odoo.addons.liwan_platform.models.entitlement_service': platform}), \
@@ -284,6 +329,333 @@ class AdministratorScriptTests(unittest.TestCase):
         self.assertNotIn(('commit',), writes)
         result, _writes, _admin, _roles = self.run_script(limit=1)
         self.assertEqual(result, {'verified': True, 'uid': 2})
+
+    def test_founding_lands_after_the_administrator_and_before_the_single_commit(self):
+        founding = founding_payload()
+        result, writes, admin, _roles = self.run_script(founding=founding, skipped=['vatRegistered', 'logo', 'logo'])
+        self.assertEqual(result, {'verified': True, 'uid': 2, 'foundingSkipped': ['logo', 'vatRegistered']})
+        account = ('account', founding['supportAccount']['name'], founding['supportAccount']['login'])
+        profile = ('founding', founding['profile'], founding['logo'])
+        kinds = [entry[0] for entry in writes]
+        for call in (account, profile):
+            self.assertEqual(writes.count(call), 1)
+            self.assertLess(writes.index(('user', {'group_ids': [(3, 99, 0)]}, 'access.users.assign_roles')), writes.index(call))
+            self.assertLess(kinds.index('sync'), writes.index(call))
+            self.assertLess(writes.index(call), kinds.index('commit'))
+        self.assertEqual(kinds.count('commit'), 1)
+        self.assertEqual(admin.login, 'customer@example.test')
+
+    def test_founding_with_the_team_account_alone_passes_an_empty_profile_and_no_logo(self):
+        result, writes, _admin, _roles = self.run_script(founding={'supportAccount': founding_payload()['supportAccount']})
+        self.assertEqual(result, {'verified': True, 'uid': 2, 'foundingSkipped': []})
+        self.assertIn(('founding', {}, None), writes)
+
+    def test_without_founding_the_script_calls_neither_method(self):
+        _result, writes, _admin, _roles = self.run_script()
+        self.assertEqual([entry[0] for entry in writes],
+                         ['user', 'company', 'origin', 'param', 'role', 'role', 'role', 'user', 'sync', 'flush', 'commit', 'signal'])
+
+    def test_a_failed_commit_signal_or_closing_rollback_is_never_verified(self):
+        for founding in (None, founding_payload()):
+            for failing in ('commit', 'signal'):
+                with self.subTest(founding=bool(founding), failing=failing):
+                    result, writes, _admin, _roles = self.run_script(founding=founding, failing=failing)
+                    self.assertEqual(result, {'verified': False})
+                    self.assertNotIn((failing,), writes)
+            with self.subTest(founding=bool(founding), failing='rollback'):
+                result, _writes, _admin, _roles = self.run_script(
+                    snapshot=True, support=False, count=1, founding=founding, failing='rollback')
+                self.assertEqual(result, {'verified': False})
+
+    def test_a_skipped_name_outside_the_fixed_set_commits_nothing(self):
+        result, writes, _admin, _roles = self.run_script(founding=founding_payload(), skipped=['3001234567'])
+        self.assertEqual(result, {'verified': False})
+        self.assertNotIn(('commit',), writes)
+
+    def test_a_team_account_in_any_other_state_commits_nothing_and_is_never_observed_as_present(self):
+        broken = ({'id': None}, {'id': 1}, {'id': 2}, {'active': False}, {'share': True}, {'support_member': False}, {'excluded': False},
+                  {'password': 'hash'}, {'email': 'team@liwan.test'})
+        for account in broken:
+            for snapshot in (False, True):
+                with self.subTest(account=account, snapshot=snapshot):
+                    result, writes, _admin, _roles = self.run_script(
+                        snapshot=snapshot, support=not snapshot, count=1, founding=founding_payload(), account=account)
+                    self.assertEqual(result, {'verified': False})
+                    self.assertNotIn(('commit',), writes)
+        result, writes, _admin, _roles = self.run_script(founding=founding_payload(), account={'login': 'other@liwan.test'})
+        self.assertEqual(result, {'verified': False})
+        self.assertNotIn(('commit',), writes)
+
+    def test_a_snapshot_checks_the_team_account_and_writes_nothing(self):
+        result, writes, _admin, _roles = self.run_script(snapshot=True, support=False, count=1, founding=founding_payload())
+        self.assertEqual(result, {'verified': True, 'uid': 2})
+        self.assertEqual(writes, [])
+
+    def test_a_founded_workspace_over_its_users_limit_is_refused(self):
+        result, writes, _admin, _roles = self.run_script(founding=founding_payload(), count=2, limit=1)
+        self.assertEqual(result, {'verified': False})
+        self.assertNotIn(('commit',), writes)
+
+
+def founding_payload():
+    """Arabic, quotes and every field: the fixture whose digest the control plane must reproduce."""
+    return {
+        'supportAccount': {'name': 'فريق ليوان', 'login': 'team@liwan.test'},
+        'profile': {'legalName': 'شركة "المدار" للتجارة', 'taxNumber': '300000000000003', 'commercialRegistration': '1010123456',
+                    'street': 'طريق الملك فهد', 'street2': 'مبنى 7 / دور 2', 'city': 'الرياض', 'zip': '12211', 'phone': '+966500000000',
+                    'website': 'https://almadar.test', 'email': 'info@almadar.test'},
+        'logo': {'contentType': 'image/png', 'dataBase64': 'iVBORw0KGgo='},
+    }
+
+
+def founding_values(founding):
+    """Every value the payload carries, as it is and as a JSON or Python literal escapes it. `image/png` is one of two fixed words."""
+    values = [*founding['supportAccount'].values(), *founding.get('profile', {}).values(), founding['logo']['dataBase64']]
+    return {form for value in values for form in (value, json.dumps(value)[1:-1])}
+
+
+class FoundingTests(unittest.TestCase):
+    """The founding payload from the request line to the result: bound by its digest, carried as data, kept nowhere."""
+    DATABASE = 'liwan_scratch_' + 'd' * 32
+    # The canonical form is UTF-8 JSON, sorted keys, `,` and `:`, no ASCII escaping. The control plane pins the same digest.
+    FIXTURE_SHA256 = 'd8c86718b522853086f9001b468441b05c2fffcac18562bc431d81734644a5c8'
+    MODULES = ['liwan_core', 'liwan_platform', 'liwan_api']
+
+    def request(self, root, **over):
+        config = {'schemaVersion': 1, 'projectName': 'liwan-shared-founding', 'composeFile': str(root / 'compose.json'),
+                  'envFile': str(root / 'runtime.env'), 'stateDir': str(root), 'domainSuffix': 'example.test'}
+        return {'action': 'apply', 'config': config, 'host': 'tenant.example.test', 'companyName': 'Company', 'payloadDigest': 'b' * 64,
+                'businessKey': 'key', 'controlTenantId': '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b',
+                'attemptId': '1b4e28ba-2fa1-41d2-883f-0016d3cca427', 'fence': 1,
+                'admin': {'name': 'Customer administrator', 'login': 'owner@example.test'}, 'founding': founding_payload(),
+                'job': {'operation': 'provision', 'requestId': '687674dc-5789-4a99-b151-12d69f010cc3', 'foundingSha256': self.FIXTURE_SHA256,
+                        'binding': {'database': self.DATABASE, 'filestore': self.DATABASE},
+                        'policy': {'modules': self.MODULES}}, **over}
+
+    def state_root(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return Path(directory.name).resolve()
+
+    def test_the_digest_is_the_sha256_of_the_canonical_form(self):
+        canonical = json.dumps(founding_payload(), sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+        self.assertIn('فريق ليوان'.encode(), canonical)
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(), self.FIXTURE_SHA256)
+        root = self.state_root()
+        odoo_effect.Runner(self.request(root))
+        reordered = dict(reversed(founding_payload().items()))
+        reordered['profile'] = dict(reversed(reordered['profile'].items()))
+        odoo_effect.Runner(self.request(root, founding=reordered))
+
+    def test_a_payload_that_does_not_match_the_job_is_refused_before_a_permit_a_command_or_a_file(self):
+        root = self.state_root()
+        job = self.request(root)['job']
+        without_digest = {key: value for key, value in job.items() if key != 'foundingSha256'}
+        changed = founding_payload()
+        changed['supportAccount']['login'] = 'other@liwan.test'
+        not_unicode = founding_payload()
+        not_unicode['profile']['city'] = '\ud800'
+        cases = {'digest of another payload': {'founding': changed}, 'no digest': {'job': without_digest},
+                 'wrong digest': {'job': {**job, 'foundingSha256': 'a' * 64}}, 'null digest': {'job': {**job, 'foundingSha256': None}},
+                 'digest alone': {'founding': None}, 'not Unicode': {'founding': not_unicode}}
+        for name, over in cases.items():
+            for action in ('apply', 'observe'):
+                with self.subTest(case=name, action=action):
+                    request = self.request(root, action=action, **over)
+                    if name == 'digest alone':
+                        del request['founding']
+                    with self.assertRaisesRegex(odoo_effect.EffectError, '^input_invalid$'):
+                        odoo_effect.Runner(json.loads(json.dumps(request)))
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out), unittest.mock.patch('sys.stdin', io.StringIO(json.dumps(request) + '\n')), \
+                            unittest.mock.patch.object(odoo_effect.subprocess, 'Popen', side_effect=AssertionError('started')) as started:
+                        self.assertEqual(odoo_effect.main(), 1)
+                    started.assert_not_called()
+                    self.assertEqual(out.getvalue(), '{"error_code":"shared_effect_unverified"}\n')
+                    self.assertEqual(list(root.iterdir()), [])
+
+    def test_no_founding_value_can_run_as_code_in_the_shell_script(self):
+        root = self.state_root()
+        marker = root / 'executed'
+        call = f'__import__("pathlib").Path({str(marker)!r}).touch()'
+        hostile = [f"') + str({call}) + ('", f'") + str({call}) + ("', f"\'\'\'\n{call}\n\'\'\'", f'"""\n{call}\n"""', f"\\') + str({call}) #",
+                   f"\\\\') + str({call}) #", f'\n{call}\n', f'\r\n{call}\r\n', f'\u2028{call}\u2029', '\\', "\\'", '\\n', '\x00\x1b[0m', '{0}%s{{}}',
+                   '\\u0027) + 1', 'اسم\u202e']
+        for text in hostile:
+            with self.subTest(text=text):
+                founding = founding_payload()
+                founding['supportAccount'] = {'name': text, 'login': text}
+                founding['profile'] = {key: text + key for key in founding['profile']}
+                founding['logo'] = {'contentType': text, 'dataBase64': text}
+                runner = object.__new__(odoo_effect.Runner)
+                runner.database = self.DATABASE
+                runner.request = self.request(root, founding=founding)
+                script = runner.admin_script('known-secret', snapshot=False)
+                prefix, separator, _body = script.partition("\nresult = {'verified': False}\n")
+                self.assertTrue(separator)
+                self.assertEqual(len(ast.parse(prefix).body), 4)  # an import and three assignments, whatever the values hold
+                namespace = {}
+                exec(compile(prefix, '<generated-prefix>', 'exec'), namespace)
+                self.assertEqual(namespace['values']['founding'], founding)
+                self.assertEqual(namespace['secret'], 'known-secret')
+                self.assertFalse(marker.exists())
+
+    def runner(self, root, request, admin_row, commands, password_step):
+        """A real runner over a fake docker: every argv and every script passes through `command`."""
+        runner = odoo_effect.Runner(request)
+        runner.preflight = lambda: False
+        runner.exists = lambda: request['action'] == 'observe'
+        runner.filestore_exists = lambda: False
+        runner.clone_template = lambda: None
+        runner.prepare_ai_state = lambda _enabled: None
+
+        def command(args, *, stdin='', timeout=90):
+            commands.append((args, stdin))
+            if 'urllib.request' in stdin:
+                return json.dumps({'passwordStepVerified': password_step})
+            return 'LIWAN_SHARED_ADMIN:' + json.dumps(admin_row) + '\n' if 'LIWAN_SHARED_ADMIN' in stdin else ''
+        runner.command = command
+        return runner
+
+    def run_effect(self, root, request, admin_row, *, password_step=True):
+        commands, out = [], io.StringIO()
+        runner = self.runner(root, request, admin_row, commands, password_step)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                unittest.mock.patch.object(odoo_effect, 'permit', lambda stage: odoo_effect.emit({'permit': stage})), \
+                unittest.mock.patch.object(odoo_effect, 'require_identity', lambda _output: None), \
+                unittest.mock.patch.object(odoo_effect, 'build_policy_script', lambda *args: 'policy'), \
+                unittest.mock.patch.object(odoo_effect, 'build_snapshot_script', lambda *args: 'snapshot'), \
+                unittest.mock.patch.object(odoo_effect, 'build_credentials_script', lambda *args: 'credentials'), \
+                unittest.mock.patch.object(odoo_effect, 'parse_snapshot', lambda *args, **kwargs: {'policy_revision': 1}), \
+                unittest.mock.patch.object(odoo_effect, 'parse_credentials', lambda *args, **kwargs: None):
+            if request['action'] == 'apply':
+                runner.apply()
+            else:
+                odoo_effect.emit({'result': runner.observe()})
+        return json.loads(out.getvalue().splitlines()[-1])['result'], commands, out.getvalue()
+
+    def test_skipped_names_reach_the_result_the_completion_file_and_the_observation(self):
+        root = self.state_root()
+        row = {'verified': True, 'uid': 2, 'foundingSkipped': ['logo', 'taxNumber']}
+        result, _commands, _out = self.run_effect(root, self.request(root), row)
+        self.assertEqual(result, {'applied': True, 'foundingSkipped': ['logo', 'taxNumber']})
+        completion = root / 'reservations' / (self.DATABASE + '.complete')
+        self.assertEqual(json.loads(completion.read_text()), {
+            'digest': 'b' * 64, 'attemptId': '1b4e28ba-2fa1-41d2-883f-0016d3cca427', 'foundingSkipped': ['logo', 'taxNumber']})
+        observed = {'verified': True, 'uid': 2}
+        result, commands, _out = self.run_effect(root, self.request(root, action='observe'), observed)
+        self.assertEqual((result['state'], result['verified'], result['foundingSkipped']), ('present', True, ['logo', 'taxNumber']))
+        self.assertTrue(any('LIWAN_SHARED_ADMIN' in stdin for _args, stdin in commands))
+        # A file whose report is missing or holds anything but the fixed names proves nothing.
+        for names in (None, 'logo', ['3001234567'], ['logo', 'logo'], [{}]):
+            with self.subTest(names=names):
+                completion.write_text(json.dumps({'digest': 'b' * 64, 'attemptId': 'a', 'foundingSkipped': names}))
+                self.assertEqual(self.run_effect(root, self.request(root, action='observe'), observed)[0], {'state': 'partial'})
+
+    def test_a_failed_commit_reports_no_success_and_writes_no_completion_file(self):
+        for founded in (False, True):
+            with self.subTest(founded=founded):
+                root = self.state_root()
+                request = self.request(root)
+                if not founded:
+                    del request['founding'], request['job']['foundingSha256']
+                # The row the generated script prints when its commit raises, handed to the real `apply`.
+                row, _writes, _admin, _roles = AdministratorScriptTests('run_script').run_script(
+                    founding=request.get('founding'), failing='commit')
+                emitted = []
+                with unittest.mock.patch.object(odoo_effect, 'emit', emitted.append), \
+                        self.assertRaisesRegex(odoo_effect.EffectError, '^admin_unverified$'):
+                    self.run_effect(root, request, row)
+                self.assertEqual(emitted[-1], {'permit': 'admin'})
+                self.assertFalse(any('result' in event for event in emitted))
+                self.assertTrue((root / 'reservations' / (self.DATABASE + '.json')).exists())
+                self.assertFalse((root / 'reservations' / (self.DATABASE + '.complete')).exists())
+
+    def test_an_unverified_password_step_reports_no_skipped_names(self):
+        root = self.state_root()
+        self.run_effect(root, self.request(root), {'verified': True, 'uid': 2, 'foundingSkipped': ['logo']})
+        result, _commands, _out = self.run_effect(root, self.request(root, action='observe'), {'verified': True, 'uid': 2}, password_step=False)
+        self.assertEqual(result, {'state': 'partial'})
+
+    def test_a_request_without_founding_keeps_its_result_file_and_observation(self):
+        root = self.state_root()
+        request = self.request(root)
+        del request['founding'], request['job']['foundingSha256']
+        row = {'verified': True, 'uid': 2}
+        result, commands, _out = self.run_effect(root, request, row)
+        self.assertEqual(result, {'applied': True})
+        script = next(stdin for _args, stdin in commands if 'LIWAN_SHARED_ADMIN' in stdin)
+        namespace = {}
+        exec(script.partition("\nresult = {'verified': False}\n")[0], namespace)
+        self.assertEqual(set(namespace['values']), {'database', 'name', 'login', 'companyName', 'host', 'controlTenantId', 'markerParameter'})
+        completion = root / 'reservations' / (self.DATABASE + '.complete')
+        self.assertEqual(json.loads(completion.read_text()), {'digest': 'b' * 64, 'attemptId': '1b4e28ba-2fa1-41d2-883f-0016d3cca427'})
+        result, _commands, _out = self.run_effect(root, {**request, 'action': 'observe'}, row)
+        self.assertEqual(result, {'state': 'present', 'binding': request['job']['binding'], 'businessKey': 'key',
+                                  'payloadDigest': 'b' * 64, 'verified': True})
+
+    def test_no_founding_value_is_in_an_argv_an_output_line_or_a_file(self):
+        root = self.state_root()
+        values = founding_values(founding_payload())
+        for action, row in (('apply', {'verified': True, 'uid': 2, 'foundingSkipped': ['logo']}), ('observe', {'verified': True, 'uid': 2})):
+            with self.subTest(action=action):
+                _result, commands, out = self.run_effect(root, self.request(root, action=action), row)
+                files = ''.join(path.read_text() + str(path) for path in root.rglob('*') if path.is_file())
+                exposed = out + files + ' '.join(argument for args, _stdin in commands for argument in args)
+                self.assertEqual([value for value in values if value in exposed], [])
+                scripts = ''.join(stdin for _args, stdin in commands)
+                carried = [value for value in values if value in scripts]
+                # Only the apply script carries them, on the standard input of the shell; a snapshot carries none, the logo included.
+                self.assertEqual(bool(carried), action == 'apply')
+
+    def test_an_admin_row_with_a_foreign_or_missing_report_is_unverified(self):
+        runner = object.__new__(odoo_effect.Runner)
+        prefix = 'LIWAN_SHARED_ADMIN:'
+        for names in (None, 'logo', ['legalname'], ['شركة'], ['logo', 'logo'], [['logo']]):
+            with self.subTest(names=names), self.assertRaises(odoo_effect.EffectError):
+                runner.parse_admin(prefix + json.dumps({'verified': True, 'uid': 2, 'foundingSkipped': names}), founding=True)
+        for row, founding in (({'verified': True, 'uid': 2}, True), ({'verified': True, 'uid': 2, 'foundingSkipped': []}, False)):
+            with self.subTest(row=row), self.assertRaises(odoo_effect.EffectError):
+                runner.parse_admin(prefix + json.dumps(row), founding=founding)
+        every = list(effect_schema.FOUNDING_SKIPPABLE)
+        self.assertEqual(runner.parse_admin(prefix + json.dumps({'verified': True, 'uid': 2, 'foundingSkipped': every}), founding=True), every)
+
+    def main_with(self, line):
+        """The real entry point up to the action: the size limit, the parse and every check of the runner."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch('sys.stdin', io.StringIO(line)), \
+                unittest.mock.patch.object(odoo_effect.signal, 'signal'), \
+                unittest.mock.patch.object(odoo_effect.Runner, 'observe', lambda runner: {'logo': len(runner.request['founding']['logo']['dataBase64'])}):
+            status = odoo_effect.main()
+        return status, json.loads(out.getvalue())
+
+    def test_the_largest_founding_payload_passes_the_request_line_and_a_longer_line_does_not(self):
+        root = self.state_root()
+        founding = largest_founding()
+        request = self.request(root, action='observe', founding=founding)
+        canonical = json.dumps(founding, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+        request['job']['foundingSha256'] = hashlib.sha256(canonical).hexdigest()
+        line = json.dumps(request, separators=(',', ':')) + '\n'
+        self.assertGreater(len(line), odoo_effect.MAX_OUTPUT)
+        accepted = (0, {'result': {'logo': effect_schema.MAX_FOUNDING_LOGO_ENCODED}})
+        self.assertEqual(self.main_with(line), accepted)
+        limit = effect_schema.ODOO_EFFECT_MAX_REQUEST
+        self.assertEqual(self.main_with(line.rstrip('\n').ljust(limit - 1) + '\n'), accepted)
+        self.assertEqual(self.main_with(line.rstrip('\n').ljust(limit) + '\n'), (1, {'error_code': 'shared_effect_unverified'}))
+        self.assertEqual(odoo_effect.MAX_OUTPUT, 65536)  # the request limit of the other effects and every output limit
+
+
+def largest_founding():
+    """Every field at its limit, in characters that take the most room once the gate has escaped them."""
+    wide = '\U0001f3e2'
+    founding = founding_payload()
+    founding['supportAccount'] = {'name': wide * 120, 'login': wide * 88 + '@liwan.test'}
+    founding['profile'] = {key: wide * 255 for key in founding['profile']}
+    founding['profile']['email'] = wide * 243 + '@liwan.test'
+    raw = b'\x89PNG\r\n\x1a\n'.ljust(effect_schema.MAX_FOUNDING_LOGO_BYTES, b'\xff')
+    founding['logo']['dataBase64'] = base64.b64encode(raw).decode()
+    return founding
+
 
 class DiagnosticsAndCatalogTests(unittest.TestCase):
     SYNTHETIC_DIAGNOSTIC = (

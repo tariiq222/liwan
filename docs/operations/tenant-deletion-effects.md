@@ -152,16 +152,17 @@ Left by decision, and not in `remaining`:
 - captures in a directory store, where one is configured: the paths in `LIWAN_RELEASE_BACKUP_STORE_ROOT` (`/etc/liwan-release/<env>.env`) and `LIWAN_TENANT_BACKUP_STORE_ROOT` (`/etc/liwan/tenant-backup.env`). They are encrypted, and no deletion purges them;
 - the restored copy of a finished `deploy.restore prepare`: the database `liwan_copy_<digest>`, its filestore and its state file `<stateDir>/restore-copy-<digest>.json`;
 - what a killed `deploy.restore prepare` left: the decrypted artifact under `<stateDir>/.restore-copy-<digest>-*`, the state file, and possibly a partial database and filestore of the same name;
+- what a failed or killed `deploy.restore upgrade` left: the half-upgraded copy, and Odoo's log, which holds customer values, under `<stateDir>/.restore-copy-<digest>-*`;
 - `/var/lib/liwan-tenant-backup/work` (`LIWAN_TENANT_BACKUP_WORK_ROOT`), the work folder of the backup timer: a capture that was killed can leave a plain dump there in `capture-*`, and nothing removes it but an operator;
 - `<pool state>/runs/<commit>/backup` of a run that was captured by a release tool older than the copies marker, if that run could not remove it: `finish` sees only the marker, and there is none. The list below finds it.
 
-For both cases of `deploy.restore`, run `python3 -B -m deploy.restore status`. `orphan: true` means only that the registry no longer binds the tenant to the database the copy was made from. Read `tenant_state` in the same row before you remove anything:
+For the cases of `deploy.restore`, run `python3 -B -m deploy.restore status`. `orphan: true` means only that the registry no longer binds the tenant to the database the copy was made from. Read `tenant_state` in the same row before you remove anything:
 
 - `retired`: the workspace is deleted or being deleted. Remove the copy with `discard --copy` for the tenant the row names;
 - `unbound`: the registry does not hold the tenant, for example after `tenant-hosting --to dedicated`. The workspace can still live on another host;
 - `bound_to_another_database`: the workspace lives, in another database.
 
-In the last two, find out first whether the copy is still needed. A killed `prepare` shows as `preparing`, like one that is still running. A row in state `unproven` is not proven to be a copy these commands made and is looked into by hand. The commands and the states are in [Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore). The two checks to make before a deletion completes are in the [runbook](saas-commercial-runbook.md), under `finish`.
+In the last two, find out first whether the copy is still needed. A killed `prepare` shows as `preparing` and a failed or killed `upgrade` as `upgrading`, like one that is still running. A row in state `unproven` is not proven to be a copy these commands made and is looked into by hand. The commands and the states are in [Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore). The two checks to make before a deletion completes are in the [runbook](saas-commercial-runbook.md), under `finish`.
 
 ### Workspaces deleted before this check existed
 
@@ -305,7 +306,7 @@ Network: `liwan-effect@.service` allows only loopback (`IPAddressDeny=any`, `IPA
 
 The reservation files under `<stateDir>/reservations/` (the tombstone that prevents reuse of the name), the registry row, the control-plane database and its backups, any database or directory whose name does not follow from the plan, `grace.json`, `unsettled-copies.json` and the rest of the release's state, the marks a release writes beside the copies (`filestore/.liwan-copies-*` and `public.liwan_release_copies` in the database `postgres`), `.restore-original-*` and `release-copies/` (only read), other tenants' prefixes in the bucket.
 
-What a `deploy.restore prepare` left on the host is not touched either. After a finished run that is the database `liwan_copy_<digest>`, its filestore and its state file. After a killed run it can be the decrypted artifact `.restore-copy-<digest>-*` in the state directory, the state file and a partial copy. Both keep the customer's data until `python3 -B -m deploy.restore discard --copy` is run for the tenant, which still works after the deletion. `python3 -B -m deploy.restore status` shows such a copy with `orphan: true` ([Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)).
+What a `deploy.restore` `prepare` or `upgrade` left on the host is not touched either. After a finished run that is the database `liwan_copy_<digest>`, its filestore and its state file. After a killed run it can be the decrypted artifact `.restore-copy-<digest>-*` in the state directory, the state file and a partial copy; after a failed or killed `upgrade` it is the copy and Odoo's log in such a directory. All of them keep the customer's data until `python3 -B -m deploy.restore discard --copy` is run for the tenant, which still works after the deletion. `python3 -B -m deploy.restore status` shows such a copy with `orphan: true` ([Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)).
 
 ## File removal inside the containers
 

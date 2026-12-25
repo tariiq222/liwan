@@ -130,6 +130,17 @@ class SaleOrder(models.Model):
     # bridge that overrides the compute, and a column here would be a second copy of it that outlives the bridge.
     liwan_billed_elsewhere = fields.Boolean(compute='_compute_liwan_billed_elsewhere')
 
+    def _compute_user_id(self):
+        """Vendor support is nobody's salesperson.
+
+        Stock (``sale``) depends on ``partner_id`` and runs again at every write of it: an order that is new or has no
+        salesperson takes the customer's, else the current user. A company change alone does not run it. Whatever runs it,
+        support is taken out of the result here; every other salesperson stays.
+        """
+        super()._compute_user_id()
+        service = self.env['liwan.access.service']
+        self.filtered(lambda order: order.user_id and service._liwan_is_vendor_support(order.user_id)).user_id = False
+
     def _compute_liwan_billed_elsewhere(self):
         """No in Sales itself. A bridge sets it on its orders after ``super()``, under an ``@api.depends`` of its own."""
         self.liwan_billed_elsewhere = False

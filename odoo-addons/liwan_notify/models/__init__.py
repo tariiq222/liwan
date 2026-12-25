@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from . import (
     access_service,
+    mail_activity,
     mail_domain,
     mail_domain_attempt,
     mail_domain_oci,
@@ -8,6 +9,7 @@ from . import (
     mail_mail,
     mail_message,
     mail_send,
+    mail_thread,
     notify_mail,
     notify_registry,
     notify_service,
