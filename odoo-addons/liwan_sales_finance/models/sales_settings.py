@@ -27,6 +27,7 @@ class LiwanSalesSettings(models.Model):
     Read each time an invoice is made, so a change applies to the invoices that come after it.
     """
     _inherit = 'liwan.sales.settings'
+    _liwan_approval_fields = frozenset({'invoice_actor'})
 
     # allow: an order is invoiced whole or by down payments; refuse: only the whole order.
     invoice_down_payment = fields.Selection([(mode, mode) for mode in DOWN_PAYMENT_MODES], required=True, default='allow')

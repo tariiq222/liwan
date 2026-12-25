@@ -5,6 +5,8 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
+import arCommon from '../../../i18n/locales/ar/common.json'
+import arOffboarding from '../../../i18n/locales/ar/hr-offboarding.json'
 
 // `me` is not loaded unless a test states it.
 beforeEach(() => vi.stubGlobal('useNuxtData', () => ({ data: { value: null } })))
@@ -191,6 +193,13 @@ describe('localized server refusals', () => {
       expect(error.message).toBe(defined[0])
       expect(/[\u0600-\u06FF]/.test(error.message)).toBe(language === 'ar')
     }
+  })
+
+  it('shows why support may not record a departure, over the text of the code', async () => {
+    ar['errors.codes.support_cannot_decide'] = arCommon.errors.codes.support_cannot_decide
+    ar['errors.reasons.departure_needs_customer_hr'] = arOffboarding.errors.reasons.departure_needs_customer_hr
+    const error = await fail(403, { code: 'support_cannot_decide', message: 'x', details: { reason: 'departure_needs_customer_hr' } })
+    expect(error.message).toBe(arOffboarding.errors.reasons.departure_needs_customer_hr)
   })
 
   it('shows a server message already written in the UI language', async () => {
