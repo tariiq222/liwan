@@ -8,6 +8,7 @@ from . import (
     privacy_request,
     privacy_service,
     privacy_token,
+    res_company,
     res_partner,
     res_partner_bank,
     res_users,

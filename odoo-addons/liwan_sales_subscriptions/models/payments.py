@@ -14,18 +14,17 @@ class AccountPayment(models.Model):
             lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted' and not line.reconciled,
         )
 
-    def _liwan_kept_by_invoices(self, invoice_ids):
-        """What the invoices numbered ``invoice_ids`` took of these payments, each less what was paid out on its own credit
-        notes, by a payment or a bank statement line. The numbers are only compared with the documents these payments
-        settled, so one that names no such invoice keeps nothing."""
-        kept = 0.0
+    def _liwan_invoices_keeping_money(self):
+        """What took money of these payments and gave back less than that on its own credit notes, by a payment or a bank
+        statement line: the invoices they settled."""
+        keeping = self.env['account.move']
         settled = self.move_id.line_ids.matched_debit_ids.grouped(lambda partial: partial.debit_move_id.move_id)
         for invoice, taken in settled.items():
-            if invoice.id in invoice_ids:
-                credited = invoice.reversal_move_ids.line_ids.matched_debit_ids
-                returned = credited.filtered(lambda part: part.debit_move_id.statement_line_id or part.debit_move_id.payment_id.payment_type == 'outbound')
-                kept += max(sum(taken.mapped('amount')) - sum(returned.mapped('amount')), 0.0)
-        return kept
+            credited = invoice.reversal_move_ids.line_ids.matched_debit_ids
+            returned = credited.filtered(lambda part: part.debit_move_id.statement_line_id or part.debit_move_id.payment_id.payment_type == 'outbound')
+            if invoice.company_currency_id.compare_amounts(sum(taken.mapped('amount')), sum(returned.mapped('amount'))) > 0:
+                keeping |= invoice
+        return keeping
 
 
 class PaymentTransaction(models.Model):
@@ -42,14 +41,14 @@ class PaymentTransaction(models.Model):
             # Locked first, so an hourly run never marks a refund as due while it is recorded.
             subscription = prepayment.payment_id.liwan_subscription_id._liwan_lock()
             prepayment._liwan_settle_own_refunds()
-            # Only a mark is cleared here: clearing would also stop the clock of an ended subscription that has none yet, and
-            # its 72 hours would never end with the notice that nothing is left to refund.
-            if subscription.refund_due_at:
-                subscription._liwan_clear_refund_mark()
+            subscription._liwan_payment_given_back()
 
     def _liwan_settle_own_refunds(self):
-        """Reconcile what was given back of this payment with it, so only the money kept prepays."""
+        """Reconcile what was given back of this payment with it, then with the other money its subscription holds: Sales records
+        a refund on the newest payment, whose money an invoice may have taken. So only the money kept prepays."""
         self.ensure_one()
-        refunds = self.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund' and tx.state == 'done')
-        if refunds.payment_id:
-            (self | refunds).payment_id._liwan_open_receivables().reconcile()
+        refunds = self.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund' and tx.state == 'done').payment_id
+        others = self.payment_id.liwan_subscription_id._liwan_with_fresh_prepayment().liwan_prepayment_line_ids.payment_id
+        for held in (self.payment_id, others):
+            if refunds._liwan_open_receivables():
+                (held | refunds)._liwan_open_receivables().reconcile()

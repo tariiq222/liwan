@@ -1,6 +1,8 @@
 """Tests for the effect gate: refusals, trust rule, config injection, relay, deletion switch and kill escalation."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -21,9 +23,10 @@ from tools.shared_saas_lifecycle import effect_gate as gate
 from tools.shared_saas_lifecycle import effect_schema as schema
 
 FAKE_EFFECT = textwrap.dedent('''
-    import json, os, signal, sys, time
+    import hashlib, json, os, signal, sys, time
     mode = sys.argv[1]
-    request = json.loads(sys.stdin.readline())
+    line = sys.stdin.readline()
+    request = json.loads(line)
     def say(value):
         print(json.dumps(value), flush=True)
     if mode == 'echo':
@@ -34,6 +37,9 @@ FAKE_EFFECT = textwrap.dedent('''
     if mode == 'touch':
         open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'started'), 'a').close()
         say({'request': request})
+    if mode == 'measure':
+        request.pop('config', None)
+        say({'size': len(line), 'request': hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()})
     if mode == 'env':
         say({'env': dict(os.environ)})
     if mode == 'ignoreterm':
@@ -142,6 +148,17 @@ class Connection:
 
     def send(self, value):
         os.write(self.in_w, (json.dumps(value) + '\n').encode())
+
+    def feed(self, data):
+        """Writes more than a pipe holds without blocking the test: a gate that refuses early leaves the rest unread."""
+        def write():
+            view = memoryview(data)
+            try:
+                while view:
+                    view = view[os.write(self.in_w, view):]
+            except OSError:
+                pass  # `finish` closed the pipe the gate stopped reading
+        threading.Thread(target=write, daemon=True).start()
 
     def close_input(self):
         if self.in_w is not None:
@@ -1133,6 +1150,33 @@ def provision_request(**over):
     return request
 
 
+def founding_request(**over):
+    """The provision request with a founding payload; the effect, not the schema, compares the digest."""
+    request = provision_request(founding={
+        'supportAccount': {'name': 'فريق ليوان', 'login': 'team@liwan.test'},
+        'profile': {'legalName': 'شركة المدار', 'taxNumber': '300000000000003', 'commercialRegistration': '1010123456', 'street': 'A/B \\ C',
+                    'street2': '2', 'city': 'الرياض', 'zip': '12211', 'phone': '+966500000000', 'website': 'https://almadar.test',
+                    'email': 'info@almadar.test'},
+        'logo': {'contentType': 'image/png', 'dataBase64': 'iVBORw0KGgo='}})
+    request['job'] = {**request['job'], 'foundingSha256': DIGEST}
+    request.update(over)
+    return request
+
+
+def largest_provision_request():
+    """Every bounded part of a founding request at its limit; the wide character takes the most room on both sides of the gate."""
+    wide = '\U0001f3e2'
+    request = founding_request(
+        admin={'name': wide * 256, 'login': wide * 256}, companyName=wide * 512, host='.'.join(['h' * 61] * 4),
+        founding={'supportAccount': {'name': wide * 120, 'login': wide * 88 + '@liwan.test'},
+                  'profile': {**dict.fromkeys(founding_request()['founding']['profile'], wide * 255), 'email': wide * 243 + '@liwan.test'},
+                  'logo': {'contentType': 'image/jpeg', 'dataBase64': base64.b64encode(b'\xff' * schema.MAX_FOUNDING_LOGO_BYTES).decode()}})
+    request['job'] = {**request['job'], 'policy': {
+        **POLICY, 'modules': ['m' + str(n).zfill(127) for n in range(1024)],
+        'features': {'f' + str(n).zfill(127): schema.MAX_SAFE_INTEGER for n in range(1024)}}}
+    return request
+
+
 def backup_request(**over):
     request = {'action': 'apply', 'job': {'schemaVersion': 1, 'requestId': UUID_A, 'binding': BINDING, 'operation': 'backup'},
                'businessKey': business_key('backup'), 'payloadDigest': DIGEST,
@@ -1333,6 +1377,11 @@ VALID = [
     ('odoo_effect', provision_request()),
     ('odoo_effect', provision_request(action='observe', attemptId=DELETE, fence=DELETE)),
     ('odoo_effect', at(provision_request(), ('admin',), {'name': 'A', 'login': 'a@b.test'})),
+    ('odoo_effect', founding_request()),
+    ('odoo_effect', founding_request(action='observe')),
+    ('odoo_effect', at(founding_request(), ('founding', 'profile'), {})),
+    ('odoo_effect', at(at(founding_request(), ('founding', 'profile'), DELETE), ('founding', 'logo'), DELETE)),
+    ('odoo_effect', largest_provision_request()),
     ('odoo_backup', backup_request()),
     ('odoo_backup', at(backup_request(action='observe'), ('authority', 'manifestSha256'), DELETE)),
     ('odoo_backup', backup_request(action='reconcile')),
@@ -1627,6 +1676,121 @@ class RequestSchemaTests(unittest.TestCase):
         self.refuses('demo_effect', demo_rotate_request(host=DEMO_HOST))
         self.refuses('demo_effect', demo_drop_request(expires_at=DEMO_EXPIRY))
         self.refuses('demo_effect', demo_extend_request(expires_at='2026-12-22T01:00:00+00:00'))
+
+
+# (path in the founding request, values refused there)
+FOUNDING_REFUSALS = [
+    (('founding',), (None, [], 'x', {}, {'profile': {}})),
+    (('founding', 'supportAccount'), (DELETE, None, [], {}, {'name': 'Team'}, {'login': 'team@liwan.test'})),
+    (('founding', 'supportAccount', 'name'), ('', '   ', 'n' * 121, 'a\nb', 7, None)),
+    (('founding', 'supportAccount', 'login'), (
+        '', 'team', 'Team@liwan.test', 'team@LIWAN.test', 'team@liwan', '@liwan.test', 'team@', 'a@b@liwan.test', 'a b@liwan.test',
+        ' team@liwan.test', 'team@liwan..test', 'team@liwan.test\n', 't' * 90 + '@liwan.test', 7, None)),
+    (('founding', 'profile'), (None, [], 'x')),
+    (('founding', 'profile', 'email'), ('', 'info', 'info@almadar', 'a b@almadar.test', 'i' * 244 + '@almadar.test', 7, None)),
+    *((('founding', 'profile', name), ('', 'x' * 256, 'a\nb', 'a\x00b', 7, True, None, ['x'], {'x': 1})) for name in (
+        'legalName', 'taxNumber', 'commercialRegistration', 'street', 'street2', 'city', 'zip', 'phone', 'website')),
+    (('founding', 'logo'), (None, [], {}, {'contentType': 'image/png'}, {'dataBase64': 'iVBORw0KGgo='})),
+    (('founding', 'logo', 'contentType'), ('image/svg+xml', 'image/PNG', 'png', '', None)),
+    (('founding', 'logo', 'dataBase64'), (
+        '', 'iVBORw0KGgo', 'iVBORw0KGgp=', 'iVBORw0K Ggo=', 'iVBORw0KGgo=\n', 'iVBORw0K-_o=', 'صورة', '=', 7, None,
+        # one byte over 512 KiB decoded, in exactly the allowed number of characters; then one group of characters more
+        'A' * schema.MAX_FOUNDING_LOGO_ENCODED, 'A' * (schema.MAX_FOUNDING_LOGO_ENCODED + 4))),
+    (('job', 'foundingSha256'), (DELETE, None, 'A' * 64, 'a' * 63, 7)),
+]
+
+
+class FoundingSchemaTests(GateCase):
+    """The founding payload of a provision: refused by the schema, so by the gate, before the effect starts."""
+
+    def setUp(self):
+        super().setUp()
+        self.effects = {name: 'measure' for name in gate.EFFECTS}
+
+    def refuses(self, request):
+        with self.assertRaises(schema.SchemaError):
+            schema.validate('odoo_effect', request)
+
+    def test_every_malformed_or_oversized_value_is_refused(self):
+        for path, values in FOUNDING_REFUSALS:
+            for index, value in enumerate(values):
+                with self.subTest(path=path, index=index):
+                    self.refuses(at(founding_request(), path, value))
+
+    def test_an_unknown_key_is_refused_at_every_level(self):
+        for path in ((), ('supportAccount',), ('profile',), ('logo',)):
+            for key in ('groups', 'group_ids', 'role', 'password', 'vatRegistered', 'companyName', 'country'):
+                with self.subTest(path=path, key=key):
+                    self.refuses(at(founding_request(), ('founding', *path, key), 'x'))
+
+    def test_the_payload_and_its_digest_travel_together(self):
+        self.refuses(at(founding_request(), ('founding',), DELETE))
+        self.refuses(at(provision_request(), ('job', 'foundingSha256'), DIGEST))
+        self.refuses(provision_request(foundingSha256=DIGEST))
+
+    def test_the_team_login_is_never_the_administrators_whatever_the_case(self):
+        for login in ('team@liwan.test', 'TEAM@Liwan.test', ' team@liwan.test '):
+            with self.subTest(login=login):
+                self.refuses(at(founding_request(), ('admin', 'login'), login))
+
+    def test_only_a_provision_carries_founding(self):
+        founding = founding_request()['founding']
+        for effect, request in VALID:
+            if effect != 'odoo_effect':
+                with self.subTest(effect=effect), self.assertRaises(schema.SchemaError):
+                    schema.validate(effect, {**drop_marked(request), 'founding': founding})
+
+    def test_the_reportable_names_are_the_wire_fields_and_the_vat_registration(self):
+        self.assertEqual(set(schema.FOUNDING_SKIPPABLE), {*founding_request()['founding']['profile'], 'logo', 'vatRegistered'})
+
+    def test_the_gate_starts_nothing_for_a_refused_founding(self):
+        started = []
+
+        def argv(module):
+            started.append(module)
+            return self.argv(module)
+        for path, value in ((('founding', 'supportAccount', 'login'), 'admin@example.test'), (('founding', 'profile', 'role'), 'system_admin'),
+                            (('founding', 'logo', 'dataBase64'), 'A' * schema.MAX_FOUNDING_LOGO_ENCODED), (('job', 'foundingSha256'), DELETE)):
+            with self.subTest(path=path):
+                conn = self.connect({'effect': 'odoo_effect'}, None, validator=schema.validate, argv=argv)
+                conn.feed(json.dumps(at(founding_request(), path, value)).encode() + b'\n')
+                lines, code = conn.finish()
+                self.assertEqual(([{'error_code': 'request_invalid'}, {'exit': 2}], 2), (lines, code))
+        self.assertEqual(started, [])
+
+
+class RequestSizeTests(GateCase):
+    """One effect may receive a line above 64 KiB; the limit follows the effect's name, never the request."""
+
+    def setUp(self):
+        super().setUp()
+        self.effects = {name: 'measure' for name in gate.EFFECTS}
+
+    def answer(self, effect, line, **kwargs):
+        conn = self.connect({'effect': effect}, None, **kwargs)
+        conn.feed(line)
+        return conn.finish()
+
+    def padded(self, size):
+        return b'{"a":"' + b'x' * (size - len(b'{"a":""}')) + b'"}\n'
+
+    def test_the_largest_request_the_schema_accepts_reaches_the_effect_whole(self):
+        request = largest_provision_request()
+        lines, code = self.answer('odoo_effect', json.dumps(request, ensure_ascii=False).encode() + b'\n', validator=schema.validate)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0]['request'], hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest())
+        # What the effect reads is longer than what the gate read (escaped text and the config) and still fits the effect's own limit.
+        self.assertLessEqual(lines[0]['size'], schema.ODOO_EFFECT_MAX_REQUEST)
+
+    def test_only_the_provision_effect_may_exceed_64_kib_and_never_1_mib(self):
+        self.assertEqual((gate.MAX_REQUEST, gate.LARGE_REQUESTS), (64 * 1024, {'odoo_effect': 1024 * 1024}))
+        for effect in gate.EFFECTS:
+            limit = gate.LARGE_REQUESTS.get(effect, gate.MAX_REQUEST)
+            scope = {gate.BACKUP_EFFECT: gate.BACKUP_SCOPE, gate.OFFSITE_EFFECT: gate.NETWORK_SCOPE}.get(effect, gate.LOCAL_SCOPE)
+            for size, refused in ((limit, False), (limit + 1, True)):
+                with self.subTest(effect=effect, size=size):
+                    lines, _code = self.answer(effect, self.padded(size), scope=scope)
+                    self.assertEqual(lines[0].get('error_code') == 'request_invalid', refused)
 
 
 class GateRequestSchemaTests(GateCase):

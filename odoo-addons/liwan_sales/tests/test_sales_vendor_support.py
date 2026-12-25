@@ -54,6 +54,19 @@ class TestSalesVendorSupport(LiwanSalesCase):
         self.assertEqual(order.client_order_ref, 'support')
         self.assertFalse(self.support.has_group('sales_team.group_sale_manager'))
 
+    def test_an_answer_rings_no_support_salesperson(self):
+        # The customer's page works as the public user on an elevated order.
+        public = self.env.ref('base.public_user')
+        told = {}
+        for seller in (self.support, self.agent):
+            order = self.make_order(seller).with_user(public).sudo()
+            self.env['liwan.sales.answer'].with_user(public)._liwan_decline(order, 'Too dear')
+            self.assertEqual((order.state, order.liwan_answer), ('cancel', 'declined'))
+            told[seller] = self.env['mail.message'].search([
+                ('liwan_notification_kind', '=', 'sales.answered'), ('res_id', '=', order.id),
+            ]).partner_ids
+        self.assertEqual(told, {self.support: self.env['res.partner'], self.agent: self.agent.partner_id})
+
     def test_the_switch_recomputes_the_company_sets_of_the_record_rules_at_once(self):
         for enabled in (True, False, True):
             self.set_support_access(enabled)

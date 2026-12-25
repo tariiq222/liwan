@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [policies, deploy, deploy-restore, deploy-slow, tests]
+        part: [policies, deploy, deploy-restore, deploy-restore-upgrade, deploy-slow, tests]
     env:
       CI_BASE_REF: ${{ needs.scope.outputs.base }}
     steps:
@@ -183,10 +183,11 @@ jobs:
         with:
           path: ~/.cache/liwan-semgrep-rules
           key: semgrep-rules-${{ hashFiles('tools/semgrep_rules.lock.json') }}
-      # The tools/shared_saas_lifecycle tests (policies part) build a cluster from deploy/ai/tenant_schema.sql, which
-      # creates the vector extension; the runner's PostgreSQL 16 packages do not carry its control file.
+      # The tools/shared_saas_lifecycle tests (policies part) and the copy upgrade tests (deploy-restore-upgrade part) build a cluster
+      # from deploy/ai/tenant_schema.sql, which creates the vector extension; the runner's PostgreSQL 16 packages do not carry its
+      # control file.
       - name: Postgres extensions
-        if: matrix.part == 'policies' && !(steps.profile.outputs.mode == 'docs')
+        if: (matrix.part == 'policies' || matrix.part == 'deploy-restore-upgrade') && !(steps.profile.outputs.mode == 'docs')
         run: |
           sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \

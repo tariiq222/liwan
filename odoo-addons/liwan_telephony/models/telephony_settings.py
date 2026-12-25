@@ -47,6 +47,9 @@ class LiwanTelephonySettings(models.Model):
     _description = 'LiwanOS telephony settings'
     # Every company of the database reads the same policy, and the pbx enforces one.
     _liwan_scope = 'tenant'
+    _liwan_approval_fields = frozenset({
+        'agent_status_policy', 'recording_policy', 'recording_announcement', 'recording_retention_days',
+    })
 
     recording_policy = fields.Selection(
         RECORDING_POLICIES, required=True, default=DEFAULT_RECORDING_POLICY,

@@ -32,7 +32,18 @@ describe('tenantConfig', () => {
     const config = await tenantConfig({} as any, 'PUT', '/v1/tenant/config/key', body)
     expect(serviceFetch).toHaveBeenCalledWith({}, 'PUT', '/v1/tenant/config/key', { tenant: 't1', user: '42' }, body)
     expect(JSON.stringify(config)).not.toContain(TENANT_KEY)
-    expect(odooJson).toHaveBeenCalledWith({}, 'POST', '/api/v1/ai/config/authorize', { body: {} })
+    expect(odooJson).toHaveBeenCalledWith({}, 'POST', '/api/v1/ai/config/authorize', { body: { part: 'key' } })
+  })
+
+  it.each([
+    ['PUT', '/v1/tenant/config/key', 'key'], ['DELETE', '/v1/tenant/config/key', 'key'],
+    ['PUT', '/v1/tenant/config/retention', 'retention'], ['PUT', '/v1/tenant/config/leaver-retention', 'retention'],
+  ] as const)('asks Odoo about the part the %s of %s changes, whatever the body says, and forwards a refusal', async (method, path, part) => {
+    const { tenantConfig } = await import('../config')
+    odooJson.mockResolvedValue({ status: 403, body: { code: 'support_cannot_decide' } })
+    await expect(tenantConfig({} as any, method, path, { part: 'retention' })).rejects.toMatchObject({ statusCode: 403 })
+    expect(odooJson).toHaveBeenCalledWith({}, 'POST', '/api/v1/ai/config/authorize', { body: { part } })
+    expect(serviceFetch).not.toHaveBeenCalled()
   })
 
   it('tells a refused base URL from any other refused value, and never relays the service text', async () => {

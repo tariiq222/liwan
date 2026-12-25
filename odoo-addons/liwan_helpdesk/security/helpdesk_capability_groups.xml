@@ -17,4 +17,20 @@
     <record id="helpdesk_mgmt.group_helpdesk_manager" model="res.groups">
         <field name="user_ids" eval="[Command.unlink(ref('base.user_admin'))]"/>
     </record>
+
+    <!-- The vendor support account administers the application while support access is enabled. -->
+    <record id="liwan_core.group_vendor_support" model="res.groups">
+        <field name="implied_ids" eval="[
+            Command.link(ref('group_cap_helpdesk_tickets_read')),
+            Command.link(ref('group_cap_helpdesk_tickets_write')),
+            Command.link(ref('group_cap_helpdesk_tickets_assign')),
+            Command.link(ref('group_cap_helpdesk_tickets_close')),
+            Command.link(ref('group_cap_helpdesk_tickets_merge')),
+            Command.link(ref('group_cap_helpdesk_requests_read')),
+            Command.link(ref('group_cap_helpdesk_requests_create')),
+            Command.link(ref('group_cap_helpdesk_reports_read')),
+            Command.link(ref('group_cap_helpdesk_settings_read')),
+            Command.link(ref('group_cap_helpdesk_settings_manage')),
+        ]"/>
+    </record>
 </odoo>
