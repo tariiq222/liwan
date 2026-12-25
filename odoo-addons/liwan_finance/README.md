@@ -200,6 +200,7 @@ from the code.
   journal in `journal_id` is 422 `invalid`. An older document in a parent company's journal stays readable from the branch
   with `journal: null` (an empty code in the general ledger) and names nothing of that journal. Whoever cannot read the
   journal gets 422 `parent_journal` on:
+
   - the invoice, bill or note itself, or a note that reverses it: `PATCH`, `DELETE`, post, cancel, reset, tax preview,
     schedule, approval actions, credit and debit note, ZATCA submit and retry, and a new pay link
     (`POST /api/v1/payments/links`; the payer's page and links already sent keep working);
