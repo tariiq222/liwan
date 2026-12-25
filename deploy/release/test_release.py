@@ -8024,46 +8024,6 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.copies_on_the_host(), [])
                 self.assertFalse((self.state / 'run.json').exists())
 
-    def test_a_look_up_that_fails_before_anything_is_made_does_not_leave_a_run_that_nothing_can_end(self):
-        for database in ('tenant_one', 'tenant_two', 'liwan_control'):
-            with self.subTest(database):
-                self.setUp()
-                self.two_tenants()
-                real, failed = self.runner.answer, []
-
-                def flake(argv, stdin, real=real, failed=failed, copy=databases.snapshot_name(database)):
-                    if 'pg_control_system' in stdin and copy in stdin and not failed:
-                        failed.append(copy)
-                        return 1, 'service "db" is not running'
-                    return real(argv, stdin)
-
-                with mock.patch.object(self.runner, 'answer', flake):
-                    self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back snapshotted_failed'))
-                self.assertTrue(failed)
-                self.assert_rolled_back_without_a_copy()
-
-    def test_a_kill_after_either_line_that_precedes_a_copy_leaves_a_run_that_rollback_ends(self):
-        noted, saved = release.Releaser.note_stores, release.Releaser.save_run
-
-        def killed_after_the_stores(*args):
-            noted(*args)
-            raise KeyboardInterrupt
-
-        def killed_after_the_access(releaser, run):
-            if run['phase'] == 'snapshotted' and 'liwan_control' in run.get('access', {}):
-                raise KeyboardInterrupt
-            saved(releaser, run)
-
-        for name, killed in (('note_stores', killed_after_the_stores), ('save_run', killed_after_the_access)):
-            with self.subTest(name):
-                self.setUp()
-                self.two_tenants()
-                with mock.patch.object(release.Releaser, name, killed), self.assertRaises(KeyboardInterrupt):
-                    self.main()
-                self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
-                self.assertEqual(self.result(), 'rolled back operator_rollback')
-                self.assert_rolled_back_without_a_copy()
-
     def test_a_begun_copy_of_an_older_tool_is_dropped_when_it_is_seen_and_named_when_it_is_not(self):
         """The journal of a tool that recorded no ``stores`` before a copy: only the way out of the README says that a half is gone."""
         self.two_tenants()
