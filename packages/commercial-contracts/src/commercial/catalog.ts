@@ -3,7 +3,11 @@ import { canonicalJson } from './calendar.js'
 import { parseCatalogTiers } from './feature-descriptor.js'
 import type { CatalogApplication, CatalogFeature, CatalogRelease } from './types.js'
 
-type SolutionTier = { id: string; name?: string; modules?: string[]; features?: string[]; sellable?: boolean }
+type SolutionTier = {
+  id: string; name?: string; modules?: string[]; features?: string[]; sellable?: boolean
+  /** The tier's module features, mirrored from the feature registry (tools/catalog_check.py proves they agree). */
+  feature_modules?: Record<string, { parent: string; requires?: string[] }>
+}
 type Solution = { schema_version?: unknown; descriptor_grammar?: unknown; base_modules?: string[]; tiers: SolutionTier[] }
 
 const NAMES: Record<string, [string, string]> = {
@@ -64,7 +68,7 @@ export function catalogApplicationsFromSolution(solution: Solution, _version: st
       // byte; whether such a catalog may still be published is a separate question the control plane answers.
       ...(typeof tier.sellable === 'boolean' ? { sellable: tier.sellable } : {}),
       features: specs.map(({ kind, key, ceiling }): CatalogFeature => ({
-        key, kind, selectable: kind === 'boolean' && !core, requires: [], enforcement_refs: enforcementRefs(key),
+        key, kind, selectable: kind === 'boolean' && !core, requires: tier.feature_modules?.[key]?.requires ?? [], enforcement_refs: enforcementRefs(key),
         // Emitted only when the descriptor carries a value; never defaulted.
         ...(ceiling !== undefined ? { ceiling } : {}),
       })),
