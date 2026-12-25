@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The hourly tenant backup run: which tenants, which kinds, what alerts, and its systemd units.
+"""The scheduled tenant backup run: which tenants, which kinds, what alerts, and its systemd units.
 
 Nothing here opens a socket or starts a database: the backup commands and the alert sender are
 replaced by recorders, and the registry list is read by the real resolver from a temporary file.
@@ -856,8 +856,8 @@ class TestUnits(unittest.TestCase):
         self.assertRegex(self.EXAMPLE, rf'(?m)^# {LOCK_DIR_ENV}=')
         self.assertNotRegex(self.EXAMPLE, rf'(?m)^{LOCK_DIR_ENV}=')
 
-    def test_the_timer_fires_every_hour_and_starts_that_service(self):
-        self.assertRegex(self.TIMER, r'OnCalendar=\*-\*-\* \*:15:00')
+    def test_the_timer_fires_every_thirty_minutes_and_starts_that_service(self):
+        self.assertRegex(self.TIMER, r'OnCalendar=\*-\*-\* \*:15,45:00 UTC')
         self.assertIn('Persistent=true', self.TIMER)
         self.assertIn('Unit=liwan-tenant-backup.service', self.TIMER)
         self.assertIn('WantedBy=timers.target', self.TIMER)

@@ -222,16 +222,18 @@ def read_back(
     query: Callable[[str], str],
     check_attachments: Callable[[], tuple[int, list[str]]],
     integrity: dict[str, object],
+    expected: list[str] | None = None,
 ) -> dict[str, object]:
     """What a restored database must show, read back through ``query`` (SQL in, the client's stdout out).
 
-    Every release module installed, no module stuck mid-transition, every referenced attachment present
+    Every ``expected`` module installed (this release's by default; a copy that is upgraded later expects the ones its
+    artifact holds), no module stuck mid-transition, every referenced attachment present
     as reported by the attachment check, and the integrity comparison of the artifact clean.
-    The scratch restore and the restore under the original name read
-    back through this one function, so the two cannot disagree on what verified means.
+    The scratch restore, the restore under the original name and the restore beside the live database read
+    back through this one function, so they cannot disagree on what verified means.
     """
     installed_names = [line for line in query(SQL_INSTALLED_NAMES).splitlines() if line]
-    expected = expected_modules()
+    expected = expected_modules() if expected is None else expected
     missing_modules = sorted(set(expected) - set(installed_names))
     stuck = int(query(SQL_STUCK).strip() or 0)
     referenced, missing = check_attachments()

@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from deploy.alerts import DEFAULT_DISK_USAGE_PERCENT
 from deploy.backup import watch
 from deploy.backup.disk_space import STORAGE_RESERVE_BYTES, WAL_BYTES, Disk, require_restore_storage, space_for
 from deploy.backup.errors import BackupError, StageCeilingError, StageStalledError, StorageInsufficientError
@@ -152,11 +153,11 @@ class TestRestoreRoom(unittest.TestCase):
     ARTIFACT, FILES = space_for(11 * GIB, 100), space_for(10 * GIB, 100)
     TARGET = 2 * GIB + WAL_BYTES + FILES
 
-    def fits(self, work_free: int, docker_free: int, *, shared: bool, fetched: bool = False) -> bool:
+    def fits(self, work_free: int, docker_free: int, *, shared: bool, fetched: bool = False, kept: bool = False) -> bool:
         work = Disk(1, 1000 * GIB, work_free)
         docker = Disk(1 if shared else 2, 1000 * GIB if shared else 500 * GIB, docker_free)
         try:
-            require_restore_storage(work, docker, self.MANIFEST, fetched=fetched)
+            require_restore_storage(work, docker, self.MANIFEST, fetched=fetched, kept=kept)
         except StorageInsufficientError:
             return False
         return True
@@ -175,6 +176,21 @@ class TestRestoreRoom(unittest.TestCase):
     def test_after_the_fetch_the_opened_artifact_is_not_asked_for_again(self):
         self.assert_exact(self.FILES + self.TARGET, lambda free: self.fits(free, free, shared=True, fetched=True))
         self.assert_exact(self.FILES, lambda free: self.fits(free, 1000 * GIB, shared=False, fetched=True))
+
+    def test_a_kept_copy_leaves_the_docker_disk_below_its_alert_level(self):
+        def level(total: int) -> int:
+            return total * (100 - DEFAULT_DISK_USAGE_PERCENT) // 100 + self.TARGET
+
+        for shared, fetched, free in ((False, False, level(500 * GIB)), (False, True, level(500 * GIB)), (True, False, level(1000 * GIB)),
+                                      (True, True, level(1000 * GIB) - self.ARTIFACT)):  # the opened artifact is removed at the end
+            with self.subTest(shared=shared, fetched=fetched):
+                work_free = free if shared else 1000 * GIB
+                self.assertFalse(self.fits(work_free, free, shared=shared, fetched=fetched, kept=True))
+                self.assertTrue(self.fits(work_free + 1, free + 1, shared=shared, fetched=fetched, kept=True))
+                self.assertTrue(self.fits(work_free, free, shared=shared, fetched=fetched))
+
+    def test_a_kept_copy_needs_the_room_of_any_restore_as_well(self):
+        self.assertFalse(self.fits(2 * self.ARTIFACT, 500 * GIB, shared=False, kept=True))
 
     def test_a_volume_with_a_device_of_its_own_on_the_same_file_system_is_the_same_disk(self):
         self.assertTrue(Disk(1, 1000 * GIB, 5).shared_with(Disk(9, 1000 * GIB, 5)))
