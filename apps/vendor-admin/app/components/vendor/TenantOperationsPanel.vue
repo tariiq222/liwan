@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { operationStatusBadge } from '@/utils/vendorBadges'
-import { buildVendorPolicy, type VendorFeatureValue } from '@/utils/vendorPolicy'
+import { buildVendorPolicy, catalogFeatureDefinitions, toggleVendorFeature, type VendorFeatureValue } from '@/utils/vendorPolicy'
 import type { VendorTenant } from '@/utils/vendorTenant'
 import { useVendorCatalogVersions } from '@/composables/useVendorCatalogVersions'
 import { showsSharedBackups } from '@/utils/sharedBackups'
@@ -64,6 +64,11 @@ watch([data, selectedTier, availableOperations], () => {
     edits[key] = kind === 'boolean' ? current === true : typeof current === 'number' ? String(current) : ''
   }
 }, { immediate: true })
+
+function toggleFeature(key: string, enabled: boolean) {
+  const definitions = catalogFeatureDefinitions(publishedCatalog.value?.solution.tiers)
+  Object.assign(edits, toggleVendorFeature(edits, key, enabled, definitions))
+}
 
 function fieldErrorKey(cause: unknown): string {
   const value = cause as { data?: { data?: { field?: unknown }; field?: unknown }; field?: unknown } | null
@@ -143,7 +148,7 @@ const operationTime = (op: OperationFeed) => formatBusinessDateTime(op.source ==
           <p v-if="expectedRevision === null" role="alert" class="text-sm text-error">{{ t('vendor.tenants.revisionUnavailable') }}</p>
           <div class="grid gap-3 sm:grid-cols-2">
             <div v-for="[key, kind] in featureKeys" :key="key" class="rounded-control p-3 ring ring-default">
-              <label v-if="kind === 'boolean'" class="flex items-center gap-3"><UCheckbox v-model="edits[key]" :aria-label="keyLabel(key, t, te)" /><span>{{ keyLabel(key, t, te) }}</span></label>
+              <label v-if="kind === 'boolean'" class="flex items-center gap-3"><UCheckbox :model-value="edits[key] === true" :aria-label="keyLabel(key, t, te)" @update:model-value="toggleFeature(key, $event === true)" /><span>{{ keyLabel(key, t, te) }}</span></label>
               <UFormField v-else :label="keyLabel(key, t, te)" :help="t('vendor.tenants.limitHelp')"><UInput v-model="edits[key]" type="number" dir="ltr" min="0" step="1" inputmode="numeric" class="w-full" /></UFormField>
             </div>
           </div>
