@@ -4,6 +4,19 @@ from odoo import fields
 from odoo.addons.liwan_api.serializers.common import iso
 
 
+def dump_merchant(company):
+    """The company a payer deals with: its name, public contact details and registration numbers."""
+    return {
+        'merchant': company.name,
+        'company_contact': {
+            'phone': company.phone or None,
+            'email': company.email or None,
+        },
+        'company_vat': company.vat or None,
+        'company_registry': company.company_registry or None,
+    }
+
+
 def dump_payable_invoice(invoice, status, options):
     """What the token holder of an invoice sees: the merchant, the invoice and how to pay it.
 
@@ -23,9 +36,12 @@ def dump_payable_order(order, status, options):
 
 def _dump_receipt(document, status):
     """The latest settled payment receipt of a paid document, or None when unpaid or settled outside online payments."""
-    if status != 'paid':
-        return None
-    done = document.transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
+    return dump_receipt(document.transaction_ids) if status == 'paid' else None
+
+
+def dump_receipt(transactions):
+    """The receipt of the latest settled payment among ``transactions``, or None."""
+    done = transactions.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
     if not done:
         return None
     tx = done.sorted(lambda item: (item.last_state_change or item.create_date, item.id), reverse=True)[:1]
@@ -53,13 +69,7 @@ def _dump_document(document, status, options):
     company = document.company_id
     return {
         'id': document.id,
-        'merchant': company.name,
-        'company_contact': {
-            'phone': company.phone or None,
-            'email': company.email or None,
-        },
-        'company_vat': company.vat or None,
-        'company_registry': company.company_registry or None,
+        **dump_merchant(company),
         'number': document.name,
         'currency': document.currency_id.name,
         # What the document was issued with: an establishment that is not registered for VAT issues untaxed ones, and

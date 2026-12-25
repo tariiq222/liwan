@@ -4,6 +4,7 @@ import logging
 from collections import deque
 from typing import NamedTuple
 
+from psycopg2 import OperationalError
 from psycopg2.errors import SerializationFailure
 from requests import RequestException
 
@@ -77,6 +78,9 @@ class PaymentTransaction(models.Model):
     # When the reconciliation last asked the gateway about this checkout: each run asks the ones asked
     # longest ago first, so checkouts that never get an answer cannot hold the others out of the batch.
     liwan_gateway_checked_at = fields.Datetime(copy=False, readonly=True)
+    # What the statement portal deducted of the customer's credit from the invoice when this payment started: the most of
+    # that credit the payment applies to the invoice once it is recorded. Zero for any other payment.
+    liwan_statement_credit = fields.Monetary(currency_field='currency_id', copy=False, readonly=True)
     # The key of one off-session charge attempt (a UUID the gateway keeps as the payment id): a retried request with
     # it returns the first answer instead of charging again, and it is how an attempt whose answer was lost is found.
     liwan_given_id = fields.Char(copy=False, readonly=True)
@@ -162,6 +166,51 @@ class PaymentTransaction(models.Model):
                 self._set_error(self.env._('Paymob transaction does not confirm capture.'))
                 return None
         return super()._apply_updates(payment_data)
+
+    def _create_payment(self, **extra_create_values):
+        """Book the payment where what it settles or gives back is booked: the contact may have another customer by now."""
+        source = self.source_transaction_id
+        customer = (
+            self.invoice_ids._liwan_customer() or source.invoice_ids._liwan_customer()
+            or source.payment_id.move_id._liwan_customer()
+        )
+        if customer:
+            extra_create_values = {'partner_id': customer.id, **extra_create_values}
+        return super()._create_payment(**extra_create_values)
+
+    def _post_process(self):
+        """A net payment of the statement portal, once recorded, applies the credit it left out to its invoice.
+
+        Only the call that records the payment does, so a repeated post-processing applies nothing again.
+        """
+        recorded = self.filtered('payment_id')
+        super()._post_process()
+        for tx in (self - recorded).filtered(lambda tx: tx.payment_id and tx.liwan_statement_credit):
+            tx._liwan_apply_statement_credit()
+
+    def _liwan_apply_statement_credit(self):
+        """Apply to the invoice at most the credit deducted when this payment started, without ever losing the payment.
+
+        A failure leaves the credit open and the invoice partly paid, for staff to match. A conflict with another
+        transaction is no failure: it undoes the whole post-processing, and stock runs it again.
+        """
+        self.ensure_one()
+        invoice = self.invoice_ids
+        # In memory: the link the customer paid from may have been replaced or revoked meanwhile.
+        statement = self.env['liwan.payments.statement'].new({
+            'partner_id': invoice._liwan_customer().id, 'company_id': invoice.company_id.root_id.id,
+        })
+        try:
+            with self.env.cr.savepoint():
+                self.env['liwan.payments.service']._liwan_statement_apply_credit(statement, invoice, self.liwan_statement_credit)
+        except (ConcurrencyError, OperationalError):
+            raise
+        except Exception as error:  # noqa: BLE001 - the payment stays recorded whatever refused the credit
+            # The reference and the class only, as for a failed post-processing: a message can name the customer.
+            _logger.error(
+                'The credit deducted by payment transaction %s was not applied to its invoice (%s); staff can match it',
+                self.reference, type(error).__name__,
+            )
 
     def _liwan_payments_rejects(self, payment_data):
         """Whether the stock amount/currency validation rejects ``payment_data`` for this transaction."""

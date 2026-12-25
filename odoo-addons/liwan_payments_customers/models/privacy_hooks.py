@@ -17,6 +17,7 @@ ORDER_LINE_KEY = 'payment_order_lines'
 ORDER_SIGNATURE_KEY = 'payment_order_signatures'
 TRANSACTION_KEY = 'payment_transactions'
 TOKEN_KEY = 'payment_tokens'
+STATEMENT_KEY = 'payment_statements'
 ERASED_PROVIDER_REF = 'erased-%d'
 # The payer's own copy a transaction takes of the customer when the checkout starts. The gateway reference, the amount,
 # the currency, the state and the link to the customer and to the invoice or order stay: they are the payment record.
@@ -47,6 +48,10 @@ def transaction_domain(partners):
 
 
 def token_domain(partners):
+    return [('partner_id', 'in', partners.ids)]
+
+
+def statement_domain(partners):
     return [('partner_id', 'in', partners.ids)]
 
 
@@ -83,7 +88,8 @@ def unexported_transaction_domain(partners):
 
 
 class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
-    """What online payments hold about a customer: its orders, payment transactions and saved payment methods.
+    """What online payments hold about a customer: its orders, payment transactions, saved payment methods and
+    statement links.
 
     Orders and their lines are commercial and accounting records: they keep the link to the customer, the numbers,
     the amounts and the ``signed_on`` timestamp, while personal signature copies (``signed_by`` and the ``signature``
@@ -92,6 +98,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
     phone and address it took at checkout: the payment itself is evidenced by the payment and the posted invoice
     (Finance), whose retention is the law's, and the gateway keeps its own record under its reference.
     A saved payment method (a card reference) is archived, and its details and gateway reference are replaced.
+    A statement link is deleted, so it opens nothing any more.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -104,6 +111,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
             ORDER_SIGNATURE_KEY: ('sale.order', order_signature_domain),
             TRANSACTION_KEY: ('payment.transaction', transaction_domain),
             TOKEN_KEY: ('payment.token', token_domain),
+            STATEMENT_KEY: ('liwan.payments.statement', statement_domain),
         }
 
     @api.model
@@ -124,6 +132,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
             ORDER_SIGNATURE_KEY: search('sale.order', order_signature_domain(partners)),
             TRANSACTION_KEY: search('payment.transaction', transaction_domain(partners)),
             TOKEN_KEY: search('payment.token', token_domain(partners)),
+            STATEMENT_KEY: search('liwan.payments.statement', statement_domain(partners)),
         }
 
     @api.model
@@ -166,6 +175,14 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
                     for tx in transactions
                 ],
             },
+            {
+                # When and where a link was issued; the link itself is a credential and is never exported.
+                'key': STATEMENT_KEY, 'title': 'Statement links',
+                'header': ['id', 'customer_id', 'company_id', 'issued_at'],
+                'rows': [
+                    [link.id, link.partner_id.id, link.company_id.id, link.issued_at] for link in subject[STATEMENT_KEY]
+                ],
+            },
         ]
 
     @api.model
@@ -173,7 +190,7 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
         subject = self._liwan_payments_subject(partners)
         actions = {
             ORDER_KEY: ACTION_RETAIN, ORDER_LINE_KEY: ACTION_RETAIN, ORDER_SIGNATURE_KEY: ACTION_ERASE,
-            TRANSACTION_KEY: ACTION_ERASE, TOKEN_KEY: ACTION_ERASE,
+            TRANSACTION_KEY: ACTION_ERASE, TOKEN_KEY: ACTION_ERASE, STATEMENT_KEY: ACTION_ERASE,
         }
         return [
             *super()._liwan_subject_erase_preview(partners),
@@ -191,8 +208,8 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
                     incomplete.append({
                         'key': ORDER_SIGNATURE_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records',
                     })
-        for key in (TRANSACTION_KEY, TOKEN_KEY):
-            if subject[key] and not subject[key].has_access('write'):
+        for key, operation in ((TRANSACTION_KEY, 'write'), (TOKEN_KEY, 'write'), (STATEMENT_KEY, 'unlink')):
+            if subject[key] and not subject[key].has_access(operation):
                 incomplete.append({'key': key, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'})
         if incomplete:
             # Before the writes of any other hook: a refusal leaves nothing changed.
@@ -207,4 +224,6 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
             token.with_context(tracking_disable=True).write({
                 'active': False, 'payment_details': False, 'provider_ref': ERASED_PROVIDER_REF % token.id,
             })
-        return {**counts, **{key: len(records) for key, records in subject.items()}}
+        erased = {key: len(records) for key, records in subject.items()}
+        subject[STATEMENT_KEY].unlink()
+        return {**counts, **erased}

@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import Command, models
+from odoo import Command, api, models
 from odoo.tools import float_is_zero, float_round
 
 PAY_PATH = '/pay/invoice/%s'
@@ -14,6 +14,30 @@ PRICE_PROBE = 100.0
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        return super().create([self._liwan_note_values(vals) for vals in vals_list])
+
+    @api.model
+    def _liwan_note_values(self, vals):
+        """``vals`` of a new entry; a note of a sale document whose contact left the customer is addressed to the customer.
+
+        Stock copies the contact on a credit or debit note and books the note on the contact's present customer.
+        """
+        origin = self.browse(vals.get('reversed_entry_id') or vals.get('debit_origin_id'))
+        if not origin.is_sale_document(include_receipts=True) or vals.get('partner_id') != origin.partner_id.id:
+            return vals
+        customer = origin._liwan_customer()
+        if not customer or origin.partner_id.commercial_partner_id == customer:
+            return vals
+        return {**vals, 'partner_id': customer.id}
+
+    def _liwan_customer(self):
+        """The one customer the receivable items of these entries are booked on, or an empty partner."""
+        items = self.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        customers = items.partner_id.commercial_partner_id
+        return customers if len(customers) == 1 else customers.browse()
 
     def _compute_access_url(self):
         # Customers never open Odoo: the stock /my/invoices page is closed by the LiwanOS guard, so
