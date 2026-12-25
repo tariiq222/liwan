@@ -791,15 +791,20 @@ class TestPaymentOnEndedWithFinance(LateCaptureMoves, FinanceDealCase):
         for number, state in enumerate(delivery):
             reported = (self.MOMENT + timedelta(minutes=number)).replace(tzinfo=timezone.utc)
             self.assertTrue(subscription._liwan_apply_delivery(state, reported)['applied'])
+            self.hourly_run(0)
         self.end_by_route(subscription)
         self.assertEqual((subscription.charge_ids.settlement, bill.amount_residual), ('manual', 172.5 if prepaid else 345.0))
         return order, subscription, bill
 
     def test_what_pays_the_bill_of_a_delivered_period_settled_by_hand_is_not_late_money(self):
-        for by, prepaid in (('receipt', True), ('credit', True), ('receipt', False)):
-            with self.subTest(by=by, prepaid=prepaid):
+        # An earlier failure that was delivered since counts for nothing, also when a new report is pending at the end.
+        redelivered = ('failed', 'delivered', 'pending')
+        for by, prepaid, delivery in (
+            ('receipt', True, ('delivered',)), ('credit', True, ('delivered',)), ('receipt', False, ('delivered',)), ('receipt', True, redelivered),
+        ):
+            with self.subTest(by=by, prepaid=prepaid, delivery=delivery):
                 self.today, self.moment = self.START, self.MOMENT
-                order, subscription, bill = self.settled_by_hand(prepaid, ('delivered',))
+                order, subscription, bill = self.settled_by_hand(prepaid, delivery)
                 (self.receipt if by == 'receipt' else self.credited)(order, bill, bill.amount_residual)
                 charge = subscription.charge_ids
                 self.assertEqual((bill.amount_residual, charge.settlement, charge.paid_on_ended), (0.0, 'paid', False))

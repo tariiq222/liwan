@@ -370,7 +370,8 @@ class LiwanSubscription(models.Model):
 
     def _liwan_transition(self, to, trigger, reason=None, values=None, charge=None):
         """Move ``status`` to ``to`` along one of the seven legal edges, with the other ``values`` of the same write,
-        and log it; any other pair is 409 ``illegal_transition``. Reaching ``ended`` stamps the day and calls the hook."""
+        and log it; any other pair is 409 ``illegal_transition``. Reaching ``ended`` stamps the day and calls the hook. No
+        delivery report counts after it, so a retry that is pending then is a failed delivery."""
         self.ensure_one()
         before = self.status
         if (before, to) not in LEGAL_EDGES:
@@ -378,6 +379,8 @@ class LiwanSubscription(models.Model):
         vals = {'status': to, **(values or {})}
         if to == 'ended':
             vals.update(ended_on=self._liwan_today(self.company_id), grace_ends_on=False, suspension_ends_on=False)
+            if self.delivery_failed_at:
+                vals['delivery_state'] = 'failed'
         self._liwan_write(vals)
         self._liwan_log('status', trigger, reason, from_status=before, to_status=to, charge=charge)
         if to == 'ended':

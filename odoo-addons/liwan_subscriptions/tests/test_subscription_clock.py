@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
-from .common import SubscriptionEventsCase
+from .common import SubscriptionEventsCase, shape_problems
+from odoo.addons.liwan_notify.models.mail_mail import MAX_RECIPIENTS
 
 HOURS = 72
 REPORTED = datetime(2027, 1, 10, 0, 0, 0, tzinfo=timezone.utc)
@@ -326,6 +327,112 @@ class TestRefundClock(SubscriptionEventsCase):
                 late = state == 'failed'
                 self.assertEqual((charge.settlement, charge.paid_on_ended, subscription.ended_refund_due), ('paid', late, late))
                 self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), int(late))
+
+    def test_an_old_failure_before_a_delivery_does_not_make_a_period_settled_by_hand_late_money(self):
+        for states, answer in ((('failed', 'delivered', 'pending'), 'applied'), (('failed', 'pending'), 'ended_payment')):
+            with self.subTest(states=states):
+                self.today = self.START
+                subscription = self.make(founding_in=0)
+                charge = self.bill(subscription)
+                subscription._liwan_manual_settle('cash', 'activate')
+                for state in states:
+                    self.moment = self.MOMENT
+                    self.report(subscription, state)
+                    self.cron(0)
+                self.assertEqual(len(self.notices(subscription, 'delivery_failed')), 1)
+                subscription._liwan_end('gone')
+                # Nothing is held, so a clock that still runs stops after its 72 hours.
+                self.cron(HOURS)
+                self.assertFalse(subscription.delivery_failed_at)
+                self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), answer)
+                late = answer == 'ended_payment'
+                self.assertEqual((charge.paid_on_ended, subscription.ended_refund_due), (late, late))
+                self.assertEqual(len(self.notices(subscription, 'payment_on_ended')), int(late))
+
+    def test_ending_while_a_retry_is_pending_reads_failed_in_one_ended_event(self):
+        subscription = self.failed()
+        self.report(subscription, 'pending')
+        revision, sent = subscription.revision, len(self.events(subscription))
+        subscription._liwan_end('gone')
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at), ('failed', self.MOMENT))
+        [event] = self.events(subscription)[sent:]
+        data = event['data']
+        self.assertEqual(
+            (event['type'], data['revision'], data['status'], data['delivery_state']),
+            ('subscription.ended', revision + 1, 'ended', 'failed'),
+        )
+        self.assertEqual(shape_problems(data, self.fixture('subscription.ended')['data']), [])
+
+    def test_the_hourly_run_locks_no_ended_subscription_that_holds_nothing(self):
+        subscription = self.make()
+        subscription._liwan_end('gone')
+        held = self.holds_open_money()
+        subscription._liwan_mark_payment_on_ended()
+        held[0] = False
+        subscription._liwan_payment_given_back()
+        model = type(self.env['liwan.subscription'])
+        original, locked = model._liwan_try_lock, []
+
+        def try_lock(record):
+            locked.append(record.id)
+            return original(record)
+
+        self.patch(model, '_liwan_try_lock', try_lock)
+        self.cron(1)
+        self.assertNotIn(subscription.id, locked)
+        held[0] = True
+        self.cron(2)
+        self.assertIn(subscription.id, locked)
+        self.assertTrue(subscription.refund_due_at)
+
+    def test_a_mark_that_cannot_be_restored_is_logged_and_the_others_still_are(self):
+        broken, other = self.make(), self.make()
+        held = self.holds_open_money()
+        for subscription in (broken, other):
+            subscription._liwan_end('gone')
+            subscription._liwan_mark_payment_on_ended()
+        held[0] = False
+        (broken | other).mapped(lambda record: record._liwan_payment_given_back())
+        held[0] = True
+        model = type(self.env['liwan.subscription'])
+        original = model._liwan_mark_payment_on_ended
+
+        def mark(record):
+            original(record)
+            if record.id == broken.id:
+                raise ZeroDivisionError
+
+        self.patch(model, '_liwan_mark_payment_on_ended', mark)
+        with self.assertLogs('odoo.addons.liwan_subscriptions.models.subscription_timers', 'ERROR'):
+            self.cron(1)
+        self.assertEqual((bool(broken.refund_due_at), bool(other.refund_due_at)), (False, True))
+
+    def test_a_team_above_the_mail_limit_is_mailed_in_batches_and_one_that_fails_stops_no_other(self):
+        team = self.env['res.users'].create([
+            {'name': f'Member {number}', 'login': f'late_member_{number}', 'email': f'member{number}@example.sa'}
+            for number in range(MAX_RECIPIENTS * 2 + 1)
+        ])
+        batches = []
+
+        def send(service, model, res_id, kind, recipients, *args, **kwargs):
+            batches.append(list(recipients))
+            service._liwan_addresses(recipients)
+            if len(batches) == 2:
+                message = 'This batch cannot be sent.'
+                raise ValidationError(message)
+
+        self.patch(type(self.env['liwan.mail.send']), '_liwan_send', send)
+        self.patch(type(self.env['liwan.subscription']), '_liwan_team', lambda record: team)
+        subscription = self.make()
+        subscription._liwan_end('gone')
+        # The customer's mail that it ended is no mail of the team.
+        batches.clear()
+        self.holds_open_money()
+        with self.assertLogs('odoo.addons.liwan_subscriptions.models.subscription_notice', 'WARNING') as logs:
+            subscription._liwan_mark_payment_on_ended()
+        self.assertEqual([len(batch) for batch in batches], [MAX_RECIPIENTS, MAX_RECIPIENTS, 1])
+        self.assertEqual(sorted(email for batch in batches for email in batch), sorted(team.mapped('email')))
+        self.assertEqual((len(logs.output), subscription.refund_due_at), (1, self.MOMENT))
 
     def test_a_mark_a_refund_cleared_comes_back_only_after_a_late_payment(self):
         subscription, never_late = self.make(), self.make()

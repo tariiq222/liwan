@@ -12,12 +12,14 @@ from psycopg2 import IntegrityError
 
 from odoo import fields, models
 from odoo.exceptions import UserError
+from odoo.tools import split_every
 
 from . import gate
 from .access_service import MANAGE
 from .gated import GatedMixin
 from .notification_types import KIND
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_notify.models.mail_mail import MAX_RECIPIENTS
 from odoo.addons.liwan_notify.models.mail_send import deliverable_email
 
 _logger = logging.getLogger(__name__)
@@ -154,21 +156,23 @@ class LiwanSubscriptionNotices(models.Model):
             return True
 
     def _liwan_mail_team(self, kind, reference_date, users):
-        """One mail of ``kind`` to the addresses of ``users`` that can be delivered, while the tenant may act outward. It is
-        sent while a payment is recorded: a mail that cannot be sent is undone and logged, and the payment stays."""
+        """One mail of ``kind`` to the addresses of ``users`` that can be delivered, while the tenant may act outward; a larger team
+        gets one for every ``MAX_RECIPIENTS`` addresses. It is sent while a payment is recorded: a mail that cannot be sent is
+        undone and logged, and the payment and the other mails stay."""
         emails = [email for email in users.mapped('email') if deliverable_email(email)]
         if not emails or not self.env['liwan.entitlement.service']._liwan_may_act_outward():
             return
         arabic, english = TEAM_TEXTS[kind]
         values = {'reference': self.reference, 'date': fields.Date.to_string(reference_date)}
-        try:
-            with self.env.cr.savepoint():
-                self.env['liwan.mail.send']._liwan_send(
-                    self._name, self.id, MAIL_KIND, emails, f'{TEAM_SUBJECTS[kind]}: {self.reference}',
-                    Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
-                )
-        except UserError as error:
-            _logger.warning('subscription %s team notice %s not mailed: %s', self.id, kind, error)
+        for recipients in split_every(MAX_RECIPIENTS, emails):
+            try:
+                with self.env.cr.savepoint():
+                    self.env['liwan.mail.send']._liwan_send(
+                        self._name, self.id, MAIL_KIND, recipients, f'{TEAM_SUBJECTS[kind]}: {self.reference}',
+                        Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
+                    )
+            except UserError as error:
+                _logger.warning('subscription %s team notice %s not mailed: %s', self.id, kind, error)
 
     def _liwan_claim_notice(self, kind, reference_date, step, audience):
         """The new sent-log row, or None when this notice was sent before. Run inside the savepoint that undoes it

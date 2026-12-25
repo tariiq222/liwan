@@ -16,7 +16,7 @@ from odoo import api, models
 from . import gate
 from .errors import conflict, invalid
 from .periods import CYCLE_MONTHS, next_period, period_end
-from .subscription_timers import FEATURE, LATE_ARRIVAL
+from .subscription_timers import FEATURE
 
 # What ``_liwan_report_invoice_paid`` answers.
 APPLIED, ALREADY, UNKNOWN, ENDED_PAYMENT, MISMATCH, SETTLED = 'applied', 'already', 'unknown', 'ended_payment', 'mismatch', 'settled'
@@ -376,14 +376,10 @@ class LiwanSubscriptionBilling(models.Model):
         over does it."""
 
     def _liwan_delivery_had_failed(self):
-        """Whether a failed delivery stands behind the settled periods. Its clock says so while it runs; one that stopped after
-        the end leaves the state, or the notice of the failure when a retry was pending."""
+        """Whether a failed delivery stands behind the settled periods: its clock runs, or stopped after the end and left the
+        state."""
         self.ensure_one()
-        if self.delivery_state == 'delivered':
-            return False
-        return bool(self.delivery_failed_at) or self.delivery_state == 'failed' or bool(
-            self.env['liwan.subscription.notice'].search_count([('subscription_id', '=', self.id), ('kind', '=', 'delivery_failed')], limit=1),
-        )
+        return bool(self.delivery_failed_at) or self.delivery_state == 'failed'
 
     def _liwan_receive_payment(self):
         """A payment was just handed to this subscription, under the lock of the caller: the invoice that waits takes what it
@@ -419,13 +415,6 @@ class LiwanSubscriptionBilling(models.Model):
             return Log
         last = Log.search([('subscription_id', '=', self.id), ('kind', '=', 'refund_due')], order='id desc', limit=1)
         return last.filtered(lambda row: row.trigger == 'system')
-
-    def _liwan_restore_late_mark(self):
-        """The mark a refund cleared comes back, and the team hears of it, when money is held again (a payout the bank rejected) on
-        an ended subscription that a payment reached after its end: from then on all its unearned money is due, older money too."""
-        self.ensure_one()
-        if not self.refund_due_at and self.env['liwan.subscription.log'].search_count([('subscription_id', '=', self.id), *LATE_ARRIVAL], limit=1):
-            self._liwan_mark_payment_on_ended()
 
     def _liwan_tell_payment_on_ended(self):
         """Tell the team, once per arrival, of the money that arrived after the end, while it is still to be given back. The mark

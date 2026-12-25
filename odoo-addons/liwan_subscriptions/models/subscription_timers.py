@@ -21,8 +21,6 @@ END_SUSPENSION, END_UNRENEWED, SETTLE_FREE, START_GRACE, AWAIT_INVOICE, SUSPEND,
 ENDED_NOTICE_DAYS = 3
 BATCH = 50
 FEATURE = 'subscriptions.enabled'
-# The log rows of money that arrived after an end; the clock of a failed delivery writes its own with the trigger ``timer``.
-LATE_ARRIVAL = [('kind', '=', 'refund_due'), ('trigger', '=', 'system')]
 
 
 def _reached(today, ends_on, steps):
@@ -141,6 +139,20 @@ class LiwanSubscriptionTimers(models.Model):
             except Exception:
                 _logger.exception('subscription %s ended notice failed', subscription.id)
 
+    @api.model
+    def _liwan_restore_late_marks(self):
+        """The mark a refund cleared comes back, and the team hears of it, when money is held again (a payout the bank rejected) on
+        an ended subscription that a payment reached after its end: all its unearned money is due, older money too. Only one that
+        holds money is locked, and it is judged again under the lock."""
+        arrived = [('kind', '=', 'refund_due'), ('trigger', '=', 'system')]
+        for subscription in self.search([('status', '=', 'ended'), ('refund_due_at', '=', False), ('log_ids', 'any', arrived)]):
+            try:
+                with self.env.cr.savepoint():
+                    if subscription._liwan_holds_unearned_money() and subscription._liwan_try_lock() and not subscription.refund_due_at:
+                        subscription._liwan_mark_payment_on_ended()
+            except Exception:
+                _logger.exception('subscription %s refund mark not restored', subscription.id)
+
     def _liwan_try_lock(self):
         """Lock this subscription like ``_liwan_lock``, or answer False when another transaction holds it."""
         self.ensure_one()
@@ -156,8 +168,8 @@ class LiwanSubscriptionTimers(models.Model):
     @api.model
     def _liwan_run_timers(self):
         """The hourly run: every live subscription settles its due step and sends its due notices, every running delivery
-        clock is judged, an ended subscription's too, and money that arrived after an end is announced if nobody was told yet
-        and marked again if a refund cleared its mark and it is held once more, each inside a savepoint (a failing one is
+        clock is judged, an ended subscription's too, and money that arrived after an end is announced if nobody was told yet,
+        each inside a savepoint (a failing one is
         logged and the rest still run), and the progress is committed in batches. While the feature is closed it only holds
         the delivery clocks."""
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
@@ -165,9 +177,9 @@ class LiwanSubscriptionTimers(models.Model):
             return
         cron = self.env['ir.cron']
         self._liwan_send_ended_notices()
+        self._liwan_restore_late_marks()
         ids = self.search([
-            '|', '|', '|', ('status', '!=', 'ended'), ('delivery_failed_at', '!=', False), ('refund_due_at', '!=', False),
-            ('log_ids', 'any', LATE_ARRIVAL),
+            '|', '|', ('status', '!=', 'ended'), ('delivery_failed_at', '!=', False), ('refund_due_at', '!=', False),
         ], order='id').ids
         cron._commit_progress(remaining=len(ids))
         for start in range(0, len(ids), BATCH):
@@ -178,7 +190,6 @@ class LiwanSubscriptionTimers(models.Model):
                             subscription._liwan_settle_timers()
                             if subscription.status != 'ended':
                                 subscription._liwan_send_reminders()
-                            subscription._liwan_restore_late_mark()
                             subscription._liwan_tell_payment_on_ended()
                             subscription._liwan_settle_delivery_clock()
                 except Exception:

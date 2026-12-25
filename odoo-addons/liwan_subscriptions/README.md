@@ -170,7 +170,9 @@ mark; it does not refund (the billing bridge reads the mark).
 
 - `delivery_failed_at`: set (to the current moment, never to the caller's `reported_at`) by a `failed` state while no clock runs.
   `delivered` stops it: a repeated `failed` or a `pending` retry keeps the original start, and so does ending the
-  subscription. Money that arrives after the end may stop it too (below). It is maintained in `write()`, so any path that changes `delivery_state` follows the clock. A subscription created
+  subscription, which sets `delivery_state` to `failed` while the clock runs: no report counts after the end, so a retry that was
+  pending can no longer succeed, and an ended subscription whose delivery was still failing reads `failed` (in its `subscription.ended`
+  event too). Money that arrives after the end may stop it too (below). It is maintained in `write()`, so any path that changes `delivery_state` follows the clock. A subscription created
   `pending` has none.
 - **`refund_due_at`** (datetime, null unless marked) and its computed boolean **`refund_due`** are the state other addons read.
   `DELIVERY_REFUND_HOURS = 72` lives in `models/subscription_integration.py`.
@@ -207,7 +209,7 @@ mark; it does not refund (the billing bridge reads the mark).
 - The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
   (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
 - A mark that a refund cleared comes back when unearned money is held again, such as a payout the bank rejected: the next hourly run
-  marks it from then on and tells the team (`_liwan_restore_late_mark()`). After a late arrival all such money is due, older money
+  marks it from then on and tells the team (`_liwan_restore_late_marks()`, which locks only a subscription that holds such money). After a late arrival all such money is due, older money
   too. A subscription that no payment reached after its end is never marked this way.
 - Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
 - `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
@@ -290,8 +292,8 @@ never moves a date already stored.
 
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
-it and sends its due notices inside a savepoint, and commits in batches. It does the same for three kinds of ended subscriptions: one
-whose delivery clock runs, one with a refund due, and one that a payment reached after its end. While the feature is off it only holds
+it and sends its due notices inside a savepoint, and commits in batches. It does the same for two kinds of ended subscriptions: one
+whose delivery clock runs, and one with a refund due. While the feature is off it only holds
 the delivery clocks. The seller actions call `_liwan_settle_timers()` under the row lock at their start. A subscription that fails is logged and the rest go on.
 
 ## Notices
