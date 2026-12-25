@@ -11,10 +11,13 @@ def migrate(cr, version):
     """Link every stored ``finance.invoice.paid`` event to the customer it is about, so an erase finds it.
 
     The customer is the party stored on the announcement of the invoice the event names, exactly as the emitter passes it:
-    the invoice may name another one by now. An invoice without an announcement (made before they were stored) gives its
-    own commercial party. An event whose invoice is gone can no longer be linked, and one whose customer is already erased
-    should not hold its reference any more: both are redacted here. An event that is linked or redacted is not taken again,
-    so the script is idempotent.
+    the invoice may name another one by now. An invoice without an announcement (made before they were stored, or deleted
+    with the erase of its customer) gives its own commercial party.
+
+    Redacted here is an event whose invoice is gone, one whose customer is already erased, and one without an announcement
+    whose reference is not the one its customer has now: it cannot be shown to be about that customer, so it is treated as
+    somebody else's. That also redacts the event of a customer whose reference merely changed, which is accepted. An event
+    that is linked or redacted is not taken again, so the script is idempotent.
     """
     if not version:
         return
@@ -23,9 +26,11 @@ def migrate(cr, version):
         ('event_type', '=', EVENT_TYPE), ('partner_ids', '=', False), ('redacted_at', '=', False),
     ])
     for event in events:
-        invoice = env['account.move'].browse(json.loads(event.body)['data']['invoice_id']).exists()
+        data = json.loads(event.body)['data']
+        invoice = env['account.move'].browse(data['invoice_id']).exists()
         announcement = env['liwan.finance.paid.announcement'].search([('move_id', 'in', invoice.ids)])
         partner = announcement.commercial_partner_id or invoice.commercial_partner_id
         event.partner_ids = partner
-        if not partner or is_erased(partner):
+        unproven = not announcement and data['customer_external_ref'] != (partner.ref or None)
+        if not partner or is_erased(partner) or unproven:
             event._liwan_redact()

@@ -182,6 +182,27 @@ class TestIntegrationsPrivacy(EventsCase):
         self.assertCarriesNothingPersonal(event.body)
         self.assertEqual((self.item()['count'], self.item()['complete']), (3, True))
 
+    def test_a_merged_contact_leaves_its_events_to_the_survivor_whose_erase_redacts_them(self):
+        """Stock merge repoints the links of the source and then deletes it."""
+        source = self.env['liwan.customers.service']._liwan_create({'name': 'Rawabi Duplicate', 'is_company': True})
+        source.ref = 'CUST-0999'
+        source.company_id = self.env.company
+        own, shared = self.emit_profile(source), self.emit_profile(source)
+        shared.partner_ids |= self.customer
+        self.env.flush_all()
+        self.env['base.partner.merge.automatic.wizard']._merge((source | self.customer).ids, self.customer)
+        self.env.invalidate_all()
+        self.assertFalse(source.exists())
+        for event in own | shared:
+            self.assertEqual((event.partner_ids, event.redacted_at), (self.customer, False))
+            self.assertIn('CUST-0999', event.body)
+        self.assertEqual((self.item()['count'], self.item()['complete']), (5, True))
+        self.assertEqual(self.erase()[1][EVENT_KEY], 5)
+        for event in own | shared:
+            self.assertTrue(event.redacted_at)
+            self.assertNotIn('Rawabi Duplicate', event.body)
+            self.assertNotIn('CUST-0999', event.body)
+
     # --- the reach of the caller ---
 
     def assert_refused_and_unchanged(self, unreached):

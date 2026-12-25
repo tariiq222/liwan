@@ -1612,8 +1612,9 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
 - The event names the party stored on the announcement, and its type registers `customer_external_ref` as the one personal value:
   when that customer is erased the stored body keeps the invoice and its lines and the reference becomes null, and a pending
   event is still sent. The `19.0.1.29.0` migration links the events stored before it to the party of their invoice's
-  announcement (the invoice's commercial party when it has none), and redacts those whose invoice is gone or whose customer
-  is already erased.
+  announcement (the invoice's commercial party when it has none). It redacts those whose invoice is gone, those whose
+  customer is already erased, and those without an announcement whose reference is not the one the party has now: such an
+  event may be about a customer the invoice named before. A customer whose reference merely changed is redacted too.
 - The claim, the event and the search for the invoices of a cleared cheque are elevated (documented `sudo()` cases): a
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the

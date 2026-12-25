@@ -37,6 +37,18 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         """``event`` as a version before the link stored it."""
         event.write({'partner_ids': [Command.clear()], 'redacted_at': False, **values})
 
+    def moved_to_another_customer(self):
+        """The event of an invoice announced about ``self.customer``, and the customer the invoice was given to afterwards."""
+        other = self.env['res.partner'].create({'name': 'Later Customer', 'ref': 'CUST-LATER', 'liwan_party': True})
+        move = self.make_move(lines=[self.line(self.crm, 1, price_unit=0)])
+        event = self.only_event()
+        move.button_draft()
+        move.partner_id = other
+        move.action_post()
+        self.assertEqual(self.only_event(), event)
+        self.assertEqual(move.commercial_partner_id, other)
+        return event, other
+
     def migrate(self):
         self.run_migration(LINK, version='19.0.1.28.0')
 
@@ -79,14 +91,7 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         self.assertNotIn(CUSTOMER_REF, event.body)
 
     def test_the_upgrade_links_the_party_of_the_announcement_when_the_invoice_names_another_one_by_now(self):
-        other = self.env['res.partner'].create({'name': 'Later Customer', 'ref': 'CUST-LATER', 'liwan_party': True})
-        move = self.make_move(lines=[self.line(self.crm, 1, price_unit=0)])
-        event = self.only_event()
-        move.button_draft()
-        move.partner_id = other
-        move.action_post()
-        self.assertEqual(self.only_event(), event)
-        self.assertEqual(move.commercial_partner_id, other)
+        event, other = self.moved_to_another_customer()
         self.unlink_from_customer(event)
         self.migrate()
         self.assertEqual((event.partner_ids, event.redacted_at), (self.customer, False))
@@ -94,6 +99,30 @@ class TestFinancePaidEventPrivacy(PaidEventMixin, LiwanFinanceWriteCase):
         self.assertEqual(self.data_of(event)['customer_external_ref'], CUSTOMER_REF)
         self.assertEqual(self.erase(self.customer)['integration_events'], 1)
         self.assertNotIn(CUSTOMER_REF, event.body)
+
+    def test_the_upgrade_redacts_the_event_of_a_moved_invoice_whose_first_customer_is_erased(self):
+        """The erase deleted the announcement, so only the reference tells that the event is not about the later customer."""
+        event, other = self.moved_to_another_customer()
+        body = event.body
+        self.erase(self.customer)
+        self.assertFalse(self.announcements(self.invoice_of(event)))
+        self.unlink_from_customer(event, body=body)
+        self.migrate()
+        self.assertEqual(event.partner_ids, other)
+        self.assertTrue(event.redacted_at)
+        self.assertNotIn(CUSTOMER_REF, event.body)
+
+    def test_the_upgrade_redacts_an_old_event_whose_customer_changed_its_reference(self):
+        """By design: without an announcement it looks like the event of another customer."""
+        event = self.paid()
+        before = json.loads(event.body)
+        self.unlink_from_customer(event)
+        self.announcements(self.invoice_of(event)).unlink()
+        self.customer.ref = 'CUST-NEW'
+        self.migrate()
+        self.assertEqual(event.partner_ids, self.customer)
+        self.assertTrue(event.redacted_at)
+        self.assertEqual(json.loads(event.body), {**before, 'data': {**before['data'], 'customer_external_ref': None}})
 
     def test_the_upgrade_redacts_an_event_whose_invoice_is_gone(self):
         event = self.paid()
