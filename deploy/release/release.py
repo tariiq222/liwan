@@ -511,6 +511,7 @@ class Releaser:
 
     # --- results and state files -----------------------------------------------------------------------
     def finish(self, code: int, result: str) -> int:
+        self.release_hold()  # a silent mail relay must not keep the backups out
         self.announce_unsettled()
         self.log(f'RESULT: {result}')
         return code

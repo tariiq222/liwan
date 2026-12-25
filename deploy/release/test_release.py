@@ -7785,6 +7785,42 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual((self.main(), self.result()), (release.EXIT_OK, f'nothing to do: serving {NEW}'))
         self.assertEqual(len(self.told()), 1)
 
+    def test_a_capture_runs_while_the_alert_of_a_rolled_back_run_is_sent(self):
+        self.expired()
+        self.lose_the_disk()
+        self.next_release_is_there()
+        self.fail_upgrade_of = 'tenant_one'
+        met = []
+        self.on_command = lambda argv, _stdin: met.append(self.capture_attempt('tenant_one')) if 'check_failed' in argv else None
+        self.assertEqual((self.main(), self.result()), (release.EXIT_FAILED, 'rolled back upgrade_failed'))
+        self.assertEqual(met, ['ran'])
+
+    def test_a_run_that_lists_a_copy_and_ends_by_a_raised_error_tells_the_owner_once(self):
+        self.expired()
+        self.lose_the_disk()
+        self.next_release_is_there()
+        self.on_main = False
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(list(self.unsettled()), ['tenant_one.pre'])
+        self.assertEqual(len(self.told()), 1)
+
+    def test_a_copy_that_is_listed_again_is_not_told_again(self):
+        """``grace.json`` cannot be removed, so every prune drops the kept snapshots again and lists the same copy."""
+        self.expired()
+        removal = release.unlink_synced
+
+        def stuck(path):
+            if path == self.pool.grace:
+                raise OSError(errno.EACCES, 'Permission denied', str(path))
+            removal(path)
+
+        with self.removing_entry('f', self.removal_denied), mock.patch.object(release, 'unlink_synced', stuck):
+            for _ in range(3):
+                self.assertEqual(self.prune_snapshots(), release.EXIT_FAILED)
+                self.assertTrue(self.pool.grace.exists())
+        self.assertEqual(list(self.unsettled()), ['tenant_one.pre'])
+        self.assertEqual(len(self.told()), 1)
+
     def test_an_alert_that_fails_changes_no_result_keeps_the_copy_listed_and_is_tried_again(self):
         def no_python(real):
             def run(argv, stdin):
