@@ -8303,6 +8303,34 @@
       "handler": "preview_preset",
       "no_capability_reason": null
     },
+    "GET /api/v1/settings/message-templates": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "list_templates",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/settings/message-templates/{template_key}": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "get_template",
+      "no_capability_reason": null
+    },
     "GET /api/v1/settings/projects": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -11314,6 +11342,20 @@
         "inbox.campaigns"
       ],
       "handler": "patch_campaign_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/settings/message-templates/{template_key}": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "update_template",
       "no_capability_reason": null
     },
     "PATCH /api/v1/settings/projects": {
@@ -18462,6 +18504,34 @@
         "inbox.enabled"
       ],
       "handler": "apply_preset",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/settings/message-templates/{template_key}/reset": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "reset_template",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/settings/message-templates/{template_key}/test": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "test_template",
       "no_capability_reason": null
     },
     "POST /api/v1/subscriptions": {

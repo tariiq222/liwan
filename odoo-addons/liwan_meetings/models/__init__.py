@@ -27,5 +27,6 @@ from . import (
     meeting_series,
     meeting_settings,
     meeting_workspace,
+    message_templates,
     tenant_export,
 )
