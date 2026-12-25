@@ -174,7 +174,8 @@ class TestStatementAccess(StatementCase):
         set_probe_feature(self, key='payments.enabled')
         self.assertEqual(self.portal(link=fresh).status_code, 200)
 
-        self.customer.parent_id = self.other_customer
+        with self.join_before_the_refusal():
+            self.customer.parent_id = self.other_customer
         moved = self.every_route(fresh)
         self.customer.parent_id = False
         self.assertEqual(self.portal(link=fresh).status_code, 200)
@@ -579,7 +580,8 @@ class TestStatementContents(StatementBooksCase):
         payment = self.pay_online(documents[1])
         old, new = self.statement_link(customer), self.statement_link(self.other_customer)
         self.assertEqual((self.invoice_ids(old), self.references(old)), (set(documents.ids), [payment.name]))
-        customer.parent_id = self.other_customer
+        with self.join_before_the_refusal():
+            customer.parent_id = self.other_customer
         self.assertEqual((self.invoice_ids(new), self.references(new)), (set(documents.ids), [payment.name]))
         self.assertEqual(self.portal(link=old).status_code, 404)
         customer.parent_id = False

@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A contact that leaves its customer: the customer keeps its orders and quotations, with every agreed term as it was."""
-from unittest.mock import patch
 
 from odoo import Command, fields
 from odoo.exceptions import AccessError
@@ -128,10 +127,6 @@ class ContactOrdersCase(LiwanOrderCase):
             for field in records._fields.values() if field.type == 'many2many' and field.store
             for record in records
         }
-
-    def join_before_the_refusal(self):
-        """Lets a customer with documents become a contact, as data written before ``customer_has_documents`` may hold it."""
-        return patch.object(self.registry['res.partner'], '_liwan_owns_documents', lambda _partners: False)
 
     def leave(self, **values):
         self.contact.write(values or {'parent_id': self.new.id})

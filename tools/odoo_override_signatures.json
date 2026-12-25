@@ -2589,25 +2589,6 @@
       ]
     },
     {
-      "addon": "liwan_payments_customers",
-      "file": "odoo-addons/liwan_payments_customers/models/payment_transaction.py",
-      "line": 8,
-      "class": "PaymentTransaction",
-      "model": "payment.transaction",
-      "method": "_create_payment",
-      "stock": [
-        {
-          "module": "account_payment",
-          "file": "addons/account_payment/models/payment_transaction.py",
-          "line": 133,
-          "class": "PaymentTransaction",
-          "decorators": [],
-          "params": "self, **extra_create_values",
-          "body_sha256": "bf4c557aabfde16e"
-        }
-      ]
-    },
-    {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_attachment.py",
       "line": 63,

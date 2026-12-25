@@ -376,15 +376,12 @@ These new documents are booked where the document they come from is, so the fact
 Odoo re-books all items of a partner together when its parent changes, so an invoice and what settles it stay together.
 The exception is a receipt booked on the contact itself: it goes with the contact while the invoice it settled stays (D1).
 
-Any other new document of a moved contact is booked on the contact's present customer. In two known cases the ledger itself
-moves a document, and the portal shows what the ledger says:
+Any other new document of a moved contact is booked on the contact's present customer. A document made before the move stays
+with its customer: `liwan_finance` addresses its invoices and notes to that customer and `liwan_payments_customers` its
+orders and quotations, so saving a draft or invoicing an order after the move changes no owner.
 
-- An unposted invoice, credit note or debit note of a moved contact, or an unpaid invoice reset to draft, is booked anew on
-  the contact's present customer when it is saved in Finance, because the save sends the contact again. Posting it without
-  that save keeps its customer.
-- An order that took money before its contact moved and is invoiced after gives the invoice to the present customer. The
-  payment stays booked on the old one, so once the two are matched it is on nobody's payment list, but the new
-  customer's invoice page shows its receipt (reference, time, method and amount). Do not release before the Finance fix.
+Known gap: an online payment of an order that started before its contact moved and is confirmed after, while the order has no
+invoice, is booked on the contact's present customer.
 
 | Row (contact C of A moves to B, or leaves) | Owner | Moved by Odoo |
 | --- | --- | --- |
@@ -396,7 +393,8 @@ moves a document, and the portal shows what the ledger says:
 | Saved card | the partner it was saved for | no |
 | Invoice pay link | whoever holds the invoice's token | no |
 
-- A customer that becomes a contact of B: its rows are B's and its own link is a 404. Re-booked entries do not come
+- A customer that becomes a contact of B (`liwan_customers` refuses it while the customer has documents): its rows are B's
+  and its own link is a 404. Re-booked entries do not come
   back if it later leaves.
 - A company filed under a parent that is no longer marked as one gives its rows to the parent, whose cards may then
   pay its invoices. Its own card is on no statement, and may still be charged for an invoice addressed to it.

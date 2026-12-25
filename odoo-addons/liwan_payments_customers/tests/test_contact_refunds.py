@@ -4,7 +4,6 @@ from odoo.tests import tagged
 
 from .test_contact_orders import ContactOrdersCase
 from odoo.addons.liwan_payments.tests.test_refunds import LiwanRefundCase
-from odoo.addons.liwan_payments_customers.models import payment_transaction
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -94,11 +93,4 @@ class TestContactRefunds(ContactOrdersCase, LiwanRefundCase):
     def test_a_refund_whose_source_has_no_recorded_payment_is_stocks(self):
         order, payment, reference = self.refund_after_move('MOVED-R-3')
         payment.payment_id = False
-        self.assertEqual(self.record(order, 115.0, reference).payment_id.partner_id, self.new)
-
-    def test_canary_stock_still_books_the_present_customer(self):
-        """Fails once stock or ``liwan_payments`` books the refund right: remove the override and its section 9 entry."""
-        Override = payment_transaction.PaymentTransaction
-        self.patch(Override, '_create_payment', lambda tx, **values: super(Override, tx)._create_payment(**values))
-        order, _payment, reference = self.refund_after_move('MOVED-R-4')
         self.assertEqual(self.record(order, 115.0, reference).payment_id.partner_id, self.new)

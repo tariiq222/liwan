@@ -281,7 +281,8 @@ class TestAttributionCells(AttributionHelpers, SavedCardCase):
             self.assert_owner(record, 'contact', p)
         self.assertEqual(self.charge(second, parents_card)['reason'], 'token_other_owner')
 
-        p['contact'].is_company = False
+        with self.join_before_the_refusal():
+            p['contact'].is_company = False
         for record in (paid, second, payment):
             self.assert_owner(record, 'payer', p)
         cards = self.env['liwan.payments.service']._liwan_statement_cards(self.statement_link(p['payer'])[0])
