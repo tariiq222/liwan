@@ -67731,6 +67731,11 @@
             ],
             "type": "string"
           },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "statutory_benefits_apply": {
             "type": "boolean"
           },
@@ -67753,7 +67758,8 @@
           "nationality",
           "relationship_type",
           "statutory_benefits_apply",
-          "currency"
+          "currency",
+          "revision"
         ],
         "type": "object"
       },
@@ -67822,6 +67828,11 @@
             ],
             "type": "string"
           },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "statutory_benefits_apply": {
             "type": "boolean"
           },
@@ -67840,7 +67851,8 @@
           "gosi_number",
           "gosi_registration_date",
           "relationship_type",
-          "statutory_benefits_apply"
+          "statutory_benefits_apply",
+          "revision"
         ],
         "type": "object"
       },
@@ -82505,6 +82517,11 @@
             "minimum": 0,
             "type": "number"
           },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "service_years": {
             "minimum": 0,
             "type": "number"
@@ -82535,7 +82552,8 @@
           "total",
           "currency",
           "state",
-          "can_confirm"
+          "can_confirm",
+          "revision"
         ],
         "type": "object"
       },
@@ -82557,11 +82575,17 @@
           "open_deductions": {
             "minimum": 0,
             "type": "number"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "case",
-          "open_deductions"
+          "open_deductions",
+          "revision"
         ],
         "type": "object"
       },

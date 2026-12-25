@@ -32,6 +32,7 @@ class LiwanHrPayrollEosSettlement(models.Model):
     """
 
     _name = 'liwan.hr.payroll.eos.settlement'
+    _inherit = ['liwan.hr.payroll.revisioned']
     _description = 'LiwanOS HR end-of-service settlement'
     _liwan_scope = 'company'
 

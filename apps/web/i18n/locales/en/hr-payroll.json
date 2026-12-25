@@ -387,6 +387,7 @@
       "amountInvalid": "Enter an amount of zero or more.",
       "saved": "Compensation saved",
       "saveError": "Compensation was not saved",
+      "conflict": "Someone else changed this employee's compensation after you opened it, so nothing was saved. Your entries are still here; reloading replaces them with the latest saved values.",
       "relationshipSection": "Relationship type",
       "relationshipHint": "How you classify this relationship is your company's decision. It sets the starting value of the GOSI and end-of-service switch below.",
       "relationship": "Relationship type",
@@ -509,7 +510,8 @@
       "mismatch": "The departure date changed after the settlement was made for {date}. Review the settlement.",
       "ownRecordForbidden": "You cannot confirm your own end-of-service settlement. Someone else with the approval capability confirms it.",
       "stale": "The case or the deductions were edited. The figures shown are from the last save: save to recompute them.",
-      "alreadyConfirmed": "The settlement is already confirmed and cannot be changed."
+      "alreadyConfirmed": "The settlement is already confirmed and cannot be changed.",
+      "conflict": "Someone else changed this settlement after you opened it, so it was not saved or confirmed. Reload to review the latest figures; they replace what you typed here."
     },
     "eosCases": {
       "title": "End-of-service cases",

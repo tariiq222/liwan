@@ -28,6 +28,7 @@ const meta = {
       relationship_type: 'employee',
       statutory_benefits_apply: true,
       currency: 'SAR',
+      revision: 1,
     },
     canManage: true,
     editTo: '/hr/employees/3/compensation',

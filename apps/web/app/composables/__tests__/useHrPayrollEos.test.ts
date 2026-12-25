@@ -32,8 +32,8 @@ describe('end of service calls', () => {
   it('saving PUTs the case and the open deductions and replaces the cached settlement', async () => {
     const qc = new QueryClient()
     const api = vi.fn().mockResolvedValue(draft)
-    await saveHrSettlement(api, qc, 3, { case: 'resignation', open_deductions: 300 })
-    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement', { method: 'PUT', body: { case: 'resignation', open_deductions: 300 }, schema: expect.anything() })
+    await saveHrSettlement(api, qc, 3, { case: 'resignation', open_deductions: 300, revision: 0 })
+    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement', { method: 'PUT', body: { case: 'resignation', open_deductions: 300, revision: 0 }, schema: expect.anything() })
     expect(qc.getQueryData<HrSettlement>(hrPayrollKeys.settlement(3))?.state).toBe('draft')
   })
 
@@ -42,9 +42,9 @@ describe('end of service calls', () => {
     qc.setQueryData(hrPayrollKeys.settlement(3), draft)
     let answer!: (value: HrSettlement) => void
     const api = vi.fn(() => new Promise<HrSettlement>((resolve) => { answer = resolve }))
-    const pending = confirmHrSettlement(api as never, qc, 3)
+    const pending = confirmHrSettlement(api as never, qc, 3, 2)
     await Promise.resolve()
-    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement/confirm', { method: 'POST', body: {}, schema: expect.anything() })
+    expect(api).toHaveBeenCalledWith('/api/v1/hr/payroll/eos/3/settlement/confirm', { method: 'POST', body: { revision: 2 }, schema: expect.anything() })
     expect(qc.getQueryData<HrSettlement>(hrPayrollKeys.settlement(3))?.state).toBe('draft')
     answer(confirmed)
     await pending
@@ -55,7 +55,7 @@ describe('end of service calls', () => {
     const qc = new QueryClient()
     qc.setQueryData(hrPayrollKeys.settlement(3), draft)
     const api = vi.fn().mockRejectedValue(new Error('transition_forbidden'))
-    await expect(confirmHrSettlement(api, qc, 3)).rejects.toThrow('transition_forbidden')
+    await expect(confirmHrSettlement(api, qc, 3, 2)).rejects.toThrow('transition_forbidden')
     expect(qc.getQueryData<HrSettlement>(hrPayrollKeys.settlement(3))?.state).toBe('draft')
   })
 

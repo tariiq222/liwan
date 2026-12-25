@@ -4,9 +4,9 @@ from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 
 
 def split_revision(payload, *, minimum=1):
-    """``(revision, other keys)`` of a revision-checked payroll settings write; 422 when the revision is missing.
+    """``(revision, other keys)`` of a revision-checked payroll write; 422 when the revision is missing.
 
-    A stored row starts at revision 1; a company singleton that was never saved is revision 0 (``minimum=0``).
+    A stored row starts at revision 1; a row that was never saved is revision 0 (``minimum=0``).
     """
     revision = payload.get('revision')
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < minimum:
@@ -25,8 +25,8 @@ def require_revision(record, revision, message):
         raise ApiError(409, 'conflict', message)
 
 
-def parse_delete_revision(payload):
-    """The revision of a DELETE: its JSON body carries ``revision`` and nothing else."""
+def parse_revision_only(payload):
+    """The revision of a DELETE or a confirmation: its JSON body carries ``revision`` and nothing else."""
     revision, rest = split_revision(payload)
     reject_unknown(rest, ())
     return revision

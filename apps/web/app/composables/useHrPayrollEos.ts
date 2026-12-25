@@ -7,6 +7,7 @@ import {
   HrEosEstimateSchema,
   HrEosProvisionListSchema,
   HrEosProvisionResultSchema,
+  HrPayrollRevisionSchema,
   HrSettlementSchema,
   type HrEosCase,
   type HrEosCaseMapWrite,
@@ -49,8 +50,9 @@ export async function saveHrSettlement($api: Api, qc: QueryClient, employeeId: n
   return settlement
 }
 
-export async function confirmHrSettlement($api: Api, qc: QueryClient, employeeId: number) {
-  const settlement = await $api(`${settlementPath(employeeId)}/confirm`, { method: 'POST', body: {}, schema: HrSettlementSchema })
+/** The confirmation carries the revision the approver read: a settlement changed since answers 409. */
+export async function confirmHrSettlement($api: Api, qc: QueryClient, employeeId: number, revision: number) {
+  const settlement = await $api(`${settlementPath(employeeId)}/confirm`, { method: 'POST', body: HrPayrollRevisionSchema.parse({ revision }), schema: HrSettlementSchema })
   qc.setQueryData(hrPayrollKeys.settlement(employeeId), settlement)
   return settlement
 }
@@ -102,7 +104,7 @@ export function useSaveHrSettlement(employeeId: MaybeRefOrGetter<number>) {
 export function useConfirmHrSettlement(employeeId: MaybeRefOrGetter<number>) {
   const qc = useQueryClient()
   const { $api } = useApi()
-  return useMutation({ mutationFn: () => confirmHrSettlement($api, qc, toValue(employeeId)) })
+  return useMutation({ mutationFn: (revision: number) => confirmHrSettlement($api, qc, toValue(employeeId), revision) })
 }
 
 export function useHrEosCases() {

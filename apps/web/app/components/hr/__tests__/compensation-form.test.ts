@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { HrCompensationWriteSchema } from '@liwan/contracts'
 import { ApiError } from '../../../composables/useApi'
+import { usePayrollConflict } from '../../../composables/usePayrollConflict'
 import { saveErrorMessage } from '../../../utils/formFeedback'
 import { parseMoneyInput } from '../../../utils/moneyInput'
 import { payrollFieldError } from '../../../utils/payrollErrors'
@@ -14,7 +15,7 @@ import { payrollFieldError } from '../../../utils/payrollErrors'
 const filename = resolve(import.meta.dirname, '../payroll/CompensationForm.vue')
 const record = {
   employee: { id: 3, name: 'ليلى' }, basic_wage: 8000, housing_allowance: 2000, transport_allowance: 500, other_allowance: 0,
-  fixed_wage: 10500, iban: 'SA0380000000608010167519', bank: { id: 4, name: 'بنك' }, gosi_number: null, gosi_registration_date: null, nationality: null, relationship_type: 'employee', statutory_benefits_apply: true,
+  fixed_wage: 10500, iban: 'SA0380000000608010167519', bank: { id: 4, name: 'بنك' }, gosi_number: null, gosi_registration_date: null, nationality: null, relationship_type: 'employee', statutory_benefits_apply: true, revision: 4,
 }
 
 const asked: unknown[] = []
@@ -24,8 +25,9 @@ function load(props: { employeeId: number; compensation: typeof record | null })
   const script = compileScript(descriptor, { id: 'compensation-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const code = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
-  const reactiveProps = Vue.reactive(props)
-  const save = vi.fn(async (body: unknown) => ({ ...record, ...(body as object) }))
+  const reloadCompensation = vi.fn(async (): Promise<typeof record | null> => record)
+  const reactiveProps = Vue.reactive({ ...props, reloadCompensation })
+  const save = vi.fn(async (body: { revision: number }) => ({ ...record, ...body, revision: body.revision + 1 }))
   const emit = vi.fn()
   const bindings = {
     _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick,
@@ -34,12 +36,12 @@ function load(props: { employeeId: number; compensation: typeof record | null })
     usePayrollRelationshipItems: () => Vue.computed(() => []),
     refDebounced: (value: unknown) => value,
     useHrPayrollBanks: (search: unknown) => { asked.push(search); return { data: Vue.ref({ items: [{ id: 4, name: 'بنك', bic: null }, { id: 5, name: 'مصرف', bic: 'RJHISARI' }], total: 2 }), isFetching: Vue.ref(false) } },
-    HrCompensationWriteSchema, ApiError, saveErrorMessage, parseMoneyInput, payrollFieldError,
+    HrCompensationWriteSchema, ApiError, saveErrorMessage, parseMoneyInput, payrollFieldError, usePayrollConflict,
     focusFormField: vi.fn(),
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
   const state = component.setup(reactiveProps, { expose: () => {}, emit })
-  return { state, save, emit, props: reactiveProps }
+  return { state, save, emit, props: reactiveProps, reloadCompensation }
 }
 
 describe('CompensationForm amounts', () => {
@@ -50,7 +52,7 @@ describe('CompensationForm amounts', () => {
     await state.submit()
     expect(save).toHaveBeenCalledWith({
       basic_wage: 8500, housing_allowance: 2500, transport_allowance: 500, other_allowance: 0,
-      iban: 'SA0380000000608010167519', bank_id: 4, gosi_number: null, gosi_registration_date: null, relationship_type: 'employee', statutory_benefits_apply: true,
+      iban: 'SA0380000000608010167519', bank_id: 4, gosi_number: null, gosi_registration_date: null, relationship_type: 'employee', statutory_benefits_apply: true, revision: 4,
     })
     expect(emit).toHaveBeenCalledWith('saved', expect.anything())
   })
@@ -140,5 +142,56 @@ describe('CompensationForm amounts', () => {
     props.compensation = { ...record, basic_wage: 8200 }
     await Vue.nextTick()
     expect(state.basicWage.value).toBe('8200')
+  })
+})
+
+describe('CompensationForm revision conflicts', () => {
+  const stale = () => new ApiError(409, 'conflict', 'changed; reload before saving')
+
+  it('sends the revision the form was seeded from, not a newer one from the cache', async () => {
+    const { state, save, props } = load({ employeeId: 3, compensation: record })
+    state.basicWage.value = '9000'
+    props.compensation = { ...record, iban: 'SA4420000001234567891234', revision: 5 }
+    await Vue.nextTick()
+    await state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ basic_wage: 9000, iban: record.iban, revision: 4 }))
+  })
+
+  it('a clean form follows a refetch with its revision', async () => {
+    const { state, save, props } = load({ employeeId: 3, compensation: record })
+    props.compensation = { ...record, basic_wage: 8200, revision: 5 }
+    await Vue.nextTick()
+    await state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ basic_wage: 8200, revision: 5 }))
+  })
+
+  it('a first save sends 0 and the next one the revision of the answer', async () => {
+    const { state, save } = load({ employeeId: 4, compensation: null })
+    state.basicWage.value = '1000'
+    await state.submit()
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 0 }))
+    state.basicWage.value = '1100'
+    await state.submit()
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ basic_wage: 1100, revision: 1 }))
+  })
+
+  it('a conflict keeps what was typed and blocks saving until the user reloads', async () => {
+    const { state, save, emit, reloadCompensation } = load({ employeeId: 3, compensation: record })
+    save.mockRejectedValueOnce(stale())
+    state.basicWage.value = '9000'
+    await state.submit()
+    expect([state.conflict.value, state.errorMessage.value, state.basicWage.value]).toEqual([true, 'hrPayroll.compensation.conflict', '9000'])
+    await state.submit()
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(emit).not.toHaveBeenCalled()
+    reloadCompensation.mockRejectedValueOnce(new Error('offline'))
+    await state.reload()
+    expect([state.conflict.value, Boolean(state.reloadFailure.value), state.basicWage.value]).toEqual([true, true, '9000'])
+    reloadCompensation.mockResolvedValueOnce({ ...record, basic_wage: 8300, revision: 6 })
+    await state.reload()
+    expect([state.conflict.value, state.basicWage.value, state.dirty.value]).toEqual([false, '8300', false])
+    state.basicWage.value = '9000'
+    await state.submit()
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ basic_wage: 9000, revision: 6 }))
   })
 })
