@@ -2,7 +2,7 @@
 """HR is a base plus modules: each module's routes follow its own key, and the base answers whatever modules are held."""
 from datetime import date
 
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from .common import set_hr_feature
 from .payroll_common import PayrollCase
@@ -75,6 +75,7 @@ class TestHrModules(PayrollCase):
         }])
         cls.make_employee(cls, 'Module Officer', user=cls.officer)
         cls.payroll_reader = cls.payroll_user(cls, 'mod_payroll', ['hr.payroll.read', 'hr.employees.read'])
+        cls.custodian = cls.payroll_user(cls, 'mod_custody', ['hr.custody.manage', 'hr.employees.read'])
         cls.colleague = cls.make_employee(cls, 'Module Colleague', start=date(2023, 12, 1))
         cls.set_compensation(cls, cls.colleague, 8000, 2000)
 
@@ -151,6 +152,20 @@ class TestHrModules(PayrollCase):
         archived = self.api('POST', f"{HR}/employees/{created.json()['id']}/archive", json={})
         self.assertEqual(archived.status_code, 200, archived.text)
 
+    def test_employee_documents_and_accounts_work_with_every_module_off(self):
+        for key in MODULE_ROUTES:
+            set_hr_feature(self, key, False)
+        self._login(self.officer)
+        for path in ('/api/v1/documents/employee/me', f'/api/v1/document-contexts/employee/{self.colleague.id}'):
+            with self.subTest(path=path):
+                self._assert_reads(path)
+        admin = new_test_user(
+            self.env, login='mod_access', password='mod_access_pass_123',
+            groups='liwan_core.group_access_admin,liwan_core.group_employee',
+        )
+        self._login(admin)
+        self._assert_reads('/api/v1/admin/employee-accounts/candidates')
+
     # --- retained reads -----------------------------------------------------------------------------------
 
     def test_retained_leave_is_read_and_never_written(self):
@@ -162,6 +177,21 @@ class TestHrModules(PayrollCase):
         for method, path in LEAVE_WRITES:
             with self.subTest(route=f'{method} {path}'):
                 self._assert_locked(method, path)
+
+    def test_every_other_retained_module_is_read_and_never_written(self):
+        for key, (read, (method, write)) in MODULE_ROUTES.items():
+            if key in ('hr.leave', 'hr.payroll'):
+                continue
+            for module in MODULE_ROUTES:
+                set_hr_feature(self, module)
+            self._login(self.custodian if key == 'hr.custody' else self.officer)
+            with self.subTest(module=key):
+                # With the module on, the same write gets past the capability check, so the 403 below is the lock.
+                opened = self.api(method, write, json={})
+                self.assertNotEqual(opened.status_code, 403, f'{method} {write}: {opened.text[:200]}')
+                set_hr_feature(self, key, False, retained=True)
+                self._assert_reads(read)
+                self._assert_locked(method, write)
 
     def test_retained_payroll_is_read_while_leave_is_fully_off(self):
         paths = (
