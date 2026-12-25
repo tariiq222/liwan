@@ -174,8 +174,10 @@ Owner rule: a paid deal whose setup breaks is kept 72 hours with the team alerte
 mark; it does not refund (the billing bridge reads the mark).
 
 - `delivery_failed_at`: set (to the current moment, never to the caller's `reported_at`) by a `failed` state while no clock runs.
-  Only `delivered` stops it: a repeated `failed` or a `pending` retry keeps the original start, and so does ending the
-  subscription. It is maintained in `write()`, so any path that changes `delivery_state` follows the clock. A subscription created
+  `delivered` stops it: a repeated `failed` or a `pending` retry keeps the original start, and so does ending the
+  subscription, which sets `delivery_state` to `failed` while the clock runs: no report counts after the end, so a retry that was
+  pending can no longer succeed, and an ended subscription whose delivery was still failing reads `failed` (in its `subscription.ended`
+  event too). Money that arrives after the end may stop it too (below). It is maintained in `write()`, so any path that changes `delivery_state` follows the clock. A subscription created
   `pending` has none.
 - **`refund_due_at`** (datetime, null unless marked) and its computed boolean **`refund_due`** are the state other addons read.
   `DELIVERY_REFUND_HOURS = 72` lives in `models/subscription_integration.py`.
@@ -187,13 +189,41 @@ mark; it does not refund (the billing bridge reads the mark).
   act outward (notice audience `team`), and one `alert` row in the log. A delivery that arrives before the timers run leaves no
   alert.
 - The hourly timer (`_liwan_run_timers`, same lock and savepoint) calls `_liwan_settle_delivery_clock` for every live
-  subscription and for every ended one whose clock runs and is not marked: when 72 hours have passed since `delivery_failed_at`
-  (`>=`) and `refund_due_at` is null, with a charge settled `paid` and not refunded it sets `refund_due_at` once, writes a
-  `refund_due` log row and alerts the team (`refund_due`); with none it alerts once that there is nothing to refund
-  (`delivery_unpaid`) and marks nothing (a payment that arrives later is marked at the next run). An ended subscription with
+  subscription and for every ended one whose clock runs, also when late money marked it already (below): when 72 hours have
+  passed since `delivery_failed_at` (`>=`) and `refund_due_at` is null, with a charge settled `paid` and not refunded, or prepaid money that is held
+  (prepaid money, below), it sets `refund_due_at` once, writes a
+  `refund_due` log row and alerts the team (`refund_due`); with none it alerts once that no payment is left to refund
+  (`delivery_unpaid`) and marks nothing (a payment that arrives later on a live subscription is marked at the next run). An ended subscription with
   nothing to refund stops its clock after that alert.
-- `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. An invoice refund that leaves
-  no paid charge clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
+- **Money that arrives after the end** is due at once: `refund_due_at` is set (kept when it was set already), one `refund_due` log
+  row (trigger `system`) is written and the team is told `payment_on_ended` in the same transaction, once per arrival (the notice
+  key is that log row). A mail that cannot be sent is logged and never undoes the payment. It arrives in two ways: an invoice is reported paid (`_liwan_report_invoice_paid()`), or a bridge hands a
+  payment over (`_liwan_receive_payment()`, under the lock), which lets the open invoice take it first and is then one arrival with
+  it. An invoice completed otherwise (its own pay link, a receipt, a credit) while a mark stands and unearned money, or prepaid money on
+  that very invoice, was held before it rings only the seller (`payment_on_ended`): the team knows already. A mark that is only left over (an accountant gave the money back by
+  hand) silences nothing. While the feature is closed the mark is made and nobody is told; when it opens the hourly
+  run sends one notice, for the last arrival, however many there were, if money is still owed (`_liwan_refund_owed_now()`, below).
+- **An invoice of a period settled by hand** that is paid after the end is settled money, not late money: no mark, no team notice,
+  only the seller's `double_payment`. When the delivery had failed (`_liwan_delivery_had_failed()`) the period was not delivered, so
+  that payment is late money like any other.
+- An automatic charge captured after the end is late money too, with one exception: when its invoice was already paid another way, the
+  charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription
+  Finance records no such payment, so nothing is marked: the team is told `charge_unknown` and the seller `unknown_payment`.
+- **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
+  invoice of an unsettled charge, and an invoice paid after the end that is not refunded. `_liwan_holds_settled_money()`: a charge
+  paid before the end and not refunded, and prepaid money on the invoice of a period settled by hand. After an end the first part is
+  always owed, the second only when the delivery had failed (`_liwan_delivery_had_failed()`), also once its clock stopped, because
+  those periods were delivered otherwise. Late money therefore stops that clock unless the second part is held; then the clock goes on until that part is refunded, and `refund_due` is sent
+  when the 72 hours are over although the mark exists already. `_liwan_refund_owed_now()` is what the notice of late money and the
+  mark that comes back ask: all that is owed, without the second part while that clock runs, which announces it itself.
+- The hourly run never drops a mark: what an accountant does by hand may be undone. A refund that was recorded
+  (`_liwan_payment_given_back()`) or reported (`_liwan_report_invoice_refunded()`) clears it when nothing is left.
+- A mark that a refund cleared comes back when money is owed again, such as a payout the bank rejected: the next hourly run
+  marks it from then on and tells the team (`_liwan_restore_late_marks()`, which locks only a subscription that owes money). After a late arrival all such money is due, older money
+  too. A subscription that no payment reached after its end is never marked this way.
+- Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
+- `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
+  nothing to give back clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
   failed keeps its clock.
 - While the feature is closed the routes refuse the reports, so the timer only holds the clocks: each one older than 68 hours is
   moved forward to 68, so at least `CLOSED_GATE_MARGIN_HOURS` (4) remain after the last hourly hold. Each row is moved in its own
@@ -247,12 +277,17 @@ who the caller is, and none uses `sudo()`.
 | `_liwan_report_invoice_voided(invoice_id)` | `applied`, `already`, `settled` or `unknown` |
 | `_liwan_report_invoice_refunded(invoice_id)` | `applied`, `already` or `unknown` |
 | `_liwan_refund_allowed()` | `{allowed, reason}` |
+| `open_payment`, `prepaid_charge_ids` | computed, empty here; the bridge that hands payments over computes whether prepaid money is open, and the charges whose invoice took some and has not given it back. Read them through `_liwan_held_payments()`, which reads them again |
+| `_liwan_apply_prepayment()` | hook, nothing here; the bridge settles the invoice of the unsettled charge with the prepaid money |
+| `_liwan_receive_payment()` | after a payment was handed over: the open invoice takes it, and after the end it is marked and told |
+| `_liwan_payment_given_back()` | after such money was refunded: drops a refund mark with nothing left |
 
 No report runs the timers first and none raises for a business state; an id that is not a positive integer answers `unknown`.
 
 - **Paid.** Moves the coverage as above. After a manual cover of the same period it only stamps the charge `paid`, moves
-  nothing and rings the seller (`double_payment`). On an ended subscription it stamps the charge, marks `paid_on_ended` and
-  rings the seller (`payment_on_ended`; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
+  nothing and rings the seller (`double_payment`). That holds after the end too, unless the delivery had failed. Any
+  other payment on an ended subscription stamps the charge `paid_on_ended`, marks the refund as due and tells the team
+  (`payment_on_ended`, see the refund clock; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
 - **Voided.** An unsettled charge loses its invoice, its invoice day and the grace clock; the voided number stays in the log. A
   settled charge changes nothing and the seller is told.
 - **Refunded.** Only a charge settled `paid` is refunded; any other answers `unknown`, changes nothing and rings the seller. The
@@ -261,8 +296,9 @@ No report runs the timers first and none raises for a business state; an id that
 ### Refund policy
 
 `_liwan_refund_allowed()` is `within_founding` while today is before `founding_ends_on` (strictly), `payment_on_ended` while a
-charge marked `paid_on_ended` is not refunded, `delivery_failed` while `refund_due_at` is set (see the
-[refund clock](#refund-clock-of-a-failed-delivery)) and a charge settled `paid` is not refunded, and otherwise not allowed
+charge marked `paid_on_ended` is not refunded, or while money that arrived after the end made the mark and is still held,
+`delivery_failed` while `refund_due_at` is set and anything else is left to give back (see the
+[refund clock](#refund-clock-of-a-failed-delivery)), and otherwise not allowed
 (`after_founding`). They are judged in that order: `payment_on_ended`, `within_founding`, `delivery_failed`. The founding window never moves with a
 re-anchor.
 
@@ -332,8 +368,9 @@ never moves a date already stored.
 
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
-it and sends its due notices inside a savepoint, commits in batches, and does nothing while the feature is off. The seller
-actions call `_liwan_settle_timers()` under the row lock at their start. A subscription that fails is logged and the rest go on.
+it and sends its due notices inside a savepoint, and commits in batches. It does the same for two kinds of ended subscriptions: one
+whose delivery clock runs, and one with a refund due. While the feature is off it only holds
+the delivery clocks. The seller actions call `_liwan_settle_timers()` under the row lock at their start. A subscription that fails is logged and the rest go on.
 
 ## Notices
 
@@ -342,11 +379,11 @@ notice idempotent. The customer is mailed (Arabic then English, through `liwan.m
 outward, the setting is on and the customer has a deliverable address: `founding_ending` (two steps before the first billing
 day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_ending` (two steps) and `ended` (also sent by
 the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
-the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `payment_on_ended`, `await_invoice`,
+the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `await_invoice`,
 `period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`,
 `charge_failed`. The team
 (audience `team`: the seller and the holders of `subscriptions.manage`) gets a bell each and one mail for `delivery_failed`,
-`refund_due` and `delivery_unpaid` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
+`refund_due`, `delivery_unpaid` and `payment_on_ended` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
 alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing
 invoice) also writes one `alert` row in the log.
 
