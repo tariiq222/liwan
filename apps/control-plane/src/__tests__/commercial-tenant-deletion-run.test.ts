@@ -1046,7 +1046,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await pool.query("UPDATE tenants SET status='active',operations_enabled=true WHERE id=$1", [f.tenant])
     const maintenance = { tenantId: f.tenant, operator: 'cli:alice', reason: 'Restore to yesterday', dryRun: false }
     try {
-      expect(await openMaintenance(pool, registryPath, { ...maintenance, artifactAt: null })).toEqual({ result: 'closed' })
+      expect(await openMaintenance(pool, registryPath, { ...maintenance, artifactAt: null })).toMatchObject({ result: 'closed' })
       const closed = await binding(f)
       for (let pass = 0; pass < 6; pass++) { await settle(); await run() }
       expect((await steps(f)).reinstate).toMatchObject({ state: 'failed', error_code: 'workspace_maintenance_open' })

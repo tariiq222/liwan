@@ -32,26 +32,31 @@ import { deletionPrechecks } from '../commercial/tenant-deletion-plan.js'
 import { requestDeletion } from '../commercial/tenant-deletion.js'
 import { extendTrial } from '../commercial/trial.js'
 import { pushTrialEndOn } from '../commercial/trial-checkout.js'
-import { collectUsage } from '../commercial/usage-collector.js'
+import { collectUsage, PER_TENANT_MS } from '../commercial/usage-collector.js'
 import { sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
 import { queueWorkspaceLookup, runWorkspaceLookups, WORKSPACE_LOOKUP_NOTICE_KIND } from '../commercial/workspace-lookup.js'
 import type { Config } from '../config.js'
-import { createPool, migrate, transaction } from '../db.js'
+import { createPool, migrate, QUERY_LIMIT_MS, transaction } from '../db.js'
 import { recordStatusPushed } from '../entitlements/lifecycle.js'
 import { grantPermanentEntitlement } from '../entitlements/manual.js'
 import { declareWriter, switchSource, type TenantSource } from '../entitlements/source.js'
 import { insertRelease, markApplied } from '../entitlements/store.js'
 import { moveVendorSuspension } from '../entitlements/vendor-suspension.js'
+import { BACKUP_STOP_WAIT_MS, EFFECT_KILL_GRACE_MS } from '../shared/effect-channel.js'
+import { WORKER_EFFECT_TIMEOUT_MS } from '../shared/internal-effect-protocol.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
 import { enqueueSharedJob } from '../shared/job-store.js'
 import { runSharedJob } from '../shared/job-worker.js'
 import { hostOperatorActor, publishRegistryMutation, recoverRegistry } from '../shared/registry-store.js'
+import { CAPTURE_HEARTBEAT_MS } from '../shared/odoo-adapter.js'
+import { DELETION_HEARTBEAT_MS } from '../shared/tenant-deletion-effects-runner.js'
 import { changeHosting, exportTenant } from '../shared/tenant-move.js'
+import { TENANT_STATUS_TIMEOUT_MS } from '../shared/tenant-status-runner.js'
 import { claimTenantStorage, discoverTenantStorage, requestTenantStorage, runTenantStorageDue } from '../shared/tenant-storage.js'
 import { approveOdooRestore } from '../shared/odoo-backup.js'
 import { requestRestorePublication } from '../shared/restore-publication.js'
 import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
-import { closeMaintenance, openMaintenance } from '../shared/workspace-maintenance.js'
+import { closeMaintenance, EFFECTS_OVER_AFTER_SECONDS, openMaintenance } from '../shared/workspace-maintenance.js'
 import { maintenanceOpenSql } from '../shared/workspace-maintenance-read.js'
 import { client as vendorApi, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
 import { runAdminCli } from './helpers/admin-cli.js'
@@ -82,11 +87,24 @@ describe('the maintenance predicate', () => {
   })
 })
 
+describe('how long --on waits', () => {
+  it('outlasts every effect a closed workspace may still have: one query before its start, its own limit and the time it has to stop', () => {
+    const tails = [WORKER_EFFECT_TIMEOUT_MS + EFFECT_KILL_GRACE_MS, TENANT_STATUS_TIMEOUT_MS + EFFECT_KILL_GRACE_MS, PER_TENANT_MS + EFFECT_KILL_GRACE_MS,
+      DELETION_HEARTBEAT_MS + QUERY_LIMIT_MS + EFFECT_KILL_GRACE_MS, CAPTURE_HEARTBEAT_MS + BACKUP_STOP_WAIT_MS]
+    for (const tail of tails) expect(EFFECTS_OVER_AFTER_SECONDS * 1000).toBeGreaterThanOrEqual(QUERY_LIMIT_MS + tail)
+  })
+  it('is the number the operator is told', async () => {
+    const operations = await readFile(new URL('../../../../deploy/control-plane/OPERATIONS.md', import.meta.url), 'utf8')
+    expect(operations).toContain(`only ${EFFECTS_OVER_AFTER_SECONDS} seconds after the maintenance began`)
+    expect(operations).toContain(`therefore waits ${EFFECTS_OVER_AFTER_SECONDS} seconds from the start of the maintenance`)
+  })
+})
+
 describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL)', () => {
   const name = `liwan_control_scratch_maint${hex().slice(0, 8)}`
   // One payment provider for the whole file: an attempt one test leaves is still known to the next one's reconciliation.
   const adapter = new SimulatorAdapter()
-  let pool: Pool, runtimeUrl = '', root = '', registry = '', plan: { id: string }
+  let pool: Pool, runtimePool: Pool, runtimeUrl = '', root = '', registry = '', plan: { id: string }
   const databaseUrl = (database: string) => { const u = new URL(url!); u.pathname = `/${database}`; return u.toString() }
   async function onServer(sql: string) {
     const admin = new Pool({ connectionString: databaseUrl('postgres'), max: 1 })
@@ -108,13 +126,14 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
     plan = (await api('POST', `/plans/${drafted.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Maintenance tests' })).body
     await vendorAccount(pool, ['sales_manager', 'operations'], vendor.actorUid)
     runtimeUrl = await roleUrl(url!, RUNTIME_ROLE, name)
+    runtimePool = createPool(runtimeUrl, { max: 4 })
     root = await realpath(await mkdtemp(join(tmpdir(), 'liwan-maintenance-')))
     registry = join(root, 'registry.json')
     // The registry never publishes empty, and every test has another workspace beside its own.
     await workspace()
   })
   afterAll(async () => {
-    await pool?.end()
+    await runtimePool?.end(); await pool?.end()
     await onServer(`DROP DATABASE IF EXISTS ${name}`)
     if (root) await rm(root, { recursive: true, force: true })
   })
@@ -179,6 +198,21 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
   const reopen = (tenantId: string, over: Partial<typeof who> & { outcome?: 'restored' | 'reopened' } = {}, from: Pool = pool) => closeMaintenance(from, registry, { ...who, outcome: 'reopened', ...over, tenantId })
   const off = async (...args: Parameters<typeof reopen>) => (await reopen(...args)).result
   const cli = (args: string[], env: Record<string, string | undefined> = {}) => runAdminCli(['workspace-maintenance', ...args], { databaseUrl: runtimeUrl, installationId: 'cli-maintenance-test', env: { LIWAN_TENANCY_MODE: 'shared', LIWAN_TENANT_REGISTRY_PATH: registry, ...env } })
+  /** Lets SECONDS pass for every open maintenance, by the only clock that counts: the database's. */
+  const timePasses = async (seconds: number) => { await pool.query('UPDATE workspace_maintenance SET opened_at=opened_at-make_interval(secs => $1) WHERE closed_at IS NULL', [seconds]) }
+  /** The command in this process as the runtime role, its wait replaced; what it says as `admin.ts` prints it, and how long it asked to wait. */
+  async function command(args: string[], wait: (seconds: number) => Promise<void> = timePasses) {
+    const waited: number[] = []
+    let stdout = ''
+    const context = { pool: runtimePool, config: { tenantRegistryPath: registry } as Config, out: (line: string) => { stdout += `${line}\n` }, wait: async (seconds: number) => { waited.push(seconds); await wait(seconds) } }
+    try { await workspaceMaintenance(context, args) } catch (error) { return { code: 1, stdout, stderr: `${(error as Error).message}\n`, waited } }
+    return { code: 0, stdout, stderr: '', waited }
+  }
+  /** A wait asked for this soon after the maintenance began, on a machine that may be busy. */
+  const isWhole = (seconds: number) => seconds > EFFECTS_OVER_AFTER_SECONDS - 30 && seconds <= EFFECTS_OVER_AFTER_SECONDS
+  const waiting = (w: Workspace, seconds: number) => `waiting ${seconds} seconds: what was started in tenant ${w.id} before its route was closed may still be running, do not touch its database yet\n`
+  const nowClosed = (w: Workspace) => `tenant ${w.id} is now closed for maintenance\n${HOST_CHECK}`
+  const HOST_CHECK = 'before you touch its database, check on the host that no effect is running (deploy/control-plane/OPERATIONS.md, "Before the database is switched")\n'
   const published = async () => JSON.parse(await readFile(registry, 'utf8')) as { snapshotRevision: number; targets: Record<string, unknown>[] }
   const publishedTarget = async (w: Workspace) => (await published()).targets.find(target => target.tenantId === w.slug)
   const binding = async (w: Workspace) => (await pool.query('SELECT enabled,retired,registry_revision::int AS revision FROM shared_registry_bindings WHERE control_tenant_id=$1', [w.id])).rows[0]
@@ -284,7 +318,7 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         await pushing.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [`tenant-status:${w.id}`])
         await unchangedBy(() => expect(on(w.id)).rejects.toMatchObject({ code: 'tenant_status_push_running' }))
       } finally { await pushing.query('SELECT pg_advisory_unlock_all()'); pushing.release() }
-      expect(await on(w.id)).toEqual({ result: 'closed' })
+      expect(await on(w.id)).toMatchObject({ result: 'closed' })
     })
 
     it('refuses while an accepted invitation sets a password in the workspace, and closes it once that ended', async () => {
@@ -297,10 +331,10 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       await running
       try {
         await expect(on(w.id)).rejects.toMatchObject({ code: 'tenant_admin_password_running' })
-        expect(await on(other.id)).toEqual({ result: 'closed' })
+        expect(await on(other.id)).toMatchObject({ result: 'closed' })
       } finally { finish() }
       expect(await accepted).toMatchObject({ tenant_id: w.id })
-      expect(await on(w.id)).toEqual({ result: 'closed' })
+      expect(await on(w.id)).toMatchObject({ result: 'closed' })
     })
 
     it('says to run the command again for each refusal that passes by itself, and leaves the others as they are', async () => {
@@ -340,7 +374,8 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
           expect(await publishedTarget(w)).toMatchObject({ enabled: true, registryRevision: 1 })
         })
       } finally { await holder.query('ROLLBACK'); holder.release() }
-      expect(await cli([w.id, '--on', ...cliWho])).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is now closed for maintenance\n` })
+      const closed = await command([w.id, '--on', ...cliWho])
+      expect(closed).toMatchObject({ code: 0, stderr: '', stdout: waiting(w, closed.waited[0]!) + nowClosed(w) })
     })
   })
 
@@ -356,7 +391,8 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         expect(await cli([w.id, '--off', ...say])).toEqual({ code: 0, stderr: '', stdout: `no open maintenance: tenant ${w.id}\n` })
         expect(await cli([w.id, '--on', '--artifact-time', artifact, ...say, '--dry-run'])).toEqual({ code: 0, stderr: '', stdout: `dry run: tenant ${w.id} would be closed for maintenance\n` })
       })
-      expect(await cli([w.id, '--on', '--artifact-time', artifact, ...say])).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is now closed for maintenance\n` })
+      const closed = await command([w.id, '--on', '--artifact-time', artifact, ...say])
+      expect(closed).toMatchObject({ code: 0, stderr: '', stdout: waiting(w, closed.waited[0]!) + nowClosed(w) })
       expect(await rows(w)).toEqual([{ operator: 'cli:alice', reason, artifact_at: new Date(artifact), open: true, outcome: null }])
       expect(await binding(w)).toEqual({ enabled: false, retired: false, revision: 2 })
       expect((await published()).snapshotRevision).toBe(revision + 1)
@@ -369,6 +405,7 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
         expect(again).toMatchObject({ code: 0, stderr: '' })
         expect(again.stdout).toMatch(new RegExp(`^already closed for maintenance: tenant ${w.id}, since \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z by cli:alice: O'Brien`))
         expect(again.stdout).toContain(reason)
+        expect(again.stdout.endsWith(`\n${HOST_CHECK}`)).toBe(true)
         expect(await cli([w.id, '--off', '--outcome', 'restored', ...say, '--dry-run'])).toEqual({ code: 0, stderr: '', stdout: `dry run: tenant ${w.id} would be open again (restored)\n` })
       })
       expect(await cli([w.id, '--off', '--outcome', 'restored', ...say])).toEqual({ code: 0, stderr: '', stdout: `tenant ${w.id} is open again (restored)\n` })
@@ -380,8 +417,70 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
       expect((await pool.query('SELECT issuer,actor_uid::int,reason FROM shared_registry_audit WHERE control_tenant_id=$1', [w.id])).rows).toEqual([1, 2].map(() => ({ issuer: 'operator', actor_uid: 0, reason })))
       await unchangedBy(async () => { expect(await off(w.id)).toBe('unchanged') })
       // It can be closed again, and the first maintenance stays as history.
-      expect(await on(w.id)).toEqual({ result: 'closed' }); expect(await off(w.id)).toBe('opened')
+      expect(await on(w.id)).toMatchObject({ result: 'closed' }); expect(await off(w.id)).toBe('opened')
       expect(await rows(w)).toMatchObject([{ outcome: 'restored' }, { outcome: 'reopened', artifact_at: null }])
+    })
+
+    it('--on reports success only after the wait, and holds no connection, transaction or lock during it', async () => {
+      const w = await workspace()
+      let during = -1
+      const done = await command([w.id, '--on', ...cliWho], async seconds => {
+        expect(await publishedTarget(w)).toMatchObject({ enabled: false })
+        await noBarrier()
+        expect(runtimePool.idleCount).toBe(runtimePool.totalCount)
+        during = (await pool.query("SELECT count(*)::int AS n FROM pg_stat_activity a WHERE a.datname=current_database() AND a.pid<>pg_backend_pid() AND (a.state LIKE 'idle in transaction%' OR EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory'))")).rows[0].n
+        await timePasses(seconds)
+      })
+      expect(during).toBe(0)
+      expect(done).toMatchObject({ code: 0, stderr: '', stdout: waiting(w, done.waited[0]!) + nowClosed(w) })
+      expect(done.waited.map(isWhole)).toEqual([true])
+    })
+
+    it('a wait that ends early by the database\'s clock goes on for the rest', async () => {
+      const w = await workspace()
+      let first = true
+      const { code, waited } = await command([w.id, '--on', ...cliWho], async seconds => { await timePasses(first ? seconds - 60 : seconds); first = false })
+      expect(code).toBe(0)
+      expect(waited).toHaveLength(2)
+      expect(isWhole(waited[0]!)).toBe(true)
+      expect(waited[1]).toBeGreaterThan(30)
+      expect(waited[1]).toBeLessThanOrEqual(60)
+    })
+
+    it('a repeat of an --on that was killed while it waited waits for what is left, and a dry run for nothing', async () => {
+      const w = await workspace()
+      const killed = await command([w.id, '--on', ...cliWho], async () => { throw new Error('killed') })
+      expect(killed).toMatchObject({ code: 1, stdout: waiting(w, killed.waited[0]!), stderr: 'killed\n' })
+      await timePasses(100)
+      expect(await command([w.id, '--on', ...cliWho, '--dry-run'])).toMatchObject({ code: 0, waited: [] })
+      const again = await command([w.id, '--on', ...cliWho])
+      expect(again).toMatchObject({ code: 0, stderr: '' })
+      expect(again.waited).toHaveLength(1)
+      expect(again.waited[0]).toBeGreaterThan(EFFECTS_OVER_AFTER_SECONDS - 130)
+      expect(again.waited[0]).toBeLessThanOrEqual(EFFECTS_OVER_AFTER_SECONDS - 100)
+      expect(again.stdout).toContain(waiting(w, again.waited[0]!))
+      expect(await rows(w)).toHaveLength(1)
+    })
+
+    it('reports no success when the maintenance was ended while it waited, even when another one is open by then', async () => {
+      const w = await workspace()
+      for (const reopened of [false, true]) {
+        const ended = await command([w.id, '--on', ...cliWho], async seconds => { await off(w.id); if (reopened) await on(w.id, { operator: 'cli:bob' }); await timePasses(seconds) })
+        expect(ended).toMatchObject({ code: 1, stdout: waiting(w, ended.waited[0]!),
+          stderr: 'workspace_maintenance_ended: someone ended this maintenance while the command waited; do not touch the database, run the same command again to close the workspace\n' })
+      }
+    })
+
+    it('waits by a timer of that many seconds when nothing replaces it', async () => {
+      const w = await workspace(), said: string[] = [], real = globalThis.setTimeout, waits: number[] = []
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+        if (ms === undefined || !isWhole(ms / 1000)) return real(run, ms, ...args)
+        waits.push(ms)
+        return real(() => { void timePasses(ms / 1000).then(() => run()) }, 0)
+      }) as typeof setTimeout)
+      await workspaceMaintenance({ pool: runtimePool, config: { tenantRegistryPath: registry } as Config, out: line => said.push(line) }, [w.id, '--on', ...cliWho])
+      expect(waits).toHaveLength(1)
+      expect(said.join('\n') + '\n').toBe(waiting(w, waits[0]! / 1000) + nowClosed(w))
     })
 
     it('refuses a mistyped command before it touches anything', async () => {
@@ -397,9 +496,9 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
     })
 
     it('counts the characters of a reason as the table does: an emoji is one, so an emoji and a letter are too few and a thousand emojis are not too many', async () => {
-      const w = await workspace(), say = (reason: string) => cli([w.id, '--on', '--reason', reason, '--operator', 'alice'])
+      const w = await workspace(), say = (reason: string) => command([w.id, '--on', '--reason', reason, '--operator', 'alice'])
       await unchangedBy(async () => {
-        for (const reason of ['\u{1F600}a', ' \u{1F600}\u{1F600} ', '\u{1F600}'.repeat(1001)]) expect(await say(reason)).toEqual({ code: 1, stdout: '', stderr: 'reason of 3-1000 characters required\n' })
+        for (const reason of ['\u{1F600}a', ' \u{1F600}\u{1F600} ', '\u{1F600}'.repeat(1001)]) expect(await say(reason)).toMatchObject({ code: 1, stdout: '', stderr: 'reason of 3-1000 characters required\n' })
       })
       for (const reason of ['\u{1F600}ab', '\u{1F600}'.repeat(1000)]) {
         expect(await say(reason)).toMatchObject({ code: 0, stderr: '' })
@@ -889,7 +988,7 @@ describe.skipIf(!url)('workspace maintenance (requires CONTROL_TEST_DATABASE_URL
           const query = writing.query
           let closed = false
           writing.query = (async (...args: unknown[]) => {
-            if (!closed && typeof args[0] === 'string' && args[0].startsWith('UPDATE subscriptions SET revision')) { closed = true; expect(await on(w.id)).toEqual({ result: 'closed' }) }
+            if (!closed && typeof args[0] === 'string' && args[0].startsWith('UPDATE subscriptions SET revision')) { closed = true; expect(await on(w.id)).toMatchObject({ result: 'closed' }) }
             return Reflect.apply(query, writing, args)
           }) as PoolClient['query']
           await pushTrialEndOn(writing, { id: w.order, subscription_id: w.subscription })

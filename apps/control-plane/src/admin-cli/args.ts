@@ -59,5 +59,9 @@ export function parseArgs(args: string[], spec: { positional: readonly string[];
   return { positional, reason: reason(reasonFlag), operator: operatorName(operatorFlag), dryRun, options, switches }
 }
 
-export type CliContext = { pool: Pool; config: Config; out: (line: string) => void }
+export type CliContext = {
+  pool: Pool; config: Config; out: (line: string) => void
+  /** How a command that has to wait does it; replaced only by tests. */
+  wait?: (seconds: number) => Promise<void>
+}
 export type CliCommand = (context: CliContext, args: string[]) => Promise<void>
