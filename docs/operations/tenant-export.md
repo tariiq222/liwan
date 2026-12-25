@@ -7,14 +7,14 @@ The export is built by the Odoo cron `Build the tenant data export` (every 2 min
   tenant's storage quota. The build writes the workbooks and the copied files under `work/tree/`, then packs them into
   `export.zip` in the same directory. `work/` is deleted when the export is published; `export.zip` is what is downloaded.
 - **Packing:** the last part of the build counts the files, 100,000 in a step, and then appends the tree to the zip in steps
-  of at most 512 MiB of source or 20,000 files. A single file is never split, so one larger than 512 MiB is a step of its
+  of at most 256 MiB of source or 20,000 files. A single file is never split, so one larger than 256 MiB is a step of its
   own. The directory of the zip is collected in `work/directory` and copied behind the entries by the last step, so the memory
   of a step does not grow with what is already packed. A step that is killed is cut back to the last committed part and
   repeated. The file is a valid zip only once the export is `done`.
 - **Disk:** sources and zip exist together while packing, but the packed sources are deleted at the start of the step after
   their commit, so at most one part exists twice. Before a build starts it needs free space for every stored file of the
-  tenant, plus half the database size, plus 512 MiB for that part, plus 1 GiB of margin (which also holds the directory of the
-  zip and its copy in `work/`, about 0.5 KB per file). Each packing step needs free space for its own part, at most 512 MiB.
+  tenant, plus half the database size, plus 256 MiB for that part, plus 1 GiB of margin (which also holds the directory of the
+  zip and its copy in `work/`, about 0.5 KB per file). Each packing step needs free space for its own part, at most 256 MiB.
   Below either the job fails with `insufficient_disk` and the requester gets a bell notice. Size the filestore volume for one
   finished export plus one running build. Only the latest finished export is kept; it is deleted 7 days after it finished. A
   new export deletes the previous archive only after its own result is committed, so a build that fails to finish leaves the
@@ -29,7 +29,7 @@ The export is built by the Odoo cron `Build the tenant data export` (every 2 min
   refusal and an answer without the file (304, 412, 416) write none.
 - **Time limits:** each cron run does steps of at most 20,000 rows, 100 records' files or one part of the zip and commits after
   every step. It starts no further step after 20 seconds and then triggers the next run at once, which continues from the
-  committed progress. The longest step is one part of the zip (about 25 seconds of compression), so a run stays inside Odoo's
+  committed progress. The longest step is one part of the zip (about 13 seconds of compression), so a run stays inside Odoo's
   default limits for a cron worker, 60 seconds of processor time (`limit_time_cpu`) and 120 seconds of real time
   (`limit_time_real_cron`), and no limit has to be raised. Other due jobs of the tenant and other tenants run in between. A
   step that raises is retried first thing in the next run, at the usual 2-minute interval, three times, then the job fails

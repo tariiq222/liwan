@@ -25,7 +25,7 @@ TREE = f'{WORK}/tree'
 DIRECTORY = f'{WORK}/directory'
 # One part ends at whichever limit comes first, so neither big files nor many small ones outlast a cron run. A file is
 # never split: one larger than the limit is a part of its own (the build step before this one holds each file in memory).
-STEP_BYTES = 512 << 20
+STEP_BYTES = 256 << 20
 STEP_FILES = 20_000
 # Files counted by one planning step: with a directory per record that is about 10 s of processor time.
 PLAN_FILES = 100_000
@@ -106,7 +106,7 @@ def run_step(build, state):
     """Append the next part, update ``state`` and return True while parts remain.
 
     The sources of the committed parts must be deleted already. The last step raises unless as many files and bytes were
-    packed as were planned.
+    packed as were planned and no file is left over.
     """
     tree = build / TREE
     part = next(_parts(exported_files(tree)), None)
@@ -117,7 +117,7 @@ def run_step(build, state):
         _append_part(zipped, directory, tree, part, state)
         more = state['part'] < state['steps']
         if not more:
-            _close_zip(zipped, directory, state)
+            _close_zip(zipped, directory, tree, state)
         for stream in (zipped, directory):
             stream.flush()
             os.fsync(stream.fileno())
@@ -164,9 +164,12 @@ def _append_part(zipped, directory, tree, part, state):
     )
 
 
-def _close_zip(zipped, directory, state):
+def _close_zip(zipped, directory, tree, state):
     """Copy the directory records of every part behind the entries and write the records that end a zip."""
-    if (state['packed_files'], state['packed_bytes']) != (state['files'], state['bytes']):
+    # A file added after the planning can take the place of a planned one of the same size: the totals agree, but the last
+    # planned file is left over.
+    left_over = next(exported_files(tree, state['cursor']), None)
+    if left_over or (state['packed_files'], state['packed_bytes']) != (state['files'], state['bytes']):
         msg = f'tenant export: the zip holds other files than planned: {state}'
         raise ValueError(msg)
     count, offset, size = state['files'], state['offset'], state['directory']

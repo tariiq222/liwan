@@ -184,6 +184,19 @@ class TestTenantExportPack(BaseCase):
             with self.assertRaises(ValueError):
                 self.finish(self.build, state)
 
+    def test_a_file_added_after_the_plan_never_takes_the_place_of_a_planned_one(self):
+        tree = self.build / pack.TREE
+        shutil.rmtree(tree)
+        tree.mkdir()
+        for name in ('a.txt', 'c.txt'):
+            (tree / name).write_bytes(b'same size')
+        with patch.object(pack, 'STEP_FILES', 1):
+            state = self.plan()
+            (tree / 'b.txt').write_bytes(b'same size')
+            self.assertTrue(self.step(self.build, state))
+            with self.assertRaises(ValueError):
+                self.step(self.build, state)
+
     def test_an_entry_above_the_zip64_limit_is_zip64_and_a_small_one_is_not(self):
         with patch.object(zipfile, 'ZIP64_LIMIT', 300):
             self.finish(self.build, self.plan())

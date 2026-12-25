@@ -37,7 +37,7 @@ MAX_AGE = datetime.timedelta(days=3)
 MAX_ATTEMPTS = 3
 # A run starts no further step after this many seconds and asks for the next run at once. Odoo limits a cron worker to
 # 60 s of processor time and 120 s of real time (``limit_time_cpu``, ``limit_time_real_cron``) for all the due jobs of a
-# database together. The longest step, one part of the zip, compresses 512 MiB in about 25 s, so a run ends within 45 s.
+# database together. The longest step, one part of the zip, compresses 256 MiB in about 13 s, so a run ends within 35 s.
 # The time that ``ir.cron._commit_progress`` answers is not used: it is the rest of the 10 s Odoo gives each job as a
 # minimum before it moves on, not of a limit.
 RUN_BUDGET = 20
