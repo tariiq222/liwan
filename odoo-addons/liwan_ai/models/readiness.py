@@ -32,11 +32,14 @@ class LiwanAiReadiness(models.AbstractModel):
 
     @api.model
     def _liwan_ai_user_items(self):
-        if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, USERS_READ):
+        access = self.env['liwan.access.service']
+        if not access._liwan_has_capability(self.env.user, USERS_READ):
             return []
+        # Vendor support holds its access without a role and is no person of the tenant to give one to.
         assigned = self.env['liwan.access.assignment']._read_group([('company_id', '=', self.env.company.id)], ['user_id'])
         idle = self.env['res.users'].search_count([
-            ('share', '=', False), ('company_ids', 'in', self.env.company.ids), ('id', 'not in', [user.id for [user] in assigned]),
+            ('share', '=', False), ('company_ids', 'in', self.env.company.ids),
+            ('id', 'not in', [*(user.id for [user] in assigned), *access._liwan_vendor_support_users().ids]),
         ])
         if not idle:
             return []

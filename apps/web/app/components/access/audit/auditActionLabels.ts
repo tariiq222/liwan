@@ -31,6 +31,7 @@ export const AUDIT_ACTION_LABELS: Record<AccessAuditSummary['action'], string> =
   'employee.archived_access_disabled': 'access.audit.actions.employeeArchived',
   'employee.archived_access_kept': 'access.audit.actions.employeeArchivedAccessKept',
   'support.approval_settings_changed': 'access.audit.actions.supportApprovalSettingsChanged',
+  'support.line_credentials_issued': 'access.audit.actions.supportLineCredentialsIssued',
   'role.created': 'access.audit.actions.roleCreated',
   'role.updated': 'access.audit.actions.roleUpdated',
   'role.disabled': 'access.audit.actions.roleDisabled',

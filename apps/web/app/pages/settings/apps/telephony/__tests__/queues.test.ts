@@ -108,7 +108,7 @@ const passThrough = (tag: string) => Vue.defineComponent({
   setup(_props, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) },
 })
 
-function mount(name: string, props: Record<string, unknown>, $api: ReturnType<typeof vi.fn>, locale?: 'ar' | 'en') {
+function mount(name: string, props: Record<string, unknown>, $api: ReturnType<typeof vi.fn>, locale?: 'ar' | 'en', supportLocked = false) {
   const query = fakeVueQuery()
   const i18n = createI18n({ legacy: false, locale: locale ?? 'en', messages: { ar: arTelephony, en: enTelephony } })
   const globals = {
@@ -123,6 +123,7 @@ function mount(name: string, props: Record<string, unknown>, $api: ReturnType<ty
     './linePresentation': linePresentation,
     '@/composables/useApi': { ApiError },
     '@/composables/settings/useSettingsForm': { useSettingsForm },
+    '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }) },
     '@/composables/telephony/destinationDraft': destinationDraft,
   }
   const evaluate = (code: string) => {
@@ -263,6 +264,24 @@ describe('the telephony queue form', () => {
     byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
     await screen.settle()
     expect($api.mock.calls.find(call => call[1]?.method === 'POST')![1].body).toMatchObject({ callbackEnabled: true, callbackDelaySeconds: 60, callbackPromptId: 4 })
+    screen.app.unmount()
+  })
+
+  it.each([true, false])('closes only the recording choice while support is locked (%s)', async (locked) => {
+    const $api = vi.fn(async (path: string, _options?: { method?: string; body?: TelephonyQueueWrite }) => {
+      if (path === '/api/v1/telephony/settings') return SETTINGS
+      return path === '/api/v1/telephony/settings/options' ? OPTIONS : { items: [], total: 0 }
+    })
+    const screen = mount('TelephonyQueueForm', { backTo: '/settings/apps/telephony#queues' }, $api, undefined, locked)
+    await screen.settle()
+    expect(byTestId(screen.root, 'telephony-queue-recording').props.disabled).toBe(locked)
+    expect(byTestId(screen.root, 'telephony-queue-strategy').props.disabled).toBe(false)
+    await screen.update('telephony-queue-name', 'الدعم')
+    await screen.update('telephony-queue-number', '6000')
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    const body = $api.mock.calls.find(call => call[1]?.method === 'POST')![1]!.body!
+    expect('recording' in body).toBe(!locked)
     screen.app.unmount()
   })
 

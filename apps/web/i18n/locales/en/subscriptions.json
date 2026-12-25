@@ -133,10 +133,10 @@
       "allowed": "Refund allowed",
       "notAllowed": "No refund",
       "reason": {
-        "payment_on_ended": "The payment arrived after the subscription ended, so it is refunded.",
+        "payment_on_ended": "The subscription has ended and holds a payment that is due for refund.",
         "within_founding": "It is before the first billing day, so what was paid can be refunded.",
-        "delivery_failed": "The workspace could not be delivered for 72 hours, so what was paid is refunded.",
-        "after_founding": "Billing has started, so what was paid is not refunded."
+        "delivery_failed": "The workspace could not be delivered, so what was paid is refunded.",
+        "after_founding": "The founding period is over, and this page has no payment to refund. Open customer credit is in Finance."
       }
     },
     "log": {
@@ -312,17 +312,17 @@
       "suspension_ending": "Suspended subscription about to end",
       "ended": "Subscription ended",
       "activated": "Subscription activated after payment",
-      "payment_on_ended": "Payment arrived on an ended subscription, review the refund",
+      "payment_on_ended": "The subscription has ended and holds a payment due for refund",
       "await_invoice": "No invoice for the period that is due",
       "period_mismatch": "The period does not fit the billing calendar",
       "void_after_settlement": "An invoice was voided after its period was settled",
       "unknown_payment": "A payment arrived for a voided invoice",
-      "double_payment": "Double payment: the period was covered by hand, then its invoice was paid",
+      "double_payment": "Check the invoice: its period was settled by hand, or more was paid on it than it asks",
       "refund_ignored": "Refund of an unpaid invoice ignored",
       "refund_old_period": "Refund of an older period, the subscription continues",
       "delivery_failed": "Workspace delivery failed",
       "refund_due": "Delivery has failed for 72 hours, a refund is due",
-      "delivery_unpaid": "Delivery has failed for 72 hours, nothing paid to refund",
+      "delivery_unpaid": "Delivery has failed for 72 hours, no payment is left to refund",
       "charge_failed": "The automatic renewal charge failed, the invoice is still open",
       "charge_unknown": "The result of the automatic renewal charge is not confirmed and is being checked"
     }

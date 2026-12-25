@@ -76,6 +76,7 @@ describe('manifest bell kinds', () => {
     for (const kind of ['support.approval_settings_changed', 'employee.archived_access_kept']) {
       expect(bellKindFor(kind)?.href({ id: 1 })).toBe('/settings/team/access-log')
     }
+    expect(bellKindFor('support.work_unowned')?.href({ id: 1 })).toBe('/settings/team')
     withManifests([], () => expect(bellKindFor('storage.limit_warning')?.href({})).toBe('/subscription/change'))
   })
   it('resolves a fake application kind href and title', () => {

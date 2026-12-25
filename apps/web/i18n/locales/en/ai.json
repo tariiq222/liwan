@@ -186,6 +186,7 @@
         "hint": "The key is never shown after it is saved; only its last four characters are.",
         "configured": "Saved key ending in {last4}",
         "missing": "No key",
+        "customerOnly": "Your organization's administrator chooses the provider and its key. The vendor support account does not change them.",
         "provider": "Provider",
         "providers": {
           "openai_compatible": "Other (OpenAI-compatible)"

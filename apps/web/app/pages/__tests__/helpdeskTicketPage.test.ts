@@ -1,0 +1,64 @@
+import { resolve } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import * as Vue from 'vue'
+import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+
+// The ticket page as the customer's supervisor and as vendor support: support assigns a ticket to the customer's people
+// and is never offered to take it.
+const SUPPORT_ID = 7
+const empty = Vue.defineComponent({ setup: () => () => null })
+const page = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('main', [slots.actions?.(), slots.aside?.(), slots.default?.()]) })
+const section = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('section', slots.default?.()) })
+const picker = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }) })
+const rowActions = Vue.defineComponent({ props: ['actions'], setup: props => () => Vue.h('ul', props.actions.map((action: { label: string }) => Vue.h('li', action.label))) })
+
+const ticket = {
+  id: 4, number: 'HT00004', subject: 'الطابعة معطلة', description: '', priority: '1', assignee: null, team: null, category: null, type: null, channel: null,
+  requester: { name: 'منى', kind: 'user' }, request_type: null, stage: { id: 1, name: 'جديد', closed: false }, sla: { state: 'none', deadline: null },
+  first_response: { at: null, due: null }, created_at: '2026-12-01T08:00:00Z', closed_at: null, portal_link: null, related: [], attachments: [],
+}
+
+function render(mayDecide: boolean) {
+  const component = (name: string) => [`@/components/helpdesk/${name}.vue`, { __esModule: true, default: empty }]
+  return renderShared(resolve(import.meta.dirname, '../helpdesk/[id].vue'), {}, {}, {
+    globals: {
+      useRoute: () => ({ path: '/helpdesk/4', params: { id: '4' }, query: {}, hash: '' }),
+      useAccess: () => ({ can: () => true, mayDecide: Vue.ref(mayDecide) }),
+      useMe: () => ({ me: Vue.ref({ id: SUPPORT_ID }) }),
+      useRecordListPaths: () => Vue.ref([]),
+    },
+    modules: {
+      '@liwan/ui/app/utils/formatDate': { formatDate: (value: string) => value, formatDateTime: (value: string) => value },
+      '@liwan/ui/app/utils/statusTone': { STATUS_COLOR: {} },
+      '@/composables/helpdesk/useHelpdesk': {
+        useHelpdeskAction: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+        useHelpdeskReference: () => ({ data: Vue.ref({ stages: [] }) }),
+        useHelpdeskTicket: () => ({ data: Vue.ref(ticket), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() }),
+      },
+      '@/composables/helpdesk/helpdeskKeys': { HELPDESK_LIST_PATH: '/helpdesk' },
+      '@/components/helpdesk/helpdeskStatus': { HELPDESK_PRIORITY_TONE: {}, HELPDESK_SLA_TONE: {} },
+      '@/composables/useApi': { ApiError: class extends Error {} },
+      '@/utils/recordListOrigin': { owningListBack: () => '/helpdesk', recordChildTo: (to: string) => to },
+      '@/utils/routePath': { normalizedPath: (path: string) => path },
+      ...Object.fromEntries(['HelpdeskMergeSection', 'HelpdeskOpportunityCard', 'HelpdeskThread', 'HelpdeskTicketDocuments', 'HelpdeskTicketQuotations', 'HelpdeskTicketTasks'].map(component)),
+    },
+    stubs: {
+      SharedRecordPage: page, SharedPropertiesPanel: empty, SharedRecordSection: section, SharedPersonPicker: picker, SharedRowActions: rowActions,
+      SharedRichText: empty, SharedInlineConfirm: empty, UInput: empty, USelect: empty, NuxtPage: empty,
+    },
+  })
+}
+
+describe('the helpdesk ticket page', () => {
+  it('offers the customer to take a ticket and to assign it', async () => {
+    const html = await render(true)
+    expect(html).toContain('helpdesk.record.take')
+    expect(html).toContain('data-testid="helpdesk-assignee-picker"')
+  })
+
+  it('offers vendor support to assign the ticket and never to take it', async () => {
+    const html = await render(false)
+    expect(html).not.toContain('helpdesk.record.take')
+    expect(html).toContain('data-testid="helpdesk-assignee-picker"')
+  })
+})

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AI_INPUT_TOKENS_PER_RUN_MAX, AI_MESSAGES_PER_USER_MAX, type AiSettings } from '@liwan/contracts'
 import { useSaveAiSettings } from '@/composables/ai/useAiSettings'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 
 // How far the assistant may go for every employee, inside the package: messages per employee each month (0 means only
@@ -9,6 +10,7 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ settings: AiSettings; reloadSettings: () => Promise<AiSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutateAsync: saveSettings } = useSaveAiSettings()
 
@@ -30,14 +32,14 @@ const sendModes = computed(() => (['draft_only', 'approve'] as const).map(value 
 <template>
   <SharedSettingsCard id="policy" v-bind="state" :title="t('ai.settings.policy.title')" :description="t('ai.settings.policy.hint')" :can-edit="true" data-testid="ai-settings-policy" @save="save" @revert="revert" @reload="reload">
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-      <UFormField :label="t('ai.settings.policy.perUser.label')" name="messages_per_user_monthly" :help="t('ai.settings.policy.perUser.hint')">
-        <UInputNumber id="ai-per-user" v-model="draft.messages_per_user_monthly" class="w-full" :min="0" :max="AI_MESSAGES_PER_USER_MAX" :disabled="locked" :aria-label="t('ai.settings.policy.perUser.label')" />
+      <UFormField :label="t('ai.settings.policy.perUser.label')" name="messages_per_user_monthly" :help="supportReason ?? t('ai.settings.policy.perUser.hint')">
+        <UInputNumber id="ai-per-user" v-model="draft.messages_per_user_monthly" class="w-full" :min="0" :max="AI_MESSAGES_PER_USER_MAX" :disabled="locked || supportLocked" :aria-label="t('ai.settings.policy.perUser.label')" />
       </UFormField>
       <UFormField :label="t('ai.settings.policy.inputTokens.label')" name="input_tokens_per_run" :help="t('ai.settings.policy.inputTokens.hint')">
         <UInputNumber id="ai-input-tokens" v-model="draft.input_tokens_per_run" class="w-full" :min="0" :max="AI_INPUT_TOKENS_PER_RUN_MAX" :disabled="locked" :aria-label="t('ai.settings.policy.inputTokens.label')" />
       </UFormField>
-      <UFormField :label="t('ai.settings.policy.external.label')" name="external_send" :help="t(`ai.settings.policy.external.${draft.external_send}Hint`)">
-        <USelect id="ai-external-send" v-model="draft.external_send" class="w-full" :items="sendModes" :disabled="locked" :aria-label="t('ai.settings.policy.external.label')" />
+      <UFormField :label="t('ai.settings.policy.external.label')" name="external_send" :help="supportReason ?? t(`ai.settings.policy.external.${draft.external_send}Hint`)">
+        <USelect id="ai-external-send" v-model="draft.external_send" class="w-full" :items="sendModes" :disabled="locked || supportLocked" :aria-label="t('ai.settings.policy.external.label')" />
       </UFormField>
     </div>
   </SharedSettingsCard>
