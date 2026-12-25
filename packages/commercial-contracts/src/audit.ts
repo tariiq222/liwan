@@ -42,6 +42,7 @@ export const AUDIT_ACTIONS = [
   'transfer.approved', 'transfer.recorded', 'transfer.rejected',
   'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
   'workspace.lookup.mailed',
+  'workspace_maintenance.closed', 'workspace_maintenance.opened',
   'workspace_backup.failed', 'workspace_backup.finished', 'workspace_backup.requested', 'workspace_backup.started',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]

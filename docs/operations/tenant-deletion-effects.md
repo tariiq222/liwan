@@ -30,7 +30,7 @@ A mutating stage asks for a permit (`{"permit": "<stage>"}` on stdout, `{"procee
 
 | Stage | What it does |
 | --- | --- |
-| `verify` | Cheap and read-only (one maintenance query plus one identity query). Returns one verdict, `ok`, `refused` or `absent`, with the facts that decided it. A refusal is returned (`verdict: refused`, `code`), not raised, so the control plane can log every fact; plan and name errors still raise. Use it as the pre-commit gate: proceed only on `ok`. On `absent` it also returns `remaining`, the copies this host still holds; `finish` uses that as the last proof (see "The copies a release leaves"). |
+| `verify` | Cheap and read-only (one maintenance query plus one identity query). Returns one verdict, `ok`, `refused` or `absent`, with the facts that decided it. A refusal is returned (`verdict: refused`, `code`), not raised, so the control plane can log every fact; plan and name errors still raise. Use it as the pre-commit gate: proceed only on `ok`. On `absent` it also returns `remaining`, the copies this host still holds of the kinds listed in [`verify` output](#verify-output); `finish` uses that as the last proof, for those kinds only (see "The copies a release leaves"). |
 | `stamp_marker` | Backfills `liwan.control.tenant_id` for a tenant provisioned before the marker existed. See "The tenant marker". |
 | `drop_database` | Proves identity (below), asks the permit `drop-database`, proves it again, then writes the **stamp** (`COMMENT ON DATABASE` carrying `liwan-drop <request id> <plan digest>`), closes the database the way provisioning closes it (`REVOKE CONNECT` from `PUBLIC` and the application role, `ALLOW_CONNECTIONS false`, terminate sessions), then drops the release's snapshot of the database and then the database itself, each with `DROP DATABASE ... WITH (FORCE)`, and observes that both are gone. When the database is already absent the snapshot is still dropped, under the same permit. A refused identity leaves the snapshot alone. **Resume:** a database that refuses connections whose stamp equals this request and plan digest was fenced by an earlier run after identity was proven; identity is not read again (it cannot be) and the run continues to the drop. A fenced database with no stamp or another stamp is refused (`database_fence_unproven`); a stamp on a database that still accepts connections is ignored and identity is read as usual. The stamp is read from the maintenance database (`shobj_description`), never from inside the tenant database. |
 | `remove_filestore` | Refuses while the database still exists. Handles three directories under one permit: `<dataDir>/filestore/<database>` and its copies `<database>.pre` and `<database>.failed`. All three are observed first, so a link, an ambiguous name or a missing `filestore/` refuses before anything is removed. Resolves each strictly (`dataDir` is `/var/lib/odoo` inside the container, see below), renames it to `<database>.deleting-<request id>`, removes it, observes. A leftover renamed directory from a crashed run is finished (`state: resumed`). The tenant export archive lives inside the filestore and goes with it (counted as `exportFiles`). |
@@ -82,10 +82,10 @@ Any other failure is reported as `tenant_drop_failed` with no detail.
   fenced?: bool,               // a database that already refuses connections
   checks?: { baseUrl: bool, baseUrlFrozen: bool, profileCount: int, profile: bool,
              company: bool, marker: 'match' | 'missing' | 'mismatch' },
-  remaining?: [word] }         // on absent only, and always there then: what this host still holds
+  remaining?: [word] }         // on absent only, and always there then: the kinds listed below that this host still holds
 ```
 
-`remaining` holds any of these words, and an empty list is the only answer that means nothing is left:
+`remaining` holds any of these words. An empty list is the only answer that means none of the kinds listed here is left. It says nothing about the kinds under "Not covered yet" ([below](#the-copies-a-release-leaves)):
 
 | Word | What is still there | Where it is looked up |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Any other failure is reported as `tenant_drop_failed` with no detail.
 | `restore_work` | `<stateDir>/.restore-original-<database>-*`: the decrypted artifact of a killed `restore-original` | the state directory |
 | `release_work` | a release run that names this database in its copies marker, so its root-only work folder may hold a plain dump; or markers that are not provably the release's own (a link, another owner than root, writable by group or other, not of the expected shape, unreadable) | `<stateDir>/release-copies/*.json` |
 
-A lookup that cannot run raises its code (for example `path_symlink` for a link planted as a copy, `path_invalid` for an unreadable directory). It never reads as an empty list. A data directory of the `odoo` service without its `filestore/` is such a case (`path_invalid`): the volume may not be mounted, so it proves nothing. `remove_filestore` refuses it too, and its step retries. Only the restore stack may have no `filestore/`, because it has none before its first restore. The words for the copies (`release_snapshot`, `filestore_pre`, `filestore_failed`) come from two tables in the drop effect, `DATABASE_COPIES` and `FILESTORE_COPIES`, that the removal and the proof both walk; `filestore` is the live directory itself. A new kind of copy is one row there, plus its word in `DATABASE_COPY_WORDS` of `tenant-deletion-run.ts` when it is a database.
+A lookup that cannot run raises its code (for example `path_symlink` for a link planted as a copy, `path_invalid` for an unreadable directory). It never reads as an empty list. A data directory of the `odoo` service without its `filestore/` is such a case (`path_invalid`): the volume may not be mounted, so it proves nothing. `remove_filestore` refuses it too, and its step retries. Only the restore stack may have no `filestore/`, because it has none before its first restore. The words for the copies (`release_snapshot`, `filestore_pre`, `filestore_failed`) come from two tables in the drop effect, `DATABASE_COPIES` and `FILESTORE_COPIES`, that the removal and the proof both walk; `filestore` is the live directory itself. A new kind of copy is one row there, plus its word in `DATABASE_COPY_WORDS` of `tenant-deletion-run.ts` when it is a database. The copy that `deploy.restore prepare` makes is the exception. Its database `liwan_copy_<digest>` is a template database from its `CREATE` on (`IS_TEMPLATE true`), PostgreSQL refuses to drop a template, and the removal here is a plain `DROP DATABASE ... WITH (FORCE)`. `drop_template_script` in `deploy/backup/tenant_restore.py` takes the mark off first. So it is not a plain row, and until the proof knows it an operator looks for it with `deploy.restore status` and removes it with `discard --copy`.
 
 `ok` with `fenced: true` means an earlier run of this request fenced it (resume); `checks` is absent then. `company` is a fact only, never a reason to refuse while `marker` is `match`.
 
@@ -150,8 +150,18 @@ Left by decision, and not in `remaining`:
 **Not covered yet**, and not in `remaining` either. These can hold a deleted workspace's data after the final mail; covering them is a follow-up:
 
 - captures in a directory store, where one is configured: the paths in `LIWAN_RELEASE_BACKUP_STORE_ROOT` (`/etc/liwan-release/<env>.env`) and `LIWAN_TENANT_BACKUP_STORE_ROOT` (`/etc/liwan/tenant-backup.env`). They are encrypted, and no deletion purges them;
+- the restored copy of a finished `deploy.restore prepare`: the database `liwan_copy_<digest>`, its filestore and its state file `<stateDir>/restore-copy-<digest>.json`;
+- what a killed `deploy.restore prepare` left: the decrypted artifact under `<stateDir>/.restore-copy-<digest>-*`, the state file, and possibly a partial database and filestore of the same name;
 - `/var/lib/liwan-tenant-backup/work` (`LIWAN_TENANT_BACKUP_WORK_ROOT`), the work folder of the backup timer: a capture that was killed can leave a plain dump there in `capture-*`, and nothing removes it but an operator;
 - `<pool state>/runs/<commit>/backup` of a run that was captured by a release tool older than the copies marker, if that run could not remove it: `finish` sees only the marker, and there is none. The list below finds it.
+
+For both cases of `deploy.restore`, run `python3 -B -m deploy.restore status`. `orphan: true` means only that the registry no longer binds the tenant to the database the copy was made from. Read `tenant_state` in the same row before you remove anything:
+
+- `retired`: the workspace is deleted or being deleted. Remove the copy with `discard --copy` for the tenant the row names;
+- `unbound`: the registry does not hold the tenant, for example after `tenant-hosting --to dedicated`. The workspace can still live on another host;
+- `bound_to_another_database`: the workspace lives, in another database.
+
+In the last two, find out first whether the copy is still needed. A killed `prepare` shows as `preparing`, like one that is still running. A row in state `unproven` is not proven to be a copy these commands made and is looked into by hand. The commands and the states are in [Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore). The two checks to make before a deletion completes are in the [runbook](saas-commercial-runbook.md), under `finish`.
 
 ### Workspaces deleted before this check existed
 
@@ -174,9 +184,10 @@ docker exec <project>-db-1 psql -U postgres -d postgres -Atc "SELECT datname FRO
 ls <LIWAN_RELEASE_ODOO_DATA_DIR>/filestore
 ls -d <pool state>/runs/*/backup
 ls -A <LIWAN_CONTROL_STATE_DIR>
+python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json
 ```
 
-A name of a deleted workspace in the first two lists is a copy of its data. A `backup` folder without a run in progress can hold a dump of any workspace of that release, and a `.restore-original-<database>-*` folder holds one of that database. Removing what is found is a separate, authorized action.
+A name of a deleted workspace in the first two lists is a copy of its data. A `backup` folder without a run in progress can hold a dump of any workspace of that release, and a `.restore-original-<database>-*` folder holds one of that database. A row of the last command with `tenant_state: retired` is a restored copy of a deleted workspace, finished or not; `orphan: true` alone does not say that ([above](#the-copies-a-release-leaves)). Removing what is found is a separate, authorized action.
 
 ## Off-site backups
 
@@ -293,6 +304,8 @@ Network: `liwan-effect@.service` allows only loopback (`IPAddressDeny=any`, `IPA
 ## What is never touched
 
 The reservation files under `<stateDir>/reservations/` (the tombstone that prevents reuse of the name), the registry row, the control-plane database and its backups, any database or directory whose name does not follow from the plan, `grace.json`, `unsettled-copies.json` and the rest of the release's state, the marks a release writes beside the copies (`filestore/.liwan-copies-*` and `public.liwan_release_copies` in the database `postgres`), `.restore-original-*` and `release-copies/` (only read), other tenants' prefixes in the bucket.
+
+What a `deploy.restore prepare` left on the host is not touched either. After a finished run that is the database `liwan_copy_<digest>`, its filestore and its state file. After a killed run it can be the decrypted artifact `.restore-copy-<digest>-*` in the state directory, the state file and a partial copy. Both keep the customer's data until `python3 -B -m deploy.restore discard --copy` is run for the tenant, which still works after the deletion. `python3 -B -m deploy.restore status` shows such a copy with `orphan: true` ([Restore one workspace on a shared host](../../deploy/OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)).
 
 ## File removal inside the containers
 

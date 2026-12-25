@@ -21,7 +21,7 @@ from deploy.backup.keyring import KEY_ID_ENVIRONMENT_VARIABLE, KEYRING_ENVIRONME
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE
 from deploy.backup.recover import PinnedArtifact, require_pinned, strict_json
 from deploy.backup.store import build_store
-from deploy.backup.tenant_restore import load_runtime_config
+from deploy.restore.stack import load_runtime_config
 from deploy.release import databases
 from deploy.release.common import EXIT_HALTED, EXIT_REFUSED, CommandFailed, ReleaseError, read_env_file, sync_mkdir
 

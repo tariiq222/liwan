@@ -10,6 +10,7 @@ import { declareWriter, onSharedRuntime } from '../entitlements/source.js'
 import { insertRelease, markApplied, releaseOf, type ReleaseEntitlement } from '../entitlements/store.js'
 import { lockTenantJobs } from './job-store.js'
 import { hostOperatorActor, publishTenantMove, RegistryError, registryTargetSchema } from './registry-store.js'
+import { maintenanceOpenSql } from './workspace-maintenance-read.js'
 
 // A workspace moves to a control plane of its own in three commands: `tenant-export` reads it here, `tenant-adopt` records it there, and
 // `tenant-hosting` stops this control plane from serving it (or takes it back). They write control records only: the workspace's database,
@@ -49,13 +50,13 @@ function validExport(value: unknown): TenantExport {
   return parsed.data
 }
 
-/** Everything that decides whether a workspace may move, read in one statement. The binding's, the state's and the release's columns are null when it has none. */
-type Facts = {
+/** Everything that decides whether a workspace may move or be closed for maintenance, read in one statement. The binding's, the state's and the release's columns are null when it has none. */
+export type Facts = {
   name: string; commercial_mode: string; hosting_model: string; status: string; operations_enabled: boolean
   tenant_id: string | null; host: string | null; database_name: string | null; enabled: boolean | null; retired: boolean | null; registry_revision: number | null
   source: string | null; entitlement_status: string | null; suspension_reason: string | null; status_pushed: string | null; suspension_reason_pushed: string | null; coverage_revision: number | null
   release_id: string | null; revision_id: string | null; entitlement: ReleaseEntitlement | null
-  release_delivered: boolean; deletion_open: boolean; job_open: boolean; push_running: boolean
+  release_delivered: boolean; deletion_open: boolean; maintenance_open: boolean; job_waiting: boolean; job_stuck: boolean; storage_due: boolean; push_running: boolean
 }
 const FACTS_SQL = `SELECT t.name,t.commercial_mode,t.hosting_model,t.status,t.operations_enabled,
     b.tenant_id,b.host,b.database_name,b.enabled,b.retired,b.registry_revision::float8 AS registry_revision,
@@ -64,9 +65,11 @@ const FACTS_SQL = `SELECT t.name,t.commercial_mode,t.hosting_model,t.status,t.op
     (COALESCE(r.source='manual' AND r.authorized,false) AND NOT EXISTS (SELECT 1 FROM entitlement_releases w
       WHERE w.control_tenant_id=t.id AND w.source='manual' AND w.authorized AND w.applied_at IS NULL)) AS release_delivered,
     EXISTS (SELECT 1 FROM customers c JOIN tenant_deletion_requests d ON d.customer_id=c.id WHERE c.tenant_id=t.id AND d.state=ANY($2::text[])) AS deletion_open,
-    (EXISTS (SELECT 1 FROM shared_jobs j WHERE j.control_tenant_id=t.id AND j.state IN ('queued','running','needs_intervention'))
-      OR EXISTS (SELECT 1 FROM shared_restore_publications p WHERE p.control_tenant_id=t.id AND p.status='queued')
-      OR EXISTS (SELECT 1 FROM tenant_storage o WHERE o.control_tenant_id=t.id AND o.next_run_at IS NOT NULL)) AS job_open
+    ${maintenanceOpenSql('t.id')} AS maintenance_open,
+    (EXISTS (SELECT 1 FROM shared_jobs j WHERE j.control_tenant_id=t.id AND j.state IN ('queued','running'))
+      OR EXISTS (SELECT 1 FROM shared_restore_publications p WHERE p.control_tenant_id=t.id AND p.status='queued')) AS job_waiting,
+    EXISTS (SELECT 1 FROM shared_jobs j WHERE j.control_tenant_id=t.id AND j.state='needs_intervention') AS job_stuck,
+    EXISTS (SELECT 1 FROM tenant_storage o WHERE o.control_tenant_id=t.id AND o.next_run_at IS NOT NULL) AS storage_due
   FROM tenants t
     LEFT JOIN shared_registry_bindings b ON b.control_tenant_id=t.id
     LEFT JOIN entitlement_state s ON s.control_tenant_id=t.id
@@ -84,28 +87,38 @@ async function readFacts(client: PoolClient, tenantId: string, pushRunning: bool
 }
 
 /** One condition of a move: `code` is the refusal when `refuses` holds. */
-type Check = { code: string; refuses: (facts: Facts) => boolean }
-const NO_OPEN_DELETION: Check = { code: 'workspace_deletion_open', refuses: f => f.deletion_open }
+export type Check = { code: string; refuses: (facts: Facts) => boolean }
+const NO_OPEN_MAINTENANCE: Check = { code: 'workspace_maintenance_open', refuses: f => f.maintenance_open }
+export const NO_OPEN_DELETION: Check = { code: 'workspace_deletion_open', refuses: f => f.deletion_open }
+export const HOSTED_HERE: Check = { code: 'tenant_hosted_elsewhere', refuses: f => !onSharedRuntime(f.hosting_model) }
+export const TENANT_ACTIVE: Check = { code: 'tenant_not_active', refuses: f => f.commercial_mode !== 'saas' || f.status !== 'active' }
+export const NOT_RETIRING: Check = { code: 'tenant_retiring', refuses: f => f.retired === true }
+export const BINDING_USABLE: Check = { code: 'tenant_binding_unavailable', refuses: f => !f.enabled || f.retired === true }
+export const JOB_WAITING: Check = { code: 'tenant_job_open', refuses: f => f.job_waiting }
+export const JOB_NEEDS_INTERVENTION: Check = { code: 'tenant_job_needs_intervention', refuses: f => f.job_stuck }
+export const STORAGE_RUN_OPEN: Check = { code: 'tenant_storage_run_open', refuses: f => f.storage_due }
+export const STATUS_PUSH_RUNNING: Check = { code: 'tenant_status_push_running', refuses: f => f.push_running }
 const MANUAL_SOURCE: Check = { code: 'tenant_source_not_manual', refuses: f => f.source !== 'manual' }
 /** The vendor's full lockout, confirmed by the workspace itself: nobody works in the copy that is being moved. */
 const SUSPENSION_CONFIRMED: Check = { code: 'tenant_suspension_unconfirmed',
   refuses: f => [f.entitlement_status, f.status_pushed].some(status => status !== 'suspended') || [f.suspension_reason, f.suspension_reason_pushed].some(reason => reason !== 'vendor') }
 /** What a workspace must satisfy to leave this control plane; the export and `tenant-hosting --to dedicated` share it. */
 const MAY_LEAVE: readonly Check[] = [
-  { code: 'tenant_hosted_elsewhere', refuses: f => !onSharedRuntime(f.hosting_model) },
-  { code: 'tenant_not_active', refuses: f => f.commercial_mode !== 'saas' || f.status !== 'active' },
+  NO_OPEN_MAINTENANCE,
+  HOSTED_HERE,
+  TENANT_ACTIVE,
   { code: 'tenant_operations_unavailable', refuses: f => !f.operations_enabled },
-  { code: 'tenant_binding_unavailable', refuses: f => !f.enabled || f.retired === true },
+  BINDING_USABLE,
   NO_OPEN_DELETION,
   MANUAL_SOURCE,
   { code: 'tenant_release_not_applied', refuses: f => !f.release_delivered },
   SUSPENSION_CONFIRMED,
-  { code: 'tenant_job_open', refuses: f => f.job_open },
-  { code: 'tenant_status_push_running', refuses: f => f.push_running },
+  { code: 'tenant_job_open', refuses: f => f.job_waiting || f.job_stuck || f.storage_due },
+  STATUS_PUSH_RUNNING,
 ]
 const MAY_RETURN: readonly Check[] = [NO_OPEN_DELETION, MANUAL_SOURCE, SUSPENSION_CONFIRMED]
 
-function requireAll(checks: readonly Check[], facts: Facts): void {
+export function requireAll(checks: readonly Check[], facts: Facts): void {
   const refused = checks.find(check => check.refuses(facts))
   if (refused) throw new RegistryError(refused.code)
 }
@@ -201,10 +214,11 @@ function hostingOf(facts: Facts): Hosting {
  * The facts with every row that decides them locked. The tenant row takes the weaker lock its own update takes, because a grant holds the key
  * share of a foreign key on it. A grant takes the entitlement state before the tenant's job lock and an enqueue the tenant row before it, and so
  * does this; the claim of a queued job takes the job lock first and then the tenant row, so the two can deadlock. PostgreSQL then aborts one of
- * them with nothing written (the publication barrier comes later): run the command again. The storage row comes last: a writer of it waits for
- * no other row here, and a claim skips it while it is held.
+ * them with nothing written (the publication barrier comes later): run the command again. `workspace-maintenance` waits only
+ * briefly for each lock, so it is always the one that gives up. The storage row comes last: a writer of it waits for no other row here, and a
+ * claim skips it while it is held.
  */
-async function lockedFacts(client: PoolClient, tenantId: string): Promise<Facts> {
+export async function lockedFacts(client: PoolClient, tenantId: string): Promise<Facts> {
   await client.query('SELECT 1 FROM tenants WHERE id=$1 FOR NO KEY UPDATE', [tenantId])
   await client.query('SELECT 1 FROM customers WHERE tenant_id=$1 FOR UPDATE', [tenantId])
   await client.query('SELECT 1 FROM entitlement_state WHERE control_tenant_id=$1 FOR UPDATE', [tenantId])
@@ -223,6 +237,7 @@ export function changeHosting(pool: Pool, registryPath: string, input: MoveReque
   const { tenantId, to } = input
   return publishTenantMove<MoveOutcome>(pool, registryPath, hostOperatorActor(), input, async client => {
     const facts = await lockedFacts(client, tenantId)
+    requireAll([NO_OPEN_MAINTENANCE], facts)
     const from = hostingOf(facts)
     if (from === to) return { result: 'unchanged', change: null }
     // The hash ties the hand-over to the export the other control plane adopted.

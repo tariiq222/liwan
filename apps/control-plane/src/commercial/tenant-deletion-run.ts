@@ -260,7 +260,8 @@ async function armDeferral(ctx: Ctx, plan: DeletionPlan): Promise<Extract<Gate, 
 async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertOwned): Promise<Gate> {
   const effect = plan.effect
   const digest = planDigestOf(effect)
-  const call = (stage: DropStage, dryRun: boolean) => ctx.effects.stage({ stage, plan: effect, planDigest: digest, dryRun, assertOwned })
+  // The heartbeat of an effect is slower than most dry runs, so ownership is proven before each one too: a request withdrawn meanwhile starts no other effect in the workspace.
+  const call = async (stage: DropStage, dryRun: boolean) => { await assertOwned(); return ctx.effects.stage({ stage, plan: effect, planDigest: digest, dryRun, assertOwned }) }
   const evidence: Record<string, unknown> = {}
   try {
     const unarmed = await armDeferral(ctx, plan)
@@ -277,7 +278,9 @@ async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertO
     }
     if (verdict.verdict !== 'ok') return { defer: verdict.verdict === 'absent' ? 'database_absent' : codeOf(Error(String(verdict.code))), alert: true, evidence: { verdict: verdict.verdict, checks: verdict.checks ?? null } }
     for (const stage of DESTRUCTIVE_STAGES) await call(stage, true)
+    await assertOwned()
     await ctx.effects.purgeOffsite({ tenantId: plan.offsite.prefix, requestId: effect.requestId, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: true, assertOwned })
+    await assertOwned()
     await ctx.effects.cleanTelephony({ tenantId: effect.tenantId, requestId: effect.requestId, database: effect.database, dryRun: true, assertOwned })
   } catch (error) {
     if (error instanceof LeaseLost || (error instanceof Error && LEASE_CODES.includes(error.message))) throw new LeaseLost()
@@ -694,7 +697,7 @@ const DATABASE_COPY_WORDS = ['release_snapshot']
 const isWordList = (value: unknown): value is string[] => Array.isArray(value) && value.every(word => typeof word === 'string')
 
 /**
- * Asks the drop effect, read-only, whether the host still holds any copy of the workspace. Null only when the database is gone and the list of copies is empty; anything
+ * Asks the drop effect, read-only, whether the host still holds a copy of the workspace of a kind the effect looks for. Null only when the database is gone and the list of copies is empty; anything
  * else is a deferral with the effect's answer. An answer without the list comes from a tool that did not look for copies.
  */
 async function remainingCopies(ctx: Ctx, row: Row): Promise<Extract<Outcome, { defer: string }> | null> {
@@ -707,7 +710,7 @@ async function remainingCopies(ctx: Ctx, row: Row): Promise<Extract<Outcome, { d
   return answer.remaining.length ? waiting('files_still_present') : null
 }
 
-/** S13: once no copy of the workspace is left on the host, the request is `deleted`, the proof is the audit event, and the confirmation mail is queued for the address on record. */
+/** S13: once none of the kinds of copy that the drop effect looks for is left on the host, the request is `deleted`, the proof is the audit event, and the confirmation mail is queued for the address on record. */
 async function finish(ctx: Ctx): Promise<Outcome> {
   const seen = await currentRow(ctx)
   if (seen.state === 'deleted') return { evidence: { resumed: true } }
@@ -902,7 +905,7 @@ const AFTER_COMMIT: [TenantDeletionStepName, string, (ctx: Ctx, info: StepInfo) 
   ['purge_offsite', 'purge the off-site prefix and verify it is empty', purgeOffsite],
   ['remove_side_files', 'remove the tenant side files', ctx => dropStage(ctx, 'remove_side_files')],
   ['clean_registry_rows', 'remove the operational rows of the tenant', cleanRegistryRows],
-  ['finish', 'prove that no copy is left, mark the request deleted and queue the final mail', finish],
+  ['finish', 'prove that no copy of the kinds the drop effect looks for is left, mark the request deleted and queue the final mail', finish],
   ['anonymise_contacts', 'remove the administrator contact from the records', anonymiseContacts],
 ]
 

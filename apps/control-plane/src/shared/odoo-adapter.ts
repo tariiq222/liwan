@@ -55,7 +55,7 @@ const CAPTURE_SILENCE_MS=30*60*1000
  * for the workspace the file works out, 10 GiB of files and a 2 GiB database: 2 hours and 42 minutes. */
 const CAPTURE_LIMIT_MS=(3600+12*1024/2)*1000
 /** How often a running backup proves its lease, its person's grant and its tenant again. */
-const CAPTURE_HEARTBEAT_MS=15_000
+export const CAPTURE_HEARTBEAT_MS=15_000
 /** The gate's answer to a finished backup (`tenant_backup_effect`). */
 const captureResultSchema=z.strictObject({state:z.literal('captured'),capturedAt:z.iso.datetime({offset:true})})
 /** Non-reclaimable physical reservation + current durable claim per stage.
