@@ -67,6 +67,26 @@ class TestHelpdeskVendorSupport(LiwanHelpdeskCase):
         team = self.api('POST', TEAMS, {'name': 'Second line', 'sequence': 20})
         self.assertEqual((team.status_code, team.json()['sequence']), (200, 20), team.text)
 
+    def test_support_never_gets_the_customers_link(self):
+        """Whoever holds the link replies and closes in the customer's name."""
+        self.as_user(self.agent)
+        ticket_id = self.ticket_body()['id']
+        path = f'{TICKETS}/{ticket_id}'
+        link = self.api('GET', path).json()['portal_link']
+        token = self.env['helpdesk.ticket'].browse(ticket_id).liwan_portal_token
+        self.assertTrue(link.endswith(f'?token={token}'))
+        self.as_user(self.support)
+        answers = (
+            self.api('GET', path), self.api('GET', TICKETS), self.api('PATCH', path, {'subject': 'Printer is offline'}),
+            self.api('POST', f'{path}/assign', {'assignee_id': self.agent2.id}), self.api('GET', f'{path}/messages'),
+        )
+        for answer in answers:
+            self.assertEqual(answer.status_code, 200, answer.text)
+            self.assertNotIn(token, answer.text)
+        self.assertIsNone(answers[0].json()['portal_link'])
+        opened = self.api('GET', f"{TICKETS}/{self.ticket_body()['id']}")
+        self.assertIsNone(opened.json()['portal_link'])
+
     def test_the_ticket_sequence_rule_narrows_no_other_sequence(self):
         Sequence = self.env['ir.sequence']
         values = {'name': 'Another application', 'code': 'test.another.application', 'company_id': self.company.id}

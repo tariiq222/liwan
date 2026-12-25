@@ -86,10 +86,11 @@ def detail(ticket):
     A write answers the full detail so the screen can replace its copy at once; the attachments and the customer's link
     belong to it. The link is issued only for whoever may write the ticket, since it is their tool to send, and only
     while the customer page exists: a tenant without the portal (or with it switched off) has no link, and the ticket
-    still opens.
+    still opens. Vendor support never gets it: whoever holds it replies and closes in the customer's name.
     """
     link = None
-    if WRITE in keys(ticket.company_id):
+    support = request.env['liwan.access.service']._liwan_is_vendor_support(request.env.user)
+    if WRITE in keys(ticket.company_id) and not support:
         try:
             link = request.env['liwan.helpdesk.portal']._liwan_link(ticket)
         except MissingError:

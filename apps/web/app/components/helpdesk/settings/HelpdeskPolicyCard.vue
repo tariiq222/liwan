@@ -65,6 +65,8 @@ const stageMailItems = computed(() => props.settings.options.customer_stage_mail
 const priorityItems = computed(() => props.settings.options.priorities.map(item => ({ value: item.value, label: t(`helpdesk.priority.${props.settings.options.priority_names[item.value] ?? 'medium'}`) })))
 const stageItems = computed(() => props.stages.map(stage => ({ value: stage.id, label: stage.name })))
 const teamItems = computed(() => [{ value: NO_TEAM, label: t('helpdesk.form.none') }, ...props.teams.map(team => ({ value: String(team.id), label: team.name }))])
+// Naming the first default team stays part of the setup; changing it routes the new tickets to other people.
+const teamLocked = computed(() => supportLocked.value && props.settings.default_team_id !== null)
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading || state.value.conflict)
 </script>
 
@@ -85,8 +87,8 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
       <UFormField :label="t('helpdesk.settings.visibilityLabel')" name="helpdesk-visibility" :help="supportReason ?? t('helpdesk.settings.visibilityHint')">
         <USelect v-model="draft.visibility" class="w-full" :items="visibilityItems" :disabled="locked || supportLocked" data-testid="helpdesk-settings-visibility" />
       </UFormField>
-      <UFormField :label="t('helpdesk.settings.defaultTeam')" name="helpdesk-team">
-        <USelect :model-value="draft.default_team_id === null ? NO_TEAM : String(draft.default_team_id)" class="w-full" :items="teamItems" :disabled="locked" data-testid="helpdesk-settings-team" @update:model-value="value => { draft.default_team_id = value === NO_TEAM ? null : Number(value) }" />
+      <UFormField :label="t('helpdesk.settings.defaultTeam')" name="helpdesk-team" :help="teamLocked ? supportReason : undefined">
+        <USelect :model-value="draft.default_team_id === null ? NO_TEAM : String(draft.default_team_id)" class="w-full" :items="teamItems" :disabled="locked || teamLocked" data-testid="helpdesk-settings-team" @update:model-value="value => { draft.default_team_id = value === NO_TEAM ? null : Number(value) }" />
       </UFormField>
       <UFormField :label="t('helpdesk.settings.defaultPriority')" name="helpdesk-priority">
         <USelect v-model="draft.default_priority" class="w-full" :items="priorityItems" :disabled="locked" data-testid="helpdesk-settings-priority" />

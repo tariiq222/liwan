@@ -3,7 +3,13 @@ from odoo import Command
 from odoo.tests import tagged
 
 from .common import LiwanCrmCase
-from odoo.addons.liwan_api.tests.support_settings import PASSWORD, SupportSettingsMixin
+from odoo.addons.liwan_api.tests.support_settings import (
+    PASSWORD,
+    SupportSettingsMixin,
+    allow_support_approvals,
+)
+
+INTAKES = '/api/v1/crm/intakes'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -66,3 +72,40 @@ class TestCrmApprovalSettings(SupportSettingsMixin, LiwanCrmCase):
         }))
         self.env.invalidate_all()
         self.assertEqual((record.preset, record.discount_allowed), ('phone_packages', False))
+
+    def test_support_changes_no_owner_of_an_intake(self):
+        intake = self.env['crm.lead.intake'].create({
+            'name': 'Web', 'mode': 'server', 'source_id': self.env['utm.source'].search([], limit=1).id, 'user_id': self.agent.id,
+        })
+        self.authenticate(self.settings_support.login, PASSWORD)
+
+        def save(**values):
+            self.env.invalidate_all()
+            return self.api('PATCH', f'{INTAKES}/{intake.id}', {'revision': intake.revision, **values})
+        for owner in (self.agent2.id, None):
+            with self.subTest(owner=owner):
+                self.assert_approval_refused(save(user_id=owner))
+                self.assert_approval_refused_in_orm(
+                    lambda: intake.with_user(self.settings_support).sudo().write({'user_id': owner}),
+                )
+        self.assert_approval_refused_in_orm(intake.with_user(self.settings_support).sudo().unlink)
+        for values in ({'user_id': self.agent.id, 'name': 'Web form'}, {'active': False}, {'active': True}):
+            saved = save(**values)
+            self.assertEqual(saved.status_code, 200, saved.text)
+        self.env.invalidate_all()
+        self.assertEqual((intake.user_id, intake.name), (self.agent, 'Web form'))
+        self.assertFalse(self.support_entries())
+        allow_support_approvals(self.env)
+        changed = save(user_id=self.agent2.id)
+        self.assertEqual((changed.status_code, changed.json()['user_id']), (200, self.agent2.id), changed.text)
+        self.assertEqual(self.support_entries().after['values'], {'user_id': self.agent2.id})
+
+    def test_support_names_the_first_owner_of_an_intake(self):
+        self.authenticate(self.settings_support.login, PASSWORD)
+        body = {'name': 'Web', 'mode': 'server', 'source_id': self.env['utm.source'].search([], limit=1).id}
+        bare = self.api('POST', INTAKES, body)
+        owned = self.api('POST', INTAKES, {**body, 'name': 'Owned', 'user_id': self.agent.id})
+        self.assertEqual((bare.status_code, owned.status_code, owned.json()['user_id']), (201, 201, self.agent.id), owned.text)
+        named = self.api('PATCH', f"{INTAKES}/{bare.json()['id']}", {'revision': bare.json()['revision'], 'user_id': self.agent.id})
+        self.assertEqual((named.status_code, named.json()['user_id']), (200, self.agent.id), named.text)
+        self.assertFalse(self.support_entries())

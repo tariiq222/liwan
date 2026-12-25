@@ -1,11 +1,40 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from unittest import mock
 
+from odoo.models import MAGIC_COLUMNS
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.liwan_core.models.access_service import SUPPORT_ROLE
 from odoo.addons.liwan_core.models.account_fence import ALL_FIELDS
 from odoo.addons.liwan_core.models.approval_fence import SCOPE_FIELDS
+
+# What says who takes new work without being a settings model: ``{model: field}`` of every application that has one.
+ROUTING_FIELDS = {
+    'crm.lead.intake': 'user_id',
+    'liwan.crm.settings': 'distribution_user_ids',
+    'liwan.helpdesk.intake': 'team_id',
+    'liwan.helpdesk.request.type': 'team_id',
+    'liwan.helpdesk.settings': 'default_team_id',
+    'liwan.inbox.channel': 'department_id',
+}
+# The models a record of new work is given to, whose members then read it.
+READER_MODELS = ('res.users', 'helpdesk.ticket.team', 'liwan.inbox.department')
+
+
+def undeclared_routing(env):
+    """The ``(model, field)`` that sends new work to its readers and that vendor support could change: the fields above, and
+    any other field of an intake or a settings model that names people, a team or a department."""
+    found = {(model, name) for model, name in ROUTING_FIELDS.items() if model in env.registry}
+    found |= {
+        (model, name) for model in env.registry if model.endswith(('.intake', '.settings'))
+        for name, field in env[model]._fields.items()
+        if field.store and not field.compute and field.comodel_name in READER_MODELS and name not in MAGIC_COLUMNS
+        and env[model]._liwan_approval_declarations('_liwan_approval_fields')
+    }
+    return sorted(
+        (model, name) for model, name in found
+        if (declared := env[model]._liwan_approval_declared()) is not ALL_FIELDS and name not in declared
+    )
 
 
 def undeclared_settings(env):
@@ -49,6 +78,9 @@ class TestApprovalSettingsCensus(TransactionCase):
             undeclared_settings(self.env),
             'Set _liwan_approval_fields on the model, or _liwan_approval_exempt with the reason (liwan_core/README.md).',
         )
+
+    def test_every_field_that_routes_new_work_to_its_readers_is_declared(self):
+        self.assertFalse(undeclared_routing(self.env), 'Add the field to _liwan_approval_fields (liwan_core/README.md).')
 
     def test_every_model_with_approval_fields_answers_for_the_company_and_the_archiving_of_its_rows(self):
         self.assertFalse(

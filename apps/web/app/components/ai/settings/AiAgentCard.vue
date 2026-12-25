@@ -25,11 +25,12 @@ const { draft, state, save, revert, reload } = useSettingsForm<AiAgentSetting, D
   source: () => props.agent,
   read,
   save: async (values, latest) => {
+    // A locked save sends the memory alone: the server judges every tool and role again.
     // Roles are sent only when changed: a manager without the role catalog, or an agent kept on a role archived since,
     // still saves its other choices.
     const { role_ids: roleIds, ...rest } = values
     const rolesChanged = JSON.stringify([...roleIds].sort()) !== JSON.stringify([...props.agent.role_ids].sort())
-    const changes = props.roles !== null && rolesChanged ? values : rest
+    const changes = supportLocked.value ? { memory: values.memory } : props.roles !== null && rolesChanged ? values : rest
     const saved = await saveAgent({ key: props.agent.key, patch: { ...changes, revision: latest.revision } })
     toast.add({ title: t('ai.settings.saved'), color: 'success' })
     return current(saved)

@@ -43,9 +43,11 @@ const denied = ref(false)
 const { draft, state, save, revert, reload } = useSettingsForm<TelephonySettings, ReturnType<typeof read>>({
   source: () => settings.data.value ?? UNREAD_TELEPHONY_SETTINGS,
   read,
-  save: async (values) => {
+  save: async ({ agentStatusPolicy, ...values }) => {
+    // A locked save leaves the policy out: these settings carry no revision, so an old page would send its old value back.
+    const body = supportLocked.value ? values : { ...values, agentStatusPolicy }
     try {
-      const saved = await $api('/api/v1/telephony/settings', { method: 'PATCH', body: { ...values }, schema: TelephonySettingsSchema })
+      const saved = await $api('/api/v1/telephony/settings', { method: 'PATCH', body, schema: TelephonySettingsSchema })
       queryClient.setQueryData(TELEPHONY_SETTINGS_KEY, saved)
       return saved
     } catch (error) {

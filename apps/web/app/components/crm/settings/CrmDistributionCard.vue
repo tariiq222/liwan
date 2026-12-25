@@ -13,7 +13,8 @@ const { draft, state, save, revert, reload } = useCrmSettingsCard({
   read: ({ distribution_mode, distribution_user_ids, start_stage_mode, start_stage_id }) => (
     { distribution_mode, distribution_user_ids, start_stage_mode, start_stage_id }
   ),
-  toPatch: values => ({ values }),
+  // A locked save leaves the pool out: the server judges every name again and refuses a member archived since.
+  toPatch: ({ distribution_user_ids, ...values }) => ({ values: supportLocked.value ? values : { ...values, distribution_user_ids } }),
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)

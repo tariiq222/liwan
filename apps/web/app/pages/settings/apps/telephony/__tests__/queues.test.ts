@@ -268,7 +268,7 @@ describe('the telephony queue form', () => {
   })
 
   it.each([true, false])('closes only the recording choice while support is locked (%s)', async (locked) => {
-    const $api = vi.fn(async (path: string) => {
+    const $api = vi.fn(async (path: string, _options?: { method?: string; body?: TelephonyQueueWrite }) => {
       if (path === '/api/v1/telephony/settings') return SETTINGS
       return path === '/api/v1/telephony/settings/options' ? OPTIONS : { items: [], total: 0 }
     })
@@ -276,6 +276,12 @@ describe('the telephony queue form', () => {
     await screen.settle()
     expect(byTestId(screen.root, 'telephony-queue-recording').props.disabled).toBe(locked)
     expect(byTestId(screen.root, 'telephony-queue-strategy').props.disabled).toBe(false)
+    await screen.update('telephony-queue-name', 'الدعم')
+    await screen.update('telephony-queue-number', '6000')
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    const body = $api.mock.calls.find(call => call[1]?.method === 'POST')![1]!.body!
+    expect('recording' in body).toBe(!locked)
     screen.app.unmount()
   })
 

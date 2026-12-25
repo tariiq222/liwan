@@ -201,7 +201,8 @@ function buildPayload(): TelephonyQueueWrite {
     positionAnnouncement: form.positionAnnouncement,
     waitTimeAnnouncement: form.waitTimeAnnouncement,
     positionAnnouncementSeconds: form.positionAnnouncementSeconds,
-    recording: form.recording,
+    // A locked save leaves the choice out: a queue carries no revision, so an old page would send its old value back.
+    ...(supportLocked.value ? {} : { recording: form.recording }),
     callbackEnabled: form.callbackEnabled,
     callbackDelaySeconds: form.callbackDelaySeconds,
     callbackPromptId: form.callbackPromptId ? Number(form.callbackPromptId) : null,
