@@ -114,6 +114,7 @@ const DELETION_CHECKS = [
   'no_shared_job',
   'no_transfer_pending',
   'no_unfulfilled_order',
+  'no_workspace_maintenance',
 ] as const
 /** `check` is the locale key of the unmet check, `code` the raw code of an unknown cause; the caller translates the key and passes both as named parameters. */
 export type DeletionCodeText = { key: string; check?: string; code?: string }
