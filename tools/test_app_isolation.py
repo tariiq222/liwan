@@ -204,6 +204,17 @@ class PartsTest(Fixture):
         with mock.patch.dict(app_isolation.GROUP_COUNT, {'apps': 3}):
             self.assertEqual(app_isolation.matrix('apps', self.layers, self.addons, only=['app_b', 'app_c']), ['app_b app_c'])
 
+    @mock.patch.object(odoo_shards, 'COST_FACTOR', {})
+    def test_the_foundation_run_weighs_the_tests_of_every_foundation_module(self):
+        (self.addons / 'liwan_core/tests').mkdir(parents=True)
+        self.add_test_file(self.addons / 'liwan_core/tests/test_a.py', 70)
+        # 70 (core) + 1 (platform, which has no test) + 10 (api) outweigh app_b and app_c together, so they share a job.
+        with mock.patch.dict(app_isolation.GROUP_COUNT, {'apps': 3}):
+            groups = app_isolation.matrix('apps', self.layers, self.addons, only=['liwan_api', 'app_b', 'app_c'])
+        self.assertEqual(sorted(groups), ['app_b app_c', 'liwan_api'])
+        self.assertEqual(app_isolation._run_weight('liwan_api', self.layers, self.addons), 81)
+        self.assertEqual(app_isolation._run_weight('app_b', self.layers, self.addons), 20)
+
     def test_the_foundation_run_is_never_cut(self):
         self.add_test_file(self.addons / 'liwan_api/tests/test_b.py', 200)
         self.assertIn('liwan_api', self.runs())
@@ -305,10 +316,12 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(sorted(resolved), sorted('/%s/tests/%s' % (module, path.name)
                                                   for module in applications for path in odoo_shards.test_files(module)))
 
-    def test_finance_is_divided_over_two_jobs_that_each_install_it_alone(self):
+    def test_finance_is_divided_over_several_jobs_that_each_install_it_alone(self):
         groups = json.loads(self.output('matrix', 'apps'))
-        parts = [[run for run in group.split() if run.startswith('liwan_finance')] for group in groups]
-        self.assertEqual(sorted(run for part in parts for run in part), ['liwan_finance:1/2', 'liwan_finance:2/2'])
+        parts = [[run for run in group.split() if run.partition(':')[0] == 'liwan_finance'] for group in groups]
+        count = sum(map(len, parts))
+        self.assertGreaterEqual(count, 2)
+        self.assertEqual({run for part in parts for run in part}, {f'liwan_finance:{k}/{count}' for k in range(1, count + 1)})
         self.assertLessEqual(max(map(len, parts)), 1)
         self.assertEqual(self.output('install', 'liwan_finance'), 'liwan_finance')
 

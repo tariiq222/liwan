@@ -87,15 +87,25 @@ def standalone_matrix(layers: Path = LAYERS) -> list[str]:
     return [foundation(layers)[-1], *modules_of_rank(APP_RANK, layers)]
 
 
+def _tested_modules(module: str, layers: Path, addons: Path) -> list[str]:
+    """The modules whose tests a run of ``module`` runs: the foundation run every foundation module's, any other its own."""
+    modules = foundation(layers, addons)
+    return modules if module == modules[-1] else [module]
+
+
+def _run_weight(module: str, layers: Path, addons: Path) -> int:
+    return sum(odoo_shards.weight(tested, addons) for tested in _tested_modules(module, layers, addons))
+
+
 def _application_runs(modules: list[str], target: float, layers: Path, addons: Path) -> dict[str, int]:
     """The standalone runs of ``modules`` with their weights: a module, or the parts ``<module>:k/N`` of an application
     heavier than ``target``. The foundation run stays whole, since it tests more modules than the one it names."""
-    top = foundation(layers)[-1]
+    top = foundation(layers, addons)[-1]
     runs: dict[str, int] = {}
     for module in modules:
         weights = [] if module == top else list(odoo_shards.module_units(module, target, addons).values())
         if len(weights) < 2:
-            runs[module] = odoo_shards.weight(module, addons)
+            runs[module] = _run_weight(module, layers, addons)
         else:
             runs.update({f'{module}:{part}/{len(weights)}': value for part, value in enumerate(weights, 1)})
     return runs
@@ -106,9 +116,9 @@ def matrix(kind: str, layers: Path = LAYERS, addons: Path = ADDONS, only: list[s
     every = standalone_matrix(layers) if kind == 'apps' else modules_of_rank(BRIDGE_RANK, layers)
     modules = every if only is None else [module for module in every if module in only]
     count = GROUP_COUNT[kind]
-    runs = {module: odoo_shards.weight(module, addons) for module in modules}
+    runs = {module: _run_weight(module, layers, addons) for module in modules}
     if kind == 'apps':
-        total = sum(odoo_shards.weight(module, addons) for module in every)
+        total = sum(_run_weight(module, layers, addons) for module in every)
         count = odoo_shards.shard_count_for(sum(runs.values()), total, count)
         runs = _application_runs(modules, total / GROUP_COUNT[kind], layers, addons)
     return [' '.join(group) for group in odoo_shards.split(runs, count) if group]
@@ -200,8 +210,7 @@ def test_tags(run: str, layers: Path = LAYERS, addons: Path = ADDONS) -> str:
         if not files:
             raise IsolationError(f'{run} has no test file')
         return ','.join('/' + unit for unit in files)
-    tested = foundation(layers) if module == foundation(layers)[-1] else [module]
-    return ','.join('/' + name for name in tested)
+    return ','.join('/' + name for name in _tested_modules(module, layers, addons))
 
 
 def required(module: str, layers: Path = LAYERS, addons: Path = ADDONS) -> set[str]:
