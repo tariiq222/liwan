@@ -1,3 +1,4 @@
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { AiNoteListSchema, type AiNoteList } from '@liwan/contracts'
 
@@ -5,9 +6,9 @@ import { AiNoteListSchema, type AiNoteList } from '@liwan/contracts'
 // deleting answers the remaining list, which replaces the cache.
 const memoryKey = ['ai', 'memory'] as const
 
-export function useAiMemory() {
+export function useAiMemory(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
-  return useQuery({ queryKey: memoryKey, queryFn: () => $api('/api/ai/memory', { schema: AiNoteListSchema }), retry: false })
+  return useQuery({ enabled: computed(() => toValue(enabled)), queryKey: memoryKey, queryFn: () => $api('/api/ai/memory', { schema: AiNoteListSchema }), retry: false })
 }
 
 export function useForgetAiNotes() {

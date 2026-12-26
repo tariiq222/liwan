@@ -126,6 +126,20 @@ describe('useAiRun', () => {
     expect(fetchMock.mock.calls[2]![1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '4' })
   })
 
+  it('states the loaded company when reopening a run', async () => {
+    companyMe = { company: { id: 4 } }
+    fetchMock.mockResolvedValue(jsonResponse(404, { code: 'not_found' }))
+    await useAiRun().load('r_9')
+    expect(fetchMock.mock.calls[0]![1].headers).toEqual({ 'X-Liwan-Expected-Company-Id': '4' })
+  })
+
+  it.each(['../other', 'bad/id', 'bad%2fid', '.'])('forwards no company identity to encoded or traversal run identifier %s', async (id) => {
+    companyMe = { company: { id: 4 } }
+    fetchMock.mockResolvedValue(jsonResponse(404, { code: 'not_found' }))
+    await useAiRun().load(id)
+    expect(fetchMock.mock.calls[0]![1].headers).toEqual({})
+  })
+
   it('reloads the identity and says the company changed when the server refuses a stale tab', async () => {
     const refresh = vi.fn()
     vi.stubGlobal('refreshNuxtData', refresh)
