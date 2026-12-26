@@ -424,7 +424,9 @@ class TicketApiTest(LiwanHelpdeskCase):
         self.assertIn(other_team.id, {team['id'] for team in body['teams']})
         self.assertEqual(self.api('GET', '/api/v1/helpdesk/reference?ticket_id=999999999').status_code, 404)
         foreign = self.env['helpdesk.ticket'].with_company(self.other_company).create({
-            'name': 'Foreign', 'company_id': self.other_company.id, 'team_id': self.other_team.id,
+            'name': 'Foreign', 'description': '<p>Foreign support request.</p>',
+            'company_id': self.other_company.id, 'team_id': self.other_team.id,
+            'stage_id': self.other_team._get_applicable_stages().filtered(lambda stage: not stage.closed)[:1].id,
         })
         self.assertEqual(self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={foreign.id}').status_code, 404)
 
