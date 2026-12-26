@@ -114,7 +114,8 @@ def _require_not_final_zatca_content(invoice):
     and only hides the button; its ``button_draft`` raises in production alone. An invoice accepted (or still awaiting an
     answer after a timeout) in the sandbox could therefore be reset to draft, changed and posted again under the same
     index, which ZATCA treats as a second invoice for one ICV. The chain index is what makes the content final; a
-    rejection clears it, so a rejected invoice stays correctable.
+    rejection clears it, so a rejected invoice stays correctable. So does a test invoice that waits under a test link which
+    does not count here: ``account.move.button_draft`` takes its index away.
     """
     if not zatca_content_final(invoice):
         return

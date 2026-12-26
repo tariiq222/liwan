@@ -8,7 +8,8 @@ import * as modeSwitch from '../zatcaModeSwitch'
 import { vueBindings } from '../../../../../tests/vueBindings'
 
 // The environment section compiled with its template and rendered on the server, with the shared pieces stubbed to plain markup.
-async function render(props: { mode: 'sandbox' | 'preprod' | 'prod'; testDocuments: number }) {
+async function render({ editable = true, ...rest }: { mode: 'sandbox' | 'preprod' | 'prod'; testDocuments: number; editable?: boolean }) {
+  const props = { ...rest, editable }
   const filename = new URL('../ZatcaEnvironment.vue', import.meta.url).pathname
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'ZatcaEnvironment', inlineTemplate: true }).content
     .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?\s*$/gm, (_, names: string) => `const {${names.replace(/ as /g, ': ')}} = Vue`)
@@ -52,5 +53,17 @@ describe('ZatcaEnvironment test documents line', () => {
   it('shows no line when there is no test document', async () => {
     const html = await render({ mode: 'sandbox', testDocuments: 0 })
     expect(html).not.toContain('finance-zatca-test-documents-note')
+  })
+})
+
+describe('ZatcaEnvironment on a branch', () => {
+  it('offers the switch on the main company and explains on a branch where it is', async () => {
+    const root = await render({ mode: 'sandbox', testDocuments: 0 })
+    expect(root).toContain('data-testid="finance-zatca-mode-open"')
+    expect(root).toContain('financeGovernance.zatca.environment.resetNote')
+    const branch = await render({ mode: 'sandbox', testDocuments: 0, editable: false })
+    expect(branch).not.toContain('finance-zatca-mode-open')
+    expect(branch).toContain('financeGovernance.zatca.environment.rootOnly')
+    expect(branch).not.toContain('financeGovernance.zatca.environment.resetNote')
   })
 })

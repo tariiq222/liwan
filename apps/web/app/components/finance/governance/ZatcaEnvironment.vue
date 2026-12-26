@@ -6,14 +6,14 @@ import { zatcaErrorMessage } from './zatcaOnboarding'
 
 // The ZATCA environment of the company and, for a user who may change it, the one-way switch: choose a later environment,
 // type its exact name, acknowledge the test documents when a test environment accepted any, and for production accept the
-// responsibility split before the inline confirmation.
-const props = defineProps<{ mode: FinanceZatcaStatus['api_mode']; testDocuments: number }>()
+// responsibility split before the inline confirmation. A branch only shows the environment of its root company.
+const props = defineProps<{ mode: FinanceZatcaStatus['api_mode']; testDocuments: number; editable: boolean }>()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
 
 const targets = computed(() => nextModes(props.mode))
-const canSwitch = computed(() => can('finance.zatca.environment') && targets.value.length > 0)
+const canSwitch = computed(() => props.editable && can('finance.zatca.environment') && targets.value.length > 0)
 const open = ref(false)
 const target = ref<FinanceZatcaStatus['api_mode'] | null>(null)
 const confirmation = ref('')
@@ -28,6 +28,7 @@ const targetItems = computed(() => targets.value.map(value => ({ value, label: t
 const request = computed(() => target.value
   ? modeRequest(target.value, confirmation.value, acknowledged.value, { count: testDocumentsCount.value, acknowledged: testDocumentsAcknowledged.value })
   : null)
+const note = computed(() => props.mode === 'prod' ? 'locked' : props.editable ? 'resetNote' : 'rootOnly')
 const link = computed(() => modeErrorLink(failure.value))
 
 // The count on the page follows the server; an acknowledgement belongs to the count the user saw.
@@ -76,7 +77,7 @@ async function submit() {
 <template>
   <SharedRecordSection variant="panel" :title="t('financeGovernance.zatca.environment.title')" data-testid="finance-zatca-environment">
     <p class="font-semibold" data-testid="finance-zatca-mode">{{ t(`financeGovernance.zatca.environment.modes.${mode}`) }}</p>
-    <p class="mt-1 text-sm text-muted">{{ t(mode === 'prod' ? 'financeGovernance.zatca.environment.locked' : 'financeGovernance.zatca.environment.resetNote') }}</p>
+    <p class="mt-1 text-sm text-muted">{{ t(`financeGovernance.zatca.environment.${note}`) }}</p>
     <p v-if="testDocuments > 0 && !open" class="mt-1 text-sm text-muted" data-testid="finance-zatca-test-documents-note">{{ t('financeGovernance.zatca.environment.testDocuments.count', { count: testDocuments }, testDocuments) }}</p>
     <UButton v-if="canSwitch && !open" class="mt-3" color="neutral" variant="outline" icon="i-lucide-arrow-left-right" :disabled="!hydrated" :label="t('financeGovernance.zatca.environment.change')" data-testid="finance-zatca-mode-open" @click="start" />
     <form v-if="open" class="liwan-form mt-3" data-testid="finance-zatca-mode-form" @submit.prevent="review">

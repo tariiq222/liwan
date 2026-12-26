@@ -1,10 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from .common import dump_day, dump_ref
-from .zatca import dump_zatca_readiness
+from .zatca import TEST_LINK, dump_zatca_readiness
 from odoo.addons.liwan_finance.models.setup_service import (
     EXCHANGE_FIELDS,
     exchange_record,
 )
+from odoo.addons.liwan_finance.models.zatca_runtime import test_documents_allowed
 
 IDENTITY_FIELDS = ('vat', 'company_registry', 'street', 'city', 'state', 'country')
 ADDRESS_FIELDS = ('street', 'city', 'state', 'country')
@@ -87,8 +88,14 @@ def setup_blockers(setup):
         blockers.append('company_address_incomplete')
     zatca = setup['zatca']
     if not zatca['onboarded']:
-        blockers.append('zatca_not_onboarded')
+        test_link = any(row['state'] == TEST_LINK for row in zatca['journals'])
+        blockers.append('zatca_test_environment' if test_link else 'zatca_not_onboarded')
     return blockers
+
+
+def setup_warnings():
+    """Stable codes of what the user has to know although nothing is blocked."""
+    return ['zatca_test_documents_allowed'] if test_documents_allowed() else []
 
 
 def dump_setup(company):
@@ -101,4 +108,4 @@ def dump_setup(company):
         'zatca': dump_zatca_readiness(company),
     }
     blockers = setup_blockers(setup)
-    return {**setup, 'ready': not blockers, 'blockers': blockers}
+    return {**setup, 'ready': not blockers, 'blockers': blockers, 'warnings': setup_warnings()}

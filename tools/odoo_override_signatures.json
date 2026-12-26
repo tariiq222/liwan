@@ -592,7 +592,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 66,
+      "line": 87,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_compatible_edi_ids",
@@ -613,7 +613,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 70,
+      "line": 91,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_edi_format_ids",
@@ -634,7 +634,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 83,
+      "line": 104,
       "class": "AccountChartTemplate",
       "model": "account.chart.template",
       "method": "_setup_utility_bank_accounts",
@@ -653,7 +653,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 54,
+      "line": 59,
       "class": "AccountPartialReconcile",
       "model": "account.partial.reconcile",
       "method": "_create_tax_cash_basis_moves",
@@ -672,7 +672,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 87,
+      "line": 92,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_build_credit_warning_message",
@@ -691,7 +691,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 104,
+      "line": 109,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -719,7 +719,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 331,
+      "line": 346,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -1317,8 +1317,36 @@
     },
     {
       "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/res_company.py",
+      "line": 47,
+      "class": "ResCompany",
+      "model": "res.company",
+      "method": "_get_company_root_delegated_field_names",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/company.py",
+          "line": 311,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c06d880fa2b84d63"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_company.py",
+          "line": 111,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "9e79e0420f291475"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_runtime.py",
-      "line": 68,
+      "line": 77,
       "class": "AccountEdiFormat",
       "model": "account.edi.format",
       "method": "_is_compatible_with_journal",
@@ -1346,7 +1374,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_runtime.py",
-      "line": 101,
+      "line": 110,
       "class": "AccountEdiFormat",
       "model": "account.edi.format",
       "method": "_get_move_applicability",
@@ -1368,6 +1396,34 @@
           "decorators": [],
           "params": "self, move",
           "body_sha256": "0c2c3fbb37e622e0"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/zatca_runtime.py",
+      "line": 165,
+      "class": "AccountEdiFormat",
+      "model": "account.edi.format",
+      "method": "_check_move_configuration",
+      "stock": [
+        {
+          "module": "account_edi",
+          "file": "addons/account_edi/models/account_edi_format.py",
+          "line": 99,
+          "class": "AccountEdiFormat",
+          "decorators": [],
+          "params": "self, move",
+          "body_sha256": "bc13d4eabda0b2a3"
+        },
+        {
+          "module": "l10n_sa_edi",
+          "file": "addons/l10n_sa_edi/models/account_edi_format.py",
+          "line": 388,
+          "class": "AccountEdiFormat",
+          "decorators": [],
+          "params": "self, invoice",
+          "body_sha256": "6500ecb9c1f333fa"
         }
       ]
     },
