@@ -7,9 +7,11 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_core.testing import skip_unless_vat_checked
 
 ROOT_VAT = '300000000000003'
 NEW_VAT = '310000000000003'
+UNVERIFIABLE_VAT = '12345'
 MIGRATIONS = Path(__file__).parents[1] / 'migrations' / '19.0.1.26.0'
 BEFORE = '19.0.1.25.0'
 
@@ -114,6 +116,73 @@ class TestBranchIdentity(BranchIdentityCase):
         branch._liwan_write_company_profile({'city': 'Jeddah', 'vat': ROOT_VAT})
         self.assertEqual(self.active.city, 'Jeddah')
         self.assert_identity(self.root | self.active)
+
+    def company_editors(self):
+        """Users of the root who hold ``settings.company.manage`` without the VAT right, and the ACL of a contact manager."""
+        groups = 'liwan_core.group_employee,base.group_partner_manager'
+        home = {'company_id': self.root.id, 'company_ids': [Command.set(self.root.ids)]}
+        support = new_test_user(self.env, login='identity_support', groups=f'{groups},liwan_core.group_vendor_support', **home)
+        manager = new_test_user(self.env, login='identity_manager', groups=groups, **home)
+        # A built-in role keeps the company given to it; a custom one is bound to the company of the creating session.
+        role = self.env['liwan.access.role'].create({
+            'key': 'identity_manager', 'name_ar': 'مدير الملف', 'type': 'built_in', 'company_id': self.root.id,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ['settings.company.read', 'settings.company.manage']),
+            ]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(manager, [{'role_id': role.id, 'company_id': self.root.id}])
+        return support, manager
+
+    def test_a_company_editor_without_the_vat_right_never_changes_the_number(self):
+        for user in self.company_editors():
+            root = self.root.with_user(user).with_company(self.root)
+            for value in (NEW_VAT, False):
+                with self.subTest(user=user.login, value=value), \
+                        self.assertRaisesRegex(AccessError, 'forbidden'), self.cr.savepoint():
+                    root._liwan_write_company_profile({'city': 'Refused', 'vat': value})
+            root._liwan_write_company_profile({'city': user.login, 'vat': ROOT_VAT})
+            self.assertEqual(self.root.city, user.login)
+        self.assert_identity(self.root | self.active)
+
+    def test_a_custom_role_without_the_vat_right_reaches_the_identity_by_no_direct_write(self):
+        contact = self.env['res.partner'].create({'name': 'Identity person', 'parent_id': self.root.partner_id.id, 'type': 'contact'})
+        _support, manager = self.company_editors()
+        root = self.root.with_user(manager).with_company(self.root)
+        for values in ({'vat': NEW_VAT}, {'country_id': self.emirates.id}):
+            for record in (root, root.partner_id, contact.with_env(root.env)):
+                with self.subTest(record=record.display_name, model=record._name, values=values), \
+                        self.assertRaises(AccessError), self.cr.savepoint():
+                    record.write(values)
+            # Stock carries the number and the address of a new contact up to its parent.
+            with self.subTest(values=values), self.assertRaises(AccessError), self.cr.savepoint():
+                root.partner_id.create({'name': 'Identity new person', 'parent_id': root.partner_id.id, 'type': 'contact', **values})
+        self.assert_identity(self.root | self.active)
+
+    def test_the_same_number_is_the_one_stock_would_store(self):
+        skip_unless_vat_checked(self)
+        self.root.write({'vat': False, 'country_id': self.env.ref('base.be').id})
+        self.root.vat = 'BE0477472701'
+        _support, manager = self.company_editors()
+        root = self.root.with_user(manager).with_company(self.root)
+        branch = self.active.with_user(self.member('identity_branch_admin', self.active, 'role_system_admin')).with_company(self.active)
+        for company in (root, branch):
+            for value in ('BE0477472701', 'BE 0477.472.701', 'be0477472701'):
+                with self.subTest(company=company.name, value=value):
+                    company._liwan_write_company_profile({'vat': value})
+                    self.assert_identity(self.root | self.active, vat='BE0477472701', country=self.env.ref('base.be'))
+            # The country prefix is a part of the stored number.
+            with self.subTest(company=company.name, value='no prefix'), self.assertRaises(AccessError), self.cr.savepoint():
+                company._liwan_write_company_profile({'vat': '0477472701'})
+
+    def test_no_number_and_an_empty_one_are_the_same(self):
+        self.root.write({'vat': False})
+        _support, manager = self.company_editors()
+        root = self.root.with_user(manager).with_company(self.root)
+        for value in ('', False):
+            root._liwan_write_company_profile({'vat': value})
+        with self.assertRaisesRegex(AccessError, 'forbidden'), self.cr.savepoint():
+            root._liwan_write_company_profile({'vat': ROOT_VAT})
+        self.assert_identity(self.root | self.active, vat=False)
 
     def test_no_writer_gives_a_branch_another_number_or_country(self):
         for label, record in (
@@ -283,6 +352,16 @@ class TestBranchIdentityMigration(BranchIdentityCase):
                     load_migration(stage).migrate(self.env.cr, BEFORE)
                 self.assert_identity(self.root | self.active | self.archived)
                 self.assertEqual(self.archived.currency_id, currency)
+
+    def test_a_root_number_the_check_refuses_reaches_the_branches(self):
+        """The number is the root's own, saved before ``base_vat`` was installed or its rule changed."""
+        skip_unless_vat_checked(self)
+        self.store(self.root, UNVERIFIABLE_VAT, self.saudi)
+        self.store(self.active, None, None)
+        self.store(self.archived, None, self.saudi)
+        for stage in ('pre', 'end'):
+            load_migration(stage).migrate(self.env.cr, BEFORE)
+        self.assert_identity(self.root | self.active | self.archived, vat=UNVERIFIABLE_VAT)
 
     def test_a_branch_with_another_number_or_country_stops_the_upgrade_by_name(self):
         for branch, vat, country in (

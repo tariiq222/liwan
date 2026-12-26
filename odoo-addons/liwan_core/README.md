@@ -16,6 +16,10 @@ places base does not cover:
 - A restored branch takes them again: base skips archived branches (see section 9 of
   [the Odoo update assessment](../../docs/odoo-update-assessment.md)).
 
+Changing the root's number needs `settings.company.vat.manage`, as changing its registration does; `settings.company.manage`
+alone is refused with `403 forbidden`. Both are checked in `_liwan_write_company_profile`, the one writer of the company
+profile. Sending the present number is no change, also in another spelling that stock stores as the same number.
+
 The partner of a company takes no parent contact and is never merged into another contact: stock would change its country
 or its number past these checks. A read-only branch still takes the values of its root (`_root_delegated_write` in
 `read_only_guard.py` of `liwan_platform`).

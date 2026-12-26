@@ -20,11 +20,13 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 PASSWORD = 'company_profile_pass_123'
 ADMIN = 'company_profile_admin'
 SETTINGS_MANAGER = 'company_profile_settings_manager'
+SUPPORT = 'company_profile_support'
 SYSTEM_ADMIN = 'company_profile_system_admin'
 READER = 'company_profile_reader'
 EMPLOYEE = 'company_profile_employee'
 ROUTE = '/api/v1/admin/company'
 VALID_VAT = '300000000000003'
+OTHER_VAT = '310000000000003'
 PROFILE_KEYS = {
     'id', 'name', 'logo_url', 'report_header', 'company_registry', 'vat_registered',
     'vat_registration_editable', 'is_root_company', 'vat', 'address', 'email', 'phone', 'website', 'currency',
@@ -79,6 +81,9 @@ class TestCompanyProfile(LiwanApiCase):
         service._liwan_replace_assignments(system_admin, [{
             'role_id': cls.env.ref('liwan_core.role_system_admin').id, 'company_id': cls.company.id,
         }])
+        new_test_user(
+            cls.env, login=SUPPORT, password=PASSWORD, groups='liwan_core.group_employee,liwan_core.group_vendor_support',
+        )
         cls.branch = cls.env['res.company'].create({'name': 'Profile branch', 'parent_id': cls.company.id})
         branch_admin = new_test_user(
             cls.env, login=BRANCH_ADMIN, password=PASSWORD, groups='liwan_core.group_employee',
@@ -397,6 +402,45 @@ class TestCompanyProfile(LiwanApiCase):
         self.env.invalidate_all()
         self.assertTrue(self.company.liwan_vat_registered)
 
+    def test_a_company_editor_without_the_vat_right_cannot_change_the_number(self):
+        self.company.write({'country_id': self.country.id, 'vat': VALID_VAT, 'liwan_vat_registered': True, 'city': 'Before'})
+        for login in (SUPPORT, SETTINGS_MANAGER):
+            self.authenticate(login, PASSWORD)
+            self.assertIs(self.api('GET', ROUTE).json()['vat_registration_editable'], False)
+            # The refusal comes before the number is checked, so an invalid one is refused for the same reason.
+            for vat in (OTHER_VAT, '12345', '', None):
+                with self.subTest(login=login, vat=vat):
+                    response = self._patch({'city': 'Refused', 'vat': vat})
+                    self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
+            self.env.invalidate_all()
+            self.assertEqual((self.company.city, self.company.vat, self.branch.vat), ('Before', VALID_VAT, VALID_VAT))
+
+    def test_the_same_editor_resends_the_number_with_another_field(self):
+        for vat, sent in ((VALID_VAT, VALID_VAT), (False, None), (False, '')):
+            self.company.write({'country_id': self.country.id, 'vat': vat, 'liwan_vat_registered': False})
+            for login in (SUPPORT, SETTINGS_MANAGER):
+                with self.subTest(login=login, sent=sent):
+                    self.authenticate(login, PASSWORD)
+                    response = self._patch({'city': login, 'vat': sent})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual((response.json()['address']['city'], response.json()['vat']), (login, vat or None))
+
+    def test_the_same_editor_cannot_give_the_first_number(self):
+        self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
+        self.authenticate(SETTINGS_MANAGER, PASSWORD)
+        response = self._patch({'vat': VALID_VAT})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.company.vat)
+
+    def test_a_holder_of_the_vat_right_changes_the_number_and_the_branches_follow(self):
+        self.company.write({'country_id': self.country.id, 'vat': VALID_VAT, 'liwan_vat_registered': True})
+        self.authenticate(SYSTEM_ADMIN, PASSWORD)
+        response = self._patch({'vat': OTHER_VAT})
+        self.assertEqual((response.status_code, response.json()['vat']), (200, OTHER_VAT), response.text)
+        self.env.invalidate_all()
+        self.assertEqual((self.company.vat, self.branch.vat, self.branch.partner_id.vat), (OTHER_VAT,) * 3)
+
     def test_the_refusal_comes_before_any_validation_of_the_request(self):
         self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
         self.authenticate(SETTINGS_MANAGER, PASSWORD)
@@ -465,7 +509,7 @@ class TestCompanyProfile(LiwanApiCase):
         body = self.api('GET', ROUTE).json()
         self.assertEqual((body['vat'], body['address']['country']['id']), (VALID_VAT, self.country.id))
         # The refusal comes before the number is checked, so an invalid one is refused for the same reason.
-        for vat in ('310000000000003', '12345', None):
+        for vat in (OTHER_VAT, '12345', None):
             with self.subTest(vat=vat):
                 response = self._patch({'city': 'Riyadh', 'vat': vat})
                 self.assertEqual(
