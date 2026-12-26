@@ -72,6 +72,18 @@ class ReceiptMoves:
         self.notify(tx)
         return tx
 
+    def captured_without_entry(self, order, amount):
+        """As ``captured``, for a payment that is recorded without a journal entry: only this one, the later ones have theirs."""
+        self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
+        lines = self.paymob.sudo().journal_id.inbound_payment_method_line_ids
+        accounts = {line: line.payment_account_id for line in lines}
+        lines.payment_account_id = False
+        tx = self.captured(order, amount)
+        self.assertFalse(tx.payment_id.move_id)
+        for line, account in accounts.items():
+            line.payment_account_id = account or self.env['account.payment']._get_outstanding_account('inbound')
+        return tx
+
     def gateway_refund(self, tx, amount, recorded=True):
         """A refund of ``tx`` the gateway made: the service refuses one while the order is open."""
         refund = tx._create_child_transaction(amount, is_refund=True)

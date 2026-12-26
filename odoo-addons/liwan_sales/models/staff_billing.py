@@ -106,18 +106,6 @@ class SaleOrder(models.Model):
         """The receipts of a staff order are billed by its plan, one that came before the confirmation included."""
         return self.liwan_staff_document or super()._liwan_invoices_receipts()
 
-    def _liwan_open_receivables(self, currency):
-        """The posted customer invoices of this order that still owe something, in ``currency``, oldest first.
-
-        A final invoice of a staff order is posted by finance like any other, so what a receipt settles is what the
-        ledger still holds on this order, not what an origin text says.
-        """
-        self.ensure_one()
-        return self.invoice_ids.filtered(
-            lambda move: move.state == 'posted' and move.move_type == 'out_invoice'
-            and move.currency_id == currency and move.currency_id.compare_amounts(move.amount_residual, 0.0) > 0,
-        ).sorted('id')
-
     def _liwan_draft_deposits(self):
         """The deposit invoices of this order that are still drafts: a final invoice must not deduct one of those."""
         self.ensure_one()
@@ -252,11 +240,16 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_settle_receivables(self, order, transaction, receipt):
-        """The posted receivables ``receipt`` settles, in id order, and the part of it they do not cover."""
+        """The posted receivables ``receipt`` settles, in id order, and the part of it they do not cover.
+
+        A final invoice of a staff order is posted by finance like any other, so what a receipt settles is what the ledger
+        still holds on this order, not what an origin text says; an invoice another payment paid without a journal entry is
+        settled already.
+        """
         currency = order.currency_id
         left = receipt
         settled = self.env['account.move']
-        for invoice in order._liwan_open_receivables(transaction.currency_id):
+        for invoice in transaction._liwan_payable_invoices():
             if currency.compare_amounts(left, 0.0) <= 0:
                 break
             settled |= invoice

@@ -450,16 +450,8 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
 
     def test_an_invoice_paid_without_a_journal_entry_claims_no_other_receipt(self):
         """What the ledger cannot match is settled all the same: it neither waits for ever nor takes the next payment."""
-        self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
-        lines = self.paymob.sudo().journal_id.inbound_payment_method_line_ids
-        accounts = {line: line.payment_account_id for line in lines}
-        lines.payment_account_id = False
         order = self.online_order(prepayment_percent=0.3)
-        first = self.captured(order, 34.5)
-        self.assertFalse(first.payment_id.move_id)
-        for line, account in accounts.items():
-            line.payment_account_id = account or self.env['account.payment']._get_outstanding_account('inbound')
-        second = self.captured(order, 40.0)
+        first, second = self.captured_without_entry(order, 34.5), self.captured(order, 40.0)
         self.finish_due()
         self.assertEqual([(tx.invoice_ids.amount_total, tx.liwan_invoice_cause) for tx in (first, second)], [(34.5, False), (40.0, False)])
         self.assertEqual((len(order.invoice_ids), self.left_open(second), second.invoice_ids.amount_residual), (2, 0.0, 0.0))
@@ -588,6 +580,10 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         cancelled = self.online_order()
         self.env['liwan.payments.service']._liwan_request_cancel(cancelled)
         late = self.captured(cancelled, 115.0)
+        keeping = self.online_order()
+        kept = self.captured(keeping, 115.0)
+        keeping.liwan_retained_amount = 30.0
+        keeping._action_cancel()
         parameters.set_param(AUTOMATIC_INVOICE, 'True')
         invoiced = self.online_order()
         done = self.captured(invoiced, 115.0)
@@ -600,10 +596,11 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
             self.env.flush_all()
             module.migrate(self.env.cr, '19.0.1.11.0')
             self.env.invalidate_all()
-            self.assertEqual((tx | late | done).mapped('liwan_invoice_cause'), ['pending', False, False])
+            self.assertEqual((tx | late | kept | done).mapped('liwan_invoice_cause'), ['pending', False, 'pending', False])
         self.assertEqual((cancelled.state, cancelled.liwan_refund_due_amount), ('cancel', 115.0))
         self.finish_due()
         self.assert_settled(waiting, tx, 115.0)
+        self.assertEqual((kept.liwan_invoice_cause, keeping.invoice_ids.ids), ('pending', []))
 
 
 @tagged('post_install', '-at_install', 'liwan')

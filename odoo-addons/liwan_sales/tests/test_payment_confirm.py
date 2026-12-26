@@ -537,6 +537,15 @@ class TestConfirmByPayment(ReceiptMoves, SalesPaymentsCase):
         tx = self.pay(billed, TOTAL)
         self.assertEqual((billed.invoice_ids, tx.invoice_ids, invoice.amount_residual, self.left_open(tx)), (invoice, invoice, 0.0, 0.0))
 
+    def test_a_deposit_paid_without_a_journal_entry_takes_no_later_receipt(self):
+        """The ledger shows the first deposit invoice open for ever; the second receipt gets its own."""
+        self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'True')
+        order = self.payable('percent', 30)
+        first, second = self.captured_without_entry(order, 40.0), self.captured(order, 30.0)
+        self.finish_due()
+        self.assertEqual([(tx.invoice_ids.amount_total, tx.liwan_invoice_cause) for tx in (first, second)], [(40.0, False), (30.0, False)])
+        self.assertEqual((len(order.invoice_ids), second.invoice_ids.amount_residual, self.left_open(second)), (2, 0.0, 0.0))
+
     def test_any_money_on_a_dead_quotation_is_held_and_due_back(self):
         def deposit(order):
             self.pay(order, 20.0)
