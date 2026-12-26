@@ -30,6 +30,12 @@ personal values its type declares (`personal` in the owning application's `model
 envelope. The contracts package proves that each one still parses, and the Odoo tests of the owning application prove that
 redacting the event of `<type>.json` gives exactly this one.
 
+## Shared cases
+
+`cases/workspace-slugs.json` lists workspace addresses a seller may type: `accepted` with the text that is kept, and `refused`. The
+contracts package and the Odoo tests of `liwan_subscriptions` run the same list. It holds the shape only: a reserved or taken name is
+the control plane's to refuse.
+
 ## Header scheme
 
 `Liwan-Signature: t=<unix seconds>,v1=<lowercase hex of HMAC-SHA256(secret, t + "." + raw body bytes)>`.

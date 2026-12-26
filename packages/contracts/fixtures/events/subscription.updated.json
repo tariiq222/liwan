@@ -26,7 +26,7 @@
         },
         "phone": "+966500000001",
         "email": "info@rowad.example.sa",
-        "logo_url": "https://cdn.example.com/logos/rowad.png"
+        "logo_url": "https://liwan.example.com/api/v1/integration/subscriptions/41/logo"
       },
       "admin": {
         "name": "سارة العتيبي",
@@ -57,7 +57,7 @@
   "signed": {
     "secret": "whsec_test_fixture_only_not_a_secret",
     "t": 1797843901,
-    "body": "{\"id\":\"7a2b3c4d-5e6f-4a7b-9c8d-1e2f3a4b5c6d\",\"type\":\"subscription.updated\",\"version\":1,\"sequence\":102,\"occurred_at\":\"2026-12-21T09:05:00Z\",\"data\":{\"id\":41,\"revision\":2,\"external_ref\":\"SUB-2026-0041\",\"customer\":{\"id\":318,\"external_ref\":\"CUST-0318\"},\"company_profile\":{\"name\":\"شركة الرواد للتجارة\",\"legal_name\":\"شركة الرواد للتجارة المحدودة\",\"tax_number\":\"300000000000003\",\"commercial_registration\":\"1010000000\",\"address\":{\"street\":\"طريق الملك فهد 100\",\"city\":\"الرياض\",\"postal_code\":\"12211\",\"country_code\":\"SA\"},\"phone\":\"+966500000001\",\"email\":\"info@rowad.example.sa\",\"logo_url\":\"https://cdn.example.com/logos/rowad.png\"},\"admin\":{\"name\":\"سارة العتيبي\",\"login\":\"sara@rowad.example.sa\"},\"lines\":[{\"product_code\":\"APP-CRM\",\"quantity\":5,\"free_until\":null},{\"product_code\":\"APP-HELPDESK\",\"quantity\":5,\"free_until\":\"2027-01-31\"}],\"cycle\":\"yearly\",\"status\":\"founding\",\"founding_ends_on\":\"2027-03-01\",\"renewal_date\":\"2027-03-01\",\"covered_until\":null,\"delivery_state\":\"delivered\",\"customer_portal_url\":null,\"updated_at\":\"2026-12-21T09:05:00Z\"}}",
-    "header": "t=1797843901,v1=4cc4cf3ee26252103780f3179a41de653365760342b245743a861386d2681b3f"
+    "body": "{\"id\":\"7a2b3c4d-5e6f-4a7b-9c8d-1e2f3a4b5c6d\",\"type\":\"subscription.updated\",\"version\":1,\"sequence\":102,\"occurred_at\":\"2026-12-21T09:05:00Z\",\"data\":{\"id\":41,\"revision\":2,\"external_ref\":\"SUB-2026-0041\",\"customer\":{\"id\":318,\"external_ref\":\"CUST-0318\"},\"company_profile\":{\"name\":\"شركة الرواد للتجارة\",\"legal_name\":\"شركة الرواد للتجارة المحدودة\",\"tax_number\":\"300000000000003\",\"commercial_registration\":\"1010000000\",\"address\":{\"street\":\"طريق الملك فهد 100\",\"city\":\"الرياض\",\"postal_code\":\"12211\",\"country_code\":\"SA\"},\"phone\":\"+966500000001\",\"email\":\"info@rowad.example.sa\",\"logo_url\":\"https://liwan.example.com/api/v1/integration/subscriptions/41/logo\"},\"admin\":{\"name\":\"سارة العتيبي\",\"login\":\"sara@rowad.example.sa\"},\"lines\":[{\"product_code\":\"APP-CRM\",\"quantity\":5,\"free_until\":null},{\"product_code\":\"APP-HELPDESK\",\"quantity\":5,\"free_until\":\"2027-01-31\"}],\"cycle\":\"yearly\",\"status\":\"founding\",\"founding_ends_on\":\"2027-03-01\",\"renewal_date\":\"2027-03-01\",\"covered_until\":null,\"delivery_state\":\"delivered\",\"customer_portal_url\":null,\"updated_at\":\"2026-12-21T09:05:00Z\"}}",
+    "header": "t=1797843901,v1=6e951c162f090c9fb02012f8c9bcc121947cba01d0151fbed43487e462594f08"
   }
 }

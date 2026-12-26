@@ -243,10 +243,13 @@ class SubscriptionEventsCase(LiwanSubscriptionsCase):
         envelopes = [json.loads(row.body) for row in rows]
         return [item for item in envelopes if subscription is None or item['data']['id'] == subscription.id]
 
-    def fixture(self, name):
+    def read_fixture(self, name):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), *['..'] * 3))
         with open(os.path.join(root, self.FIXTURES, f'{name}.json'), encoding='utf-8') as handle:
-            return json.load(handle)['event']
+            return json.load(handle)
+
+    def fixture(self, name):
+        return self.read_fixture(name)['event']
 
     def dress(self, party):
         """Give the customer every member the snapshot can carry."""
