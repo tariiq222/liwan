@@ -9,7 +9,7 @@ describe('institution favicon', () => {
     const data = ref<null | { name: string, logo_url: string, primary_color: string, secondary_color?: string | null, font: string }>({
       name: 'Institution', logo_url: logoUrl, primary_color: '#001A33', secondary_color: '#d14a00', font: 'IBM_Plex_Sans_Arabic',
     })
-    let head: () => { link?: { rel: string, href: string }[] }
+    let head: () => { title?: string; link?: { rel: string, href: string }[] }
     vi.stubGlobal('computed', computed)
     vi.stubGlobal('useFetch', () => ({ data, refresh: async () => {} }))
     vi.stubGlobal('useHead', (input: typeof head) => { head = input })
@@ -30,6 +30,13 @@ describe('institution favicon', () => {
     expect(head().link).toContainEqual(expect.objectContaining({
       rel: 'icon', href: '/web/image/res.company/7/logo/32x32?v=replaced',
     }))
+  })
+
+  it('updates the institution name, page title and logo when a company refresh replaces branding', () => {
+    const { head, data } = setup()
+    data.value = { ...data.value!, name: 'Second company', logo_url: '/web/binary/company_logo?company=9&v=second' }
+    expect(head().title).toBe('Second company')
+    expect(head().link).toEqual([{ key: 'institution-favicon', rel: 'icon', href: '/web/image/res.company/9/logo/32x32?v=second' }])
   })
 
   it('emits no static LiwanOS icon while the tenant has a logo', () => {
@@ -55,5 +62,23 @@ describe('institution favicon', () => {
     expect(head()).not.toHaveProperty('htmlAttrs')
     data.value = { ...data.value!, primary_color: '#00ff00', secondary_color: '#ff0000' }
     expect(head()).not.toHaveProperty('htmlAttrs')
+  })
+})
+
+
+describe('branding initial cache and explicit refresh', () => {
+  it('reuses hydration data and bypasses cache for save or company refresh and later navigation', () => {
+    const saved = { name: 'New company', logo_url: '/brand/new.svg' }
+    let options!: { dedupe: string; getCachedData: (key: string, app: unknown, context: { cause: string }) => unknown }
+    vi.stubGlobal('computed', computed)
+    vi.stubGlobal('useFetch', (_url: string, input: typeof options) => { options = input; return { data: ref(null), refresh: async () => {} } })
+    vi.stubGlobal('useHead', () => {})
+    useBranding()
+    const app = { isHydrating: true, payload: { data: { branding: saved } } }
+    expect(options.getCachedData?.('branding', app, { cause: 'initial' })).toEqual(saved)
+    expect(options.getCachedData?.('branding', app, { cause: 'refresh:manual' })).toBeUndefined()
+    expect(options.getCachedData?.('branding', app, { cause: 'refresh:hook' })).toBeUndefined()
+    app.isHydrating = false
+    expect(options.getCachedData?.('branding', app, { cause: 'initial' })).toBeUndefined()
   })
 })
