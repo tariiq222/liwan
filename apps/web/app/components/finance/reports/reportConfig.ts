@@ -168,3 +168,11 @@ export function reportSlug(value: unknown): ReportSlug | null {
 export function reportCurrency(report: LoadedReport): string | null {
   return report.slug === 'partner-statement' ? null : report.data.currency
 }
+
+
+/** The first readable report whose optional tenant section is open. */
+export function firstAllowedReport(can: (capability: string) => boolean, sections: Readonly<Record<string, boolean>>): ReportSlug | null {
+  return REPORT_SLUGS.find(slug => can(REPORTS[slug].capability)
+    && (slug !== 'analytic' || sections['finance.analytic'] !== false)
+    && (slug !== 'budget-vs-actual' || sections['finance.budgets'] !== false)) ?? null
+}

@@ -197,20 +197,34 @@ export function useFinanceInvoiceTransition() {
   })
 }
 
-/** The key stays with the form instance, so a retry after a lost answer replays the first note instead of creating a second one. */
-export function useCreateFinanceDebitNote() {
-  const { $api } = useApi()
-  const key = crypto.randomUUID()
-  return useInvoiceWrite(({ id, body }: { id: number; body: FinanceDebitNoteCreate }) =>
-    $api(`/api/v1/finance/invoices/${id}/debit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceInvoiceDetailSchema }), input => input.id)
+/** A reused record page retains retries only for the same source, body and identity. */
+function useNoteRetryKey() {
+  const { me } = useMe()
+  let intent = ''
+  let key = ''
+  return (id: number, body: FinanceCreditNoteCreate | FinanceDebitNoteCreate) => {
+    const owner = me.value ? `${me.value.company.id}:${me.value.id}` : 'anonymous'
+    const next = JSON.stringify([owner, id, Object.entries(body).sort(([a], [b]) => a.localeCompare(b))])
+    if (next !== intent) {
+      intent = next
+      key = crypto.randomUUID()
+    }
+    return key
+  }
 }
 
-/** The key stays with the form instance, so a retry after a lost answer replays the first note instead of creating a second one. */
+export function useCreateFinanceDebitNote() {
+  const { $api } = useApi()
+  const retryKey = useNoteRetryKey()
+  return useInvoiceWrite(({ id, body }: { id: number; body: FinanceDebitNoteCreate }) =>
+    $api(`/api/v1/finance/invoices/${id}/debit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': retryKey(id, body) }, schema: FinanceInvoiceDetailSchema }), input => input.id)
+}
+
 export function useCreateFinanceCreditNote() {
   const { $api } = useApi()
-  const key = crypto.randomUUID()
+  const retryKey = useNoteRetryKey()
   return useInvoiceWrite(({ id, body }: { id: number; body: FinanceCreditNoteCreate }) =>
-    $api(`/api/v1/finance/invoices/${id}/credit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceInvoiceDetailSchema }), input => input.id)
+    $api(`/api/v1/finance/invoices/${id}/credit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': retryKey(id, body) }, schema: FinanceInvoiceDetailSchema }), input => input.id)
 }
 
 /**
