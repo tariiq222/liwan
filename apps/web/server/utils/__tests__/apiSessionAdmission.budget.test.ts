@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, defineEventHandler, toNodeListener, toWebHandler } from 'h3'
+import { createApp, createError, createRouter, defineEventHandler, getCookie, getHeader, getMethod, getRequestURL, setCookie, setResponseHeader, setResponseStatus, toNodeListener, toWebHandler } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
 import { createGuard, hopCookies, sessionCodec } from '../../../../../deploy/shared/guard.mjs'
 import { createKeyedBudget } from '../apiSessionBudget'
+import { assertSameSiteJson } from '../same-site'
 
 const CAPACITY = 300
 const REFILL_PER_SECOND = 5
@@ -129,7 +130,7 @@ const until = async (condition: () => boolean) => { while (!condition()) await n
 /** Lets every request that already arrived reach the point where it waits. */
 const settle = async () => { for (let turn = 0; turn < 10; turn++) await new Promise(resolve => setImmediate(resolve)) }
 const CLIENT = '203.0.113.7'
-type CallOptions = { host?: string, cookie?: string, path?: string, upload?: 'complete' | 'stalled', clientIp?: string, proxyToken?: string }
+type CallOptions = { host?: string, cookie?: string, path?: string, method?: string, headers?: Record<string, string>, body?: string, upload?: 'complete' | 'stalled', clientIp?: string, proxyToken?: string }
 type BudgetOptions = Parameters<typeof createKeyedBudget>[0]
 /** The probes one client address may start. */
 const CHECKS: BudgetOptions = { capacity: 60, refillPerSecond: 3, maxKeys: 4_096 }
@@ -149,6 +150,9 @@ const sessionReadBy = {
 }
 
 const TARGETS = ['a', 'b'].map(id => ({ host: `${id}.example.test`, tenantId: id, database: `db_${id}`, filestore: `db_${id}`, registryRevision: 1, enabled: true }))
+const DEMO_ID = '0a1b2c3d4e5f'
+const DEMO_HOST = `demo-${DEMO_ID}.example.test`
+const DEMO_TARGET = { host: DEMO_HOST, tenantId: `demo_${DEMO_ID}`, database: `liwan_demo_${DEMO_ID}`, filestore: `liwan_demo_${DEMO_ID}`, registryRevision: 1, enabled: true }
 const SEAL_KEYS = { test: 'synthetic-session-budget-seal-key-'.repeat(2) }
 /** The guard's own envelope of one session id, sealed the given number of seconds ago. */
 const seal = (sid: string, secondsAgo = 0, target = TARGETS[0]): string => sessionCodec(SEAL_KEYS, 'test', () => Math.floor(Date.now() / 1000) - secondsAgo).seal(sid, target)
@@ -158,13 +162,106 @@ function isKnownSession(value = ''): boolean {
   try { return sessionCodec(SEAL_KEYS, 'test').open(value, TARGETS[0]).startsWith('verified') } catch { return false }
 }
 
-/** The real route over HTTP, with the clock frozen and every charge recorded: two tenants of one shared deployment, or one
- * dedicated deployment behind its release boundary. */
-async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
+const CSRF = 'c'.repeat(40)
+const COMPANY_HEADER = 'x-liwan-expected-company-id'
+type OwnRoute = { method: string, path: string, body?: object, demo?: boolean, status: number, odoo: string[] }
+const ME_CALL = 'GET /api/v1/me'
+const TOOLS_CALL = 'GET /api/v1/ai/tools'
+const CONFIG_CALLS = ['POST /api/v1/ai/config/authorize', ME_CALL]
+/** Every route of the web server itself that asks Odoo about the caller's session, with the Odoo calls it makes for an admitted
+ * request. No AI service is configured, so the AI routes stop there with 503, after those calls. */
+const OWN_ROUTES: OwnRoute[] = [
+  { method: 'GET', path: '/api/commercial/v1/subscription', status: 200, odoo: [ME_CALL] },
+  { method: 'POST', path: '/api/commercial/v1/quotes', body: { kind: 'new' }, status: 200, odoo: [ME_CALL] },
+  { method: 'POST', path: '/api/commercial/demo/quote', body: { message: 'Call me' }, demo: true, status: 202, odoo: [ME_CALL] },
+  { method: 'GET', path: '/api/feedback/config', status: 200, odoo: [ME_CALL] },
+  { method: 'POST', path: '/api/feedback', body: { type: 'feedback', subject: 'Slow list', body: 'It takes long.', page: '/crm/leads' }, status: 201, odoo: [ME_CALL] },
+  { method: 'PATCH', path: '/api/me/profile', body: { lang: 'ar_001' }, status: 200, odoo: ['PATCH /api/v1/me/profile'] },
+  { method: 'GET', path: '/api/ai/config', status: 503, odoo: ['GET /api/v1/ai/settings', ME_CALL] },
+  { method: 'PUT', path: '/api/ai/config/key', body: { provider: 'openrouter', model: 'm', api_key: 'synthetic' }, status: 503, odoo: CONFIG_CALLS },
+  { method: 'DELETE', path: '/api/ai/config/key', status: 503, odoo: CONFIG_CALLS },
+  { method: 'PUT', path: '/api/ai/config/retention', body: { retention_days: 30 }, status: 503, odoo: CONFIG_CALLS },
+  { method: 'PUT', path: '/api/ai/config/leaver-retention', body: { leaver_retention_days: 30 }, status: 503, odoo: CONFIG_CALLS },
+  { method: 'GET', path: '/api/ai/memory', status: 503, odoo: [TOOLS_CALL, ME_CALL] },
+  { method: 'DELETE', path: '/api/ai/memory', status: 503, odoo: [TOOLS_CALL, ME_CALL] },
+  { method: 'DELETE', path: '/api/ai/memory/5', status: 503, odoo: [TOOLS_CALL, ME_CALL] },
+  { method: 'GET', path: '/api/ai/company-memory', status: 503, odoo: ['GET /api/v1/ai/company-memory/authorize', ME_CALL] },
+  { method: 'DELETE', path: '/api/ai/company-memory/5', status: 503, odoo: ['POST /api/v1/ai/company-memory/authorize', ME_CALL] },
+  { method: 'POST', path: '/api/ai/company-memory/5/approve', status: 503, odoo: ['GET /api/v1/ai/company-memory/authorize', ME_CALL] },
+  { method: 'GET', path: '/api/ai/runs', status: 503, odoo: [ME_CALL, TOOLS_CALL] },
+  { method: 'POST', path: '/api/ai/runs', body: { message: 'Hello' }, status: 503, odoo: [ME_CALL, TOOLS_CALL] },
+  { method: 'GET', path: '/api/ai/runs/r_1', status: 503, odoo: ['GET /api/v1/ai/conversations/r_1/mode', ME_CALL, TOOLS_CALL] },
+  { method: 'PATCH', path: '/api/ai/runs/r_1', body: { title: 'Renamed' }, status: 503, odoo: [ME_CALL, TOOLS_CALL] },
+  { method: 'POST', path: '/api/ai/runs/r_1/resume', body: { call_id: 'c_1', decision: 'approved' }, status: 503, odoo: [ME_CALL] },
+]
+const ownRoute = (method: string, path: string) => OWN_ROUTES.find(route => route.method === method && route.path === path)!
+/** The request a browser sends to an own route; it always holds the CSRF pair, which the commercial writes check before the session. */
+const browserRequest = (route: OwnRoute, session?: string): CallOptions => {
+  const host = route.demo ? DEMO_HOST : HOST_A
+  return {
+    host, path: route.path, method: route.method, body: route.body && JSON.stringify(route.body),
+    cookie: [`__Host-liwan_csrf=${CSRF}`, ...(session === undefined ? [] : [`session_id=${session}`])].join('; '),
+    headers: { origin: `https://${host}`, 'sec-fetch-site': 'same-origin', 'x-liwan-csrf': CSRF, 'content-type': 'application/json' },
+  }
+}
+const AI_TOOLS = {
+  items: [], total: 0, agents: [], blocked_fields: [],
+  limits: { tool_calls_per_run: 8, messages_monthly: 100, messages_used: 1, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, read_only: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000 } },
+}
+/** Odoo's user as `/api/v1/me` answers it on one host. */
+const identity = (host = '') => ({
+  id: 7, name: 'Sara', login: 'sara@acme.test', email: 'sara@acme.test', lang: 'ar_001', tz: 'Asia/Riyadh', role: 'admin',
+  capabilities: ['settings.branding.manage'], home_capabilities: ['settings.branding.manage'],
+  company: { id: 1, name: 'Acme' }, companies: [{ id: 1, name: 'Acme' }], home_company_id: 1, is_root_company: true,
+  platform: { schema_version: 1, policy_revision: 1, is_demo: host === DEMO_HOST, demo_expires_at: host === DEMO_HOST ? '2026-12-24T10:00:00Z' : null, state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] },
+})
+/** The calls an own route makes to the vendor: the control plane and the feedback intake. */
+const VENDOR_CALLS = ['/v1/customer/', '/api/v1/integration/']
+/** What the other hops answer an own route: Odoo's application routes, the control plane and the feedback intake. */
+function hopAnswer(url: string): [number, object] {
+  if (url === '/v1/customer/demo/quote') return [202, { status: 'received' }]
+  if (url === '/api/v1/integration/helpdesk/tickets') return [201, { ticket_number: 'HD-1', follow_up_url: 'https://support.example.test/t/HD-1', next_step: 'We will reply.' }]
+  if (url === '/api/v1/ai/tools') return [200, AI_TOOLS]
+  if (url.endsWith('/mode')) return [200, { mode: null }]
+  if (url.endsWith('/company-memory/authorize')) return [200, { company_id: 1 }]
+  return [200, {}]
+}
+/** The routes themselves, mounted under their own paths. */
+async function ownRoutes() {
+  const customer = (await import('../../api/commercial/v1/[...path]')).default
+  return createRouter()
+    .use('/api/commercial/v1/**', customer)
+    .post('/api/commercial/demo/quote', (await import('../../api/commercial/demo/[action].post')).default)
+    .get('/api/feedback/config', (await import('../../api/feedback/config.get')).default)
+    .post('/api/feedback', (await import('../../api/feedback/index.post')).default)
+    .patch('/api/me/profile', (await import('../../api/me/profile.patch')).default)
+    .get('/api/ai/config', (await import('../../api/ai/config/index.get')).default)
+    .put('/api/ai/config/key', (await import('../../api/ai/config/key.put')).default)
+    .delete('/api/ai/config/key', (await import('../../api/ai/config/key.delete')).default)
+    .put('/api/ai/config/retention', (await import('../../api/ai/config/retention.put')).default)
+    .put('/api/ai/config/leaver-retention', (await import('../../api/ai/config/leaver-retention.put')).default)
+    .get('/api/ai/memory', (await import('../../api/ai/memory/index.get')).default)
+    .delete('/api/ai/memory', (await import('../../api/ai/memory/index.delete')).default)
+    .delete('/api/ai/memory/:id', (await import('../../api/ai/memory/[id].delete')).default)
+    .get('/api/ai/company-memory', (await import('../../api/ai/company-memory/index.get')).default)
+    .delete('/api/ai/company-memory/:id', (await import('../../api/ai/company-memory/[id]/index.delete')).default)
+    .post('/api/ai/company-memory/:id/approve', (await import('../../api/ai/company-memory/[id]/approve.post')).default)
+    .get('/api/ai/runs', (await import('../../api/ai/runs/index.get')).default)
+    .post('/api/ai/runs', (await import('../../api/ai/runs/index.post')).default)
+    .get('/api/ai/runs/:id', (await import('../../api/ai/runs/[id]/index.get')).default)
+    .patch('/api/ai/runs/:id', (await import('../../api/ai/runs/[id]/index.patch')).default)
+    .post('/api/ai/runs/:id/resume', (await import('../../api/ai/runs/[id]/resume.post')).default)
+}
+
+/** The real routes over HTTP, with the clock frozen and every charge recorded: two tenants of one shared deployment, or one
+ * dedicated deployment behind its release boundary. `own` mounts the web server's own routes in front of the `/api/v1` one. */
+async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1, own = false) {
   vi.resetModules()
   vi.useFakeTimers({ toFake: ['Date', 'performance'] })
   const root = mkdtempSync(join(tmpdir(), 'liwan-session-budget-'))
   writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: TARGETS }))
+  writeFileSync(join(root, 'demo-registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [DEMO_TARGET] }))
+  writeFileSync(join(root, 'feedback-keys.json'), JSON.stringify({ a: 'synthetic-intake-key-of-tenant-a' }))
   vi.stubEnv('LIWAN_TENANCY_MODE', mode)
   if (mode === 'dedicated') {
     vi.stubEnv('LIWAN_RELEASE_ROUTES_DIR', root)
@@ -174,6 +271,7 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
   }
   vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
   vi.stubEnv('LIWAN_TENANT_REGISTRY_PATH', join(root, 'registry.json'))
+  vi.stubEnv('LIWAN_DEMO_REGISTRY_PATH', join(root, 'demo-registry.json'))
   // One body credit, so a request that needs one while it is held cannot be answered.
   vi.stubEnv('NUXT_ODOO_POOL_SESSION_ACTIVE', '1')
   vi.stubEnv('NUXT_SESSION_CHECK_CONCURRENCY', String(lanes))
@@ -191,30 +289,61 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
     }
   })
   const probed: string[] = []
+  // Every request Odoo got, in order: a session check (the one call that asks for an unencoded body), or the call itself.
+  const calls: Array<{ call: string, company?: string }> = []
+  let me: object = {}
   let hold = false
   let outage = false
   const held: Array<() => void> = []
   const upstream = http.createServer((req, res) => {
     req.resume()
     res.setHeader('content-type', 'application/json')
-    if (req.url !== '/api/v1/me') { res.end('{}'); return }
+    const vendor = VENDOR_CALLS.some(prefix => req.url!.startsWith(prefix))
+    const check = req.url === '/api/v1/me' && req.headers['accept-encoding'] === 'identity'
+    const company = req.headers[COMPANY_HEADER] as string | undefined
+    if (!vendor) calls.push({ call: check ? 'check' : `${req.method} ${req.url}`, company })
+    // Odoo's `require_expected_company`: the session works in company 1.
+    if (company !== undefined && company !== '1') { res.statusCode = 409; res.end(JSON.stringify({ code: 'request_context_changed', message: 'reload' })); return }
+    if (req.url !== '/api/v1/me') {
+      const [status, answer] = hopAnswer(req.url!)
+      res.statusCode = status
+      res.end(JSON.stringify(answer))
+      return
+    }
     probed.push(sessionReadBy[mode](req.headers.cookie) ?? '')
     const respond = () => {
       if (outage) res.statusCode = 503; else
       if (!isKnownSession(sessionReadBy[mode](req.headers.cookie))) res.statusCode = 401
-      res.end(JSON.stringify({ id: 7, company: { id: 1 } }))
+      res.end(JSON.stringify({ ...identity(req.headers.host), ...me }))
     }
     if (hold) held.push(respond); else respond()
   })
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
   const odooUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`
-  vi.stubGlobal('defineEventHandler', defineEventHandler)
-  vi.stubGlobal('useRuntimeConfig', () => ({ odooUrl, authProxyClientIpHeader: '' }))
+  for (const [name, value] of Object.entries({ assertSameSiteJson, createError, defineEventHandler, getCookie, getHeader, getMethod, getRequestURL, setCookie, setResponseHeader, setResponseStatus })) vi.stubGlobal(name, value)
+  // The upstream also stands in for the control plane and the feedback intake.
+  vi.stubGlobal('useRuntimeConfig', () => ({
+    odooUrl, authProxyClientIpHeader: '', aiTokenKey: 'synthetic-ai-token-key-'.repeat(2),
+    customerCommercialEnabled: true, customerCommercialControlUrl: odooUrl, customerCommercialServiceKey: 'k'.repeat(48), customerCommercialIssuer: 'customer-web',
+    feedbackIntakeUrl: odooUrl, feedbackIntakeKeysFile: join(root, 'feedback-keys.json'),
+  }))
+  vi.stubGlobal('$fetch', { raw: async (url: string, options: RequestInit) => {
+    const response = await fetch(url, options)
+    return { ok: response.ok, status: response.status, _data: await response.json() }
+  } })
   const h3 = createApp()
   // What the tenant boundary installs in a dedicated deployment; the route revision changes with a release switch.
   const release = { tenantId: 'a', poolId: 'blue', routeRevision: 1, fence: 1 }
   if (mode === 'dedicated') h3.use(defineEventHandler(event => { event.context.liwanRelease = { ...release } }))
   else h3.use((await import('../../middleware/tenant-boundary')).default)
+  // Whether the body of each request an own route refused had been read when it was refused.
+  const refusedBodyReads: boolean[] = []
+  if (own) {
+    const routes = await ownRoutes()
+    h3.use(defineEventHandler(async event => {
+      try { return await routes.handler(event) } catch (error) { refusedBodyReads.push(event.node.req.readableDidRead); throw error }
+    }))
+  }
   h3.use((await import('../../routes/api/v1/[...path]')).default)
   let arrived = 0
   const app = http.createServer(toNodeListener(h3))
@@ -228,22 +357,26 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
     ...(clientIp && { 'x-liwan-client-ip': clientIp }),
     ...(mode === 'dedicated' && { 'x-liwan-client-host': host, 'x-liwan-client-proto': 'https' }),
   })
-  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = CLIENT, proxyToken = PROXY_TOKEN, cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
-    const headers: http.OutgoingHttpHeaders = { ...boundary(session, host, clientIp), 'x-liwan-proxy-token': proxyToken, cookie }
+  const call = (session: string, { host = HOST_A, path = TASKS, method, headers: extra, body, upload, clientIp = CLIENT, proxyToken = PROXY_TOKEN, cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
+    const headers: http.OutgoingHttpHeaders = { ...boundary(session, host, clientIp), 'x-liwan-proxy-token': proxyToken, cookie, ...extra }
     if (upload) Object.assign(headers, { origin: `https://${host}`, 'x-forwarded-proto': 'https', 'content-type': 'application/json', 'content-length': '2' })
-    const request = http.request({ host: '127.0.0.1', port, path, method: upload ? 'POST' : 'GET', headers, agent: false }, response => {
+    const request = http.request({ host: '127.0.0.1', port, path, method: method ?? (upload ? 'POST' : 'GET'), headers, agent: false }, response => {
       const chunks: Buffer[] = []
       response.on('data', chunk => chunks.push(chunk))
       response.on('error', reject)
       response.on('end', () => resolve({ status: response.statusCode!, retryAfter: response.headers['retry-after'], data: JSON.parse(Buffer.concat(chunks).toString()).data }))
     })
     request.on('error', reject)
-    if (upload === 'stalled') request.write('{'); else request.end(upload && '{}')
+    if (upload === 'stalled') request.write('{'); else request.end(body ?? (upload && '{}'))
   })
   // h3 answers a web request with the same socketless response Nitro gives a call made inside the server.
   const inProcess = toWebHandler(h3)
   return {
-    call, charged,
+    call, charged, calls, refusedBodyReads, app: h3,
+    /** What Odoo was sent since the last time this was asked. */
+    sent: () => calls.splice(0).map(({ call }) => call),
+    /** Changes the user Odoo answers from now on, on every host. */
+    become(change: object) { me = change },
     async callInProcess(session: string, { host = HOST_A, path = TASKS, clientIp = CLIENT }: CallOptions = {}) { return (await inProcess(new Request(`http://localhost${path}`, { headers: boundary(session, host, clientIp) }))).status },
     /** The shared guard in front of the web server, taking a browser's request with the address the edge wrote. */
     async guarded() {
@@ -819,5 +952,171 @@ describe('NUXT_SESSION_BUDGET_PER_MINUTE', () => {
 
   it.each(['299', '0', '-1', '60001', '450.5', 'unlimited'])('refuses to start with "%s"', async value => {
     await expect(start(value)).rejects.toThrow('NUXT_SESSION_BUDGET_PER_MINUTE must be an integer from 300 to 60000')
+  })
+})
+
+describe('the web server\'s own routes that ask Odoo about a session', () => {
+  afterEach(() => { vi.useRealTimers(); vi.doUnmock('../apiSessionBudget'); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules(); vi.restoreAllMocks() })
+
+  const limited = { status: 429, retryAfter: '1', data: { code: 'rate_limited', message: 'Too many requests. Try again shortly.' } }
+  const noSession = { code: 'session_required', message: 'A valid session is required.' }
+  const QUOTES = ownRoute('POST', '/api/commercial/v1/quotes')
+  const PROFILE = ownRoute('PATCH', '/api/me/profile')
+  const FEEDBACK = ownRoute('POST', '/api/feedback')
+  type Wire = Awaited<ReturnType<typeof fixture>>
+  const ask = (wire: Wire, route: OwnRoute, session?: string, options: CallOptions = {}) => wire.call('', { ...browserRequest(route, session), ...options })
+  const quiet = () => { vi.spyOn(console, 'error').mockImplementation(() => {}) }
+
+  it.each(OWN_ROUTES)('answers 401 to $method $path without a valid session pair, and Odoo hears nothing', async (route) => {
+    const wire = await fixture('shared', 1, true)
+    try {
+      const other = browserRequest(route).cookie!
+      const cookies = [other, `${other}; liwan-locale=ar`, `${other}; session_id=`, `${other}; session_id=not valid`, `${other}; session_id="verified"`, `${other}; session_id=verified; session_id=verified`]
+      for (const cookie of cookies) {
+        const reply = await ask(wire, route, undefined, { cookie })
+        expect([reply.status, reply.data]).toEqual([401, noSession])
+      }
+      expect([wire.calls, wire.charged]).toEqual([[], []])
+    } finally { await wire.close() }
+  })
+
+  it.each(OWN_ROUTES)('sends one check before the Odoo calls of $method $path for a cold session, and those calls alone for a warm one', async (route) => {
+    quiet()
+    const wire = await fixture('shared', 1, true)
+    try {
+      const host = browserRequest(route).host
+      expect((await ask(wire, route, 'verified-cold')).status).toBe(route.status)
+      expect(wire.sent()).toEqual(['check', ...route.odoo])
+      expect((await ask(wire, route, 'verified-cold')).status).toBe(route.status)
+      expect(wire.sent()).toEqual(route.odoo)
+      // A session is warm here once `/api/v1` verified it, and the reverse, on one budget.
+      expect((await wire.call('verified-cold', { host })).status).toBe(200)
+      expect(wire.sent()).toEqual([`GET ${TASKS}`])
+      expect([new Set(wire.charged).size, wire.charged.length]).toEqual([1, 3])
+      await wire.call('verified-api', { host })
+      wire.sent()
+      expect((await ask(wire, route, 'verified-api')).status).toBe(route.status)
+      expect(wire.sent()).toEqual(route.odoo)
+    } finally { await wire.close() }
+  })
+
+  it('starts at most 60 checks at once for one address over all of them and /api/v1 together', async () => {
+    const wire = await fixture('shared', 1, true)
+    try {
+      const count = 4 * CHECKS.capacity
+      const present = (index: number, options: CallOptions = {}) => {
+        const route = OWN_ROUTES[index % (OWN_ROUTES.length + 1)]
+        return route ? ask(wire, route, `forged-${index}`, options) : wire.call(`forged-${index}`, options)
+      }
+      const replies = []
+      for (let index = 0; index < count; index++) replies.push(await present(index))
+      expect(replies.slice(0, CHECKS.capacity).map(reply => reply.status)).toEqual(Array(CHECKS.capacity).fill(401))
+      for (const reply of replies.slice(CHECKS.capacity)) expect(reply).toEqual(limited)
+      expect(wire.sent()).toEqual(Array(CHECKS.capacity).fill('check'))
+      expect((await ask(wire, QUOTES, 'verified-late')).status).toBe(429)
+      expect((await ask(wire, QUOTES, 'verified-late', { clientIp: '198.51.100.9' })).status).toBe(200)
+    } finally { await wire.close() }
+  })
+
+  it('refuses a session whose own budget is empty before any Odoo call', async () => {
+    const wire = await fixture('shared', 1, true)
+    try {
+      await wire.spend('verified-busy', CAPACITY)
+      wire.sent()
+      expect(await ask(wire, QUOTES, 'verified-busy')).toEqual(limited)
+      expect(wire.sent()).toEqual([])
+    } finally { await wire.close() }
+  })
+
+  it('does not charge the session for a call made inside the server', async () => {
+    const wire = await fixture('shared', 1, true)
+    try {
+      expect(await wire.callInProcess('verified-rendering', { path: '/api/commercial/v1/subscription' })).toBe(200)
+      expect(await wire.callInProcess('verified-rendering', { path: '/api/feedback/config' })).toBe(200)
+      expect([wire.sent(), wire.charged]).toEqual([['check', ME_CALL, ME_CALL], []])
+    } finally { await wire.close() }
+  })
+
+  it.each([
+    ['a capability was removed', { capabilities: [], home_capabilities: [] }, 'forbidden'],
+    ['the account became read-only', { read_only: true }, 'user_read_only'],
+  ])('refuses the second commercial write after %s, while the session is still verified', async (_case, change, code) => {
+    const wire = await fixture('shared', 1, true)
+    try {
+      expect((await ask(wire, QUOTES, 'verified-writer')).status).toBe(200)
+      expect(wire.sent()).toEqual(['check', ME_CALL])
+      wire.become(change)
+      const refused = await ask(wire, QUOTES, 'verified-writer')
+      expect([refused.status, (refused.data as { code: string }).code]).toEqual([403, code])
+      expect(wire.sent()).toEqual([ME_CALL])
+    } finally { await wire.close() }
+  })
+
+  it('answers 409 to a stated company the session no longer works in, on every AI route, and never states one on the check', async () => {
+    const wire = await fixture('shared', 1, true)
+    try {
+      for (const [index, route] of OWN_ROUTES.filter(({ path }) => path.startsWith('/api/ai/')).entries()) {
+        const { headers } = browserRequest(route)
+        const reply = await ask(wire, route, `verified-${index}`, { headers: { ...headers, [COMPANY_HEADER]: '9' } })
+        expect([route.path, reply.status, (reply.data as { code: string }).code]).toEqual([route.path, 409, 'request_context_changed'])
+        expect(wire.calls.splice(0)).toEqual([{ call: 'check', company: undefined }, { call: route.odoo[0], company: '9' }])
+      }
+    } finally { await wire.close() }
+  })
+
+  describe('one request that asks more than once', () => {
+    const LIFETIME_MS = 45_000
+
+    it('is one check and one charge, even after the verified entry expired', async () => {
+      const wire = await fixture('shared', 1, true)
+      const { requireRequestSession } = await import('../apiSessionAdmission')
+      wire.app.stack.unshift(...createApp().use('/long-run', defineEventHandler(async event => {
+        await Promise.all([requireRequestSession(event), requireRequestSession(event)])
+        vi.advanceTimersByTime(LIFETIME_MS + 1_000)
+        await requireRequestSession(event)
+        return {}
+      })).stack)
+      try {
+        expect((await wire.call('verified-run', { path: '/long-run' })).status).toBe(200)
+        expect([wire.sent(), wire.charged.length]).toEqual([['check'], 1])
+        // The entry really is gone: the next request is checked again.
+        expect((await wire.call('verified-run')).status).toBe(200)
+        expect(wire.sent()).toEqual(['check', `GET ${TASKS}`])
+      } finally { await wire.close() }
+    })
+
+    it('is refused with the same error every time', async () => {
+      const wire = await fixture('shared', 1, true)
+      const { requireRequestSession } = await import('../apiSessionAdmission')
+      const errors: unknown[] = []
+      wire.app.stack.unshift(...createApp().use('/refused', defineEventHandler(async event => {
+        for (let attempt = 0; attempt < 2; attempt++) await requireRequestSession(event).catch(error => errors.push(error))
+        vi.advanceTimersByTime(LIFETIME_MS)
+        return requireRequestSession(event)
+      })).stack)
+      try {
+        const reply = await wire.call('forged', { path: '/refused' })
+        expect([reply.status, reply.data]).toEqual([401, noSession])
+        expect(errors).toHaveLength(2)
+        expect(errors[0]).toBe(errors[1])
+        expect([wire.sent(), wire.charged]).toEqual([['check'], []])
+      } finally { await wire.close() }
+    })
+  })
+
+  it.each([PROFILE, FEEDBACK, QUOTES])('refuses $method $path before it reads the body or takes the body place', async (route) => {
+    const wire = await fixture('shared', 1, true)
+    const pending: Array<Promise<unknown>> = []
+    try {
+      // Another session's unfinished upload holds the only place, so a refusal that needed one could not be answered.
+      pending.push(wire.call('verified-other', { upload: 'stalled' }).catch(() => undefined))
+      await until(() => wire.charged.length === 1)
+      await settle()
+      for (const session of [undefined, 'forged']) {
+        const reply = await ask(wire, route, session, { upload: 'stalled' })
+        expect([reply.status, reply.data]).toEqual([401, noSession])
+      }
+      expect(wire.refusedBodyReads).toEqual([false, false])
+    } finally { await wire.close(); await Promise.all(pending) }
   })
 })

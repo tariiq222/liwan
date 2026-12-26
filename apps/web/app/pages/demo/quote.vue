@@ -9,6 +9,7 @@ definePageMeta({ middleware: 'demo' })
 const MESSAGE_MAX = 2000
 // `not_found`: the server no longer knows this demo.
 const REFUSAL_KEYS: Record<string, string> = {
+  session_required: 'errors.api.unauthorized',
   unauthorized: 'errors.api.unauthorized',
   csrf_failed: 'demo.quote.refused',
   cross_site_request: 'demo.quote.refused',
