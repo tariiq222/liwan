@@ -13,9 +13,9 @@ definePageMeta({ middleware: 'customer-commercial' })
 // Archiving stops work in a branch (its records stay readable and in reports); restoring brings it back as a priced
 // order. The price is quoted when the confirmation opens and shown inside it, so the customer sees the cost first.
 type BranchChange = { kind: 'archive' | 'restore'; branch: Branch }
-const archiving = ref<BranchChange | null>(null); const quote = ref<Quote | null>(null); const quoteRevision = ref(0); const quoteSubscription = ref('')
+const archiving = ref<BranchChange | null>(null); const quote = ref<Quote | null>(null)
 const archiveBusy = ref(false); const archiveFailed = ref<string | null>(null)
-const archiveAction = computed(() => safeIdemAction(`branch-${archiving.value?.kind ?? 'archive'}`, quoteSubscription.value, quoteRevision.value, archiving.value?.branch.id ?? ''))
+const archiveAction = computed(() => safeIdemAction(`branch-${archiving.value?.kind ?? 'archive'}`, quote.value?.subscription_id ?? '', quote.value?.expected_subscription_revision ?? 0, quote.value?.id ?? ''))
 // A refused restore says why (name taken, extra-branch limit); anything else is the generic failure.
 const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'root_company_required']
 const trialBlock = computed(() => archiveFailed.value === 'lock_pending' || archiveFailed.value === 'trial_ending')
@@ -36,17 +36,19 @@ async function openChange(kind: BranchChange['kind'], branch: Branch) {
     if (!quoteTickets.isCurrent(ticket)) return
     const answer = await api.branchQuote({ add: [], archive: kind === 'archive' ? [branch.id] : [], restore: kind === 'restore' ? [branch.id] : [] })
     if (!quoteTickets.isCurrent(ticket)) return
-    quoteSubscription.value = sub.id; quoteRevision.value = sub.revision; quote.value = answer
+    if (answer.subscription_id !== sub.id) throw new Error('Branch quote subscription mismatch')
+    quote.value = answer
   } catch (cause) { if (quoteTickets.isCurrent(ticket)) archiveFailed.value = failureKey(cause) } finally { if (quoteTickets.isCurrent(ticket)) archiveBusy.value = false }
 }
 function closeArchive() { quoteTickets.cancel(); archiveBusy.value = false; archiving.value = null; quote.value = null; archiveFailed.value = null }
 async function archiveBranch() {
   if (!hydrated.value || !can('branches.manage') || archiveBusy.value || !archiving.value || !quote.value) return
   if (QUOTE_IS_EXPIRED(quote.value)) { await openChange(archiving.value.kind, archiving.value.branch); return }
+  const acceptedQuote = quote.value; const acceptedAction = archiveAction.value
   archiveBusy.value = true; archiveFailed.value = null
   try {
-    const { order } = await api.accept(archiveAction.value, { quote_id: quote.value.id, expected_subscription_revision: quoteRevision.value })
-    api.done(archiveAction.value)
+    const { order } = await api.accept(acceptedAction, { quote_id: acceptedQuote.id, expected_subscription_revision: acceptedQuote.expected_subscription_revision })
+    api.done(acceptedAction)
     // An unpaid order is paid on its own page, which opens the card form; a paid or free one goes straight to its status.
     await navigateTo(order.payment_state === 'awaiting_payment' ? payPath(order.id) : { path: '/subscription/status', query: { order: order.id } })
   } catch (cause) { archiveFailed.value = failureKey(cause); if ((cause as { statusCode?: number })?.statusCode === 409) quote.value = null } finally { archiveBusy.value = false }
