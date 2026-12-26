@@ -6,7 +6,7 @@ tenant money. Feature `payments.enabled` (catalog tier `payments`).
 
 A customer pays a posted invoice or an online order on the public pay page (`/pay/<kind>/<id>`)
 through the tenant's own live gateway (Paymob or Moyasar); the gateway's webhook and return are relayed
-to the provider's controller. Refunds come in a later step.
+to the provider's controller. Staff record the refunds the tenant makes at its gateway ("Refunds").
 
 ## Online orders
 
@@ -62,13 +62,13 @@ Applications take their own orders over through `_liwan_confirm_paid_order`, `_l
 | `order_refused`, and `order_held` of `liwan_sales` | open until its deadline | `under_review` |
 
 The payer never reads the cause. The cron `ir_cron_finish_due_invoices` (hourly, and at once for a `pending` receipt) records
-every captured payment that has no entry yet and finishes every receipt with a cause, the longest untried first (a new one before
-all), each once a run and in a transaction of its own, without an age limit. Stock's own retry stops after four days; this one does
-not. A receipt tried less than `RETRY_AFTER` (55 minutes) ago rests until the next run: Odoo calls a cron again at once while records
-remain, so a backlog that only fails would never let it end. Only the first refusal of a receipt is logged as an error.
+every captured payment and refund that has no entry yet and finishes every receipt and refund with a cause, the longest untried first
+(a new one before all), each once a run and in a transaction of its own, without an age limit. Stock's own retry stops after four
+days; this one does not. One tried less than `RETRY_AFTER` (55 minutes) ago rests until the next run: Odoo calls a cron again at once
+while records remain, so a backlog that only fails would never let it end. Only the first refusal of each is logged as an error.
 
 `needs_attention` of an order, and its list filter, name both kinds once the money is an hour old: not recorded yet, or recorded and
-still waiting for a cause (`needs_a_person`).
+still waiting for a cause. A refund of the order counts by the same rule, an hour after it was made (`needs_a_person`).
 
 #### What a receipt waits for
 
@@ -100,7 +100,9 @@ Who listens to a receipt is told in every run, also while its invoice is refused
 
 `payment.transaction._liwan_reconcile_own_refunds()` takes what went back of a payment off it in the ledger, before an invoice is
 posted for it or matched with it. A payment recorded without a journal entry can be matched with nothing: its posted invoices count
-as paid by it, and claim no other receipt. A refund is no receipt: the rule neither gives it a cause nor clears one.
+as paid by it, and claim no other receipt. A refund is no receipt: the rule neither gives it a cause nor clears one. Its own
+cause means that nobody finished it yet or that its credit note waits ("Refunds"); the same cron finishes it through
+`_liwan_finish_refund`. A refund of a payment without an order never has one.
 
 An order is invoiced only for what `sale.order._liwan_invoice_owed()` answers: by default what it received and must invoice, less
 what it invoiced and has not credited. `_liwan_make_order_invoices`, the one step that makes an invoice at the payment and in the
@@ -529,8 +531,7 @@ are not invoices, never below zero. Currencies are not mixed.
 - Debits always reduce it: a refund paid out, an opening debt.
 - The money of an online order is netted per order (per set of orders, when one payment covers several) and currency. A net
   credit is held for the order's own invoice and is no credit of the customer. A net debit reduces the customer's credit:
-  when staff credited the paid invoice first, the refund of the order finds nothing left to credit and stays open, and must
-  use up that note.
+  a refund whose credit note was refused stays open until that note is posted, and must use it up.
 - Nobody's: a credit matched with another customer's item, a payment that names another customer's document, a note that
   reverses one.
 - Not in the ledger yet, so not counted: drafts and gateway payments that are pending or authorized. Money on a liability
@@ -653,13 +654,30 @@ is the stored `liwan_refund_due_amount`.
 Stock Paymob has no refund API, so the tenant refunds in its gateway dashboard and staff with
 `payments.refund` record it with the gateway's reference: the whole amount due at once, or any part of
 it where every product allows partial amounts (`refund_amounts`). The refund is a refund child of each
-paid transaction it takes from; stock post-processing records the outbound payment and reconciles it
-with the credit notes this addon builds for a cancelled order's posted invoices (a full reversal, or
-proportional lines for a partial refund); what the merchant keeps stays invoiced. Stock posts the credit
-notes during post-processing and, with invoice when paid on, emails them to the customer; under the Saudi
-localization each carries the ZATCA reason "cancellation". A partial credit note that misses the amount by a
-rounding cent says so in the order's chatter. Release gate: an accountant reviews partial credit notes before
-the first release (spec 6.4).
+paid transaction it takes from, newest first; stock post-processing records its outbound payment, on the account of
+the payment it gives back. That is the whole record: the money has left, so the amount due falls at once and
+nothing that follows undoes it.
+
+`liwan.payments.service._liwan_finish_refund(refunds)` then does the rest, at once and as often as it is called again. A refund
+of an order that another path records, stock's own cron included, gets the cause `pending`, and the finishing cron does the rest.
+The parts that one refund took from several payments are one refund.
+
+1. An open credit note that staff posted for the order is matched with the refund that waits, the oldest first. No second
+   one is made for that money.
+2. On a cancelled order, what the refund still has open is credited: a full reversal, or proportional lines for a part. It
+   is never more than what the order invoiced above what the merchant keeps, less what earlier refunds of it still wait to
+   credit. The notes are made, linked to the refund, posted through `_liwan_post_order_documents` and matched with
+   the outbound payment in one savepoint. A refusal leaves no draft and stores its cause in `liwan_invoice_cause` of every
+   part of the refund; the next call computes the amount again. A conflict with another transaction is no refusal: it is
+   raised, and the recording runs again.
+3. What no credit note takes is matched with the payment it gives back, then with the other open payments of the order, also
+   while the note waits. Stock matches no less than all that is open, so a payment that would take money the waiting note
+   needs is left until the note is posted.
+
+A refund before any invoice, or of money received twice, has only the last step. No credit note is emailed to the customer.
+Under the Saudi localization each carries the ZATCA reason "cancellation". A partial credit note that misses the amount by a
+rounding cent says so in the order's chatter. Release gate: an accountant reviews partial credit notes before the first
+release (spec 6.4).
 
 ## Install footprint
 

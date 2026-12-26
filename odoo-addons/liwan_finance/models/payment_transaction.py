@@ -14,14 +14,19 @@ ZATCA_NOT_ONBOARDED = 'zatca_not_onboarded'
 class _Settlement(NamedTuple):
     cursor: object
     transaction_ids: frozenset
-    invoices: set
-    credits: frozenset
     customers: dict
+
+
+class _OrderPosting(NamedTuple):
+    cursor: object
+    order_ids: frozenset
+    move_ids: frozenset
 
 
 # CE's nested sales and invoice savepoints flush the cursor's precommit data. Tie the
 # short-lived provenance to both this call stack and its cursor, not a wire context.
 _SETTLEMENT = ContextVar('liwan_finance_settlement', default=None)
+_ORDER_POSTING = ContextVar('liwan_finance_order_posting', default=None)
 
 
 def gateway_ids(env):
@@ -29,40 +34,27 @@ def gateway_ids(env):
     return settlement.transaction_ids if settlement and settlement.cursor is env.cr else ()
 
 
-def remember_invoices(moves):
-    if gateway_ids(moves.env):
-        _SETTLEMENT.get().invoices.update(moves.ids)
+def generated_document(move):
+    """The one rule for what the payment flow may post without a person's posting right and approval.
 
-
-def generated_invoice(move):
-    """Only CE's new invoice inside an elevated, completed provider settlement, never an existing draft. A final invoice may
-    also name the earlier receipts of the same order."""
-    ids = gateway_ids(move.env)
-    if (not ids or not move.env.su or move._name != 'account.move' or move.id not in _SETTLEMENT.get().invoices
-            or move.move_type != 'out_invoice'):
+    It holds only while ``liwan.payments.service._liwan_post_order_documents`` posts ``move``, one of the documents the flow
+    just made. The record must agree: a draft without an approval request, of the company of orders whose receipts that
+    service invoices. An invoice is made of the lines of those orders alone; a credit note reverses a posted invoice of theirs.
+    """
+    posting = _ORDER_POSTING.get()
+    if (not posting or posting.cursor is not move.env.cr or not move.env.su or move._name != 'account.move'
+            or move.id not in posting.move_ids or move.state != 'draft' or move.liwan_approval_request_id):
         return False
-    tx = move.transaction_ids.filtered(lambda receipt: receipt.id in ids)
-    return (len(tx) == 1 and move in tx.invoice_ids and all(
-        receipt.state == 'done' and receipt.company_id == move.company_id and receipt.sale_order_ids == tx.sale_order_ids
-        for receipt in move.transaction_ids
-    ))
-
-
-def generated_credit(move):
-    """The refund service alone may nominate a new credit, never an arbitrary provider callback."""
-    return (move._name == 'account.move' and move.env.su and bool(gateway_ids(move.env))
-            and move.id in _SETTLEMENT.get().credits and move.move_type == 'out_refund' and move.state == 'draft'
-            and not move.liwan_approval_request_id)
-
-
-def _refund_credit(tx, note, links):
-    source = tx.source_transaction_id
-    invoice = note._liwan_credited_invoice()
-    return ((tx.id, note.id) in links and tx.env.su and tx.operation == 'refund' and tx.state == 'done'
-            and tx.amount < 0 and source.state == 'done' and source.is_post_processed and source.provider_id == tx.provider_id
-            and note.state == 'draft' and not note.liwan_approval_request_id and tx in note.transaction_ids and note in tx.invoice_ids
-            and invoice and invoice.state == 'posted' and invoice.company_id == note.company_id
-            and invoice.currency_id == note.currency_id == tx.currency_id)
+    orders = move.env['sale.order'].browse(posting.order_ids)
+    if orders.company_id != move.company_id or not all(order._liwan_invoices_receipts() for order in orders):
+        return False
+    if move.move_type == 'out_refund':
+        invoice = move._liwan_credited_invoice()
+        return invoice.state == 'posted' and invoice in orders.invoice_ids
+    sold = move.invoice_line_ids.filtered(lambda line: line.display_type == 'product')
+    return move.move_type == 'out_invoice' and bool(sold) and all(
+        line.sale_line_ids and line.sale_line_ids.order_id <= orders for line in sold
+    )
 
 
 class PaymentTransaction(models.Model):
@@ -72,23 +64,22 @@ class PaymentTransaction(models.Model):
         selection_add=[(NOT_LINKED, "The sales journal is not linked to ZATCA")], ondelete={NOT_LINKED: 'set pending'},
     )
 
-    def _liwan_check_collection(self, *, refund_links=()):
-        """Refuse to settle on a document that is not posted, except the new credit notes a refund was given (``refund_links``),
-        which are returned. A refund gives money back whatever became of the invoices of its payment: a cancelled one is
-        no obstacle, a draft of them still is."""
-        credits = set()
+    def _liwan_check_collection(self):
+        """Refuse to start a payment of a document that is not posted, or that is of another company."""
         for tx in self:
-            paid = tx.source_transaction_id.invoice_ids
-            cancelled = paid.filtered(lambda move: move.state == 'cancel') if tx.operation == 'refund' else paid.browse()
-            for invoice in (tx.invoice_ids | paid) - cancelled:
-                if invoice.company_id == tx.company_id:
-                    if invoice.state == 'posted':
-                        continue
-                    if refund_links and _refund_credit(tx, invoice, refund_links):
-                        credits.add(invoice.id)
-                        continue
-                raise PostingRefused(self.env._('Post the invoices before settling the transaction.'), 'not_posted', 'invoice_ids')
-        return frozenset(credits)
+            linked = tx.invoice_ids | tx.source_transaction_id.invoice_ids
+            tx._liwan_refuse_documents(linked.filtered(lambda move, tx=tx: move.state != 'posted' or move.company_id != tx.company_id))
+
+    def _liwan_check_refund(self):
+        """Refuse to record a refund that names a document of another company. The gateway has given the money back already, so
+        a draft or a cancelled invoice of its payment is no obstacle."""
+        for tx in self:
+            linked = tx.invoice_ids | tx.source_transaction_id.invoice_ids
+            tx._liwan_refuse_documents(linked.filtered(lambda move, tx=tx: move.company_id != tx.company_id))
+
+    def _liwan_refuse_documents(self, documents):
+        if documents:
+            raise PostingRefused(self.env._('Post the invoices before settling the transaction.'), 'not_posted', 'invoice_ids')
 
     def _liwan_withdrawn_invoices(self):
         """``{transaction: invoices}`` of these payments, and of the ones they are parts of, that are not posted any more."""
@@ -107,28 +98,33 @@ class PaymentTransaction(models.Model):
         """The provider confirms a payment, never the invoices it happens to reference.
 
         CE otherwise validates draft invoices before creating the payment, and again while
-        reconciling a partial capture. A captured payment is recorded without the invoices that are
-        not posted any more, on the customer they were for, and is linked to them again afterwards:
-        what the money was paid for stays known, and staff who post such a draft find it paid. A
-        refund is refused with one.
+        reconciling a partial capture. A captured payment, and a refund the gateway made, is recorded
+        without the documents that are not posted any more, on the customer they were for, and is
+        linked to them again afterwards: what the money was paid for stays known, and staff who post
+        such a draft find it paid.
         """
         done = self.filtered(lambda tx: tx.state == 'done')
-        refunds = done.filtered(lambda tx: tx.operation == 'refund')
-        withdrawn = (done - refunds)._liwan_withdrawn_invoices()
+        done.filtered(lambda tx: tx.operation == 'refund')._liwan_check_refund()
+        withdrawn = done._liwan_withdrawn_invoices()
         customers = {
-            tx.id: tx._liwan_payment_customer().id for tx in done - refunds if tx in withdrawn or tx.source_transaction_id in withdrawn
+            tx.id: tx._liwan_withdrawn_customer().id for tx in done if tx in withdrawn or tx.source_transaction_id in withdrawn
         }
         for tx, invoices in withdrawn.items():
             tx.invoice_ids -= invoices
-        links = self.env.cr.precommit.data.get('liwan.payments.refund_credits', ())
-        credits = refunds._liwan_check_collection(refund_links=links)
-        token = _SETTLEMENT.set(_Settlement(self.env.cr, frozenset(done.ids), set(), credits, customers))
+        token = _SETTLEMENT.set(_Settlement(self.env.cr, frozenset(done.ids), customers))
         try:
             super()._post_process()
         finally:
             _SETTLEMENT.reset(token)
         for tx, invoices in withdrawn.items():
             tx.invoice_ids |= invoices
+
+    def _liwan_withdrawn_customer(self):
+        """The customer to book this payment of a withdrawn document on. A refund goes back to the one its payment is booked on:
+        the draft may name another by now."""
+        self.ensure_one()
+        given_back = self.source_transaction_id.payment_id.partner_id if self.operation == 'refund' else self.env['res.partner']
+        return given_back or self._liwan_payment_customer()
 
     def _create_payment(self, **extra_create_values):
         """Book the payment of a withdrawn invoice on the customer that invoice had."""
@@ -144,14 +140,19 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_post_order_documents(self, order, moves):
-        """Name the refusal of a journal that is not linked to ZATCA: stock only lists it in a text, and the draft that tells
+        """Post with the authority of ``generated_document``, for this call only, a refused one included.
+
+        The refusal of a journal that is not linked to ZATCA is named: stock only lists it in a text, and the draft that tells
         it apart is gone once the step is undone."""
+        token = _ORDER_POSTING.set(_OrderPosting(self.env.cr, frozenset(order.ids), frozenset(moves.ids)))
         try:
             return super()._liwan_post_order_documents(order, moves)
         except UserError as error:
             if type(error) is UserError and any(zatca_blocks_posting(move) for move in moves):
                 raise PostingRefused(str(error), ZATCA_NOT_ONBOARDED) from error
             raise
+        finally:
+            _ORDER_POSTING.reset(token)
 
     @api.model
     def _liwan_invoice_cause_of(self, error, default='other'):

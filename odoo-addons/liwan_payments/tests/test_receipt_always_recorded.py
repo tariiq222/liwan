@@ -409,6 +409,46 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         self.assertEqual((invoice.amount_total, invoice.amount_residual, invoice.transaction_ids), (115.0, 0.0, first | second))
         self.assertFalse(self.open_lines(first, second, refund))
 
+    def test_a_final_invoice_leaves_a_receipt_whose_refund_is_not_recorded_yet(self):
+        """The ledger still holds all 40 of the first receipt: the invoice may take 30 of it, once the refund is recorded."""
+        order = self.online_order()
+        first = self.captured(order, 40.0)
+        refund = self.gateway_refund(first, 10.0, recorded=False)
+        second = self.captured(order, 85.0)
+        invoice = order.invoice_ids
+        self.assertEqual((invoice.amount_total, invoice.amount_residual, invoice.transaction_ids), (115.0, 30.0, second))
+        self.assertEqual((self.left_open(first), self.left_open(second), first.liwan_invoice_cause), (40.0, 0.0, 'pending'))
+        refund._post_process()
+        self.finish_due()
+        self.assertEqual((order.invoice_ids, invoice.amount_residual, invoice.transaction_ids), (invoice, 0.0, first | second))
+        self.assertEqual((first.liwan_invoice_cause, self.open_lines(first, second, refund).ids), (False, []))
+
+    def refund_on_another_account(self, tx, amount):
+        """A refund of ``tx`` whose payment stands on another receivable account: only who names the account to ``_create_payment``
+        does that. It is recorded as always, for ``liwan_finance`` lets nothing else create a payment."""
+        refund = self.gateway_refund(tx, amount, recorded=False)
+        other = tx.payment_id.destination_account_id.copy({'code': 'LW.OTHER.RECEIVABLE'})
+        Transaction = type(refund)
+        create = Transaction._create_payment
+        named = {'destination_account_id': other.id}
+        with patch.object(Transaction, '_create_payment', lambda tx, **values: create(tx, **{**values, **named})):
+            refund._post_process()
+        payment = self.env['account.payment'].search([('payment_transaction_id', '=', refund.id)])
+        self.assertEqual((payment, payment.destination_account_id), (refund.payment_id, other))
+        return refund
+
+    def test_a_final_invoice_leaves_a_receipt_whose_refund_stands_on_another_account(self):
+        order = self.online_order()
+        first = self.captured(order, 40.0)
+        refund = self.refund_on_another_account(first, 10.0)
+        second = self.captured(order, 85.0)
+        invoice = order.invoice_ids
+        self.assertEqual((invoice.amount_residual, invoice.transaction_ids, first.liwan_invoice_cause), (30.0, second, 'pending'))
+        self.finish_due()
+        self.assertEqual((order.invoice_ids, invoice.amount_residual, invoice.transaction_ids), (invoice, 0.0, first | second))
+        self.assertEqual((self.left_open(first), self.left_open(second), self.left_open(refund)), (10.0, 0.0, -10.0))
+        self.assertFalse(first.liwan_invoice_cause)
+
     def test_a_receipt_is_reconciled_with_its_own_refunds_once(self):
         tx = self.captured(self.online_order(), 40.0)
         refund = self.gateway_refund(tx, 10.0)
@@ -455,6 +495,62 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         self.finish_due()
         self.assertEqual([(tx.invoice_ids.amount_total, tx.liwan_invoice_cause) for tx in (first, second)], [(34.5, False), (40.0, False)])
         self.assertEqual((len(order.invoice_ids), self.left_open(second), second.invoice_ids.amount_residual), (2, 0.0, 0.0))
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_receipt_without_a_journal_entry_is_not_billed_again_once_a_bank_line_settles_its_invoice(self):
+        order = self.online_order(prepayment_percent=0.3)
+        first = self.captured_without_entry(order, 40.0)
+        deposit = first.invoice_ids
+        self.settle_by_bank(deposit)
+        refusal = self.refuse_invoices()
+        second = self.captured(order, 75.0)
+        self.assertEqual((first._liwan_open_amount(), first.liwan_invoice_cause, second.liwan_invoice_cause), (0.0, False, 'other'))
+        refusal['on'] = False
+        self.finish_due()
+        final = self.assert_settled(order, second, 75.0)
+        self.assertEqual((order.invoice_ids, deposit.amount_total, self.left_open(second)), (deposit | final, 40.0, 0.0))
+
+    def test_a_credit_note_opens_a_receipt_without_a_journal_entry_again(self):
+        order = self.online_order(prepayment_percent=0.3)
+        tx = self.captured_without_entry(order, 40.0)
+        deposit = tx.invoice_ids
+        self.settle_by_bank(deposit)
+        deposit._liwan_reversal(10.0, deposit.browse()).action_post()
+        self.assertEqual(tx._liwan_open_amount(), 10.0)
+
+    def test_an_invoice_of_two_receipts_bills_each_without_a_journal_entry_for_its_share(self):
+        """Received 130 for an invoice of 115: the 30 with an entry is matched, so 85 of the 100 is billed and 15 is open."""
+        order = self.online_order()
+        first, second = self.captured_without_entry(order, 100.0), self.captured(order, 30.0)
+        invoice = order.invoice_ids
+        self.assertEqual((invoice.transaction_ids, invoice.amount_residual, first._liwan_open_amount()), (first | second, 85.0, 15.0))
+        self.settle_by_bank(invoice)
+        self.assertEqual((first._liwan_open_amount(), second._liwan_open_amount()), (15.0, 0.0))
+
+    def test_two_receipts_without_a_journal_entry_are_each_billed_once(self):
+        """The final invoice names the first receipt too, whose money its deposit invoice bills already."""
+        order = self.online_order(prepayment_percent=0.3)
+        first, second = self.captured_without_entry(order, 40.0), self.captured_without_entry(order, 75.0)
+        self.assertEqual(sorted(order.invoice_ids.mapped('amount_total')), [40.0, 75.0])
+        for invoice in order.invoice_ids:
+            self.settle_by_bank(invoice)
+        self.assertEqual((first._liwan_open_amount(), second._liwan_open_amount()), (0.0, 0.0))
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_receipt_without_a_journal_entry_pays_only_what_is_left_of_it(self):
+        """The first receipt is billed by its deposit invoice, so it does not settle the 30 of the final one that wait for the second."""
+        order = self.online_order(prepayment_percent=0.3)
+        deposit = self.captured_without_entry(order, 40.0).invoice_ids
+        refusal = self.refuse_invoices()
+        second = self.captured(order, 40.0)
+        self.refund_on_another_account(second, 10.0)
+        refusal['on'] = False
+        third = self.captured(order, 45.0)
+        final = order.invoice_ids - deposit
+        self.assertEqual((final.amount_total, final.amount_residual, second in final.transaction_ids), (75.0, 30.0, False))
+        self.finish_due()
+        self.assertEqual((final.amount_residual, self.left_open(second), self.left_open(third)), (0.0, 10.0, 0.0))
+        self.assertEqual((second.liwan_invoice_cause, len(order.invoice_ids)), (False, 2))
 
     # ---- what staff and the payer read ----
 
@@ -641,12 +737,9 @@ class TestReceiptTableOfAnOnlineOrder(ReceiptTable, LiwanOrderCase):
     def row_confirmed_with_an_unpaid_invoice_on_another_account(self):
         """Nothing can match it: a person has to look, here by withdrawing the invoice."""
         order = self.confirmed()
-        customer = order.partner_invoice_id.commercial_partner_id
-        usual = customer.property_account_receivable_id
-        customer.property_account_receivable_id = usual.copy({'code': 'LW.OTHER.RECEIVABLE'})
-        invoice = self.draft(order)
-        invoice.action_post()
-        customer.property_account_receivable_id = usual
+        with self.another_receivable(order.partner_invoice_id.commercial_partner_id):
+            invoice = self.draft(order)
+            invoice.action_post()
 
         def withdraw():
             invoice.button_draft()

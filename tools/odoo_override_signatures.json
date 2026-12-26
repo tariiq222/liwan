@@ -653,7 +653,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 54,
+      "line": 53,
       "class": "AccountPartialReconcile",
       "model": "account.partial.reconcile",
       "method": "_create_tax_cash_basis_moves",
@@ -672,7 +672,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 87,
+      "line": 86,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_build_credit_warning_message",
@@ -691,7 +691,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 104,
+      "line": 103,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -719,7 +719,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 331,
+      "line": 329,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -1127,7 +1127,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
-      "line": 98,
+      "line": 89,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_get_processing_values",
@@ -1146,7 +1146,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
-      "line": 102,
+      "line": 93,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_charge_with_token",
@@ -1165,7 +1165,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
-      "line": 106,
+      "line": 97,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -1202,7 +1202,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
-      "line": 133,
+      "line": 129,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_create_payment",
@@ -2557,7 +2557,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_receipt.py",
-      "line": 33,
+      "line": 35,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -2594,7 +2594,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_receipt.py",
-      "line": 51,
+      "line": 58,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_check_amount_and_confirm_order",
@@ -2613,7 +2613,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_receipt.py",
-      "line": 71,
+      "line": 78,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_invoice_sale_orders",
@@ -2717,7 +2717,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 204,
+      "line": 210,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -2754,7 +2754,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 261,
+      "line": 267,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_set_error",
@@ -2885,7 +2885,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 246,
+      "line": 266,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_send_order_confirmation_mail",
@@ -2904,7 +2904,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 251,
+      "line": 271,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",

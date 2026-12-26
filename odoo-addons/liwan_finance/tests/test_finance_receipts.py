@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""A captured online receipt is always recorded: its sales journal not linked to ZATCA, its sales period locked, or the
-invoice it paid withdrawn before the capture."""
+"""A captured online receipt, and a refund of it, is always recorded: its sales journal not linked to ZATCA, its sales period
+locked, or the invoice it paid withdrawn before. What the payment flow makes of it is posted without a person."""
 from unittest.mock import patch
 
 from odoo import Command, fields
@@ -12,12 +12,18 @@ from .paid_event_common import PaidEventMixin
 from .zatca_common import LiwanZatcaCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_finance.models.payment_transaction import generated_document
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
+from odoo.addons.liwan_payments.models.order_service import RefundRefused
 from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
-from odoo.addons.liwan_payments.tests.receipt_common import LOGGER, ReceiptMoves
+from odoo.addons.liwan_payments.tests.receipt_common import (
+    LOGGER,
+    RECEIPT_LOGGER,
+    ReceiptMoves,
+)
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestFinanceReceipts(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
+class FinanceReceiptCase(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
     """Online orders of a VAT-registered Saudi company whose sales journal carries the ZATCA format, not linked yet."""
 
     @classmethod
@@ -76,6 +82,29 @@ class TestFinanceReceipts(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
         self.assertEqual((tx.liwan_invoice_cause, self.left_open(tx), order._liwan_invoice_state()), (False, 0.0, 'issued'))
         self.assertEqual(len(self.announcements(invoice)), 1)
         return invoice
+
+    def credit_notes(self, invoice):
+        return self.env['account.move'].search([('reversed_entry_id', '=', invoice.id)])
+
+    def record_refund(self, order, amount, reference):
+        """Staff who hold no finance right record a refund the gateway made."""
+        refunder = self.env['res.users'].search([('login', '=', 'receipt_refunder')])
+        refunder = refunder or self.user_with('receipt_refunder', ['payments.orders.read', 'payments.refund'])
+        return self.env['liwan.payments.service'].with_user(refunder)._liwan_record_refund(order, amount, reference).sudo()
+
+    def review_every_invoice(self, **policy):
+        """Every customer invoice and credit note needs an approval, and whoever made one may not post it."""
+        self.user_with('receipt_reviewer', ['finance.approvals.review', 'finance.invoices.read'])
+        settings = self.env['liwan.finance.settings'].with_user(self.manager).with_company(self.company)._liwan_current()
+        settings._liwan_apply(settings.revision, modules={'approvals': True})
+        settings.env['liwan.operation.process']._liwan_default_process('customer_invoice', settings.revision)
+        settings._liwan_apply(settings.revision, policy={
+            'customer_invoice': {'approval': 'always', 'segregation': 'create_approve_post', **policy},
+        })
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceReceipts(FinanceReceiptCase):
 
     def assert_invoiced_once_linked(self, percent, amount):
         order = self.online_order(percent)
@@ -211,30 +240,278 @@ class TestFinanceReceipts(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
         service = self.env['liwan.payments.service']
         service._liwan_request_cancel(order)
         self.assertEqual((order.state, draft.state, tx.invoice_ids, order.liwan_refund_due_amount), ('cancel', 'cancel', draft, 115.0))
-        refunder = self.user_with('receipt_refunder', ['payments.orders.read', 'payments.refund'])
-        refund = service.with_user(refunder)._liwan_record_refund(order, 115.0, 'FIN-R-1').sudo()
+        refund = self.record_refund(order, 115.0, 'FIN-R-1')
         self.assertEqual((refund.payment_id.amount, refund.payment_id.payment_type, order.liwan_refund_due_amount), (115.0, 'outbound', 0.0))
 
-    def test_a_refund_is_refused_while_an_invoice_of_its_payment_is_a_draft(self):
+    def recorded_receipt(self):
+        """A posted invoice without an order, and the receipt that paid it."""
         self.sale_journal.edi_format_ids = False
         invoice = self.make_move()
-        tx = self.receipt(invoice.amount_total, invoice_ids=[Command.set(invoice.ids)])
+        tx = self.receipt(invoice.amount_total, invoice_ids=[Command.set(invoice.ids)], partner_id=invoice.partner_id.id)
         tx._post_process()
-        invoice.button_draft()
-        refund = tx._create_child_transaction(tx.amount, is_refund=True)
-        refund._set_done()
-        with self.assertRaises(UserError), self.env.cr.savepoint():
-            refund._post_process()
-        self.assertFalse(refund.payment_id)
+        return invoice, tx
 
-    def test_a_refund_still_waits_for_its_credit_note(self):
-        self.sale_journal.edi_format_ids = False
-        invoice = self.make_move()
-        tx = self.receipt(invoice.amount_total, invoice_ids=[Command.set(invoice.ids)])
-        tx._post_process()
+    def test_a_refund_is_recorded_beside_a_withdrawn_invoice_of_its_payment(self):
+        for state in ('draft', 'cancel'):
+            with self.subTest(state=state):
+                invoice, tx = self.recorded_receipt()
+                invoice.button_draft()
+                if state == 'cancel':
+                    invoice.button_cancel()
+                refund = self.gateway_refund(tx, tx.amount)
+                self.assertEqual((refund.is_post_processed, refund.payment_id.amount, refund.payment_id.payment_type), (True, tx.amount, 'outbound'))
+                self.assertEqual((invoice.state, tx.invoice_ids, refund.invoice_ids.ids), (state, invoice, []))
+
+    def test_a_refund_goes_back_to_the_customer_of_its_payment_whoever_the_draft_names_now(self):
+        invoice, tx = self.recorded_receipt()
+        customer = invoice.partner_id
+        invoice.button_draft()
+        invoice.partner_id = self.b2b_buyer
+        self.assertEqual(self.gateway_refund(tx, tx.amount).payment_id.partner_id, customer)
+
+    def test_a_refund_never_posts_the_credit_note_of_a_person_and_is_matched_with_it_once_they_do(self):
+        invoice, tx = self.recorded_receipt()
         note = invoice._reverse_moves([{'invoice_date': fields.Date.today()}])
-        refund = tx._create_child_transaction(tx.amount, is_refund=True, invoice_ids=[Command.set(note.ids)])
-        refund._set_done()
-        with self.assertRaises(UserError), self.env.cr.savepoint():
-            refund._post_process()
-        self.assertEqual((note.state, refund.payment_id.id), ('draft', False))
+        refund = self.gateway_refund(tx, tx.amount, recorded=False)
+        refund.invoice_ids = note
+        refund._post_process()
+        self.assertEqual((note.state, refund.invoice_ids, refund.payment_id.amount), ('draft', note, tx.amount))
+        note.action_post()
+        self.assertEqual((note.amount_residual, note._get_reconciled_payments()), (0.0, refund.payment_id))
+
+    def test_a_refund_that_names_a_document_of_another_company_is_refused(self):
+        for state in ('posted', 'draft', 'cancel'):
+            with self.subTest(state=state):
+                _invoice, tx = self.recorded_receipt()
+                foreign = self.make_move(company=self.other_company, post=state == 'posted')
+                if state == 'cancel':
+                    foreign.button_cancel()
+                tx.invoice_ids |= foreign
+                refund = self.gateway_refund(tx, tx.amount, recorded=False)
+                with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                    refund._post_process()
+                self.assertEqual(caught.exception.code, 'not_posted')
+                self.assertFalse(refund.payment_id)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestRefundCredits(FinanceReceiptCase):
+    """The credit note of a refund the gateway made of a cancelled online order."""
+
+    def paid_and_invoiced(self):
+        order = self.online_order()
+        tx = self.visitor_pays(order, 115.0)
+        return order, self.assert_one_matched_invoice(order, tx, 115.0)
+
+    def assert_credited_once(self, order, invoice, refund):
+        note = self.credit_notes(invoice)
+        self.assertEqual((len(note), note.state, note.amount_total, note.amount_residual), (1, 'posted', 115.0, 0.0))
+        self.assertEqual((note.l10n_sa_reason, note._get_reconciled_payments()), ('BR-KSA-17-reason-1', refund.payment_id))
+        self.assertIn(invoice.name, note.ref)
+        self.assertEqual((refund.liwan_invoice_cause, self.left_open(refund), order._liwan_open_invoiced()), (False, 0.0, 0.0))
+
+    def assert_retried_once_unblocked(self, cause, block, unblock):
+        self.onboarded_journal()
+        order, invoice = self.paid_and_invoiced()
+        block()
+        self.env['liwan.payments.service']._liwan_request_cancel(order)
+        refund = self.record_refund(order, 115.0, 'FIN-R-1')
+        self.assertEqual((refund.payment_id.payment_type, refund.payment_id.amount), ('outbound', 115.0))
+        self.assertIn(refund.payment_id.state, ('in_process', 'paid'))
+        self.assertEqual((refund.liwan_invoice_cause, order.liwan_refund_due_amount), (cause, 0.0))
+        self.assertFalse(self.credit_notes(invoice), 'a refused credit note leaves no draft')
+        with self.assertRaises(RefundRefused), self.env.cr.savepoint():
+            self.record_refund(order, 115.0, 'FIN-R-2')
+        self.finish_due()
+        self.assertEqual((refund.liwan_invoice_cause, len(self.credit_notes(invoice))), (cause, 0))
+        unblock()
+        for _run in range(2):
+            self.finish_due()
+            self.assert_credited_once(order, invoice, refund)
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_refund_of_a_company_no_longer_linked_to_zatca_is_credited_once_it_is(self):
+        journal = self.sale_journal.sudo()
+        linked = {}
+
+        def unlink():
+            linked['csid'] = journal.l10n_sa_production_csid_json
+            journal.l10n_sa_production_csid_json = False
+
+        def link():
+            journal.l10n_sa_production_csid_json = linked['csid']
+        self.assert_retried_once_unblocked('not_linked', unlink, link)
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_refund_of_a_company_without_its_seller_data_is_credited_once_it_is_back(self):
+        self.assert_retried_once_unblocked(
+            'other', lambda: self.company.write({'city': False}), lambda: self.company.write({'city': 'Riyadh'}),
+        )
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_refund_in_a_locked_sales_period_is_credited_once_it_opens(self):
+        def lock(day):
+            self.company.sudo().sale_lock_date = day
+        self.assert_retried_once_unblocked('other', lambda: lock(fields.Date.today()), lambda: lock(False))
+
+    def test_without_finance_a_refund_and_its_credit_note_are_booked(self):
+        self.sale_journal.edi_format_ids = False
+        set_probe_feature(self, 'finance.enabled', False)
+        order, invoice = self.paid_and_invoiced()
+        self.env['liwan.payments.service']._liwan_request_cancel(order)
+        refund = self.record_refund(order, 115.0, 'FIN-R-1')
+        self.assert_credited_once(order, invoice, refund)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestOrderAuthority(FinanceReceiptCase):
+    """What the payment flow may post without a person's right and approval, and that nothing else may."""
+
+    def setUp(self):
+        super().setUp()
+        self.sale_journal.edi_format_ids = False
+
+    def confirmed_order(self):
+        order = self.online_order()
+        order.action_confirm()
+        return order
+
+    def draft_of(self, order):
+        order._force_lines_to_invoice_policy_order()
+        return order._create_invoices(final=True)
+
+    def authority(self, orders, moves, asked=None):
+        """What ``generated_document`` answers of ``asked`` while ``moves`` of ``orders`` are being posted."""
+        asked = moves if asked is None else asked
+        answers = []
+        with patch.object(self.registry['account.move'], 'action_post', lambda _moves: answers.append(generated_document(asked))):
+            self.env['liwan.payments.service']._liwan_post_order_documents(orders, moves)
+        return answers
+
+    def refusal_of(self, move):
+        """The code that refuses ``move`` when someone posts it."""
+        with self.assertRaises(UserError) as caught, self.env.cr.savepoint():
+            move.action_post()
+        self.assertEqual(move.state, 'draft')
+        return caught.exception.code
+
+    def assert_invoiced_without_a_person(self):
+        """At the capture, and from the cron once the step that was refused is allowed again."""
+        refused = self.refuse('liwan.payments.service', '_liwan_post_order_documents')
+        for late in (False, True):
+            with self.subTest(late=late):
+                refused['on'] = late
+                self.mailed.clear()
+                order = self.online_order()
+                tx = self.visitor_pays(order, 115.0)
+                if late:
+                    self.assert_waiting(order, tx, 115.0, cause='other')
+                    refused['on'] = False
+                    self.finish_due()
+                invoice = self.assert_one_matched_invoice(order, tx, 115.0)
+                self.assertFalse(invoice.liwan_approval_request_id)
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_capture_is_invoiced_although_every_invoice_is_reviewed(self):
+        self.review_every_invoice()
+        self.assert_invoiced_without_a_person()
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_capture_is_invoiced_although_a_reviewed_invoice_is_dated_when_it_posts(self):
+        self.review_every_invoice(invoice_date_on_post='set_at_post')
+        self.assert_invoiced_without_a_person()
+
+    def test_a_staff_draft_posted_while_its_payment_is_recorded_gets_no_authority(self):
+        self.review_every_invoice(segregation='off')
+        order = self.confirmed_order()
+        draft = self.draft_of(order)
+        refusals = []
+        Transaction = self.registry['payment.transaction']
+        create_payment = Transaction._create_payment
+
+        def recording(tx, **values):
+            refusals.append(self.refusal_of(draft))
+            return create_payment(tx, **values)
+        self.patch(Transaction, '_create_payment', recording)
+        tx = self.pay(order, 115.0)
+        self.assert_recorded(tx, 115.0)
+        self.assertEqual((refusals, draft.state, order.invoice_ids), (['approval_required'], 'draft', draft))
+
+    def test_the_authority_is_for_the_documents_of_the_orders_alone(self):
+        order, other = self.confirmed_order(), self.confirmed_order()
+        draft, second = self.draft_of(order), self.draft_of(other)
+        self.assertEqual(self.authority(order, draft), [True])
+        self.assertEqual(self.authority(order | other, draft | second, second), [True])
+        self.assertFalse(generated_document(draft), 'nothing is being posted any more')
+        for label, orders, moves, asked in (
+            ('a draft the flow did not make', order, second, draft),
+            ('the invoice of another order', order, second, second),
+            ('a caller who is not elevated', order, draft, draft.with_user(self.manager)),
+            ('no order at all', order.browse(), draft, draft),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self.authority(orders, moves, asked), [False])
+        with self.registry.cursor() as cursor:
+            self.assertEqual(self.authority(order, draft, draft.with_env(self.env(cr=cursor))), [False])
+        draft.invoice_line_ids = [Command.create({'name': 'Not sold', 'quantity': 1, 'price_unit': 5, 'tax_ids': [Command.set(self.sale_vat.ids)]})]
+        self.assertEqual(self.authority(order, draft), [False], 'a line from outside the order')
+        other.liwan_payment_deadline = False
+        self.assertEqual(self.authority(other, second), [False], 'an order this service does not invoice')
+
+    def test_a_deposit_line_is_a_line_of_its_order(self):
+        order = self.confirmed_order()
+        deposit = order.with_context(downpayment_fixed_amount=40.0)._generate_downpayment_invoices()
+        self.assertEqual(self.authority(order, deposit), [True])
+        deposit.action_post()
+        final = self.draft_of(order)
+        self.assertTrue(final.invoice_line_ids.filtered('is_downpayment'))
+        self.assertEqual(self.authority(order, final), [True])
+
+    def test_a_document_of_another_company_than_its_order_gets_no_authority(self):
+        order = self.confirmed_order()
+        foreign = self.make_move(company=self.other_company, post=False)
+        foreign.invoice_line_ids.sale_line_ids = order.order_line
+        self.assertEqual(self.authority(order, foreign), [False])
+
+    def test_a_draft_with_an_approval_request_gets_no_authority(self):
+        self.review_every_invoice(segregation='off')
+        order = self.confirmed_order()
+        draft = self.draft_of(order)
+        requests = self.env['liwan.operation.request'].with_user(self.manager).with_company(self.company)
+        requests._liwan_submit_finance(draft.with_env(requests.env), draft.liwan_control_revision)
+        self.assertTrue(draft.liwan_approval_request_id)
+        self.assertEqual(self.authority(order, draft), [False])
+
+    def invoiced_order(self):
+        order = self.confirmed_order()
+        invoice = self.draft_of(order)
+        invoice.action_post()
+        return order, invoice
+
+    def test_only_the_credit_note_the_flow_made_is_posted_without_approval(self):
+        order, invoice = self.invoiced_order()
+        self.review_every_invoice(segregation='off')
+        note, manual = order._liwan_credit_notes(50.0), invoice._reverse_moves([{}])
+        self.env['liwan.payments.service']._liwan_post_order_documents(order, note)
+        self.assertEqual((note.state, note.liwan_approval_request_id.id), ('posted', False))
+        self.assertEqual(self.refusal_of(manual), 'approval_required')
+
+    def test_a_credit_note_that_reverses_no_posted_invoice_of_the_order_gets_no_authority(self):
+        order, invoice = self.invoiced_order()
+        self.assertEqual(self.authority(order, invoice._reverse_moves([{}])), [True])
+        self.assertEqual(self.authority(order, self.make_move('out_refund', post=False)), [False])
+        self.assertEqual(self.authority(self.confirmed_order(), invoice._reverse_moves([{}])), [False])
+        withdrawn = invoice._reverse_moves([{}])
+        invoice.button_draft()
+        self.assertEqual(self.authority(order, withdrawn), [False])
+
+    def test_the_authority_keeps_the_period_lock_and_ends_with_a_refusal(self):
+        order, _invoice = self.invoiced_order()
+        self.review_every_invoice(segregation='off')
+        note = order._liwan_credit_notes(115.0)
+        self.force_lock('2099-12-31')
+        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+            self.env['liwan.payments.service']._liwan_post_order_documents(order, note)
+        self.assertEqual((caught.exception.code, note.state), ('period_locked', 'draft'))
+        self.force_lock(None)
+        self.assertEqual(self.refusal_of(note), 'approval_required')

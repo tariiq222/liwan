@@ -2,7 +2,8 @@
 """What a recorded receipt of an order may still wait for: the confirmation, the invoice, the match of the two.
 
 The payment entry is posted first and nothing here undoes it. A step that is refused leaves its cause on the receipt
-(``payment.transaction.liwan_invoice_cause``) and the hourly cron tries it again, for as long as it takes."""
+(``payment.transaction.liwan_invoice_cause``) and the hourly cron tries it again, for as long as it takes. The same cron, by the
+same rules, tries a refund whose credit note was refused (``_liwan_finish_refund``)."""
 import logging
 import random
 from datetime import timedelta
@@ -10,16 +11,16 @@ from datetime import timedelta
 from odoo import api, fields, models
 from odoo.fields import Domain
 
-from .order_service import OPEN_STATES
+from .order_service import FINISHED_BY_CALLER, OPEN_STATES
 from .sale_order import FOLLOW_UP
 
 _logger = logging.getLogger(__name__)
 
 FINISH_BATCH = 50
-# How long a receipt that was just tried rests: less than the hour between two runs, so every run tries it, and only once.
+# How long a receipt or refund that was just tried rests: less than the hour between two runs, so every run tries it, and only once.
 RETRY_AFTER = timedelta(minutes=55)
 FINISH_ORDER = 'liwan_invoice_tried_at asc nulls first, id'
-# A captured payment without its entry, or a recorded one that waits.
+# A captured payment or a refund without its entry, or a recorded one that waits.
 TO_FINISH = Domain('state', '=', 'done') & (Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False))
 # How long after the payment, or the last try of its receipt, an issued invoice is still mailed: what held it back (no sender, no
 # address, a tenant that was not active, ZATCA) may end late, and nobody expects a mail about an older one.
@@ -147,11 +148,13 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_cron_finish_due_invoices(self):
-        """Record every captured payment that has no entry yet and finish every order that owes a receipt something.
+        """Record every captured payment and refund that has no entry yet, finish every order that owes a receipt something and
+        every refund that waits for its credit note.
 
-        Each receipt is tried once a run, the longest untried first, and in a transaction of its own that starts by stamping
-        it, so one that never succeeds holds nothing back. There is no age limit. Odoo calls again at once while receipts
-        remain: one tried less than ``RETRY_AFTER`` ago is none of them, so a backlog that only fails lets the run end.
+        Receipts and refunds wait in one line. Each is tried once a run, the longest untried first, and in a transaction of its
+        own that starts by stamping it, so one that never succeeds holds nothing back. There is no age limit. Odoo calls again
+        at once while some remain: one tried less than ``RETRY_AFTER`` ago is none of them, so a backlog that only fails lets
+        the run end.
         """
         Transaction = self.env['payment.transaction']
         Cron = self.env['ir.cron']
@@ -172,16 +175,35 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_finish_receipt(self, tx):
-        """Record this captured payment if it has no entry yet, then finish its orders. A conflict leaves it to the next run."""
+        """Finish this captured payment or this refund. A conflict leaves it to the next run."""
         try:
             with self.env.cr.savepoint():
-                tx._liwan_post_process_now()
-                if tx.is_post_processed and tx.liwan_invoice_cause:
-                    for order in tx.sale_order_ids:
-                        self._liwan_finish_order(order)
-        except Exception as error:  # noqa: BLE001 - one receipt must not stop the run, whatever it was
+                if tx.operation == 'refund':
+                    self._liwan_finish_waiting_refund(tx)
+                else:
+                    self._liwan_finish_waiting_receipt(tx)
+        except Exception as error:  # noqa: BLE001 - one of them must not stop the run, whatever it was
             # The class only: a message can name the customer.
             _logger.warning('Payment transaction %s was not finished (%s); the next run tries it again', tx.reference, type(error).__name__)
+
+    @api.model
+    def _liwan_finish_waiting_receipt(self, tx):
+        """Record this captured payment if it has no entry yet, then finish its orders."""
+        tx._liwan_post_process_now()
+        if tx.is_post_processed and tx.liwan_invoice_cause:
+            for order in tx.sale_order_ids:
+                self._liwan_finish_order(order)
+
+    @api.model
+    def _liwan_finish_waiting_refund(self, refund):
+        """Record this done refund if it has no entry yet, then finish it. One that another part of the same gateway refund
+        finished earlier in the run waits no more."""
+        if not refund.is_post_processed:
+            refund.with_context(**{FINISHED_BY_CALLER: True})._liwan_post_process_now()
+        elif not refund.liwan_invoice_cause:
+            return
+        if refund.is_post_processed:
+            self._liwan_finish_refund(refund)
 
     # ---- the invoices that were not mailed ----
 
