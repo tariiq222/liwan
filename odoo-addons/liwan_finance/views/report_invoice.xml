@@ -9,8 +9,8 @@
     </template>
 
     <!-- The seller of a sales document as its XML and QR code name it. Stock prints an identifier the company filled in,
-         never the commercial registration that stands in for it, and labels it in the language of the caller. The
-         layout runs before "o" takes the language of the document, so the label asks for it. -->
+         never the commercial registration that stands in for it. This block runs before "o" takes the language of the
+         document, so the label asks for it. -->
     <template id="report_invoice_document_zatca_seller" inherit_id="l10n_sa.l10n_sa_report_invoice_document">
         <xpath expr="//t[@t-set='additional_address_sa']" position="after">
             <t t-if="o.company_id.country_id.code == 'SA' and o.is_sale_document()">
