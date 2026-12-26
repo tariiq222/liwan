@@ -205,6 +205,7 @@
         "invoice_posted": "Invoice posted",
         "invoice_cancelled": "Invoice cancelled",
         "invoice_reset_to_draft": "Invoice reset to draft",
+        "invoice_sent": "Invoice sent to customer",
         "entry_created": "Journal entry created",
         "entry_changed": "Journal entry changed",
         "entry_deleted": "Journal entry deleted",
@@ -358,7 +359,9 @@
         "unauthorized": "Unauthorized",
         "not_applicable": "Not applicable",
         "active": "Active",
-        "archived": "Archived"
+        "archived": "Archived",
+        "sent": "Sent",
+        "resent": "Sent again"
       },
       "outcomeShapes": {
         "importedFile": "{format} file, {lines} lines",

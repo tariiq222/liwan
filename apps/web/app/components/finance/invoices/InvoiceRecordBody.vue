@@ -14,6 +14,10 @@ const { t } = useI18n()
 const { can } = useAccess()
 const route = useRoute()
 
+// A missing address is explained with the way to fix it, so it leaves the general list of reasons.
+const sendNeedsAddress = computed(() => !!props.record.invoice?.partner && !!props.record.actions?.reasons.includes('customer_email_missing'))
+const listedReasons = computed(() => (props.record.actions?.reasons ?? []).filter(reason => reason !== 'has_payments' && !(reason === 'customer_email_missing' && sendNeedsAddress.value)))
+
 const hasImportedGoods = computed(() =>
   props.moveType === 'in_invoice'
   && !!props.record.invoice?.lines.some(line => line.purchase_nature === 'goods'),
@@ -71,7 +75,13 @@ const vatReturnTo = computed(() => {
       </template>
     </UAlert>
 
-    <FinanceBlockedNotice :reasons="record.actions.reasons.filter(reason => reason !== 'has_payments')" />
+    <UAlert v-if="sendNeedsAddress && record.invoice.partner" role="status" color="warning" variant="subtle" icon="i-lucide-mail-x" :title="t('financeDocuments.record.sendEmailMissingTitle', { name: record.invoice.partner.name })" :description="t('finance.actionBlocked.customer_email_missing')" data-testid="finance-invoice-send-email-missing">
+      <template v-if="can('customers.read')" #actions>
+        <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-contact" :to="`/customers/${record.invoice.partner.id}`" :label="t('financeDocuments.record.openCustomer')" data-testid="finance-invoice-send-customer" />
+      </template>
+    </UAlert>
+
+    <FinanceBlockedNotice :reasons="listedReasons" />
 
     <UAlert
       v-if="hasImportedGoods && !record.editing"
@@ -136,6 +146,7 @@ const vatReturnTo = computed(() => {
       @conflict="record.retry()"
     />
 
+    <SharedInlineConfirm v-if="record.confirming === 'send'" :title="t(record.mailed ? 'financeDocuments.confirm.resend' : 'financeDocuments.confirm.send', { name: record.title })" :description="t(record.mailed ? 'financeDocuments.confirm.resendHint' : 'financeDocuments.confirm.sendHint')" :confirm-label="t(record.mailed ? 'financeDocuments.actions.resend' : 'financeDocuments.actions.send')" :pending="record.sending" :disabled="!record.hydrated || !record.actions.can('send')" color="primary" @confirm="record.send()" @cancel="record.confirming = null" />
     <SharedInlineConfirm v-if="record.confirming === 'delete'" :title="t('financeDocuments.confirm.delete', { name: record.title })" :description="t('financeDocuments.confirm.deleteHint')" :confirm-label="t('financeDocuments.actions.delete')" :pending="record.removing" :disabled="!record.hydrated" color="error" @confirm="record.remove()" @cancel="record.confirming = null" />
     <SharedInlineConfirm v-if="record.confirming === 'cancel'" :title="t('financeDocuments.confirm.cancel', { name: record.title })" :description="t('financeDocuments.confirm.cancelHint')" :confirm-label="t('financeDocuments.actions.cancel')" :pending="record.posting" :disabled="!record.hydrated" color="error" @confirm="record.change('cancel')" @cancel="record.confirming = null" />
     <SharedInlineConfirm v-if="record.confirming === 'reset'" :title="t('financeDocuments.confirm.reset', { name: record.title })" :description="t('financeDocuments.confirm.resetHint')" :confirm-label="t('financeDocuments.actions.resetToDraft')" :pending="record.posting" :disabled="!record.hydrated" color="warning" @confirm="record.change('reset-to-draft')" @cancel="record.confirming = null" />

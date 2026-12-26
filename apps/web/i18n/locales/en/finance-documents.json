@@ -179,12 +179,15 @@
       "asset": "Asset: {name}",
       "assetProfile": "Asset profile: {name}",
       "product": "Product: {name}",
-      "sourceOrder": "Sales order"
+      "sourceOrder": "Sales order",
+      "sendEmailMissingTitle": "\"{name}\" cannot be emailed yet"
     },
     "actions": {
       "post": "Post",
       "registerPayment": "Register payment",
       "pdf": "Download PDF",
+      "send": "Send to customer",
+      "resend": "Resend to customer",
       "debitNote": "Debit note",
       "creditNote": "Credit note",
       "resetToDraft": "Reset to draft",
@@ -206,7 +209,11 @@
       "debitCopyLines": "Copy the lines to the note",
       "credit": "Create a credit note for \"{name}\"?",
       "creditHint": "A draft credit note reversing all the lines is created; posting it lowers the invoice balance.",
-      "creditReason": "Reason (optional)"
+      "creditReason": "Reason (optional)",
+      "send": "Send \"{name}\" to the customer?",
+      "sendHint": "The document is emailed to the address of the customer.",
+      "resend": "Send \"{name}\" to the customer again?",
+      "resendHint": "The customer receives a new email with the document."
     },
     "zatca": {
       "title": "ZATCA",
@@ -228,6 +235,22 @@
       "retryNow": "You can retry now.",
       "retryAt": "You can retry at {time}."
     },
+    "delivery": {
+      "title": "Email to customer",
+      "status": "Delivery",
+      "statuses": {
+        "not_sent": "Not sent",
+        "waiting": "Waiting to be sent",
+        "sent": "Sent",
+        "failed": "Sending failed"
+      },
+      "to": "Sent to",
+      "plannedAt": "Planned time",
+      "sentAt": "Sent at",
+      "triedAt": "Last attempt",
+      "content": "Attachment",
+      "asLink": "Sent as a link, without the PDF"
+    },
     "errors": {
       "notDraft": "The document is not a draft, so this action is not possible.",
       "notPosted": "Post the document first.",
@@ -239,7 +262,7 @@
       "pdfUnavailable": "The PDF could not be produced now. Try again later.",
       "zatcaNotOnboarded": "The sales journal is not onboarded with ZATCA yet.",
       "zatcaNotApplicable": "This document is not a posted e-invoice.",
-      "zatcaTestDocument": "ZATCA never received this invoice as a real one: it was issued in a test environment. No credit or debit note can be made for it.",
+      "zatcaTestDocument": "ZATCA never received this invoice as a real one: it was issued in a test environment. It cannot be sent to the customer, and no credit or debit note can be made for it.",
       "zatcaRejected": "ZATCA rejected the invoice. Fix the errors and retry.",
       "zatcaUnavailable": "ZATCA did not finish processing. Retry in a moment.",
       "zatcaLocalError": "The invoice could not be processed before reaching ZATCA.",
@@ -276,7 +299,18 @@
       "withholdingNotService": "Withholding applies to service lines of vendor bills only, not to goods or customs VAT.",
       "withholdingBillFirst": "A non-resident vendor is paid against a bill so its withholding is calculated. Register the vendor bill first, then pay it.",
       "withholdingRegistrationRequired": "The withholding of this bill is deducted only by a payment registered against it. Register the payment from the bill.",
-      "withholdingPaymentReallocation": "This payment carries the withholding of the bills it was registered against. Cancel it and register it again against the bills."
+      "withholdingPaymentReallocation": "This payment carries the withholding of the bills it was registered against. Cancel it and register it again against the bills.",
+      "notCustomerDocument": "Only a customer invoice, debit note or credit note is emailed.",
+      "zatcaPending": "ZATCA has not accepted the document yet, so it cannot be sent.",
+      "customerEmailMissing": "The customer has no deliverable email address. Add one on the customer page.",
+      "mailWaiting": "The previous email of this document has not left yet.",
+      "alreadySent": "The document was already sent. Use resend from the actions menu.",
+      "documentTooLarge": "The credit note is too large to email.",
+      "mailUnavailable": "No email can be sent right now.",
+      "mailNoSender": "Nothing can be sent because there is no sender address. Set one in the mail settings, then try again.",
+      "mailDomainUnverified": "Nothing can be sent because the mail domain is not verified yet.",
+      "mailPaused": "Sending email is paused for now.",
+      "mailTenantInactive": "Email cannot be sent because the subscription is not active."
     },
     "payments": {
       "title": "Payments",

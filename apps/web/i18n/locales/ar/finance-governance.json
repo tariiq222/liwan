@@ -205,6 +205,7 @@
         "invoice_posted": "ترحيل فاتورة",
         "invoice_cancelled": "إلغاء فاتورة",
         "invoice_reset_to_draft": "إعادة فاتورة إلى مسودة",
+        "invoice_sent": "إرسال فاتورة إلى العميل",
         "entry_created": "إنشاء قيد يومي",
         "entry_changed": "تعديل قيد يومي",
         "entry_deleted": "حذف قيد يومي",
@@ -358,7 +359,9 @@
         "unauthorized": "غير مصرّح",
         "not_applicable": "لا ينطبق",
         "active": "نشط",
-        "archived": "مؤرشف"
+        "archived": "مؤرشف",
+        "sent": "أُرسل",
+        "resent": "أُعيد إرساله"
       },
       "outcomeShapes": {
         "importedFile": "ملف {format}، {lines} سطر",
