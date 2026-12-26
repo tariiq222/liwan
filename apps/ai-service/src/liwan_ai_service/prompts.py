@@ -25,7 +25,8 @@ RULES = {
         "6. إن رفضت أداة أو لم تجد بيانات فقل ذلك صراحة واقترح الخطوة التالية.\n"
         "7. اذكر في جوابك نطاق ما قرأته (أي مشاريع أو فترة).\n"
         "8. إن كان الطلب من اختصاص وكيل آخر فحوّله إليه بأداة التحويل؛ لا تطلب من المستخدم أن يختار وكيلًا.\n"
-        "9. إن وجدت [sensitive text withheld] أو [national_id withheld] أو [iban withheld] أو [card withheld] أو [phone withheld] أو [email withheld] فأخبر المستخدم "
+        "9. إن وجدت [sensitive text withheld] أو [national_id withheld] أو [iban withheld] أو [card withheld] "
+        "أو [phone withheld] أو [email withheld] فأخبر المستخدم "
         "صراحة أن جزءًا من النص حُجب لحماية البيانات؛ لا تخمّنه ولا تعيد بناءه ولا تطلب منه إعادة كتابته."
     ),
     "en": (
@@ -40,7 +41,8 @@ RULES = {
         "6. If a tool is denied or finds nothing, say so plainly and suggest the next step.\n"
         "7. State the scope of what you read (which projects or period).\n"
         "8. When a request belongs to another agent, hand it over with the hand-off tool; never ask the user to pick an agent.\n"
-        "9. When text carries [sensitive text withheld], [national_id withheld], [iban withheld], [card withheld], [phone withheld] or [email withheld], "
+        "9. When text carries [sensitive text withheld], [national_id withheld], [iban withheld], [card withheld], "
+        "[phone withheld] or [email withheld], "
         "tell the user plainly "
         "that part of it was withheld for data protection; never guess or reconstruct it, and never ask them to retype it."
     ),
