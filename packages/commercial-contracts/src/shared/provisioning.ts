@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { oneLine } from '../one-line.js'
 
 const resource = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
@@ -38,7 +37,6 @@ export const sharedJobSchema = z.discriminatedUnion('operation', [
 export type SharedJob = z.infer<typeof sharedJobSchema>
 
 export const BRANCH_NAME_MAX_LENGTH = 120
-export const branchNameSchema = oneLine.trim().min(1).max(BRANCH_NAME_MAX_LENGTH)
 
 /** Commercial reconfiguration has its own receipt protocol; legacy jobs keep
  * their existing reconciliation schema and behavior. */

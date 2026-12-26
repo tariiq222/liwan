@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { branchNameSchema } from '../shared/provisioning.js'
+import { oneLine } from '../one-line.js'
+import { BRANCH_NAME_MAX_LENGTH } from '../shared/provisioning.js'
 
 export const branchKindSchema = z.enum(['hq', 'extra'])
 export const branchBillingSchema = z.enum(['included', 'free_extra', 'paid'])
@@ -15,6 +16,7 @@ export const branchSummarySchema = z.strictObject({
   free_extra_used: z.number().int().min(0), free_extra_allowed: z.number().int().min(0),
   paid: z.number().int().min(0), limit: z.number().int().min(0).nullable(),
 })
+export const branchNameSchema = oneLine.trim().min(1).max(BRANCH_NAME_MAX_LENGTH)
 export const branchQuoteRequestSchema = z.strictObject({
   subscription_id: z.string().min(1), expected_subscription_revision: z.number().int().min(0),
   add: z.array(z.strictObject({ name: branchNameSchema })).max(100),
