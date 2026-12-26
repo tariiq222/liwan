@@ -13,6 +13,10 @@ from .res_company import OUTSTANDING_PAYMENTS, OUTSTANDING_RECEIPTS
 
 # Earlier documents still post through an archived record of these models, so the archived ones count too.
 WITH_ARCHIVED = (('active', 'in', (True, False)),)
+ASSET_ACCOUNTS = (
+    'account_asset_id', 'account_depreciation_id', 'account_expense_depreciation_id',
+    'account_plus_value_id', 'account_min_value_id', 'account_residual_value_id',
+)
 
 
 class AccountUse(NamedTuple):
@@ -20,7 +24,7 @@ class AccountUse(NamedTuple):
 
     ``reason`` is the ``details.reason`` of the refusal, which the web words; ``message`` is its English text. Both name
     the kind of place only, never a record: the caller may not be allowed to read it. The fields of one use are either
-    all company-dependent or none.
+    all company-dependent or none, and may be paths through a record that is not.
     """
 
     model: str
@@ -43,10 +47,6 @@ ACCOUNT_USES = (
     AccountUse('account.tax.repartition.line', ('account_id',), (), 'account_tax', 'the account is used by a tax'),
     AccountUse('account.tax', ('cash_basis_transition_account_id',), WITH_ARCHIVED, 'account_tax', 'the account is used by a tax'),
     AccountUse(
-        'account.tax.group', ('tax_payable_account_id', 'tax_receivable_account_id', 'advance_tax_payment_account_id'), (),
-        'account_tax', 'the account is used by a tax group',
-    ),
-    AccountUse(
         'account.fiscal.position.account', ('account_src_id', 'account_dest_id'), (('position_id.active', '=', True),),
         'account_tax', 'the account is used by a fiscal position',
     ),
@@ -54,13 +54,11 @@ ACCOUNT_USES = (
         'account.reconcile.model.line', ('account_id',), (('model_id.active', '=', True),),
         'account_bank_rule', 'the account is used by a bank reconciliation rule',
     ),
+    AccountUse('account.asset.profile', ASSET_ACCOUNTS, (), 'account_asset_profile', 'the account is used by an asset profile'),
+    # An asset posts through its profile, archived or not, until its disposal: a fully depreciated one is still disposed of.
     AccountUse(
-        'account.asset.profile',
-        (
-            'account_asset_id', 'account_depreciation_id', 'account_expense_depreciation_id',
-            'account_plus_value_id', 'account_min_value_id', 'account_residual_value_id',
-        ),
-        WITH_ARCHIVED, 'account_asset_profile', 'the account is used by an asset profile',
+        'account.asset', tuple(f'profile_id.{name}' for name in ASSET_ACCOUNTS), (*WITH_ARCHIVED, ('state', '!=', 'removed')),
+        'account_asset_profile', 'the account is used by the profile of an asset',
     ),
     AccountUse(
         'account.move.template.line', ('account_id', 'opt_account_id'), (('template_id.active', '=', True),),
@@ -79,7 +77,7 @@ ACCOUNT_USES = (
             'income_currency_exchange_account_id', 'expense_currency_exchange_account_id',
             'account_cash_basis_base_account_id', 'expense_accrual_account_id', 'revenue_accrual_account_id',
             'account_discount_income_allocation_id', 'account_discount_expense_allocation_id',
-            'withholding_tax_base_account_id', 'income_account_id', 'expense_account_id',
+            'withholding_tax_base_account_id', 'income_account_id', 'expense_account_id', 'downpayment_account_id',
         ),
         (), 'account_company', 'the account is a default account of the company or of one of its branches',
     ),
@@ -111,6 +109,15 @@ class AccountAccount(models.Model):
         usable = self.with_context(active_test=False).search_count([('id', 'in', self.ids), *self._check_company_domain(company)])
         return usable == len(self)
 
+    def _liwan_retained_earnings(self, company):
+        """The accounts that can take the result of the earlier years of ``company``: found by type, no setting names one."""
+        return self.search([('company_ids', 'parent_of', company.id), ('account_type', '=', 'equity_unaffected')])
+
+    def _liwan_archived_in(self, records):
+        """The archived accounts that ``records``, of a model of ``_liwan_account_uses``, would post to."""
+        names = {name for use in self._liwan_account_uses() if use.model == records._name for name in use.fields}
+        return self.union(*(records.mapped(name) for name in names)).filtered(lambda account: not account.active)
+
     def _liwan_account_uses(self):
         """The ``AccountUse`` rows that refuse the archive of an account. A bridge adds those of its own models."""
         return ACCOUNT_USES
@@ -131,6 +138,9 @@ class AccountAccount(models.Model):
             for root in account.company_ids.root_id for name in (OUTSTANDING_RECEIPTS, OUTSTANDING_PAYMENTS)
         ):
             return 'account_company', 'the account is the default outstanding account of payments'
+        # A branch finds what its parent finds, so the companies of the account answer for their branches.
+        if any(account == account._liwan_retained_earnings(company) for company in account.company_ids):
+            return 'account_company', 'the account is the only retained earnings account of a company'
         companies = account.env['res.company'].search([('id', 'child_of', account.company_ids.ids)])
         return next(((use.reason, use.message) for use in account._liwan_account_uses() if account._liwan_is_used(use, companies)), None)
 
@@ -146,7 +156,7 @@ class AccountAccount(models.Model):
         its company-wide default (``ir.default``), which holds even while no record exists."""
         records = self.env[use.model]
         domain = Domain.OR([(name, '=', self.id)] for name in use.fields) & Domain(use.domain)
-        if not records._fields[use.fields[0]].company_dependent:
+        if not records._fields[use.fields[0].partition('.')[0]].company_dependent:
             return bool(records.search_count(domain, limit=1))
         return bool(self.env['ir.default'].search_count([
             ('field_id.model', '=', use.model), ('field_id.name', 'in', use.fields),

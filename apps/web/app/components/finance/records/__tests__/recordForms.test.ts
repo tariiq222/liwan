@@ -207,6 +207,7 @@ describe('archive refusals', () => {
     expect(archiveErrorKey({ code: 'invalid', details: { reason: 'invalid_tax_mapping' } })).toBe('financeRecords.errors.invalid_tax_mapping')
     expect(archiveErrorKey({ code: 'account_in_use', details: { reason: 'account_payroll' } })).toBe('financeRecords.errors.account_payroll')
     expect(archiveErrorKey({ code: 'account_in_use' })).toBeNull()
+    expect(archiveErrorKey({ status: 422, code: 'account_archived' })).toBe('financeRecords.errors.account_archived')
     expect(archiveErrorKey({ code: 'conflict' })).toBe('financeRecords.errors.conflict')
     expect(archiveErrorKey({ status: 422, code: 'cheques_unsettled' })).toBe('financeRecords.errors.cheques_unsettled')
     expect(archiveErrorKey({ code: 'invalid' })).toBeNull()

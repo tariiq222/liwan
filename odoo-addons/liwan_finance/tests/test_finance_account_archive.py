@@ -49,6 +49,18 @@ class TestFinanceAccountArchive(LiwanFinanceWriteCase):
                 record[name] = account
                 self.assertBlocked(account, reason)
 
+    def assertRestoredWithItsAccounts(self, resource, record, accounts):  # noqa: N802
+        """The archived ``record`` lets go of ``accounts`` and comes back only once all of them are active again."""
+        restore = f'/api/v1/finance/{resource}/{record.id}/unarchive'
+        for account in accounts:
+            result = self.archive(account)
+            self.assertEqual(result.status_code, 200, result.text)
+        for account in accounts:
+            self.assertRefused(self.api('POST', restore), 422, 'account_archived')
+            self.assertEqual(self.api('POST', f'{ACCOUNTS}/{account.id}/unarchive').status_code, 200)
+        result = self.api('POST', restore)
+        self.assertEqual((result.status_code, result.json()['active']), (200, True), result.text)
+
     def entry(self, account, amount, company, **values):
         other = self.account('income', company)
         return self.env['account.move'].with_company(company).create({
@@ -77,15 +89,16 @@ class TestFinanceAccountArchive(LiwanFinanceWriteCase):
         accounts = self.account() | self.account()
         journal.inbound_payment_method_line_ids[0].payment_account_id, journal.profit_account_id = accounts
         journal.action_archive()
-        for account in accounts:
-            self.assertEqual(self.archive(account).status_code, 200)
+        self.assertRestoredWithItsAccounts('journals', journal, accounts)
 
-    def test_a_tax_a_tax_group_and_a_fiscal_position_block(self):
+    def test_a_tax_and_a_fiscal_position_block_and_a_tax_group_does_not(self):
         account = self.account()
         self.sale_vat.invoice_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax')[0].account_id = account
         self.assertBlocked(account, 'account_tax')
         self.assertFieldsBlock(self.sale_vat, 'cash_basis_transition_account_id', 'account_tax')
-        self.assertFieldsBlock(self.sale_vat.tax_group_id, 'tax_payable_account_id', 'account_tax')
+        unposted = self.account()
+        self.sale_vat.tax_group_id.tax_payable_account_id = unposted
+        self.assertEqual(self.archive(unposted).status_code, 200)
         source, target = self.account(), self.account()
         self.env['account.fiscal.position'].with_company(self.company).create({
             'name': 'Mapped accounts', 'company_id': self.company.id,
@@ -102,17 +115,25 @@ class TestFinanceAccountArchive(LiwanFinanceWriteCase):
         })
         self.assertBlocked(account, 'account_bank_rule')
         rule.action_archive()
-        self.assertEqual(self.archive(account).status_code, 200)
+        self.assertRestoredWithItsAccounts('reconcile-models', rule, account)
 
-    def test_an_asset_profile_blocks_also_when_archived(self):
+    def test_an_asset_profile_blocks_and_an_archived_one_until_its_assets_are_disposed_of(self):
         profile = self.env['account.asset.profile'].with_company(self.company).create({
             'name': 'Vehicles', 'company_id': self.company.id, 'journal_id': self._journal(self.company, 'general').id,
             'account_asset_id': self.account('asset_fixed').id, 'account_depreciation_id': self.account('asset_fixed').id,
             'account_expense_depreciation_id': self.account('expense_depreciation').id,
         })
         self.assertFieldsBlock(profile, 'account_asset_id', 'account_asset_profile')
+        asset = self.env['account.asset'].with_company(self.company).create({
+            'name': 'Van', 'profile_id': profile.id, 'purchase_value': 1000, 'date_start': '2026-01-01',
+        })
         profile.active = False
-        self.assertBlocked(profile.account_depreciation_id, 'account_asset_profile')
+        for state in ('draft', 'open', 'close'):
+            with self.subTest(state=state):
+                asset.state = state
+                self.assertBlocked(profile.account_depreciation_id, 'account_asset_profile')
+        asset.state = 'removed'
+        self.assertRestoredWithItsAccounts('asset-profiles', profile, profile.account_depreciation_id)
 
     def test_an_entry_template_and_a_scheduled_entry_block(self):
         account, optional = self.account(), self.account()
@@ -135,6 +156,15 @@ class TestFinanceAccountArchive(LiwanFinanceWriteCase):
         outstanding = self.env.ref(f'account.{self.company.id}_account_journal_payment_debit_account_id')
         self.env['account.payment.method.line'].search([('payment_account_id', '=', outstanding.id)]).payment_account_id = False
         self.assertIn('outstanding', self.assertBlocked(outstanding, 'account_company'))
+
+    def test_the_only_retained_earnings_account_of_a_company_blocks(self):
+        earnings = self.env['account.account']._liwan_retained_earnings(self.company)
+        self.assertEqual(len(earnings), 1)
+        self.account('equity_unaffected', self.branch)
+        self.assertIn('retained earnings', self.assertBlocked(earnings, 'account_company'))
+        other = self.account('equity_unaffected')
+        self.assertEqual(self.archive(earnings).status_code, 200)
+        self.assertBlocked(other, 'account_company')
 
     def test_a_partner_a_product_and_a_category_block_by_their_own_value(self):
         product = self.env['product.template'].create({'name': 'Consulting'})

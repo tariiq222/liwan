@@ -56,10 +56,7 @@ class AccountAccount(models.Model):
     def _liwan_account_uses(self):
         return (
             *super()._liwan_account_uses(),
-            AccountUse(
-                SETTINGS, ('employee_payable_account_id', 'custody_account_id'), (),
-                'account_expenses', 'the account is used by the expense settings',
-            ),
+            AccountUse(SETTINGS, ('employee_payable_account_id', 'custody_account_id'), (), 'account_expenses', 'the account is used by the expense settings'),
             AccountUse('liwan.hr.expense.category', ('account_id',), WITH_ARCHIVED, 'account_expenses', 'the account is used by an expense category'),
         )
 

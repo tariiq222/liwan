@@ -281,6 +281,7 @@ const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
   account_payroll: 'financeRecords.errors.account_payroll',
   account_expenses: 'financeRecords.errors.account_expenses',
   account_inventory: 'financeRecords.errors.account_inventory',
+  account_archived: 'financeRecords.errors.account_archived',
   journal_has_drafts: 'financeRecords.errors.journal_has_drafts',
   protected_position: 'financeRecords.errors.protected_position',
   withholding_in_use: 'financeRecords.errors.withholding_in_use',

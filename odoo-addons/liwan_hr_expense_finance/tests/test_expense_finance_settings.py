@@ -128,6 +128,22 @@ class TestExpenseFinanceSettings(ExpenseFinanceCase):
             self.assertEqual(result.json()['details'], {'reason': 'account_expenses'}, result.text)
             self.assertTrue(account.active)
 
+    def test_an_archived_account_is_not_chosen_and_one_already_named_does_not_stop_other_changes(self):
+        def change_category(**body):
+            self.travel.invalidate_recordset(['revision'])
+            return self.call(self.hr_manager, 'PATCH', f'{API}/categories/{self.travel.id}', {'revision': self.travel.revision, **body})
+
+        spare = self._account('expense', (self.travel_account, self.meals_account))
+        (spare | self.payable | self.travel_account).write({'active': False})
+        self.assertRefused(change_category(account_id=spare.id), 422, 'invalid')
+        self.assertRefused(self._patch({'custody_account_id': spare.id}), 422, 'invalid', 'custody_account_id')
+        category = change_category(name='Business trips', analytic_account_id=self.riyadh.id)
+        self.assertEqual((category.status_code, category.json().get('name')), (200, 'Business trips'), category.text)
+        self.assertEqual(category.json()['finance']['account']['id'], self.travel_account.id)
+        mapping = self._patch({'journal_id': self.general_journal.id})
+        self.assertEqual(mapping.status_code, 200, mapping.text)
+        self.assertEqual(mapping.json()['employee_payable_account']['id'], self.payable.id)
+
     def test_only_the_configuration_capability_changes_the_mapping(self):
         for user in (self.officer, self.claimant, self.user_with('ef_setup', ['finance.setup.read', 'finance.setup.manage'])):
             self.assertEqual(self._patch({'custody_account_id': None}, user).status_code, 403)

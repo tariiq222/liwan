@@ -337,7 +337,11 @@ accounts). On top of them: an account that has journal items keeps its type (422
 be archived while it has a posted balance in any company or a setting names it for future postings (422 `account_in_use`,
 the kind of use in `details.reason`). `ACCOUNT_USES` in `models/account_account.py` lists those settings; a bridge adds the
 ones of its own models in `_liwan_account_uses`. The check is elevated (documented R7 case), so a use the caller cannot read,
-such as the payroll settings or a branch's journal, blocks too and is named by its kind only.
+such as the payroll settings or a branch's journal, blocks too and is named by its kind only. The only active retained
+earnings account of a company blocks as well: the year-end closing and the ledger find it by type. A scheduled entry blocks;
+an ordinary draft entry or invoice does not, because a person edits it and posting refuses the archived account.
+An archived journal, asset profile or bank rule does not hold its accounts (a profile does while an asset of it is not yet
+disposed of), so restoring one whose account is archived is 422 `account_archived`.
 A branch books to its own accounts and to the chart it shares with its parent: `_liwan_usable_by(company)` decides it for a
 record, and `_check_company_domain(company)` is the same rule as a search domain.
 Each write leaves an audit event (`account_created`, `account_changed`, `account_archived`, `account_unarchived`) with

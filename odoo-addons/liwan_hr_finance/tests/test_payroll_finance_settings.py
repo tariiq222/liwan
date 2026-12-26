@@ -127,6 +127,17 @@ class TestPayrollFinanceSettings(PayrollFinanceCase):
                 )
                 self.assertTrue(account.active)
 
+    def test_an_archived_account_is_not_chosen_and_one_already_named_does_not_stop_other_changes(self):
+        self.full_settings()
+        archived = self.accounts['basic_expense']
+        archived.active = False
+        self.authenticate('finance_manager', 'finance_manager_pass_123')
+        refused = self.api('PATCH', SETTINGS, json={'accounts': {'gosi_expense': archived.id}})
+        self.assertRefused(refused, 422, 'invalid', field='accounts.gosi_expense')
+        saved = self.api('PATCH', SETTINGS, json={'journal_id': self.general_journal.id, 'entry_detail': 'per_employee'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual((saved.json()['entry_detail'], saved.json()['accounts']['basic_expense']['id']), ('per_employee', archived.id))
+
     def test_payable_accounts_must_reconcile(self):
         self.authenticate('finance_manager', 'finance_manager_pass_123')
         not_reconcilable = self.env['account.account'].search([

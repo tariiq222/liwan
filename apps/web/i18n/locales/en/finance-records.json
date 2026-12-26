@@ -327,7 +327,7 @@
     "errors": {
       "account_balance": "This account has a balance in the company or in one of its branches. Move the balance before archiving it.",
       "account_journal": "A journal or one of its payment methods uses this account. Choose another account in Journals first.",
-      "account_tax": "A tax, a tax group or a fiscal position uses this account. Choose another account there first.",
+      "account_tax": "A tax or a fiscal position uses this account. Choose another account there first.",
       "account_bank_rule": "A bank reconciliation rule uses this account. Change or archive the rule first.",
       "account_asset_profile": "An asset profile uses this account, so its assets still post to it.",
       "account_recurring": "An entry template or a scheduled entry uses this account. Change it there first.",
@@ -337,6 +337,7 @@
       "account_payroll": "The payroll accounting settings use this account. Choose another account there first.",
       "account_expenses": "The expense and custody settings or an expense category use this account. Choose another account there first.",
       "account_inventory": "Stock valuation uses this account, so it cannot be archived.",
+      "account_archived": "This uses an archived account. Restore the account in the chart of accounts first.",
       "journal_has_drafts": "This journal still has draft entries. Post or delete them before archiving the journal.",
       "cheques_unsettled": "This journal cannot be archived while it has unsettled cheques or draft deposits. Settle or delete them first.",
       "protected_position": "This protected localization record or tax mapping cannot be changed or archived.",
