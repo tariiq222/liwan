@@ -32,7 +32,7 @@ const cashAccount = (account: FinanceAccount) => account.account_type === 'asset
 const methodAccount = journalMethodAccountAllowed(props.journal)
 // A refusal the server words in English shows on the field it names instead, in the user's language.
 const refusal = computed(() => journalFieldRefusal(failure.value))
-const refusalText = (field: JournalRefusalField) => refusal.value?.field === field ? t(refusal.value.key) : undefined
+const refusalText = (field: JournalRefusalField) => refusal.value?.field === field ? t(refusal.value.key, refusal.value.params ?? {}) : undefined
 
 function methodHelp(method: JournalMethodDraft) {
   if (method.code === 'manual') return t('financeRecords.journals.form.methodManualHelp')
@@ -65,7 +65,7 @@ async function submit() {
       <UFormField :label="t('financeRecords.journals.form.name')" name="finance-record-journal-name" required>
         <UInput id="finance-record-journal-name" v-model="draft.name" class="w-full" :disabled="!hydrated" required />
       </UFormField>
-      <UFormField :label="t('financeRecords.journals.form.code')" name="finance-record-journal-code" required>
+      <UFormField :label="t('financeRecords.journals.form.code')" name="finance-record-journal-code" :error="refusalText('code')" required>
         <UInput id="finance-record-journal-code" v-model="draft.code" dir="ltr" class="w-full" :disabled="!hydrated" required />
       </UFormField>
       <UFormField v-if="!journal" :label="t('financeRecords.journals.form.type')" name="finance-record-journal-type" required>
