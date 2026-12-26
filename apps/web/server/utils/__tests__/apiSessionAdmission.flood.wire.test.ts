@@ -3,10 +3,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, defineEventHandler, toNodeListener } from 'h3'
+import { createApp, createError, createRouter, defineEventHandler, getCookie, getHeader, getMethod, getRequestURL, setCookie, setResponseHeader, setResponseStatus, toNodeListener } from 'h3'
+import { assertSameSiteJson } from '../same-site'
 
 // Acceptance test of the session-check lane under a cookie flood. Real: the shared guard with its session codec, the tenant
-// boundary, the /api/v1 route and requireApiSession, joined by loopback HTTP. Faked: Odoo, the edge (the test writes the
+// boundary, the /api/v1 route, the web server's own routes and requireApiSession, joined by loopback HTTP. Faked: Odoo, the edge (the test writes the
 // client address header) and the clock. Date, performance and setTimeout are virtual, so every latency below is exact.
 
 const token = 'synthetic-flood-proxy-token-'.repeat(3)
@@ -30,8 +31,21 @@ const PROBES_PER_SECOND = 3
 const QUEUE_MARGIN_MS = 100
 const LANE_WAIT_MS = 15_000
 
-type Request = { at: number, host: string, cookie: string, sid: string, ip: string, victim: boolean }
-type Result = Request & { status: number, code?: string, ms: number }
+type Target = { method: string, path: string, body?: string }
+type Request = { at: number, host: string, cookie: string, sid: string, ip: string, victim: boolean, target?: Target }
+type Reply = { status: number, code?: string, retryAfter?: string }
+type Result = Request & Reply & { ms: number }
+const TASKS: Target = { method: 'GET', path: '/api/v1/tasks' }
+const PROFILE: Target = { method: 'PATCH', path: '/api/me/profile', body: '{"lang":"ar_001"}' }
+/** One path of each family that asks Odoo about the caller's session. */
+const SESSION_PATHS: Target[] = [
+  TASKS, PROFILE,
+  { method: 'GET', path: '/api/commercial/v1/subscription' },
+  { method: 'GET', path: '/api/feedback/config' },
+  { method: 'POST', path: '/api/feedback', body: '{"type":"feedback"}' },
+  { method: 'GET', path: '/api/ai/config' },
+  { method: 'GET', path: '/api/ai/runs' },
+]
 type Probe = { sid: string, at: number, due: number, answer: () => void }
 
 const listen = (server: http.Server) => new Promise<string>(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as { port: number }).port}`)))
@@ -78,10 +92,20 @@ async function fixture({ lanes, meMs, ttlMs }: { lanes: number, meMs: number, tt
   const odooUrl = await listen(odoo)
 
   let guardUrl = ''
-  vi.stubGlobal('defineEventHandler', defineEventHandler)
-  vi.stubGlobal('useRuntimeConfig', () => ({ odooUrl: guardUrl, authProxyClientIpHeader: '' }))
+  for (const [name, value] of Object.entries({ assertSameSiteJson, createError, defineEventHandler, getCookie, getHeader, getMethod, getRequestURL, setCookie, setResponseHeader, setResponseStatus })) vi.stubGlobal(name, value)
+  vi.stubGlobal('useRuntimeConfig', () => ({
+    odooUrl: guardUrl, authProxyClientIpHeader: '',
+    customerCommercialEnabled: true, customerCommercialControlUrl: 'http://127.0.0.1:1', customerCommercialServiceKey: 'k'.repeat(48), customerCommercialIssuer: 'customer-web',
+  }))
   const boundary = (await import('../../middleware/tenant-boundary')).default
-  const api = (await import('../../routes/api/v1/[...path]')).default
+  const api = createRouter()
+    .use('/api/v1/**', (await import('../../routes/api/v1/[...path]')).default)
+    .use('/api/commercial/v1/**', (await import('../../api/commercial/v1/[...path]')).default)
+    .get('/api/feedback/config', (await import('../../api/feedback/config.get')).default)
+    .post('/api/feedback', (await import('../../api/feedback/index.post')).default)
+    .patch('/api/me/profile', (await import('../../api/me/profile.patch')).default)
+    .get('/api/ai/config', (await import('../../api/ai/config/index.get')).default)
+    .get('/api/ai/runs', (await import('../../api/ai/runs/index.get')).default)
   // Which requests reached the route, and whether it has finished with them: an unfinished one waits for a probe.
   const route = new Map<number, { done: boolean }>()
   const app = createApp()
@@ -89,7 +113,7 @@ async function fixture({ lanes, meMs, ttlMs }: { lanes: number, meMs: number, tt
   app.use(defineEventHandler(async event => {
     const state = { done: false }
     route.set(Number(event.node.req.headers['x-test-id']), state)
-    try { return await api(event) } finally { state.done = true }
+    try { return await api.handler(event) } finally { state.done = true }
   }))
   const web = track(http.createServer(toNodeListener(app)))
   const webUrl = await listen(web)
@@ -101,10 +125,11 @@ async function fixture({ lanes, meMs, ttlMs }: { lanes: number, meMs: number, tt
   const cookie = (sid: string, tenant: number, age = 0) => `__Host-session_id=${sessionCodec(keys, 'test', () => sealedAt - age).seal(sid, tenants[tenant]!)}`
 
   function send(id: number, request: Request) {
-    return new Promise<{ status: number, code?: string }>((resolve, reject) => {
-      const outgoing = http.request(new URL('/api/v1/tasks', guardUrl), {
-        agent: false,
-        headers: { host: request.host, cookie: request.cookie, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': request.ip, 'x-test-id': String(id) },
+    return new Promise<Reply>((resolve, reject) => {
+      const { method, path, body } = request.target ?? TASKS
+      const outgoing = http.request(new URL(path, guardUrl), {
+        agent: false, method,
+        headers: { host: request.host, cookie: request.cookie, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': request.ip, 'x-test-id': String(id), ...(body && { 'content-type': 'application/json' }) },
       }, response => {
         const chunks: Buffer[] = []
         response.on('data', chunk => chunks.push(Buffer.from(chunk)))
@@ -112,11 +137,11 @@ async function fixture({ lanes, meMs, ttlMs }: { lanes: number, meMs: number, tt
           const text = Buffer.concat(chunks).toString()
           let code: string | undefined
           try { code = JSON.parse(text).data?.code } catch { code = text.slice(0, 60) }
-          resolve({ status: response.statusCode!, code })
+          resolve({ status: response.statusCode!, code, retryAfter: response.headers['retry-after'] })
         })
       })
       outgoing.on('error', reject)
-      outgoing.end()
+      outgoing.end(body)
     })
   }
 
@@ -239,6 +264,35 @@ describe('a cookie flood from one client address', () => {
       const expired = new Set(busy.filter(result => result.ms >= LANE_WAIT_MS).map(check))
       expect(busy.filter(result => !expired.has(check(result)))).toEqual([])
       expect(count(attack, 401, 'session_required') + count(attack, 429, 'rate_limited') + busy.length).toBe(attack.length)
+    } finally { await wire.close() }
+  }, 120_000)
+})
+
+describe('the same flood spread over every path that asks about a session', () => {
+  it.each([1, 4])('starts no more checks than on one path and leaves another address its sessions: lanes %i', async (lanes) => {
+    const wire = await fixture({ lanes, meMs: 60 })
+    try {
+      // Every request presents its own session, so only the address can bound the checks.
+      const flood = attackerRequests(FLOOD_MS / ATTACK_INTERVAL_MS, index => ({
+        host: tenants[index % 40]!.host, cookie: wire.cookie(`forged-${index}`, index % 40), sid: `forged-${index}`, ip: ATTACKER, target: SESSION_PATHS[index % SESSION_PATHS.length],
+      }))
+      const victims = victimRequests(wire, OTHER_TENANT).map((request, index) => ({ ...request, target: index % 2 ? PROFILE : TASKS }))
+      const results = await wire.play([...flood, ...victims])
+      const attack = results.filter(result => !result.victim)
+      const forged = wire.probes.filter(probe => probe.sid.startsWith('forged-'))
+      expect(results.filter(result => result.victim).map(result => result.status)).toEqual(Array(VICTIMS).fill(200))
+      expect(forged.length).toBeGreaterThanOrEqual(PROBE_BURST)
+      expect(overAllowance(forged)).toBeLessThanOrEqual(0)
+      // Each path was both checked and refused, so none of them has a way around the budget or a budget of its own.
+      for (const target of SESSION_PATHS) {
+        const answers = attack.filter(result => result.target === target)
+        expect(count(answers, 401, 'session_required')).toBeGreaterThan(0)
+        expect(count(answers, 429, 'rate_limited')).toBeGreaterThan(0)
+        expect(count(answers, 401, 'session_required') + count(answers, 429, 'rate_limited')).toBe(answers.length)
+      }
+      const refused = attack.filter(result => result.status === 429)
+      expect(new Set(refused.map(result => result.retryAfter))).toEqual(new Set(['1']))
+      expect(count(attack, 401)).toBe(forged.length)
     } finally { await wire.close() }
   }, 120_000)
 })

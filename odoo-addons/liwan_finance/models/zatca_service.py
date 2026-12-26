@@ -3,9 +3,10 @@
 
 Stock needs rights no finance group has (``res.company``, ``account.journal`` and ``ir.sequence`` writes,
 system-only fields), so ``_liwan_elevated`` below is the one elevated entry of this module: the
-documented R7 case "finance ZATCA e-invoicing". Every caller checks its capability, resolves the
-company, journal or invoice inside the current company and acquires the company ZATCA lock before
-elevating. No key material, CSR, CSID or raw ZATCA response leaves this model.
+documented R7 case "finance ZATCA e-invoicing". Every caller checks its capability and resolves the
+company, journal or invoice inside the current company before elevating; whoever writes also holds the
+company ZATCA lock. A switch and the count of the test documents cover the branches of the current company
+too, which a session on the root cannot read by itself. No key material, CSR, CSID or raw ZATCA response leaves this model.
 """
 import logging
 import re
@@ -13,16 +14,18 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import MissingError, UserError
 
+from .posting_gate import zatca_not_onboarded
 from .res_company import (
     PRODUCTION_API_MODE,
     SAUDI_COUNTRY_CODE,
     ZATCA_ENVIRONMENT_PERMISSION,
+    ZATCA_ENVIRONMENT_ROOT_ONLY,
     ZATCA_MODE_CHANGE_CONTEXT,
     ZATCA_MODE_FIELD,
     ZATCA_MODE_LADDER,
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_api.serializers.common import iso, ref
 from odoo.addons.liwan_finance.serializers.zatca import (
     ZATCA_FORMAT_CODE,
     count_test_documents,
@@ -68,8 +71,30 @@ class LiwanFinanceZatca(models.AbstractModel):
         return self.sudo().with_context(lang='en_US')
 
     @api.model
+    def _liwan_with_branches(self, company):
+        """``company`` after every branch under it, archived ones included, elevated: a branch's records are past the fence of
+        a session on the root. The caller has checked its capability in ``company``."""
+        companies = self._liwan_elevated().env['res.company'].with_context(active_test=False)
+        return companies.search([('id', 'child_of', company.id)], order='parent_path desc')
+
+    @api.model
+    def _liwan_test_document_count(self):
+        """The accepted test documents of the current company and its branches: what a switch asks its user to acknowledge.
+
+        The route also admits a grant held in a branch only. That reader counts what their own access shows.
+        """
+        company = self.env.company
+        if self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'finance.zatca.read', company=company):
+            company = self._liwan_with_branches(company)
+        return count_test_documents(company)
+
+    @api.model
     def _liwan_request_environment(self, mode, acknowledged=False, acknowledged_test_documents=None):
-        """Switch the current company's ZATCA environment after capability, country and lock checks.
+        """Switch the ZATCA environment of the establishment after capability, country and lock checks.
+
+        The environment is the root company's: a session on a branch is refused, and a switch takes every branch along,
+        archived ones included. Every check below therefore covers the branches too, before the root, and a refusal names
+        the branch in ``details.branch``.
 
         A company only moves forward (sandbox, simulation, production), the sandbox straight to production included,
         and a move never comes back, so every forward move needs the company profile complete and no document
@@ -83,23 +108,28 @@ class LiwanFinanceZatca(models.AbstractModel):
         self.env['liwan.access.service']._liwan_require_capability(ZATCA_ENVIRONMENT_PERMISSION)
         self.env['liwan.entitlement.service']._liwan_require_external_comms()
         company = self.env.company
+        if company.parent_id:
+            raise ApiError(403, ZATCA_ENVIRONMENT_ROOT_ONLY, 'the ZATCA environment is set on the root company, for every branch')
         if (company.account_fiscal_country_id or company.country_id).code != SAUDI_COUNTRY_CODE:
             raise ApiError(422, 'zatca_not_applicable', 'ZATCA applies only to a Saudi company')
-        self._liwan_lock_environment(company)
+        establishment = self._liwan_with_branches(company)
+        for member in establishment:
+            self._liwan_lock_environment(member)
         current = company._liwan_zatca_runtime_mode()
-        test_documents = count_test_documents(company)
+        test_documents = count_test_documents(establishment)
         if current == mode:
             return {'api_mode': current, 'changed': False, 'test_documents': test_documents}
-        if ZATCA_MODE_LADDER.index(mode) < ZATCA_MODE_LADDER.index(current):
-            raise ApiError(
-                422, 'zatca_mode_not_allowed',
-                'a ZATCA environment only moves forward: sandbox, simulation, production; production never changes',
-            )
-        self._liwan_require_switch_ready(company)
+        for member in establishment:
+            self._liwan_require_forward(member, mode)
+        for member in establishment:
+            self._liwan_require_switch_ready(member)
         self._liwan_require_test_documents_acknowledged(test_documents, acknowledged_test_documents)
         if mode == PRODUCTION_API_MODE:
             self._liwan_require_responsibility_acknowledged(acknowledged)
-        self._liwan_elevated().env['res.company'].browse(company.id).with_context(
+        # An archived branch may have missed another change of the root, and stock compares every delegated value at once.
+        establishment.filtered(lambda member: not member.active)._liwan_take_root_values()
+        # ``establishment`` reads archived companies as well, so base copies the environment to every branch in one write.
+        establishment.browse(company.id).with_context(
             **{ZATCA_MODE_CHANGE_CONTEXT: True},
         ).write({ZATCA_MODE_FIELD: mode})
         _logger.info(
@@ -113,6 +143,20 @@ class LiwanFinanceZatca(models.AbstractModel):
         if test_documents:
             audit._liwan_log('zatca_test_documents_acknowledged', company, outcome=str(test_documents))
         return {'api_mode': mode, 'changed': True, 'test_documents': test_documents}
+
+    @api.model
+    def _liwan_branch_details(self, company):
+        """The part of a refusal's details that names the branch it is about; the current company goes without saying."""
+        return {} if company == self.env.company else {'branch': ref(company)}
+
+    @api.model
+    def _liwan_require_forward(self, company, mode):
+        if ZATCA_MODE_LADDER.index(mode) < ZATCA_MODE_LADDER.index(company._liwan_zatca_runtime_mode()):
+            raise ApiError(
+                422, 'zatca_mode_not_allowed',
+                'a ZATCA environment only moves forward: sandbox, simulation, production; production never changes',
+                details=self._liwan_branch_details(company) or None,
+            )
 
     @api.model
     def _liwan_require_switch_ready(self, company):
@@ -131,7 +175,7 @@ class LiwanFinanceZatca(models.AbstractModel):
             raise ApiError(
                 422, 'zatca_backlog_pending',
                 'send the waiting ZATCA documents or return them to draft, and correct the rejected and blocked ones',
-                details=waiting,
+                details={**waiting, **self._liwan_branch_details(company)},
             )
 
     @api.model
@@ -178,7 +222,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         if missing:
             raise ApiError(
                 422, 'company_profile_incomplete', 'set the tax number and the address of the company first',
-                field=missing[0], details={'missing': missing},
+                field=missing[0], details={'missing': missing, **self._liwan_branch_details(company)},
             )
 
     @api.model
@@ -291,8 +335,8 @@ class LiwanFinanceZatca(models.AbstractModel):
         document = zatca_document(move)
         if move.state != 'posted' or not document:
             raise ApiError(422, 'zatca_not_applicable', 'the document is not a posted ZATCA e-invoice')
-        if not move.journal_id._l10n_sa_ready_to_submit_einvoices():
-            raise ApiError(422, 'zatca_not_onboarded', 'the sales journal is not ZATCA-onboarded')
+        if not move.journal_id._liwan_zatca_linked():
+            raise zatca_not_onboarded(move.journal_id)
         if document.state != 'to_send':
             raise ApiError(422, 'invalid_state', 'the document was already accepted by ZATCA')
         if not retry and document.blocking_level == 'error':

@@ -287,12 +287,16 @@
       "no": "No",
       "stepsTitle": "Setup steps",
       "stepsEmpty": "No steps",
+      "warnings": {
+        "zatca_test_documents_allowed": "Test documents are allowed on this system: a link to a test environment counts, and ZATCA never receives what it issues as real invoices."
+      },
       "steps": {
         "vat_15_tax_missing": "15% VAT tax",
         "company_vat_missing": "Company tax number",
         "company_registry_missing": "Company commercial registration",
         "company_address_incomplete": "Company address",
-        "zatca_not_onboarded": "ZATCA onboarding"
+        "zatca_not_onboarded": "ZATCA onboarding",
+        "zatca_test_environment": "ZATCA link in production (the present link to a test environment does not count)"
       },
       "company": {
         "title": "Company tax identity",
@@ -389,6 +393,7 @@
         "states": {
           "not_started": "Not started",
           "compliance_checked": "Compliance checked",
+          "test_link": "Linked to a test environment only",
           "onboarded": "Onboarded"
         }
       }

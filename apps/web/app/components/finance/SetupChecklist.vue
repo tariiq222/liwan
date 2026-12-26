@@ -15,5 +15,6 @@ const items = computed(() => financeSetupSteps(props.setup).map((step, index) =>
 </script>
 
 <template>
+  <UAlert v-for="warning in setup.warnings" :key="warning" class="mb-3" color="warning" variant="subtle" :title="t(`finance.setup.warnings.${warning}`)" :data-testid="`finance-setup-warning-${warning}`" />
   <SharedChecklist :items="items" :empty-text="t('finance.setup.stepsEmpty')" add-placeholder="" add-label="" :add="async () => {}" :done-label="t('finance.setup.done')" />
 </template>

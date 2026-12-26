@@ -7,6 +7,7 @@ import AnalyticPlansSection from '@/components/finance/analytic/AnalyticPlansSec
 import AuditPreview from '@/components/finance/governance/AuditPreview.vue'
 import ClosingView from '@/components/finance/governance/ClosingView.vue'
 import ZatcaView from '@/components/finance/governance/ZatcaView.vue'
+import { ZATCA_JOURNAL_TONE } from '@/components/finance/governance/zatcaOnboarding'
 import FiscalHardLockCard from '@/components/finance/FiscalHardLockCard.vue'
 import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
 import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
@@ -140,7 +141,6 @@ async function reloadSetup() {
   if (!result.data) throw new Error(t('errors.generic'))
   return result.data
 }
-const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboarded: 'success' } as const
 </script>
 
 <template>
@@ -220,7 +220,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
                   <SharedStatusBadge size="sm" :tone="data.zatca.onboarded ? 'success' : 'warning'" :label="t(data.zatca.onboarded ? 'finance.setup.yes' : 'finance.setup.no')" />
                 </SharedPropertyRow>
                 <SharedPropertyRow v-for="journal in data.zatca.journals" :key="journal.journal.id" :label="journal.journal.name">
-                  <SharedStatusBadge size="sm" :tone="ZATCA_TONE[journal.state]" :label="t(`finance.setup.zatca.states.${journal.state}`)" />
+                  <SharedStatusBadge size="sm" :tone="ZATCA_JOURNAL_TONE[journal.state]" :label="t(`finance.setup.zatca.states.${journal.state}`)" />
                 </SharedPropertyRow>
               </SharedPropertiesPanel>
             </SharedRecordSection>

@@ -8,7 +8,7 @@ export const purchaseSettings: PurchaseSettings = {
   currency: { id: 2, name: 'SAR', symbol: 'ر.س' },
   receipt_mode: 'manual',
   receipt_mode_effective: 'manual',
-  approval: { process: null, ready: false },
+  approval: { process: null, ready: false, blocked_companies: [{ id: me.company.id, name: me.company.name, reason: 'no_process' }] },
   revision: 3,
   can_manage: true,
 }
@@ -16,7 +16,7 @@ export const purchaseSettingsReady: PurchaseSettings = {
   ...purchaseSettings,
   order_approval: 'above_threshold',
   order_threshold: 25000,
-  approval: { process: { id: 7, name: 'اعتماد أوامر الشراء' }, ready: true },
+  approval: { process: { id: 7, name: 'اعتماد أوامر الشراء' }, ready: true, blocked_companies: [] },
 }
 
 export const purchasePresets: PurchaseSettingsPreset[] = [

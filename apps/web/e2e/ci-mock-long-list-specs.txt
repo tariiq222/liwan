@@ -1,2 +1,3 @@
 scroll-restoration.spec.ts
 navigation-gate.spec.ts
+task-table-hydration.spec.ts

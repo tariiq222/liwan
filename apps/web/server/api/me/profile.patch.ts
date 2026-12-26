@@ -1,3 +1,4 @@
+import { requireRequestSession } from '../../utils/apiSessionAdmission'
 import { boundedTenantJson, tenantTransport, withTenantBody, withUpstreamSlot } from '../../utils/tenantTransport'
 import { tenantRequest } from '../../utils/tenantRequest'
 import { uiLocaleHeaders } from '../../utils/uiLocale'
@@ -7,6 +8,8 @@ const MAX_PROFILE_BODY = 4 * 1024
 
 export default defineEventHandler(async (event) => {
   assertSameSiteJson(event)
+  // Before the body: an unadmitted request takes no body place and none of its body is read.
+  await requireRequestSession(event)
   return withTenantBody(event, 'session', async () => {
     const payload = await boundedTenantJson<Record<string, unknown>>(event, MAX_PROFILE_BODY)
     const { odooUrl } = useRuntimeConfig(event)

@@ -14,6 +14,9 @@ from odoo.exceptions import AccessError, MissingError, UserError
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 
+# Why a journal that has a certificate is not linked: ``details.reason`` of ``zatca_not_onboarded``.
+TEST_LINK_REASON = 'test_link'
+
 
 @dataclass(frozen=True)
 class PostingKind:
@@ -96,7 +99,7 @@ def require_balanced(lines, company):
 
 
 def zatca_blocks_posting(move):
-    """True when the sales journal of a Saudi sale document sends it to ZATCA and is not ZATCA-onboarded.
+    """True when the sales journal of a Saudi sale document sends it to ZATCA and is not linked to it.
 
     A journal without the format, or whose format does not cover the move (an establishment not registered for VAT),
     owes ZATCA nothing, so another refusal of the post keeps its own code. Odoo lists every configuration problem in
@@ -106,8 +109,17 @@ def zatca_blocks_posting(move):
     return (
         move.is_sale_document() and move.country_code == 'SA'
         and move._liwan_sends_zatca()
-        and not move.journal_id._l10n_sa_ready_to_submit_einvoices()
+        and not move.journal_id._liwan_zatca_linked()
     )
+
+
+def zatca_not_onboarded(journal, detail=None):
+    """The 422 of a sales journal that is not linked to ZATCA. ``details.reason`` is ``test_link`` when it is linked to a test
+    environment only."""
+    details = {'detail': detail} if detail else {}
+    if journal._liwan_zatca_test_link():
+        details['reason'] = TEST_LINK_REASON
+    return ApiError(422, 'zatca_not_onboarded', 'the sales journal is not ZATCA-onboarded', details=details or None)
 
 
 def refusal(error, *, day=None, journal=None, has_tax=False, move=None, company=None):
@@ -117,7 +129,7 @@ def refusal(error, *, day=None, journal=None, has_tax=False, move=None, company=
     to ``details.detail``: the message already carries it), so a route answers a refusal exactly as its contract and
     its preview describe it. Else ``period_locked`` when a lock date covers ``day`` for
     ``journal`` (``company`` is then required), ``zatca_not_onboarded`` when ``move`` cannot post because its sales
-    journal is not ZATCA-onboarded (other errors may be listed in ``details.detail``), else ``invalid``.
+    journal is not linked to ZATCA (other errors may be listed in ``details.detail``), else ``invalid``.
     The original Odoo text is kept in ``details.detail``.
     """
     detail = {'detail': str(error)}
@@ -126,9 +138,7 @@ def refusal(error, *, day=None, journal=None, has_tax=False, move=None, company=
     if is_period_locked(day, journal, has_tax, company=company):
         return period_locked(details=detail)
     if move and zatca_blocks_posting(move):
-        return ApiError(
-            422, 'zatca_not_onboarded', 'the sales journal is not ZATCA-onboarded', details=detail,
-        )
+        return zatca_not_onboarded(move.journal_id, str(error))
     return ApiError(422, 'invalid', str(error))
 
 
