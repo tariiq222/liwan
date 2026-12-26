@@ -155,6 +155,11 @@
       "kind": "required",
       "reason": "liwan_pmo timeline tracking exposure: `message.sudo().tracking_value_ids._filter_has_field_access(message.env)`; blocked by the field-level group on `mail.message.tracking_value_ids` (/Users/tariq/code/odoo/addons/mail/models/mail_message.py:180-184) — an ACL cannot scope a field; the elevation only selects the candidate rows, which are then filtered by the caller's real field access."
     },
+    "odoo-addons/liwan_finance/models/account_account.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "archive and type change of an account: `self.sudo()` in `AccountAccount._liwan_elevated`, called by the archive route and, for the journal items and retained earnings checks of a type change, the account update route (which gets only a boolean for the items) after `finance.accounts.manage` and the current-company check of the account. It searches the settings that name the account for future postings and the posted balance per company, and returns only the kind of the first use found, never a record. Blocked by the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py), which hides the journals and entries of a branch that shares the chart, and by the read ACLs of models an account manager holds no capability for, for example `liwan.hr.payroll.finance.settings` (`hr.payroll.*`). Granting those reads would show payroll and branch settings to every account manager, which is the larger exposure; without the elevation a hidden use would let the account be archived and later postings fail."
+    },
     "odoo-addons/liwan_finance/models/account_asset.py": {
       "count": 2,
       "kind": "required",
