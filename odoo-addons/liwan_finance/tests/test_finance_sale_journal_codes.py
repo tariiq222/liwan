@@ -47,6 +47,9 @@ class SaleJournalCodeCase(LiwanFinanceWriteCase):
     @classmethod
     def _branch(cls, name, parent=None):
         branch = cls.env['res.company'].create({'name': name, 'parent_id': (parent or cls.company).id})
+        # Stock queues the chart load of a branch until the next flush (account/models/company.py), and that load links the
+        # ZATCA format again: run it now, whichever addons are installed.
+        cls.env.cr.flush()
         cls._unlink_zatca(branch)
         return branch
 
