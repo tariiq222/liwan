@@ -268,6 +268,7 @@ class TestPurchaseApprovalBranches(LiwanPurchaseOrderCase):
                 self.assertEqual((closed.active, closed.liwan_read_only, len(self.published(closed))), (True, False, 1))
 
     def test_a_seeded_default_process_is_named_in_arabic_without_a_language(self):
+        self.env['res.lang']._activate_lang('ar_001')
         self.set_approval('always')
         shell = self.env(context={key: value for key, value in self.env.context.items() if key != 'lang'})
         self.assertFalse(shell.lang)
@@ -277,6 +278,17 @@ class TestPurchaseApprovalBranches(LiwanPurchaseOrderCase):
             [process.name, *process.step_ids.sorted('sequence').mapped('name')],
             ['اعتماد أوامر الشراء', 'مراجعة الشراء', 'الاعتماد النهائي'],
         )
+
+    def test_a_company_created_without_arabic_active_gets_the_default_process(self):
+        self.set_approval('always')
+        langs = type(self.env['res.lang'])
+        get_code = langs._get_code
+        self.patch(langs, '_get_code', lambda model, code: False if code == 'ar_001' else get_code(model, code))
+        shell = self.env(context={key: value for key, value in self.env.context.items() if key != 'lang'})
+        branch = shell['res.company'].create({'name': 'No Arabic seed branch', 'parent_id': self.company.id})
+        process = self.published(branch)
+        self.assertEqual(len(process), 1)
+        self.assertTrue(process.name)
 
     def test_reopening_a_read_only_branch_through_the_seat_route_seeds_its_process(self):
         admin = self._member('purchase_branch_seat_admin', self.company, 'liwan_core.role_system_admin')

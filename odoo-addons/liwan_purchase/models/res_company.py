@@ -38,7 +38,7 @@ class LiwanPurchaseCompany(models.Model):
         ):
             return
         processes = self.env['liwan.operation.process']
-        values, steps = processes.with_context(lang=SEED_ARABIC)._purchase_default_process()
+        values, steps = processes.with_context(lang=self.env['res.lang']._get_code(SEED_ARABIC) or 'en_US')._purchase_default_process()
         for company in self:
             if company.active and not company.liwan_read_only and not processes._purchase_governing_process(company):
                 processes._operations_seed(company, values, steps)
