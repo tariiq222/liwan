@@ -159,13 +159,8 @@ class LiwanSubscriptionActions(models.Model):
             if not user:
                 invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
             return user
-        if partner and partner.user_id:
-            if partner.user_id == self.env.user:
-                return self.env.user
-            seller = self._liwan_valid_seller(partner.user_id.id, company)
-            if seller:
-                return seller
-        return self.env.user
+        responsible = self._liwan_valid_seller(partner.user_id.id, company) if partner and partner.user_id else None
+        return responsible or self.env.user
 
     # ---- the state ----
 

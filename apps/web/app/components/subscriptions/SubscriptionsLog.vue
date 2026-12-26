@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SubscriptionLogRow } from '@liwan/contracts'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
+import { deliveryReasonLabel } from '@/composables/subscriptions/subscriptionsStatus'
 import { SUBSCRIPTION_LOG_PAGE_SIZE, useSubscriptionLog } from '@/composables/subscriptions/useSubscriptions'
 
 // The activity log of a subscription, newest first and paged: what happened (a status move, a date or line change, a payment, an
@@ -40,7 +41,10 @@ const change = (row: SubscriptionLogRow): string | null => {
           <bdi dir="ltr" class="ms-auto text-xs tabular-nums text-muted">{{ formatDateTime(row.at) }}</bdi>
         </div>
         <p class="text-sm text-muted">{{ t(`subscriptions.log.trigger.${row.trigger}`) }}<template v-if="row.user"> · {{ row.user.name }}</template></p>
-        <p v-if="row.detail" class="text-sm text-default"><bdi dir="ltr">{{ row.detail }}</bdi></p>
+        <p v-if="row.detail" class="text-sm text-default">
+          <template v-if="row.kind === 'delivery'">{{ deliveryReasonLabel(t, row.detail) }}</template>
+          <bdi v-else dir="ltr">{{ row.detail }}</bdi>
+        </p>
         <p v-if="row.reason" class="whitespace-pre-line text-sm text-default">{{ t('subscriptions.log.reason') }}: {{ row.reason }}</p>
       </li>
     </ul>

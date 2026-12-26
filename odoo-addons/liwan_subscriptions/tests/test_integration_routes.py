@@ -580,6 +580,7 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
             'write a quantity': lambda: line.write({'quantity': 99}),
             'create a charge': lambda: env['liwan.subscription.charge'].create({'subscription_id': subscription.id}),
             'write the log': lambda: env['liwan.subscription.log'].search([('subscription_id', '=', subscription.id)], limit=1).write({'reason': 'x'}),
+            'create a log row': lambda: env['liwan.subscription.log'].create({'subscription_id': subscription.id, 'kind': 'status', 'trigger': 'system'}),
         }
         for name, attempt in attempts.items():
             with self.subTest(name), self.assertRaises(AccessError), self.env.cr.savepoint():

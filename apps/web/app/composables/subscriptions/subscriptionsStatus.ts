@@ -23,6 +23,12 @@ export const SUBSCRIPTION_DELIVERY_REASONS = [
   'unmapped_product_code', 'configuration_refused', 'delivery_failed',
 ] as const
 
+/** A delivery reason code in words; a code the screens do not word is shown inside the general sentence. */
+export function deliveryReasonLabel(t: (key: string, params?: Record<string, string>) => string, code: string): string {
+  const known = SUBSCRIPTION_DELIVERY_REASONS.find(value => value === code)
+  return known ? t(`subscriptions.delivery.reasons.${known}`) : t('subscriptions.delivery.reasons.unknown', { code })
+}
+
 /** Where a charge stands, in the order the sentence reads: refunded, settled, invoiced, then only planned. */
 export type ChargeStanding = 'refunded' | 'paid' | 'manual' | 'free' | 'invoiced' | 'planned'
 
