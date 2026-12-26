@@ -27097,6 +27097,9 @@
           "deposit_has_bounced_cheques",
           "deposit_already_cleared",
           "empty_deposit",
+          "customer_email_missing",
+          "zatca_pending",
+          "mail_waiting",
           "approval_required",
           "approval_frozen",
           "approval_stale",
@@ -28430,6 +28433,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30176,6 +30182,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30602,6 +30611,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -31960,6 +31972,7 @@
           "invoice_posted",
           "invoice_cancelled",
           "invoice_reset_to_draft",
+          "invoice_sent",
           "entry_created",
           "entry_changed",
           "entry_deleted",
@@ -32100,6 +32113,7 @@
                     "invoice_posted",
                     "invoice_cancelled",
                     "invoice_reset_to_draft",
+                    "invoice_sent",
                     "entry_created",
                     "entry_changed",
                     "entry_deleted",
@@ -32311,6 +32325,7 @@
               "invoice_posted",
               "invoice_cancelled",
               "invoice_reset_to_draft",
+              "invoice_sent",
               "entry_created",
               "entry_changed",
               "entry_deleted",
@@ -35958,6 +35973,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -37606,6 +37624,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -37715,6 +37736,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -37844,6 +37868,9 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "customer_email_missing",
+                          "zatca_pending",
+                          "mail_waiting",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -38519,6 +38546,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -38830,6 +38860,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -39315,6 +39348,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -39444,6 +39480,9 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "customer_email_missing",
+                          "zatca_pending",
+                          "mail_waiting",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -39880,6 +39919,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -40009,6 +40051,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -43207,6 +43252,7 @@
           "credit_note",
           "register_payment",
           "pdf",
+          "send",
           "zatca_submit",
           "zatca_retry"
         ],
@@ -43373,6 +43419,57 @@
         ],
         "type": "string"
       },
+      "FinanceInvoiceDeliverySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "not_sent",
+              "waiting",
+              "sent",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "with_document": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "at",
+          "to",
+          "with_document"
+        ],
+        "type": "object"
+      },
       "FinanceInvoiceDetailSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -43391,6 +43488,7 @@
                 "credit_note",
                 "register_payment",
                 "pdf",
+                "send",
                 "zatca_submit",
                 "zatca_retry"
               ],
@@ -43457,6 +43555,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -43748,6 +43849,7 @@
                     "credit_note",
                     "register_payment",
                     "pdf",
+                    "send",
                     "zatca_submit",
                     "zatca_retry"
                   ],
@@ -43772,6 +43874,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -43862,6 +43967,56 @@
                 "type": "null"
               }
             ]
+          },
+          "delivery": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_sent",
+                  "waiting",
+                  "sent",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "with_document": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "to",
+              "with_document"
+            ],
+            "type": "object"
           },
           "fiscal_position": {
             "anyOf": [
@@ -44613,6 +44768,7 @@
           "credit_origin",
           "zatca",
           "reminder_email_missing",
+          "delivery",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -44998,6 +45154,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -45542,6 +45701,7 @@
                 "credit_note",
                 "register_payment",
                 "pdf",
+                "send",
                 "zatca_submit",
                 "zatca_retry"
               ],
@@ -45608,6 +45768,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -45899,6 +46062,7 @@
                     "credit_note",
                     "register_payment",
                     "pdf",
+                    "send",
                     "zatca_submit",
                     "zatca_retry"
                   ],
@@ -45923,6 +46087,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -46013,6 +46180,56 @@
                 "type": "null"
               }
             ]
+          },
+          "delivery": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_sent",
+                  "waiting",
+                  "sent",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "with_document": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "to",
+              "with_document"
+            ],
+            "type": "object"
           },
           "fiscal_position": {
             "anyOf": [
@@ -46772,6 +46989,7 @@
           "credit_origin",
           "zatca",
           "reminder_email_missing",
+          "delivery",
           "lines",
           "allowed_actions",
           "blocked_actions",
@@ -46842,6 +47060,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -47218,6 +47439,16 @@
           "schedule",
           "approval"
         ],
+        "type": "object"
+      },
+      "FinanceInvoiceSendSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "resend": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "FinanceInvoiceSummarySchema": {
@@ -50114,6 +50345,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -50422,6 +50656,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -50804,6 +51041,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -50930,6 +51170,9 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "customer_email_missing",
+                          "zatca_pending",
+                          "mail_waiting",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -51352,6 +51595,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -51478,6 +51724,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -52196,6 +52445,9 @@
                             "deposit_has_bounced_cheques",
                             "deposit_already_cleared",
                             "empty_deposit",
+                            "customer_email_missing",
+                            "zatca_pending",
+                            "mail_waiting",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -52504,6 +52756,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -52881,6 +53136,9 @@
                             "deposit_has_bounced_cheques",
                             "deposit_already_cleared",
                             "empty_deposit",
+                            "customer_email_missing",
+                            "zatca_pending",
+                            "mail_waiting",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -53189,6 +53447,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -123067,6 +123328,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -123376,6 +123640,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -123919,6 +124186,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -124327,6 +124597,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -159285,7 +159558,8 @@
           "delivery_unpaid",
           "charge_failed",
           "charge_unknown",
-          "owed_invoice_paid"
+          "owed_invoice_paid",
+          "invoice_not_mailed"
         ],
         "type": "string"
       },
@@ -192517,6 +192791,59 @@
           ],
           "feature_operation": "write",
           "handler": "schedule_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/invoices/{invoice_id}/send": {
+      "post": {
+        "operationId": "liwan_finance.FinanceInvoiceSendController.send_invoice.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Mail a posted customer invoice, debit note or credit note to its customer; ``resend`` mails a sent or failed one again.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceInvoiceSendController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "send_invoice",
           "readonly": false,
           "route_type": "json2"
         }

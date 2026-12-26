@@ -697,6 +697,11 @@ msgid "ID"
 msgstr "المعرّف"
 
 #. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__invoice_sent
+msgid "Invoice sent to the customer"
+msgstr "إرسال الفاتورة إلى العميل"
+
+#. module: liwan_finance
 #: model:ir.model,name:liwan_finance.model_account_move
 msgid "Journal Entry"
 msgstr "قيد اليومية"
