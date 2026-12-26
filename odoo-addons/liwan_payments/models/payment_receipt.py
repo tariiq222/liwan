@@ -129,15 +129,15 @@ class PaymentTransaction(models.Model):
         """Make and post what the order owes this payment, at the capture and in the cron alike: the final invoice once the
         payments up to this one pay the order whole, else a deposit invoice. An application takes its own orders over.
 
-        A deposit is for no more than the order owes and than this payment has open, less what the posted invoices of the order
-        still ask for: they come first. Nothing is made of an order that owes nothing (``sale.order._liwan_invoice_owed``), nor
+        A deposit is for no more than the order owes and than this payment has open, less what the posted invoices it may still
+        pay ask for: they come first. Nothing is made of an order that owes nothing (``sale.order._liwan_invoice_owed``), nor
         beside a draft of it, which is someone's work in progress.
         """
         self.ensure_one()
         orders = self.sale_order_ids
         if any(order.state != 'sale' for order in orders) or orders._liwan_draft_invoices():
             return
-        claimed = sum(sum(order._liwan_unpaid_invoices().mapped('amount_residual')) for order in orders)
+        claimed = sum(self._liwan_payable_invoices().mapped('amount_residual'))
         amount = min(self._liwan_open_amount() - claimed, *(order._liwan_invoice_owed() for order in orders))
         if self.currency_id.compare_amounts(amount, 0.0) <= 0:
             return
@@ -167,14 +167,15 @@ class PaymentTransaction(models.Model):
         linked to before (``known``) is someone's and stays one.
 
         Stock links an invoice to every open receipt of the order and matches it with all of them as it posts. A deposit
-        invoice is for its one receipt; a final one is for this receipt and those before it. Stock also forgets the invoices
-        this payment was linked to before.
+        invoice is for its one receipt; a final one is for this receipt and those before it. It would match what went back of
+        them too, so their refunds are taken off first. Stock also forgets the invoices this payment was linked to before.
         """
         made = (self.invoice_ids - known).filtered(lambda move: move.state == 'draft')
         self.invoice_ids |= known
         for invoice in made:
             earlier = invoice.transaction_ids.filtered(lambda tx: tx.id < self.id)
             invoice.transaction_ids = self if invoice._is_downpayment() else self | earlier
+            invoice.transaction_ids._liwan_reconcile_own_refunds()
             self.env['liwan.payments.service']._liwan_post_order_documents(self.sale_order_ids, invoice)
 
     def _liwan_after_receipt(self):
@@ -201,33 +202,67 @@ class PaymentTransaction(models.Model):
         """The done refunds of this payment: negative child transactions."""
         return self.child_transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation == 'refund')
 
+    def _liwan_lacks_entry(self):
+        """Whether this payment is recorded without a journal entry: the ledger can match it with nothing."""
+        self.ensure_one()
+        return bool(self.payment_id and not self.payment_id.move_id and self.payment_id.state not in ('canceled', 'rejected'))
+
     def _liwan_open_amount(self):
         """What of this payment nothing took yet: its residual on the customer's account, less its refunds that are not matched
-        there. One without a journal entry, or not recorded yet, is open for all it holds."""
+        there. One that is not recorded yet is open for all it holds; one without a journal entry for what its posted invoices
+        leave of it."""
         self.ensure_one()
-        payment = self.payment_id
-        if not payment.move_id and payment.state not in ('canceled', 'rejected'):
+        if not self.payment_id:
             return self._liwan_net_amount()
+        if self._liwan_lacks_entry():
+            invoiced = sum(self.invoice_ids.filtered(lambda move: move.state == 'posted').mapped('amount_residual'))
+            return max(self.currency_id.round(self._liwan_net_amount() - invoiced), 0.0)
         refunds = self._liwan_done_refunds()
-        lines = (payment | refunds.payment_id)._liwan_open_receivables()
+        lines = (self.payment_id | refunds.payment_id)._liwan_open_receivables()
         unrecorded = refunds.filtered(lambda tx: not tx.payment_id)
         return self.currency_id.round(sum(unrecorded.mapped('amount')) - sum(lines.mapped('amount_residual_currency')))
 
+    def _liwan_payable_invoices(self):
+        """The open posted invoices of the order that this payment may still pay, the oldest first. One that other payments
+        without a journal entry paid is settled, although the ledger shows it open, and such a payment pays none itself."""
+        self.ensure_one()
+        unpaid = self.env['account.move'].union(*(order._liwan_unpaid_invoices() for order in self.sale_order_ids))
+        if self._liwan_lacks_entry():
+            return unpaid.browse()
+
+        def settled(invoice):
+            paid = (invoice.transaction_ids - self).filtered(lambda tx: tx._liwan_is_receipt() and tx._liwan_lacks_entry())
+            return invoice.currency_id.compare_amounts(sum(tx._liwan_net_amount() for tx in paid), invoice.amount_residual) >= 0
+        return unpaid.filtered(lambda invoice: not settled(invoice))
+
+    def _liwan_reconcile_own_refunds(self):
+        """Reconcile each of these payments with its own recorded refunds, so what went back of it can pay nothing. It needs no
+        invoice, and a second call finds nothing to do."""
+        for tx in self:
+            held = tx.payment_id._liwan_open_receivables()
+            refunded = tx._liwan_done_refunds().payment_id._liwan_open_receivables()
+            refunded = refunded.filtered(lambda line, held=held: line.account_id in held.account_id)
+            if refunded:
+                (held | refunded).reconcile()
+
     def _liwan_match_open_invoices(self):
-        """Match the open money of this receipt with the open invoices of its order, the oldest first. What was given back of
-        it comes off first: it pays no invoice."""
-        invoices = self.sale_order_ids._liwan_unpaid_invoices()
-        if not invoices or self.currency_id.compare_amounts(self._liwan_open_amount(), 0.0) <= 0:
+        """Match the open money of this receipt with the open invoices of its order, the oldest first.
+
+        Stock matches all that a payment has left on the account. An invoice that would take more than is open, because a refund
+        is not recorded yet or stands on another account, is left for a later run.
+        """
+        if self.currency_id.compare_amounts(self._liwan_open_amount(), 0.0) <= 0:
             return
-        held = self.payment_id._liwan_open_receivables()
-        refunded = self._liwan_done_refunds().payment_id._liwan_open_receivables().filtered(lambda line: line.account_id in held.account_id)
-        if refunded:
-            (held | refunded).reconcile()
+        invoices = self._liwan_payable_invoices()
+        if invoices:
+            self._liwan_reconcile_own_refunds()
         for invoice in invoices:
             accounts = invoice.line_ids.filtered(lambda line: line.display_type == 'payment_term').account_id
             for line in self.payment_id._liwan_open_receivables().filtered(lambda line, accounts=accounts: line.account_id in accounts):
-                invoice.transaction_ids = [Command.link(self.id)]
-                invoice.js_assign_outstanding_line(line.id)
+                taken = min(invoice.amount_residual, -line.amount_residual_currency)
+                if self.currency_id.compare_amounts(taken, self._liwan_open_amount()) <= 0:
+                    invoice.transaction_ids = [Command.link(self.id)]
+                    invoice.js_assign_outstanding_line(line.id)
 
     def _liwan_make_due_invoice(self):
         """Make and post the invoice this recorded receipt waits for; nothing beside a draft of its order, which may be it."""

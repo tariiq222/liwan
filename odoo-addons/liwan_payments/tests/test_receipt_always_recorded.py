@@ -13,7 +13,7 @@ from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanOrderCase
-from .receipt_common import LOGGER, RECEIPT_LOGGER, ReceiptMoves, ReceiptTable
+from .receipt_common import LOGGER, RECEIPT_LOGGER, ReceiptMoves, ReceiptTable, Row
 from .test_refunds import LiwanRefundCase
 from .test_saved_cards import CommittedChargeCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -395,6 +395,75 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
         self.finish_due()
         self.assertEqual(sorted(self.mailed), sorted(order.invoice_ids.ids))
 
+    # ---- refunds, listeners and payments without a journal entry ----
+
+    def open_lines(self, *transactions):
+        return self.env['payment.transaction'].union(*transactions).payment_id._liwan_open_receivables()
+
+    def test_what_went_back_of_an_earlier_receipt_is_taken_off_before_the_final_invoice_posts(self):
+        order = self.online_order()
+        first = self.captured(order, 40.0)
+        refund = self.gateway_refund(first, 10.0)
+        second = self.captured(order, 85.0)
+        invoice = order.invoice_ids
+        self.assertEqual((invoice.amount_total, invoice.amount_residual, invoice.transaction_ids), (115.0, 0.0, first | second))
+        self.assertFalse(self.open_lines(first, second, refund))
+
+    def test_a_receipt_is_reconciled_with_its_own_refunds_once(self):
+        tx = self.captured(self.online_order(), 40.0)
+        refund = self.gateway_refund(tx, 10.0)
+        tx._liwan_reconcile_own_refunds()
+        lines = (tx | refund).payment_id.move_id.line_ids
+        partials = lines.matched_debit_ids | lines.matched_credit_ids
+        self.assertEqual((partials.amount, self.left_open(tx), self.open_lines(refund).ids), (10.0, 30.0, []))
+        tx._liwan_reconcile_own_refunds()
+        self.env.invalidate_all()
+        self.assertEqual((lines.matched_debit_ids | lines.matched_credit_ids, self.left_open(tx)), (partials, 30.0))
+
+    @mute_logger(LOGGER)
+    def test_no_more_than_what_is_open_of_a_receipt_is_matched(self):
+        """The refund is done at the gateway and not recorded yet: the 30 of it still stand on the payment."""
+        order = self.online_order()
+        order.action_confirm()
+        order._force_lines_to_invoice_policy_order()
+        invoice = order._create_invoices(final=True)
+        invoice.action_post()
+        tx = self.captured(order, 115.0)
+        self.gateway_refund(tx, 30.0, recorded=False)
+        self.env['liwan.payments.service']._liwan_finish_order(order)
+        self.assertEqual((invoice.amount_residual, self.left_open(tx), tx.liwan_invoice_cause), (115.0, 115.0, 'other'))
+        self.finish_due()
+        self.assertEqual((invoice.amount_residual, self.left_open(tx), tx.liwan_invoice_cause), (30.0, 0.0, False))
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_who_listens_is_told_although_the_invoice_is_still_refused(self):
+        self.refuse_invoices()
+        deaf = self.refuse('payment.transaction', '_liwan_after_receipt')
+        order = self.online_order()
+        tx = self.captured(order, 115.0)
+        self.assertEqual(tx.liwan_invoice_cause, 'follow_up')
+        self.finish_due()
+        self.assertEqual(tx.liwan_invoice_cause, 'follow_up')
+        deaf['on'] = False
+        self.finish_due()
+        self.assert_due(order, tx, 115.0)
+
+    def test_an_invoice_paid_without_a_journal_entry_claims_no_other_receipt(self):
+        """What the ledger cannot match is settled all the same: it neither waits for ever nor takes the next payment."""
+        self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
+        lines = self.paymob.sudo().journal_id.inbound_payment_method_line_ids
+        accounts = {line: line.payment_account_id for line in lines}
+        lines.payment_account_id = False
+        order = self.online_order(prepayment_percent=0.3)
+        first = self.captured(order, 34.5)
+        self.assertFalse(first.payment_id.move_id)
+        for line, account in accounts.items():
+            line.payment_account_id = account or self.env['account.payment']._get_outstanding_account('inbound')
+        second = self.captured(order, 40.0)
+        self.finish_due()
+        self.assertEqual([(tx.invoice_ids.amount_total, tx.liwan_invoice_cause) for tx in (first, second)], [(34.5, False), (40.0, False)])
+        self.assertEqual((len(order.invoice_ids), self.left_open(second), second.invoice_ids.amount_residual), (2, 0.0, 0.0))
+
     # ---- what staff and the payer read ----
 
     @mute_logger(LOGGER, RECEIPT_LOGGER)
@@ -547,10 +616,45 @@ class TestReceiptTableOfAnOnlineOrder(ReceiptTable, LiwanOrderCase):
         return self.online_order(prepayment_percent=share)
 
     def give_back(self, tx, amount):
-        """A refund the gateway made: the service refuses one while the order is open."""
-        refund = tx._create_child_transaction(amount, is_refund=True)
-        refund._set_done()
-        refund._post_process()
+        self.gateway_refund(tx, amount)
+
+    def _cancelled_keeping_a_part(self, paid):
+        """An order the customer cancelled, of which the merchant keeps ``PART``."""
+        order = self.asked_order()
+        tx = self.captured(order, paid)
+        order.liwan_retained_amount = self.PART
+        order._action_cancel()
+        return order, tx
+
+    def row_cancelled_keeping_money_that_goes_back_after_all(self):
+        self.unbilled['on'] = True
+        _order, tx = self._cancelled_keeping_a_part(self.TOTAL)
+        return Row(tx, 'other', self.TOTAL, lambda: self.give_back(tx, self.TOTAL))
+
+    def row_cancelled_keeping_money_that_is_invoiced(self):
+        self.unbilled['on'] = True
+        order, tx = self._cancelled_keeping_a_part(self.TOTAL)
+        return Row(tx, 'other', self.TOTAL, lambda: self.draft(order, self.PART).action_post(), (self.PART,), left=self.rest)
+
+    def row_cancelled_keeping_money_nothing_waited_for(self):
+        """The order was open and short of what it asked, so its receipt had no cause."""
+        order, tx = self._cancelled_keeping_a_part(self.PART)
+        return Row(tx, 'pending', self.PART, lambda: self.draft(order, self.PART).action_post(), (self.PART,))
+
+    def row_confirmed_with_an_unpaid_invoice_on_another_account(self):
+        """Nothing can match it: a person has to look, here by withdrawing the invoice."""
+        order = self.confirmed()
+        customer = order.partner_invoice_id.commercial_partner_id
+        usual = customer.property_account_receivable_id
+        customer.property_account_receivable_id = usual.copy({'code': 'LW.OTHER.RECEIVABLE'})
+        invoice = self.draft(order)
+        invoice.action_post()
+        customer.property_account_receivable_id = usual
+
+        def withdraw():
+            invoice.button_draft()
+            invoice.button_cancel()
+        return Row(self.captured(order, self.TOTAL), 'other', self.TOTAL, withdraw, (self.TOTAL,))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -567,6 +671,37 @@ class TestCauseOfACancelledOrder(ReceiptMoves, LiwanRefundCase):
         self.finish_due()
         self.record(order, 115.0, 'PAY1-R-1')
         self.assertEqual((order.liwan_refund_due_amount, order.invoice_ids.ids), (0.0, []))
+
+    @mute_logger(LOGGER)
+    def test_a_cancelled_order_that_keeps_money_without_an_invoice_stays_flagged(self):
+        refusal = self.refuse_invoices()
+        self.rules(refund_policy='none')
+        order = self.online_order()
+        tx = self.captured(order, 115.0)
+        self.cancel_by_customer(order, hours_before=1)
+        self.assertEqual((order.state, order.liwan_retained_amount, order.liwan_refund_due_amount), ('cancel', 115.0, 0.0))
+        refusal['on'] = False
+        self.finish_due()
+        self.age(tx, hours=2)
+        self.assertEqual((tx.liwan_invoice_cause, order.invoice_ids.ids), ('other', []))
+        self.assertTrue(self.service_api._liwan_summary(order)['needs_attention'])
+        invoiced = self.paid_order()
+        self.cancel_by_customer(invoiced, hours_before=1)
+        self.assertFalse(invoiced.transaction_ids.liwan_invoice_cause)
+
+    @mute_logger(LOGGER)
+    def test_the_cause_of_a_refund_is_left_alone(self):
+        """A refund waits for a credit note, not for what a receipt waits for."""
+        order = self.online_order()
+        tx = self.captured(order, 115.0)
+        refund = self.gateway_refund(tx, 15.0)
+        refund.write({'sale_order_ids': [Command.set(order.ids)], 'liwan_invoice_cause': 'pending'})
+        order._liwan_drop_causes()
+        self.assertEqual((order.state, refund.liwan_invoice_cause), ('sale', 'pending'))
+        order.liwan_retained_amount = 100.0
+        order._action_cancel()
+        order._liwan_drop_causes()
+        self.assertEqual((order.state, refund.liwan_invoice_cause, tx.liwan_invoice_cause), ('cancel', 'pending', False))
 
     @mute_logger(LOGGER)
     def test_what_follows_a_payment_of_a_cancelled_order_is_retried_while_its_money_is_open(self):

@@ -72,6 +72,14 @@ class ReceiptMoves:
         self.notify(tx)
         return tx
 
+    def gateway_refund(self, tx, amount, recorded=True):
+        """A refund of ``tx`` the gateway made: the service refuses one while the order is open."""
+        refund = tx._create_child_transaction(amount, is_refund=True)
+        refund._set_done()
+        if recorded:
+            refund._post_process()
+        return refund
+
     def left_open(self, tx):
         """What the ledger still holds open of the payment of ``tx``."""
         return -sum(tx.payment_id.move_id.line_ids.filtered(

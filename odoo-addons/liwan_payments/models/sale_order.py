@@ -215,17 +215,26 @@ class SaleOrder(models.Model):
 
     def _liwan_due_receipts(self):
         """The receipts of this order that wait: the one rule, the table of the README. Their money is open, and the order owes
-        it something: an open order its confirmation, a confirmed one an invoice, the match with a posted one or a draft."""
+        them something: an open order its confirmation, a confirmed one an invoice, the match with a posted one or a draft, and a
+        cancelled one the invoice of what it keeps."""
         self.ensure_one()
-        if self.state == 'sale':
-            owes = self._liwan_invoices_receipts() and self.env['liwan.payments.settings']._liwan_invoices_when_paid() and (
-                self.currency_id.compare_amounts(self._liwan_invoice_owed(), 0.0) > 0
-                or self._liwan_unpaid_invoices() or self._liwan_draft_invoices()
-            )
-        else:
+        confirmed = self.state == 'sale'
+        invoices = self._liwan_invoices_receipts() and self.env['liwan.payments.settings']._liwan_invoices_when_paid()
+        if self.state in OPEN_STATES:
             owes = self._liwan_payment_may_confirm()
-        receipts = self._liwan_receipts() if owes else self.env['payment.transaction']
-        return receipts.filtered(lambda tx: tx.currency_id.compare_amounts(tx._liwan_open_amount(), 0.0) > 0)
+        else:
+            owes = invoices and (
+                self.currency_id.compare_amounts(self._liwan_invoice_owed(), 0.0) > 0 or (confirmed and self._liwan_draft_invoices())
+            )
+        return self._liwan_receipts().filtered(
+            lambda tx: tx.currency_id.compare_amounts(tx._liwan_open_amount(), 0.0) > 0
+            and (owes or (confirmed and invoices and tx._liwan_payable_invoices())),
+        )
+
+    def _liwan_wait_untried(self):
+        """Leave ``pending`` on the receipts of this order that wait and have no cause yet."""
+        self.ensure_one()
+        self._liwan_due_receipts().filtered(lambda tx: not tx.liwan_invoice_cause)._liwan_wait('pending')
 
     def _liwan_wait_for(self, cause):
         """Leave ``cause`` on the receipts of this order that wait, and none on the others. One that also waits for what listens
@@ -240,25 +249,27 @@ class SaleOrder(models.Model):
         return super()._send_order_confirmation_mail()
 
     def _action_cancel(self):
-        """A cancelled order owes no invoice: its receipts stop waiting for one."""
+        """A cancelled order owes no invoice, and its receipts stop waiting for one, unless it keeps money that has none."""
         result = super()._action_cancel()
         self._liwan_drop_causes()
+        for order in self.env['liwan.payments.service']._liwan_elevated(self).filtered(lambda order: order.state == 'cancel'):
+            order._liwan_wait_untried()
         return result
 
     def _liwan_drop_causes(self):
         """Clear the causes on the receipts of these orders that wait no more. What listens to a payment is still told by the
-        cron. On a cancelled order, a cause that outlives the cancel stays while some of the money is due back."""
+        cron. On a cancelled order, a cause that outlives the cancel stays while some of the money is due back. A refund is no
+        receipt: its cause is left alone."""
         service = self.env['liwan.payments.service']
         for order in service._liwan_elevated(self):
             if order.state != 'cancel':
-                waiting = order._liwan_receipts().filtered(lambda tx: tx.liwan_invoice_cause not in (False, FOLLOW_UP))
-                waiting -= order._liwan_due_receipts()
+                kept = (FOLLOW_UP,)
+            elif order.currency_id.compare_amounts(order.liwan_refund_due_amount, 0.0) > 0:
+                kept = service._liwan_causes_outliving_cancel()
             else:
-                waiting = order.transaction_ids.filtered('liwan_invoice_cause')
-                if order.currency_id.compare_amounts(order.liwan_refund_due_amount, 0.0) > 0:
-                    outliving = service._liwan_causes_outliving_cancel()
-                    waiting = waiting.filtered(lambda tx, outliving=outliving: tx.liwan_invoice_cause not in outliving)
-            waiting.liwan_invoice_cause = False
+                kept = ()
+            waiting = order._liwan_receipts().filtered(lambda tx, kept=kept: tx.liwan_invoice_cause and tx.liwan_invoice_cause not in kept)
+            (waiting - order._liwan_due_receipts()).liwan_invoice_cause = False
 
     def _liwan_credit_notes(self, amount):
         """Draft credit notes for ``amount`` of what this cancelled order invoiced, newest invoice first.

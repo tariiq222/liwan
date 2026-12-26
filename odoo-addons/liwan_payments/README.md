@@ -56,7 +56,8 @@ Applications take their own orders over through `_liwan_confirm_paid_order`, `_l
 | empty | nothing waits | `paid`, invoice `issued` (null when none is made: the tenant invoices by hand, or the order owes none) |
 | `pending`: not tried yet, or not by whoever brought the payment | confirmed | `paid`, invoice `preparing` |
 | `not_linked` of `liwan_finance`: the sales journal is not linked to ZATCA | confirmed | `paid`, invoice `preparing` |
-| `other`: the invoice was refused | confirmed | `paid`, invoice `preparing` |
+| `other`: the invoice was refused, or nothing could take the money although the order owes it something | confirmed | `paid`, invoice `preparing` |
+| any of these: the order was cancelled and keeps money that has no invoice | cancelled | `cancelled` |
 | `follow_up`: what listens to the payment (`_liwan_after_receipt`) refused it | confirmed, or cancelled with money due back | `paid`, invoice `issued` or null; `cancelled` |
 | `order_refused`, and `order_held` of `liwan_sales` | open until its deadline | `under_review` |
 
@@ -84,8 +85,10 @@ receipt with nothing open never waits, whatever its order owes. With money open:
 | confirmed | the match with a posted invoice | `pending` until it is tried | matches it | the match; what is left of the receipt is read again |
 | confirmed | a draft invoice | waits | nothing is made beside it | the draft is posted (matched), cancelled or deleted (invoiced) |
 | confirmed | an invoice | waits: `pending`, or why it was refused | invoices the open money, for no more than the order owes | the invoice |
+| confirmed | any of the three, and nothing can take the money (the invoice is on another account) | waits, `other` | tries again | a person |
 | confirmed | nothing (paid twice, or invoiced by another addon) | no cause | nothing | |
 | cancelled | nothing: the money is due back | no cause, but `order_held` and `follow_up` stay | tells who listens (`follow_up`) | the refund |
+| cancelled, keeps money (`liwan_retained_amount`) | an invoice for it (`_liwan_invoice_owed`) | keeps its cause, or gets `pending` | nothing: a person invoices it | the invoice, or the full refund |
 
 "Confirmed" reads as "owes nothing" while the tenant invoices by hand. `ReceiptTable` in `tests/receipt_common.py` runs these rows
 for an online order here and for a staff order in `liwan_sales`.
@@ -93,6 +96,11 @@ for an online order here and for a staff order in `liwan_sales`.
 `liwan.payments.service._liwan_finish_order(order)` is the run: it confirms the order if it is still open, then uses the open money
 of each receipt that waits, the oldest first. A deposit invoice is linked to that receipt alone; the final one is made when the
 payments up to it pay the order whole. The first refusal stops the rest and is the cause of every receipt that waits, and of no other.
+Who listens to a receipt is told in every run, also while its invoice is refused.
+
+`payment.transaction._liwan_reconcile_own_refunds()` takes what went back of a payment off it in the ledger, before an invoice is
+posted for it or matched with it. A payment recorded without a journal entry can be matched with nothing: its posted invoices count
+as paid by it, and claim no other receipt. A refund is no receipt: the rule neither gives it a cause nor clears one.
 
 An order is invoiced only for what `sale.order._liwan_invoice_owed()` answers: by default what it received and must invoice, less
 what it invoiced and has not credited. `_liwan_make_order_invoices`, the one step that makes an invoice at the payment and in the
@@ -119,8 +127,9 @@ were not mailed to `payment.transaction._send_invoice` (stock's, or that of `liw
   or there was no time to try, so a backlog that can never be mailed lets the run end and waits for the next hour.
 
 While the confirmation is held (`_liwan_confirmation_held`) no run tries it; the first run after it is released does. An order that
-received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared; `order_held` and `follow_up` stay until nothing is due back. The
-cron leaves the first alone and tries the second again, so what listens to the payment of a cancelled order hears of it once it can.
+received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared, unless it keeps money that has
+none; `order_held` and `follow_up` stay until nothing is due back. The cron tries only the second again, so what listens to the payment
+of a cancelled order hears of it once it can.
 
 ## Gateway keys
 

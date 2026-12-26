@@ -19,12 +19,8 @@ FINISH_BATCH = 50
 # How long a receipt that was just tried rests: less than the hour between two runs, so every run tries it, and only once.
 RETRY_AFTER = timedelta(minutes=55)
 FINISH_ORDER = 'liwan_invoice_tried_at asc nulls first, id'
-# A captured payment without its entry, a recorded one whose order still owes it something, or one whose listeners refused it.
-TO_FINISH = Domain('state', '=', 'done') & (
-    Domain('is_post_processed', '=', False)
-    | Domain('liwan_invoice_cause', '=', FOLLOW_UP)
-    | Domain('liwan_invoice_cause', '!=', False) & Domain('sale_order_ids', 'any', [('state', '!=', 'cancel')])
-)
+# A captured payment without its entry, or a recorded one that waits.
+TO_FINISH = Domain('state', '=', 'done') & (Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False))
 # How long after the payment, or the last try of its receipt, an issued invoice is still mailed: what held it back (no sender, no
 # address, a tenant that was not active, ZATCA) may end late, and nobody expects a mail about an older one.
 MAIL_WINDOW = timedelta(days=30)
@@ -45,7 +41,8 @@ class LiwanPaymentsService(models.AbstractModel):
 
         The order is confirmed if it is still open, then the open money of each receipt is matched with its posted invoices and
         invoiced, the oldest first. The first refusal stops the rest and is the cause of every receipt that waits
-        (``sale.order._liwan_due_receipts``, the one rule). A cancelled order owes its receipts only what listens to them.
+        (``sale.order._liwan_due_receipts``, the one rule). Of a cancelled order nothing is matched or invoiced here: who listens
+        to its receipts is told, and those that wait no more lose their cause.
         """
         order = self._liwan_elevated(order).with_company(order.company_id)
         order._liwan_take()
@@ -53,6 +50,8 @@ class LiwanPaymentsService(models.AbstractModel):
         if order.state == 'cancel':
             for receipt in order._liwan_receipts().filtered(lambda tx: tx.liwan_invoice_cause == FOLLOW_UP):
                 receipt._liwan_tell_recorded()
+            order._liwan_drop_causes()
+            order._liwan_wait_untried()
             return
         cause = self._liwan_confirm_received(order) or self._liwan_use_receipts(order)
         if cause:
@@ -80,32 +79,46 @@ class LiwanPaymentsService(models.AbstractModel):
         receipts.liwan_invoice_cause = 'pending' if confirmed else False
         if confirmed:
             receipt._liwan_mail_confirmation(confirmed)
-            receipt._liwan_tell_recorded()
         return None
 
     @api.model
     def _liwan_use_receipts(self, order):
-        """Use the open money of each receipt that waits, the oldest first; the cause of the first refusal, if any.
-
-        It is matched with the posted invoices of the order, then invoiced for what the order still owes, until neither takes
-        any of it. A receipt whose order has a draft then keeps waiting until that is posted, cancelled or deleted.
-        """
+        """Use the open money of each receipt that waits, the oldest first, then tell who listens to each, whatever became of its
+        invoice; the cause of the first refusal, if any, which stops the use of the rest."""
         if order.state != 'sale':
             return None
-        order._liwan_due_receipts().filtered(lambda tx: not tx.liwan_invoice_cause).liwan_invoice_cause = 'pending'
-        for receipt in order._liwan_receipts().filtered('liwan_invoice_cause'):
-            before = None
-            while receipt in order._liwan_due_receipts() and before != (now := (receipt._liwan_open_amount(), order.invoice_ids)):
-                before = now
-                for step in (receipt._liwan_match_open_invoices, receipt._liwan_make_due_invoice):
-                    _done, error = receipt._liwan_attempt(step)
-                    if error:
-                        return self._liwan_invoice_cause_of(error)
-            if receipt in order._liwan_due_receipts() and order._liwan_draft_invoices():
-                continue
-            if receipt.liwan_invoice_cause != FOLLOW_UP:
+        order._liwan_wait_untried()
+        waiting = order._liwan_receipts().filtered('liwan_invoice_cause')
+        cause = None
+        for receipt in waiting:
+            cause = self._liwan_use_receipt(order, receipt)
+            if cause:
+                break
+        for receipt in waiting:
+            if receipt.liwan_invoice_cause != FOLLOW_UP and receipt not in order._liwan_due_receipts():
                 receipt._liwan_stop_waiting()
             receipt._liwan_tell_recorded()
+        if not cause:
+            order._liwan_wait_untried()
+        return cause
+
+    @api.model
+    def _liwan_use_receipt(self, order, receipt):
+        """Match the open money of ``receipt`` with the posted invoices of the order, then invoice it for what the order still
+        owes, until neither takes any of it; the cause of a refusal, if any.
+
+        A receipt whose order has a draft then keeps its cause until that is posted, cancelled or deleted. One that nothing took,
+        although its order owes it something, needs a person.
+        """
+        before = None
+        while receipt in order._liwan_due_receipts() and before != (now := (receipt._liwan_open_amount(), order.invoice_ids)):
+            before = now
+            for step in (receipt._liwan_match_open_invoices, receipt._liwan_make_due_invoice):
+                _done, error = receipt._liwan_attempt(step)
+                if error:
+                    return self._liwan_invoice_cause_of(error)
+        if receipt in order._liwan_due_receipts() and receipt.liwan_invoice_cause != FOLLOW_UP and not order._liwan_draft_invoices():
+            receipt._liwan_wait('other')
         return None
 
     @api.model
