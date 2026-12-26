@@ -170,7 +170,7 @@ class TestWorkerCountIsComputed(unittest.TestCase):
         self.assertEqual(assumptions['proxy_address_budget'], odoo_sizing.DEFAULT_PROXY_ADDRESS_BUDGET)
         report = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()
         self.assertEqual(report['proxy'], {
-            'address_budget': 1000, 'bytes_per_address': 250520, 'zones': 17, 'limit_mib': 320, 'gomemlimit_mib': 280,
+            'address_budget': 1000, 'bytes_per_address': 273780, 'zones': 18, 'limit_mib': 320, 'gomemlimit_mib': 280,
         })
         for field in odoo_sizing.OPTIONAL_SERVICES.values():
             self.assertIn(field, assumptions)
@@ -967,7 +967,7 @@ class TestOperationsRecord(unittest.TestCase):
                        odoo_sizing.SIZING_SERVICES_KEY, 'job-loop.ts',
                        'liwan-effect.socket', 'set_limit_memory_hard',
                        odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY, odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY,
-                       odoo_sizing.PROXY_GOMEMLIMIT_KEY, '250,520', 'reverse_proxy/upstreams',
+                       odoo_sizing.PROXY_GOMEMLIMIT_KEY, '273,780', 'reverse_proxy/upstreams',
                        'deploy/control-plane/Caddyfile.snippet', 'deploy/vendor-admin/Caddyfile.snippet',
                        'deploy/control-plane/Caddyfile.platform.snippet',
                        '2026-12-25', '1.25 vCPU'):
@@ -987,7 +987,7 @@ class TestProxySizing(unittest.TestCase):
             ],
         )
         zones = odoo_sizing.caddyfile_rate_zones()
-        self.assertEqual(len(zones), 17)
+        self.assertEqual(len(zones), 18)
         by_name = {zone.name: zone for zone in zones}
         self.assertEqual(by_name['liwan_payment_events'].events, 120)
         self.assertEqual(by_name['liwan_admin'].events, 600)
@@ -998,7 +998,7 @@ class TestProxySizing(unittest.TestCase):
                 self.assertTrue(zone.name)
                 self.assertGreater(zone.events, 0)
                 self.assertTrue(zone.window)
-        self.assertEqual(odoo_sizing.proxy_bytes_per_address(zones), 250520)
+        self.assertEqual(odoo_sizing.proxy_bytes_per_address(zones), 273780)
 
     def test_rate_limit_blocks_with_matchers_are_parsed_alongside_plain_blocks(self):
         text = (
@@ -1178,12 +1178,12 @@ class TestProxySizing(unittest.TestCase):
         self.assertEqual(odoo_sizing.PROXY_BASE_MIB, 16)
         self.assertEqual((odoo_sizing.PROXY_GOMEMLIMIT_SHARE.numerator, odoo_sizing.PROXY_GOMEMLIMIT_SHARE.denominator), (7, 8))
         self.assertEqual(odoo_sizing.PROXY_LIMIT_STEP_MIB, 64)
-        self.assertEqual(odoo_sizing.compute_proxy_memory(750, 250520), (256, 224))
-        self.assertEqual(odoo_sizing.compute_proxy_memory(1000, 250520), (320, 280))
-        self.assertEqual(odoo_sizing.compute_proxy_memory(4000, 250520), (1152, 1008))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(750, 273780), (256, 224))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(1000, 273780), (320, 280))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(4000, 273780), (1216, 1064))
 
         cases = (
-            ('e5_6ocpu_48g', 40, 4000, 1152, 1008),
+            ('e5_6ocpu_48g', 40, 4000, 1216, 1064),
             ('jeddah_a1', 40, 1000, 320, 280),
             ('staging_12g', 10, 750, 256, 224),
         )
@@ -1191,7 +1191,7 @@ class TestProxySizing(unittest.TestCase):
             with self.subTest(profile=name):
                 sizing = odoo_sizing.plan_for_profile(name, tenants=tenants)
                 self.assertEqual(sizing.assumptions.proxy_address_budget, budget)
-                self.assertEqual(sizing.proxy_bytes_per_address, 250520)
+                self.assertEqual(sizing.proxy_bytes_per_address, 273780)
                 self.assertEqual(sizing.proxy_mib, limit_mib)
                 self.assertEqual(sizing.proxy_gomemlimit_mib, gomemlimit_mib)
                 self.assertTrue(all(item['holds'] for item in sizing.invariants))

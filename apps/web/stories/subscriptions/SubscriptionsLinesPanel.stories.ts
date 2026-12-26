@@ -6,7 +6,7 @@ import { activeSubscription } from './subscriptionsFixtures'
 const meta = {
   title: 'Subscriptions/SubscriptionsLinesPanel',
   component: SubscriptionsLinesPanel,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:92', 'بنود الاشتراك للقراءة: المنتج والكمية والسعر المتفق عليه وآخر يوم مجاني والمبلغ لكل دورة.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:93', 'بنود الاشتراك للقراءة: المنتج والكمية والسعر المتفق عليه وآخر يوم مجاني والمبلغ لكل دورة.') },
   args: { subscription: activeSubscription },
 } satisfies Meta<typeof SubscriptionsLinesPanel>
 export default meta

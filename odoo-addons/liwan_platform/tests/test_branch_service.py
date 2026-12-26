@@ -59,10 +59,19 @@ class TestBranchService(TransactionCase):
             self._apply(['b1'], 'op-3')
 
     def test_non_su_child_company_blocked(self):
+        root = self.tenant_profile.root_company_id
+        companies = self.env['res.company'].with_user(self.env.ref('base.user_admin'))
         with self.assertRaisesRegex(AccessError, 'branch_requires_subscription'):
-            self.env['res.company'].with_user(
-                self.env.ref('base.user_admin'),
-            ).create({'name': 'X', 'parent_id': self.tenant_profile.root_company_id.id})
+            companies.create({'name': 'X', 'parent_id': root.id})
+        defaulted = companies.with_context(default_parent_id=root.id)
+        with self.assertRaisesRegex(AccessError, 'branch_requires_subscription'):
+            defaulted.create({'name': 'Y'})
+        # The named parent wins over the default: whatever else refuses this caller, this guard does not.
+        try:
+            with self.cr.savepoint():
+                defaulted.create({'name': 'Z', 'parent_id': False})
+        except AccessError as error:
+            self.assertNotIn('branch_requires_subscription', str(error))
 
     def test_non_operator_rejected(self):
         with self.assertRaises(AccessError):

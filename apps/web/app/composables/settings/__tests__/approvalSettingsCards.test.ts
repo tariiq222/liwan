@@ -157,4 +157,31 @@ describe('the approval settings of the applications vendor support administers',
     await saving.save?.({ enabled, read_only, tools, memory: false, role_ids: [] }, { revision: 4 }).catch(() => undefined)
     expect(saving.sent).toEqual({ key: 'probe', patch: locked ? { memory: false, revision: 4 } : { enabled, read_only, tools, memory: false, revision: 4 } })
   })
+
+  it('omits memory from the save payload and marks the card view-only when locked with memory_fixed', async () => {
+    const fixedAgent = { ...agent, key: 'ai_help', memory: false, memory_fixed: true }
+    const { enabled, read_only, tools } = { enabled: true, read_only: false, tools: { 'probe.list': 'on' } }
+
+    const unlockedFixed = await controls('components/ai/settings/AiAgentCard.vue', { agent: fixedAgent, roles: [] }, false)
+    expect(unlockedFixed.html).toContain('data-can-edit="true"')
+    saving.sent = undefined
+    await saving.save?.({ enabled, read_only, tools, memory: false, role_ids: [] }, { ...fixedAgent, revision: 4 })
+    expect(saving.sent).toEqual({ key: 'ai_help', patch: { enabled, read_only, tools, revision: 4 } })
+    expect((saving.sent as { patch: Record<string, unknown> }).patch).not.toHaveProperty('memory')
+
+    saving.sent = undefined
+    await saving.save?.({ enabled, read_only, tools, memory: false, role_ids: [2] }, { ...fixedAgent, revision: 4 })
+    expect(saving.sent).toEqual({ key: 'ai_help', patch: { enabled, read_only, tools, role_ids: [2], revision: 4 } })
+    expect((saving.sent as { patch: Record<string, unknown> }).patch).not.toHaveProperty('memory')
+
+    const lockedEditable = await controls('components/ai/settings/AiAgentCard.vue', { agent, roles: [] }, true)
+    expect(lockedEditable.html).toContain('data-can-edit="true"')
+
+    const lockedFixed = await controls('components/ai/settings/AiAgentCard.vue', { agent: fixedAgent, roles: [] }, true)
+    expect(lockedFixed.html).toContain('data-can-edit="false"')
+    saving.sent = undefined
+    const latest = { ...fixedAgent, revision: 4 }
+    expect(await saving.save?.({ enabled, read_only, tools, memory: false, role_ids: [] }, latest)).toBe(latest)
+    expect(saving.sent).toBeUndefined()
+  })
 })

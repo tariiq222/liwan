@@ -1,3 +1,5 @@
+import { SalesSubscriptionProblemReasonSchema, type SalesSubscriptionProblemReason } from '@liwan/contracts'
+
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
 /** The header fields of the order form a 422 can name. */
@@ -89,6 +91,8 @@ export function salesRefusalKey(error: unknown): string | null {
   // The server raises 422 on exactly `lines` only for a quotation with no product line (send, confirm); a malformed line
   // names `lines.<index>.<field>` and the web client always sends a list.
   if (failure?.status === 422 && failure.field === 'lines') return 'sales.errors.linesRequired'
+  const subscriptionKey = salesSubscriptionActionErrorKey(error)
+  if (subscriptionKey) return subscriptionKey
   if (failure?.status === 403 && failure.code === 'feature_not_included') return 'sales.errors.featureNotIncluded'
   if (failure?.status === 403 && failure.code === 'support_cannot_decide') return 'errors.codes.support_cannot_decide'
   if (failure?.status === 403) return 'sales.errors.forbidden'
@@ -134,4 +138,42 @@ export function salesDeliveryErrorKey(error: unknown): string | null {
   if (failure?.status === 403 && failure.code === 'forbidden') return 'sales.delivery.errors.forbidden'
   if (failure?.status === 422 && failure.code && failure.code in DELIVERY_REFUSALS) return `sales.delivery.errors.${DELIVERY_REFUSALS[failure.code]}`
   return null
+}
+
+/** The fields of the subscription terms panel a 422 can name. */
+export type SalesSubscriptionField = 'cycle' | 'founding_ends_on' | 'admin_name' | 'admin_login' | 'workspace_slug'
+const SUBSCRIPTION_FIELDS: readonly string[] = ['cycle', 'founding_ends_on', 'admin_name', 'admin_login', 'workspace_slug'] satisfies readonly SalesSubscriptionField[]
+
+/** The structured refusal reason why a quotation could not open its subscription (`422 invalid` or `subscription_not_opened`). */
+export function salesSubscriptionProblemReason(error: unknown): SalesSubscriptionProblemReason | null {
+  const failure = error as Refusal | null
+  if (failure?.status !== 422 || (failure.code !== 'invalid' && failure.code !== 'subscription_not_opened')) return null
+  const reason = (failure.details as { reason?: unknown } | undefined)?.reason
+  const parsed = SalesSubscriptionProblemReasonSchema.safeParse(reason)
+  return parsed.success ? parsed.data : null
+}
+
+/** The field of the subscription terms form a 422 names; null for any other refusal. */
+export function salesSubscriptionField(error: unknown): SalesSubscriptionField | null {
+  const failure = error as Refusal | null
+  return failure?.status === 422 && failure.field && SUBSCRIPTION_FIELDS.includes(failure.field) ? failure.field as SalesSubscriptionField : null
+}
+
+function salesSubscriptionActionErrorKey(error: unknown): string | null {
+  const failure = error as Refusal | null
+  const reason = salesSubscriptionProblemReason(error)
+  if (reason) return `sales.subscription.reasons.${reason}`
+  if (failure?.status === 422 && failure.code === 'subscription_not_opened') return 'sales.subscription.errors.notOpened'
+  if (failure?.status === 409 && failure.code === 'conflict' && (failure.details as { reason?: unknown } | undefined)?.reason === 'being_confirmed') {
+    return 'sales.subscription.errors.beingConfirmed'
+  }
+  return null
+}
+
+/** The locale key of a refused subscription terms save or remove, in its own words; null for any other refusal. */
+export function salesSubscriptionErrorKey(error: unknown): string | null {
+  const actionKey = salesSubscriptionActionErrorKey(error)
+  if (actionKey) return actionKey
+  const field = salesSubscriptionField(error)
+  return field ? `sales.subscription.errors.${field}` : null
 }
