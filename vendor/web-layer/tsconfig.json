@@ -24,6 +24,9 @@
       "~~/server/utils/tenantTransport": [
         "./types/seam/tenantTransport.d.ts"
       ],
+      "~~/server/utils/apiSessionAdmission": [
+        "./types/seam/apiSessionAdmission.d.ts"
+      ],
       "~~/server/utils/same-site": [
         "./types/seam/same-site.d.ts"
       ]

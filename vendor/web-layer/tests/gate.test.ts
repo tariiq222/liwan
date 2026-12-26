@@ -1,7 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createError, setResponseHeader, type H3Event } from 'h3'
+import * as transport from '~~/server/utils/tenantTransport'
+import * as tenancy from '~~/server/utils/tenantRequest'
 import { PLATFORM_CENTER_ROUTES } from '../server/utils/platformCenter/routes'
 import { resetPlatformWriteLimitForTests } from '../server/utils/platformCenter/rateLimit'
 import { ALL_CAPABILITIES, ISSUER, KEY, ME, SESSION_COOKIE, startCentre, WORKSPACE } from './helpers'
+
+const admission = vi.hoisted(() => vi.fn(async (_event: H3Event) => {}))
+vi.mock('~~/server/utils/apiSessionAdmission', () => ({ requireRequestSession: admission }))
 
 let centre: Awaited<ReturnType<typeof startCentre>>
 const baseRuntime = { ...{} as object }
@@ -10,6 +16,8 @@ let logged: string[] = []
 beforeAll(async () => { centre = await startCentre(); Object.assign(baseRuntime, centre.runtime) })
 afterAll(async () => { await centre.stop() })
 beforeEach(() => {
+  admission.mockReset()
+  admission.mockResolvedValue(undefined)
   centre.odooSeen.length = 0
   centre.controlSeen.length = 0
   Object.assign(centre.runtime, baseRuntime)
@@ -120,6 +128,118 @@ describe('the session and the capability gate', () => {
     await centre.get('/workspaces')
     expect(centre.odooSeen.map(seen => seen.url)).toEqual(['/api/v1/me', '/api/v1/platform-center/capabilities'])
     for (const seen of centre.odooSeen) expect(seen.headers.cookie).toBe(SESSION_COOKIE)
+  })
+})
+
+describe('request session admission', () => {
+  const path = `/workspaces/${WORKSPACE}/deletion/withdraw`
+
+  it.each([
+    [401, 'session_required'], [403, 'tenant_suspended'], [403, 'demo_expired'],
+    [429, 'rate_limited'], [503, 'session_admission_busy'],
+  ])('keeps admission refusal %s %s before parsing a write body or asking Odoo', async (statusCode, code) => {
+    admission.mockImplementationOnce(async event => {
+      setResponseHeader(event, 'retry-after', '7')
+      throw createError({ statusCode, data: { code, message: 'Session admission refused' } })
+    })
+    const bodyReader = vi.spyOn(transport, 'boundedTenantBody')
+    const answer = await centre.post(path, 'not JSON')
+    expect(answer.status).toBe(statusCode)
+    expect(JSON.parse(answer.text).data.code).toBe(code)
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+    expect(answer.headers.get('retry-after')).toBe('7')
+    expect(bodyReader).not.toHaveBeenCalled()
+    expect(centre.odooSeen).toHaveLength(0)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it('refuses a read before asking Odoo and keeps a 404 uncached', async () => {
+    admission.mockRejectedValueOnce(createError({ statusCode: 404, data: { code: 'not_found', message: 'Not found' } }))
+    const answer = await centre.get('/workspaces')
+    expect(answer.status).toBe(404)
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+    expect(JSON.parse(answer.text).data.code).toBe('not_found')
+    expect(centre.odooSeen).toHaveLength(0)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it('keeps config, route, same-site, cookie and query refusals ahead of admission', async () => {
+    const key = centre.runtime.platformServiceKey
+    centre.runtime.platformServiceKey = ''
+    expect((await centre.get('/workspaces')).status).toBe(404)
+    centre.runtime.platformServiceKey = key
+    expect((await centre.get('/unknown')).status).toBe(404)
+    expect((await centre.post(path, {}, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect((await centre.post(path, {}, { cookie: '' })).status).toBe(401)
+    expect((await centre.post(`${path}?page=1`, {})).status).toBe(422)
+    expect((await centre.get('/workspaces?actor_user_id=1')).status).toBe(400)
+    expect(admission).not.toHaveBeenCalled()
+  })
+
+  it('admits once while still reading the current identity and application capabilities on every request', async () => {
+    expect((await centre.get('/workspaces')).status).toBe(200)
+    expect(admission).toHaveBeenCalledTimes(1)
+    expect(centre.odooSeen.map(seen => seen.url)).toEqual(['/api/v1/me', '/api/v1/platform-center/capabilities'])
+    centre.state.me = { status: 200, body: { ...ME, id: 73 } }
+    withOnly('health.read')
+    expect((await centre.get('/workspaces')).status).toBe(403)
+    expect(admission).toHaveBeenCalledTimes(2)
+    expect(centre.controlSeen).toHaveLength(1)
+    withOnly('workspaces.read')
+    expect((await centre.get('/workspaces')).status).toBe(200)
+    expect(centre.verified(1)?.envelope.actor_user_id).toBe(73)
+  })
+
+  it('uses the admitted upstream slot and request cancellation for each dedicated Odoo read', async () => {
+    const signals: AbortSignal[] = []
+    const withSlot = transport.withUpstreamSlot
+    const slots = vi.spyOn(transport, 'withUpstreamSlot').mockImplementation((run, event) => withSlot(signal => {
+      signals.push(signal)
+      return run(signal)
+    }, event))
+    const upstream = vi.spyOn(globalThis, 'fetch')
+    expect((await centre.get('/workspaces', { cookie: SESSION_COOKIE, authorization: 'Bearer forged' })).status).toBe(200)
+    expect(slots).toHaveBeenCalledTimes(2)
+    const event = admission.mock.calls[0]![0]
+    expect(slots.mock.calls.map(call => call[1])).toEqual([event, event])
+    const calls = upstream.mock.calls.filter(([url]) => String(url).startsWith(centre.runtime.odooUrl!))
+    expect(calls).toHaveLength(2)
+    for (const [index, [, options]] of calls.entries()) {
+      expect(options?.signal).toBe(signals[index])
+      expect(new Headers(options?.headers).get('cookie')).toBe(SESSION_COOKIE)
+      expect(new Headers(options?.headers).get('authorization')).toBeNull()
+    }
+  })
+
+  it('does not bypass a refused dedicated slot with a direct Odoo fetch', async () => {
+    vi.spyOn(transport, 'withUpstreamSlot').mockRejectedValueOnce(new Error('upstream queue is full'))
+    const answer = await centre.get('/workspaces')
+    expect(answer.status).toBe(503)
+    expect(JSON.parse(answer.text).data.code).toBe('service_unavailable')
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+    expect(centre.odooSeen).toHaveLength(0)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it.each(['shared', 'release'] as const)('keeps the admitted %s request binding on both application reads', async mode => {
+    vi.spyOn(tenancy, 'tenantRequest').mockReturnValue(mode === 'shared' ? { tenantId: WORKSPACE, database: 'tenant-a', filestore: 'tenant-a', registryRevision: 9, host: 'tenant.example.test' } : null)
+    if (mode === 'release') vi.stubEnv('LIWAN_RELEASE_ROUTES_DIR', '/operator/release-routes')
+    admission.mockImplementationOnce(async event => { event.context.companyId = 12 })
+    const bound = vi.spyOn(transport, 'tenantTransport').mockImplementation(async (event, _url, route) => {
+      expect(event.context.companyId).toBe(12)
+      return Response.json(route === '/api/v1/me' ? ME : { capabilities: ALL_CAPABILITIES })
+    })
+    const slots = vi.spyOn(transport, 'withUpstreamSlot')
+    try {
+      expect((await centre.get('/workspaces')).status).toBe(200)
+      const event = admission.mock.calls[0]![0]
+      expect(bound.mock.calls.map(call => [call[0], call[1], call[2]])).toEqual([
+        [event, centre.runtime.odooUrl, '/api/v1/me'],
+        [event, centre.runtime.odooUrl, '/api/v1/platform-center/capabilities'],
+      ])
+      expect(slots).not.toHaveBeenCalled()
+      expect(centre.odooSeen).toHaveLength(0)
+    } finally { vi.unstubAllEnvs() }
   })
 })
 

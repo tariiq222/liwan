@@ -14,13 +14,15 @@ contract they share. The foundation (this package) owns `nuxt.config.ts`, `serve
 Config, server only (env `NUXT_PLATFORM_CENTER_CONTROL_URL`, `NUXT_PLATFORM_SERVICE_ISSUER`, `NUXT_PLATFORM_SERVICE_KEY`): unset or
 unusable (key under 32 bytes, a non-loopback `http` URL) means every route below answers 404.
 
-The browser calls `/api/platform-center/<path>` only. The server, in this order and each step before any control-plane call:
-config (404), route (404), a write's same-site JSON check (415/403), session cookie (401), client identity fields (400),
-a write's query string (422: a write takes its body and nothing else), `/api/v1/me` for the acting id and the two read-only
-flags and `/api/v1/platform-center/capabilities` for the capability names (both through the visitor's own session), a write
-by a read-only tenant or account (403 `tenant_read_only` for `platform.read_only` of `/api/v1/me`, 403 `user_read_only`
-for its `read_only`; only an explicit `false` lets the write on, and reads are not affected), the route's capability (403),
-a write's rate limit (10 a minute per user, 429), the route's input (422). Then it signs `{actor_user_id, input}` with the service key and POSTs it to the control plane. No cookie or browser header
+The browser calls `/api/platform-center/<path>` only. Before calling the control plane, the server checks configuration
+and route availability (404), requires same-site JSON on writes (415/403) and checks for a session cookie (401).
+It rejects identity fields in the query (400) and any query on a write (422). The shared session admission check runs
+before reading the request body or loading the acting user. Dedicated Odoo reads use the upstream request budget.
+After parsing any write body, the server reads the acting ID and read-only flags from `/api/v1/me` and permissions
+from `/api/v1/platform-center/capabilities` using the visitor's own session. Only an explicit `false` on both read-only
+flags permits a write. A read-only tenant returns 403 `tenant_read_only` and a read-only user returns 403 `user_read_only`.
+The server checks the route capability (403), applies the write limit (10 per minute per user, 429) and validates
+the route input (422). Then it signs `{actor_user_id, input}` with the service key and POSTs it to the control plane. No cookie or browser header
 goes along. The answer is parsed with the route's schema again; a control-plane 401, 5xx, timeout or mismatch is 503. Every
 response is `Cache-Control: no-store`; a 404 is answered by the gate itself, because Nitro's error handler would rewrite a
 thrown one to `no-cache`. Errors are `{statusCode, data: {code, message}}`.

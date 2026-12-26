@@ -1,5 +1,6 @@
 import { getHeader, getQuery, getRequestURL, isError, setResponseHeader, setResponseStatus, type H3Event } from 'h3'
 import { assertSameSiteJson } from '~~/server/utils/same-site'
+import { requireRequestSession } from '~~/server/utils/apiSessionAdmission'
 import { boundedTenantBody, withTenantBody } from '~~/server/utils/tenantTransport'
 import { callControlPlane } from './client'
 import { platformCenterConfig, type PlatformCenterRuntimeConfig } from './config'
@@ -51,7 +52,8 @@ async function inputFromBody(event: H3Event): Promise<Record<string, unknown>> {
 /**
  * In this order, each step before any control-plane call:
  * the configuration (unset: 404), the route (unknown: 404), a write's same-site JSON check, the session cookie (401), the
- * client's own fields (an identity field: 400), a write's query string (422), the acting user and the capabilities read from
+ * client's query fields (an identity field: 400), a write's query string (422), request session admission, a write's body,
+ * the acting user and the capabilities read from
  * the visitor's own Odoo session, a write by a read-only tenant or account (403), the route's capability (403), a write's rate
  * limit, the route's input (422). Only then is the control plane called, signed by this instance, carrying the id from
  * `/api/v1/me`. The answer is parsed with the route's schema.
@@ -70,6 +72,7 @@ async function answer(event: H3Event, runtime: PlatformCenterRuntimeConfig): Pro
   assertNoForgedFields(query)
   // A write's input is its body and nothing else.
   if (write && getRequestURL(event).search) return invalid('query')
+  await requireRequestSession(event)
   const body = write ? await inputFromBody(event) : null
   const session = await readPlatformSession(event, config.odooUrl)
   if (write && session.writeRefusal) return fail(403, session.writeRefusal, 'This account has read-only access')

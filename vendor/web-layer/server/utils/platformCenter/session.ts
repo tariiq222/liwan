@@ -2,7 +2,7 @@ import { getHeader, type H3Event } from 'h3'
 import { z } from 'zod'
 import { platformActorIdSchema, platformCapabilitySchema, type PlatformCapability } from '@liwan/commercial-contracts/platform'
 import { tenantRequest } from '~~/server/utils/tenantRequest'
-import { tenantTransport } from '~~/server/utils/tenantTransport'
+import { tenantTransport, withUpstreamSlot } from '~~/server/utils/tenantTransport'
 import { fail, unavailable } from './failure'
 
 /** `/api/v1/me` carries far more; only the id (the only identity the centre ever signs) and the two read-only flags are read. */
@@ -27,7 +27,7 @@ async function odooGet(event: H3Event, odooUrl: string, path: string): Promise<O
   try {
     const response = bound
       ? await tenantTransport(event, odooUrl, path)
-      : await fetch(new URL(path, odooUrl), { headers: { cookie: getHeader(event, 'cookie') ?? '', accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(5000) })
+      : await withUpstreamSlot(signal => fetch(new URL(path, odooUrl), { headers: { cookie: getHeader(event, 'cookie') ?? '', accept: 'application/json' }, redirect: 'error', signal }), event)
     let body: unknown = null
     try { body = await response.json() } catch { /* an answer without a JSON body carries only its status */ }
     return { status: response.status, body }
