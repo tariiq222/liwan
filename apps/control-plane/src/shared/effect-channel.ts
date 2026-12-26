@@ -28,7 +28,7 @@ export const EFFECT_KILL_GRACE_MS = 75_000
 /** How long a stopped on-demand backup may take to end on the host before its socket is given up: above the 90 seconds its unit has for it
  * (`TimeoutStopSec` of `liwan-tenant-backup-now@.service`), below what is left of the job's lease and of the worker's own stop. */
 export const BACKUP_STOP_WAIT_MS = 100_000
-/** The longest line either side accepts; the gate refuses a larger request. */
+/** The longest line accepted from the gate. The gate limits the request itself, per effect: the provision request may be longer (`LARGE_REQUESTS`). */
 export const EFFECT_MAX_LINE = 65_536
 
 export type Spawner = typeof spawn

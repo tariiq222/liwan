@@ -39,6 +39,8 @@ export const subscriptionSnapshotSchema = z.strictObject({
   renewal_date: calendarDateSchema.nullable(),
   covered_until: calendarDateSchema.nullable(),
   delivery_state: z.enum(['pending', 'delivered', 'failed']),
+  // An exception to the rule above: absent until the instance sends it.
+  workspace_slug: nullableText.optional(),
   customer_portal_url: httpsUrl.nullable(),
   updated_at: utcTimestampSchema,
 })
