@@ -5,23 +5,24 @@ import { api, ODOO_ONLY, signInAs, type Json, type PageContext } from '../scratc
 
 /**
  * The Purchasing journey on the scratch Odoo stack (`npm run e2e:odoo`), through the real `/api/v1/purchase` routes:
- * the purchasing lead, who manages the settings in every company, creates the default two-stage process where one is
- * missing and switches approval to «always» (a manager of the root alone may not), the buyer makes a vendor, a product
- * and an order, the creator cannot review his own order, a rejection returns it to draft and a withdrawal too, two other
- * approvers decide the two stages (the first cannot decide the second), the buyer confirms, the receiver (who holds no
- * order right) receives in two parts and stock follows, an over-receipt is refused, a received order cannot be
- * cancelled, and a stale revision is a conflict.
+ * the system administrator creates a vendor and a storable product, the purchasing lead, who manages the settings in
+ * every company, creates the default two-stage process where one is missing and switches approval to «always» (a
+ * manager of the root alone may not), the buyer creates an order, the creator cannot review his own order, a rejection
+ * returns it to draft and a withdrawal too, two other approvers decide the two stages (the first cannot decide the
+ * second), the buyer confirms, the receiver (who holds no order right) receives in two parts and stock follows, an
+ * over-receipt is refused, a received order cannot be cancelled, and a stale revision is a conflict.
  *
- * The seeded personas hold no Purchasing, Sales, product or Inventory capability, so the system administrator grants
- * them built-in roles first (an administrator may not grant itself), keeping their assignments: staff1 buys (and holds
- * the sales and inventory manager roles for the vendor, the product and the stock read), cfo and ceo approve, staff2
- * receives; purchase_lead joins every branch with the purchase manager role. Names carry a timestamp because
- * the database is reused. The approval setting is put back to what it was.
+ * The seeded personas hold no Purchasing or Inventory capability, so the system administrator grants them built-in
+ * roles first (an administrator may not grant itself), keeping their assignments, and creates the vendor and the
+ * product (`customers.manage` and `products.manage` belong to the system administrator role): staff1 buys (and holds
+ * the inventory manager role for the stock read), cfo and ceo approve, staff2 receives; purchase_lead joins every
+ * branch with the purchase manager role. Names carry a timestamp because the database is reused. The approval setting
+ * is put back to what it was.
  */
 const PURCHASE = '/api/v1/purchase';
 const ORDERS = `${PURCHASE}/orders`;
 const GRANTS: [login: string, roleKeys: string[]][] = [
-  ['e2e_staff1', ['purchase_manager', 'sales_manager', 'inventory_manager']],
+  ['e2e_staff1', ['purchase_manager', 'inventory_manager']],
   ['e2e_cfo', ['purchase_manager']],
   ['e2e_ceo', ['purchase_manager']],
   ['e2e_staff2', ['purchase_receiver']],
@@ -31,7 +32,7 @@ type Expect = 200 | 201 | 403 | 409 | 422;
 
 async function call(browser: PageContext, method: string, path: string, status: Expect, payload?: Json): Promise<Json> {
   const answer = await api(browser, method, path, payload);
-  expect([method, path, answer.status, answer.body.code]).toEqual([method, path, status, status < 300 ? undefined : answer.body.code]);
+  expect(answer.status === status ? [method, path, answer.status] : [method, path, answer.status, answer.body.code]).toEqual([method, path, status]);
   return answer.body;
 }
 
@@ -87,10 +88,12 @@ async function patchSettings(browser: PageContext, values: Json): Promise<Json> 
   return call(browser, 'PATCH', `${PURCHASE}/settings`, 200, { ...values, revision: current.revision });
 }
 
-/** The quantity the stock list holds for PRODUCT_ID across every location. */
-async function onHand(browser: PageContext, productId: number): Promise<number> {
-  const stock = await call(browser, 'GET', `/api/v1/inventory/stock?product_id=${productId}`, 200);
-  return (stock.items as Json[]).reduce((sum, row) => sum + (row.quantity as number), 0);
+/** The quantity the stock list holds for PRODUCT_NAME across every location (stock filters by variant id, while /products returns template id). */
+async function onHand(browser: PageContext, productName: string): Promise<number> {
+  const stock = await call(browser, 'GET', `/api/v1/inventory/stock?q=${encodeURIComponent(productName)}`, 200);
+  return (stock.items as Json[])
+    .filter(row => (row.product as Json).name === productName)
+    .reduce((sum, row) => sum + (row.quantity as number), 0);
 }
 
 test('[J-18] approval by two approvers, a part receipt and the rest, stock follows', { tags: ['journey', 'purchase'], timeout: 900_000, skip: ODOO_ONLY }, async ({ app, screen, browser }) => {
@@ -100,6 +103,13 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
   await signInAs('it_admin', stage);
   for (const [login, roleKeys] of GRANTS) for (const roleKey of roleKeys) await grantRole(browser, login, roleKey);
   await joinBranches(browser);
+  // The system administrator creates the vendor and the storable product (customers.manage, products.manage).
+  const vendor = await call(browser, 'POST', '/api/v1/customers', 201, { name: `مورد ${stamp}`, create_new: true });
+  const productName = `ورق ${stamp}`;
+  const product = await call(browser, 'POST', '/api/v1/products', 201, {
+    name: productName, type: 'goods', list_price: 30, track_inventory: true,
+  });
+  const productId = product.id as number;
 
   // The lead reads the settings and the sector presets, and gives each company without an approval process the default one.
   await signInAs('purchase_lead', stage);
@@ -138,12 +148,7 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
 
   try {
     await signInAs('staff1', stage);
-    // A vendor and a storable product, then a draft of ten at 25.
-    const vendor = await call(browser, 'POST', '/api/v1/customers', 201, { name: `مورد ${stamp}`, create_new: true });
-    const product = await call(browser, 'POST', '/api/v1/products', 201, {
-      name: `ورق ${stamp}`, type: 'goods', list_price: 30, track_inventory: true,
-    });
-    const productId = product.id as number;
+    // A draft of ten at 25.
     const draft = await call(browser, 'POST', ORDERS, 200, {
       vendor_id: vendor.id, vendor_reference: `PO-${stamp}`, lines: [{ product_id: productId, quantity: 10, unit_price: 25 }],
     });
@@ -208,7 +213,7 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
     const confirmed = await act(browser, await readOrder(browser, approved), 'confirm', 200);
     expect(confirmed.state).toBe('confirmed');
     expect(confirmed.receipt_status).toBe('pending');
-    expect(await onHand(browser, productId)).toBe(0);
+    expect(await onHand(browser, productName)).toBe(0);
 
     // The receiver takes four, then refuses more than is left, then takes the rest.
     await signInAs('staff2', stage);
@@ -228,7 +233,7 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
 
     // Stock follows the receipts, and a received order can no longer be cancelled.
     await signInAs('staff1', stage);
-    expect(await onHand(browser, productId)).toBe(10);
+    expect(await onHand(browser, productName)).toBe(10);
     const cancelRefused = await act(browser, await readOrder(browser, second), 'cancel', 422);
     expect(cancelRefused.code).toBe('already_received');
 
