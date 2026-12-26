@@ -497,7 +497,7 @@
     {
       "addon": "liwan_crm",
       "file": "odoo-addons/liwan_crm/models/crm_lead.py",
-      "line": 95,
+      "line": 94,
       "class": "CrmLead",
       "model": "crm.lead",
       "method": "_inverse_email_from",
@@ -516,7 +516,7 @@
     {
       "addon": "liwan_crm",
       "file": "odoo-addons/liwan_crm/models/crm_lead.py",
-      "line": 105,
+      "line": 104,
       "class": "CrmLead",
       "model": "crm.lead",
       "method": "_inverse_phone",
@@ -2122,7 +2122,28 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 44,
+      "line": 38,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_compute_invoice_default_sale_person",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 812,
+          "class": "AccountMove",
+          "decorators": [
+            "api.depends('move_type', 'partner_id')"
+          ],
+          "params": "self",
+          "body_sha256": "2d3f38e85f22347b"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/account_move.py",
+      "line": 55,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
