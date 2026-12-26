@@ -207,6 +207,15 @@ class TestFinanceAccountArchive(LiwanFinanceWriteCase):
             for hidden in (journal.name, self.branch.name, self.partner.name):
                 self.assertNotIn(hidden, message)
 
+    def test_an_item_in_a_branch_the_caller_cannot_read_keeps_the_type(self):
+        self.user_with('accounts_entries', ['finance.accounts.manage', 'finance.accounts.read', 'finance.entries.read'])
+        self.authenticate('accounts_entries', PASSWORD)
+        account = self.account()
+        self.entry(account, 100, self.branch)
+        result = self.api('PATCH', f'{ACCOUNTS}/{account.id}', json={'account_type': 'expense_other'})
+        self.assertRefused(result, 422, 'account_in_use', 'account_type')
+        self.assertEqual(account.account_type, 'asset_current')
+
     def test_a_branch_balance_blocks_also_when_the_parent_offsets_it(self):
         account = self.account()
         self.entry(account, 100, self.branch).action_post()

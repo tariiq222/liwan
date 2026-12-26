@@ -52,15 +52,11 @@ def _values(parsed):
     return values
 
 
-def _has_items(account):
-    return bool(request.env['account.move.line'].search_count([('account_id', '=', account.id)], limit=1))
-
-
 def _require_unused_for(account, values):
     """A used account keeps its type: the posted history was reported under it. So does the only retained earnings account."""
     if 'account_type' not in values or values['account_type'] == account.account_type:
         return
-    if _has_items(account):
+    if account._liwan_has_items():
         raise ApiError(422, 'account_in_use', 'the account has journal items: its type cannot change', field='account_type')
     if blocker := account._liwan_retained_earnings_blocker():
         reason, message = blocker

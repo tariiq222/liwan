@@ -130,6 +130,11 @@ class AccountAccount(models.Model):
         self.ensure_one()
         return self.sudo().with_context(active_test=True)
 
+    def _liwan_has_items(self):
+        """Whether any company booked to this account."""
+        account = self._liwan_elevated()
+        return bool(account.env['account.move.line'].search_count([('account_id', '=', account.id)], limit=1))
+
     def _liwan_retained_earnings_blocker(self):
         """``ONLY_RETAINED_EARNINGS`` when a company would be left without this account, else ``None``."""
         account = self._liwan_elevated()
