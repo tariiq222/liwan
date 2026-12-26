@@ -270,11 +270,12 @@ class LiwanCustomersService(models.AbstractModel):
     # ---- writes ----
 
     @api.model
-    def _liwan_resolve(self, customer_id=None, values=None, create_new=False):
+    def _liwan_resolve(self, customer_id=None, values=None, create_new=False, suggested_owner=None):
         """The party an action works on.
 
         With ``customer_id``: that active party, or 404. With ``values``: a new party, unless parties with the same
         phone exist and ``create_new`` is false, which answers 409 ``conflict`` with ``details.candidates``.
+        ``suggested_owner`` is for a new party only (``_liwan_create``); an existing one keeps its own.
         """
         self._liwan_require_pick()
         if customer_id is not None:
@@ -288,7 +289,7 @@ class LiwanCustomersService(models.AbstractModel):
                     code, 'customers with this phone exist', status=409,
                     details={'candidates': [self._liwan_candidate_ref(partner) for partner in found]},
                 )
-        return self._liwan_create(values)
+        return self._liwan_create(values, suggested_owner)
 
     @api.model
     def _liwan_candidate_ref(self, partner):
@@ -297,11 +298,18 @@ class LiwanCustomersService(models.AbstractModel):
         return {'id': partner.id, 'name': partner.name, 'phone_last4': number[-4:] if number else None}
 
     @api.model
-    def _liwan_create(self, values):
+    def _liwan_create(self, values, suggested_owner=None):
         """A new party from ``values`` (``name`` required; ``phone``, ``email``, ``is_company``, ``parent_id``,
-        ``owner_id``, ``properties``)."""
+        ``owner_id``, ``properties``).
+
+        ``suggested_owner`` is the user the calling application would make responsible (the agent of an opportunity),
+        given instead of ``owner_id``: the party takes them only when the caller could pick them, else it has no owner.
+        An ``owner_id`` the caller could not pick is refused.
+        """
         company = self._liwan_new_company()
         vals = self._liwan_identity_values(values, required=True, company=company)
+        if suggested_owner:
+            vals['user_id'] = self._liwan_pickable_owner(suggested_owner).id
         vals.update(liwan_party=True, company_id=company.id)
         with marked(self.env, {PARTY_CREATE_MARKER: [self.env.uid]}):
             return self.env['res.partner'].with_context(**QUIET).create(vals).with_env(self.env)
@@ -403,6 +411,8 @@ class LiwanCustomersService(models.AbstractModel):
         if 'owner_id' in values:
             owner_id = values['owner_id']
             vals['user_id'] = False if owner_id is None else self._liwan_owner(owner_id).id
+        elif vals.get('parent_id'):
+            vals['user_id'] = self._liwan_owner_under_company(vals, customer).id
         if 'properties' in values:
             vals[PROPERTIES_FIELD] = self._liwan_property_values(values['properties'], customer)
         vals.update(self._liwan_document_values(values, company, customer))
@@ -566,17 +576,38 @@ class LiwanCustomersService(models.AbstractModel):
 
     @api.model
     def _liwan_owner(self, owner_id):
-        """The employee responsible for a customer is someone the people picker offers in the working company: an active
-        internal user of it who is not vendor support. 422 ``invalid`` on ``owner_id`` otherwise. The population is
-        spelled out here because ``liwan_directory`` is a service of the same layer (R4)."""
-        support = self.env['liwan.access.service']._liwan_vendor_support_users()
-        owner = self.env['res.users'].search([
-            ('id', '=', owner_id), ('id', 'not in', support.ids), ('active', '=', True), ('share', '=', False),
-            ('company_ids', 'in', self.env.company.ids),
-        ])
+        """The user ``owner_id`` when the caller could pick them (``_liwan_pickable_owner``), else 422 ``invalid`` on
+        ``owner_id``."""
+        owner = self._liwan_pickable_owner(self.env['res.users'].browse(owner_id))
         if not owner:
             _refuse_invalid('owner_id', 'the owner must be an active employee of the working company')
         return owner
+
+    @api.model
+    def _liwan_pickable_owner(self, user):
+        """``user`` when the people picker offers them to the caller, who may then make them responsible for a customer;
+        else no user.
+
+        The limit is the caller's own view: a holder of ``access.users.read`` (a system administrator) sees only the users
+        homed in the working company (``rule_access_users_company``), so one homed in another branch is not pickable for
+        them, although a colleague without that capability can pick the same person.
+        """
+        people = self.env['liwan.access.service']._liwan_people_domain()
+        return self.env['res.users'].search([('id', 'in', user.ids), *people])
+
+    @api.model
+    def _liwan_owner_under_company(self, vals, customer=None):
+        """The owner that a write ``vals`` naming a company and no owner leaves: the present one; for a person who has none
+        and was not under that company, the company's when the caller could pick them; else no user.
+
+        It is always written: at every write of ``parent_id``, the same one included, stock copies the company's owner to a
+        person without one, whoever it is (an archived user too).
+        """
+        owner = customer.user_id if customer else self.env['res.users']
+        is_company = vals.get('is_company', customer.is_company if customer else False)
+        if owner or is_company or (customer and vals['parent_id'] == customer.parent_id.id):
+            return owner
+        return self._liwan_pickable_owner(self.env['res.partner'].browse(vals['parent_id']).user_id)
 
     # ---- migrations ----
 

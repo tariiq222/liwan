@@ -3,6 +3,7 @@
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_customers.models.privacy_hooks import ERASED_NAME
 from odoo.addons.liwan_customers.tests.common import (
     CUSTOMERS,
@@ -97,6 +98,56 @@ class TestCustomersOwner(CustomersCase):
         self.assertEqual(contact['owner'], person(self.member))
         self.assertIsNone(self.created({'name': 'Free contact', 'parent_id': house['id'], 'owner_id': None})['owner'])
 
+    def test_a_person_moved_under_a_company_takes_its_owner_only_when_they_have_none(self):
+        self.sign_in('cu_a_staff')
+        house = self.created({'name': 'House', 'is_company': True, 'owner_id': self.member.id})['id']
+        free, owned, declined = (
+            self.created({'name': name, **values})['id'] for name, values in (
+                ('Free', {}), ('Owned', {'owner_id': self.a_admin.id}), ('Declined', {}),
+            )
+        )
+        for customer_id, payload, owner in (
+            (free, {'parent_id': house}, person(self.member)),
+            (owned, {'parent_id': house}, person(self.a_admin)),
+            (declined, {'parent_id': house, 'owner_id': None}, None),
+            # The company a contact already has, sent again, moves nobody.
+            (declined, {'parent_id': house}, None),
+        ):
+            with self.subTest(payload=payload):
+                response = self.patch_customer(customer_id, payload)
+                self.assertEqual((response.status_code, response.json().get('owner')), (200, owner), response.text)
+
+    def test_a_contact_never_takes_an_owner_of_its_company_the_caller_could_not_pick(self):
+        self.sign_in('cu_a_staff')
+        house = self.created({'name': 'House', 'is_company': True})['id']
+        for owner in (self.gone, self.support, self.b_admin):
+            self.env['res.partner'].browse(house).user_id = owner
+            with self.subTest(owner=owner.login):
+                self.assertIsNone(self.created({'name': 'New contact', 'parent_id': house})['owner'])
+                moved = self.created({'name': 'Moved contact'})['id']
+                response = self.patch_customer(moved, {'parent_id': house})
+                self.assertEqual((response.status_code, response.json().get('owner')), (200, None), response.text)
+
+    def test_a_company_that_gets_an_owner_later_gives_it_to_no_contact_it_has(self):
+        self.sign_in('cu_a_staff')
+        house = self.created({'name': 'House', 'is_company': True})['id']
+        contact = self.created({'name': 'Earlier contact', 'parent_id': house})['id']
+        self.set_owner(house, self.member)
+        self.assertIsNone(self.api('GET', f'{CUSTOMERS}/{contact}').json()['owner'])
+        self.assertEqual(self.owned_ids('none'), {contact})
+
+    def test_a_suggested_owner_is_taken_only_when_the_caller_could_pick_them(self):
+        # An access administrator sees only the users homed in the working company; a colleague sees every member.
+        colleague = self._member(self.mail('cu_two_branches'), self.branch_b, [self.branch_a, self.branch_b], {})
+        for caller, suggested, owner in (
+            (self.a_staff, colleague, colleague), (self.a_admin, colleague, None), (self.a_staff, self.gone, None),
+            (self.a_staff, self.support, None), (self.a_staff, self.env['res.users'], None),
+        ):
+            service = self.env['liwan.customers.service'].with_user(caller).with_company(self.branch_a)
+            with self.subTest(caller=caller.login, suggested=suggested.login):
+                customer = service._liwan_create({'name': 'Suggested'}, suggested_owner=suggested)
+                self.assertEqual(customer.sudo().user_id, owner or self.env['res.users'])
+
     def test_a_new_owner_gets_no_mail_with_a_link_into_odoo(self):
         self.sign_in('cu_a_staff')
         customer = self.created({'name': 'Quiet', 'owner_id': self.member.id})
@@ -122,6 +173,8 @@ class TestCustomersOwner(CustomersCase):
         self.sign_in('cu_exporter')
         exported = self.api('GET', f'{EXPORT}?owner_id=none').content.decode('utf-8-sig').splitlines()
         self.assertEqual([line.split(',')[0] for line in exported], ['name', 'Nobody'])
+        exported = self.api('GET', f'{EXPORT}?owner_id={self.member.id}').content.decode('utf-8-sig').splitlines()
+        self.assertEqual([line.split(',')[0] for line in exported], ['name', 'Mine'])
 
     # ---- the history ----
 
@@ -159,6 +212,13 @@ class TestCustomersOwner(CustomersCase):
             with self.subTest(customer_id=customer_id):
                 response = self.api('GET', f'{CUSTOMERS}/{customer_id}/history')
                 self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'))
+
+    def test_the_history_is_closed_with_the_feature(self):
+        self.sign_in('cu_a_staff')
+        customer_id = self.created({'name': 'Closed'})['id']
+        set_probe_feature(self, enabled=False)
+        response = self.api('GET', f'{CUSTOMERS}/{customer_id}/history')
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'feature_not_included'))
 
     # ---- the privacy erase ----
 

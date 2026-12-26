@@ -34,9 +34,15 @@ owner (`user_id`), and names no application.
   country, else the tenant's; one that does not validate is cleared and kept at the top of the internal note.
 - The owner is the employee responsible for the customer: stock `res.partner.user_id`, served as `owner` (a `PersonRef`)
   next to `created_at` in the detail and the list. `owner_id` on create and edit sets it and null clears it; it needs
-  `customers.manage` and names an active internal user of the working company who is not vendor support, as the people
-  picker offers (`422 invalid` on `owner_id` otherwise). A contact created or moved under a company without an owner of
-  its own takes the company's (stock). The new owner gets no stock assignment mail, whose link leads into Odoo.
+  `customers.manage` and names someone the people picker offers the caller: an active internal user of the working
+  company who is not vendor support (`_liwan_people_domain` of `liwan_core`; `422 invalid` on `owner_id` otherwise). A
+  holder of `access.users.read`, a system administrator included, sees only the users homed in the working company, so
+  they cannot name one homed in another branch. The new owner gets no stock assignment mail, whose link leads into Odoo.
+- An owner that a request does not name is taken only from someone the caller could pick, and is nobody otherwise. A
+  person created under a company, or moved under another one while they have no owner, takes that company's owner;
+  `owner_id: null` leaves them without one. An application may suggest one for a new customer (`suggested_owner` of
+  `_liwan_resolve` and `_liwan_create`). Nothing follows later: a company that gets or changes its owner leaves its
+  existing contacts as they are, so they still show under `owner_id=none`.
 - `GET /api/v1/customers/{id}/history?limit=&offset=` (`customers.read`) lists the changes of the owner, newest first, as
   the `{items, total}` page of `liwan.tracking.history` (`liwan_api`): the author, the time and the old and new user with
   their ids. An owner given at creation is not a change, so the first entry is the first change after it.
