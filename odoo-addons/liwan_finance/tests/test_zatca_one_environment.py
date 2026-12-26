@@ -366,6 +366,28 @@ class TestZatcaOneEnvironmentMigration(ZatcaEstablishmentCase):
         self._migrate()
         self.assertMigrated(waiting)
 
+    def test_a_document_of_production_or_without_a_stamp_keeps_its_place_in_the_chain(self):
+        documents = [self._document(self.branch, chain_index=8) for _stamp in range(3)]
+        for document, stamp in zip(documents, (False, 'prod', 'sandbox')):
+            document.liwan_zatca_environment = stamp
+        self._force(self.company, 'preprod')
+        self._migrate()
+        self.assertEqual([document.move_id.l10n_sa_chain_index for document in documents], [8, 8, 0])
+
+    def test_a_branch_in_the_environment_of_its_root_takes_the_identity_it_misses(self):
+        self._waiting_in_both()
+        self._miss_identity()
+        for branch in self.branches:
+            self._force(branch, 'preprod')
+        self._migrate()
+        for branch in self.branches:
+            self.assertEqual((branch.country_id, branch.vat), (self.company.country_id, self.company.vat), branch.name)
+        # No switch, so the certificates stay; and a branch equal to its root is not written again.
+        self.assertEqual(self._certified(), self.branch | self.archived)
+        with patch.object(type(self.company), 'write', autospec=True) as write:
+            self._migrate()
+        write.assert_not_called()
+
     def test_a_fresh_install_has_nothing_to_copy(self):
         self._force(self.company, 'preprod')
         self._migrate(False)

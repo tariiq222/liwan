@@ -193,9 +193,14 @@ def retry_allowed_at(document):
 
 
 def is_dead_test_document(move):
-    """Whether ``move`` waits for an answer that never comes: it took a chain index in a test environment whose link no longer
-    counts here (``account.journal._liwan_zatca_test_link``), so it is not sent again."""
-    return bool(move.l10n_sa_chain_index) and zatca_document(move).state == 'to_send' and move.journal_id._liwan_zatca_test_link()
+    """Whether ``move`` waits for an answer that never comes: it took a chain index in a test environment, stamped on its
+    document, and its journal's test link no longer counts here (``account.journal._liwan_zatca_test_link``), so it is not
+    sent again. A production document, or one without a stamp, is never one."""
+    document = zatca_document(move)
+    return (
+        bool(move.l10n_sa_chain_index) and document.state == 'to_send'
+        and document.liwan_zatca_environment in TEST_ENVIRONMENTS and move.journal_id._liwan_zatca_test_link()
+    )
 
 
 def zatca_content_final(move):

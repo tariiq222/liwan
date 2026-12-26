@@ -172,6 +172,16 @@ class TestZatcaTestLink(LiwanZatcaCase):
                 self.assertEqual((move.l10n_sa_chain_index, zatca_document(move).blocking_level), (0, 'error'))
                 self.assertIn('reset_to_draft', self._actions(move))
 
+    def test_a_waiting_document_of_production_or_without_a_stamp_is_never_a_dead_test_document(self):
+        invoices = self._unanswered()
+        self._forbid_test_documents()
+        for move, stamp in zip(invoices.values(), ('prod', False)):
+            with self.subTest(stamp=stamp):
+                zatca_document(move).liwan_zatca_environment = stamp
+                move._liwan_free_zatca_test_document()
+                self.assertTrue(move.l10n_sa_chain_index)
+                self.assertFalse({'reset_to_draft', 'cancel'} & self._actions(move))
+
     def test_an_accepted_test_document_stays_final(self):
         self.onboarded_journal()
         invoice = self.sale_invoice()

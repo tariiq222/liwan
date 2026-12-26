@@ -53,7 +53,7 @@ class ResCompany(models.Model):
         # A value left out is filled from the context default (``default_l10n_sa_api_mode``), so that counts too.
         absent_mode = self.default_get([ZATCA_MODE_FIELD]).get(ZATCA_MODE_FIELD, DEFAULT_API_MODE)
         for vals in vals_list:
-            parent = self.browse(vals['parent_id'] if 'parent_id' in vals else self.env.context.get('default_parent_id'))
+            parent = self._liwan_parent_of_vals(vals)
             if parent:
                 # Base gives a new branch its root's environment, production included.
                 if vals.get(ZATCA_MODE_FIELD, parent.l10n_sa_api_mode) != parent.l10n_sa_api_mode:
