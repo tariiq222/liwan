@@ -7,6 +7,7 @@ import {
   demoVerifyAnswerSchema, publicHumanCheckSchema, type DemoAction, type DemoRefusal, type PublicHumanCheck,
 } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
+import { CLIENT_ADDRESS_HEADER } from './clientAddress'
 import { tenantRequest } from './tenantRequest'
 import { isDemoTarget } from './tenantHostResolver'
 import { readSessionMe } from './sessionMe'
@@ -355,7 +356,7 @@ export async function forwardPublicContact(event: H3Event): Promise<unknown> {
   const refuse = (status: number, code: string, message: string) => { setResponseStatus(event, status); return { code, message } }
   const type = getHeader(event, 'content-type')?.split(';', 1)[0]?.trim().toLowerCase()
   if (type !== 'application/json') return refuse(415, 'validation_failed', 'JSON is required')
-  const ip = getHeader(event, INVITATION_CLIENT_HEADER)
+  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
   if (!ip || !isIP(ip)) return refuse(503, 'unavailable', 'Service unavailable')
   const { key, issuer } = serviceSigning(config)
   const raw = await withTenantBody(event, 'public', () => boundedTenantBody(event, PUBLIC_CONTACT_BODY_LIMIT))
@@ -368,7 +369,7 @@ export async function forwardPublicContact(event: H3Event): Promise<unknown> {
   let response
   try {
     response = await $fetch.raw<{ code?: string }>(target.toString(), {
-      method: 'POST', body, headers: { ...signed, [INVITATION_CLIENT_HEADER]: ip, 'content-type': 'application/json', accept: 'application/json' },
+      method: 'POST', body, headers: { ...signed, [CLIENT_ADDRESS_HEADER]: ip, 'content-type': 'application/json', accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(12_000), retry: 0, ignoreResponseError: true,
     })
   } catch { return refuse(503, 'unavailable', 'Service unavailable') }
@@ -406,7 +407,7 @@ export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
   if (getHeader(event, 'origin') !== new URL(config.customerCommercialPublicOrigin!).origin) fail(403, 'forbidden', 'Origin denied')
   const type = getHeader(event, 'content-type')?.split(';', 1)[0]?.trim().toLowerCase()
   if (type !== 'application/json') fail(415, 'invalid', 'JSON is required')
-  const ip = getHeader(event, INVITATION_CLIENT_HEADER)
+  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
   const key = config.customerCommercialServiceKey
   const issuer = config.customerCommercialIssuer
   if (!ip || !isIP(ip) || !key || Buffer.byteLength(key) < MIN_SERVICE_KEY_LENGTH || !issuer) fail(503, 'unavailable', 'Service unavailable')
@@ -421,7 +422,7 @@ export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
   let response
   try {
     response = await $fetch.raw<{ code?: string }>(target.toString(), {
-      method: 'POST', body, headers: { ...signed, [INVITATION_CLIENT_HEADER]: ip, 'content-type': 'application/json', accept: 'application/json' },
+      method: 'POST', body, headers: { ...signed, [CLIENT_ADDRESS_HEADER]: ip, 'content-type': 'application/json', accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(12_000), retry: 0, ignoreResponseError: true,
     })
   } catch { fail(503, 'unavailable', 'Service unavailable') }
@@ -481,19 +482,16 @@ export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
   return humanCheckSettings(config)
 }
 
-/** The edge (deploy/stack/Caddyfile) sets this from the client address on the invitation routes; the
- * guard refuses it everywhere else. The control plane reads the same name, with the signature, to key its invitation rate limit. */
-export const INVITATION_CLIENT_HEADER = 'x-liwan-client-ip'
 const MIN_SERVICE_KEY_LENGTH = 32
 
 /** Signed claim of the visitor's address for one control-plane invitation call. Empty when the edge supplied no valid
  * address or the signing key is not configured, so the control plane falls back to the socket address as before. */
 export function invitationClientHeaders(event: H3Event, config: Pick<CustomerConfig, 'customerCommercialIssuer' | 'customerCommercialServiceKey'>, target: URL): Record<string, string> {
-  const ip = getHeader(event, INVITATION_CLIENT_HEADER)
+  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
   const { customerCommercialIssuer: issuer, customerCommercialServiceKey: key } = config
   if (!ip || !isIP(ip) || !issuer || !key || Buffer.byteLength(key) < MIN_SERVICE_KEY_LENGTH) return {}
   const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: `liwan-invitation-client:${ip}\n`, actor: 'anonymous', anonymous: true, issuer, key })
-  return { ...signed, [INVITATION_CLIENT_HEADER]: ip }
+  return { ...signed, [CLIENT_ADDRESS_HEADER]: ip }
 }
 
 /** Signed headers for the public accept call: the tenant this host is bound to and the visitor's address under one signature.
@@ -503,10 +501,10 @@ export function invitationAcceptHeaders(event: H3Event, config: CustomerConfig, 
   const tenantId = boundTenantId(tenantRequest(event), config)
   const { customerCommercialIssuer: issuer, customerCommercialServiceKey: key } = config
   if (!tenantId || !issuer || !key || Buffer.byteLength(key) < MIN_SERVICE_KEY_LENGTH) fail(503, 'unavailable', 'Service unavailable')
-  const ip = getHeader(event, INVITATION_CLIENT_HEADER)
+  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
   if (!ip || !isIP(ip)) fail(503, 'unavailable', 'Service unavailable')
   const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: `liwan-invitation-accept:${tenantId}\n${ip}\n`, actor: 'anonymous', anonymous: true, issuer, key })
-  return { ...signed, 'x-liwan-tenant': tenantId, [INVITATION_CLIENT_HEADER]: ip }
+  return { ...signed, 'x-liwan-tenant': tenantId, [CLIENT_ADDRESS_HEADER]: ip }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -614,7 +612,7 @@ async function callDemo<T>(config: CustomerConfig, call: DemoCall<T>): Promise<D
   try {
     response = await $fetch.raw<{ code?: unknown }>(new URL(path, customerControlBase(config)).toString(), {
       method: 'POST', body: call.body,
-      headers: { ...signed, ...(tenantId ? { 'x-liwan-tenant': tenantId } : {}), [INVITATION_CLIENT_HEADER]: call.ip, 'content-type': 'application/json', accept: 'application/json' },
+      headers: { ...signed, ...(tenantId ? { 'x-liwan-tenant': tenantId } : {}), [CLIENT_ADDRESS_HEADER]: call.ip, 'content-type': 'application/json', accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(call.timeoutMs), retry: 0, ignoreResponseError: true,
     })
   } catch { return unavailable }
@@ -627,7 +625,7 @@ async function callDemo<T>(config: CustomerConfig, call: DemoCall<T>): Promise<D
 }
 
 function visitorAddress(event: H3Event): string | null {
-  const ip = getHeader(event, INVITATION_CLIENT_HEADER)
+  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
   return ip && isIP(ip) ? ip : null
 }
 
