@@ -18,6 +18,7 @@
         "diagnosis", "diagnoses", "diagnosed", "treatment", "therapy", "therapies", "medication",
         "prescription", "disability", "disabilities", "disabled person", "disabled people", "disabled employee",
         "he is disabled", "she is disabled", "who is disabled", "he was disabled", "she was disabled", "who was disabled",
+        "he s disabled", "she s disabled", "who s disabled",
         "deaf", "deafness", "blindness", "blind person", "blind people", "blind employee", "blind in", "is blind", "s blind", "was blind",
         "went blind", "going blind", "legally blind", "partially blind", "completely blind", "color blind", "colour blind",
         "pregnant", "pregnancy", "pregnancies", "miscarriage", "abortion",
@@ -102,6 +103,7 @@
     "من قبلي", "اختبار قبلي", "دفع قبلي",
     "تشخيص العطل", "تشخيص الأعطال", "تشخيص الخلل", "تشخيص المشكلة", "علاج المشكلة", "علاج الخلل", "إصابة الهدف",
     "تمر سكري", "ثقة عمياء", "حاملو", "تشخيصية", "ربوية",
+    "الحادي عشر", "الحادية عشر", "الحادي ثلاث", "الحادية ثلاث",
     "tax treatment", "accounting treatment", "water treatment", "surface treatment", "heat treatment",
     "be patient", "being patient", "race condition", "economic depression", "visual aids",
     "browser fingerprint", "certificate fingerprint", "brush stroke", "stroke width"
