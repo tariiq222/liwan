@@ -71,10 +71,10 @@ class LiwanSubscription(models.Model):
             ([('status', '=', 'ended'), ('id', 'in', ended.ids)], lambda subscription: subscription._liwan_run_row_billing()),
             ([('status', '!=', 'ended')], lambda subscription: subscription._liwan_run_row_billing()),
         ])
-        # No time left: the turns are not over, or the PDFs would push this job past its limit. A later call mails them.
-        if self.env['ir.cron']._commit_progress() <= 0:
-            return
         try:
+            # No time left: keep the mail tail in this pass, so billing cannot start a new pass before the mail gets its turn.
+            if not self._liwan_tail_has_time(lambda: self._liwan_mail_paid_invoices(pending_only=True)):
+                return
             with self.env.cr.savepoint():
                 self._liwan_mail_paid_invoices()
         except Exception:
@@ -93,14 +93,17 @@ class LiwanSubscription(models.Model):
                 move._liwan_report_settled()
 
     @api.model
-    def _liwan_mail_paid_invoices(self):
+    def _liwan_mail_paid_invoices(self, *, pending_only=False):
         """Mail every subscription invoice that money paid to its customer, once. One that was sent before, by staff too, is not
         mailed again, and one that cannot be mailed yet is tried by the next run. That run is asked for now when this call
         reached its limit, only after it queued something: each such run leaves fewer. The seller hears of a customer without
-        an address and of a mail that failed for good."""
+        an address and of a mail that failed for good. ``pending_only`` only reads whether an unsent candidate needs this
+        evaluation, without checking money, rendering a PDF or queuing mail."""
         charges = {charge.invoice_id: charge for charge in self._liwan_charges_to_mail()}
         invoices = self.env['account.move'].browse(list(charges)).exists()._liwan_subscription_invoices('posted')
         sent = invoices.filtered('is_move_sent')
+        if pending_only:
+            return bool(invoices - sent)
         # The money check is costly: a mailed invoice gets it only when its mail failed, before the seller hears of it.
         unsent = (invoices - sent).filtered(lambda move: move._liwan_paid_by_money())
         outcomes = unsent._liwan_mail_to_customer()
@@ -110,3 +113,4 @@ class LiwanSubscription(models.Model):
             invoice.liwan_subscription_id._liwan_tell_not_mailed(charges[invoice.id])
         if {'queued', 'busy'} <= {outcome.code for outcome in outcomes.values()}:
             self.env.ref(BILLING_CRON)._trigger()
+        return None

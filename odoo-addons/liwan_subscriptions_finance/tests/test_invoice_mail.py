@@ -73,6 +73,23 @@ class PaidInvoiceMailCase(SubscriptionsFinanceCase):
         """Captures the wake-ups of the hourly run."""
         return RecordCapturer(self.env['ir.cron.trigger'], [('cron_id', '=', self.env.ref(BILLING_CRON).id)])
 
+    def run_billing_with_budget(self, seconds):
+        """A real cron call's progress; its first billing row consumes the controlled soft time budget."""
+        billing_cron = self.env.ref(BILLING_CRON)
+        cron, progress = billing_cron.with_context(cron_id=billing_cron.id)._add_progress()
+
+        def commit_progress(_cron, processed=0, *, remaining=None, **_kwargs):
+            progress.write({
+                'remaining': max(progress.remaining - processed, 0) if remaining is None else remaining,
+                'done': progress.done + processed,
+            })
+            return 0 if progress.done else seconds
+
+        with patch.object(type(self.env['ir.cron']), '_commit_progress', commit_progress):
+            self.env['liwan.subscription'].with_context(cron.env.context)._liwan_run_billing()
+        self.env.invalidate_all()
+        return progress
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestAutomaticChargeMail(PaidInvoiceMailCase, RenewalCase):
@@ -273,11 +290,73 @@ class TestPaidInvoiceMail(PaidInvoiceMailCase):
 
     def test_a_call_without_time_left_mails_nothing(self):
         _subscription, invoice = self.paid()
-        with patch.object(type(self.env['ir.cron']), '_commit_progress', lambda _cron, *_args, **_kwargs: 0):
+        with patch.object(type(self.env['ir.cron']), '_commit_progress', lambda _cron, *_args, **_kwargs: 0), \
+                self.runs_asked() as asked:
             self.run_billing()
         self.assert_not_mailed(invoice)
+        self.assertFalse(asked.records)
         self.run_billing()
         self.assert_mailed(invoice)
+
+    def test_the_last_billing_turn_keeps_unmailed_paid_invoices_scheduled_when_time_runs_out(self):
+        subscription, invoice = self.paid()
+        subscription._liwan_visit_first('billing_visited_at')
+        with self.runs_asked() as asked:
+            progress = self.run_billing_with_budget(60)
+            self.assertTrue(subscription.billing_visited_at)
+            self.assert_not_mailed(invoice)
+            self.assertGreater(progress.remaining, 0, 'Paid invoice mail needs a continuation after the final turn')
+            # Odoo calls again with the same exhausted deadline before handing this pass to a fresh job.
+            handoff = self.run_billing_with_budget(0)
+            self.assertEqual((handoff.done, handoff.remaining), (0, 1))
+            self.assert_not_mailed(invoice)
+            completed = self.run_billing_with_budget(60)
+        self.assertEqual((completed.done, completed.remaining, len(asked.records)), (0, 0, 0))
+        self.assert_mailed(invoice)
+
+    def test_an_exhausted_mail_continuation_does_not_keep_scheduling_without_progress(self):
+        subscription, invoice = self.paid()
+        subscription._liwan_visit_first('billing_visited_at')
+        self.run_billing_with_budget(60)
+        self.run_billing_with_budget(0)
+        with self.runs_asked() as asked:
+            stopped = self.run_billing_with_budget(0)
+        self.assertEqual((stopped.done, stopped.remaining, len(asked.records)), (0, 0, 0))
+        self.assert_not_mailed(invoice)
+
+    def test_a_mail_continuation_that_finds_no_customer_address_finishes(self):
+        subscription, invoice = self.paid()
+        invoice.partner_id.email = False
+        subscription._liwan_visit_first('billing_visited_at')
+        self.run_billing_with_budget(60)
+        self.run_billing_with_budget(0)
+        with self.runs_asked() as asked:
+            completed = self.run_billing_with_budget(60)
+        self.assertEqual((completed.done, completed.remaining, len(asked.records)), (0, 0, 0))
+        self.assert_not_mailed(invoice)
+        self.assert_told(subscription, 1)
+
+    def test_pending_mail_does_not_replace_the_remaining_billing_backlog(self):
+        subscription, invoice = self.paid()
+        subscription._liwan_visit_first('billing_visited_at')
+        self.make(founding_in=0)
+        self.make(founding_in=0)
+        progress = self.run_billing_with_budget(60)
+        self.assertEqual((progress.done, progress.remaining), (1, 2))
+        self.assert_not_mailed(invoice)
+
+    def test_a_failed_pending_mail_read_does_not_undo_or_poison_billing_progress(self):
+        subscription, invoice = self.paid()
+        subscription._liwan_visit_first('billing_visited_at')
+
+        def broken_selection():
+            self.env.cr.execute('SELECT 1 / 0', log_exceptions=False)
+
+        with patch.object(type(subscription), '_liwan_charges_to_mail', side_effect=broken_selection), mute_logger(BILLING_LOGGER):
+            progress = self.run_billing_with_budget(60)
+        self.assertEqual((progress.done, progress.remaining), (1, 0))
+        self.assertTrue(subscription.billing_visited_at)
+        self.assert_not_mailed(invoice)
 
     def test_the_run_is_asked_for_again_only_when_it_queued_a_mail_and_left_another(self):
         one, other = self.two_billed()
