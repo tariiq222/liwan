@@ -139,9 +139,9 @@ export function createCallChip(
     }
 
     watch(
-      () => [phone.state.phase, phone.state.remote] as const,
-      ([phase, remote]) => {
-        if (!ACTIVE_PHASES.has(phase) || !remote) {
+      () => [phone.state.phase, phone.state.remote, context.can('customers.read')] as const,
+      ([phase, remote, canReadCustomers]) => {
+        if (!ACTIVE_PHASES.has(phase) || !remote || !canReadCustomers) {
           lookupSeq += 1
           lookupController?.abort()
           lookupController = null
