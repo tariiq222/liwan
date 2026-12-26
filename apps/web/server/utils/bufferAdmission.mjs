@@ -16,8 +16,10 @@ export function readBoundedInteger(env, { name, fallback, min, max }) {
 
 /**
  * Operator memory budget of this process, independent of tenant count. The defaults assume a
- * dedicated tenant with two Odoo workers; a deployment on shared workers sizes each pool with
- * NUXT_ODOO_POOL_<POOL>_ACTIVE and NUXT_ODOO_POOL_<POOL>_QUEUED.
+ * dedicated tenant with two Odoo workers; a shared deployment takes `session` from
+ * `deploy/odoo_sizing.py` (rendered into `sizing.env` as NUXT_ODOO_POOL_SESSION_ACTIVE and
+ * NUXT_ODOO_POOL_SESSION_QUEUED by `deploy/stack/render.py`, which refuses hand-set pool keys),
+ * while the other five pools keep these defaults.
  * Unauthenticated traffic (login, MFA, branding) has its own small pool so it can never
  * consume the credits that verified sessions depend on. Allowlisted heavy routes (reports,
  * payroll, PDFs) hold credits far longer, so they get a third small pool for the same reason.

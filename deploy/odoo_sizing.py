@@ -21,7 +21,9 @@ import math
 import re
 import sys
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from pathlib import Path
+from typing import Sequence
 
 # Odoo's documented worker formula: (CPU * 2) + 1.
 WORKERS_PER_CPU_FORMULA = 2
@@ -93,6 +95,39 @@ ODOO_OOM_SCORE_ADJ = 500
 # At least two HTTP workers: one worker cannot serve a request while another waits on a long one, and the web tier's
 # session-check concurrency (`max(1, workers // 2)`) needs a second worker to leave capacity for real requests.
 MIN_HTTP_WORKERS = 2
+# Web and guard admission defaults and buffer bounds, mirrored from:
+# - `DEFAULT_POOL_LIMITS` in `apps/web/server/utils/bufferAdmission.mjs`
+# - `MAX_REQUEST` and `MAX_RESPONSE` in `apps/web/server/utils/tenantTransport.ts`
+# - the session body queues (`acquireExternalBody`, `acquireInternalBody`) and 16 MiB bound in `deploy/shared/guard.mjs`
+# `deploy/` imports no app package, so `test_odoo_sizing.py` reads those source files and fails when any mirrored number drifts.
+WEB_DEFAULT_POOL_LIMITS: dict[str, tuple[int, int]] = {
+    'session': (4, 64),
+    'public': (2, 16),
+    'booking': (2, 16),
+    'integration': (2, 16),
+    'heavy': (2, 8),
+    'pdf': (1, 4),
+}
+WEB_MAX_REQUEST_MIB = 16
+WEB_MAX_RESPONSE_MIB = 32
+GUARD_MAX_REQUEST_MIB = 16
+# `guard.mjs` owns two full-body (16 MiB) session queues (`acquireExternalBody` and `acquireInternalBody`);
+# its third session queue (`acquireDemoBody`) is bounded by `DEMO_BODY_LIMIT` (8 KiB) and is negligible.
+GUARD_FULL_BODY_QUEUES = 2
+# Minimum Node.js runtime headroom kept inside the container limit on top of worst-case admission buffers:
+# 128 MiB for the bare `node:http` guard process (4 session credits = 128 MiB buffers fit a 256 MiB container, while
+# 7 credits = 224 MiB buffers require raising the limit to 384 MiB) and 256 MiB for the Nuxt/Nitro web process
+# (all six pools' active credits: session plus the five default pools).
+GUARD_RUNTIME_HEADROOM_MIB = 128
+WEB_RUNTIME_HEADROOM_MIB = 256
+# Session pool sizing from Odoo HTTP workers: keep two workers outside the session pool for probes/health/non-session
+# traffic, never below the 4-active code default, with 16 queued slots per active credit (the 4 -> 64 default ratio).
+WEB_SESSION_POOL_WORKER_RESERVE = 2
+WEB_SESSION_POOL_MIN_ACTIVE = WEB_DEFAULT_POOL_LIMITS['session'][0]
+WEB_SESSION_POOL_QUEUED_PER_ACTIVE = WEB_DEFAULT_POOL_LIMITS['session'][1] // WEB_DEFAULT_POOL_LIMITS['session'][0]
+WEB_SESSION_POOL_ACTIVE_KEY = 'NUXT_ODOO_POOL_SESSION_ACTIVE'
+WEB_SESSION_POOL_QUEUED_KEY = 'NUXT_ODOO_POOL_SESSION_QUEUED'
+WEB_SESSION_CHECK_CONCURRENCY_KEY = 'NUXT_SESSION_CHECK_CONCURRENCY'
 # `maintenance_work_mem` is a setting, not a reservation: autovacuum workers allocate it lazily, up to the setting, and
 # tenant databases at this scale rarely reach it, so the plan has no separate line for them. The bound is the database
 # container limit, rounded up to a whole GiB and counted as written. How far autovacuum really goes is UNMEASURED: the
@@ -104,7 +139,23 @@ MAINTENANCE_WORK_MEM_MIB = 256
 # drill H12 measures the real footprint of each and corrects them. Nothing enforces capacity when a customer is created yet.
 DEPLOY_DIRECTORY = Path(__file__).resolve().parent
 STACK_COMPOSE = DEPLOY_DIRECTORY / 'stack' / 'compose.yml'
+STACK_CADDYFILE = DEPLOY_DIRECTORY / 'stack' / 'Caddyfile'
 CONTROL_PLANE_COMPOSE = DEPLOY_DIRECTORY / 'control-plane' / 'compose.production.yml'
+# Measured on the proxy image on 2026-12-25: per-key overhead of a caddy-ratelimit ring buffer in bytes.
+PROXY_ZONE_KEY_BYTES = 760
+# Measured on the proxy image on 2026-12-25: per-event storage of a caddy-ratelimit ring buffer in bytes.
+PROXY_ZONE_EVENT_BYTES = 30
+# Measured on the proxy image on 2026-12-25: Caddy base footprint in MiB (about 13 MiB, budgeted as 16 MiB).
+PROXY_BASE_MIB = 16
+# Chosen: Go heap soft limit (GOMEMLIMIT) share of the proxy container memory limit.
+PROXY_GOMEMLIMIT_SHARE = Fraction(7, 8)
+# Chosen: proxy container memory limit rounding step in MiB.
+PROXY_LIMIT_STEP_MIB = 64
+# Client-address budgets across all Caddyfile rate zones per box profile.
+DEFAULT_PROXY_ADDRESS_BUDGET = 1000
+E5_PROXY_ADDRESS_BUDGET = 4000
+PROXY_MEM_LIMIT_KEY = 'LIWAN_PROXY_MEM_LIMIT'
+PROXY_GOMEMLIMIT_KEY = 'LIWAN_PROXY_GOMEMLIMIT'
 # Long-running containers whose `mem_limit` is a literal in a compose file: the reservation reads that number, so the
 # limit and the reservation are one fact. `control-worker` is not here: it is off in shared mode (dedicated mode only).
 STEADY_COMPOSE_LIMITED = (
@@ -117,8 +168,8 @@ STEADY_COMPOSE_LIMITED = (
 # that run one at a time and exit: the plan reserves the largest of them once.
 ONE_SHOT_CONTAINERS = ('control-migrate', 'control-admin')
 DEDICATED_MODE_ONLY = ('control-worker',)
-# The two containers whose limit the plan derives from the worker and connection counts below.
-PLAN_DERIVED_SERVICES = ('odoo', 'db')
+# The three containers whose limit the plan derives from the worker, connection and edge rate-zone formulas below.
+PLAN_DERIVED_SERVICES = ('odoo', 'db', 'proxy')
 
 
 @dataclass(frozen=True)
@@ -134,7 +185,6 @@ class PlanService:
 
 
 PLAN_SERVICES = (
-    PlanService('proxy', 'proxy_mib', 'LIWAN_PROXY_MEM_LIMIT'),
     PlanService('guard', 'guard_mib', 'LIWAN_GUARD_MEM_LIMIT'),
     PlanService('web', 'web_rss_mib', 'LIWAN_WEB_MEM_LIMIT'),
     PlanService('pgbouncer', 'pgbouncer_mib', 'LIWAN_PGBOUNCER_MEM_LIMIT'),
@@ -165,6 +215,9 @@ OPTIONAL_SERVICES = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage
 OPTIONAL_SERVICE_OOM_SCORE_ADJ = 800
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
+_RATE_LIMIT_OPEN = re.compile(r'^rate_limit\s*\{$')
+_RATE_ZONE_OPEN = re.compile(r'^zone\s+(\S+)\s*\{$')
+_BLOCK_OPEN = re.compile(r'(?:^|\s)\{$')
 
 # A1.Flex shapes Oracle publishes. The Jeddah 4/24 one was the production box and is the default profile until its host is retired.
 BOX_JEDDAH_A1 = 'VM.Standard.A1.Flex 4 OCPU / 24 GB (Jeddah, production)'
@@ -172,6 +225,120 @@ BOX_JEDDAH_A1 = 'VM.Standard.A1.Flex 4 OCPU / 24 GB (Jeddah, production)'
 
 class SizingError(Exception):
     """The inputs or the resulting plan are not safe to run."""
+
+
+@dataclass(frozen=True)
+class RateZone:
+    """One ``caddy-ratelimit`` zone parsed from ``deploy/stack/Caddyfile``."""
+
+    name: str
+    events: int
+    window: str
+
+
+def _strip_caddy_comment(line: str) -> str:
+    """Strip a Caddyfile ``#`` comment outside double quotes."""
+    in_quotes = False
+    escaped = False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if char == '\\' and in_quotes:
+            escaped = True
+        elif char == '"':
+            in_quotes = not in_quotes
+        elif char == '#' and not in_quotes and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
+def parse_rate_zones(text: str) -> tuple[RateZone, ...]:
+    """Parse every ``rate_limit`` ``zone`` block (name, ``events``, ``window``) from Caddyfile text."""
+    zones: list[RateZone] = []
+    rate_limit_depth = 0
+    zone_name: str | None = None
+    zone_depth = 0
+    zone_events: int | None = None
+    zone_window: str | None = None
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = _strip_caddy_comment(raw).strip()
+        if not line:
+            continue
+        if rate_limit_depth == 0:
+            if _RATE_LIMIT_OPEN.match(line):
+                rate_limit_depth = 1
+            continue
+        if zone_name is None:
+            if line == '}':
+                rate_limit_depth -= 1
+                continue
+            matched = _RATE_ZONE_OPEN.match(line)
+            if matched:
+                zone_name = matched.group(1)
+                zone_depth = 1
+                zone_events = None
+                zone_window = None
+                rate_limit_depth += 1
+                continue
+            if _BLOCK_OPEN.search(line):
+                rate_limit_depth += 1
+            continue
+        if line == '}':
+            zone_depth -= 1
+            rate_limit_depth -= 1
+            if zone_depth == 0:
+                if zone_events is None:
+                    raise SizingError(f'rate_limit zone {zone_name!r} has no events directive')
+                if zone_window is None:
+                    raise SizingError(f'rate_limit zone {zone_name!r} has no window directive')
+                zones.append(RateZone(name=zone_name, events=zone_events, window=zone_window))
+                zone_name = None
+            continue
+        if _BLOCK_OPEN.search(line):
+            zone_depth += 1
+            rate_limit_depth += 1
+            continue
+        if zone_depth == 1:
+            parts = line.split()
+            if parts[0] == 'events':
+                if len(parts) != 2 or not (parts[1].isascii() and parts[1].isdigit()) or int(parts[1]) <= 0:
+                    raise SizingError(f'line {number}: rate_limit zone {zone_name!r} has invalid events')
+                if zone_events is not None:
+                    raise SizingError(f'line {number}: rate_limit zone {zone_name!r} sets events more than once')
+                zone_events = int(parts[1])
+            elif parts[0] == 'window':
+                if len(parts) != 2:
+                    raise SizingError(f'line {number}: rate_limit zone {zone_name!r} has invalid window')
+                if zone_window is not None:
+                    raise SizingError(f'line {number}: rate_limit zone {zone_name!r} sets window more than once')
+                zone_window = parts[1]
+    if rate_limit_depth != 0 or zone_name is not None:
+        raise SizingError('unclosed rate_limit block in Caddyfile')
+    if not zones:
+        raise SizingError('no rate_limit zone found in Caddyfile')
+    return tuple(zones)
+
+
+def caddyfile_rate_zones(path: Path = STACK_CADDYFILE) -> tuple[RateZone, ...]:
+    """Read the rate-limit zones declared in ``deploy/stack/Caddyfile``."""
+    return parse_rate_zones(path.read_text(encoding='utf-8'))
+
+
+def proxy_bytes_per_address(zones: Sequence[RateZone]) -> int:
+    """Memory in bytes one client address uses across every declared rate zone."""
+    _require(bool(zones), 'no rate_limit zone found')
+    return sum(PROXY_ZONE_KEY_BYTES + PROXY_ZONE_EVENT_BYTES * zone.events for zone in zones)
+
+
+def compute_proxy_memory(address_budget: int, bytes_per_address: int) -> tuple[int, int]:
+    """Return ``(proxy_mib, gomemlimit_mib)`` from the address budget and per-address rate-zone footprint."""
+    _require(address_budget > 0, 'the proxy address budget must be positive')
+    _require(bytes_per_address > 0, 'the proxy per-address bytes must be positive')
+    heap_mib = Fraction(PROXY_BASE_MIB) + Fraction(address_budget * bytes_per_address, BYTES_PER_MIB)
+    proxy_mib = _round_up(heap_mib / PROXY_GOMEMLIMIT_SHARE, PROXY_LIMIT_STEP_MIB)
+    gomemlimit_mib = proxy_mib * PROXY_GOMEMLIMIT_SHARE.numerator // PROXY_GOMEMLIMIT_SHARE.denominator
+    return proxy_mib, gomemlimit_mib
 
 
 def compose_services(path: Path) -> dict[str, int | None]:
@@ -274,11 +441,16 @@ class Assumptions:
     # working without opening a connection for every idle tenant at once.
     postgres_backends_per_tenant: int = 2
     # The memory limits of the plan-set containers on the same box (`compose_variables` writes them as `mem_limit`):
-    # the Nuxt server, Caddy, the guard and the AI service. ASSUMPTIONS, not measurements: drill H12 measures them.
+    # the Nuxt server, the guard and the AI service. ASSUMPTIONS, not measurements: drill H12 measures them.
+    # `guard_mib` is 384 MiB so a 9-worker box (7 session credits -> 224 MiB across its two 16 MiB body queues +
+    # 128 MiB Node.js runtime = 352 MiB) satisfies `guard_buffers_fit`; `staging_12g` keeps 256 MiB at 4 credits.
     web_rss_mib: int = 1024
-    proxy_mib: int = 256
-    guard_mib: int = 256
+    guard_mib: int = 384
     ai_mib: int = 512
+    # Edge proxy (`proxy`) client-address budget across every rate zone in `deploy/stack/Caddyfile`; its container
+    # limit and Go heap target (`GOMEMLIMIT`) are computed from these by `compute_proxy_memory`.
+    proxy_address_budget: int = DEFAULT_PROXY_ADDRESS_BUDGET
+    proxy_rate_zones: tuple[RateZone, ...] = field(default_factory=caddyfile_rate_zones)
     # `pgbouncer` and the egress proxies (`odoo-egress`, `web-egress`, and `ai-egress` beside the AI service): small
     # proxies. Assumed (H12).
     pgbouncer_mib: int = 128
@@ -332,12 +504,12 @@ BOX_PROFILES: dict[str, BoxProfile] = {
     'jeddah_a1': BoxProfile(
         name='jeddah_a1',
         box=BOX_JEDDAH_A1,
-        assumptions=Assumptions(),
+        assumptions=Assumptions(proxy_address_budget=DEFAULT_PROXY_ADDRESS_BUDGET),
     ),
     'e5_6ocpu_48g': BoxProfile(
         name='e5_6ocpu_48g',
         box=BOX_E5_6_48,
-        assumptions=Assumptions(),
+        assumptions=Assumptions(proxy_address_budget=E5_PROXY_ADDRESS_BUDGET),
     ),
     'staging_12g': BoxProfile(
         name='staging_12g',
@@ -346,6 +518,8 @@ BOX_PROFILES: dict[str, BoxProfile] = {
             max_cron_threads=1,
             postgres_shared_buffers_mib=1024,
             web_rss_mib=512,
+            guard_mib=256,
+            proxy_address_budget=DEFAULT_PROXY_ADDRESS_BUDGET,
             os_headroom_mib=2048,
             fixed_workers=MIN_HTTP_WORKERS,
             customer_facing=False,
@@ -391,6 +565,42 @@ def plan_for_profile(name: str | None, *, tenants: int = DEFAULT_TENANT_CAPACITY
 
 
 @dataclass(frozen=True)
+class WebAdmission:
+    """The web and guard admission ceilings derived from the Odoo HTTP worker count.
+
+    Only the ``session`` pool and ``session_check_concurrency`` are sized from the box profile; the other five pools
+    (``public``, ``booking``, ``integration``, ``heavy``, ``pdf``) and ``NUXT_ODOO_MAX_CONCURRENCY`` keep their code defaults.
+    """
+
+    session_active: int
+    session_queued: int
+    session_check_concurrency: int
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            'session_active': self.session_active,
+            'session_queued': self.session_queued,
+            'session_check_concurrency': self.session_check_concurrency,
+        }
+
+
+def compute_web_admission(workers: int) -> WebAdmission:
+    """Every web/guard admission number the plan derives from Odoo's HTTP worker count.
+
+    - ``session`` pool: ``active = max(4, workers - 2)``, ``queued = 16 * active``.
+    - ``session_check_concurrency``: ``max(1, workers // 2)``, so forged cookies cannot hold every worker real requests need.
+    """
+    session_active = max(WEB_SESSION_POOL_MIN_ACTIVE, workers - WEB_SESSION_POOL_WORKER_RESERVE)
+    session_queued = WEB_SESSION_POOL_QUEUED_PER_ACTIVE * session_active
+    session_check_concurrency = max(1, workers // 2)
+    return WebAdmission(
+        session_active=session_active,
+        session_queued=session_queued,
+        session_check_concurrency=session_check_concurrency,
+    )
+
+
+@dataclass(frozen=True)
 class Sizing:
     """A computed plan, with the invariants that were checked to accept it."""
 
@@ -417,7 +627,11 @@ class Sizing:
     odoo_limit_mib: int
     odoo_reservation_mib: int
     postgres_limit_mib: int
+    proxy_mib: int
+    proxy_gomemlimit_mib: int
+    proxy_bytes_per_address: int
     overcommit_mib: int
+    web_admission: WebAdmission
     caps_applied: tuple[str, ...] = ()
     invariants: tuple[dict[str, object], ...] = ()
 
@@ -505,6 +719,7 @@ class Sizing:
                 'ai_state_processes': self.assumptions.ai_state_processes,
                 'postgres_shared_buffers_mib': self.assumptions.postgres_shared_buffers_mib,
                 'postgres_per_connection_mib': self.assumptions.postgres_per_connection_mib,
+                'proxy_address_budget': self.assumptions.proxy_address_budget,
                 **{service.field: getattr(self.assumptions, service.field) for service in PLAN_SERVICES},
                 **{field: getattr(self.assumptions, field) for field in OPTIONAL_SERVICES.values()},
                 'one_off_slot': self.assumptions.one_off_slot,
@@ -532,7 +747,15 @@ class Sizing:
             'odoo_memory': {'limit_mib': self.odoo_limit_mib, 'reservation_mib': self.odoo_reservation_mib,
                             'burst_mib': self.odoo_burst_mib},
             'postgres_limit_mib': self.postgres_limit_mib,
+            'proxy': {
+                'address_budget': self.assumptions.proxy_address_budget,
+                'bytes_per_address': self.proxy_bytes_per_address,
+                'zones': len(self.assumptions.proxy_rate_zones),
+                'limit_mib': self.proxy_mib,
+                'gomemlimit_mib': self.proxy_gomemlimit_mib,
+            },
             'overcommit_mib': self.overcommit_mib,
+            'web_admission': self.web_admission.as_dict(),
             'oom_score_adj': {'database': DATABASE_OOM_SCORE_ADJ, 'odoo': ODOO_OOM_SCORE_ADJ,
                               'optional_services': OPTIONAL_SERVICE_OOM_SCORE_ADJ},
             'caps_applied': list(self.caps_applied),
@@ -566,6 +789,8 @@ def _validate_inputs(box: Box, assumptions: Assumptions) -> None:
     for service in PLAN_SERVICES:
         # A `0m` limit is unlimited to Docker: every limit of the table is budgeted.
         _require(getattr(assumptions, service.field) > 0, f'{service.name} needs a positive memory limit ({service.field})')
+    _require(assumptions.proxy_address_budget > 0, 'the proxy address budget must be positive')
+    _require(bool(assumptions.proxy_rate_zones), 'the proxy needs at least one rate_limit zone')
     _require(all(mib > 0 for _, mib in assumptions.fixed_containers), 'the compose-limited containers are budgeted')
     _require(assumptions.os_headroom_mib > 0, 'the operating system keeps a reserve')
     _require(assumptions.max_cron_threads >= 0, 'cron threads cannot be negative')
@@ -659,9 +884,12 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     extra_sessions = (POSTGRES_RESERVED_CONNECTIONS + POSTGRES_HEADROOM_CONNECTIONS
                       + ai_state_connections + session_connections)
 
+    bytes_per_address = proxy_bytes_per_address(assumptions.proxy_rate_zones)
+    proxy_mib, proxy_gomemlimit_mib = compute_proxy_memory(assumptions.proxy_address_budget, bytes_per_address)
     # What the box holds whatever the worker count, at reservations (PostgreSQL excluded: its line depends on the pool).
     others_mib = (
         assumptions.os_headroom_mib
+        + proxy_mib
         + sum(mib for _, mib in container_lines(assumptions))
         + (assumptions.max_cron_threads + ODOO_GEVENT_PROCESSES) * reservation_mib
     )
@@ -741,6 +969,8 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'mib': assumptions.max_cron_threads * reservation_mib},
         {'item': f'Odoo {ODOO_GEVENT_PROCESSES} gevent (websocket) process at the soft limit',
          'mib': ODOO_GEVENT_PROCESSES * reservation_mib},
+        {'item': f'proxy ({assumptions.proxy_address_budget} addresses, GOMEMLIMIT {proxy_gomemlimit_mib} MiB)',
+         'mib': proxy_mib},
         *({'item': item, 'mib': mib} for item, mib in container_lines(assumptions)),
     )
     planned_mib = sum(int(item['mib']) for item in memory_plan)
@@ -748,6 +978,14 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     overcommit_mib = max(0, planned_mib - usable_mib)
     databases_fit = (postgres_mib + _database_containers_mib(assumptions)
                      + assumptions.os_headroom_mib + MEMORY_RESERVE_MIB) <= memory_total_mib
+    admission = compute_web_admission(workers)
+    guard_buffers_mib = GUARD_FULL_BODY_QUEUES * admission.session_active * GUARD_MAX_REQUEST_MIB
+    guard_required_mib = guard_buffers_mib + GUARD_RUNTIME_HEADROOM_MIB
+    other_web_active = sum(active for pool, (active, _) in WEB_DEFAULT_POOL_LIMITS.items() if pool != 'session')
+    web_active_credits = admission.session_active + other_web_active
+    web_buffers_mib = web_active_credits * (WEB_MAX_REQUEST_MIB + WEB_MAX_RESPONSE_MIB)
+    web_required_mib = web_buffers_mib + WEB_RUNTIME_HEADROOM_MIB
+    web_overcommit_mib = max(0, web_required_mib - assumptions.web_rss_mib)
 
     invariants = (
         {'name': 'connections_fit_pgbouncer',
@@ -779,6 +1017,18 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         {'name': 'workers_at_least_two',
          'holds': workers >= MIN_HTTP_WORKERS,
          'detail': f'{workers} >= {MIN_HTTP_WORKERS}'},
+        {'name': 'guard_buffers_fit',
+         'holds': guard_required_mib <= assumptions.guard_mib,
+         'detail': f'{guard_buffers_mib} MiB session buffers ({GUARD_FULL_BODY_QUEUES} x {admission.session_active} '
+                   f'x {GUARD_MAX_REQUEST_MIB} MiB) + {GUARD_RUNTIME_HEADROOM_MIB} MiB runtime '
+                   f'<= {assumptions.guard_mib} MiB guard limit'},
+        {'name': 'web_buffers_fit',
+         'holds': web_overcommit_mib == 0 or over_commit_allowed,
+         'detail': f'{web_buffers_mib} MiB all-pools buffers '
+                   f'(({admission.session_active} session + {other_web_active} other pools) x '
+                   f'({WEB_MAX_REQUEST_MIB} + {WEB_MAX_RESPONSE_MIB}) MiB) + {WEB_RUNTIME_HEADROOM_MIB} MiB runtime '
+                   f'= {web_required_mib} MiB of {assumptions.web_rss_mib} MiB web limit, '
+                   f'over-commit {web_overcommit_mib} MiB, customer facing {assumptions.customer_facing}'},
     )
     failed = [item['name'] for item in invariants if not item['holds']]
     cause = (f'; the reservations exceed what this box holds: name fewer optional services in {SIZING_SERVICES_KEY} '
@@ -810,7 +1060,11 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         odoo_limit_mib=odoo_limit_mib,
         odoo_reservation_mib=odoo_reservation_mib,
         postgres_limit_mib=postgres_mib,
+        proxy_mib=proxy_mib,
+        proxy_gomemlimit_mib=proxy_gomemlimit_mib,
+        proxy_bytes_per_address=bytes_per_address,
         overcommit_mib=overcommit_mib,
+        web_admission=admission,
         caps_applied=tuple(caps),
         invariants=invariants,
     )
@@ -835,7 +1089,8 @@ def compose_variables(sizing: Sizing) -> dict[str, str]:
     """The values the one stack template interpolates for sizing: container ceilings and the database settings.
 
     The Odoo limit is its processes at their hard limit and its reservation the same processes at the soft limit; PostgreSQL's
-    limit and reservation are its shared buffers plus every backend, rounded up to whole GiB. The other containers' limits
+    limit and reservation are its shared buffers plus every backend, rounded up to whole GiB; the proxy limit and Go heap
+    target (``GOMEMLIMIT``) come from the Caddyfile rate zones and the profile's address budget. The other containers' limits
     are their plan lines as they stand (assumptions until drill H12 measures them).
     """
     postgres = sizing.postgres_settings()
@@ -845,6 +1100,8 @@ def compose_variables(sizing: Sizing) -> dict[str, str]:
         'LIWAN_ODOO_MEM_RESERVATION': f'{sizing.odoo_reservation_mib}m',
         'LIWAN_DB_MEM_LIMIT': f'{sizing.postgres_limit_mib}m',
         'LIWAN_DB_MEM_RESERVATION': f'{sizing.postgres_limit_mib}m',
+        PROXY_MEM_LIMIT_KEY: f'{sizing.proxy_mib}m',
+        PROXY_GOMEMLIMIT_KEY: f'{sizing.proxy_gomemlimit_mib}MiB',
         **{service.variable: f'{getattr(sizing.assumptions, service.field)}m' for service in PLAN_SERVICES},
         'LIWAN_PG_MAX_CONNECTIONS': str(postgres['max_connections']),
         'LIWAN_PG_SUPERUSER_RESERVED_CONNECTIONS': str(postgres['superuser_reserved_connections']),
@@ -860,6 +1117,9 @@ def compose_variables(sizing: Sizing) -> dict[str, str]:
         'LIWAN_PGBOUNCER_DEFAULT_POOL_SIZE': str(pgbouncer['default_pool_size']),
         'LIWAN_PGBOUNCER_MAX_DB_CONNECTIONS': str(pgbouncer['max_db_connections']),
         'LIWAN_PGBOUNCER_RESERVE_POOL_SIZE': str(pgbouncer['reserve_pool_size']),
+        WEB_SESSION_POOL_ACTIVE_KEY: str(sizing.web_admission.session_active),
+        WEB_SESSION_POOL_QUEUED_KEY: str(sizing.web_admission.session_queued),
+        WEB_SESSION_CHECK_CONCURRENCY_KEY: str(sizing.web_admission.session_check_concurrency),
     }
 
 

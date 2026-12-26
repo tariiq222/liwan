@@ -29,6 +29,10 @@ BOX_A1_4_32 = odoo_sizing.Box(name='VM.Standard.A1.Flex 4 OCPU / 32 GB', ocpu=4,
 
 ROOT = Path(__file__).resolve().parents[1]
 AI_TENANT_STATE = ROOT / 'apps/ai-service/src/liwan_ai_service/tenant_state.py'
+BUFFER_ADMISSION_JS = ROOT / 'apps/web/server/utils/bufferAdmission.mjs'
+TENANT_TRANSPORT_TS = ROOT / 'apps/web/server/utils/tenantTransport.ts'
+SESSION_ADMISSION_TS = ROOT / 'apps/web/server/utils/apiSessionAdmission.ts'
+GUARD_JS = ROOT / 'deploy/shared/guard.mjs'
 SIZING_DOC = ROOT / 'docs/operations/odoo-sizing.md'
 LOCAL_ENV = ROOT / 'deploy/environments/local.env.example'
 
@@ -163,6 +167,11 @@ class TestWorkerCountIsComputed(unittest.TestCase):
         assumptions = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()['assumptions']
         for service in odoo_sizing.PLAN_SERVICES:
             self.assertIn(service.field, assumptions)
+        self.assertEqual(assumptions['proxy_address_budget'], odoo_sizing.DEFAULT_PROXY_ADDRESS_BUDGET)
+        report = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()
+        self.assertEqual(report['proxy'], {
+            'address_budget': 1000, 'bytes_per_address': 189280, 'zones': 13, 'limit_mib': 256, 'gomemlimit_mib': 224,
+        })
         for field in odoo_sizing.OPTIONAL_SERVICES.values():
             self.assertIn(field, assumptions)
         self.assertEqual(assumptions['one_off_slot_mib'], 800)
@@ -321,7 +330,8 @@ class TestConnectionChain(unittest.TestCase):
         names = {item['name'] for item in self.sizing.invariants}
         self.assertEqual(names, {'connections_fit_pgbouncer', 'pgbouncer_fits_postgres', 'memory_fits_box',
                                  'databases_fit_in_ram', 'only_non_customer_facing_overcommits',
-                                 'database_outlives_odoo', 'workers_within_cpu_formula', 'workers_at_least_two'})
+                                 'database_outlives_odoo', 'workers_within_cpu_formula', 'workers_at_least_two',
+                                 'guard_buffers_fit', 'web_buffers_fit'})
         self.assertTrue(all(item['holds'] for item in self.sizing.invariants))
 
 
@@ -365,6 +375,7 @@ class TestMemoryBudget(unittest.TestCase):
                     variables = odoo_sizing.compose_variables(sizing)
                     written = (_mem_limit_mib(variables['LIWAN_DB_MEM_RESERVATION'])
                                + _mem_limit_mib(variables['LIWAN_ODOO_MEM_RESERVATION'])
+                               + _mem_limit_mib(variables[odoo_sizing.PROXY_MEM_LIMIT_KEY])
                                + sum(_mem_limit_mib(variables[service.variable]) for service in odoo_sizing.PLAN_SERVICES
                                      if odoo_sizing.plan_service_runs(assumptions, service))
                                + odoo_sizing.one_off_slot_mib(assumptions)
@@ -680,7 +691,7 @@ class TestStackPinsThePlan(unittest.TestCase):
     def test_every_plan_set_container_is_limited_to_its_plan_line_and_the_kill_order_holds(self):
         sizing, services = self.sizing, self.services
         assumptions = sizing.assumptions
-        expected = {'web': assumptions.web_rss_mib, 'proxy': assumptions.proxy_mib, 'guard': assumptions.guard_mib,
+        expected = {'web': assumptions.web_rss_mib, 'proxy': sizing.proxy_mib, 'guard': assumptions.guard_mib,
                     'ai': assumptions.ai_mib, 'pgbouncer': assumptions.pgbouncer_mib,
                     'odoo-egress': assumptions.egress_mib, 'ai-egress': assumptions.egress_mib,
                     'tenant-storage-egress': assumptions.egress_mib, 'tiktok-relay': assumptions.tiktok_relay_mib,
@@ -688,6 +699,8 @@ class TestStackPinsThePlan(unittest.TestCase):
         for name, mib in expected.items():
             with self.subTest(service=name):
                 self.assertEqual(int(services[name]['mem_limit']), mib * 1024 * 1024)
+        self.assertEqual(int(services['proxy']['memswap_limit']), int(services['proxy']['mem_limit']))
+        self.assertEqual(services['proxy']['environment']['GOMEMLIMIT'], f'{sizing.proxy_gomemlimit_mib}MiB')
         db, odoo = services['db'], services['odoo']
         self.assertEqual(int(db['mem_reservation']), int(db['mem_limit']))
         self.assertEqual(int(odoo['mem_reservation']), sizing.odoo_reservation_mib * 1024 * 1024)
@@ -812,6 +825,11 @@ class TestEveryContainerIsClassified(unittest.TestCase):
             with self.subTest(service=service.name):
                 self.assertIn(f'mem_limit: ${{{service.variable}:?', block)
                 self.assertTrue(hasattr(odoo_sizing.Assumptions(), service.field))
+        proxy_block = re.search(r'(?ms)^  proxy:\n(.*?)(?=^  [\w-]+:\n|^\S)', text).group(1)
+        self.assertIn(f'mem_limit: ${{{odoo_sizing.PROXY_MEM_LIMIT_KEY}:?', proxy_block)
+        self.assertIn(f'memswap_limit: ${{{odoo_sizing.PROXY_MEM_LIMIT_KEY}:?', proxy_block)
+        self.assertIn(f'GOMEMLIMIT: ${{{odoo_sizing.PROXY_GOMEMLIMIT_KEY}:?', proxy_block)
+        self.assertFalse(hasattr(odoo_sizing.Assumptions(), 'proxy_mib'))
 
     def test_the_retryable_services_are_killed_before_odoo_in_every_case(self):
         text = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
@@ -875,7 +893,8 @@ def scale_rows():
     )
     for label, sizing in plans:
         variables = odoo_sizing.compose_variables(sizing)
-        yield (f'| {label} | {sizing.workers} | {sizing.tenants_served} | {sizing.pgbouncer_max_db_connections} '
+        yield (f'| {label} | {sizing.workers} | {sizing.web_admission.session_active} / {sizing.web_admission.session_queued} '
+               f'| {sizing.tenants_served} | {sizing.pgbouncer_max_db_connections} '
                f'| {variables["LIWAN_DB_MEM_LIMIT"]} | {variables["LIWAN_ODOO_MEM_LIMIT"]} / '
                f'{variables["LIWAN_ODOO_MEM_RESERVATION"]} | {sizing.memory_total_mib} / {sizing.box.memory_gib * 1024} '
                f'| {sizing.overcommit_mib} | {" ".join(sizing.caps_applied) or "-"} |')
@@ -943,11 +962,239 @@ class TestOperationsRecord(unittest.TestCase):
         for service in odoo_sizing.PLAN_SERVICES:
             with self.subTest(limit=service.name):
                 self.assertIn(f'| {service.name} | {getattr(assumptions, service.field)} |', text)
-        for phrase in ('H12', 'غير مقاسة', 'لا شيء يمنع', f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}',
+        for phrase in ('H12', 'deploy/loadtest/README.md', 'غير مقاسة', 'لا شيء يمنع',
+                       f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}',
                        odoo_sizing.SIZING_SERVICES_KEY, 'job-loop.ts',
-                       'liwan-effect.socket', 'set_limit_memory_hard'):
+                       'liwan-effect.socket', 'set_limit_memory_hard',
+                       odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY, odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY,
+                       odoo_sizing.PROXY_GOMEMLIMIT_KEY, '189,280', 'reverse_proxy/upstreams',
+                       '2026-12-25', '1.25 vCPU'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
+
+
+class TestProxySizing(unittest.TestCase):
+    def test_caddyfile_rate_zones_parse_to_expected_bytes_per_address(self):
+        zones = odoo_sizing.caddyfile_rate_zones()
+        self.assertEqual(len(zones), 13)
+        for zone in zones:
+            with self.subTest(zone=zone.name):
+                self.assertTrue(zone.name)
+                self.assertGreater(zone.events, 0)
+                self.assertTrue(zone.window)
+        self.assertEqual(odoo_sizing.proxy_bytes_per_address(zones), 189280)
+
+    def test_adding_a_zone_raises_bytes_per_address_by_key_plus_event_cost(self):
+        base_text = odoo_sizing.STACK_CADDYFILE.read_text(encoding='utf-8')
+        base_bytes = odoo_sizing.proxy_bytes_per_address(odoo_sizing.parse_rate_zones(base_text))
+        extra_events = 250
+        added = base_text + (
+            '\nexample.invalid {\n'
+            '\troute {\n'
+            '\t\trate_limit {\n'
+            '\t\t\tzone liwan_extra {\n'
+            '\t\t\t\tmatch {\n'
+            '\t\t\t\t\tpath /extra/*\n'
+            '\t\t\t\t}\n'
+            '\t\t\t\tkey {client_ip}\n'
+            f'\t\t\t\tevents {extra_events}\n'
+            '\t\t\t\twindow 1m\n'
+            '\t\t\t}\n'
+            '\t\t}\n'
+            '\t}\n'
+            '}\n'
+        )
+        updated_bytes = odoo_sizing.proxy_bytes_per_address(odoo_sizing.parse_rate_zones(added))
+        self.assertEqual(updated_bytes - base_bytes, 760 + 30 * extra_events)
+        self.assertEqual(
+            updated_bytes - base_bytes,
+            odoo_sizing.PROXY_ZONE_KEY_BYTES + odoo_sizing.PROXY_ZONE_EVENT_BYTES * extra_events,
+        )
+
+    def test_formula_and_three_box_profiles(self):
+        self.assertEqual(odoo_sizing.PROXY_ZONE_KEY_BYTES, 760)
+        self.assertEqual(odoo_sizing.PROXY_ZONE_EVENT_BYTES, 30)
+        self.assertEqual(odoo_sizing.PROXY_BASE_MIB, 16)
+        self.assertEqual((odoo_sizing.PROXY_GOMEMLIMIT_SHARE.numerator, odoo_sizing.PROXY_GOMEMLIMIT_SHARE.denominator), (7, 8))
+        self.assertEqual(odoo_sizing.PROXY_LIMIT_STEP_MIB, 64)
+        self.assertEqual(odoo_sizing.compute_proxy_memory(1000, 189280), (256, 224))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(4000, 189280), (896, 784))
+
+        cases = (
+            ('e5_6ocpu_48g', 40, 4000, 896, 784),
+            ('jeddah_a1', 40, 1000, 256, 224),
+            ('staging_12g', 10, 1000, 256, 224),
+        )
+        for name, tenants, budget, limit_mib, gomemlimit_mib in cases:
+            with self.subTest(profile=name):
+                sizing = odoo_sizing.plan_for_profile(name, tenants=tenants)
+                self.assertEqual(sizing.assumptions.proxy_address_budget, budget)
+                self.assertEqual(sizing.proxy_bytes_per_address, 189280)
+                self.assertEqual(sizing.proxy_mib, limit_mib)
+                self.assertEqual(sizing.proxy_gomemlimit_mib, gomemlimit_mib)
+                self.assertTrue(all(item['holds'] for item in sizing.invariants))
+                variables = odoo_sizing.compose_variables(sizing)
+                self.assertEqual(variables[odoo_sizing.PROXY_MEM_LIMIT_KEY], f'{limit_mib}m')
+                self.assertEqual(variables[odoo_sizing.PROXY_GOMEMLIMIT_KEY], f'{gomemlimit_mib}MiB')
+
+    def test_caddyfile_parse_errors_and_invalid_proxy_inputs(self):
+        bad_caddyfiles = (
+            ('no rate_limit block', 'example.test {\n\trespond 200\n}\n', 'no rate_limit zone'),
+            ('empty rate_limit block', 'rate_limit {\n}\n', 'no rate_limit zone'),
+            ('zone without events', 'rate_limit {\n\tzone z {\n\t\twindow 1m\n\t}\n}\n', 'no events'),
+            ('zone without window', 'rate_limit {\n\tzone z {\n\t\tevents 10\n\t}\n}\n', 'no window'),
+            ('zone with zero events', 'rate_limit {\n\tzone z {\n\t\tevents 0\n\t\twindow 1m\n\t}\n}\n', 'invalid events'),
+            ('zone with non-numeric events', 'rate_limit {\n\tzone z {\n\t\tevents ten\n\t\twindow 1m\n\t}\n}\n', 'invalid events'),
+            ('zone with duplicate events', 'rate_limit {\n\tzone z {\n\t\tevents 10\n\t\tevents 20\n\t\twindow 1m\n\t}\n}\n', 'more than once'),
+            ('unclosed zone', 'rate_limit {\n\tzone z {\n\t\tevents 10\n\t\twindow 1m\n}\n', 'unclosed'),
+        )
+        for label, text, pattern in bad_caddyfiles:
+            with self.subTest(case=label), self.assertRaisesRegex(odoo_sizing.SizingError, pattern):
+                odoo_sizing.parse_rate_zones(text)
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'proxy address budget'):
+            odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(proxy_address_budget=0))
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'rate_limit zone'):
+            odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(proxy_rate_zones=()))
+
+
+class TestWebAdmission(unittest.TestCase):
+    def test_one_function_derives_session_pool_and_session_check_concurrency(self):
+        expected = {
+            2: (4, 64, 1),
+            3: (4, 64, 1),
+            5: (4, 64, 2),
+            6: (4, 64, 3),
+            7: (5, 80, 3),
+            8: (6, 96, 4),
+            9: (7, 112, 4),
+        }
+        for workers, (active, queued, checks) in expected.items():
+            with self.subTest(workers=workers):
+                admission = odoo_sizing.compute_web_admission(workers)
+                self.assertEqual((admission.session_active, admission.session_queued, admission.session_check_concurrency),
+                                 (active, queued, checks))
+
+    def test_the_three_profiles_produce_the_planned_session_pool_and_guard_limits(self):
+        cases = (
+            ('e5_6ocpu_48g', 40, 9, 7, 112, 4, 384, 1024),
+            ('jeddah_a1', 40, 3, 4, 64, 1, 384, 1024),
+            ('staging_12g', 10, 2, 4, 64, 1, 256, 512),
+        )
+        for name, tenants, workers, active, queued, checks, guard_mib, web_mib in cases:
+            with self.subTest(profile=name):
+                sizing = odoo_sizing.plan_for_profile(name, tenants=tenants)
+                self.assertEqual(sizing.workers, workers)
+                self.assertEqual(sizing.web_admission, odoo_sizing.WebAdmission(active, queued, checks))
+                self.assertEqual(sizing.as_report()['web_admission'], {
+                    'session_active': active, 'session_queued': queued, 'session_check_concurrency': checks,
+                })
+                variables = odoo_sizing.compose_variables(sizing)
+                self.assertEqual(variables[odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY], str(active))
+                self.assertEqual(variables[odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY], str(queued))
+                self.assertEqual(variables[odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY], str(checks))
+                self.assertEqual(variables['LIWAN_GUARD_MEM_LIMIT'], f'{guard_mib}m')
+                self.assertEqual(variables['LIWAN_WEB_MEM_LIMIT'], f'{web_mib}m')
+                # The other five pools and the upstream concurrency gate are not sized by the plan.
+                self.assertNotIn('NUXT_ODOO_MAX_CONCURRENCY', variables)
+                for pool in ('PUBLIC', 'BOOKING', 'INTEGRATION', 'HEAVY', 'PDF'):
+                    self.assertNotIn(f'NUXT_ODOO_POOL_{pool}_ACTIVE', variables)
+                    self.assertNotIn(f'NUXT_ODOO_POOL_{pool}_QUEUED', variables)
+
+    def test_guard_buffers_invariant_refuses_an_undersized_guard_container(self):
+        # At 7 credits (e5_6ocpu_48g, 9 workers): 2 * 7 * 16 = 224 MiB buffers + 128 MiB runtime = 352 MiB.
+        # The old 256 MiB limit fails; 352 MiB and the planned 384 MiB pass.
+        e5 = odoo_sizing.BOX_PROFILES['e5_6ocpu_48g']
+        for too_small in (256, 351):
+            with self.subTest(guard_mib=too_small), self.assertRaisesRegex(odoo_sizing.SizingError, 'guard_buffers_fit'):
+                odoo_sizing.compute(e5.box, replace(e5.assumptions, guard_mib=too_small))
+        self.assertEqual(odoo_sizing.compute(e5.box, replace(e5.assumptions, guard_mib=352)).web_admission.session_active, 7)
+
+        # At 4 credits (staging_12g, 2 workers): 2 * 4 * 16 = 128 MiB buffers + 128 MiB runtime = 256 MiB.
+        staging = odoo_sizing.BOX_PROFILES['staging_12g']
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'guard_buffers_fit'):
+            odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10, guard_mib=255))
+        self.assertEqual(odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10)).assumptions.guard_mib, 256)
+
+    def test_web_buffers_invariant_refuses_an_undersized_web_container(self):
+        # All six pools share the web process: session active credits plus the 9 default active credits of the
+        # other five pools (2+2+2+2+1), each holding up to 16 MiB request + 32 MiB response (48 MiB) + 256 MiB runtime.
+        # e5_6ocpu_48g (7 session + 9 other = 16 credits): 16 * 48 + 256 = 1024 MiB, exactly the 1024 MiB limit.
+        e5 = odoo_sizing.BOX_PROFILES['e5_6ocpu_48g']
+        for too_small in (512, 1023):
+            with self.subTest(profile='e5_6ocpu_48g', web_rss_mib=too_small), \
+                    self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
+                odoo_sizing.compute(e5.box, replace(e5.assumptions, web_rss_mib=too_small))
+        e5_plan = odoo_sizing.plan_for_profile('e5_6ocpu_48g')
+        e5_inv = next(item for item in e5_plan.invariants if item['name'] == 'web_buffers_fit')
+        self.assertTrue(e5_inv['holds'])
+        self.assertIn('1024 MiB of 1024 MiB web limit, over-commit 0 MiB, customer facing True', e5_inv['detail'])
+
+        # jeddah_a1 (4 session + 9 other = 13 credits): 13 * 48 + 256 = 880 MiB <= 1024 MiB.
+        jeddah = odoo_sizing.BOX_PROFILES['jeddah_a1']
+        for too_small in (512, 879):
+            with self.subTest(profile='jeddah_a1', web_rss_mib=too_small), \
+                    self.assertRaisesRegex(odoo_sizing.SizingError, 'web_buffers_fit'):
+                odoo_sizing.compute(jeddah.box, replace(jeddah.assumptions, web_rss_mib=too_small))
+        self.assertEqual(odoo_sizing.compute(jeddah.box, replace(jeddah.assumptions, web_rss_mib=880))
+                         .web_admission.session_active, 4)
+        jeddah_inv = next(item for item in odoo_sizing.plan_for_profile('jeddah_a1').invariants
+                          if item['name'] == 'web_buffers_fit')
+        self.assertTrue(jeddah_inv['holds'])
+        self.assertIn('880 MiB of 1024 MiB web limit, over-commit 0 MiB, customer facing True', jeddah_inv['detail'])
+
+        # staging_12g (4 session + 9 other = 13 credits -> 880 MiB > 512 MiB web limit): allowed because it is
+        # not customer-facing (`customer_facing=False`), with a truthful detail naming the over-commit.
+        staging_plan = odoo_sizing.plan_for_profile('staging_12g', tenants=10)
+        staging_inv = next(item for item in staging_plan.invariants if item['name'] == 'web_buffers_fit')
+        self.assertTrue(staging_inv['holds'])
+        self.assertIn('880 MiB of 512 MiB web limit, over-commit 368 MiB, customer facing False', staging_inv['detail'])
+
+    def test_web_admission_mirrors_the_web_and_guard_sources(self):
+        # `deploy/` imports no web/guard code, so these mirrored defaults and byte bounds are checked directly
+        # against the source files and fail whenever either side drifts.
+        admission_text = BUFFER_ADMISSION_JS.read_text(encoding='utf-8')
+        pools_block = re.search(r'const DEFAULT_POOL_LIMITS = \{(.*?)\n\}', admission_text, re.S).group(1)
+        parsed_pools = {
+            match.group(1): (int(match.group(2)), int(match.group(3)))
+            for match in re.finditer(r'^\s+(\w+):\s*\{\s*active:\s*(\d+),\s*queued:\s*(\d+)\s*\},?$', pools_block, re.M)
+        }
+        self.assertEqual(len(parsed_pools), len([line for line in pools_block.splitlines() if line.strip()]))
+        self.assertEqual(odoo_sizing.WEB_DEFAULT_POOL_LIMITS, parsed_pools)
+
+        active_bounds = re.search(r'^const ACTIVE_BOUNDS = \{\s*min:\s*(\d+),\s*max:\s*(\d+)\s*\}$', admission_text, re.M)
+        queued_bounds = re.search(r'^const QUEUED_BOUNDS = \{\s*min:\s*(\d+),\s*max:\s*(\d+)\s*\}$', admission_text, re.M)
+        active_min, active_max = int(active_bounds.group(1)), int(active_bounds.group(2))
+        queued_min, queued_max = int(queued_bounds.group(1)), int(queued_bounds.group(2))
+
+        transport_text = TENANT_TRANSPORT_TS.read_text(encoding='utf-8')
+        self.assertEqual(odoo_sizing.WEB_MAX_REQUEST_MIB,
+                         int(re.search(r'^const MAX_REQUEST = (\d+) \* 1024 \* 1024$', transport_text, re.M).group(1)))
+        self.assertEqual(odoo_sizing.WEB_MAX_RESPONSE_MIB,
+                         int(re.search(r'^const MAX_RESPONSE = (\d+) \* 1024 \* 1024$', transport_text, re.M).group(1)))
+
+        guard_text = GUARD_JS.read_text(encoding='utf-8')
+        session_queues = re.findall(r"^const (\w+) = createBodyAdmission\('session'\)$", guard_text, re.M)
+        # Two full-body queues (`acquireExternalBody`, `acquireInternalBody`) plus the 8 KiB demo queue (`acquireDemoBody`).
+        self.assertEqual(set(session_queues), {'acquireExternalBody', 'acquireInternalBody', 'acquireDemoBody'})
+        self.assertEqual(odoo_sizing.GUARD_FULL_BODY_QUEUES, len(session_queues) - 1)
+        self.assertEqual(int(re.search(r'^const DEMO_BODY_LIMIT = (\d+)$', guard_text, re.M).group(1)), 8192)
+        self.assertEqual(odoo_sizing.GUARD_MAX_REQUEST_MIB,
+                         int(re.search(r'readBodyBytes\(req, res, publicBodyLimit \?\? (\d+) \* 1024 \* 1024\)',
+                                       guard_text).group(1)))
+
+        session_text = SESSION_ADMISSION_TS.read_text(encoding='utf-8')
+        checks_match = re.search(
+            r"name:\s*'NUXT_SESSION_CHECK_CONCURRENCY',\s*fallback:\s*(\d+),\s*min:\s*(\d+),\s*max:\s*(\d+)",
+            session_text,
+        )
+        checks_min, checks_max = int(checks_match.group(2)), int(checks_match.group(3))
+        for name in odoo_sizing.BOX_PROFILES:
+            tenants = 10 if name == 'staging_12g' else odoo_sizing.DEFAULT_TENANT_CAPACITY
+            admission = odoo_sizing.plan_for_profile(name, tenants=tenants).web_admission
+            with self.subTest(profile=name):
+                self.assertTrue(active_min <= admission.session_active <= active_max)
+                self.assertTrue(queued_min <= admission.session_queued <= queued_max)
+                self.assertTrue(checks_min <= admission.session_check_concurrency <= checks_max)
 
 
 class TestBoxProfiles(unittest.TestCase):
