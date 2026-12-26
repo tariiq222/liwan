@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   InboxAudienceListSchema, InboxAudienceMemberListSchema, InboxAudienceSchema, InboxCampaignListSchema, InboxCampaignPreviewSchema, InboxCampaignRecipientListSchema,
   InboxCampaignSchema, InboxCampaignSettingsSchema, InboxCampaignTestResultSchema, InboxChannelSendingSchema, InboxContactImportResultSchema, InboxContactMarketingSchema,
-  InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationDetailSchema, InboxConversationListSchema,
+  InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationCountsSchema, InboxConversationDetailSchema, InboxConversationListSchema,
   InboxBusinessProfileSchema, InboxChannelAlertListSchema, InboxCostReportSchema, InboxReportBreakdownSchema, InboxReportOverviewSchema,
   InboxTemplateAnalyticsDetailSchema, InboxTemplateAnalyticsListSchema, InboxChannelAutomationSchema, InboxDepartmentListSchema, InboxDepartmentSchema, InboxFlowListSchema,
   InboxFlowPreviewSchema, InboxFlowSchema, InboxFlowSubmissionListSchema, InboxDepartmentWorkingHoursSchema, InboxMessageListSchema, InboxRefSchema,
@@ -62,6 +62,22 @@ describe('inbox audit mock', () => {
     expect(ids('assignee=unassigned')).toEqual(expect.arrayContaining([2, 4]))
     expect(ids('state=resolved')).toEqual([3])
     expect(ids('q=فهد')).toEqual([2])
+  })
+
+  it('serves conversation counts matching the list totals under the same scope and rejects state/assignee', () => {
+    const listTotal = (query: string) => InboxConversationListSchema.parse(call('GET', `/api/v1/inbox/conversations?${query}`).body).total
+    for (const scope of ['', 'channel_kind=whatsapp', 'department_id=2', 'unread=true']) {
+      const withScope = (extra: string) => (scope ? `${scope}&${extra}` : extra)
+      const counts = InboxConversationCountsSchema.parse(call('GET', `/api/v1/inbox/conversations/counts${scope ? `?${scope}` : ''}`).body)
+      expect(counts).toEqual({
+        open: listTotal(withScope('state=open')),
+        pending: listTotal(withScope('state=pending')),
+        unassigned: listTotal(withScope('state=open&assignee=unassigned')),
+        mine: listTotal(withScope('state=open&assignee=me')),
+      })
+    }
+    expect(call('GET', '/api/v1/inbox/conversations/counts?state=open').status).toBe(422)
+    expect(call('GET', '/api/v1/inbox/conversations/counts?assignee=me').status).toBe(422)
   })
 
   it('refuses free text after the window and accepts an approved template', () => {
