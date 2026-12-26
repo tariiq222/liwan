@@ -30,7 +30,7 @@ function mountForm(
   props: { rule?: InboxRule } = {},
   saveImpl?: () => Promise<unknown>,
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
-  channels: { id: number; name: string; provider?: 'twilio'; has_meta?: boolean }[] = [],
+  channels: { id: number; name: string; kind?: 'whatsapp' | 'tiktok'; provider?: 'twilio'; has_meta?: boolean }[] = [],
 ) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -59,6 +59,25 @@ function mountForm(
 }
 
 describe('InboxRuleForm', () => {
+  it('validates TikTok rule replies using TikTok card limits and omits WhatsApp-only matches', async () => {
+    const { state, save } = mountForm({}, undefined, {}, [{ id: 8, name: 'TikTok', kind: 'tiktok' }])
+    state.draft.matchKind = 'order'
+    state.draft.channelId = 8
+    expect(state.draft.matchKind).toBe('contains')
+    state.draft.name = 'TikTok reply'
+    state.draft.keywords = ['hello']
+    state.draft.reply.mode = 'interactive'
+    state.draft.reply.interactive.body = 'a'.repeat(41)
+    state.draft.reply.interactive.buttons = ['OK']
+    expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('flow')
+    expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('order')
+    await state.submit()
+    expect(save).not.toHaveBeenCalled()
+    state.draft.reply.interactive.body = 'hello'
+    await state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ channel_id: 8 }) }))
+  })
+
   it('sends nothing and shows what is missing until the rule is complete', async () => {
     const { state, save } = mountForm()
     expect(state.nameError).toBeUndefined()

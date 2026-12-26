@@ -32,11 +32,13 @@ const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
 const off = computed(() => !hydrated.value || isPending.value || props.readonly)
 // Global rules run in their owning company. The picker also lists visible branches, so the server validates that scope.
+const selectedChannel = computed(() => channels.data.value?.items.find(channel => channel.id === draft.channelId))
+const channelKind = computed(() => selectedChannel.value?.kind ?? 'whatsapp')
 const twilio = computed(() => {
-  const selected = channels.data.value?.items.find(channel => channel.id === draft.channelId)
+  const selected = selectedChannel.value
   return selected?.provider === 'twilio' ? { hasMeta: selected.has_meta === true } : undefined
 })
-const write = computed(() => ruleWrite(draft, twilio.value))
+const write = computed(() => ruleWrite(draft, twilio.value, channelKind.value))
 
 const isText = computed(() => TEXT_MATCH_KINDS.includes(draft.matchKind))
 const ANY = 'any'
@@ -48,6 +50,7 @@ const selectedField = computed(() => inputFields.value.find(field => field.key =
 
 watch(() => draft.channelId, (next, before) => {
   if (next === before) return
+  if (channelKind.value === 'tiktok' && (draft.matchKind === 'flow' || draft.matchKind === 'order')) draft.matchKind = 'contains'
   draft.flowId = null
   draft.flowFieldKey = null
   draft.flowAnswerValue = ''
@@ -87,7 +90,10 @@ const departmentItems = computed(() => [{ value: NONE, label: t('inbox.automatio
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
 const catalogOn = useInboxCatalogEnabled()
 // The cart match belongs to the catalog feature; a stored cart rule keeps its kind.
-const matchItems = computed(() => RULE_MATCH_KINDS.filter(value => value !== 'order' || catalogOn.value || draft.matchKind === 'order').map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
+const matchItems = computed(() => RULE_MATCH_KINDS.filter(value => {
+  if (channelKind.value === 'tiktok' && (value === 'order' || value === 'flow')) return false
+  return value !== 'order' || catalogOn.value || draft.matchKind === 'order'
+}).map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
 const hoursItems = computed(() => RULE_HOURS.map(value => ({ value, label: t(`inbox.automation.rules.hours.${value}`) })))
 const tagItems = computed(() => tags.data.value?.items ?? [])
 
@@ -232,7 +238,7 @@ async function submit() {
       </label>
       <template v-if="draft.replyEnabled">
         <fieldset class="min-w-0" :disabled="props.readonly">
-          <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" :twilio="draft.active ? twilio : undefined" />
+          <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" :kind="channelKind" :twilio="draft.active ? twilio : undefined" />
         </fieldset>
         <UAlert v-if="draft.reply.mode === 'commerce' && !draft.channelId" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('inbox.catalog.picker.allChannelsWarning')" data-testid="inbox-rule-commerce-warning" />
         <p v-if="replyError ?? fieldError('reply')" class="text-sm text-error" role="alert">{{ replyError ?? fieldError('reply') }}</p>

@@ -30,6 +30,8 @@ const id = computed(() => {
 const campaignsOn = useInboxCampaignsEnabled()
 const query = useInboxChannel(id)
 const channel = query.data
+const whatsapp = computed(() => channel.value?.kind === 'whatsapp')
+const pageError = computed(() => id.value === null || (channel.value && !whatsapp.value) ? { status: 404 } : query.error.value)
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
 const { mutate: refresh, isPending: refreshing } = useTestInboxChannel(() => id.value ?? 0)
 const backTo = '/settings/apps/inbox#channels'
@@ -64,14 +66,14 @@ function runRefresh() {
     :back-to="backTo"
     :back-label="t('inbox.settings.channels.title')"
     :loading="id !== null && query.isPending.value"
-    :error="id === null ? { status: 404 } : query.error.value"
+    :error="pageError"
     @retry="hydrated && query.refetch()"
   >
-    <template v-if="channel && manage" #actions>
+    <template v-if="channel && whatsapp && manage" #actions>
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="refreshing" :disabled="!hydrated || refreshing" :label="t(isTwilio ? 'inbox.settings.channels.test' : 'inbox.health.refresh')" data-testid="inbox-health-refresh" @click="runRefresh" />
     </template>
 
-    <template v-if="channel && id">
+    <template v-if="channel && id && whatsapp">
       <InboxChannelTabs :channel-id="id" :kind="channel.kind" />
       <p class="text-sm text-muted" data-testid="inbox-health-checked">{{ checked }}</p>
       <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="providerText(channel.last_error)" data-testid="inbox-channel-error" />

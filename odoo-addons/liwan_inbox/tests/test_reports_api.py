@@ -26,6 +26,32 @@ class TestReportsApi(LiwanInboxCase):
         cls.branch = cls.env['res.company'].create({'name': 'Report branch company'})
         cls.branch_channel = cls.make_channel(phone_id='720000000001', owner_company_id=cls.branch.id)
 
+    def test_report_options_are_minimal_current_company_refs_without_provider_billing(self):
+        tiktok = self.make_tiktok_channel()
+        foreign = self.branch_channel
+        self.login(self.reports_only)
+        response = self.get(f'{BASE}/options?by=channel&limit=200')
+        self.assertEqual(response.status_code, 200, response.text)
+        records = response.json()['items']
+        self.assertIn({'id': tiktok.id, 'name': tiktok.name}, records)
+        self.assertIn({'id': self.channel.id, 'name': self.channel.name}, records)
+        self.assertNotIn(foreign.id, [row['id'] for row in records])
+        self.assertTrue(all(set(row) == {'id', 'name'} for row in records))
+        whatsapp = self.get(f'{BASE}/options?by=channel&kind=whatsapp').json()['items']
+        self.assertNotIn(tiktok.id, [row['id'] for row in whatsapp])
+        self.assertIn(self.channel.id, [row['id'] for row in whatsapp])
+        self.assertError(self.get(f'{BASE}/options?by=agent&kind=whatsapp'), 422, 'invalid')
+        for by in ('department', 'agent'):
+            response = self.get(f'{BASE}/options?by={by}')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(all(set(row) == {'id', 'name'} for row in response.json()['items']))
+        self.assertError(self.get(f'{BASE}/options?by=unknown'), 422, 'invalid')
+        self.login(self.reader_only)
+        self.assertError(self.get(f'{BASE}/options?by=channel'), 403, 'forbidden')
+        self.login(self.reports_only)
+        set_probe_feature(self, key='inbox.reports', enabled=False)
+        self.assertError(self.get(f'{BASE}/options?by=channel'), 403, 'feature_not_included')
+
     def row(self, days_ago, agent=None, department=None, channel=None, **counters):
         return self.env['liwan.inbox.report.day'].create({
             'company_id': self.env.company.id, 'day': self.today - timedelta(days=days_ago), 'channel_id': (channel or self.channel).id,

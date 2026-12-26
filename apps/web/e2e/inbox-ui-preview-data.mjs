@@ -1434,7 +1434,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
     }
     return ok(state.hours)
   }
-  if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, name }) => ({ id, name }))))
+  if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, name, kind, state: channelState, connection }) => ({ id, name, kind, state: channelState, ...(connection.provider === 'twilio' ? { provider: 'twilio', has_meta: false } : {}) }))))
   if (resource === 'rules') return ruleRoute(method, parts, body)
   if (resource === 'departments' && id !== undefined && parts[5] === 'working-hours' && (method === 'GET' || method === 'PUT')) return departmentHoursRoute(method, id, body)
   if (resource === 'departments') {

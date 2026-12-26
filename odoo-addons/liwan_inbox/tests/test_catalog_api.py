@@ -120,6 +120,16 @@ class TestCatalogApi(LiwanCatalogCase):
         self.assertError(response, 422, 'invalid')
         self.assertTrue(self.reload(self.channel).commerce_cart_enabled)
 
+    def test_catalog_manager_can_read_commerce_without_reply_and_support_cannot(self):
+        path = f'/api/v1/inbox/channels/{self.channel.id}/commerce'
+        self.login_user(self.catalog_only)
+        response = self.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['channel_id'], self.channel.id)
+        support = self._capability_user('inbox_commerce_support', 'inbox.channels.manage')
+        self.login_user(support)
+        self.assertError(self.get(path), 403, 'forbidden')
+
     def test_channel_commerce_without_a_catalog_is_empty_and_not_writable(self):
         self.login_user(self.manager)
         data = self.get(f'/api/v1/inbox/channels/{self.channel.id}/commerce').json()

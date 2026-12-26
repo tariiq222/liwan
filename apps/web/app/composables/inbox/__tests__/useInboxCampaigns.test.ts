@@ -2,7 +2,7 @@ import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Options = {
-  queryKey?: unknown; enabled?: unknown; refetchInterval?: unknown; queryFn?: () => unknown; mutationFn?: (input: never) => unknown
+  queryKey?: unknown; enabled?: unknown; refetchInterval?: unknown; queryFn?: (context?: { signal?: AbortSignal }) => unknown; mutationFn?: (input: never) => unknown
   onSuccess?: (data: unknown, input: unknown) => unknown
 }
 const seen: Options[] = []
@@ -27,7 +27,8 @@ const query = (state: string | undefined) => ({ state: { data: state ? { state }
 
 beforeEach(() => {
   seen.length = 0
-  $api.mockClear()
+  $api.mockReset()
+  $api.mockResolvedValue({})
   Object.values(queryClient).forEach(fn => fn.mockClear())
 })
 
@@ -71,10 +72,27 @@ describe('campaign queries', () => {
     expect(Vue.toValue(last().enabled as never)).toBe(false)
   })
 
-  it('reads the campaign channels from the automation channel list a campaigns manager may open', async () => {
+  it('parses Meta and Twilio references and offers only connected WhatsApp channels across every page', async () => {
+    const entries = [
+      { id: 1, name: 'Meta', kind: 'whatsapp', state: 'connected' },
+      { id: 2, name: 'Twilio', kind: 'whatsapp', state: 'connected', provider: 'twilio', has_meta: false },
+      { id: 3, name: 'TikTok', kind: 'tiktok', state: 'connected' },
+      { id: 4, name: 'Disabled', kind: 'whatsapp', state: 'disabled' },
+      { id: 5, name: 'Draft', kind: 'whatsapp', state: 'draft' },
+      { id: 6, name: 'Error', kind: 'whatsapp', state: 'error' },
+    ]
+    $api.mockImplementationOnce(async (_path, options) => (options as { schema: { parse: (v: unknown) => unknown } }).schema.parse({ items: entries.slice(0, 2), total: 6 }))
+    $api.mockImplementationOnce(async (_path, options) => (options as { schema: { parse: (v: unknown) => unknown } }).schema.parse({ items: entries.slice(2), total: 6 }))
     hooks.useInboxCampaignChannels()
-    await last().queryFn!()
-    expect($api).toHaveBeenCalledWith('/api/v1/inbox/automation/channels', expect.anything())
+    const result = await last().queryFn!({})
+    expect(result).toEqual({ items: entries.slice(0, 2), total: 2 })
+    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/automation/channels', expect.objectContaining({ query: { limit: 200, offset: 2 } }))
+  })
+
+  it('propagates channel request failures instead of turning them into empty choices', async () => {
+    $api.mockRejectedValueOnce(new Error('forbidden'))
+    hooks.useInboxCampaignChannels()
+    await expect(last().queryFn!({})).rejects.toThrow('forbidden')
   })
 })
 

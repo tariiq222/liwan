@@ -8,10 +8,12 @@ from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
     api_handler,
+    parse_page,
     requires_capability,
     requires_feature,
 )
 from odoo.addons.liwan_api.serializers.csv_export import safe_cell
+from odoo.addons.liwan_inbox.controllers.agents import reply_agents
 from odoo.addons.liwan_inbox.controllers.helpers import not_found, reject
 from odoo.addons.liwan_inbox.controllers.report_parsing import (
     MAX_TEMPLATE_DAYS,
@@ -22,6 +24,7 @@ from odoo.addons.liwan_inbox.controllers.report_parsing import (
     retention_start,
 )
 from odoo.addons.liwan_inbox.models.access_service import REPORTS_READ
+from odoo.addons.liwan_inbox.serializers.refs import dump_ref
 from odoo.addons.liwan_inbox.serializers.reports import (
     dump_breakdown_row,
     dump_cost_report,
@@ -76,6 +79,35 @@ def sheet(rows):
 
 
 class ReportController(http.Controller):
+
+    @http.route('/api/v1/inbox/reports/options', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature('inbox.enabled', REPORTS_FEATURE, operation='read')
+    @requires_capability(REPORTS_READ)
+    def options(self, **_):
+        """Names for report filters, scoped to the report's current company and independent of provider billing."""
+        args = request.httprequest.args
+        reject_unknown(args, {'by', 'kind', 'limit', 'offset'})
+        by = parse_by(args)
+        kind = args.get('kind')
+        if kind is not None and (by != 'channel' or kind not in ('whatsapp', 'tiktok')):
+            reject('kind filters channel options as whatsapp or tiktok only', 'kind')
+        limit, offset = parse_page(args)
+        if by == 'agent':
+            records = reply_agents().sorted('name')
+            return {'items': [dump_ref(user) for user in records[offset:offset + limit]], 'total': len(records)}
+        if by == 'channel':
+            Model = request.env['liwan.inbox.channel']
+            domain = [('owner_company_id', '=', request.env.company.id)]
+            if kind:
+                domain.append(('kind', '=', kind))
+        else:
+            Model = request.env['liwan.inbox.department']
+            domain = [('company_id', '=', request.env.company.id)]
+        return {
+            'items': [dump_ref(record) for record in Model.search(domain, limit=limit, offset=offset)],
+            'total': Model.search_count(domain),
+        }
 
     @http.route('/api/v1/inbox/reports/overview', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

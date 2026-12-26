@@ -121,7 +121,7 @@ def dump_channel_work(channel):
     Nothing an administrator sees (provider ids, secrets, health) belongs in this reference list.
     """
     return {
-        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'department': dump_ref(channel.department_id),
+        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'department': dump_ref(channel.department_id) if channel.department_id.has_access('read') else None,
         **dump_channel_provider(channel),
     }
 

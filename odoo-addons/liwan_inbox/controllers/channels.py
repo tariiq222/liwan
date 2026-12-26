@@ -22,6 +22,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     unique_as_invalid,
 )
 from odoo.addons.liwan_inbox.models.access_service import (
+    CATALOG_MANAGE,
     MANAGE_AUTOMATION,
     MANAGE_CHANNELS,
     MANAGE_FLOWS,
@@ -30,6 +31,7 @@ from odoo.addons.liwan_inbox.models.access_service import (
 )
 from odoo.addons.liwan_inbox.models.constants import (
     AUTOMATION_FEATURE,
+    CATALOG_FEATURE,
     CHANNEL_FEATURES,
     CHANNEL_USES,
     FLOWS_FEATURE,
@@ -48,7 +50,7 @@ from odoo.addons.liwan_inbox.serializers.settings import (
 
 # The channels a page may pick from, by the capability and feature that give a user work on them (reading conversations included).
 WORK_SCOPES = (
-    (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, TEMPLATES_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE),
+    (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, TEMPLATES_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE), (CATALOG_MANAGE, CATALOG_FEATURE),
 )
 META_FIELDS = {'meta_connection_id', 'meta_phone_number_id'}
 CREATE_FIELDS = {'name', 'kind', 'department_id', 'connection_id', 'phone_number_id'} | META_FIELDS
@@ -172,7 +174,7 @@ class ChannelController(http.Controller):
     @http.route('/api/v1/inbox/channels/work', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('inbox.enabled', operation='read')
-    @requires_capability(READ, MANAGE_TEMPLATES, MANAGE_FLOWS, MANAGE_AUTOMATION, match='any')
+    @requires_capability(READ, MANAGE_TEMPLATES, MANAGE_FLOWS, MANAGE_AUTOMATION, CATALOG_MANAGE, match='any')
     def list_work_channels(self, **_):
         """The channels the caller works on (conversations, templates, forms or automation), as minimal references.
 

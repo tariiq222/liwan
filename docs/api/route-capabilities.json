@@ -5621,7 +5621,8 @@
         "inbox.conversations.read",
         "inbox.templates.manage",
         "inbox.flows.manage",
-        "inbox.automation.manage"
+        "inbox.automation.manage",
+        "inbox.catalog.manage"
       ],
       "capability_match": "any",
       "capability_source": "decorator",
@@ -5678,9 +5679,10 @@
       "addon": "liwan_inbox",
       "auth": "user",
       "capability_keys": [
-        "inbox.conversations.reply"
+        "inbox.conversations.reply",
+        "inbox.catalog.manage"
       ],
-      "capability_match": "all",
+      "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
@@ -6174,6 +6176,21 @@
         "inbox.reports"
       ],
       "handler": "export",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inbox/reports/options": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.reports.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.reports"
+      ],
+      "handler": "options",
       "no_capability_reason": null
     },
     "GET /api/v1/inbox/reports/overview": {

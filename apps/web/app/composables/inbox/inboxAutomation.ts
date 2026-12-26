@@ -169,7 +169,7 @@ export function ruleToDraft(rule: InboxRule): RuleDraft {
 }
 
 /** The write body for a draft: keywords only for a text match, the option id only for an option match, and a form (with optional field/answer pair) only for a flow match. */
-export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentOptions): Record<keyof InboxRuleWrite, unknown> {
+export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): Record<keyof InboxRuleWrite, unknown> {
   const text = TEXT_MATCH_KINDS.includes(draft.matchKind)
   const isFlow = draft.matchKind === 'flow'
   const flowFieldKey = isFlow && draft.flowFieldKey ? draft.flowFieldKey : null
@@ -182,7 +182,7 @@ export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentO
     flow_field_key: flowFieldKey,
     flow_answer_value: flowAnswerValue,
     hours: draft.hours, stop: draft.stop,
-    reply: draft.replyEnabled ? buildAutoContent(draft.reply, 'whatsapp', draft.active ? twilio : undefined) : null,
+    reply: draft.replyEnabled ? buildAutoContent(draft.reply, kind, draft.active ? twilio : undefined) : null,
     resolve: draft.resolve, department_id: draft.departmentId, assignee_id: draft.assigneeId, tag_ids: draft.tagIds, priority: draft.priority,
   }
 }
@@ -215,8 +215,8 @@ export function formatFlowRuleCondition(
 }
 
 /** The write body, or null while the draft is incomplete; a reply that is switched on but cannot be built is never sent as "no reply". */
-export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions): InboxRuleWrite | null {
-  const candidate = ruleWriteCandidate(draft, twilio)
+export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): InboxRuleWrite | null {
+  const candidate = ruleWriteCandidate(draft, twilio, kind)
   if (draft.replyEnabled && candidate.reply === null) return null
   const parsed = InboxRuleWriteSchema.safeParse(candidate)
   return parsed.success ? parsed.data : null

@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   InboxAudienceListSchema, InboxAudienceMemberListSchema, InboxAudienceSchema, InboxCampaignListSchema, InboxCampaignPreviewSchema, InboxCampaignRecipientListSchema,
   InboxCampaignSchema, InboxCampaignSettingsSchema, InboxCampaignTestResultSchema, InboxChannelSendingSchema, InboxContactImportResultSchema, InboxContactMarketingSchema,
-  InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationDetailSchema, InboxConversationListSchema,
+  InboxAutomationChannelListSchema, InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationDetailSchema, InboxConversationListSchema,
   InboxBusinessProfileSchema, InboxChannelAlertListSchema, InboxCostReportSchema, InboxReportBreakdownSchema, InboxReportOverviewSchema,
   InboxTemplateAnalyticsDetailSchema, InboxTemplateAnalyticsListSchema, InboxChannelAutomationSchema, InboxDepartmentListSchema, InboxDepartmentSchema, InboxFlowListSchema,
-  InboxFlowPreviewSchema, InboxFlowSchema, InboxFlowSubmissionListSchema, InboxDepartmentWorkingHoursSchema, InboxMessageListSchema, InboxRefSchema,
+  InboxFlowPreviewSchema, InboxFlowSchema, InboxFlowSubmissionListSchema, InboxDepartmentWorkingHoursSchema, InboxMessageListSchema, InboxRefSchema, InboxRefListSchema,
   InboxRuleListSchema, InboxRuleSchema, InboxRuleTestResultSchema, InboxWorkingHoursSchema, InboxMessageSchema, InboxSettingsSchema, InboxAgentListSchema, InboxAgentSchema, InboxAgentShiftsSchema,
   InboxTagListSchema, InboxTemplateListSchema, InboxTemplateSchema, InboxCatalogItemListSchema, InboxCatalogItemSchema, InboxCatalogListSchema,
   InboxCatalogPickItemListSchema, InboxCatalogSchema, InboxChannelCommerceSchema,
@@ -298,7 +298,7 @@ describe('inbox audit mock', () => {
       expect(InboxWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/working-hours').body).days.length).toBeGreaterThan(0)
       expect(InboxDepartmentWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/departments/1/working-hours').body).working_hours).toBeNull()
       expect(InboxChannelAutomationSchema.parse(call('GET', '/api/v1/inbox/channels/1/automation').body).welcome.enabled).toBe(true)
-      expect(call('GET', '/api/v1/inbox/automation/channels').body).toEqual({ items: [{ id: 1, name: 'واتساب الاستقبال' }, { id: 2, name: 'تيك توك العيادة' }], total: 2 })
+      expect(InboxAutomationChannelListSchema.parse(call('GET', '/api/v1/inbox/automation/channels').body)).toEqual({ items: [{ id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected' }, { id: 2, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error' }], total: 2 })
       expect(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: 'x' }).status).toBe(422)
       expect(InboxRuleListSchema.parse(call('GET', '/api/v1/inbox/rules').body).total).toBe(2)
       const messages = InboxMessageListSchema.parse(call('GET', '/api/v1/inbox/conversations/1/messages?limit=100').body).items
@@ -546,6 +546,16 @@ describe('inbox audit mock', () => {
 
   describe('reports', () => {
     const RANGE = 'from=2026-10-01&to=2026-10-30'
+
+    it('serves paginated minimal report filter references without a date or billing query', () => {
+      const channels = InboxRefListSchema.parse(call('GET', '/api/v1/inbox/reports/options?by=channel').body)
+      expect(channels.items.map(item => item.id)).toEqual([1, 2])
+      const whatsapp = InboxRefListSchema.parse(call('GET', '/api/v1/inbox/reports/options?by=channel&kind=whatsapp').body)
+      expect(whatsapp.items.map(item => item.id)).toEqual([1])
+      for (const by of ['department', 'agent']) {
+        expect(InboxRefListSchema.parse(call('GET', `/api/v1/inbox/reports/options?by=${by}&limit=1`).body).items).toHaveLength(1)
+      }
+    })
 
     it('serves an overview that is contract-valid, with the previous period, a daily series and consistent buckets', () => {
       const overview = InboxReportOverviewSchema.parse(call('GET', `/api/v1/inbox/reports/overview?${RANGE}`).body)

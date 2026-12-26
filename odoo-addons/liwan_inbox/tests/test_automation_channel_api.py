@@ -85,7 +85,7 @@ class TestChannelAutomationApi(AutomationCase):
     def test_the_channel_lookup_lists_references_only(self):
         body = self.get(f'{BASE}/automation/channels').json()
         self.assertEqual(body['total'], len(body['items']))
-        self.assertIn({'id': self.channel.id, 'name': self.channel.name}, body['items'])
+        self.assertIn({'id': self.channel.id, 'name': self.channel.name, 'kind': self.channel.kind, 'state': self.channel.state}, body['items'])
 
     def test_departments_tags_and_agents_can_be_listed_for_the_rule_forms(self):
         for path in ('departments', 'tags', 'agents'):
