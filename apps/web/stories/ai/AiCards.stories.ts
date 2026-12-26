@@ -5,6 +5,7 @@ import AiHandoffLine from '../../app/components/ai/AiHandoffLine.vue'
 import AiLimitNotice from '../../app/components/ai/AiLimitNotice.vue'
 import AiRecordCards from '../../app/components/ai/AiRecordCards.vue'
 import AiToolTrace from '../../app/components/ai/AiToolTrace.vue'
+import AiWithheldLine from '../../app/components/ai/AiWithheldLine.vue'
 import { storyContext } from '../support/context'
 
 const page = storyContext('apps/web/app/pages/ai/index.vue')
@@ -52,6 +53,11 @@ export const ConfirmUnavailable: Story = {
 export const Handoff: Story = {
   name: 'تحويل إلى وكيل متخصص',
   render: wrap({ AiHandoffLine }, '<AiHandoffLine name="وكيل الموارد البشرية" />'),
+}
+
+export const Withheld: Story = {
+  name: 'حجب بيانات حساسة: من الرسالة ومن القراءة',
+  render: wrap({ AiWithheldLine }, '<AiWithheldLine source="message" /><AiWithheldLine source="tool" />'),
 }
 
 export const DraftPending: Story = {

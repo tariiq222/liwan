@@ -44,7 +44,7 @@ class TestAiKnowledgeResolve(AiProbe, LiwanApiCase):
         })
 
     def test_chunks_are_numbered_from_zero_as_the_indexer_queues_them(self):
-        partner = self._partner(name='Long', comment='<p>' + ' '.join(['detail'] * 1200) + '</p>')
+        partner = self._partner(name='Long', ref=' '.join(['detail'] * 1200))
         chunks = record_chunks(partner, PROBE_SOURCE)
         self.assertGreater(len(chunks), 1)
         items = self._resolve([self._ref(partner, 1), self._ref(partner, 0)]).json()['items']

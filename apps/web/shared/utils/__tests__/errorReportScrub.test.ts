@@ -23,6 +23,18 @@ describe('error report scrub', () => {
     expect(scrubbed.breadcrumbs).toEqual([{ category: 'ui', message: withheld }])
   })
 
+  it('withholds values only: a sentence with a sensitive term stays in the report', () => {
+    const text = `الموظف مريض وهويته ${CITIZEN_ID}. the patient record failed to load`
+    const kept = 'الموظف مريض وهويته [national_id withheld]. the patient record failed to load'
+    const scrubbed = scrubEvent(eventWith({
+      message: text,
+      exception: { values: [{ type: 'Error', value: text }] },
+      breadcrumbs: [{ category: 'ui', message: text }],
+    }), context)
+    expect(scrubReportText(text)).toBe(kept)
+    expect([scrubbed.message, scrubbed.exception?.values?.[0]?.value, scrubbed.breadcrumbs?.[0]?.message]).toEqual([kept, kept, kept])
+  })
+
   it('keeps only the method, the route and the user agent of a request, without query, cookies or body', () => {
     const scrubbed = scrubEvent(eventWith({
       request: {

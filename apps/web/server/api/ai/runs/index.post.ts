@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { createEventStream, getCookie } from 'h3'
 import { AI_MESSAGE_MAX, AiStartRequestSchema } from '@liwan/contracts'
-import { audit, relay } from '../../../utils/ai/pump'
+import { audit, relay, withheldEvents } from '../../../utils/ai/pump'
 import { serviceFetch } from '../../../utils/ai/upstream'
 import { runLocale } from '../../../utils/ai/runLocale'
 import { assertRunnable, runPolicy } from '../../../utils/ai/policy'
@@ -24,8 +24,9 @@ export default defineEventHandler(async (event) => {
   const started = continued ? await conversationMode(event, continued) : null
   const session = await runSession(event, started ?? mode ?? 'assistant')
   await assertRunnable(event, session)
-  // The outbound data policy (spec 2026-11-04 §6.12): identity numbers, IBANs and card numbers leave withheld, phone numbers
-  // and emails as tokens. Both can be longer than the value they replace, so the message is measured again before anything is counted.
+  // The outbound data policy (spec 2026-11-04 §6.12): sentences with a sensitive term, identity numbers, IBANs and card numbers
+  // leave withheld, phone numbers and emails as tokens. Any of them can be longer than what it replaces, so the message is
+  // measured again before anything is counted.
   const outbound = protectText(message, session.tokenKey)
   if (outbound.length > AI_MESSAGE_MAX) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'the message is too long once sensitive values are protected', field: 'message' } })
   // This server names a new run, so its first `message` audit already carries the run id and the message is still counted before the service is reached.
@@ -44,5 +45,5 @@ export default defineEventHandler(async (event) => {
     tenant: session.owner.tenant, user_ref: session.owner.user, locale, message: outbound,
     context: context ?? null, tools: session.tools, agents: session.agents, company: session.company, limits: session.limits, policy, turn_id: turn.id, ...(continued ? { run_id: continued } : { new_run_id: runId }),
   })
-  return relay(event, session, createEventStream(event), response, { runId })
+  return relay(event, session, createEventStream(event), response, { runId, preface: withheldEvents('message', outbound) })
 })
