@@ -125,7 +125,7 @@ class LiwanSubscriptionActions(models.Model):
         external_ref = clean_text(values.get('external_ref'), 'external_ref', REF_MAX)
         self._liwan_check_external_ref(external_ref, company)
         lines = self._liwan_line_values(values['lines'], partner, company)
-        seller = self._liwan_seller(values.get('user_id'), company)
+        seller = self._liwan_seller(values.get('user_id'), company, partner=partner)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
             'user_id': seller.id, 'external_ref': external_ref, **self._liwan_clean_workspace_terms(values),
@@ -140,15 +140,32 @@ class LiwanSubscriptionActions(models.Model):
         return subscription
 
     @api.model
-    def _liwan_seller(self, user_id, company):
-        """The salesperson: the caller, or the internal user ``user_id`` names when they belong to ``company`` and read
-        its subscriptions (422 on ``user_id`` otherwise)."""
-        if user_id is None:
-            return self.env.user
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1)
-        if not user or not self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
-            invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
-        return user
+    def _liwan_valid_seller(self, user_id, company):
+        """The internal user ``user_id`` names when they belong to ``company`` and read its subscriptions, else empty."""
+        user = self.env['res.users'].search(
+            [('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1,
+        )
+        if user and self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
+            return user
+        return self.env['res.users']
+
+    @api.model
+    def _liwan_seller(self, user_id, company, partner=None):
+        """The salesperson: when ``user_id`` is given, that internal user in ``company`` who reads its subscriptions
+        (422 on ``user_id`` otherwise); when omitted, the customer's responsible user if they pass the same rule,
+        otherwise the caller."""
+        if user_id is not None:
+            user = self._liwan_valid_seller(user_id, company)
+            if not user:
+                invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
+            return user
+        if partner and partner.user_id:
+            if partner.user_id == self.env.user:
+                return self.env.user
+            seller = self._liwan_valid_seller(partner.user_id.id, company)
+            if seller:
+                return seller
+        return self.env.user
 
     # ---- the state ----
 
