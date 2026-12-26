@@ -40,13 +40,17 @@ const SPACED = ' '
 const APART = '~'
 const STOPPED = '|'
 const SIGN = `[${SPACED}${APART}${STOPPED}]`
-// What a word inside an issued token reads as: a word no term holds.
+// What may stand between two words of an ordinary phrase, of an English term and of an Arabic term.
+const BETWEEN_ORDINARY = `${SPACED}+`
+const BETWEEN_ENGLISH = `[${SPACED}${APART}]+`
+const BETWEEN_ARABIC = `${BETWEEN_ENGLISH}(?:[^${SPACED}${APART}${STOPPED}]+${BETWEEN_ENGLISH}){0,2}`
+// What an issued token reads as, whatever its payload: one word that no term holds.
 const ISSUED_WORD = '0'
 
 const PREFIX = '(?:[وف]?(?:لل|[بكل]?(?:ال)?))'
 const PRONOUN = '(?:هما|كما|ها|هم|هن|كم|كن|نا|ي|ك|ه)'
-const PLURAL = '(?:ان|ون|ين|ات)'
-const ENDING = `(?:${PLURAL}${PRONOUN}?|${PRONOUN}|ا)`
+const PLURAL = '(?:ت?ان|ون|ت?ين|ات)'
+const ENDING = `(?:${PLURAL}${PRONOUN}?|ت?${PRONOUN}|ا|وا|ت)`
 
 function normalise(word: string): string {
   const letters = word.normalize('NFKD').replace(/\P{L}/gu, '').replaceAll(TATWEEL, '')
@@ -56,7 +60,7 @@ function normalise(word: string): string {
 /** The pattern of one word of a term after its prefix, from the way it is written. */
 function wordPattern(written: string): string {
   const word = normalise(written)
-  if (/^[a-z]+$/.test(word)) return word
+  if (/^[a-z]+$/.test(word)) return `${word}(?:s|es)?`
   const stem = word.slice(0, -1)
   const last = written.at(-1)
   if (last === 'ة') return `${stem}(?:ه|ت${ENDING}|ات${PRONOUN}?)`
@@ -66,18 +70,20 @@ function wordPattern(written: string): string {
 }
 
 /**
- * The sign before any of `phrases`, which group 1 holds: its words apart by the signs of `between`. Only the sign is consumed,
- * so a match hides none that starts at a later word; of the phrases that start at one word, the one with the most words is taken.
+ * The sign before any of `phrases`, which group 1 holds. `between` is what may part the words of a phrase. Only the sign is
+ * consumed, so a match hides none that starts at a later word; of the phrases that start at one word, the one with the most
+ * words is taken.
  */
-function phrasesPattern(phrases: string[], between: string): RegExp {
-  const patterns = phrases.map(phrase => ({ phrase, words: phrase.split(' ') }))
+function phrasesPattern(phrases: { phrase: string; between: string }[]): RegExp {
+  const patterns = phrases.map(({ phrase, between }) => ({ phrase, between, words: phrase.split(' ') }))
     .sort((left, right) => right.words.length - left.words.length || right.phrase.length - left.phrase.length)
-    .map(({ words }) => words.map(wordPattern).join(`[${between}]+${PREFIX}`))
+    .map(({ words, between }) => words.map(wordPattern).join(between + PREFIX))
   return new RegExp(`${SIGN}(?=(${PREFIX}(?:${patterns.join('|')}))(?:${SIGN}|$))`, 'g')
 }
 
-const TERMS = phrasesPattern(Object.values(listed.terms).flatMap(({ ar, en }) => [...ar, ...en]), SPACED + APART)
-const ORDINARY = phrasesPattern(listed.ordinary, SPACED)
+const apartBy = (between: string) => (phrase: string) => ({ phrase, between })
+const TERMS = phrasesPattern(Object.values(listed.terms).flatMap(({ ar, en }) => [...ar.map(apartBy(BETWEEN_ARABIC)), ...en.map(apartBy(BETWEEN_ENGLISH))]))
+const ORDINARY = phrasesPattern(listed.ordinary.map(apartBy(BETWEEN_ORDINARY)))
 
 function signOf(gap: string): string {
   if (HAS_STOP.test(gap)) return STOPPED
@@ -113,11 +119,13 @@ function termSpans(text: string, issued: Span[], wordShape: RegExp): Span[] {
   for (const { 0: written, index: start } of text.matchAll(wordShape)) {
     const end = start + written.length
     while (token < issued.length && issued[token]!.end <= start) token += 1
-    let word = ISSUED_WORD
-    if (token === issued.length || start < issued[token]!.start) {
-      word = known.get(written) ?? normalise(written)
-      known.set(written, word)
+    const inside = issued[token] !== undefined && start >= issued[token]!.start
+    if (inside && previous > issued[token]!.start) {
+      previous = end
+      continue
     }
+    const word = inside ? ISSUED_WORD : known.get(written) ?? normalise(written)
+    if (!inside) known.set(written, word)
     const part = signOf(text.slice(previous, start)) + word
     words.push({ start, end })
     offsets.push(length)

@@ -10,9 +10,10 @@ holds the cases both are tested against. How a term is found:
 * A word is a run of letters of one script, Arabic or not, with the marks inside it. It is compared by its letters alone:
   compatibility forms unfolded, diacritics, tatweel and invisible characters dropped, lowercase, and one letter for the
   forms people mix up (alef maqsura and ya, ta marbuta and ha, the Persian ya and kaf).
-* An Arabic word takes the prefixes, the number and case endings and the pronoun suffixes. A final ة, ى or ء changes before
-  a suffix as Arabic writes it.
-* The words of a term may be apart by anything but the end of a sentence; a line break between them is not one.
+* An Arabic word takes the prefixes, the number, case and verb endings and the pronoun suffixes. A final ة, ى or ء changes
+  before a suffix as Arabic writes it. An English word takes a plural s or es; any other form is listed.
+* Between the words of a term may stand spaces, punctuation and line breaks, never the end of a sentence. Between those of an
+  Arabic term may also stand up to two other words, since Arabic names the person there: «حالة أحمد الصحية».
 * An invisible character (zero-width space or joiner, direction mark) may stand inside a word or in place of the space between
   two: the text is read both ways, and a term found in either reading counts.
 * A term that lies whole inside an ordinary phrase of the list, with only spaces between the words of the phrase, is no term.
@@ -65,11 +66,15 @@ _SENTENCE_END = re.compile(rf'{_LINE_BREAK}|{_SENTENCE_STOP.pattern}')
 # something else, or the end of a sentence.
 _SPACED, _APART, _STOPPED = ' ', '~', '|'
 _SIGN = f'[{_SPACED}{_APART}{_STOPPED}]'
+# What may stand between two words of an ordinary phrase, of an English term and of an Arabic term.
+_BETWEEN_ORDINARY = f'{_SPACED}+'
+_BETWEEN_ENGLISH = f'[{_SPACED}{_APART}]+'
+_BETWEEN_ARABIC = f'{_BETWEEN_ENGLISH}(?:[^{_SPACED}{_APART}{_STOPPED}]+{_BETWEEN_ENGLISH}){{0,2}}'
 
 _PREFIX = '(?:[وف]?(?:لل|[بكل]?(?:ال)?))'
 _PRONOUN = '(?:هما|كما|ها|هم|هن|كم|كن|نا|ي|ك|ه)'
-_PLURAL = '(?:ان|ون|ين|ات)'
-_ENDING = f'(?:{_PLURAL}{_PRONOUN}?|{_PRONOUN}|ا)'
+_PLURAL = '(?:ت?ان|ون|ت?ين|ات)'
+_ENDING = f'(?:{_PLURAL}{_PRONOUN}?|ت?{_PRONOUN}|ا|وا|ت)'
 
 
 def _normalise(word):
@@ -81,7 +86,7 @@ def _word_pattern(written):
     """The pattern of one word of a term after its prefix, from the way it is written."""
     word = _normalise(written)
     if word.isascii():
-        return word
+        return f'{word}(?:s|es)?'
     stem, last = word[:-1], written[-1]
     if last == 'ة':
         return f'{stem}(?:ه|ت{_ENDING}|ات{_PRONOUN}?)'
@@ -92,23 +97,27 @@ def _word_pattern(written):
     return f'{word}{_ENDING}?'
 
 
-def _phrases_pattern(phrases, between):
-    """The sign before any of ``phrases``, which group 1 holds: its words apart by the signs of ``between``.
+def _phrases_pattern(phrases):
+    """The sign before any of ``phrases``, which group 1 holds. Each is ``(phrase, between)``: its words, and what may part them.
 
     Only the sign is consumed, so a match hides none that starts at a later word; of the phrases that start at one word, the
     one with the most words is taken.
     """
     patterns = (
-        f'[{between}]+{_PREFIX}'.join(map(_word_pattern, phrase.split()))
-        for phrase in sorted(phrases, key=lambda phrase: (len(phrase.split()), len(phrase)), reverse=True)
+        f'{between}{_PREFIX}'.join(map(_word_pattern, phrase.split()))
+        for phrase, between in sorted(phrases, key=lambda item: (len(item[0].split()), len(item[0])), reverse=True)
     )
     return re.compile(f'{_SIGN}(?=({_PREFIX}(?:{"|".join(patterns)}))(?:{_SIGN}|$))')
 
 
 def _read_patterns():
     listed = json.loads(_TERMS_FILE.read_text(encoding='utf-8'))
-    terms = [term for languages in listed['terms'].values() for written in languages.values() for term in written]
-    return _phrases_pattern(terms, _SPACED + _APART), _phrases_pattern(listed['ordinary'], _SPACED)
+    between = {'ar': _BETWEEN_ARABIC, 'en': _BETWEEN_ENGLISH}
+    terms = [
+        (term, between[language])
+        for languages in listed['terms'].values() for language, written in languages.items() for term in written
+    ]
+    return _phrases_pattern(terms), _phrases_pattern([(phrase, _BETWEEN_ORDINARY) for phrase in listed['ordinary']])
 
 
 _TERMS, _ORDINARY = _read_patterns()

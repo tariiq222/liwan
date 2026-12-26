@@ -33,6 +33,8 @@ describe('sentence scan', () => {
     ['terms across ordinary phrases and invisible characters', 'علاج المشكلة\u200bالصحية '],
     ['one-letter words apart by invisible characters', 'a\u200b'],
     ['invisible characters', '\u200b'],
+    ['the first word of many two-word terms', 'حالة '],
+    ['the first word of many terms and a name', 'حالة أحمد '],
     ['one long word', 'م'],
     ['marks inside a word', 'م\u064e'],
     ['spaces', ' '],

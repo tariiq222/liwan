@@ -153,6 +153,15 @@ describe('outbound data policy content scan', () => {
     expect(protectText(sent, KEY)).toBe(sent)
   })
 
+  it('withholds a sentence that names a person by email or phone between the words of a term', () => {
+    for (const person of ['ahmed.ali@example.sa', '0551234567', 'أحمد 0551234567']) {
+      const sent = protectText(`ملف ${person} الطبي. العقد جاهز`, KEY)
+      expect(sent, person).toBe('[sensitive text withheld] العقد جاهز')
+      expect(protectText(sent, KEY)).toBe(sent)
+    }
+    expect(protectText(`ملف ${protectText('ahmed.ali@example.sa', KEY)} الطبي`, KEY)).toBe('[sensitive text withheld]')
+  })
+
   it('protects 200 KB of sentences in linear time', () => {
     const started = performance.now()
     protectText('الموظف مريض اليوم. اتصل على 0551234567 غدا. '.repeat(4_500), KEY)

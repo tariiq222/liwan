@@ -51,9 +51,13 @@ class TestOutboundTerms(TransactionCase):
                 self.assertEqual(protect_outbound(f'{text} today. The plan is ready'), f'{MARKER} The plan is ready')
                 self.assertEqual(protect_outbound(f'{MARKER} The plan is ready'), f'{MARKER} The plan is ready')
 
+    def test_an_email_between_the_words_of_a_term_hides_nothing(self):
+        self.assertEqual(protect_outbound('ملف ahmed.ali@example.sa الطبي. العقد جاهز'), f'{MARKER} العقد جاهز')
+
     def test_a_long_text_is_scanned_in_linear_time(self):
         for text in ('مراجعة عقد الصيانة قبل نهاية الأسبوع. ' * 5_000, 'مريض\n' * 40_000, 'a' * 200_000, '.' * 200_000,
                      '.a' * 100_000, 'credit ' * 29_000, 'حالة ' + 'ـ ' * 100_000, 'و\u064e' * 100_000,
+                     'حالة ' * 40_000, 'حالة أحمد ' * 20_000, 'غير معروف ' * 20_000, 'حالة ' + 'م' * 200_000,
                      'علاج المشكلة\u200bالصحية ' * 9_000, '\u200b' * 200_000, 'a\u200b' * 100_000):
             with self.subTest(text[:20]):
                 started = time.monotonic()
