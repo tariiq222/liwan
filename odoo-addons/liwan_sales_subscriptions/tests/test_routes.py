@@ -36,7 +36,7 @@ class TestDealRoutes(DealCase):
                 self.assertEqual(saved, {
                     'terms': {
                         'cycle': 'monthly', 'founding_ends_on': '2025-03-24', 'admin_name': 'Sara',
-                        'admin_login': 'sara@rowad.example.sa', 'currency': 'SAR',
+                        'admin_login': 'sara@rowad.example.sa', 'workspace_slug': None, 'currency': 'SAR',
                         'lines': [{'product_id': self.seats.id, 'name': 'Seats', 'quantity': 3.0, 'unit_price': 100.0}],
                     },
                     'problem': None, 'subscription': None,
@@ -52,12 +52,35 @@ class TestDealRoutes(DealCase):
         self.assertEqual((body['terms']['admin_name'], body['terms']['admin_login'], body['problem']), (None, None, None))
         self.assertEqual(body['subscription'], {'id': subscription.id, 'reference': subscription.reference, 'status': 'founding'})
 
+    def test_the_chosen_address_reaches_the_subscription_and_leaves_the_order(self):
+        order = self.plain_draft()
+        saved = self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body(workspace_slug=' Rowad '))
+        self.assertEqual((saved['terms']['workspace_slug'], saved['problem']), ('rowad', None))
+        self.assertFalse(order.copy().liwan_subscription_workspace_slug)
+        self.act(self.seller, order.id, 'confirm')
+        self.assertEqual(self.opened(order).workspace_slug, 'rowad')
+        self.assertIsNone(self.ask(self.seller, 'GET', self.terms_url(order))['terms']['workspace_slug'])
+        self.assertFalse(order.liwan_subscription_workspace_slug)
+
+    def test_terms_saved_without_an_address_drop_the_one_chosen_before(self):
+        order = self.plain_draft()
+        for body in (self.terms_body(), self.terms_body(workspace_slug=None)):
+            self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body(workspace_slug='rowad'))
+            self.assertIsNone(self.ask(self.seller, 'PUT', self.terms_url(order), body)['terms']['workspace_slug'])
+
+    def test_a_quotation_with_an_older_login_asks_for_its_terms_again(self):
+        order = self.draft_deal()
+        order.liwan_subscription_admin_login = 'sara'
+        self.assertEqual(self.ask(self.seller, 'GET', self.terms_url(order))['problem']['reason'], 'administrator_missing')
+        self.assertIsNone(self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body())['problem'])
+
     def test_a_body_is_refused_on_its_field(self):
         order = self.plain_draft()
         yesterday = fields.Date.to_string(self.today - timedelta(days=1))
         for field, value in (
             ('cycle', 'weekly'), ('founding_ends_on', yesterday), ('founding_ends_on', None), ('admin_name', '  '),
-            ('admin_login', 'two words'), ('admin_login', 7), ('customer_id', 5),
+            ('admin_login', 'two words'), ('admin_login', 'sara'), ('admin_login', 7), ('workspace_slug', 'a_b'), ('workspace_slug', 7),
+            ('customer_id', 5),
         ):
             with self.subTest(field=field, value=value):
                 response = self.api_as(self.seller, 'PUT', self.terms_url(order), self.terms_body(**{field: value}))
@@ -185,7 +208,7 @@ class TestDealExport(DealCase):
 
     def test_the_tenant_export_carries_the_terms_of_the_orders_that_have_them(self):
         self.quotation()
-        draft = self.draft_deal()
+        draft = self.draft_deal(liwan_subscription_workspace_slug='rowad')
         opened = self.accepted(self.deal())
         dataset = next(
             item for item in self.env['liwan.tenant.export.hooks']._liwan_export_datasets() if item['key'] == 'sales_subscription_terms'
@@ -193,6 +216,6 @@ class TestDealExport(DealCase):
         self.assertEqual(dataset['app'], 'sales')
         rows = {row[0]: row[1:] for row in dataset['rows'](0, 100)[0]}
         day = self.today + timedelta(days=14)
-        self.assertEqual(rows[draft.id], ['monthly', day, 'Sara', 'sara@rowad.example.sa', None])
-        self.assertEqual(rows[opened.id], ['monthly', day, None, None, opened.liwan_subscription_id.id])
+        self.assertEqual(rows[draft.id], ['monthly', day, 'Sara', 'sara@rowad.example.sa', 'rowad', None])
+        self.assertEqual(rows[opened.id], ['monthly', day, None, None, None, opened.liwan_subscription_id.id])
         self.assertEqual(set(rows), set(self.env['sale.order'].search([('liwan_subscription_cycle', '!=', False)]).ids))
