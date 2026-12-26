@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { FinanceZatcaStatus } from '@liwan/contracts'
+import { ApiError } from '@/composables/useApi'
 import { useSetZatcaMode } from '@/composables/finance/useFinanceZatca'
 import { confirmationName, modeErrorLink, modeRequest, nextModes, staleTestDocuments } from './zatcaModeSwitch'
 import { zatcaErrorMessage } from './zatcaOnboarding'
@@ -29,7 +30,15 @@ const request = computed(() => target.value
   ? modeRequest(target.value, confirmation.value, acknowledged.value, { count: testDocumentsCount.value, acknowledged: testDocumentsAcknowledged.value })
   : null)
 const note = computed(() => props.mode === 'prod' ? 'locked' : props.editable ? 'resetNote' : 'rootOnly')
-const link = computed(() => modeErrorLink(failure.value))
+const branchFailure = computed(() => {
+  if (!(failure.value instanceof ApiError)) return null
+  const branch = failure.value.details?.branch
+  if (!branch || typeof branch !== 'object' || !('name' in branch) || typeof branch.name !== 'string') return null
+  const correction = failure.value.code === 'company_profile_incomplete' ? 'branchCompany'
+    : failure.value.code === 'zatca_backlog_pending' ? 'branchBacklog' : null
+  return correction ? { name: branch.name, correction } : null
+})
+const link = computed(() => branchFailure.value ? null : modeErrorLink(failure.value))
 
 // The count on the page follows the server; an acknowledgement belongs to the count the user saw.
 watch(() => props.testDocuments, count => setTestDocuments(count))
@@ -97,9 +106,10 @@ async function submit() {
         <p data-testid="finance-zatca-test-documents-count">{{ t('financeGovernance.zatca.environment.testDocuments.count', { count: testDocumentsCount }, testDocumentsCount) }}</p>
         <UCheckbox v-model="testDocumentsAcknowledged" :label="t('financeGovernance.zatca.environment.testDocuments.acknowledge', { count: testDocumentsCount }, testDocumentsCount)" :disabled="!hydrated || isPending || confirming" data-testid="finance-zatca-test-documents-acknowledge" />
       </div>
-      <UAlert v-if="failure" color="error" variant="subtle" :title="zatcaErrorMessage(failure, t)" data-testid="finance-zatca-mode-error">
-        <template v-if="link" #description>
-          <NuxtLink :to="link.to" class="text-primary hover:underline">{{ t(link.labelKey) }}</NuxtLink>
+      <UAlert v-if="failure" color="error" variant="subtle" :title="branchFailure ? t('financeGovernance.zatca.environment.fix.branch', { name: branchFailure.name }) : zatcaErrorMessage(failure, t)" data-testid="finance-zatca-mode-error">
+        <template v-if="branchFailure || link" #description>
+          <p v-if="branchFailure">{{ t(`financeGovernance.zatca.environment.fix.${branchFailure.correction}`) }}</p>
+          <NuxtLink v-else-if="link" :to="link.to" class="text-primary hover:underline">{{ t(link.labelKey) }}</NuxtLink>
         </template>
       </UAlert>
       <SharedInlineConfirm

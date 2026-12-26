@@ -1974,12 +1974,13 @@ def check_required_values(ctx: Context) -> Status:
     if shared is None:
         return missing('the shared env file does not exist')
     # Compose gives the release process environment and release configuration priority over the shared file.
-    overrides = {**os.environ, **(ctx.config() or {})}
+    config = ctx.config() or {}
+    overrides = {**os.environ, **config}
     keys = (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, *TWILIO_VERIFY_FIELDS)
     effective = {**shared, **{key: overrides[key] for key in keys if key in overrides}}
     problems = [required_value_problem(effective)]
     if not ZATCA_TEST_ENVIRONMENTS.fullmatch(ctx.environment) and any(
-        source.get(ZATCA_TEST_DOCUMENTS_KEY, '').strip() for source in (shared, overrides)
+        source.get(ZATCA_TEST_DOCUMENTS_KEY, '').strip() for source in (shared, config, os.environ)
     ):
         problems.append(f'{ZATCA_TEST_DOCUMENTS_KEY} is set, and only a staging environment issues ZATCA test documents')
     problem = '; '.join(filter(None, problems))

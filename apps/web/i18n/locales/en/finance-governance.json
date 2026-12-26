@@ -89,6 +89,9 @@
           "acknowledge": "I acknowledge that this {count} document was issued in a test environment, was not reported to ZATCA and will not be sent to the new environment. | I acknowledge that these {count} documents were issued in a test environment, were not reported to ZATCA and will not be sent to the new environment."
         },
         "fix": {
+          "branch": "The environment cannot be changed because of branch: {name}",
+          "branchCompany": "Complete this branch’s address (street and city) in its company profile after switching to it if you have access, or ask an authorized administrator to complete it, then retry from the main company.",
+          "branchBacklog": "Resolve this branch’s documents that ZATCA has not accepted after switching to it if you have access, or ask an authorized administrator to resolve them, then retry from the main company.",
           "company": "Complete the company profile",
           "backlog": "Open the waiting documents"
         }
