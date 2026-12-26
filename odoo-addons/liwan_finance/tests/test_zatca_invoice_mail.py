@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The mail of an online payment's invoice waits for ZATCA: ``liwan_payments_notify`` sends it, installed with this addon."""
 import io
-from unittest.mock import patch
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
 from odoo import Command, fields
 from odoo.tests import RecordCapturer, tagged
@@ -47,6 +48,20 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
         return self.env['mail.mail'].search([
             ('model', '=', 'account.move'), ('res_id', '=', move.id), ('liwan_kind', '=', MAIL_KIND),
         ])
+
+    def deliver(self, mail):
+        """Run the actual delivery path, intercepting only the SMTP connection and transport."""
+        delivered = []
+
+        def transport(_server, message, **_kwargs):
+            delivered.extend(message.get_all('To', []))
+            return '<deferred-invoice@example.test>'
+        server = type(self.env['ir.mail_server'])
+        with patch.object(server, '_connect__', return_value=MagicMock()), \
+                patch.object(server, '_disable_send', return_value=False), \
+                patch.object(server, 'send_email', transport):
+            mail.send()
+        return delivered
 
     def test_a_standard_invoice_is_mailed_with_its_xml_only_once_zatca_accepted_it(self):
         self.onboarded_journal()
@@ -118,3 +133,34 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
         self.send(transaction, '_cron_send_invoice')
         new = self.mails(move) - old
         self.assertEqual((len(new), new.state, new.email_to, move.is_move_sent), (1, 'outgoing', 'corrected@example.test', True))
+
+    def test_a_deferred_test_invoice_cannot_leave_after_the_supported_production_switch(self):
+        self.onboarded_journal()
+        move, transaction = self.accepted_invoice()
+        self.send(transaction)
+        mail = self.mails(move)
+        self.assertEqual((mail.state, move.is_move_sent), ('outgoing', True))
+        mail.scheduled_date = fields.Datetime.now() + timedelta(minutes=5)
+        actor = self.user_with(
+            'deferred_invoice_environment',
+            ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment'],
+        )
+        self.login_as(actor.login)
+        changed = self.api('POST', '/api/v1/finance/zatca/mode', json={
+            'mode': 'prod', 'confirmation': 'PRODUCTION', 'acknowledge_responsibility': True,
+            'acknowledge_test_documents': True, 'test_documents': 1,
+        })
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.env.invalidate_all()
+        self.assertEqual(self.company.l10n_sa_api_mode, 'prod')
+        self.assertFalse(move._is_ready_to_be_sent())
+        self.assertEqual(self.deliver(mail), [])
+        self.assertEqual((mail.state, move.is_move_sent), ('cancel', False))
+
+    def test_an_accepted_invoice_delivers_in_its_current_environment(self):
+        self.onboarded_journal()
+        move, transaction = self.accepted_invoice()
+        self.send(transaction)
+        mail = self.mails(move)
+        self.assertEqual(self.deliver(mail), ['buyer@example.test'])
+        self.assertEqual((mail.state, move.is_move_sent), ('sent', True))
