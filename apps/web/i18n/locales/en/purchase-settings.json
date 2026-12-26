@@ -34,7 +34,7 @@
       },
       "blocked": {
         "no_process": "No approval process",
-        "no_processHint": "Its orders cannot be approved, and approval cannot be switched on, until a process is published in it. Switch to it and create the default process from this page.",
+        "no_processHint": "Its orders cannot be approved, and approval cannot be switched on, until a process is published in it. The process is created from this page after switching to this company, by someone who holds «Manage purchase settings» in the main company and directly in this one. A role inherited from the main company is not enough.",
         "no_approver": "No approver",
         "no_approverHint": "Its process is published, but nobody can decide one of its stages, so its orders cannot be sent for approval. Give one of its people the right to approve purchase orders."
       }
@@ -73,7 +73,7 @@
   },
   "errors": {
     "codes": {
-      "approval_process_missing": "No approval process is published for purchase orders in every company approval applies to. Create the default process first.",
+      "approval_process_missing": "Some of the companies approval applies to have no published approval process for purchase orders. Create the default process in each of them first.",
       "approval_branches_unverified": "Switching approval on needs the «Manage purchase settings» right in the main company and in every branch. Ask someone who holds it.",
       "process_in_use": "The approval process is in use: approval requests are open or approval is on."
     }

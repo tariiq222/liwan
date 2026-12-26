@@ -17,8 +17,8 @@ Approval policy (`liwan.purchase.settings`, tenant scope, written by `purchase.s
 company): `order_approval` is `off`, `always` or `above_threshold` (with `order_threshold` in the root company currency).
 The policy binds the root company and every branch, and each company has its own approval process: changing the mode to one
 that needs approval takes `purchase.settings.manage` in all of them (422 `approval_branches_unverified`) and a published
-process in each (422 `approval_process_missing`, naming those without one). A branch created while the policy is on gets the
-default process. The default process has two stages, both decided by holders of `purchase.orders.approve`; the creator and the sender of an
+process in each (422 `approval_process_missing`, naming those without one). A read-only branch counts for neither. A branch
+created, restored or reopened while the policy is on gets the default process when it has none. The default process has two stages, both decided by holders of `purchase.orders.approve`; the creator and the sender of an
 order never review it, and one approver cannot decide two stages of the same order.
 
 ## List and filters

@@ -5,6 +5,7 @@ from odoo.tests import tagged
 
 from .order_common import ORDERS, LiwanPurchaseOrderCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SETTINGS = '/api/v1/purchase/settings'
 DEFAULT_PROCESS = '/api/v1/purchase/settings/approval/default-process'
@@ -78,6 +79,44 @@ class TestPurchaseApprovalBranches(LiwanPurchaseOrderCase):
                 self.assertEqual((switched.json()['order_approval'], switched.json()['approval']['blocked_companies']), ('always', []))
                 self.set_approval('off')
                 process.write({'state': 'archived'})
+
+    def bind_branch(self, company, **values):
+        return self.env['liwan.tenant.branch'].create({
+            'branch_uid': f'purchase-{company.id}', 'company_id': company.id, 'operation_id': 'fixture', **values,
+        })
+
+    def set_read_only(self, binding, read_only):
+        self.env['liwan.entitlement.service']._liwan_apply_flags(binding, {'read_only': read_only})
+
+    def test_a_read_only_branch_needs_neither_the_right_nor_a_process(self):
+        self.seed_approval_process()
+        self.set_read_only(self.bind_branch(self.branch), True)
+        outsider = self._member('purchase_root_only', self.company, 'liwan_purchase.role_purchase_manager')
+        for user in (self.manager, self.root_manager, outsider):
+            with self.subTest(user=user.login):
+                self.assertEqual(self.blocked(user), [])
+                switched = self.switch_on(user)
+                self.assertEqual(switched.status_code, 200, switched.text)
+                self.assertTrue(switched.json()['approval']['ready'])
+                self.set_approval('off')
+        self.work_in(self.manager, self.branch)
+        approval = self.api('GET', SETTINGS).json()['approval']
+        self.assertEqual((approval['process'], approval['ready'], approval['blocked_companies']), (None, False, []))
+
+    def test_the_approvers_of_a_company_are_read_once_and_never_for_the_presets(self):
+        self.seed_approval_process()
+        self.seed_approval_process(company=self.branch)
+        read = []
+        service = type(self.env['liwan.access.service'])
+        approvers = service._liwan_users_with_capability
+        self.patch(service, '_liwan_users_with_capability', lambda access, company, *args, **options: (
+            read.append(company.id) or approvers(access, company, *args, **options)
+        ))
+        self.assertTrue(self.api_as(self.manager, 'GET', SETTINGS).json()['approval']['ready'])
+        self.assertEqual(sorted(read), sorted((self.company | self.branch).ids))
+        read.clear()
+        self.assertEqual(self.api_as(self.manager, 'GET', f'{SETTINGS}/presets').status_code, 200)
+        self.assertEqual(read, [])
 
     def test_every_company_without_a_process_is_named(self):
         self.assert_missing(self.switch_on(self.manager), self.company, self.branch)
@@ -197,3 +236,38 @@ class TestPurchaseApprovalBranches(LiwanPurchaseOrderCase):
         self.set_approval('always')
         set_probe_feature(self, 'purchase.enabled', enabled=False)
         self.assertFalse(self.published(self.env['res.company'].create({'name': 'No purchasing', 'parent_id': self.company.id})))
+
+    def test_a_branch_reopened_from_read_only_gets_the_default_process_once(self):
+        binding = self.bind_branch(self.branch)
+        self.set_read_only(binding, True)
+        self.set_read_only(binding, False)
+        self.assertFalse(self.published(self.branch), 'no process is needed while the policy is off')
+        self.set_read_only(binding, True)
+        self.set_approval('always')
+        self.set_read_only(binding, False)
+        process = self.published(self.branch)
+        self.assertEqual(len(process), 1)
+        self.set_read_only(binding, True)
+        self.set_read_only(binding, False)
+        self.assertEqual(self.published(self.branch), process)
+
+    def test_a_restored_branch_gets_the_default_process(self):
+        profile = self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+        for read_only in (False, True):
+            with self.subTest(read_only=read_only):
+                self.set_approval('off')
+                closed = self.env['res.company'].create({'name': f'Closed branch {read_only}', 'parent_id': self.company.id})
+                # Stock gives a new company its accounts while it is active, so they are stored before it is archived.
+                self.env.flush_all()
+                closed.active = False
+                self.env.flush_all()
+                self.set_approval('always')
+                self.assertFalse(self.published(closed))
+                binding = self.bind_branch(closed, state='archived', read_only=read_only)
+                profile._liwan_restore_branch('restore', binding.branch_uid)
+                self.assertEqual((closed.active, closed.liwan_read_only, len(self.published(closed))), (True, False, 1))
+
+    def test_the_default_process_is_named_in_the_language_of_its_maker(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        values, steps = self.env['liwan.operation.process'].with_context(lang='ar_001')._purchase_default_process()
+        self.assertEqual([values['name'], *(step['name'] for step in steps)], ['اعتماد أوامر الشراء', 'مراجعة الشراء', 'الاعتماد النهائي'])

@@ -25,7 +25,7 @@ export const PurchaseProcessMissingDetailsSchema = z.object({ companies: z.array
 export const PurchaseSettingsApprovalSchema = z.object({
   process: z.object({ id: Id, name: z.string() }).strict().nullable(),
   ready: z.boolean(),
-  // The root company and its active branches; null unless this session manages the settings in all of them, which
+  // The root company and its active branches that are not read-only; null unless this session manages the settings in all of them, which
   // switching approval on needs.
   blocked_companies: z.array(PurchaseBlockedCompanySchema).nullable(),
 }).strict()

@@ -267,7 +267,7 @@ test('approval without a published process is refused at the mode, then the defa
   await chooseOption(card, /اعتماد كل الأوامر/)
   rejectNextPatch = { status: 422, body: { code: 'approval_process_missing', field: 'order_approval', message: 'No approval process is published' } }
   await saveButton(page).click()
-  await expect(card.getByRole('alert')).toContainText('لا توجد عملية اعتماد منشورة لأوامر الشراء')
+  await expect(card.getByRole('alert')).toContainText('بلا عملية اعتماد منشورة لأوامر الشراء')
   await expect(card.getByRole('radio', { name: /اعتماد كل الأوامر/ })).toBeChecked()
 
   await card.getByTestId('purchase-create-default-process').click()
