@@ -157,7 +157,8 @@ E5_PROXY_ADDRESS_BUDGET = 4000
 STAGING_PROXY_ADDRESS_BUDGET = 750
 PROXY_MEM_LIMIT_KEY = 'LIWAN_PROXY_MEM_LIMIT'
 PROXY_GOMEMLIMIT_KEY = 'LIWAN_PROXY_GOMEMLIMIT'
-COMMERCIAL_CADDY_MOUNT_PREFIX = '/etc/caddy/commercial/'
+COMMERCIAL_CADDY_DIR = '/etc/caddy/commercial'
+COMMERCIAL_CADDY_MOUNT_PREFIX = COMMERCIAL_CADDY_DIR + '/'
 # Long-running containers whose `mem_limit` is a literal in a compose file: the reservation reads that number, so the
 # limit and the reservation are one fact. `control-worker` is not here: it is off in shared mode (dedicated mode only).
 STEADY_COMPOSE_LIMITED = (
@@ -217,13 +218,14 @@ OPTIONAL_SERVICES = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage
 OPTIONAL_SERVICE_OOM_SCORE_ADJ = 800
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
-_VOLUMES_LINE = re.compile(r'^    volumes:\s*$')
+_VOLUMES_LINE = re.compile(r'^    volumes:\s*(?:#.*)?$')
+_INLINE_VOLUMES_LINE = re.compile(r'^    volumes:\s*[^\s#]')
 _SERVICE_PROPERTY_LINE = re.compile(r'^    [A-Za-z0-9_-]+:')
 _SHORT_COMMERCIAL_VOLUME = re.compile(
     r'^      -\s+["\']?(.+?):(/etc/caddy/commercial/[^:\s"\']+)(?::[^\s"\']+)?["\']?\s*$'
 )
-_LONG_VOLUME_START = re.compile(r'^      -\s+([a-z_]+):\s+(.+?)\s*$')
-_LONG_VOLUME_FIELD = re.compile(r'^        ([a-z_]+):\s+(.+?)\s*$')
+_LONG_VOLUME_START = re.compile(r'^      -\s+([a-z_]+):\s+(.+?)(?:\s+#.*)?\s*$')
+_LONG_VOLUME_FIELD = re.compile(r'^        ([a-z_]+):\s+(.+?)(?:\s+#.*)?\s*$')
 _RATE_LIMIT_OPEN = re.compile(r'^rate_limit(?:\s+[^\s{]+)?\s*\{$')
 _RATE_ZONE_OPEN = re.compile(r'^zone\s+(\S+)\s*\{$')
 _BLOCK_OPEN = re.compile(r'(?:^|\s)\{$')
@@ -352,8 +354,17 @@ def _unquote_yaml_scalar(value: str) -> str:
     return text
 
 
+def _refuse_uncountable_mount(volume: str) -> None:
+    raise SizingError(
+        f'proxy volume {volume!r} mounts {COMMERCIAL_CADDY_DIR} in a form whose rate_limit zones cannot be counted: '
+        f'mount each snippet file under {COMMERCIAL_CADDY_MOUNT_PREFIX} by its own path'
+    )
+
+
 def _collect_commercial_mount(entry: dict[str, str], sources: list[str]) -> None:
     target = _unquote_yaml_scalar(entry.get('target', ''))
+    if target.rstrip('/') == COMMERCIAL_CADDY_DIR:
+        _refuse_uncountable_mount(target)
     if not target.startswith(COMMERCIAL_CADDY_MOUNT_PREFIX):
         return
     source = _unquote_yaml_scalar(entry.get('source', ''))
@@ -402,6 +413,11 @@ def compose_commercial_caddy_snippets(
         stripped = line.strip()
         if not stripped or stripped.startswith('#'):
             continue
+        if _INLINE_VOLUMES_LINE.match(line):
+            raise SizingError(
+                f'proxy sets its volumes inline ({stripped!r}), so the rate_limit zones they mount cannot be counted: '
+                'write one volume per line'
+            )
         if _VOLUMES_LINE.match(line):
             flush_entry()
             in_volumes = True
@@ -423,6 +439,8 @@ def compose_commercial_caddy_snippets(
             current_entry = {long_start.group(1): long_start.group(2)}
             continue
         if line.startswith('      -'):
+            if COMMERCIAL_CADDY_DIR in line:
+                _refuse_uncountable_mount(stripped)
             flush_entry()
             continue
         long_field = _LONG_VOLUME_FIELD.match(line)

@@ -8,10 +8,10 @@ healthcheck, or a missing container is never restarted.
 
 Restarts are bounded to at most 3 in any rolling 30-minute window (configurable). Once the bound is reached, automatic
 restarts stop and one alert tells the owner that the edge needs a person. One alert is sent per incident (on the first
-restart attempt, and once more if the bound is reached); if a restart alert was not delivered before the container
-recovers, the healthy run sends it late once before clearing the incident. A ``healthy`` run clears the incident once no
-alert is pending so the next incident alerts again. Alerts go through ``deploy/alerts.py`` using the ``LIWAN_ALERT_*``
-environment variables.
+restart attempt, and once more if the bound is reached). A ``healthy`` run always ends the incident, so the next one
+restarts and alerts normally. An alert no channel delivered stays owed after the incident ends: each ``healthy`` run
+sends it late until it is delivered, and a new incident folds it into its own alert. The transition table is above
+``State``. Alerts go through ``deploy/alerts.py`` using the ``LIWAN_ALERT_*`` environment variables.
 
 Exit codes: 0 run finished cleanly, 1 a Docker command, state I/O or alert delivery failed, 2 invalid configuration or
 damaged state file.
@@ -20,14 +20,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Protocol, Sequence, Tuple
 
@@ -47,6 +47,9 @@ DEFAULT_WINDOW_SECONDS = 1800
 DEFAULT_STATE_DIR = '/var/lib/liwan-edge-recover'
 STATE_FILE_NAME = 'state.json'
 STATE_VERSION = 1
+STATE_KEYS = frozenset({'version', 'restarts', 'incident', 'alert_owed_since'})
+# The last second a UTC datetime can represent (9999-12-31T23:59:59Z).
+MAX_TIMESTAMP = 253_402_300_799
 
 COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
 COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
@@ -95,13 +98,56 @@ class ContainerHealth:
     status: str
 
 
+# The state machine. Two independent facts, so no combination of them is contradictory:
+#   incident          whether the proxy is in an incident, and whether that incident reached the restart bound.
+#   alert_owed_since  None when every alert reached the owner, else the time of the oldest one no channel delivered. It
+#                     outlives the incident: a late alert pays it, or the next incident's alert, which names that time.
+#                     One message pays the whole debt, so nothing is sent twice and a run sends at most one alert.
+#
+#   State name           incident    alert_owed_since
+#   idle                 none        None
+#   idle, owed           none        time              (the incident ended, its alert was never delivered)
+#   alerted              restarting  None
+#   pending              restarting  time
+#   exhausted            exhausted   None
+#   exhausted, pending   exhausted   time
+#
+#   Event                       From                  Action and next state
+#   healthy                     idle                  nothing (a run also drops restarts that left the window)
+#                               alerted, exhausted    idle, no alert
+#                               any owed or pending   write "idle, owed", send the late alert
+#   starting, no healthcheck,   any                   nothing, state unchanged
+#   not found
+#   unhealthy, under the bound  idle, owed or not     write the attempt and "pending", restart, send the restart alert
+#                               pending               the same
+#                               alerted               write the attempt, restart, no alert, stays "alerted"
+#   unhealthy, at the bound     idle, owed or not,    write "exhausted, pending", no restart, send "needs a person"
+#   (or already exhausted,      alerted, pending,
+#   whatever the window holds)  exhausted, pending
+#                               exhausted             no restart, no alert, stays "exhausted"
+#   restart fails               under the bound       the attempt still counts, the alert says it failed, exit 1
+#   alert delivered             owed or pending       write alert_owed_since=None: "idle", "alerted" or "exhausted"
+#   (by at least one channel)                         (exit 1 when another channel failed)
+#   alert delivery fails        owed or pending       state unchanged, the next healthy or unhealthy run sends again,
+#   (on every channel)                                exit 1
+#   state write fails           before the action     no restart and no alert, exit 1; the next run starts over
+#                               after a delivery      the alert is still owed: one extra alert at most, exit 1 (a run
+#                                                     killed there is the same)
+#   Docker lookup fails         any                   nothing, state unchanged, exit 1
+#
+# The write before an alert happens even when it changes nothing: while the state file cannot be written, no run sends an
+# alert it could not record, so a full disk does not repeat the same alert every minute.
+class Incident(Enum):
+    NONE = 'none'
+    RESTARTING = 'restarting'
+    EXHAUSTED = 'exhausted'
+
+
 @dataclass(frozen=True)
 class State:
     restarts: Tuple[float, ...] = ()
-    incident_alerted: bool = False
-    alert_pending: bool = False
-    exhausted: bool = False
-    exhausted_alerted: bool = False
+    incident: Incident = Incident.NONE
+    alert_owed_since: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -195,7 +241,7 @@ def restart_container(container_id: str, runner: DockerRunner) -> None:
 
 
 def _valid_timestamp(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= MAX_TIMESTAMP
 
 
 def read_state(path: Path) -> State:
@@ -209,23 +255,18 @@ def read_state(path: Path) -> State:
         raw = json.loads(text)
     except ValueError as error:
         raise StateDataError('state file %s is damaged; fix or remove it' % path) from error
-    if not isinstance(raw, dict) or raw.get('version') != STATE_VERSION:
+    if not isinstance(raw, dict) or raw.get('version') != STATE_VERSION or raw.keys() != STATE_KEYS:
         raise StateDataError('state file %s has an unsupported shape; fix or remove it' % path)
-    restarts = raw.get('restarts')
-    incident_alerted = raw.get('incident_alerted')
-    alert_pending = raw.get('alert_pending', False)
-    exhausted = raw.get('exhausted')
-    exhausted_alerted = raw.get('exhausted_alerted')
+    restarts = raw['restarts']
+    alert_owed_since = raw['alert_owed_since']
     if (not isinstance(restarts, list) or not all(_valid_timestamp(item) for item in restarts)
-            or not isinstance(incident_alerted, bool) or not isinstance(alert_pending, bool)
-            or not isinstance(exhausted, bool) or not isinstance(exhausted_alerted, bool)):
+            or raw['incident'] not in [incident.value for incident in Incident]
+            or not (alert_owed_since is None or _valid_timestamp(alert_owed_since))):
         raise StateDataError('state file %s is damaged; fix or remove it' % path)
     return State(
         restarts=tuple(float(item) for item in restarts),
-        incident_alerted=incident_alerted,
-        alert_pending=alert_pending,
-        exhausted=exhausted,
-        exhausted_alerted=exhausted_alerted,
+        incident=Incident(raw['incident']),
+        alert_owed_since=None if alert_owed_since is None else float(alert_owed_since),
     )
 
 
@@ -233,10 +274,8 @@ def write_state(path: Path, state: State) -> None:
     payload = {
         'version': STATE_VERSION,
         'restarts': list(state.restarts),
-        'incident_alerted': state.incident_alerted,
-        'alert_pending': state.alert_pending,
-        'exhausted': state.exhausted,
-        'exhausted_alerted': state.exhausted_alerted,
+        'incident': state.incident.value,
+        'alert_owed_since': state.alert_owed_since,
     }
     try:
         common.write_json(path, payload, mode=0o600)
@@ -269,8 +308,15 @@ def _window_label(window_seconds: int) -> str:
     return '%d seconds' % window_seconds
 
 
+def _undelivered_note(alert_owed_since: Optional[float]) -> str:
+    if alert_owed_since is None:
+        return ''
+    return '; an alert due since %s was not confirmed delivered' % (
+        datetime.fromtimestamp(alert_owed_since, timezone.utc).isoformat(timespec='seconds'))
+
+
 def restart_message(container: ContainerHealth, count: int, config: Config, now: datetime,
-                    *, succeeded: bool) -> alerts.AlertMessage:
+                    alert_owed_since: Optional[float], *, succeeded: bool) -> alerts.AlertMessage:
     window = _window_label(config.window_seconds)
     summary = (
         'edge proxy was unhealthy and restarted automatically'
@@ -280,86 +326,93 @@ def restart_message(container: ContainerHealth, count: int, config: Config, now:
     return alerts.AlertMessage(
         event=alerts.AlertEvent.CONTAINER_UNHEALTHY,
         target=container.name,
-        observed='%s (%d/%d in %s)' % (summary, count, config.max_restarts, window),
+        observed='%s (%d/%d in %s)%s' % (
+            summary, count, config.max_restarts, window, _undelivered_note(alert_owed_since)),
         threshold='healthy (at most %d restarts in %s)' % (config.max_restarts, window),
         timestamp=now,
     )
 
 
-def late_restart_message(container: ContainerHealth, count: int, config: Config, now: datetime) -> alerts.AlertMessage:
+def late_message(container: ContainerHealth, count: int, config: Config, now: datetime,
+                 alert_owed_since: Optional[float]) -> alerts.AlertMessage:
     window = _window_label(config.window_seconds)
     return alerts.AlertMessage(
         event=alerts.AlertEvent.CONTAINER_UNHEALTHY,
         target=container.name,
-        observed='edge proxy was restarted automatically and is healthy again (%d/%d in %s)' % (
-            count, config.max_restarts, window),
+        observed='edge proxy was unhealthy and is healthy again (%d/%d restarts in %s)%s' % (
+            count, config.max_restarts, window, _undelivered_note(alert_owed_since)),
         threshold='healthy (at most %d restarts in %s)' % (config.max_restarts, window),
         timestamp=now,
     )
 
 
-def needs_person_message(container: ContainerHealth, count: int, config: Config, now: datetime) -> alerts.AlertMessage:
+def needs_person_message(container: ContainerHealth, count: int, config: Config, now: datetime,
+                         alert_owed_since: Optional[float]) -> alerts.AlertMessage:
     window = _window_label(config.window_seconds)
     shown = max(count, config.max_restarts)
     return alerts.AlertMessage(
         event=alerts.AlertEvent.CONTAINER_UNHEALTHY,
         target=container.name,
-        observed='edge proxy is still unhealthy; restart limit reached (%d/%d in %s), automatic restarts stopped: edge needs a person' % (
-            shown, config.max_restarts, window),
+        observed='edge proxy is still unhealthy; restart limit reached (%d/%d in %s), automatic restarts stopped: edge needs a person%s' % (
+            shown, config.max_restarts, window, _undelivered_note(alert_owed_since)),
         threshold='at most %d restarts in %s' % (config.max_restarts, window),
         timestamp=now,
     )
 
 
+def _send_owed_alert(alerter: Alerter, message: alerts.AlertMessage, state: State, state_path: Path) -> AlertOutcome:
+    """Send the alert ``state`` owes; once a channel delivered it, record that nothing is owed any more."""
+    outcome = alerter(message)
+    if outcome.failed:
+        print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
+    if outcome.delivered:
+        write_state(state_path, replace(state, alert_owed_since=None))
+    return outcome
+
+
 def _handle_healthy(config: Config, container: ContainerHealth, state: State, state_path: Path,
                     alerter: Alerter, now_ts: float, dry_run: bool) -> int:
     recent = prune_restarts(state.restarts, now_ts, config.window_seconds)
-    cleared = State(restarts=recent, incident_alerted=False, alert_pending=False,
-                    exhausted=False, exhausted_alerted=False)
-    if state.alert_pending:
-        if dry_run:
-            print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d alert=restarted_late decision=cleared (dry run)' % (
-                config.project, container.name, len(recent), config.max_restarts))
-            return EXIT_OK
-        now_dt = datetime.fromtimestamp(now_ts, timezone.utc)
-        outcome = alerter(late_restart_message(container, len(recent), config, now_dt))
-        decision = 'cleared' if outcome.delivered else 'alert_pending'
-        print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d alert=restarted_late decision=%s' % (
-            config.project, container.name, len(recent), config.max_restarts, decision))
-        if outcome.delivered:
-            if cleared != state:
-                write_state(state_path, cleared)
-        else:
-            pending = State(restarts=recent, incident_alerted=state.incident_alerted, alert_pending=True,
-                            exhausted=state.exhausted, exhausted_alerted=state.exhausted_alerted)
-            if pending != state:
-                write_state(state_path, pending)
-        if outcome.failed:
-            print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
-            return EXIT_FAILED
+    ended = State(restarts=recent, incident=Incident.NONE, alert_owed_since=state.alert_owed_since)
+    if state.alert_owed_since is None:
+        decision = 'noop' if state.incident is Incident.NONE else 'cleared'
+        print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d decision=%s%s' % (
+            config.project, container.name, len(recent), config.max_restarts, decision,
+            ' (dry run)' if dry_run else ''))
+        if not dry_run and ended != state:
+            write_state(state_path, ended)
         return EXIT_OK
-    had_incident = state.incident_alerted or state.exhausted or state.exhausted_alerted
-    decision = 'cleared' if had_incident else 'noop'
-    print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d decision=%s%s' % (
-        config.project, container.name, len(recent), config.max_restarts, decision,
-        ' (dry run)' if dry_run else ''))
-    if not dry_run and cleared != state:
-        write_state(state_path, cleared)
-    return EXIT_OK
+    if dry_run:
+        print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d alert=late decision=cleared (dry run)' % (
+            config.project, container.name, len(recent), config.max_restarts))
+        return EXIT_OK
+    write_state(state_path, ended)
+    message = late_message(container, len(recent), config, datetime.fromtimestamp(now_ts, timezone.utc),
+                           state.alert_owed_since)
+    outcome = _send_owed_alert(alerter, message, ended, state_path)
+    print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d alert=late decision=%s' % (
+        config.project, container.name, len(recent), config.max_restarts,
+        'cleared' if outcome.delivered else 'alert_owed'))
+    return EXIT_FAILED if outcome.failed else EXIT_OK
+
+
+def _owed_since(state: State, now_ts: float) -> float:
+    return now_ts if state.alert_owed_since is None else state.alert_owed_since
 
 
 def _attempt_restart(config: Config, container: ContainerHealth, state: State, state_path: Path,
                      recent: Tuple[float, ...], runner: DockerRunner, alerter: Alerter,
-                     now_ts: float, now_dt: datetime, dry_run: bool) -> int:
-    new_restarts = recent + (now_ts,)
-    will_alert = not state.incident_alerted
+                     now_ts: float, dry_run: bool) -> int:
+    will_alert = state.incident is Incident.NONE or state.alert_owed_since is not None
+    attempted = State(restarts=recent + (now_ts,), incident=Incident.RESTARTING,
+                      alert_owed_since=_owed_since(state, now_ts) if will_alert else None)
+    count = len(attempted.restarts)
     if dry_run:
         print('edge-recover: project=%s container=%s status=unhealthy restarts=%d/%d alert=%s decision=restart (dry run)' % (
-            config.project, container.name, len(new_restarts), config.max_restarts,
+            config.project, container.name, count, config.max_restarts,
             'restarted' if will_alert else 'suppressed'))
         return EXIT_OK
-    write_state(state_path, State(restarts=new_restarts, incident_alerted=state.incident_alerted,
-                                  alert_pending=will_alert, exhausted=False, exhausted_alerted=False))
+    write_state(state_path, attempted)
     restart_error: Optional[DockerError] = None
     try:
         restart_container(container.container_id, runner)
@@ -369,49 +422,43 @@ def _attempt_restart(config: Config, container: ContainerHealth, state: State, s
     decision = 'restart' if succeeded else 'restart_failed'
     alert_label = ('restarted' if succeeded else 'restart_failed') if will_alert else 'suppressed'
     print('edge-recover: project=%s container=%s status=unhealthy restarts=%d/%d alert=%s decision=%s' % (
-        config.project, container.name, len(new_restarts), config.max_restarts, alert_label, decision))
+        config.project, container.name, count, config.max_restarts, alert_label, decision))
     if restart_error is not None:
         print('edge-recover: restart failed: %s' % restart_error, file=sys.stderr)
     alert_failed = False
     if will_alert:
-        outcome = alerter(restart_message(container, len(new_restarts), config, now_dt, succeeded=succeeded))
-        if outcome.delivered:
-            write_state(state_path, State(restarts=new_restarts, incident_alerted=True, alert_pending=False,
-                                          exhausted=False, exhausted_alerted=False))
-        if outcome.failed:
-            print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
-            alert_failed = True
+        message = restart_message(container, count, config, datetime.fromtimestamp(now_ts, timezone.utc),
+                                  state.alert_owed_since, succeeded=succeeded)
+        alert_failed = _send_owed_alert(alerter, message, attempted, state_path).failed
     return EXIT_FAILED if (restart_error is not None or alert_failed) else EXIT_OK
+
+
+def _stop_at_bound(config: Config, container: ContainerHealth, state: State, state_path: Path,
+                   recent: Tuple[float, ...], alerter: Alerter, now_ts: float, dry_run: bool) -> int:
+    will_alert = state.incident is not Incident.EXHAUSTED or state.alert_owed_since is not None
+    print('edge-recover: project=%s container=%s status=unhealthy restarts=%d/%d alert=%s decision=exhausted%s' % (
+        config.project, container.name, len(recent), config.max_restarts,
+        'needs_person' if will_alert else 'suppressed', ' (dry run)' if dry_run else ''))
+    if dry_run:
+        return EXIT_OK
+    stopped = State(restarts=recent, incident=Incident.EXHAUSTED,
+                    alert_owed_since=_owed_since(state, now_ts) if will_alert else None)
+    if not will_alert:
+        if stopped != state:
+            write_state(state_path, stopped)
+        return EXIT_OK
+    write_state(state_path, stopped)
+    message = needs_person_message(container, len(recent), config, datetime.fromtimestamp(now_ts, timezone.utc),
+                                   state.alert_owed_since)
+    return EXIT_FAILED if _send_owed_alert(alerter, message, stopped, state_path).failed else EXIT_OK
 
 
 def _handle_unhealthy(config: Config, container: ContainerHealth, state: State, state_path: Path,
                       runner: DockerRunner, alerter: Alerter, now_ts: float, dry_run: bool) -> int:
     recent = prune_restarts(state.restarts, now_ts, config.window_seconds)
-    now_dt = datetime.fromtimestamp(now_ts, timezone.utc)
-    if state.exhausted or len(recent) >= config.max_restarts:
-        will_alert = not state.exhausted_alerted
-        print('edge-recover: project=%s container=%s status=unhealthy restarts=%d/%d alert=%s decision=exhausted%s' % (
-            config.project, container.name, len(recent), config.max_restarts,
-            'needs_person' if will_alert else 'suppressed', ' (dry run)' if dry_run else ''))
-        if dry_run:
-            return EXIT_OK
-        after_bound = State(restarts=recent, incident_alerted=state.incident_alerted,
-                            alert_pending=state.alert_pending,
-                            exhausted=True, exhausted_alerted=state.exhausted_alerted)
-        if after_bound != state:
-            write_state(state_path, after_bound)
-        if not will_alert:
-            return EXIT_OK
-        outcome = alerter(needs_person_message(container, len(recent), config, now_dt))
-        if outcome.delivered:
-            write_state(state_path, State(restarts=recent, incident_alerted=state.incident_alerted,
-                                          alert_pending=False, exhausted=True, exhausted_alerted=True))
-        if outcome.failed:
-            print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
-            return EXIT_FAILED
-        return EXIT_OK
-
-    return _attempt_restart(config, container, state, state_path, recent, runner, alerter, now_ts, now_dt, dry_run)
+    if state.incident is Incident.EXHAUSTED or len(recent) >= config.max_restarts:
+        return _stop_at_bound(config, container, state, state_path, recent, alerter, now_ts, dry_run)
+    return _attempt_restart(config, container, state, state_path, recent, runner, alerter, now_ts, dry_run)
 
 
 def run(config: Config, runner: DockerRunner, alerter: Alerter, state_path: Path,

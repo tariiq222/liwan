@@ -1104,6 +1104,47 @@ class TestProxySizing(unittest.TestCase):
             with self.assertRaisesRegex(odoo_sizing.SizingError, 'mounted commercial Caddy snippet does not exist'):
                 odoo_sizing.caddyfile_rate_zones(main_caddy, compose)
 
+    def _proxy_snippets(self, volumes):
+        """The snippets counted for a compose file whose ``proxy`` has these ``volumes`` lines."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'stack').mkdir()
+            (root / 'extra.snippet').write_text('', encoding='utf-8')
+            compose = root / 'stack' / 'compose.yml'
+            compose.write_text('services:\n  proxy:\n' + volumes + '    restart: always\n', encoding='utf-8')
+            return [path.name for path in odoo_sizing.compose_commercial_caddy_snippets(compose)]
+
+    def test_a_mount_of_the_whole_commercial_directory_is_refused(self):
+        for target in ('/etc/caddy/commercial', '/etc/caddy/commercial/'):
+            for volume in (
+                f'      - ./commercial:{target}\n',
+                f'      - ./commercial:{target}:ro\n',
+                f'      - "./commercial:{target}:ro"\n',
+                f'      - snippets:{target}:ro  # every snippet\n',
+                f'      - type: bind\n        source: ./commercial\n        target: {target}\n',
+                f'      - type: bind\n        target: "{target}"  # every snippet\n        source: ./commercial\n',
+                f'      - target: {target}\n        type: volume\n        source: snippets\n',
+                f'      - {{ type: bind, source: ./commercial, target: {target} }}\n',
+            ):
+                with self.subTest(volume=volume), \
+                        self.assertRaisesRegex(odoo_sizing.SizingError, 'rate_limit zones cannot be counted'):
+                    self._proxy_snippets('    volumes:\n' + volume)
+
+    def test_an_inline_volumes_list_on_the_proxy_is_refused(self):
+        for value in ('[./extra.snippet:/etc/caddy/commercial/extra.caddy]', '["caddy_data:/data"]', '[]', '['):
+            with self.subTest(value=value), \
+                    self.assertRaisesRegex(odoo_sizing.SizingError, 'volumes inline .* cannot be counted'):
+                self._proxy_snippets(f'    volumes: {value}\n')
+
+    def test_other_volume_shapes_of_the_proxy_are_still_read(self):
+        self.assertEqual(self._proxy_snippets(
+            '    volumes:  # one per line\n'
+            '      - caddy_data:/data\n'
+            '      - ./extra.snippet:/etc/caddy/commercial/extra.caddy:ro\n'), ['extra.snippet'])
+        # Another service's volumes do not carry the edge's rate zones.
+        self.assertEqual(self._proxy_snippets(
+            '    restart: always\n  web:\n    volumes: ["./x:/etc/caddy/commercial"]\n'), [])
+
     def test_adding_a_zone_raises_bytes_per_address_by_key_plus_event_cost(self):
         base_text = odoo_sizing.STACK_CADDYFILE.read_text(encoding='utf-8')
         base_bytes = odoo_sizing.proxy_bytes_per_address(odoo_sizing.parse_rate_zones(base_text))
