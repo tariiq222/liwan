@@ -26,8 +26,10 @@ const REFUSED = {
   detail: { app: 'people', feature: 'hr.leave', subscriptions: '1' },
 }
 
+const REMOVED = { code: 'catalog_feature_removed', message: 'catalog_feature_removed: hr.former of people is used by 1 subscription(s)', affected_count: 1 }
+
 // A database of its own: the releases created here become the newest one, which every other suite compiles against.
-suite('a catalog release and the modules stored lines have not listed', () => {
+suite('a catalog release and the stored lines it would close a capability for', () => {
   const dbName = `liwan_control_scratch_modulegate${randomUUID().slice(0, 8)}`
   const withDb = (name: string) => { const target = new URL(url!); target.pathname = `/${name}`; return target.toString() }
   const onAdmin = async (sql: string) => { const admin = new Pool({ connectionString: withDb('postgres') }); try { await admin.query(sql) } finally { await admin.end() } }
@@ -58,11 +60,7 @@ suite('a catalog release and the modules stored lines have not listed', () => {
   })
   // The newest release has leave in the base of people; the publishable catalog declares it a module, and the stored line does not list it.
   beforeEach(async () => {
-    const solution = JSON.parse(sourceBytes.toString('utf8'))
-    delete solution.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.leave']
-    const version = `leave-in-base-${randomUUID()}`
-    await addEntry(version, 'published', Buffer.from(JSON.stringify(solution)))
-    await createRelease(pool, { issuer: 'module-gate-test', actorUid: 7 }, { catalog_version: version, reason: 'module gate tests' }, NO_PRODUCTS)
+    await releaseEarlier(people => { delete people.feature_modules['hr.leave'] })
     await store(['hr.shifts'])
   })
   afterAll(async () => {
@@ -78,9 +76,17 @@ suite('a catalog release and the modules stored lines have not listed', () => {
       [id, version, status, JSON.parse(bytes.toString('utf8')), createHash('sha256').update(bytes).digest('hex')])
     return id
   }
-  async function store(options: string[], status: 'active' | 'suspended' | 'ended' = 'active') {
+  /** Makes the newest release one of whose applications, people unless named, differs from the publishable catalog. */
+  async function releaseEarlier(change: (app: { features: string[]; feature_modules: Record<string, unknown> }) => void, id = 'people') {
+    const solution = JSON.parse(sourceBytes.toString('utf8'))
+    change(solution.tiers.find((tier: { id: string }) => tier.id === id))
+    const version = `earlier-${randomUUID()}`
+    await addEntry(version, 'published', Buffer.from(JSON.stringify(solution)))
+    await createRelease(pool, { issuer: 'module-gate-test', actorUid: 7 }, { catalog_version: version, reason: 'module gate tests' }, NO_PRODUCTS)
+  }
+  async function store(options: string[] | undefined, status: 'active' | 'suspended' | 'ended' = 'active') {
     await pool.query('DELETE FROM billing_source_subscriptions WHERE subscription_id=$1', [SUBSCRIPTION])
-    await seedSubscription(pool, { id: SUBSCRIPTION, status, lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options }] })
+    await seedSubscription(pool, { id: SUBSCRIPTION, status, lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, ...(options ? { options } : {}) }] })
   }
   const releasesOf = async (version: string) => (await pool.query('SELECT 1 FROM catalog_releases WHERE catalog_version=$1', [version])).rowCount
   async function post(base: string, path: string, input: Record<string, string>) {
@@ -89,6 +95,30 @@ suite('a catalog release and the modules stored lines have not listed', () => {
     return { status: response.status, body: await response.json() }
   }
   const release = (base: string, version: string) => post(base, '/v1/commercial/catalog/releases', { catalog_version: version })
+  const entryOf = async (version: string) => (await pool.query('SELECT id,status,published_at FROM catalog_entries WHERE version=$1', [version])).rows
+  const sync = (version: string) => runAdminCli(['catalog-sync', version, 'Module gate test'], {
+    databaseUrl: runtimeUrl, installationId: 'module-gate-cli-test', repositoryRoot,
+    env: { LIWAN_BILLING_SOURCE_MAPPING: mappingPath, LIWAN_SOURCE_URL: SOURCE_URL, LIWAN_BILLING_SOURCE_KEY: `liwan_sk_${'A'.repeat(43)}` },
+  })
+  /** A refused catalog-sync: the version stays published without a release, and one audit row says why. Returns the entry. */
+  async function expectSyncRefused(version: string, stderr: string, metadata: Record<string, unknown>) {
+    const refused = await sync(version)
+    expect(refused.stderr).toBe(stderr)
+    expect(refused.code).toBe(1)
+    const published = await entryOf(version)
+    expect(published).toEqual([{ id: expect.any(String), status: 'published', published_at: expect.any(Date) }])
+    expect(await releasesOf(version)).toBe(0)
+    expect((await pool.query("SELECT metadata FROM audit_events WHERE action='catalog.sync_failed' AND subject=$1", [version])).rows).toEqual([{ metadata }])
+    return published
+  }
+  async function expectSynced(version: string, published: unknown[]) {
+    const synced = await sync(version)
+    expect(synced.stderr).toBe('')
+    expect(synced.code).toBe(0)
+    expect(JSON.parse(synced.stdout)).toMatchObject({ status: 'synced', version })
+    expect(await entryOf(version)).toEqual(published)
+    expect(await releasesOf(version)).toBe(1)
+  }
 
   it('the release route refuses until the line lists the module', async () => {
     const version = `http-${randomUUID()}`
@@ -130,26 +160,57 @@ suite('a catalog release and the modules stored lines have not listed', () => {
 
   it('catalog-sync leaves a refused version published without a release, and a rerun creates it once the line lists the module', async () => {
     const version = `sync-${randomUUID()}`
-    const entry = async () => (await pool.query('SELECT id,status,published_at FROM catalog_entries WHERE version=$1', [version])).rows
-    const sync = () => runAdminCli(['catalog-sync', version, 'Module gate test'], {
-      databaseUrl: runtimeUrl, installationId: 'module-gate-cli-test', repositoryRoot,
-      env: { LIWAN_BILLING_SOURCE_MAPPING: mappingPath, LIWAN_SOURCE_URL: SOURCE_URL, LIWAN_BILLING_SOURCE_KEY: `liwan_sk_${'A'.repeat(43)}` },
-    })
-    const refused = await sync()
-    expect(refused.stderr).toBe('module_declaration_blocked: hr.leave of people is missing from the options of 1 subscription(s)\n')
-    expect(refused.code).toBe(1)
-    const published = await entry()
-    expect(published).toEqual([{ id: expect.any(String), status: 'published', published_at: expect.any(Date) }])
-    expect(await releasesOf(version)).toBe(0)
-    expect((await pool.query("SELECT metadata FROM audit_events WHERE action='catalog.sync_failed' AND subject=$1", [version])).rows)
-      .toEqual([{ metadata: { code: 'module_declaration_blocked', affected_count: 1, issues: REFUSED.issues } }])
-
+    const published = await expectSyncRefused(version, 'module_declaration_blocked: hr.leave of people is missing from the options of 1 subscription(s)\n',
+      { code: 'module_declaration_blocked', affected_count: 1, issues: REFUSED.issues })
     await store(['hr.shifts', 'hr.leave'])
-    const synced = await sync()
-    expect(synced.stderr).toBe('')
-    expect(synced.code).toBe(0)
-    expect(JSON.parse(synced.stdout)).toMatchObject({ status: 'synced', version })
-    expect(await entry()).toEqual(published)
-    expect(await releasesOf(version)).toBe(1)
+    await expectSynced(version, published)
   }, 120_000)
+
+  // The newest release has one more boolean in people than the publishable catalog.
+  describe('a feature the release removes from an application', () => {
+    beforeEach(() => releaseEarlier(people => { people.features.push('boolean:hr.former') }))
+
+    it.each<[string, string[] | undefined]>([['without options', undefined], ['with options', ['hr.leave']]])('the release route refuses while a subscription that has not ended has a line of it %s', async (_case, options) => {
+      const version = `removed-${randomUUID()}`
+      await addEntry(version, 'published')
+      for (const status of ['active', 'suspended'] as const) {
+        await store(options, status)
+        expect(await release(origin, version)).toEqual({ status: 409, body: REMOVED })
+        expect(await releasesOf(version)).toBe(0)
+      }
+      await store(options, 'ended')
+      expect(await release(origin, version)).toMatchObject({ status: 201, body: { version } })
+      expect(await releasesOf(version)).toBe(1)
+    }, 60_000)
+
+    it('the release route names the missing mapping while any subscription has not ended', async () => {
+      const version = `removed-unmapped-${randomUUID()}`
+      await addEntry(version, 'published')
+      await store(undefined)
+      expect(await release(unmappedOrigin, version)).toEqual({ status: 409, body: { code: 'billing_source_mapping_missing', message: 'billing_source_mapping_missing' } })
+      expect(await releasesOf(version)).toBe(0)
+      await store(undefined, 'ended')
+      expect((await release(unmappedOrigin, version)).status).toBe(201)
+    }, 60_000)
+
+    it('catalog-sync leaves a refused version published without a release, and a rerun creates it once the subscription ended', async () => {
+      const version = `sync-removed-${randomUUID()}`
+      await store(undefined)
+      const published = await expectSyncRefused(version, `${REMOVED.message}\n`, { code: 'catalog_feature_removed', affected_count: 1 })
+      await store(undefined, 'ended')
+      await expectSynced(version, published)
+    }, 120_000)
+  })
+
+  it.each([['with a mapping', () => origin], ['without a mapping', () => unmappedOrigin]])('the release route refuses a feature removed from the base application while any subscription has not ended, %s', async (_case, base) => {
+    await store(undefined, 'ended')
+    await releaseEarlier(core => { core.features.push('boolean:former.enabled') }, 'core')
+    await store(undefined)
+    const version = `removed-core-${randomUUID()}`
+    await addEntry(version, 'published')
+    expect(await release(base(), version)).toEqual({ status: 409, body: { ...REMOVED, message: 'catalog_feature_removed: former.enabled of core is included for every subscription, now 1 subscription(s)' } })
+    expect(await releasesOf(version)).toBe(0)
+    await store(undefined, 'ended')
+    expect((await release(base(), version)).status).toBe(201)
+  }, 60_000)
 })
