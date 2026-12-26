@@ -1080,7 +1080,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 305,
+      "line": 359,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1108,7 +1108,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 321,
+      "line": 375,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
@@ -1349,6 +1349,127 @@
           "decorators": [],
           "params": "self, move",
           "body_sha256": "0c2c3fbb37e622e0"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
+      "line": 44,
+      "class": "ResCompany",
+      "model": "res.company",
+      "method": "_compute_display_name",
+      "stock": [
+        {
+          "module": "odoo.orm",
+          "file": "odoo/orm/models.py",
+          "line": 1438,
+          "class": "BaseModel",
+          "decorators": [
+            "api.depends(lambda self: (self._rec_name,) if self._rec_name else ())"
+          ],
+          "params": "self",
+          "body_sha256": "f21a75b8f2de8241"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
+      "line": 76,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_compute_qr_code_str",
+      "stock": [
+        {
+          "module": "l10n_sa",
+          "file": "addons/l10n_sa/models/account_move.py",
+          "line": 58,
+          "class": "AccountMove",
+          "decorators": [
+            "api.depends('amount_total_signed', 'amount_tax_signed', 'l10n_sa_confirmation_datetime', 'company_id', 'company_id.vat')"
+          ],
+          "params": "self",
+          "body_sha256": "8f0be5bbf47ed55a"
+        },
+        {
+          "module": "l10n_sa_edi",
+          "file": "addons/l10n_sa_edi/models/account_move.py",
+          "line": 67,
+          "class": "AccountMove",
+          "decorators": [
+            "api.depends('amount_total_signed', 'amount_tax_signed', 'l10n_sa_confirmation_datetime', 'company_id', 'company_id.vat', 'journal_id', 'journal_id.l10n_sa_production_csid_json', 'edi_document_ids', 'l10n_sa_invoice_signature', 'l10n_sa_chain_index', 'state')"
+          ],
+          "params": "self",
+          "body_sha256": "640fba605d25347b"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
+      "line": 83,
+      "class": "AccountJournal",
+      "model": "account.journal",
+      "method": "_l10n_sa_prepare_compliance_xml",
+      "stock": [
+        {
+          "module": "l10n_sa_edi",
+          "file": "addons/l10n_sa_edi/models/account_journal.py",
+          "line": 363,
+          "class": "AccountJournal",
+          "decorators": [],
+          "params": "self, xml_name, xml_raw, certificate, signature",
+          "body_sha256": "fd793b1b7dc388be"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
+      "line": 92,
+      "class": "AccountEdiXmlUbl21Zatca",
+      "model": "account.edi.xml.ubl_21.zatca",
+      "method": "_get_party_node",
+      "stock": [
+        {
+          "module": "account_edi_ubl_cii",
+          "file": "addons/account_edi_ubl_cii/models/account_edi_xml_ubl_20.py",
+          "line": 632,
+          "class": "AccountEdiXmlUBL20",
+          "decorators": [],
+          "params": "self, vals",
+          "body_sha256": "46b7f950f1c11344"
+        },
+        {
+          "module": "l10n_sa_edi",
+          "file": "addons/l10n_sa_edi/models/account_edi_xml_ubl_21_zatca.py",
+          "line": 272,
+          "class": "AccountEdiXmlUbl_21Zatca",
+          "decorators": [],
+          "params": "self, vals",
+          "body_sha256": "0ab86fd1e958c12d"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
+      "line": 112,
+      "class": "CertificateCertificate",
+      "model": "certificate.certificate",
+      "method": "_l10n_sa_get_csr_vals",
+      "stock": [
+        {
+          "module": "l10n_sa_edi",
+          "file": "addons/l10n_sa_edi/models/certificate.py",
+          "line": 29,
+          "class": "CertificateCertificate",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, journal",
+          "body_sha256": "a097ecc1104e7125"
         }
       ]
     },
@@ -3548,7 +3669,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order.py",
-      "line": 51,
+      "line": 53,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",
@@ -3585,7 +3706,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 85,
+      "line": 84,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_prepare_product_base_line_for_taxes_computation",
@@ -3604,7 +3725,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 153,
+      "line": 152,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -3668,7 +3789,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 242,
+      "line": 241,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -3696,7 +3817,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 266,
+      "line": 265,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
