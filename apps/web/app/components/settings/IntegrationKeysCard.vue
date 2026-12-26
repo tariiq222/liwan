@@ -39,6 +39,7 @@ const scopes = (key: IntegrationKey) => key.scopes.map(scope => integrationKeySc
           </div>
           <p class="text-sm text-default">{{ scopes(key) }}</p>
           <p v-if="key.bound_record" class="text-sm text-muted">{{ t('integrations.keys.boundTo', { id: key.bound_record.id, model: key.bound_record.model }) }}</p>
+          <p v-if="key.customer_id" class="text-sm text-muted" :data-testid="`integration-key-customer-${key.id}`">{{ t('integrations.keys.form.customer') }}: <bdi dir="ltr">{{ key.customer_id }}</bdi></p>
           <p v-if="key.allowed_origins" class="break-all text-sm text-muted" dir="ltr">{{ key.allowed_origins.join(', ') }}</p>
           <p class="text-sm text-muted">
             {{ t('integrations.keys.rateLimit', { count: key.rate_limit_per_minute }) }}

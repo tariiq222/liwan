@@ -43,14 +43,16 @@ def json_body():
 
 
 def key_customer(key):
-    """The key's customer, or the single refusal when it is archived or no longer a contact of the key's company.
+    """The key's active customer: a company-local contact or its explicitly bound shared commercial party.
 
-    A customer moved to another company or to none is outside the machine identity's contact rule, so reading it
+    A customer moved to another company is outside the machine identity's contact rule, so reading it
     raises an access error: that is the same refusal.
     """
     customer = key._liwan_customer()
     try:
-        usable = customer.active and customer.company_id == key.company_id
+        usable = customer.active and (
+            customer.company_id == key.company_id or (not customer.company_id and customer.liwan_party)
+        )
     except AccessError as error:
         raise IntegrationRefused() from error
     if not usable:

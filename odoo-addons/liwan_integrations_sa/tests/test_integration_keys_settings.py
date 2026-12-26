@@ -134,6 +134,7 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.login(self.reader)
         self.assertEqual(self.api('GET', f'{BASE}/keys').status_code, 200)
         self.assertEqual(self.api('GET', f'{BASE}/key-scopes').status_code, 200)
+        self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.bound/binding-options'), 403, 'forbidden')
         for method, path, body in (
             ('POST', f'{BASE}/keys', {'name': 'x', 'kind': 'secret', 'scopes': ['test_keys.echo']}),
             ('PATCH', f'{BASE}/keys/{key_id}', {'name': 'x'}),

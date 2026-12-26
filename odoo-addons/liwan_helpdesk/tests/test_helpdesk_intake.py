@@ -3,7 +3,7 @@
 import re
 
 from odoo import Command
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import new_test_user, tagged
 from odoo.tools import html2plaintext
 
@@ -12,7 +12,14 @@ from odoo.addons.liwan_helpdesk.models.helpdesk_request_type import (
     DEFAULT_NEXT_STEPS,
     REQUEST_TYPE_CODES,
 )
+from odoo.addons.liwan_helpdesk.models.ir_rule import customer_binding
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
+from odoo.addons.liwan_integrations_sa.models.ir_http import (
+    AUTH_CONTEXT,
+    OK,
+    REFUSED,
+    IntegrationAuth,
+)
 
 TICKETS = '/api/v1/integration/helpdesk/tickets'
 SCOPE = 'helpdesk.tickets.create'
@@ -429,7 +436,10 @@ class IntakeAccessTest(IntakeCase):
     """What the machine identity of the keys may do on its own ACL rows."""
 
     def as_machine(self, model):
-        return self.env[model].with_user(self.machine).with_context(allowed_company_ids=[self.company.id])
+        return self.env[model].with_user(self.machine).with_context(
+            allowed_company_ids=[self.company.id],
+            **{AUTH_CONTEXT: IntegrationAuth(OK, self.key.id, self.company.id, customer_id=self.customer.id, scope=SCOPE)},
+        )
 
     def values(self):
         return {
@@ -507,3 +517,93 @@ class IntakeAccessTest(IntakeCase):
         self.intake.active = False
         archived = registry._liwan_key_binding_options(SCOPE)
         self.assertNotIn(self.intake.id, [item['id'] for item in archived])
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class IntakeSharedCustomerTest(IntakeCase):
+    """One explicitly selected shared party, never an arbitrary contact or a second key's party."""
+
+    def shared(self, name):
+        return self.env['res.partner'].create({'name': name, 'company_id': False, 'liwan_party': True})
+
+    def test_shared_party_is_selected_and_used_without_access_to_others(self):
+        first, second = self.shared('Shared first'), self.shared('Shared second')
+        key, value = self.make_key(customer=first)
+        self.assertEqual(self.opened(self.call(value=value)).partner_id, first)
+        self.make_key(customer=second)
+        partners = self.env['res.partner'].with_user(self.machine).with_context(
+            allowed_company_ids=[self.company.id],
+            **{AUTH_CONTEXT: IntegrationAuth(OK, key.id, self.company.id, customer_id=first.id, scope=SCOPE)},
+        )
+        self.assertEqual(partners.search([('id', 'in', (first | second).ids)]).ids, first.ids)
+        other = partners.with_context(**{AUTH_CONTEXT: IntegrationAuth(
+            OK, key.id, self.company.id, customer_id=second.id, scope=SCOPE,
+        )})
+        self.assertEqual(other.search([('id', 'in', (first | second).ids)]).ids, second.ids)
+        self.assertFalse(partners.with_context(**{AUTH_CONTEXT: {'customer_id': second.id, 'outcome': OK}}).search([
+            ('id', 'in', (first | second).ids),
+        ]))
+        self.assertEqual(self.call(request_body(customer_id=second.id), value=value).status_code, 422)
+
+    def test_shared_private_or_archived_contacts_and_foreign_company_are_rejected(self):
+        foreign_company = self.env['res.company'].create(company_values(self.env, 'Foreign binding company'))
+        for values in (
+            {'company_id': False},
+            {'company_id': False, 'liwan_party': True, 'active': False},
+            {'company_id': foreign_company.id, 'liwan_party': True},
+        ):
+            customer = self.env['res.partner'].create({'name': 'Unavailable binding', **values})
+            with self.subTest(values), self.assertRaises(ValidationError), self.env.cr.savepoint():
+                self.make_key(customer=customer)
+
+    def test_archiving_disabling_and_rotation_revoke_the_shared_customer_key(self):
+        customer = self.shared('Shared revocable')
+        key, value = self.make_key(customer=customer)
+        baseline = self.answer(self.call(key=False))
+        key.active = False
+        self.assertEqual(self.answer(self.call(value=value)), baseline)
+        key.active = True
+        replacement = key._liwan_rotate()
+        self.assertEqual(self.answer(self.call(value=value)), baseline)
+        self.assertEqual(self.call(value=replacement).status_code, 201)
+        customer.active = False
+        self.assertEqual(self.answer(self.call(value=replacement)), baseline)
+
+    def test_customer_binding_decision_rejects_forgery_company_and_scope_mismatch(self):
+        good = IntegrationAuth(OK, self.key.id, self.company.id, customer_id=self.customer.id, scope=SCOPE)
+        args = {'uid': self.machine.id, 'machine_uid': self.machine.id, 'company_ids': [self.company.id]}
+        self.assertEqual(customer_binding(good, **args), (self.company.id, self.customer.id))
+        for auth in (None, {'outcome': OK, 'customer_id': self.customer.id}, IntegrationAuth(REFUSED),
+                     IntegrationAuth(OK, self.key.id, self.company.id, customer_id=self.customer.id, scope='crm.leads.create')):
+            self.assertEqual(customer_binding(auth, **args), (0, 0))
+        self.assertEqual(customer_binding(good, **{**args, 'uid': self.env.uid}), (0, 0))
+        self.assertEqual(customer_binding(good, **{**args, 'company_ids': [self.company.id + 100]}), (0, 0))
+
+    def test_scoped_picker_is_manager_only_and_lists_no_private_foreign_or_archived_contacts(self):
+        shared = self.shared('Picker shared')
+        local = self.env['res.partner'].create({'name': 'Picker local', 'company_id': self.company.id, 'liwan_party': True})
+        private = self.env['res.partner'].create({'name': 'Picker private', 'company_id': False})
+        archived = self.env['res.partner'].create({'name': 'Picker archived', 'company_id': False, 'liwan_party': True, 'active': False})
+        other_company = self.env['res.company'].create(company_values(self.env, 'Picker foreign company'))
+        foreign = self.env['res.partner'].create({'name': 'Picker foreign', 'company_id': other_company.id, 'liwan_party': True})
+        role = self.env['liwan.access.role'].create({
+            'key': 'scoped_key_manager', 'name_ar': 'مدير المفاتيح', 'name_en': 'Key manager', 'type': 'custom',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search(
+                [('key', 'in', ['integrations.read', 'integrations.manage'])]).ids)],
+        })
+        manager = new_test_user(self.env, login='scoped_key_manager', password='scoped_key_manager_pass_123', groups='liwan_core.group_employee')
+        self.env['liwan.access.service']._liwan_replace_assignments(manager, [{'role_id': role.id, 'company_id': self.company.id}])
+        self.login(manager)
+        route = '/api/v1/integrations/key-scopes/helpdesk.tickets.create/customer-options'
+        response = self.api('GET', route + '?q=Picker')
+        self.assertEqual(response.status_code, 200, response.text)
+        ids = {item['id'] for item in response.json()['items']}
+        self.assertEqual(ids & set((shared | local | private | archived | foreign).ids), set((shared | local).ids))
+        self.assertEqual(self.api('GET', '/api/v1/customers/pick').status_code, 403)
+        payload = {'name': 'Shared API key', 'kind': 'secret', 'scopes': [SCOPE],
+                   'bound_record': {'model': INTAKE_MODEL, 'id': self.intake.id}, 'customer_id': shared.id}
+        self.assertEqual(self.api('POST', '/api/v1/integrations/keys', payload).status_code, 201)
+        for customer in (private, archived, foreign):
+            self.assertEqual(self.api('POST', '/api/v1/integrations/keys', {**payload, 'customer_id': customer.id}).status_code, 422)
+        set_feature(self, 'helpdesk.enabled', False)
+        self.assertEqual(self.api('GET', route).status_code, 404)

@@ -59,7 +59,7 @@
 
         <!-- The machine identity of the integration keys opens tickets and reads back the ones it opened, and no
              others. Its other reads (intake, request type, settings, team, category, stage, SLA) carry the company
-             rules of their models; it reads only the contacts of the company its key belongs to. -->
+             rules of their models; it reads only the explicitly bound active customer of its authenticated key, including a shared party. -->
         <record id="rule_helpdesk_ticket_integration_key" model="ir.rule">
             <field name="name">liwan Support tickets: those an integration key opened</field>
             <field name="model_id" ref="helpdesk_mgmt.model_helpdesk_ticket"/>
@@ -73,10 +73,18 @@
             <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids + [False])]</field>
         </record>
         <record id="rule_res_partner_helpdesk_integration_key" model="ir.rule">
-            <field name="name">Contacts: the company of an integration key</field>
+            <field name="name">Customer: only the authenticated helpdesk key binding</field>
             <field name="model_id" ref="base.model_res_partner"/>
             <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
-            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+            <field name="domain_force">['|', ('company_id', 'in', company_ids), '&amp;', ('id', '=', liwan_helpdesk_key_customer_id), ('liwan_party', '=', True)]</field>
+        </record>
+
+        <!-- Global intersection prevents another group rule from widening an authenticated helpdesk key's one
+             customer. Other integration scopes keep their existing company-contact policy. -->
+        <record id="rule_res_partner_helpdesk_key_binding" model="ir.rule">
+            <field name="name">Authenticated helpdesk key: only its active bound customer</field>
+            <field name="model_id" ref="base.model_res_partner"/>
+            <field name="domain_force">[('id', '=', liwan_helpdesk_key_customer_id), ('active', '=', True), '|', ('company_id', '=', company_id), '&amp;', ('company_id', '=', False), ('liwan_party', '=', True)] if liwan_helpdesk_key_customer_id else [(1, '=', 1)]</field>
         </record>
 
         <!-- A settings manager writes the ticket sequence of its company and no other sequence. Reading is left out: a group

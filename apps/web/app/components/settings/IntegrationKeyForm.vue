@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { IntegrationKeyKind, IntegrationKeyScope, IntegrationKeyScopeOption, IntegrationKeyWithValue } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
-import { useCreateIntegrationKey, useIntegrationKeyBindingOptions } from '@/composables/useIntegrationKeys'
+import { useCreateIntegrationKey, useIntegrationKeyBindingOptions, useIntegrationKeyCustomerOptions } from '@/composables/useIntegrationKeys'
 import { integrationErrorText } from '@/utils/integrationLabels'
 import { chosenBindingModel, createBodyFor, integrationKeyScopeLabel, scopesForKind, serverFieldFor } from '@/utils/integrationKeys'
 import IntegrationKeyValueReveal from './IntegrationKeyValueReveal.vue'
@@ -23,7 +23,8 @@ const name = ref('')
 const kind = ref<IntegrationKeyKind>('secret')
 const chosen = ref<IntegrationKeyScope[]>([])
 const boundRecordId = ref<number | undefined>(undefined)
-const customerId = ref<number | null>(null)
+const customerId = ref<number | undefined>(undefined)
+const customerSearch = ref('')
 const rateLimit = ref('60')
 const originsText = ref('')
 const fieldErrors = ref<Record<string, string>>({})
@@ -38,6 +39,9 @@ const bindingScope = computed(() => (bindingModel.value && bindingModel.value !=
 const bindings = useIntegrationKeyBindingOptions(bindingScope)
 const bindingItems = computed(() => (bindings.data.value?.items ?? []).map(item => ({ label: item.name, value: item.id })))
 const needsCustomer = computed(() => props.scopes.some(option => chosen.value.includes(option.key) && option.needs_customer))
+const customerScope = computed(() => props.scopes.find(option => chosen.value.includes(option.key) && option.needs_customer)?.key ?? null)
+const customers = useIntegrationKeyCustomerOptions(customerScope, customerSearch)
+const customerItems = computed(() => (customers.data.value?.items ?? []).map(item => ({ label: item.name, value: item.id })))
 const scopeItems = computed(() => offered.value.map(option => ({ value: option.key, label: integrationKeyScopeLabel(option.key, t, te) })))
 const kindItems = computed(() => (['secret', 'publishable'] as const).map(value => ({ value, label: t(`integrations.keys.kind.${value}`), description: t(`integrations.keys.kindHint.${value}`) })))
 const busy = computed(() => !hydrated.value || create.isPending.value)
@@ -51,7 +55,7 @@ watch(kind, () => {
 })
 // A binding belongs to the scope that named it; another scope starts with none chosen.
 watch(bindingScope, () => { boundRecordId.value = undefined })
-watch(needsCustomer, (needed) => { if (!needed) customerId.value = null })
+watch(needsCustomer, (needed) => { if (!needed) customerId.value = undefined })
 // The value is held here only: it is cleared when the form closes, and the mutation's own copy is dropped at once.
 onBeforeUnmount(() => { created.value = null })
 
@@ -65,7 +69,7 @@ async function submit() {
   if (busy.value) return
   failure.value = ''
   fieldErrors.value = {}
-  const checked = createBodyFor({ name: name.value, kind: kind.value, scopes: chosen.value, boundRecordId: boundRecordId.value ?? null, customerId: customerId.value, rateLimit: rateLimit.value, originsText: originsText.value }, props.scopes)
+  const checked = createBodyFor({ name: name.value, kind: kind.value, scopes: chosen.value, boundRecordId: boundRecordId.value ?? null, customerId: customerId.value ?? null, rateLimit: rateLimit.value, originsText: originsText.value }, props.scopes)
   if ('errors' in checked) {
     fieldErrors.value = Object.fromEntries(Object.entries(checked.errors).map(([field, key]) => [field, t(`integrations.keys.errors.${key}`)]))
     await focusField(Object.keys(checked.errors)[0] ?? 'name')
@@ -111,7 +115,8 @@ async function submit() {
           <USelect :id="fieldId('bound_record')" v-model="boundRecordId" :items="bindingItems" :loading="bindings.isLoading.value" :placeholder="bindings.data.value && !bindingItems.length ? t('integrations.keys.form.noBindings') : t('integrations.keys.form.chooseBound')" class="w-full" :disabled="busy" data-testid="integration-key-bound" />
         </UFormField>
         <UFormField v-if="needsCustomer" :label="t('integrations.keys.form.customer')" :description="t('integrations.keys.form.customerHint')" name="customer_id" required :error="fieldErrors.customer_id">
-          <SharedCustomerPicker v-model="customerId" :disabled="busy" :aria-label="t('integrations.keys.form.customer')" />
+          <USelectMenu v-model="customerId" v-model:search-term="customerSearch" :items="customerItems" value-key="value" :loading="customers.isLoading.value" :disabled="busy" :aria-label="t('integrations.keys.form.customer')" class="w-full" data-testid="integration-key-customer-picker" />
+          <UAlert v-if="customers.error.value" color="error" variant="subtle" :title="integrationErrorText(customers.error.value, t)" />
         </UFormField>
       </div>
     </SharedFormSection>

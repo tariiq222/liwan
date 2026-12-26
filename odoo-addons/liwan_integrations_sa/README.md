@@ -218,8 +218,14 @@ the keyset pull (422 naming the field otherwise; `limit` 1 to 200, default 100).
 `/api/v1/integrations/` `keys` (`GET` list, `POST` create: 201 with the value), `keys/<id>` (`PATCH`: name, limit,
 origins of a publishable key, active; `DELETE`: 204), `keys/<id>/rotate` (`POST`: the new value), `key-scopes`
 (`GET`: the registered scopes whose owner feature is open) and `key-scopes/<scope>/binding-options` (`GET`).
-Reads need `integrations.read`, writes `integrations.manage`, all behind `integrations.enabled`, in the current
-company only: another company's key answers 404.
+Reads need `integrations.read`; writes and the binding-options lookup used to create a key need
+`integrations.manage`. All are behind `integrations.enabled`, in the current company only: another company's key
+answers 404. The binding lookup uses the owning application's ordinary record rules and does not grant access to
+its other settings.
+`key-scopes/<scope>/customer-options?q=` is the matching manager-only lookup for scopes requiring a customer.
+The owning application supplies minimal id/name references under the ordinary caller's record rules; this does not
+open the customer directory. Helpdesk permits an explicitly selected active shared commercial party, while its
+machine request reads only its one authenticated bound customer. Other scopes retain their existing contact policy.
 
 ## Signed outbound events
 

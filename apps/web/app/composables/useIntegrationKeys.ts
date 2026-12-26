@@ -52,6 +52,17 @@ export function useIntegrationKeyBindingOptions(scope: MaybeRefOrGetter<Integrat
   })
 }
 
+/** Scope-owned customer references for key managers; this grants no access to the customer directory. */
+export function useIntegrationKeyCustomerOptions(scope: MaybeRefOrGetter<IntegrationKeyScope | null>, search: MaybeRefOrGetter<string>) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => ['integrations', 'key-scopes', toValue(scope), 'customer-options', toValue(search)]),
+    enabled: () => toValue(scope) !== null,
+    queryFn: () => $api(`/api/v1/integrations/key-scopes/${toValue(scope)}/customer-options`, { query: { q: toValue(search) }, schema: IntegrationKeyBindingOptionListSchema }),
+    retry: false,
+  })
+}
+
 // The server's answer replaces the cached key in the list. An older read still in flight is cancelled first, so it
 // cannot bring the previous state back over the answer. The one-time value is never put in the cache: only `key` is.
 function useStoreKey() {

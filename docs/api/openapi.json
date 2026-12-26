@@ -116280,9 +116280,16 @@
         "additionalProperties": false,
         "properties": {
           "app_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "label": {
             "maxLength": 128,
@@ -217975,6 +217982,59 @@
           ],
           "feature_operation": "read",
           "handler": "list_binding_options",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integrations/key-scopes/{scope}/customer-options": {
+      "get": {
+        "operationId": "liwan_integrations_sa.IntegrationKeyController.list_customer_options.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_customer_options",
+        "tags": [
+          "liwan_integrations_sa"
+        ],
+        "x-liwan": {
+          "addon": "liwan_integrations_sa",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "IntegrationKeyController",
+          "feature_keys": [
+            "integrations.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_customer_options",
           "readonly": true,
           "route_type": "json2"
         }
