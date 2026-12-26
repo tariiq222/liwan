@@ -88,7 +88,7 @@ receipt with nothing open never waits, whatever its order owes. With money open:
 | confirmed | any of the three, and nothing can take the money (the invoice is on another account) | waits, `other` | tries again | a person |
 | confirmed | nothing (paid twice, or invoiced by another addon) | no cause | nothing | |
 | cancelled | nothing: the money is due back | no cause, but `order_held` and `follow_up` stay | tells who listens (`follow_up`) | the refund |
-| cancelled, keeps money (`liwan_retained_amount`) | an invoice for it (`_liwan_invoice_owed`) | keeps its cause, or gets `pending` | nothing: it stays flagged; issuing its invoice comes with the final-invoice part | the full refund |
+| cancelled, keeps money (`liwan_retained_amount`) | an invoice for it (`_liwan_invoice_owed`) | keeps its cause, or gets `pending` | nothing: it stays flagged; issuing its invoice comes with the final-invoice part | nothing yet: a refund takes only what is due back, never the kept part, so the order stays flagged (`needs_attention`) until the final-invoice part ships and issues the invoice of what it keeps |
 
 "Confirmed" reads as "owes nothing" while the tenant invoices by hand. `ReceiptTable` in `tests/receipt_common.py` runs these rows
 for an online order here and for a staff order in `liwan_sales`.
