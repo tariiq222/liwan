@@ -33,6 +33,13 @@ def _record_ids(tracking):
     return {'old_id': tracking.old_value_integer or None, 'new_id': tracking.new_value_integer or None}
 
 
+def _refuse_elevated(records):
+    """Under sudo every record and every field is readable, so a check on ``records`` would prove nothing about the caller."""
+    if records.env.su:
+        msg = 'tracked changes must be read as a real user'
+        raise AccessError(msg)
+
+
 class LiwanTrackingHistory(models.AbstractModel):
     _name = 'liwan.tracking.history'
     _description = 'LiwanOS tracked changes reader'
@@ -47,10 +54,7 @@ class LiwanTrackingHistory(models.AbstractModel):
 
         The caller must be able to read every record. ``narrowing_domain`` may test ``tracking_value_ids``; it only
         narrows the messages of ``records`` and cannot reach another record's."""
-        if records.env.su:
-            # Under sudo the check below passes for every record, so it would prove nothing about the caller.
-            msg = 'tracked changes must be read as a real user'
-            raise AccessError(msg)
+        _refuse_elevated(records)
         if 'mail.message' not in self.env or 'message_ids' not in records._fields:
             msg = f'{records._name} has no message thread'
             raise ValueError(msg)
@@ -62,6 +66,7 @@ class LiwanTrackingHistory(models.AbstractModel):
 
     def _liwan_tracked_values(self, message, fields=None):
         """The elevated tracking values of ``message`` whose field the user may read and, when given, ``fields`` names."""
+        _refuse_elevated(message)
         elevated = self._liwan_elevated_messages().browse(message.id).with_prefetch(message._prefetch_ids)
         tracked = elevated.tracking_value_ids._filter_has_field_access(message.env)
         return tracked if fields is None else tracked.filtered(lambda tracking: tracking.field_id.name in fields)
