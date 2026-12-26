@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
@@ -112,6 +113,20 @@ class TestExpenseFinanceSettings(ExpenseFinanceCase):
             with self.subTest(body=body):
                 result = self._patch(body)
                 self.assertEqual((result.status_code, result.json()['code'], result.json().get('field')), (422, code, field), result.text)
+
+    def test_an_account_of_the_mapping_or_of_a_category_is_not_archived(self):
+        keeper = self.user_with('ef_accounts', ['finance.accounts.read', 'finance.accounts.manage'])
+        accounts = self.env['account.account'].with_company(self.company).create([{
+            'code': f'77910{index}', 'name': 'Mapped', 'account_type': 'asset_current', 'reconcile': True,
+            'company_ids': [Command.set(self.company.ids)],
+        } for index in range(3)])
+        self.settings.employee_payable_account_id, self.settings.custody_account_id, self.travel.account_id = accounts
+        self.travel.active = False
+        for account in accounts:
+            result = self.call(keeper, 'POST', f'/api/v1/finance/accounts/{account.id}/archive')
+            self.assertRefused(result, 422, 'account_in_use')
+            self.assertEqual(result.json()['details'], {'reason': 'account_expenses'}, result.text)
+            self.assertTrue(account.active)
 
     def test_only_the_configuration_capability_changes_the_mapping(self):
         for user in (self.officer, self.claimant, self.user_with('ef_setup', ['finance.setup.read', 'finance.setup.manage'])):

@@ -42,7 +42,7 @@
       },
       "confirm": {
         "archiveTitle": "Archive the account \"{name}\"?",
-        "archiveDescription": "It disappears from the pickers. An account with a balance, a journal default or a tax cannot be archived.",
+        "archiveDescription": "It disappears from the pickers. An account that has a balance or is used in any setting, such as a journal, a tax or payroll, cannot be archived.",
         "unarchiveTitle": "Restore the account \"{name}\"?",
         "unarchiveDescription": "It comes back to the pickers."
       }
@@ -325,6 +325,18 @@
       }
     },
     "errors": {
+      "account_balance": "This account has a balance in the company or in one of its branches. Move the balance before archiving it.",
+      "account_journal": "A journal or one of its payment methods uses this account. Choose another account in Journals first.",
+      "account_tax": "A tax, a tax group or a fiscal position uses this account. Choose another account there first.",
+      "account_bank_rule": "A bank reconciliation rule uses this account. Change or archive the rule first.",
+      "account_asset_profile": "An asset profile uses this account, so its assets still post to it.",
+      "account_recurring": "An entry template or a scheduled entry uses this account. Change it there first.",
+      "account_company": "This is one of the default accounts of the company or of one of its branches, so it cannot be archived.",
+      "account_partner": "This is the payable or receivable account of a customer or a vendor, or the default one. Choose another account there first.",
+      "account_product": "This is the income or expense account of a product or a product category, or the default one. Choose another account there first.",
+      "account_payroll": "The payroll accounting settings use this account. Choose another account there first.",
+      "account_expenses": "The expense and custody settings or an expense category use this account. Choose another account there first.",
+      "account_inventory": "Stock valuation uses this account, so it cannot be archived.",
       "journal_has_drafts": "This journal still has draft entries. Post or delete them before archiving the journal.",
       "cheques_unsettled": "This journal cannot be archived while it has unsettled cheques or draft deposits. Settle or delete them first.",
       "protected_position": "This protected localization record or tax mapping cannot be changed or archived.",

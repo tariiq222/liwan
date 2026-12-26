@@ -269,6 +269,18 @@ export function assetProfilePatch(profile: FinanceAssetProfile, draft: AssetProf
 
 /** The refusals an archive or setup-record save can get that this app words itself; any other code shows the server's own text. */
 const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
+  account_balance: 'financeRecords.errors.account_balance',
+  account_journal: 'financeRecords.errors.account_journal',
+  account_tax: 'financeRecords.errors.account_tax',
+  account_bank_rule: 'financeRecords.errors.account_bank_rule',
+  account_asset_profile: 'financeRecords.errors.account_asset_profile',
+  account_recurring: 'financeRecords.errors.account_recurring',
+  account_company: 'financeRecords.errors.account_company',
+  account_partner: 'financeRecords.errors.account_partner',
+  account_product: 'financeRecords.errors.account_product',
+  account_payroll: 'financeRecords.errors.account_payroll',
+  account_expenses: 'financeRecords.errors.account_expenses',
+  account_inventory: 'financeRecords.errors.account_inventory',
   journal_has_drafts: 'financeRecords.errors.journal_has_drafts',
   protected_position: 'financeRecords.errors.protected_position',
   withholding_in_use: 'financeRecords.errors.withholding_in_use',

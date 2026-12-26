@@ -329,12 +329,17 @@ endpoints, which would otherwise let the broader stock groups act directly.
 ## Accounts
 
 `finance.accounts.manage` (needs `accounts.read`) creates, edits and archives the accounts of the current company; there
-is no delete. No `sudo()`: `security/ir.model.access.csv` gives the capability group create and write (not unlink) on
+is no delete. The writes use no `sudo()`: `security/ir.model.access.csv` gives the capability group create and write (not unlink) on
 `account.account`, as for cost centers and budgets, and every audit write is in the caller's environment. A body is
 `{code, name, account_type, reconcile?, currency?}` (`currency` is a code or `null`); `PATCH` takes any of them. Odoo's own
 constraints stay in force (unique code, receivable/payable must reconcile, currency and reconcile switches on used
 accounts). On top of them: an account that has journal items keeps its type (422 `account_in_use`), and an account cannot
-be archived while it has a posted balance, is the default account of a journal or sits on a tax (422 `account_in_use`).
+be archived while it has a posted balance in any company or a setting names it for future postings (422 `account_in_use`,
+the kind of use in `details.reason`). `ACCOUNT_USES` in `models/account_account.py` lists those settings; a bridge adds the
+ones of its own models in `_liwan_account_uses`. The check is elevated (documented R7 case), so a use the caller cannot read,
+such as the payroll settings or a branch's journal, blocks too and is named by its kind only.
+A branch books to its own accounts and to the chart it shares with its parent: `_liwan_usable_by(company)` decides it for a
+record, and `_check_company_domain(company)` is the same rule as a search domain.
 Each write leaves an audit event (`account_created`, `account_changed`, `account_archived`, `account_unarchived`) with
 field names only. The list hides archived accounts unless `archived=true`.
 

@@ -62,21 +62,6 @@ def _require_unused_for(account, values):
         raise ApiError(422, 'account_in_use', 'the account has journal items: its type cannot change', field='account_type')
 
 
-def _archive_blocker(account):
-    """The reason ``account`` cannot be archived, or ``None``."""
-    env = request.env
-    balance = env['account.move.line']._read_group(
-        [('account_id', '=', account.id), ('parent_state', '=', 'posted')], aggregates=['balance:sum'],
-    )[0][0]
-    if account.company_currency_id.compare_amounts(balance or 0.0, 0.0):
-        return 'the account has a balance'
-    if env['account.journal'].search_count([('default_account_id', '=', account.id)], limit=1):
-        return 'the account is the default account of a journal'
-    if env['account.tax.repartition.line'].search_count([('account_id', '=', account.id)], limit=1):
-        return 'the account is used by a tax'
-    return None
-
-
 class FinanceAccountController(http.Controller):
 
     @http.route('/api/v1/finance/accounts', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -133,9 +118,10 @@ class FinanceAccountController(http.Controller):
     def archive_account(self, account_id, **_):
         require_capability('finance.accounts.manage')
         account = _find_own_account(account_id)
-        blocker = _archive_blocker(account)
+        blocker = account._liwan_archive_blocker()
         if blocker:
-            raise ApiError(422, 'account_in_use', blocker)
+            reason, message = blocker
+            raise ApiError(422, 'account_in_use', message, details={'reason': reason})
         attempt(account.action_archive)
         request.env['liwan.finance.audit.event']._liwan_log('account_archived', account)
         return dump_account(account)
