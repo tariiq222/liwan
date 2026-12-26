@@ -80,6 +80,8 @@ npm -w apps/web run postinstall
 npx playwright install chromium
 cd apps/web
 export NUXT_ODOO_URL="http://127.0.0.1:$ODOO_PORT" NUXT_ODOO_DB="$SCRATCH_DB"
+# No edge here and the specs drive each session far faster than a person: raise its request budget.
+export NUXT_SESSION_BUDGET_PER_MINUTE=60000
 # The websocket goes through the same host the specs browse (localhost): a browser session cookie is bound
 # to `localhost`, so a socket opened at `127.0.0.1` connects as the public user, delivers no push and leaves
 # the realtime journeys to the polling fallback. Odoo answers on the loopback interface for both names.
