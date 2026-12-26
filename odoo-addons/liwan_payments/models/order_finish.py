@@ -38,9 +38,9 @@ class LiwanPaymentsService(models.AbstractModel):
     def _liwan_finish_order(self, order):
         """Do what the recorded receipts of ``order`` still wait for; running it again changes nothing.
 
-        The open receipts are matched with the open invoices of the order, the order is confirmed if it is still open, and
-        each receipt gets its invoice, the oldest first. The first refusal stops the rest and is the cause of all of them. A
-        cancelled order owes its receipts only what listens to them.
+        The order is confirmed if it is still open, then the open money of each receipt is matched with its posted invoices and
+        invoiced, the oldest first. The first refusal stops the rest and is the cause of every receipt that waits
+        (``sale.order._liwan_due_receipts``, the one rule). A cancelled order owes its receipts only what listens to them.
         """
         order = self._liwan_elevated(order).with_company(order.company_id)
         order._liwan_take()
@@ -49,33 +49,22 @@ class LiwanPaymentsService(models.AbstractModel):
             for receipt in order._liwan_receipts().filtered(lambda tx: tx.liwan_invoice_cause == FOLLOW_UP):
                 receipt._liwan_tell_recorded()
             return
-        for step in (self._liwan_match_receipts, self._liwan_confirm_received, self._liwan_issue_invoices):
-            cause = step(order)
-            if cause:
-                order._liwan_receipts().filtered(lambda tx: tx.liwan_invoice_cause or tx._liwan_awaits_invoice())._liwan_wait(cause)
-                return
-
-    @api.model
-    def _liwan_match_receipts(self, order):
-        """Match every open receipt with the open invoices of the order; the cause of the first refusal, if any."""
-        for receipt in order._liwan_receipts() if order._liwan_unpaid_invoices() else ():
-            _matched, error = receipt._liwan_attempt(receipt._liwan_match_open_invoices)
-            if error:
-                return self._liwan_invoice_cause_of(error)
-        return None
+        cause = self._liwan_confirm_received(order) or self._liwan_use_receipts(order)
+        if cause:
+            order._liwan_wait_for(cause)
 
     @api.model
     def _liwan_confirm_received(self, order):
         """Confirm the order if it is still open and received what it asks; the cause of the refusal, if any.
 
         A held order is not tried while it is held: a person releases it. It is tried once more past its deadline. Money that
-        can no longer confirm its order waits for nothing: it is due back.
+        can no longer confirm its order (a part of it went back, or the quotation expired) waits for nothing.
         """
         receipts = order._liwan_receipts()
-        if order.state not in OPEN_STATES or not receipts or not order._is_confirmation_amount_reached():
+        if order.state not in OPEN_STATES or not receipts:
             return None
         if not order._liwan_payment_may_confirm():
-            receipts.filtered('liwan_invoice_cause')._liwan_stop_waiting()
+            order._liwan_drop_causes()
             return None
         if order._liwan_confirmation_held() and not order._liwan_past_deadline():
             return receipts.filtered('liwan_invoice_cause')[-1:].liwan_invoice_cause
@@ -83,29 +72,32 @@ class LiwanPaymentsService(models.AbstractModel):
         confirmed, error = receipt._liwan_attempt(receipt._liwan_confirm_paid_order)
         if error:
             return self._liwan_invoice_cause_of(error, 'order_refused')
-        receipts.liwan_invoice_cause = False
+        receipts.liwan_invoice_cause = 'pending' if confirmed else False
         if confirmed:
             receipt._liwan_mail_confirmation(confirmed)
-            receipts.filtered(lambda tx: tx._liwan_awaits_invoice()).liwan_invoice_cause = 'pending'
             receipt._liwan_tell_recorded()
         return None
 
     @api.model
-    def _liwan_issue_invoices(self, order):
-        """Give each receipt that waits its invoice, the oldest first; the cause of the first refusal, if any.
+    def _liwan_use_receipts(self, order):
+        """Use the open money of each receipt that waits, the oldest first; the cause of the first refusal, if any.
 
-        Nothing is made beside a draft of the order: the receipts wait until it is posted, cancelled or deleted.
+        It is matched with the posted invoices of the order, then invoiced for what the order still owes, until neither takes
+        any of it. A receipt whose order has a draft then keeps waiting until that is posted, cancelled or deleted.
         """
         if order.state != 'sale':
             return None
-        invoicing = self.env['liwan.payments.settings']._liwan_invoices_when_paid()
-        for receipt in order._liwan_receipts().filtered('liwan_invoice_cause') | order._liwan_due_receipts():
-            if invoicing and receipt._liwan_awaits_invoice():
-                _made, error = receipt._liwan_attempt(receipt._liwan_make_due_invoice)
-                if error:
-                    return self._liwan_invoice_cause_of(error)
-                if receipt._liwan_awaits_invoice() and order._liwan_draft_invoices():
-                    continue
+        order._liwan_due_receipts().filtered(lambda tx: not tx.liwan_invoice_cause).liwan_invoice_cause = 'pending'
+        for receipt in order._liwan_receipts().filtered('liwan_invoice_cause'):
+            before = None
+            while receipt in order._liwan_due_receipts() and before != (now := (receipt._liwan_open_amount(), order.invoice_ids)):
+                before = now
+                for step in (receipt._liwan_match_open_invoices, receipt._liwan_make_due_invoice):
+                    _done, error = receipt._liwan_attempt(step)
+                    if error:
+                        return self._liwan_invoice_cause_of(error)
+            if receipt in order._liwan_due_receipts() and order._liwan_draft_invoices():
+                continue
             if receipt.liwan_invoice_cause != FOLLOW_UP:
                 receipt._liwan_stop_waiting()
             receipt._liwan_tell_recorded()

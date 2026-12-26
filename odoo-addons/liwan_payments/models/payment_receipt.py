@@ -38,7 +38,7 @@ class PaymentTransaction(models.Model):
         super()._post_process()
         for tx in fresh:
             for order in tx.sale_order_ids:
-                order._liwan_due_receipts()._liwan_wait(tx.liwan_invoice_cause or 'pending')
+                order._liwan_due_receipts().filtered(lambda due: not due.liwan_invoice_cause)._liwan_wait(tx.liwan_invoice_cause or 'pending')
             tx._liwan_tell_recorded()
 
     # ---- the steps of recording ----
@@ -126,29 +126,53 @@ class PaymentTransaction(models.Model):
         orders._send_order_confirmation_mail()
 
     def _liwan_make_order_invoices(self):
-        """Make and post what the order owes this payment. An application takes its own orders over."""
-        self.ensure_one()
-        self._liwan_make_if_owed(lambda _owed: super(PaymentTransaction, self)._invoice_sale_orders())
+        """Make and post what the order owes this payment, at the capture and in the cron alike: the final invoice once the
+        payments up to this one pay the order whole, else a deposit invoice. An application takes its own orders over.
 
-    def _liwan_make_if_owed(self, make):
-        """Run ``make`` with what the order owes an invoice for, then post what it made: the one step every invoice of an online
-        order goes through. Nothing is made of an order that owes none (``sale.order._liwan_invoice_owed``), nor beside a draft
-        of the order, which is someone's work in progress: the receipt waits for its end."""
-        owed = min(order._liwan_invoice_owed() for order in self.sale_order_ids)
-        if self.currency_id.compare_amounts(owed, 0.0) <= 0 or self.sale_order_ids._liwan_draft_invoices():
+        A deposit is for no more than the order owes and than this payment has open, less what the posted invoices of the order
+        still ask for: they come first. Nothing is made of an order that owes nothing (``sale.order._liwan_invoice_owed``), nor
+        beside a draft of it, which is someone's work in progress.
+        """
+        self.ensure_one()
+        orders = self.sale_order_ids
+        if any(order.state != 'sale' for order in orders) or orders._liwan_draft_invoices():
+            return
+        claimed = sum(sum(order._liwan_unpaid_invoices().mapped('amount_residual')) for order in orders)
+        amount = min(self._liwan_open_amount() - claimed, *(order._liwan_invoice_owed() for order in orders))
+        if self.currency_id.compare_amounts(amount, 0.0) <= 0:
             return
         known = self.invoice_ids
-        make(owed)
+        if len(orders) > 1 or self._liwan_pays_the_rest():
+            super()._invoice_sale_orders()
+        else:
+            self._liwan_draft_deposit(amount)
         self._liwan_post_made_invoices(known)
+
+    def _liwan_pays_the_rest(self):
+        """Whether the payments of the order up to this one, less their refunds, pay it whole. One recorded later is not counted:
+        it gets an invoice of its own."""
+        order = self.sale_order_ids
+        paid = order.transaction_ids.filtered(lambda tx: tx._liwan_is_receipt() and (tx.id <= self.id or not tx.payment_id))
+        return self.currency_id.compare_amounts(sum(tx._liwan_net_amount() for tx in paid), order.amount_total) >= 0
+
+    def _liwan_draft_deposit(self, amount):
+        """Draft the deposit invoice of ``amount`` for this payment."""
+        order = self.sale_order_ids.with_company(self.sale_order_ids.company_id)
+        deposit = order.with_context(downpayment_fixed_amount=amount)._generate_downpayment_invoices()
+        deposit._portal_ensure_token()
+        self.invoice_ids |= deposit
 
     def _liwan_post_made_invoices(self, known):
         """Post the drafts just made for this payment, each linked to the receipts it is for and to no other. A draft it was
         linked to before (``known``) is someone's and stays one.
 
         Stock links an invoice to every open receipt of the order and matches it with all of them as it posts. A deposit
-        invoice is for its one receipt; a final one is for this receipt and those before it.
+        invoice is for its one receipt; a final one is for this receipt and those before it. Stock also forgets the invoices
+        this payment was linked to before.
         """
-        for invoice in (self.invoice_ids - known).filtered(lambda move: move.state == 'draft'):
+        made = (self.invoice_ids - known).filtered(lambda move: move.state == 'draft')
+        self.invoice_ids |= known
+        for invoice in made:
             earlier = invoice.transaction_ids.filtered(lambda tx: tx.id < self.id)
             invoice.transaction_ids = self if invoice._is_downpayment() else self | earlier
             self.env['liwan.payments.service']._liwan_post_order_documents(self.sale_order_ids, invoice)
@@ -171,46 +195,44 @@ class PaymentTransaction(models.Model):
     def _liwan_net_amount(self):
         """What this payment still holds: its amount less its done refunds."""
         self.ensure_one()
-        refunds = self.child_transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation == 'refund')
-        return self.amount + sum(refunds.mapped('amount'))
+        return self.amount + sum(self._liwan_done_refunds().mapped('amount'))
 
-    def _liwan_awaits_invoice(self):
-        """Whether the money of this recorded receipt is open and no posted invoice took any of it."""
+    def _liwan_done_refunds(self):
+        """The done refunds of this payment: negative child transactions."""
+        return self.child_transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation == 'refund')
+
+    def _liwan_open_amount(self):
+        """What of this payment nothing took yet: its residual on the customer's account, less its refunds that are not matched
+        there. One without a journal entry, or not recorded yet, is open for all it holds."""
         self.ensure_one()
-        return bool(
-            self.currency_id.compare_amounts(self._liwan_net_amount(), 0.0) > 0
-            and self.payment_id._liwan_open_receivables()
-            and not self.invoice_ids.filtered(lambda move: move.state == 'posted'),
-        )
+        payment = self.payment_id
+        if not payment.move_id and payment.state not in ('canceled', 'rejected'):
+            return self._liwan_net_amount()
+        refunds = self._liwan_done_refunds()
+        lines = (payment | refunds.payment_id)._liwan_open_receivables()
+        unrecorded = refunds.filtered(lambda tx: not tx.payment_id)
+        return self.currency_id.round(sum(unrecorded.mapped('amount')) - sum(lines.mapped('amount_residual_currency')))
 
     def _liwan_match_open_invoices(self):
-        """Match the open money of this receipt with the open invoices of its order, the oldest first."""
-        if self.currency_id.compare_amounts(self._liwan_net_amount(), 0.0) <= 0:
+        """Match the open money of this receipt with the open invoices of its order, the oldest first. What was given back of
+        it comes off first: it pays no invoice."""
+        invoices = self.sale_order_ids._liwan_unpaid_invoices()
+        if not invoices or self.currency_id.compare_amounts(self._liwan_open_amount(), 0.0) <= 0:
             return
-        for invoice in self.sale_order_ids._liwan_unpaid_invoices():
+        held = self.payment_id._liwan_open_receivables()
+        refunded = self._liwan_done_refunds().payment_id._liwan_open_receivables().filtered(lambda line: line.account_id in held.account_id)
+        if refunded:
+            (held | refunded).reconcile()
+        for invoice in invoices:
             accounts = invoice.line_ids.filtered(lambda line: line.display_type == 'payment_term').account_id
             for line in self.payment_id._liwan_open_receivables().filtered(lambda line, accounts=accounts: line.account_id in accounts):
                 invoice.transaction_ids = [Command.link(self.id)]
                 invoice.js_assign_outstanding_line(line.id)
 
     def _liwan_make_due_invoice(self):
-        """Make and post the invoice this recorded receipt waits for: a deposit invoice, or the final one when the receipts
-        up to this one pay the order whole."""
-        self.ensure_one()
-        order = self.sale_order_ids
-        paid = sum(receipt._liwan_net_amount() for receipt in order._liwan_receipts() if receipt.id <= self.id)
-        if self.currency_id.compare_amounts(paid, order.amount_total) >= 0:
+        """Make and post the invoice this recorded receipt waits for; nothing beside a draft of its order, which may be it."""
+        if not self.sale_order_ids._liwan_draft_invoices():
             self._liwan_make_order_invoices()
-        else:
-            self._liwan_make_if_owed(self._liwan_draft_deposit)
-
-    def _liwan_draft_deposit(self, owed):
-        """Draft the deposit invoice of this recorded receipt, for no more than the order owes."""
-        order = self.sale_order_ids.with_company(self.sale_order_ids.company_id)
-        amount = min(self._liwan_net_amount(), owed)
-        deposit = order.with_context(downpayment_fixed_amount=amount)._generate_downpayment_invoices()
-        deposit._portal_ensure_token()
-        self.invoice_ids |= deposit
 
     def _liwan_stamp_try(self):
         """Stamp the start of a try of this receipt; False when another transaction holds it, which leaves it to that one."""

@@ -48,8 +48,8 @@ posts its invoice before it creates that entry, so a refusal of either undid the
 savepoint of its own (`_check_amount_and_confirm_order`, `_invoice_sale_orders`), and so does what listens to a recorded
 payment (`_liwan_after_receipt`). A refusal is undone alone and leaves its cause on the receipt; a conflict with another
 transaction is no refusal: the whole recording is undone and runs again. The confirmation e-mail is sent once the savepoint is out.
-Applications take their own orders over through `_liwan_confirm_paid_order`, `_liwan_make_order_invoices`,
-`_liwan_make_due_invoice` and `_liwan_mail_confirmation`.
+Applications take their own orders over through `_liwan_confirm_paid_order`, `_liwan_make_order_invoices` and
+`_liwan_mail_confirmation`.
 
 | `liwan_invoice_cause` of a receipt | The order | What the payer reads |
 | --- | --- | --- |
@@ -69,15 +69,34 @@ remain, so a backlog that only fails would never let it end. Only the first refu
 `needs_attention` of an order, and its list filter, name both kinds once the money is an hour old: not recorded yet, or recorded and
 still waiting for a cause (`needs_a_person`).
 
-`liwan.payments.service._liwan_finish_order(order)` is that finish: it matches the open receipts of the order with its open
-invoices, confirms the order if it is still open, and gives each receipt that waits its invoice, the oldest first: a deposit
-invoice linked to that receipt alone, or the final one when the receipts up to it pay the order whole. The first refusal stops
-the rest and is the cause of all of them. A draft invoice of the order is someone's work in progress: nothing is posted or made
-beside it, and the receipts keep their cause until it is posted, cancelled or deleted.
+#### What a receipt waits for
+
+One rule decides it, `sale.order._liwan_due_receipts()`: a receipt waits while some of its own money is open
+(`_liwan_open_amount`: its residual after what it was matched with and what was given back) and its order owes it something. A
+receipt with nothing open never waits, whatever its order owes. With money open:
+
+| The order | It owes | The receipt | The next run | What ends the wait |
+| --- | --- | --- | --- | --- |
+| open, holds what it asks | its confirmation, refused | waits, `order_refused` | confirms again | the confirmation, the deadline, a refund below what it asks |
+| the same, held (`_liwan_confirmation_held`) | its confirmation | waits, `order_held` | nothing | the release, the deadline, the expiry or reopening of the quotation, a refund below what it asks |
+| open, holds less than it asks, or has to be signed first | nothing yet | no cause | nothing | (the next payment or the signature confirms it) |
+| a staff quotation that expired, or was reopened | nothing: the money is due back | no cause; a held one that expired gets one note | nothing | |
+| confirmed | the match with a posted invoice | `pending` until it is tried | matches it | the match; what is left of the receipt is read again |
+| confirmed | a draft invoice | waits | nothing is made beside it | the draft is posted (matched), cancelled or deleted (invoiced) |
+| confirmed | an invoice | waits: `pending`, or why it was refused | invoices the open money, for no more than the order owes | the invoice |
+| confirmed | nothing (paid twice, or invoiced by another addon) | no cause | nothing | |
+| cancelled | nothing: the money is due back | no cause, but `order_held` and `follow_up` stay | tells who listens (`follow_up`) | the refund |
+
+"Confirmed" reads as "owes nothing" while the tenant invoices by hand. `ReceiptTable` in `tests/receipt_common.py` runs these rows
+for an online order here and for a staff order in `liwan_sales`.
+
+`liwan.payments.service._liwan_finish_order(order)` is the run: it confirms the order if it is still open, then uses the open money
+of each receipt that waits, the oldest first. A deposit invoice is linked to that receipt alone; the final one is made when the
+payments up to it pay the order whole. The first refusal stops the rest and is the cause of every receipt that waits, and of no other.
 
 An order is invoiced only for what `sale.order._liwan_invoice_owed()` answers: by default what it received and must invoice, less
-what it invoiced and has not credited. The two steps that make an invoice, at the payment and in the cron, go through
-`_liwan_make_if_owed`, which asks it. An addon that invoices its orders itself overrides it to answer zero for them: the payment is
+what it invoiced and has not credited. `_liwan_make_order_invoices`, the one step that makes an invoice at the payment and in the
+cron, asks it. An addon that invoices its orders itself overrides it to answer zero for them: the payment is
 recorded and stays open, the order is confirmed, and nothing waits or is tried again. A staff order of `liwan_sales` answers with the
 room of its own billing plan, which asks the same question before it makes an invoice.
 

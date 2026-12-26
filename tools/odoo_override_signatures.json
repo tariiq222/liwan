@@ -2736,7 +2736,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 223,
+      "line": 237,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_send_order_confirmation_mail",
@@ -2755,7 +2755,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 228,
+      "line": 242,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",

@@ -228,11 +228,11 @@ class LiwanSalesBilling(models.AbstractModel):
     def _liwan_apply(self, order, transaction):
         """The invoices ``transaction`` settles or earns on the confirmed ``order``: receivables first, then what is left.
 
-        Only the money still held counts, of this receipt and of the order: a part may have gone back before a late run bills it.
+        Only what is still open of this receipt counts: a part may have gone back, or paid an invoice, before a late run bills it.
         """
         currency = order.currency_id
         receipt = currency.round(transaction.currency_id._convert(
-            transaction._liwan_net_amount(), currency, order.company_id, fields.Date.context_today(self),
+            transaction._liwan_open_amount(), currency, order.company_id, fields.Date.context_today(self),
         ))
         if currency.compare_amounts(receipt, 0.0) <= 0:
             return self.env['account.move']
@@ -240,7 +240,7 @@ class LiwanSalesBilling(models.AbstractModel):
         room = order._liwan_invoice_owed()
         if currency.compare_amounts(room, 0.0) <= 0:
             # A draft invoice claims the room; linking it would post an invoice finance has not reviewed, so the
-            # receipt stays unapplied until finance posts that invoice and reconciles it there.
+            # receipt waits until finance posts that invoice, and is matched with it then.
             return invoices
         paid_whole = currency.compare_amounts(order._liwan_received(), order.amount_total) >= 0
         if paid_whole and order.invoice_status == 'to invoice' and not order._liwan_draft_deposits():

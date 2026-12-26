@@ -14,7 +14,12 @@ from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 from odoo.addons.liwan_payments.tests.receipt_common import (
     LOGGER as RECORDING_LOGGER,
 )
-from odoo.addons.liwan_payments.tests.receipt_common import RECEIPT_LOGGER, ReceiptMoves
+from odoo.addons.liwan_payments.tests.receipt_common import (
+    RECEIPT_LOGGER,
+    ReceiptMoves,
+    ReceiptTable,
+    Row,
+)
 from odoo.addons.liwan_sales.models.sale_order import ConfirmationHeld
 
 
@@ -659,3 +664,90 @@ class TestConfirmByPayment(ReceiptMoves, SalesPaymentsCase):
                 self.assertEqual(order.state, 'sale')
                 self.assertFalse(self.confirmation_mails(order))
                 self.assertEqual(self.note_count(order, 'no confirmation e-mail was sent'), 1)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestReceiptTableOfAStaffOrder(ReceiptTable, SalesPaymentsCase):
+
+    TOTAL = TOTAL
+    HELD_CAUSE = 'order_held'
+    BESIDE_DRAFT = 30.0
+
+    def setUp(self):
+        super().setUp()
+        self.product.product_tmpl_id.liwan_refund_amounts = 'any'
+
+    def held_error(self, message):
+        return ConfirmationHeld('test_policy', message)
+
+    def asked_order(self, share=1.0):
+        return self.payable('percent', share * 100)
+
+    def give_back(self, tx, amount):
+        self.env['liwan.payments.service']._liwan_record_refund(tx.sale_order_ids, amount, f'TABLE-{tx.id}')
+
+    def notes(self, order, tx):
+        return len(order.message_ids.filtered(lambda message: f'({tx.reference}) is held after' in (message.body or '')))
+
+    def row_open_held_and_expired(self):
+        self.held['on'] = True
+        order = self.asked_order()
+        tx = self.captured(order, self.TOTAL)
+        self.lapse(order)
+        return Row(tx, left=self.TOTAL)
+
+    def row_open_held_and_reopened(self):
+        self.held['on'] = True
+        order = self.asked_order()
+        tx = self.captured(order, self.TOTAL)
+        self.act(self.agent, order.id, 'reopen')
+        return Row(tx, left=self.TOTAL)
+
+    def row_open_and_not_signed(self):
+        tx = self.captured(self.payable('full', answer='accept_and_sign'), self.TOTAL)
+        return Row(tx, left=self.TOTAL)
+
+    def row_cancelled_while_held(self):
+        self.held['on'] = True
+        order = self.asked_order()
+        tx = self.captured(order, self.TOTAL)
+        self.act(self.agent, order.id, 'cancel')
+        return Row(tx, 'order_held', self.TOTAL, lambda: self.give_back(tx, self.TOTAL))
+
+    def row_confirmed_with_a_part_not_delivered(self):
+        """Stock's final invoice carries what may be invoiced; the money for the rest is an advance and gets its own."""
+        later = self.env['product.product'].create({
+            'name': 'On delivery', 'type': 'service', 'list_price': 60.0, 'invoice_policy': 'delivery', 'taxes_id': [Command.clear()],
+        })
+        order = self.payable('full', order_line=[
+            Command.create({'product_id': product.id, 'product_uom_qty': 1, 'price_unit': price, 'discount': 0})
+            for product, price in ((self.product, self.PART), (later, self.rest))
+        ])
+        return Row(self.captured(order, self.TOTAL), billed=(self.PART, self.rest))
+
+    @mute_logger(RECORDING_LOGGER, RECEIPT_LOGGER)
+    def test_a_refund_of_a_held_quotation_ends_its_wait_at_once(self):
+        for amount in (self.TOTAL, self.PART):
+            with self.subTest(amount=amount):
+                self.held['on'] = True
+                order = self.asked_order()
+                tx = self.captured(order, self.TOTAL)
+                self.age(tx, hours=2)
+                self.assertEqual(tx.liwan_invoice_cause, 'order_held')
+                self.give_back(tx, amount)
+                payment = self.api_as(self.agent, 'GET', f'{ORDERS}/{order.id}').json()['payment']
+                self.assertEqual((order.state, tx.liwan_invoice_cause, payment['attention']), ('sent', False, None))
+
+    @mute_logger(RECORDING_LOGGER, RECEIPT_LOGGER)
+    def test_a_held_quotation_that_expires_says_once_per_payment_that_its_money_is_due_back(self):
+        self.held['on'] = True
+        order = self.asked_order(0.5)
+        first, second = self.captured(order, 20.0), self.captured(order, 25.0)
+        self.assertEqual((first.liwan_invoice_cause, second.liwan_invoice_cause), ('order_held', 'order_held'))
+        self.lapse(order)
+        for _run in range(2):
+            self.finish_due()
+            self.assertEqual([self.notes(order, tx) for tx in (first, second)], [1, 1])
+        late = self.captured(order, 5.0)
+        self.finish_due()
+        self.assertEqual([self.notes(order, tx) for tx in (first, second, late)], [1, 1, 1])

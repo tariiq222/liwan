@@ -13,7 +13,7 @@ from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanOrderCase
-from .receipt_common import LOGGER, RECEIPT_LOGGER, ReceiptMoves
+from .receipt_common import LOGGER, RECEIPT_LOGGER, ReceiptMoves, ReceiptTable
 from .test_refunds import LiwanRefundCase
 from .test_saved_cards import CommittedChargeCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -538,6 +538,22 @@ class TestReceiptAlwaysRecorded(ReceiptMoves, LiwanOrderCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
+class TestReceiptTableOfAnOnlineOrder(ReceiptTable, LiwanOrderCase):
+
+    TOTAL = 115.0
+    BESIDE_DRAFT = 115.0
+
+    def asked_order(self, share=1.0):
+        return self.online_order(prepayment_percent=share)
+
+    def give_back(self, tx, amount):
+        """A refund the gateway made: the service refuses one while the order is open."""
+        refund = tx._create_child_transaction(amount, is_refund=True)
+        refund._set_done()
+        refund._post_process()
+
+
+@tagged('post_install', '-at_install', 'liwan')
 class TestCauseOfACancelledOrder(ReceiptMoves, LiwanRefundCase):
 
     @mute_logger(LOGGER)
@@ -603,8 +619,9 @@ class TestFinishOnRealCursors(ReceiptMoves, CommittedChargeCase):
                 'sale_order_ids': [Command.set(order.ids)],
             })
             tx._set_done()
-            self.refuse('payment.transaction', '_liwan_make_order_invoices')
+            refusal = self.refuse('payment.transaction', '_liwan_make_order_invoices')
             tx._post_process()
+            refusal['on'] = False
             self.assertEqual((tx.liwan_invoice_cause, bool(tx.payment_id)), ('other', True))
             world.order_id, world.tx_id, world.product_id = order.id, tx.id, product.id
 

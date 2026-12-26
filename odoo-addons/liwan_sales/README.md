@@ -116,8 +116,9 @@ salesperson; the refusals name invoices only, never the sale. The deduction guar
 so the route answers before finance ever posts.
 
 The gateway settlement (`_liwan_settle`) reads the posted receivables first and links them; a draft invoice of the order is
-left as it is and reserves its amount; what the receipt leaves uncovered may become a down payment within the room, and an
-order the receipt pays whole gets the final invoice when stock still has a quantity to invoice and no draft deposit stands.
+left as it is and reserves its amount, and the receipt waits for its end with the money it still has open; what the receipt
+leaves uncovered may become a down payment within the room, and an order the receipt pays whole gets the final invoice when stock
+still has a quantity to invoice and no draft deposit stands.
 The settlement reads the room through `_liwan_invoice_owed()`, so an addon that answers zero there stops the invoice of a payment and
 not the settling of a posted one. The finance bridge's invoice route is a person's decision and reads the plan's figures only.
 A settlement that arrives after the order was billed in full therefore adds no invoice. Every other order, online orders
@@ -397,7 +398,8 @@ holds may go back (`amount_refundable`); a confirmed one keeps its total, as an 
 Any money a quotation holds once it is cancelled (declined included), expired or reopened to a draft is due back, whatever
 its amount. A reopened quotation counts as a draft until staff send or share it again, also when a pending payment moved it
 to `sent` meanwhile. `held` names the state, `amount_to_refund` equals `amount_refundable`, and each payment that arrives on such a
-quotation gets one chatter note. Sending it again does not confirm it (see "Sending again").
+quotation gets one chatter note. A payment that waited on a held quotation gets the same note once the quotation expires. Sending
+it again does not confirm it (see "Sending again").
 
 ### What each page says
 

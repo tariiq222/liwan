@@ -43,7 +43,7 @@ DISCOUNT_BOUNDS = 'discount_percent must be a number from 0 to 100'
 RECEIVED_STATES = ('authorized', 'done')
 # A quotation in one of these states holds money that is due back (README, "Money due back").
 NOTES = {
-    'expired': 'A payment (%s) arrived after the quotation expired. The order was not confirmed: extend the validity and send the quotation again, or give the money back.',
+    'expired': 'A payment (%s) is held after the quotation expired. The order was not confirmed: extend the validity and send the quotation again, or give the money back.',
     'reopened': 'A payment (%s) arrived while the quotation was a draft. The order was not confirmed: send the quotation again, or give the money back.',
     'cancelled': 'A payment (%s) arrived after the quotation was cancelled. The order was not confirmed and the money is due back.',
 }
@@ -492,8 +492,7 @@ class SaleOrder(models.Model):
         except ConfirmationHeld as held:
             self.invalidate_recordset()
             service = self.env['liwan.payments.service']
-            waiting = service._liwan_elevated(self)._liwan_receipts().filtered(lambda tx: tx._liwan_awaits_invoice())
-            waiting._liwan_wait(service._liwan_invoice_cause_of(held))
+            service._liwan_elevated(self)._liwan_wait_for(service._liwan_invoice_cause_of(held))
             return self.browse()
         if confirmed:
             confirmed._liwan_mail_confirmed()
@@ -538,9 +537,19 @@ class SaleOrder(models.Model):
             order.message_post(body=NO_MAIL_NOTE, subtype_xmlid='mail.mt_note')
 
     def _liwan_payment_may_confirm(self):
-        """Money on an expired or reopened staff quotation confirms nothing: it is due back."""
-        dead = self.liwan_staff_document and self._liwan_held_reason() in NOTES
-        return not dead and super()._liwan_payment_may_confirm()
+        """Money on an expired or reopened staff quotation confirms nothing: it is due back. Nor does it on one that asks for none."""
+        if not self.liwan_staff_document:
+            return super()._liwan_payment_may_confirm()
+        return self.state in QUOTATION_STATES and self._liwan_reached() and not self._liwan_held_reason()
+
+    def _liwan_drop_causes(self):
+        """A quotation whose money waited to confirm it and can no longer do so says that it is due back."""
+        for order in self.env['liwan.payments.service']._liwan_elevated(self).filtered(lambda order: order.state in QUOTATION_STATES):
+            reason = order.liwan_staff_document and order._liwan_held_reason()
+            if reason in NOTES:
+                for receipt in order._liwan_receipts().filtered(lambda tx: tx.liwan_invoice_cause and tx._liwan_open_amount() > 0):
+                    order._liwan_note_held(reason, receipt)
+        super()._liwan_drop_causes()
 
     def _liwan_bill_receipts(self):
         """Leave the money this order held when it was confirmed to the finishing cron, which gives each receipt its invoice."""

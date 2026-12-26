@@ -58,18 +58,6 @@ class PaymentTransaction(models.Model):
         self.env['liwan.sales.billing']._liwan_settle(self)
         self._liwan_post_made_invoices(known)
 
-    def _liwan_make_due_invoice(self):
-        """The billing plan decides what a staff order bills late, as it does when the payment arrives. This payment exists
-        already, so the posted invoices it settles are matched here. A draft may be the late bill itself, so nothing is made
-        beside one."""
-        order = self._liwan_staff_order()
-        if order:
-            if not order._liwan_draft_invoices():
-                self._liwan_make_order_invoices()
-                self._liwan_match_open_invoices()
-        else:
-            super()._liwan_make_due_invoice()
-
 
 class LiwanPaymentsService(models.AbstractModel):
     _inherit = 'liwan.payments.service'
