@@ -1648,6 +1648,27 @@ class PostRunTest(unittest.TestCase):
                 host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
                 self.assertEqual(expected, statuses(run(host)[1])['shared-db-passwords'])
 
+    def test_optional_twilio_verify_values_are_checked_together_without_exposing_them(self):
+        settings = {'LIWAN_TWILIO_VERIFY_SERVICE_SID': 'VA' + 'a' * 32,
+                    'LIWAN_TWILIO_VERIFY_API_KEY_SID': 'SK' + 'b' * 32,
+                    'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': 'c' * 32}
+        for field, value in ((None, ''), *[(key, '') for key in settings],
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SECRET', 'REPLACE_WITH_SECRET'),
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SECRET', 'مثال'),
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SECRET', 'replace_with_secret'),
+                             ('LIWAN_TWILIO_VERIFY_SERVICE_SID', 'VA/other'),
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SID', 'AC' + 'e' * 32)):
+            with self.subTest(field=field, valid=field is None):
+                values = settings if field is None else {**settings, field: value}
+                host = seeded_host()
+                text = SHARED_TEXT + ''.join(f'{key}={val}\n' for key, val in values.items())
+                host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
+                _, lines = run(host)
+                self.assertEqual(statuses(lines)['shared-required-values'], 'MISSING' if field else 'ok')
+                if field:
+                    self.assertIn(field, ' '.join(lines))
+                self.assertNotIn('c' * 32, ' '.join(lines))
+
     def test_required_operator_values_must_be_filled_in(self):
         for name, key, text, expected in (
                 ('all set', None, SHARED_TEXT, 'ok'),

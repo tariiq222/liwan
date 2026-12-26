@@ -69,5 +69,6 @@ from . import (
     zakat,
     zatca_expiry_alerts,
     zatca_runtime,
+    zatca_seller,
     zatca_service,
 )

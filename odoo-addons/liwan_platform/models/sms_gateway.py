@@ -21,3 +21,10 @@ class LiwanPlatformSmsGateway(models.AbstractModel):
             msg = 'channel_unavailable'
             raise ValidationError(msg)
         return super()._liwan_send_authentica(mobile, code)
+
+    @api.model
+    def _liwan_send_twilio(self, mobile, code):
+        if self._liwan_demo():
+            msg = 'channel_unavailable'
+            raise ValidationError(msg)
+        return super()._liwan_send_twilio(mobile, code)

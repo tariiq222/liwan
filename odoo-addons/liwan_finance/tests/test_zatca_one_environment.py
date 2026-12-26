@@ -20,7 +20,7 @@ CONFIRMATIONS = {'preprod': 'SIMULATION', 'prod': 'PRODUCTION'}
 ROOT_ONLY = 'zatca_environment_is_set_on_the_root'
 ENVIRONMENT_KEYS = ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment']
 ADDONS = Path(__file__).parents[2]
-MIGRATION = ADDONS / 'liwan_finance' / 'migrations' / '19.0.1.30.0'
+MIGRATION = ADDONS / 'liwan_finance' / 'migrations' / '19.0.1.31.0'
 REFUSAL, COPY = MIGRATION / 'post-one-zatca-environment.py', MIGRATION / 'end-one-zatca-environment.py'
 IDENTITY_MIGRATION = ADDONS / 'liwan_core' / 'migrations' / '19.0.1.26.0' / 'end-branch-identity.py'
 
@@ -283,7 +283,7 @@ class TestZatcaEnvironmentOfABranch(ZatcaEstablishmentCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestZatcaOneEnvironmentMigration(ZatcaEstablishmentCase):
-    """19.0.1.30.0 gives every branch the environment of its root."""
+    """19.0.1.31.0 gives every branch the environment of its root."""
 
     def _run(self, script, version):
         spec = importlib.util.spec_from_file_location(script.stem.replace('-', '_'), script)

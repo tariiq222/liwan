@@ -32,6 +32,7 @@ interface MountLoginOptions {
   reason?: string
   demoHost?: boolean
   demoSiteUrl?: string | null
+  next?: string
 }
 
 const compiledLogin = (inlineTemplate: boolean) => compileScript(parse(source, { filename }).descriptor, { id: 'login-page', inlineTemplate })
@@ -60,14 +61,14 @@ function loginBindings(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptio
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useI18n: () => ({ t: (key: string) => key }),
     useBranding: () => ({ branding: Vue.ref(options.branding ?? null) }),
-    useRoute: () => ({ query: options.reason ? { reason: options.reason } : {} }),
+    useRoute: () => ({ query: { ...(options.reason ? { reason: options.reason } : {}), ...(options.next ? { next: options.next } : {}) } }),
     useRequestURL: () => new URL('https://acme.liwan.example/login'),
     useState: <T>(_key: string, init: () => T) => Vue.ref(init()),
     useRuntimeConfig: () => ({
       customerCommercialEnabled: options.customerCommercialEnabled ?? false,
       customerCommercialPublicOrigin: options.customerCommercialPublicOrigin ?? '',
     }),
-    useMe: () => ({ me: Vue.ref(null), refresh }),
+    useMe: () => ({ me: Vue.ref(null), refresh, customerCommercialEnabled: options.customerCommercialEnabled === true || options.customerCommercialEnabled === 'true' }),
     navigateTo,
     $fetch: fetch,
   }
@@ -103,6 +104,15 @@ function renderLogin(options: MountLoginOptions) {
 }
 
 describe('login page UX behaviors', () => {
+  it.each([true, false])('uses the captured commercial mode for a verified login identity (SaaS=%s)', async customerCommercialEnabled => {
+    const { state, navigateTo } = mountLogin(vi.fn(), { customerCommercialEnabled, next: '/settings/messaging' })
+    await state.finishWith({
+      id: 5, name: 'Sara', login: 'sara', email: 'sara@example.test', lang: 'ar', tz: 'Asia/Riyadh',
+      role: 'employee', company: { id: 1, name: 'Company' }, companies: [{ id: 1, name: 'Company' }],
+      home_company_id: 1, capabilities: ['mail.domain.manage'], home_capabilities: ['mail.domain.manage'], remembered: false,
+    })
+    expect(navigateTo).toHaveBeenCalledWith(customerCommercialEnabled ? '/settings/messaging' : '/')
+  })
   it('auto-sends the verification code when only one channel is usable', async () => {
     const fetch = vi.fn((url: string) => {
       if (url === '/api/auth/login') return Promise.resolve({ ok: false, mfa: 'code' })

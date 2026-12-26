@@ -149,6 +149,11 @@ REQUIRED_SHARED_KEYS = (
 # The values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
 # restore and demo registries are the control plane's own directories under LIWAN_CONTROL_STATE_DIR.
 AUTHENTICA_TEMPLATE_KEY = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
+TWILIO_VERIFY_FIELDS = {
+    'LIWAN_TWILIO_VERIFY_SERVICE_SID': r'VA[0-9a-fA-F]{32}',
+    'LIWAN_TWILIO_VERIFY_API_KEY_SID': r'SK[0-9a-fA-F]{32}',
+    'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': r'[!-~]+',
+}
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
 CONTROL_REGISTRY_DIRS = {'LIWAN_RESTORE_REGISTRY_DIR': 'restore-registry', 'LIWAN_DEMO_REGISTRY_DIR': 'demo-registry'}
 # Test installations only: with it a link to a ZATCA test environment issues tax documents that ZATCA never receives. This is
@@ -1948,6 +1953,12 @@ def required_value_problem(shared: dict[str, str]) -> str:
     template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
     if template and not (template.isascii() and template.isdigit()):
         problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
+    # Optional as a group. Never print any of the values, even on malformed input.
+    if any(shared.get(key, '').strip() for key in TWILIO_VERIFY_FIELDS):
+        for key, pattern in TWILIO_VERIFY_FIELDS.items():
+            value = shared.get(key, '')
+            if value.upper().startswith(PLACEHOLDER_PREFIX) or not re.fullmatch(pattern, value):
+                problems.append(f'{key} is missing or invalid for the Twilio Verify fallback')
     state = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/')
     for key, name in CONTROL_REGISTRY_DIRS.items():
         registry = shared.get(key, '').strip().rstrip('/')
@@ -1964,7 +1975,8 @@ def check_required_values(ctx: Context) -> Status:
         return missing('the shared env file does not exist')
     # Compose gives the release process environment and release configuration priority over the shared file.
     overrides = {**os.environ, **(ctx.config() or {})}
-    effective = {**shared, **{key: overrides[key] for key in (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID) if key in overrides}}
+    keys = (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, *TWILIO_VERIFY_FIELDS)
+    effective = {**shared, **{key: overrides[key] for key in keys if key in overrides}}
     problems = [required_value_problem(effective)]
     if not ZATCA_TEST_ENVIRONMENTS.fullmatch(ctx.environment) and any(
         source.get(ZATCA_TEST_DOCUMENTS_KEY, '').strip() for source in (shared, overrides)

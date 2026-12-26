@@ -51,7 +51,7 @@ class TestZatcaTestLink(LiwanZatcaCase):
 
     def test_canary_stock_counts_a_test_link_as_ready(self):
         """Fails once stock tells a test link from a production one: then remove ``_check_move_configuration`` from
-        ``account.edi.format`` (docs/odoo-update-assessment.md, section 9, entry 10)."""
+        ``account.edi.format`` (docs/odoo-update-assessment.md, section 9, entry 11)."""
         self.onboarded_journal()
         self._forbid_test_documents()
         self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')

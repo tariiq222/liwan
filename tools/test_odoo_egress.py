@@ -24,6 +24,7 @@ EXPECTED_HOSTS = (
     '.tiktokcdn.com',  # liwan_inbox/adapters/tiktok.py MEDIA_DOMAINS
     '.tiktokcdn-us.com',
     '.tiktokv.com',
+    'verify.twilio.com',  # liwan_core/models/sms_gateway.py Saudi OTP backup
     'api.twilio.com',  # liwan_integrations_sa/providers/twilio/client.py API_HOST (SMS and voice, the Twilio account API)
     'lookups.twilio.com',  # liwan_integrations_sa/providers/twilio/lookup.py LOOKUP_HOST (phone-number lookup)
     'messaging.twilio.com',  # liwan_inbox/adapters/twilio_sender.py and twilio.py (WhatsApp sender and typing)
