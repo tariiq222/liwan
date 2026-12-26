@@ -99,14 +99,14 @@ class LiwanSubscription(models.Model):
         reached its limit, only after it queued something: each such run leaves fewer. The seller hears of a customer without
         an address and of a mail that failed for good."""
         charges = {charge.invoice_id: charge for charge in self._liwan_charges_to_mail()}
-        invoices = self.env['account.move'].browse(list(charges)).exists()._liwan_subscription_invoices('posted').filtered(
-            lambda move: move._liwan_paid_by_money(),
-        )
-        unsent = invoices.filtered(lambda move: not move.is_move_sent)
+        invoices = self.env['account.move'].browse(list(charges)).exists()._liwan_subscription_invoices('posted')
+        sent = invoices.filtered('is_move_sent')
+        # The money check is costly: a mailed invoice gets it only when its mail failed, before the seller hears of it.
+        unsent = (invoices - sent).filtered(lambda move: move._liwan_paid_by_money())
         outcomes = unsent._liwan_mail_to_customer()
-        delivery = (invoices - unsent)._liwan_mail_delivery()
-        for invoice in invoices:
-            if outcomes[invoice.id].code == 'no_address' if invoice in unsent else delivery[invoice.id]['status'] == 'failed':
-                invoice.liwan_subscription_id._liwan_tell_not_mailed(charges[invoice.id])
+        delivery = sent._liwan_mail_delivery()
+        failed = sent.filtered(lambda move: delivery[move.id]['status'] == 'failed' and move._liwan_paid_by_money())
+        for invoice in unsent.filtered(lambda move: outcomes[move.id].code == 'no_address') | failed:
+            invoice.liwan_subscription_id._liwan_tell_not_mailed(charges[invoice.id])
         if {'queued', 'busy'} <= {outcome.code for outcome in outcomes.values()}:
             self.env.ref(BILLING_CRON)._trigger()

@@ -147,6 +147,15 @@ class TestPaidInvoiceMail(PaidInvoiceMailCase):
         self.assert_not_mailed(bounced)
         self.assert_mailed(invoice)
 
+    def test_an_invoice_already_mailed_is_not_checked_for_money_again(self):
+        _subscription, invoice = self.paid()
+        self.run_billing()
+        self.assert_mailed(invoice)
+        Move = type(self.env['account.move'])
+        with patch.object(Move, '_liwan_paid_by_money', autospec=True, side_effect=Move._liwan_paid_by_money) as checked:
+            self.env['liwan.subscription']._liwan_mail_paid_invoices()
+        self.assertEqual(checked.call_count, 0)
+
     # ---- held back ----
 
     def test_nothing_is_mailed_while_the_customer_notices_are_off_and_once_when_they_are_on_again(self):

@@ -244,7 +244,7 @@
         "sent": "Sent",
         "failed": "Sending failed"
       },
-      "to": "Sent to",
+      "to": "Address",
       "plannedAt": "Planned time",
       "sentAt": "Sent at",
       "triedAt": "Last attempt",
