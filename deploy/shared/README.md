@@ -542,6 +542,18 @@ require a cookie-clear/relogin; there is no silent migration.
 
 Cookies emitted by Odoo are reduced to `session_id`, host-only, Path=/, Secure,
 HttpOnly, SameSite=Lax, bounded Max-Age. MFA pre-session uses the same envelope.
+Odoo answers anonymous requests with a session too, so the guard seals a session of an Odoo reply only when the request
+carried an envelope that opens (Odoo's rotation can land on any such request: API, logo, image, export file, bus) or is
+the web server's own `POST /web/session/authenticate`, exactly that method and target. Every other Odoo reply loses its
+session cookie. A cookie Odoo clears stays a clear, and `/web/session/destroy` answers only the clear, never the fresh
+anonymous session Odoo adds. A browser without a session therefore gets one from two calls only, both relayed by Nuxt:
+`POST /api/auth/login` with the right password and, by design, demo entry (`POST /api/commercial/demo/enter`), which has
+no password and is bounded by its one-time link and the demo admission.
+
+The browser holds `__Host-session_id` and `__Host-liwan_device`; the guard renames exactly those two for the hops
+behind it. Any other pair whose name is one of `session_id`, `liwan_device` or their `__Host-` forms once every character
+outside `A-Z a-z 0-9 _ -` is ignored (`session_id =x`, a no-break space, quotes, a tab) is dropped, and never counts
+as a second session. Letter case is not folded: neither werkzeug nor Nuxt's parser reads `Session_ID` as the session.
 Nuxt keeps envelope unchanged and forwards it only to guard. Login BFF injects
 registry DB; guard permits matching `params.db` only on private authenticate call.
 Client query/body db/database/session_id/sid selectors are rejected (the one exception is the top-level `session_id` of

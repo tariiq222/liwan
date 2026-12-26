@@ -54,8 +54,10 @@ const resemblesExportDownload = rawUrl => resolvedPaths(rawUrl).some(path => /^\
 export const isIntegrationBearer = req => typeof req.headers.authorization === 'string' && integrationBearer.test(req.headers.authorization) &&
   (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'authorization').length <= 1
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
+const SIGN_IN_ROUTE = '/web/session/authenticate'
+const SIGN_OUT_ROUTE = '/web/session/destroy'
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
-export const ODOO_SESSION_ROUTES = ['/web/session/authenticate', '/web/session/destroy']
+export const ODOO_SESSION_ROUTES = [SIGN_IN_ROUTE, SIGN_OUT_ROUTE]
 // `X_Liwan_...` too: a CGI-style reader folds `_` into `-` and would take it for the real header.
 const forbidden = /^(x-odoo-|x-openerp-|x[-_]liwan[-_]|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
@@ -69,17 +71,26 @@ const EXPECTED_ID_HEADERS = new Set(['x-liwan-expected-user-id', 'x-liwan-expect
 const expectedId = value => typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value) && Number(value) <= Number.MAX_SAFE_INTEGER
 // The browser holds the session and device cookies under the `__Host-` prefix (Secure, Path=/, no Domain), which no
 // sibling or parent domain can set. The hops behind the guard keep Odoo's own names, so the guard is the one place
-// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read.
+// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read. So is a look-alike
+// of either spelling: the cookie parsers of Odoo and Nuxt trim a name (Odoo's a no-break space too) and would read it as the real cookie.
 const HOST_PREFIX = '__Host-'
 const sessionCookieName = 'session_id='
 const deviceCookieName = 'liwan_device='
 const guardedCookie = value => value.startsWith(sessionCookieName) || value.startsWith(deviceCookieName)
-/** The cookies one hop receives: a trusted hop's as they are, a browser's with the prefixed pairs under Odoo's names and no unprefixed one. */
+const hostCookie = value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length))
+/** Whether a browser's pair may not pass: its name is a guarded one, prefixed or not, once every character outside a plain name is ignored, and is not spelled exactly with the prefix. */
+const plantedCookie = value => {
+  const canonical = `${value.split('=')[0].replace(/[^\w-]/g, '')}=`
+  return !hostCookie(value) && (guardedCookie(canonical) || hostCookie(canonical))
+}
+// Before a name only the separator's blanks go: `trim()` would also drop a no-break space there and make the name an exact `__Host-` one.
+const trimPair = value => value.replace(/^[ \t]+/, '').trimEnd()
+/** The cookies one hop receives: a trusted hop's as they are, a browser's with the exact prefixed pairs under Odoo's names and no planted one. */
 export function hopCookies(header, internal) {
-  const cookies = (header ?? '').split(';').map(value => value.trim()).filter(Boolean)
+  const cookies = (header ?? '').split(';').map(trimPair).filter(Boolean)
   if (internal) return cookies
-  return cookies.filter(value => !guardedCookie(value))
-    .map(value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length)) ? value.slice(HOST_PREFIX.length) : value)
+  return cookies.filter(value => !plantedCookie(value))
+    .map(value => hostCookie(value) ? value.slice(HOST_PREFIX.length) : value)
 }
 /** One Set-Cookie of a guarded name as a browser must hold it: the `__Host-` name with the attributes that prefix
  * requires and the lifetime the cookie came with. Any other cookie passes unchanged. */
@@ -474,13 +485,18 @@ export function requestPlan(req, registry, token, codec) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
   }
-  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn: Boolean(rawSid), headers, path: url.pathname + url.search, clearSession, writeDevice }
+  const signedIn = Boolean(rawSid)
+  // Odoo answers any request with a session of its own, an anonymous one too. Only a request that already held a session, or the
+  // trusted hop's sign-in on its exact target, gets it sealed: an anonymous visitor cannot collect envelopes.
+  const sealSession = signedIn || (internal && method === 'POST' && req.url === SIGN_IN_ROUTE)
+  const signOut = odoo && url.pathname === SIGN_OUT_ROUTE
+  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn, sealSession, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice }
 }
-/** The Set-Cookie list of one reply: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
-function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = false, internal = false } = {}) {
+/** The Set-Cookie list of the reply to one planned request: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
+function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice, sealSession, signOut }) {
   const prefix = internal ? '' : HOST_PREFIX
-  const deviceCount = (cookies ?? []).filter(cookie => cookie.startsWith(deviceCookieName)).length
-  return (cookies ?? []).map(cookie => {
+  const deviceCount = cookies.filter(cookie => cookie.startsWith(deviceCookieName)).length
+  return cookies.map(cookie => {
     const first = cookie.split(';')[0]
     if (first.startsWith(deviceCookieName)) {
       if (!writeDevice || deviceCount !== 1) return null
@@ -493,8 +509,9 @@ function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = 
     if (!odoo && !session) return cookie
     if (!session) return null // no unreviewed Odoo cookie scope
     const value = first.slice(sessionCookieName.length)
-    if (!value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
-    if (odoo) return sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant))
+    // Sign-out answers with a fresh anonymous session: the caller only loses the one it had.
+    if (signOut || !value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
+    if (odoo) return sealSession ? sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant)) : null
     // The web server relays the envelope this guard sealed on its Odoo hop; anything else it sets under that name is not a session.
     try { codec.open(value, tenant) } catch { return null }
     return sessionCookie(prefix, value, sessionTtl(tenant))
@@ -585,7 +602,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
   }
   /** A reply's headers with its cookies as the caller must hold them. */
   const browserReplyHeaders = (headers, p) => headers['set-cookie']
-    ? { ...headers, 'set-cookie': cookiesForBrowser(headers['set-cookie'], codec, p.tenant, p) } : { ...headers }
+    ? { ...headers, 'set-cookie': cookiesForBrowser(headers['set-cookie'], codec, p) } : { ...headers }
   const refuse = (req, res, error) => {
     auditRefusal(req, error)
     const refusal = refusalResponse(error)
@@ -667,7 +684,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
           const inspect = (value, path = '') => {
             if (!value || typeof value !== 'object') return
             for (const [key, val] of Object.entries(value)) {
-              const allowed = (namesDemoSession && value === json && key === 'session_id') || (p.internal && p.path === '/web/session/authenticate' && path === 'params' && key === 'db' && val === p.tenant.database)
+              const allowed = (namesDemoSession && value === json && key === 'session_id') || (p.internal && p.path === SIGN_IN_ROUTE && path === 'params' && key === 'db' && val === p.tenant.database)
               if (selectors.test(key) && !allowed) throw Error()
               inspect(val, path ? `${path}.${key}` : key)
             }
@@ -719,7 +736,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     upstream.on('upgrade', (reply, remote, remoteHead) => {
       // The browser left during the Odoo handshake: there is no peer to pair this socket with.
       if (socket.destroyed || socket.readableEnded) { remote.destroy(); return }
-      const headers = { ...reply.headers }; headers['set-cookie'] = cookiesForBrowser(headers['set-cookie'], codec, p.tenant)
+      const headers = browserReplyHeaders(reply.headers, p)
       socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(headers).flatMap(([k,v]) => (Array.isArray(v) ? v : [v]).map(x => `${k}: ${x}\r\n`)).join('')}\r\n`)
       if (remoteHead.length) socket.write(remoteHead)
       if (head.length) remote.write(head)
