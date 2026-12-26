@@ -59,7 +59,7 @@ const SIGN_OUT_ROUTE = '/web/session/destroy'
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
 export const ODOO_SESSION_ROUTES = [SIGN_IN_ROUTE, SIGN_OUT_ROUTE]
 // `X_Liwan_...` too: a CGI-style reader folds `_` into `-` and would take it for the real header.
-const forbidden = /^(x-odoo-|x-openerp-|x[-_]liwan[-_]|forwarded$|x-forwarded-)/i
+export const forbidden = /^(x-odoo-|x-openerp-|x[-_]liwan[-_]|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
 const browserHeaders = new Set(['x-liwan-csrf'])
 // The UI language the web proxy forwards on its trusted hop; any other value, or any other sender, is refused.
@@ -74,7 +74,7 @@ const expectedId = value => typeof value === 'string' && /^[1-9][0-9]{0,15}$/.te
 // that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read. So is a look-alike
 // of either spelling: the cookie parsers of Odoo and Nuxt trim a name (Odoo's a no-break space too) and would read it as the real cookie.
 const HOST_PREFIX = '__Host-'
-const sessionCookieName = 'session_id='
+export const sessionCookieName = 'session_id='
 const deviceCookieName = 'liwan_device='
 const guardedCookie = value => value.startsWith(sessionCookieName) || value.startsWith(deviceCookieName)
 const hostCookie = value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length))
@@ -92,6 +92,15 @@ export function hopCookies(header, internal) {
   return cookies.filter(value => !plantedCookie(value))
     .map(value => hostCookie(value) ? value.slice(HOST_PREFIX.length) : value)
 }
+/** The session pairs among one hop's cookies. More than one is ambiguous: neither guard picks between them. */
+export const sessionPairs = cookies => cookies.filter(value => value.startsWith(sessionCookieName))
+/** The device pair among one hop's cookies, or null unless there is exactly one and it is well formed. */
+export function devicePair(cookies) {
+  const devices = cookies.filter(value => value.startsWith(deviceCookieName))
+  return devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length)) ? devices[0] : null
+}
+/** The cookie header of a hop to Odoo: the session and device pairs alone. Odoo's parser reads a quoted value across `;`, so any other pair could hide them. */
+export const odooCookieHeader = (session, device) => [session, device].filter(Boolean).join('; ')
 /** One Set-Cookie of a guarded name as a browser must hold it: the `__Host-` name with the attributes that prefix
  * requires and the lifetime the cookie came with. Any other cookie passes unchanged. */
 export function hostPrefixedCookie(cookie) {
@@ -435,7 +444,7 @@ export function requestPlan(req, registry, token, codec) {
   if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
   // The namespace never takes a cookie: a stale session cookie on it neither throws nor reaches a hop.
   const cookies = integration ? [] : hopCookies(headers.cookie, internal)
-  const sessions = cookies.filter(v => v.startsWith(sessionCookieName))
+  const sessions = sessionPairs(cookies)
   let rawSid = null
   let clearSession = false
   if (sessions.length) {
@@ -466,12 +475,10 @@ export function requestPlan(req, registry, token, codec) {
     || (method === 'DELETE' && url.pathname === forgetPath))
   // The one-time link into a demo workspace signs in on both hops at once, so its answer carries the device cookie too.
   const writeDevice = exact && method === 'POST' && ([devicePath, verifyPath].includes(url.pathname) || (demo && !internal && url.pathname === demoEnterApi))
-  const devices = cookies.filter(value => value.startsWith(deviceCookieName))
-  const device = readDevice && devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length))
-    ? devices[0] : null
+  const device = readDevice ? devicePair(cookies) : null
   // Keep the signed envelope on the Nuxt hop; unwrap ONLY at the Odoo hop.
   if (odoo) {
-    headers.cookie = [rawSid && `${sessionCookieName}${rawSid}`, device].filter(Boolean).join('; ')
+    headers.cookie = odooCookieHeader(rawSid && `${sessionCookieName}${rawSid}`, device)
   } else {
     headers.cookie = cookies.filter(value =>
       !(clearSession && value.startsWith(sessionCookieName)) && (device || !value.startsWith(deviceCookieName))).join('; ')

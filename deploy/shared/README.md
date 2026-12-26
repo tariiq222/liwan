@@ -554,6 +554,15 @@ The browser holds `__Host-session_id` and `__Host-liwan_device`; the guard renam
 behind it. Any other pair whose name is one of `session_id`, `liwan_device` or their `__Host-` forms once every character
 outside `A-Z a-z 0-9 _ -` is ignored (`session_id =x`, a no-break space, quotes, a tab) is dropped, and never counts
 as a second session. Letter case is not folded: neither werkzeug nor Nuxt's parser reads `Session_ID` as the session.
+
+The dedicated edge applies the same names and the same header pattern (`x-liwan-*`, also spelled `X_Liwan_*`) but has no
+envelope: the pair holds Odoo's raw id, and Odoo authenticates it. More than one session pair answers 403 on either hop
+before a lease is taken, on every route but the integration namespace, which takes no cookie; there is no recovery route,
+because a browser holds one `__Host-session_id` at most. Its Odoo hop gets the session pair and one well-formed device
+pair, never another cookie: werkzeug reads a quoted value across `;`, so planted halves (`a="x`, `b="`) would hide the
+session. Unlike the shared guard it sends the device pair on every Odoo route except the export download. The Nuxt hop
+keeps the other cookies.
+
 Nuxt keeps envelope unchanged and forwards it only to guard. Login BFF injects
 registry DB; guard permits matching `params.db` only on private authenticate call.
 Client query/body db/database/session_id/sid selectors are rejected (the one exception is the top-level `session_id` of
