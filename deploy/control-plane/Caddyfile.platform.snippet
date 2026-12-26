@@ -52,6 +52,8 @@
 		route {
 			import maintenance_gate
 			rate_limit {
+				# The module's metrics keep one series per client address and never drop it: unbounded edge memory.
+				disable_metrics
 				# Every call comes from one address: the platform center's reads and the events, which are sent one after another and
 				# arrive as a backlog after an outage. The budget is the provider hooks' (deploy/security/edge-rate-limit.md).
 				zone liwan_platform {

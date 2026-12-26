@@ -14,9 +14,20 @@ does not trust browser `Forwarded` or
 `X-Forwarded-For`, nor trust every private network as an upstream proxy. A request matches at most one zone, except the
 calls of `liwan_public_site` and `liwan_demo`, which also count in `liwan_web`.
 
-Known limit: IPv6 clients are not grouped by prefix. Every zone declares `ipv6_prefix 64`, but the pinned module
-(v0.1.0) accepts the option and ignores it, so each IPv6 address has its own budget and a client that rotates addresses
-inside its `/64` gets a new one each time.
+One client is one IPv4 address or one IPv6 `/64`: every zone sets `ipv6_prefix 64`, so all addresses of a `/64` share one
+budget and one key in edge memory. See "The pinned module" for the version this needs.
+
+Known limits of the `/64` key:
+
+- A client that holds a block wider than a `/64` has one budget per `/64` in it: 256 for a `/56`, 65,536 for a `/48`. The
+  grouping stops rotation inside a `/64`, not across them, the same way an IPv4 limit does not stop a client that holds
+  many addresses.
+- Clients that share one `/64` share one budget, for example customers of a host that assigns single addresses from a
+  shared `/64`.
+- An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is counted per address, separately from the plain IPv4 form of the same
+  address. A client cannot choose the form: the outer edge writes the address.
+- Addresses of the NAT64 prefix `64:ff9b::/96` fall in one `/64` and share one budget. This matters only if a NAT64
+  translator sits in front of the edge; none does.
 
 | Zone | Paths | Events / minute | Why |
 | --- | --- | --- | --- |
@@ -188,6 +199,24 @@ one call every 50 ms, more than that sender should reach with a new connection f
 zones for the same reason. A refused event is not lost: 429 counts as a failed attempt and is retried after a minute, within 24
 hours. The bound still stops a runaway caller; the signature, not this limit, protects the API from a forged one.
 
+## The pinned module
+
+`deploy/proxy/Dockerfile` pins `caddy-ratelimit` to `v0.1.1-0.20260612195517-5625512f24f6`, which is commit
+`5625512f24f6f59d6f64fb3aafe5eecff0b286db` of `master` (2026-06-12). It is an untagged commit because upstream has no tag after
+v0.1.0, and v0.1.0 has no `ipv6_prefix`: it accepted the option, like any other it did not know, and ignored it, so each IPv6
+address had a budget of its own. The owner approved this version on 2026-12-26. Move to a tag when upstream publishes one that
+contains the commit.
+
+- An unknown option in a zone or in the `rate_limit` block now fails `caddy adapt`, so a misspelled option stops the validation
+  below and the proxy does not start with it.
+- Every `rate_limit` block sets `disable_metrics`. This version records Prometheus metrics by default, among them series labelled
+  with the zone and the client address that are never removed, so edge memory would grow with every address ever seen (200
+  addresses made 2,600 series). A new block needs the option too; the tests refuse one without it.
+
+Publishing an IPv6 address (`AAAA` record) for the tenant domains is a separate owner decision. It becomes available only after
+this version is merged and released, because with v0.1.0 every IPv6 address had a budget of its own. The decision should
+weigh the "Known limits of the `/64` key" listed under "Zones". The pin itself changes no DNS.
+
 ## Authentication client identity
 
 Odoo behind the guard keeps `proxy_mode=False` and sees the guard's address: the edge and the guard answer 403 to a client
@@ -258,7 +287,9 @@ What follows from it:
 client-sent `X-Forwarded-For` (one or several values, with and without trusted hops) never changes `{client_ip}`
 behind a trusted edge; the guard receives the connection's address on every kind of request, a websocket upgrade included, and a
 client-sent one is refused before any budget is spent; the two `/api/v1` budgets are refused at their own limits, are spent
-separately and classify every cookie form above as stated; the export file spends the 300 with the cookie; and the restore route stays closed (404) for a client outside the allowlist, for a claimed
+separately and classify every cookie form above as stated; the export file spends the 300 with the cookie; every zone of the
+stack Caddyfile and of the commercial snippets shares a budget inside an IPv6 `/64`, keeps two `/64`s and two IPv4 neighbours
+apart; an unknown option fails the adaptation; no metric names a client address; and the restore route stays closed (404) for a client outside the allowlist, for a claimed
 allowlisted address, for `private_ranges` through the gateway and for an empty list.
 
 ## Failure behavior
