@@ -523,6 +523,44 @@ class TestSaleJournalCodeMigration(SaleJournalCodeCase):
         self.assertEqual(self._reported(), set())
         self.assertEqual(self._migrate(), ['INV', 'S2025', 'S~'])
 
+    def _root_journal_chain(self, *codes, branch_code):
+        """Pre-upgrade root journals in creation order, and a branch with a real posted invoice."""
+        root = self._saudi_company('Multiple root journals')
+        journals = self._journal(root, 'sale')
+        for index in range(1, len(codes)):
+            journals |= self._new_journal(root, code=f'TMP{index}')
+        for journal, code in zip(journals, codes):
+            self._force_code(journal, code)
+        branch = self._branch('Multiple journals branch', root)
+        self._force_code(self._journal(branch, 'sale'), branch_code)
+        self.assertEqual(self._document(branch).name, f'{branch_code}/2026/00001')
+        return journals, branch
+
+    def test_preflight_ignores_a_root_journal_that_migration_will_recode(self):
+        journals, branch = self._root_journal_chain('X', 'RX', branch_code='DRX')
+        reported = self._reported()
+        self._migrate()
+        self.env.invalidate_all()
+        self.assertEqual(journals.mapped('code'), ['X', 'RX1'])
+        self.assertEqual(self._journal(branch, 'sale').code, 'DRX')
+        self.assertEqual(reported, set())
+
+    def test_preflight_keeps_a_root_journal_after_skipping_its_recodable_predecessor(self):
+        journals, branch = self._root_journal_chain('X', 'RX', 'RRX', branch_code='DRRX')
+        self.assertEqual(journals.mapped('code'), ['X', 'RX', 'RRX'])
+        self.assertStopped(branch, 'DRRX')
+        self.assertEqual(self._reported(), {(self._journal(branch, 'sale').id, True)})
+
+    def test_preflight_prioritizes_numbered_root_journals_over_older_unnumbered_ones(self):
+        journals, branch = self._root_journal_chain('X', 'RX', branch_code='DX')
+        self.assertEqual(self._document(journals.company_id, journal_id=journals[1].id).name, 'RX/2026/00001')
+        reported = self._reported()
+        self._migrate()
+        self.env.invalidate_all()
+        self.assertEqual(journals.mapped('code'), ['X1', 'RX'])
+        self.assertEqual(self._journal(branch, 'sale').code, 'DX')
+        self.assertEqual(reported, set())
+
     def test_an_archived_branch_is_reported_as_one(self):
         journal = self._use_the_code_of_the_root(self.north)
         self.env.flush_all()

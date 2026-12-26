@@ -139,10 +139,12 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
 
   الاستعلام التالي يعرض ما سيوقف الترقية، ولا صفوف يعني أن الترحيل يمر. `clashing_codes` هي رموز اليومية والسلاسل المتعارضة كما هي مخزنة.
   يقارن الاستعلام السنة النهائية ذات الأربعة أرقام منفصلةً عن باقي الرمز؛ الرموز المنتهية برقمين (`S25` و`S26`) تبقى مختلفة، وكذلك `S~` و`S2025`.
+  عند تعدد يوميات الشركة الأم، يحسب أولًا أيها يحتفظ برمزه بترتيب الترحيل (المرقّمة ثم الأقدم)، ويستبعد من المقارنة مع الفروع اليومية غير المرقّمة
+  التي سيغيّر الترحيل رمزها لتعارضها مع يومية سابقة احتُفظ بها.
   لا تظهر فيه يومية مؤرشفة، ويبيّن `company_active` هل الشركة نفسها مؤرشفة. إن ظهر فرعان لا يتعارضان مع الشركة الأم فيكفي علاج أحدهما.
 
   ```sql
-  WITH sale AS (
+  WITH RECURSIVE sale AS (
     SELECT j.id, j.code, j.name ->> 'en_US' AS journal, c.name AS company, c.active AS company_active, c.parent_id IS NULL AS is_root,
            split_part(c.parent_path, '/', 1)::int AS root_id
       FROM account_journal j
@@ -159,16 +161,36 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
     SELECT id, code, regexp_replace(code, '(?<!\d)(19|20|21)\d\d$', '') AS stem,
            code ~ '(?<!\d)(19|20|21)\d\d$' AS ends_in_year
       FROM (SELECT id, COALESCE(code, '') AS code FROM sale UNION SELECT id, COALESCE(code, '') AS code FROM issued) codes
+  ), collisions AS (
+    SELECT DISTINCT a.id, b.id AS other_id, x.code
+      FROM sale a
+      JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
+      JOIN known x ON x.id = a.id
+      JOIN known y ON y.id = b.id AND y.ends_in_year = x.ends_in_year
+                 AND (y.stem IN (x.stem, 'R' || x.stem, 'D' || x.stem) OR x.stem IN ('R' || y.stem, 'D' || y.stem))
+  ), root_ordered AS (
+    SELECT id, root_id, row_number() OVER (PARTITION BY root_id ORDER BY (id IN (SELECT id FROM issued)) DESC, id) AS position
+      FROM sale WHERE is_root
+  ), root_walk (root_id, position, kept_ids) AS (
+    SELECT DISTINCT root_id, 0::bigint, ARRAY[]::int[] FROM root_ordered
+    UNION ALL
+    SELECT candidate.root_id, candidate.position,
+           previous.kept_ids || CASE WHEN EXISTS (
+             SELECT 1 FROM collisions clash WHERE clash.id = candidate.id AND clash.other_id = ANY(previous.kept_ids)
+           ) THEN ARRAY[]::int[] ELSE ARRAY[candidate.id] END
+      FROM root_walk previous
+      JOIN root_ordered candidate ON candidate.root_id = previous.root_id AND candidate.position = previous.position + 1
+  ), kept_roots AS (
+    SELECT DISTINCT unnest(kept_ids) AS id FROM root_walk
   )
   SELECT a.company, a.company_active, a.id, a.journal, a.code, string_agg(DISTINCT x.code, ', ') AS clashing_codes,
          b.company AS other_company, b.company_active AS other_company_active, b.id AS other_id, b.code AS other_code
     FROM sale a
     JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
-    JOIN known x ON x.id = a.id
-    JOIN known y ON y.id = b.id AND y.ends_in_year = x.ends_in_year
-               AND (y.stem IN (x.stem, 'R' || x.stem, 'D' || x.stem) OR x.stem IN ('R' || y.stem, 'D' || y.stem))
+    JOIN collisions x ON x.id = a.id AND x.other_id = b.id
    WHERE a.id IN (SELECT id FROM issued)
-     AND ((b.is_root AND NOT a.is_root) OR (b.is_root = a.is_root AND b.id IN (SELECT id FROM issued)))
+     AND ((b.is_root AND NOT a.is_root AND b.id IN (SELECT id FROM kept_roots))
+          OR (b.is_root = a.is_root AND b.id IN (SELECT id FROM issued)))
    GROUP BY a.root_id, a.company, a.company_active, a.id, a.journal, a.code, b.company, b.company_active, b.id, b.code
    ORDER BY a.root_id, a.company, a.id, b.id;
   ```
