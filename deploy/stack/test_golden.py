@@ -85,6 +85,17 @@ class GoldenStack(unittest.TestCase):
                 self.assertEqual({leaf: (expected[leaf], actual[leaf]) for leaf in expected if expected[leaf] != actual[leaf]}, {})
 
     @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the stack')
+    def test_only_serving_odoo_receives_the_twilio_verify_credentials(self):
+        values = {'LIWAN_TWILIO_VERIFY_SERVICE_SID': 'VA' + 'a' * 32,
+                  'LIWAN_TWILIO_VERIFY_API_KEY_SID': 'SK' + 'b' * 32,
+                  'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': 'c' * 32}
+        for env in ENVIRONMENTS:
+            services = render(env, values)['services']
+            for key, value in values.items():
+                self.assertEqual({name: service['environment'][key] for name, service in services.items()
+                                  if key in service.get('environment', {})}, {'odoo': value})
+
+    @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the stack')
     def test_the_object_storage_compat_host_joins_odoos_egress_list_only_when_set(self):
         key = 'services.odoo-egress.environment.AI_EGRESS_HOSTS'
         base = flatten(render('staging'))[key]

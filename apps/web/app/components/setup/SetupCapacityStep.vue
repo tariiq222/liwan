@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import SetupSarAmount from '@/components/setup/SetupSarAmount.vue'
-import { findCadencePrice, useSetupCatalog, useSetupWizard } from '@/composables/setup/useSetupWizard'
-import { fitStorageMb, storageOptions, usersOverCap } from '@/utils/subscription'
+import { findCadencePrice, useSetupCatalog } from '@/composables/setup/useSetupWizard'
+import { STORAGE_MB_PER_GB } from '@/utils/subscription'
 
 const props = defineProps<{ busy?: boolean }>()
 const emit = defineEmits<{
@@ -26,84 +26,55 @@ const {
   failed,
   refetch,
 } = useSetupCatalog()
-const { requestedUsers, requestedStorageMb, requestedExtraBranches } = useSetupWizard()
 
 const minUsers = computed(() => Math.max(1, plan.value?.included_users ?? 1))
 const minBranches = computed(() => plan.value?.included_extra_branches ?? 0)
-const storageMonthChoices = computed(() => (
-  plan.value ? storageOptions(plan.value, plan.value.storage_prices as Parameters<typeof storageOptions>[1], { unit: 'month', count: 1 }) : []
-))
-const storageYearChoices = computed(() => (
-  plan.value ? storageOptions(plan.value, plan.value.storage_prices as Parameters<typeof storageOptions>[1], { unit: 'year', count: 1 }) : []
-))
+const includedStorageMb = computed(() => plan.value?.included_storage_mb ?? 0)
+const formatGb = (mb: number) => Number((mb / STORAGE_MB_PER_GB).toFixed(1))
+const includedStorageGb = computed(() => formatGb(includedStorageMb.value))
 
-watch([plan, subscription], ([currentPlan, currentSub]) => {
-  if (!currentPlan) return
-  const applied = currentSub?.applied
-  if (requestedUsers.value === null) {
-    const appliedUsers = Number(applied?.entitlement?.features?.['users.limit'] ?? 0)
-    requestedUsers.value = Math.max(minUsers.value, appliedUsers || minUsers.value)
-  } else {
-    requestedUsers.value = Math.max(minUsers.value, requestedUsers.value)
-  }
-  if (requestedStorageMb.value === null) {
-    const appliedStorage = Number(applied?.entitlement?.features?.['storage.limit_mb'] ?? 0)
-    requestedStorageMb.value = fitStorageMb(storageMonthChoices.value, appliedStorage || (currentPlan.included_storage_mb ?? 0))
-  } else if (storageMonthChoices.value.length) {
-    requestedStorageMb.value = fitStorageMb(storageMonthChoices.value, requestedStorageMb.value)
-  }
-  if (requestedExtraBranches.value === null) {
-    const appliedBranches = applied?.extra_branch_count ?? 0
-    requestedExtraBranches.value = Math.max(minBranches.value, appliedBranches)
-  } else {
-    requestedExtraBranches.value = Math.max(minBranches.value, requestedExtraBranches.value)
-  }
-}, { immediate: true })
-
-const users = computed({
-  get: () => requestedUsers.value ?? minUsers.value,
-  set: (value: number) => { requestedUsers.value = Math.max(minUsers.value, Number(value) || minUsers.value) },
+const users = computed(() => {
+  const appliedUsers = Number(subscription.value?.applied?.entitlement?.features?.['users.limit'] ?? 0)
+  return appliedUsers > 0 ? appliedUsers : minUsers.value
 })
 
-const storageMb = computed({
-  get: () => requestedStorageMb.value ?? storageMonthChoices.value[0]?.storageMb ?? 0,
-  set: (value: number) => { requestedStorageMb.value = value },
+const storageMb = computed(() => {
+  const appliedStorage = Number(subscription.value?.applied?.entitlement?.features?.['storage.limit_mb'] ?? 0)
+  return appliedStorage > 0 ? appliedStorage : includedStorageMb.value
 })
+const storageGb = computed(() => formatGb(storageMb.value))
 
-const extraBranches = computed({
-  get: () => requestedExtraBranches.value ?? minBranches.value,
-  set: (value: number) => { requestedExtraBranches.value = Math.max(minBranches.value, Number(value) || minBranches.value) },
+const extraBranches = computed(() => {
+  const appliedBranches = subscription.value?.applied?.extra_branch_count
+  return typeof appliedBranches === 'number' ? appliedBranches : minBranches.value
 })
-
-const overCap = computed(() => usersOverCap(users.value))
 
 const baseMonth = computed(() => findCadencePrice(plan.value?.prices, 'month'))
 const baseYear = computed(() => findCadencePrice(plan.value?.prices, 'year'))
 const userMonth = computed(() => findCadencePrice(plan.value?.user_prices, 'month'))
 const userYear = computed(() => findCadencePrice(plan.value?.user_prices, 'year'))
+const storageMonth = computed(() => findCadencePrice(plan.value?.storage_prices, 'month'))
+const storageYear = computed(() => findCadencePrice(plan.value?.storage_prices, 'year'))
 const branchMonth = computed(() => findCadencePrice(plan.value?.extra_branch_prices, 'month'))
 const branchYear = computed(() => findCadencePrice(plan.value?.extra_branch_prices, 'year'))
 
-const selectedStorageMonth = computed(() => storageMonthChoices.value.find(option => option.storageMb === storageMb.value) ?? null)
-const selectedStorageYear = computed(() => storageYearChoices.value.find(option => option.storageMb === storageMb.value) ?? null)
-
-const storageSelectItems = computed(() => storageMonthChoices.value.map(option => ({
-  value: option.storageMb,
-  label: option.extraMb === 0
-    ? `${option.totalGb} ${t('subscription.change.gib')} · ${t('subscription.change.storageIncluded')}`
-    : `${option.totalGb} ${t('subscription.change.gib')}`,
-})))
-
-// The summary lists the applied subscription's add-ons; a workspace without one has none.
 const activeBundleIds = computed(() => subscription.value?.applied?.bundle_revision_ids ?? [])
-
 const displayedBundles = computed(() => {
   const ids = new Set(activeBundleIds.value)
   return (catalog.value?.bundles ?? []).filter(bundle => ids.has(bundle.id))
 })
 
 const extraUsersCount = computed(() => Math.max(0, users.value - minUsers.value))
+const extraStorageMb = computed(() => Math.max(0, storageMb.value - includedStorageMb.value))
+const extraStorageGb = computed(() => extraStorageMb.value / STORAGE_MB_PER_GB)
 const extraBranchesCount = computed(() => Math.max(0, extraBranches.value - minBranches.value))
+
+const extraStorageMonthMinor = computed(() => (
+  extraStorageMb.value > 0 && storageMonth.value ? Math.round(extraStorageGb.value * storageMonth.value.amount.minor) : null
+))
+const extraStorageYearMinor = computed(() => (
+  extraStorageMb.value > 0 && storageYear.value ? Math.round(extraStorageGb.value * storageYear.value.amount.minor) : null
+))
 
 const currencyMeta = computed(() => {
   const sample = baseMonth.value?.amount ?? userMonth.value?.amount ?? baseYear.value?.amount ?? userYear.value?.amount
@@ -113,7 +84,6 @@ const currencyMeta = computed(() => {
   }
 })
 
-// Computes an exact recurring total for `unit`, returning null whenever any selected item lacks a live price for that cadence.
 function computeRecurringTotal(unit: 'month' | 'year'): number | null {
   const base = unit === 'month' ? baseMonth.value : baseYear.value
   if (!base) return null
@@ -128,10 +98,10 @@ function computeRecurringTotal(unit: 'month' | 'year'): number | null {
     if (!userPrice) return null
     minor += extraUsersCount.value * userPrice.amount.minor
   }
-  const storageChoice = unit === 'month' ? selectedStorageMonth.value : selectedStorageYear.value
-  if (storageChoice && storageChoice.extraMb > 0) {
-    if (!storageChoice.amount) return null
-    minor += storageChoice.amount.minor
+  if (extraStorageMb.value > 0) {
+    const extraStorageMinor = unit === 'month' ? extraStorageMonthMinor.value : extraStorageYearMinor.value
+    if (extraStorageMinor === null) return null
+    minor += extraStorageMinor
   }
   if (extraBranchesCount.value > 0) {
     const branchPrice = unit === 'month' ? branchMonth.value : branchYear.value
@@ -143,14 +113,6 @@ function computeRecurringTotal(unit: 'month' | 'year'): number | null {
 
 const totalMonthMinor = computed(() => computeRecurringTotal('month'))
 const totalYearMinor = computed(() => computeRecurringTotal('year'))
-
-const controlsLocked = computed(() => (
-  !hydrated.value
-  || !canManage.value
-  || hasAppliedSubscription.value
-  || Boolean(props.busy)
-))
-
 const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(plan.value)))
 </script>
 
@@ -238,40 +200,30 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
                   <SetupSarAmount :minor="userYear.amount.minor" :currency="userYear.amount.currency" :exponent="userYear.amount.exponent" :period="t('setup.capacity.perExtraUserYear')" />
                 </span>
               </div>
-              <p v-if="overCap" class="text-xs text-error">{{ t('subscription.change.usersCapNote') }}</p>
             </div>
-            <UInputNumber
-              v-model="users"
-              :min="minUsers"
-              :max="100"
-              :disabled="controlsLocked"
-              class="w-full sm:w-36"
-              data-testid="setup-capacity-users-input"
-            />
+            <p class="text-sm font-semibold text-highlighted tabular-nums sm:text-end" data-testid="setup-capacity-users-value">
+              {{ t('setup.capacity.usersValue', { count: users }, users) }}
+            </p>
           </div>
 
           <!-- Storage capacity -->
           <div class="flex flex-col gap-3 rounded-card border border-default bg-default p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="setup-capacity-storage">
             <div class="min-w-0 space-y-1">
               <p class="text-sm font-semibold text-highlighted">{{ t('subscription.change.storage') }}</p>
-              <p class="text-xs text-muted">{{ t('setup.capacity.storageIncludedHint', { gb: storageMonthChoices[0]?.totalGb ?? 0, unit: t('subscription.change.gib') }) }}</p>
-              <div v-if="selectedStorageMonth && selectedStorageMonth.extraMb > 0" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <span v-if="selectedStorageMonth.amount" class="font-medium text-default">
-                  <SetupSarAmount :minor="selectedStorageMonth.amount.minor" :currency="selectedStorageMonth.amount.currency" :exponent="selectedStorageMonth.amount.exponent" :period="t('setup.pricing.perMonth')" />
+              <p class="text-xs text-muted">{{ t('setup.capacity.storageIncludedHint', { gb: includedStorageGb, unit: t('subscription.change.gib') }) }}</p>
+              <div v-if="extraStorageMb > 0" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                <span v-if="extraStorageMonthMinor !== null && storageMonth" class="font-medium text-default">
+                  <SetupSarAmount :minor="extraStorageMonthMinor" :currency="storageMonth.amount.currency" :exponent="storageMonth.amount.exponent" :period="t('setup.pricing.perMonth')" />
                 </span>
-                <span v-if="selectedStorageYear?.amount" class="text-muted">
-                  <SetupSarAmount :minor="selectedStorageYear.amount.minor" :currency="selectedStorageYear.amount.currency" :exponent="selectedStorageYear.amount.exponent" :period="t('setup.pricing.perYear')" />
+                <span v-if="extraStorageYearMinor !== null && storageYear" class="text-muted">
+                  <SetupSarAmount :minor="extraStorageYearMinor" :currency="storageYear.amount.currency" :exponent="storageYear.amount.exponent" :period="t('setup.pricing.perYear')" />
                 </span>
               </div>
               <p v-else class="text-xs text-muted">{{ t('subscription.change.perStorageNone') }}</p>
             </div>
-            <USelect
-              v-model="storageMb"
-              :items="storageSelectItems"
-              :disabled="controlsLocked || !storageSelectItems.length"
-              class="w-full sm:w-48"
-              data-testid="setup-capacity-storage-select"
-            />
+            <p class="text-sm font-semibold text-highlighted tabular-nums sm:text-end" data-testid="setup-capacity-storage-value">
+              {{ t('setup.capacity.storageValue', { gb: storageGb, unit: t('subscription.change.gib') }) }}
+            </p>
           </div>
 
           <!-- Extra Branches capacity -->
@@ -288,13 +240,9 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
                 </span>
               </div>
             </div>
-            <UInputNumber
-              v-model="extraBranches"
-              :min="minBranches"
-              :disabled="controlsLocked"
-              class="w-full sm:w-36"
-              data-testid="setup-capacity-branches-input"
-            />
+            <p class="text-sm font-semibold text-highlighted tabular-nums sm:text-end" data-testid="setup-capacity-branches-value">
+              {{ t('setup.capacity.branchesValue', { count: extraBranches }, extraBranches) }}
+            </p>
           </div>
         </div>
 
@@ -335,6 +283,18 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
             </p>
           </div>
         </section>
+
+        <div v-if="canManage && !vendorSupport && !hasAppliedSubscription" class="flex justify-start">
+          <UButton
+            to="/subscription"
+            size="sm"
+            color="neutral"
+            variant="outline"
+            :label="t('setup.steps.capacity.action')"
+            data-testid="setup-capacity-open-subscription"
+            @click="emit('navigate')"
+          />
+        </div>
       </template>
     </template>
 

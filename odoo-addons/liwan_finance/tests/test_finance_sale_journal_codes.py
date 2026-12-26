@@ -143,7 +143,7 @@ class TestSaleJournalCodes(SaleJournalCodeCase):
             self.assertEqual(refused.exception.code, 'journal_code_taken')
 
     def test_canary_stock_still_offers_a_code_of_a_sister_branch(self):
-        """Stock looks in one company only. Once it does not, docs/odoo-update-assessment.md section 9, entry 11."""
+        """Stock looks in one company only. Once it does not, docs/odoo-update-assessment.md section 9, entry 13."""
         offered = StockJournal._get_next_journal_default_code(self.env['account.journal'], 'sale', self.north)
         self.assertEqual(offered, self._journal(self.south, 'sale').code)
 

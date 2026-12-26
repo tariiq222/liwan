@@ -20,7 +20,7 @@ CONFIRMATIONS = {'preprod': 'SIMULATION', 'prod': 'PRODUCTION'}
 ROOT_ONLY = 'zatca_environment_is_set_on_the_root'
 ENVIRONMENT_KEYS = ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment']
 ADDONS = Path(__file__).parents[2]
-MIGRATION = ADDONS / 'liwan_finance' / 'migrations' / '19.0.1.30.0'
+MIGRATION = ADDONS / 'liwan_finance' / 'migrations' / '19.0.1.31.0'
 REFUSAL, COPY = MIGRATION / 'post-one-zatca-environment.py', MIGRATION / 'end-one-zatca-environment.py'
 IDENTITY_MIGRATION = ADDONS / 'liwan_core' / 'migrations' / '19.0.1.26.0' / 'end-branch-identity.py'
 
@@ -283,7 +283,7 @@ class TestZatcaEnvironmentOfABranch(ZatcaEstablishmentCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestZatcaOneEnvironmentMigration(ZatcaEstablishmentCase):
-    """19.0.1.30.0 gives every branch the environment of its root."""
+    """19.0.1.31.0 gives every branch the environment of its root."""
 
     def _run(self, script, version):
         spec = importlib.util.spec_from_file_location(script.stem.replace('-', '_'), script)
@@ -387,6 +387,31 @@ class TestZatcaOneEnvironmentMigration(ZatcaEstablishmentCase):
         with patch.object(type(self.company), 'write', autospec=True) as write:
             self._migrate()
         write.assert_not_called()
+
+    def _other_price_mode(self):
+        """The archived branch with booked journal items, another price mode than its root and no VAT number."""
+        self.archived.active = True
+        self._document(self.archived, state='sent')
+        self.env.flush_all()
+        self.archived.active = False
+        other = 'tax_included' if self.company.account_price_include == 'tax_excluded' else 'tax_excluded'
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE res_company SET account_price_include = %s WHERE id = %s', [other, self.archived.id])
+        self.env.cr.execute('UPDATE res_partner SET vat = NULL WHERE id = %s', [self.archived.partner_id.id])
+        self.env.invalidate_all()
+        return other
+
+    def test_a_branch_that_keeps_its_price_mode_takes_the_number_it_misses(self):
+        other = self._other_price_mode()
+        self._migrate()
+        self.assertEqual((self.archived.account_price_include, self.archived.vat), (other, self.company.vat))
+
+    def test_a_branch_that_cannot_move_with_its_price_mode_stops_the_upgrade_by_name(self):
+        self._other_price_mode()
+        self._force(self.company, 'preprod')
+        with self.assertRaisesRegex(UserError, rf'price mode[\s\S]*{self.archived.name} \(company {self.archived.id}\)') as refused:
+            self._run(REFUSAL, '19.0.1.29.0')
+        self.assertNotIn(f'company {self.branch.id}', str(refused.exception))
 
     def test_a_fresh_install_has_nothing_to_copy(self):
         self._force(self.company, 'preprod')

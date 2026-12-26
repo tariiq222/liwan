@@ -1111,8 +1111,17 @@ taxes, cash-basis taxes count at the invoice date, and only the current company 
 
 `l10n_sa_edi` (stock, LGPL, Community) is a hard dependency; the routes drive its public flow and never copy or
 override its access methods. The Saudi company needs a complete identity first (`GET /setup`): VAT, address,
-registry; the seller's commercial-registration identification and building number are what ZATCA warns about
-otherwise.
+registry; the seller's identification and building number are what ZATCA warns about otherwise.
+
+**Seller identity.** The XML, the QR code and the print of a sales document name one seller (`models/zatca_seller.py`): the
+root company, `<root> - <branch>` for a branch at any level, or the branch name alone when it already contains the root's as whole words.
+The name is cut to 255 UTF-8 bytes, the most a QR code value holds. `res.company.liwan_establishment_name` keeps the root's
+name on every branch, so a member of the branch only never reads the root. The seller's identifier is the additional
+identifier of the company profile, else its commercial registration (`company_registry`, scheme `CRN`). The certificate
+request shortens names and address text to 64 bytes and never a number. The buyer stays as stock names it, and a vendor bill
+or refund prints as stock prints it. A document ZATCA accepted keeps the QR code and the XML it was sent with: a reprint after
+a rename shows the present name in the letterhead and the sent name in the QR code. This is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
 
 **Sandbox, simulation and production.** All three environments are usable (owner decision 2026-12-09). The company
 model refuses unsupported values before stock changes certificates or the hash, and a direct mode write is refused
@@ -1133,7 +1142,7 @@ along, nested, archived and read-only ones included, and stock clears the certif
 is linked again with its own OTP. Its checks (company data, waiting documents, the forward ladder, the lock) and the count of
 test documents cover the branches first, then the root; a refusal about a branch names it in `details.branch` `{id, name}`. The
 audit row is one, on the root. A new branch is created in the environment of its root, production included. An archived branch that
-missed a change takes the root's values when it is restored. The 19.0.1.30.0 upgrade copies the root's environment to every branch and
+missed a change takes the root's values when it is restored. The 19.0.1.31.0 upgrade copies the root's environment to every branch and
 stops, naming it, at a branch in production under a root that is not.
 
 **What counts as a link.** `account.journal._liwan_zatca_linked()` is true for a journal with a certificate of the production

@@ -33,7 +33,7 @@ const hasVisiblePart = (pageId: string, partId: string) =>
   visiblePages.value.some(entry => entry.page.id === pageId && entry.parts.some(part => part.id === partId))
 
 // R8: tenant mail domain is SaaS-only (hidden in non_saas) and requires mail.domain.manage.
-const mailShown = computed(() => shows('mail') && can('mail.domain.manage') && isCustomerCommercialEnabled())
+const mailShown = computed(() => shows('mail') && can('mail.domain.manage') && isCustomerCommercialEnabled(me.value))
 const hasInboxChannels = computed(() => hasVisiblePart('inbox', 'channels'))
 const hasChat = computed(() => hasVisiblePage('chat'))
 const hasWorkingHours = computed(() => hasVisiblePart('inbox', 'working-hours'))

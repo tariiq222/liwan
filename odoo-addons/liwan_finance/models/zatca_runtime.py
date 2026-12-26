@@ -158,7 +158,7 @@ class AccountEdiFormat(models.Model):
 
         return {**callbacks, 'post': guarded_post}
 
-    # Local workaround over Odoo: a test link is no link (docs/odoo-update-assessment.md, section 9, entry 10).
+    # Local workaround over Odoo: a test link is no link (docs/odoo-update-assessment.md, section 9, entry 12).
     # Works around: ``_l10n_sa_ready_to_submit_einvoices`` in l10n_sa_edi/models/account_journal.py, which only asks whether
     # the journal has a certificate, whichever ZATCA environment issued it.
     # Removal rule: when stock tells a test link from a production one, remove this override and follow Odoo.

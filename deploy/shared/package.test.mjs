@@ -24,7 +24,7 @@ test('the shared Odoo config template never names a default database or trusts f
 })
 test('rate module is present in actual proxy build recipe and exactly the declared shared zones are wired', () => {
   const recipe = read('../proxy/Dockerfile')
-  assert.match(recipe, /github.com\/mholt\/caddy-ratelimit@v0\.1\.0/)
+  assert.match(recipe, /github\.com\/mholt\/caddy-ratelimit@v0\.1\.1-0\.20260612195517-5625512f24f6\n/)
   assert.match(recipe, /http.handlers.rate_limit/)
   const config = read('../stack/Caddyfile')
   const zones = ['liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_integration', 'liwan_api', 'liwan_api_session', 'liwan_public_appointments_ip', 'liwan_odoo_image', 'liwan_odoo', 'liwan_public_site', 'liwan_demo', 'liwan_websocket', 'liwan_web', 'liwan_tiktok']

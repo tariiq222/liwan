@@ -74,9 +74,6 @@ export interface SetupWizardState {
   open: boolean
   view: SetupWizardView
   activeStep: SetupStepKey
-  requestedUsers: number | null
-  requestedStorageMb: number | null
-  requestedExtraBranches: number | null
   autoOpenedKey: string | null
 }
 
@@ -102,9 +99,6 @@ export function freshSetupWizardState(ownerKey: string | null): SetupWizardState
     open: false,
     view: 'welcome',
     activeStep: SETUP_STEP_KEYS[0],
-    requestedUsers: null,
-    requestedStorageMb: null,
-    requestedExtraBranches: null,
     autoOpenedKey: null,
   }
 }
@@ -249,18 +243,6 @@ export function useSetupWizard() {
     get: () => state.value.activeStep,
     set: (value: SetupStepKey) => { state.value = { ...state.value, activeStep: value } },
   })
-  const requestedUsers = computed({
-    get: () => state.value.requestedUsers,
-    set: (value: number | null) => { state.value = { ...state.value, requestedUsers: value } },
-  })
-  const requestedStorageMb = computed({
-    get: () => state.value.requestedStorageMb,
-    set: (value: number | null) => { state.value = { ...state.value, requestedStorageMb: value } },
-  })
-  const requestedExtraBranches = computed({
-    get: () => state.value.requestedExtraBranches,
-    set: (value: number | null) => { state.value = { ...state.value, requestedExtraBranches: value } },
-  })
   function openWizard(options?: { step?: SetupStepKey; view?: SetupWizardView; progress?: SetupProgress }) {
     if (options?.view) {
       state.value = {
@@ -342,9 +324,6 @@ export function useSetupWizard() {
     open,
     view,
     activeStep,
-    requestedUsers,
-    requestedStorageMb,
-    requestedExtraBranches,
     syncOwner,
     openWizard,
     closeWizard,

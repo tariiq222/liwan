@@ -51,7 +51,7 @@ class TestZatcaTestLink(LiwanZatcaCase):
 
     def test_canary_stock_counts_a_test_link_as_ready(self):
         """Fails once stock tells a test link from a production one: then remove ``_check_move_configuration`` from
-        ``account.edi.format`` (docs/odoo-update-assessment.md, section 9, entry 10)."""
+        ``account.edi.format`` (docs/odoo-update-assessment.md, section 9, entry 12)."""
         self.onboarded_journal()
         self._forbid_test_documents()
         self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
@@ -84,6 +84,21 @@ class TestZatcaTestLink(LiwanZatcaCase):
         self.assertEqual(self.env['account.move'].browse(draft['id']).state, 'draft')
         self.assertEqual(self.zatca.endpoints(), ONBOARDING_ENDPOINTS)
         self.assertFalse(self._issued())
+
+    def test_a_simulation_journal_is_a_test_link_without_the_variable(self):
+        self.onboarded_journal()
+        self.force_api_mode('preprod')
+        self._forbid_test_documents()
+        self.assertIs(self.sale_journal._liwan_zatca_test_link(), True)
+        self.assertIs(self.sale_journal._liwan_zatca_linked(), False)
+        self.assertEqual(self._get(SETUP)['blockers'], ['zatca_test_environment'])
+        draft = self._draft()
+        with self.zatca.patched():
+            refused = self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={})
+        self.assertTestLinkRefused(refused)
+        self.assertEqual(self.zatca.endpoints(), ONBOARDING_ENDPOINTS)
+        with zatca_test_documents():
+            self.assertIs(self.sale_journal._liwan_zatca_linked(), True)
 
     def test_a_journal_that_was_never_linked_keeps_its_own_answer(self):
         self._forbid_test_documents()
