@@ -74,8 +74,9 @@ _BETWEEN_ARABIC = f'{_BETWEEN_ENGLISH}(?:[^{_SPACED}{_APART}{_STOPPED}]+{_BETWEE
 
 _PREFIX = '(?:[وف]?(?:لل|[بكل]?(?:ال)?))'
 _PRONOUN = '(?:هما|كما|ها|هم|هن|كم|كن|نا|ي|ك|ه)'
-_PLURAL = '(?:ت?ان|ون|ت?ين|ات)'
-_ENDING = f'(?:{_PLURAL}{_PRONOUN}?|ت?{_PRONOUN}|ا|وا|ت)'
+# The dual and the sound plurals; a construct («مصابو الحادث», «ملفاه») drops the final ن.
+_NUMBER = '(?:(?:ت?[اي]|و)ن?|ات)'
+_ENDING = f'(?:{_NUMBER}{_PRONOUN}?|ت?{_PRONOUN}|وا|ت)'
 
 
 def _normalise(word):

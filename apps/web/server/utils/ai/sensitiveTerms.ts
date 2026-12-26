@@ -50,8 +50,9 @@ const ISSUED_WORD = '0'
 
 const PREFIX = '(?:[وف]?(?:لل|[بكل]?(?:ال)?))'
 const PRONOUN = '(?:هما|كما|ها|هم|هن|كم|كن|نا|ي|ك|ه)'
-const PLURAL = '(?:ت?ان|ون|ت?ين|ات)'
-const ENDING = `(?:${PLURAL}${PRONOUN}?|ت?${PRONOUN}|ا|وا|ت)`
+// The dual and the sound plurals; a construct («مصابو الحادث», «ملفاه») drops the final ن.
+const NUMBER = '(?:(?:ت?[اي]|و)ن?|ات)'
+const ENDING = `(?:${NUMBER}${PRONOUN}?|ت?${PRONOUN}|وا|ت)`
 
 function normalise(word: string): string {
   const letters = word.normalize('NFKD').replace(/\P{L}/gu, '').replaceAll(TATWEEL, '')
