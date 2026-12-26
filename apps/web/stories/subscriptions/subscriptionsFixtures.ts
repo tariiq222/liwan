@@ -31,7 +31,7 @@ export const foundingSubscription: Subscription = {
   currency: 'SAR', amount: 1300, revision: 3, updated_at: '2026-12-20T09:00:00Z',
   seller, admin: { name: 'منى العتيبي', login: 'mona@alnakheel.example' },
   paid_until: null, anchor_date: null, grace_ends_on: null, suspension_ends_on: null, ended_on: null,
-  delivery_state: 'pending', delivery_reason: null, workspace_url: null,
+  delivery_state: 'pending', delivery_reason: null, workspace_url: null, workspace_slug: null,
   usage_reported_at: null, delivery_failed_at: null, refund_due_at: null,
   lines, charges: [], refund: { allowed: true, reason: 'within_founding' }, created_at: '2026-12-18T08:00:00Z', today: '2026-12-22',
   // Nothing is settled by hand before the first billing day.
@@ -46,7 +46,7 @@ const firstCharge: Subscription['charges'][number] = {
 
 export const activeSubscription: Subscription = {
   ...foundingSubscription, id: 2, reference: 'SUB/2026/00002', status: 'active', founding_ends_on: '2026-11-01', renewal_date: '2026-12-01',
-  covered_until: '2026-11-30', paid_until: '2026-11-30', anchor_date: '2026-11-01', delivery_state: 'delivered', workspace_url: 'https://alnakheel.example.test',
+  covered_until: '2026-11-30', paid_until: '2026-11-30', anchor_date: '2026-11-01', delivery_state: 'delivered', workspace_url: 'https://alnakheel.example.test', workspace_slug: 'alnakheel',
   charges: [firstCharge], refund: { allowed: false, reason: 'after_founding' },
   // Still covered on its own day, so there is nothing to settle.
   today: '2026-11-22',
@@ -61,7 +61,7 @@ export const overdueSubscription: Subscription = {
 
 export const suspendedSubscription: Subscription = {
   ...overdueSubscription, id: 4, reference: 'SUB/2026/00004', status: 'suspended', overdue: false, grace_ends_on: null, suspension_ends_on: '2027-01-07', today: '2026-12-22',
-  delivery_state: 'failed', delivery_reason: 'تعذّر إنشاء مساحة العمل: اسم النطاق مستخدم.',
+  delivery_state: 'failed', delivery_reason: 'founding_failed',
   delivery_failed_at: '2026-12-15T07:00:00Z', refund_due_at: '2026-12-18T07:00:00Z',
   // A suspended subscription is settled from the day it is activated: one cycle from `today`.
   settle_period: { period_start: '2026-12-22', period_end: '2027-01-21' },
@@ -72,7 +72,7 @@ export const endedSubscription: Subscription = {
   refund: { allowed: true, reason: 'payment_on_ended' },
 }
 
-const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, usage_reported_at: _usage, delivery_failed_at: _failed, refund_due_at: _refundDue, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, settle_period: _settle, ...rest }: Subscription): SubscriptionSummary => rest
+const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, workspace_slug: _slug, usage_reported_at: _usage, delivery_failed_at: _failed, refund_due_at: _refundDue, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, settle_period: _settle, ...rest }: Subscription): SubscriptionSummary => rest
 export const subscriptionRows: SubscriptionSummary[] = [
   summary(foundingSubscription), summary(activeSubscription), summary(overdueSubscription), summary(suspendedSubscription),
   { ...summary(endedSubscription), renewal_stopped: true },

@@ -14,13 +14,14 @@ TERMS_KEYS = ('cycle', 'founding_ends_on', 'admin_name', 'admin_login')
 
 
 def parse_terms(payload):
-    """The four terms of a PUT, every one required, or a 422 ``invalid`` on the key."""
-    refuse_unknown(payload, TERMS_KEYS)
+    """The terms of a PUT, every one required but the chosen address, or a 422 ``invalid`` on the key."""
+    refuse_unknown(payload, (*TERMS_KEYS, 'workspace_slug'))
     require(payload, *TERMS_KEYS)
     return {
         'cycle': parse_cycle_name(payload['cycle']),
         'founding_ends_on': parse_date(payload['founding_ends_on'], 'founding_ends_on'),
         **{key: parse_text(payload[key], key) for key in ('admin_name', 'admin_login')},
+        'workspace_slug': parse_text(payload.get('workspace_slug'), 'workspace_slug', required=False),
     }
 
 
@@ -32,6 +33,7 @@ def _dump_terms(order):
         'founding_ends_on': day(order.liwan_founding_ends_on),
         'admin_name': order.liwan_subscription_admin_name or None,
         'admin_login': order.liwan_subscription_admin_login or None,
+        'workspace_slug': order.liwan_subscription_workspace_slug or None,
         'currency': order.currency_id.name,
         'lines': [{
             'product_id': line.product_id.product_tmpl_id.id, 'name': line.product_id.product_tmpl_id.name,

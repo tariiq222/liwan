@@ -37,7 +37,7 @@ class TestEntitlements(TransactionCase):
         'liwan_pmo': {'pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm'},
         'liwan_meetings': {'meetings.enabled'},
         'liwan_hr': {
-            'hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody',
+            'hr.enabled', 'hr.leave', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody',
         },
         'liwan_chat': {'chat.enabled'},
         'liwan_inbox': {'inbox.enabled', 'inbox.whatsapp', 'inbox.templates', 'inbox.automation', 'inbox.flows', 'inbox.reports', 'inbox.campaigns', 'inbox.catalog'},

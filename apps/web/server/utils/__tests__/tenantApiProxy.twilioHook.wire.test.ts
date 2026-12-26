@@ -65,7 +65,7 @@ async function fixture(mode: 'shared' | 'dedicated', guarded: boolean) {
     const { createGuard } = await import('../../../../../deploy/shared/guard.mjs')
     const { createDedicatedGuard } = await import('../../../../../deploy/shared/dedicated_guard.mjs')
     guard = mode === 'shared'
-      ? createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys: { test: 'synthetic-twilio-hook-cookie-'.repeat(3) }, activeKid: 'test', odooUrl: upstreamUrl, webUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
+      ? createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys: { test: 'synthetic-twilio-hook-cookie-'.repeat(3) }, activeKid: 'test', odooUrl: upstreamUrl, webUrl, wsUrl: upstreamUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
       : createDedicatedGuard({ bindingPath: join(root, 'binding.json'), releaseRoutesDir: root, proxyToken: token, releaseAssetsDir: undefined })
     url = await listen(guard)
     configuredUpstream = url

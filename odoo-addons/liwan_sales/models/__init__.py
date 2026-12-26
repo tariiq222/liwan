@@ -8,6 +8,7 @@ from . import (
     feature_registry,
     ir_rule,
     mail_message,
+    message_templates,
     notification_types,
     payment_transaction,
     products_service,

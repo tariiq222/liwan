@@ -37,12 +37,11 @@ MANAGER_NO_ADMIN_LOGIN = 'finance_setup_manager'
 BRANCH_READER_LOGIN = 'finance_setup_branch_reader'
 DUAL_READER_LOGIN = 'finance_setup_dual_reader'
 BRANCH_MANAGER_LOGIN = 'finance_setup_branch_manager'
-# The setup identity of the parent company and of its branch, told apart in the read tests.
-SETUP_PARENT_VAT = '310000000000003'
+# The setup identity of the parent company and of its branch, told apart in the read tests by all but the VAT number.
+SETUP_VAT = '310000000000003'
 SETUP_PARENT_REGISTRY = '1010444444'
 SETUP_PARENT_LOCK_DATE = '2026-08-31'
 SETUP_PARENT_HARD_LOCK_DATE = '2026-05-31'
-SETUP_BRANCH_VAT = '320000000000003'
 SETUP_BRANCH_REGISTRY = '1010555555'
 SETUP_BRANCH_LOCK_DATE = '2026-09-30'
 
@@ -643,15 +642,14 @@ class TestFinanceSetup(LiwanFinanceCase):
                 self.assertEqual(self._api(method, route, {'fiscalyear_last_day': 30}).status_code, 403)
 
     def _setup_branch(self):
-        """A branch below the fresh company that states a setup identity and a lock date of its own."""
+        """A branch below the fresh company that states a registry number and a lock date of its own."""
         branch = self.env['res.company'].create({'name': 'Finance Setup Branch', 'parent_id': self.fresh.id})
         self.fresh.write({
-            'vat': SETUP_PARENT_VAT, 'company_registry': SETUP_PARENT_REGISTRY,
+            'vat': SETUP_VAT, 'company_registry': SETUP_PARENT_REGISTRY,
             'fiscalyear_lock_date': SETUP_PARENT_LOCK_DATE,
         })
         branch.write({
-            'vat': SETUP_BRANCH_VAT, 'company_registry': SETUP_BRANCH_REGISTRY,
-            'fiscalyear_lock_date': SETUP_BRANCH_LOCK_DATE,
+            'company_registry': SETUP_BRANCH_REGISTRY, 'fiscalyear_lock_date': SETUP_BRANCH_LOCK_DATE,
         })
         return branch
 
@@ -698,7 +696,7 @@ class TestFinanceSetup(LiwanFinanceCase):
 
         self.assertEqual(result.status_code, 403, result.text)
         self.assertEqual(result.json()['code'], 'forbidden')
-        for value in (SETUP_PARENT_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE):
+        for value in (SETUP_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE):
             self.assertNotIn(value, result.text)
 
     def test_the_same_reader_sees_the_branch_setup_after_switching(self):
@@ -710,7 +708,7 @@ class TestFinanceSetup(LiwanFinanceCase):
 
         self.assertEqual(
             self._setup_identity(self._read_setup_for(branch)),
-            (branch.name, SETUP_BRANCH_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
+            (branch.name, SETUP_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
         )
 
     def test_a_dual_grant_reader_sees_only_the_selected_company(self):
@@ -720,12 +718,12 @@ class TestFinanceSetup(LiwanFinanceCase):
 
         self.assertEqual(
             self._setup_identity(self._read_setup_for(self.fresh)),
-            (self.fresh.name, SETUP_PARENT_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE),
+            (self.fresh.name, SETUP_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE),
         )
         self._switch_to(branch)
         self.assertEqual(
             self._setup_identity(self._read_setup_for(branch)),
-            (branch.name, SETUP_BRANCH_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
+            (branch.name, SETUP_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
         )
 
     def test_a_branch_only_manager_cannot_probe_the_parent_hard_lock(self):
@@ -745,5 +743,5 @@ class TestFinanceSetup(LiwanFinanceCase):
 
         self.assertEqual(result.status_code, 403, result.text)
         self.assertEqual(result.json()['code'], 'forbidden')
-        for value in (SETUP_PARENT_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE, SETUP_PARENT_HARD_LOCK_DATE):
+        for value in (SETUP_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE, SETUP_PARENT_HARD_LOCK_DATE):
             self.assertNotIn(value, result.text)

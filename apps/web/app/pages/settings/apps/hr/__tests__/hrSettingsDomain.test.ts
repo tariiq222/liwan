@@ -12,6 +12,8 @@ import {
   settingsPartPath,
   visibleSettingsGroups,
 } from '../../../../../composables/nav/settingsSections'
+import { hrSettingsTextKeys } from '../../../../../modules/hr/settingsTabs'
+import type { TenantIdentity } from '../../../../../modules/registry'
 import { usePayrollConflict } from '../../../../../composables/usePayrollConflict'
 
 const filename = resolve(import.meta.dirname, '../index.vue')
@@ -27,7 +29,7 @@ function stubComponent(name: string) {
   })
 }
 
-async function renderHrSettings(options: { visibleParts: string[]; activeTab?: string; hash?: string }) {
+async function renderHrSettings(options: { visibleParts: string[]; activeTab?: string; hash?: string; me?: TenantIdentity }) {
   const settingsPage = settingsPages().find(page => page.id === 'hr')!
   const visibleParts = settingsPage.parts.filter(part => options.visibleParts.includes(part.id))
   const groups = visibleSettingsGroups(settingsPage.groups, visibleParts.map(part => part.id))
@@ -82,6 +84,8 @@ async function renderHrSettings(options: { visibleParts: string[]; activeTab?: s
     PayrollGeneralSettingsForm: stubComponent('PayrollGeneralSettingsForm'),
     useI18n: () => ({ t: (key: string) => key }),
     useRoute: () => ({ query: {}, hash: options.hash ?? '' }),
+    useMe: () => ({ me: Vue.ref(options.me ?? null) }),
+    hrSettingsTextKeys,
     useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: () => true }),
     useSettingsDomain: () => ({
@@ -164,7 +168,7 @@ describe('HR settings domain (Domain #8)', () => {
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ])
     expect(settings.parts.map(part => [part.id, part.capability, part.to, part.feature])).toEqual([
-      ['leave', 'hr.leave.config', undefined, undefined],
+      ['leave', 'hr.leave.config', undefined, 'hr.leave'],
       ['payroll', 'hr.payroll.read', undefined, undefined],
       ['audit', 'hr.payroll.audit.read', '/settings/apps/hr/audit', undefined],
       ['shifts', 'hr.shifts.manage', undefined, undefined],
@@ -212,5 +216,26 @@ describe('HR settings domain (Domain #8)', () => {
     expect(html).not.toContain('id="audit"')
     expect(html).not.toContain('hr-settings-audit-link')
     expect(html).not.toContain('hr-payroll-sections-nav')
+  })
+
+  it('shows the full header description only with all four named modules, and the neutral description otherwise', async () => {
+    const allFour = ['hr.leave', 'hr.shifts', 'hr.payroll', 'hr.insurance'] as const
+    const tenant = (features: readonly string[]): TenantIdentity => ({
+      platform: { readable_features: ['hr.enabled', ...features], writable_features: ['hr.enabled', ...features] },
+    })
+
+    const fullHtml = await renderHrSettings({ visibleParts: ['branch-access'], me: tenant(allFour) })
+    expect(fullHtml).toContain('description="settings.domains.hr.description"')
+
+    for (const missing of allFour) {
+      const partialHtml = await renderHrSettings({
+        visibleParts: ['branch-access'],
+        me: tenant(allFour.filter(feature => feature !== missing)),
+      })
+      expect(partialHtml, `missing ${missing}`).toContain('description="settings.domains.hr.descriptionNeutral"')
+    }
+
+    const baseOnlyHtml = await renderHrSettings({ visibleParts: ['branch-access'], me: tenant([]) })
+    expect(baseOnlyHtml).toContain('description="settings.domains.hr.descriptionNeutral"')
   })
 })

@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { client, ALL, money, monthly, setup, url } from './commercial-helpers.js'
+import { foundedWorkspace } from './helpers/founded-workspace.js'
 
 const suite = url ? describe : describe.skip
 suite('unified vendor client list on PostgreSQL', () => {
@@ -75,6 +76,13 @@ suite('unified vendor client list on PostgreSQL', () => {
     expect(r.status).toBe(200)
     expect(r.body.items.map((item: any) => item.name.slice(tag.length + 1)).sort()).toEqual([...names].sort())
     expect(r.body.total).toBe(names.length)
+  })
+
+  it('never asks for the setup of a customer whose workspace the Liwan instance feeds', async () => {
+    const own = `fo${randomUUID().slice(0, 8)}`
+    const { customer, tenant } = await foundedWorkspace(pool, `${own} founded`, { delivered: true })
+    expect((await call('GET', `/clients?q=${own}`)).body.items).toEqual([expect.objectContaining({ customer_id: customer, tenant_id: tenant, setup_required: false })])
+    expect((await call('GET', `/clients?q=${own}&state=setup_required`)).body).toEqual({ items: [], total: 0 })
   })
 
   it('finds a customer by its administrator e-mail, its workspace host or an exact customer or workspace id', async () => {

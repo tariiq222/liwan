@@ -3,6 +3,25 @@
 The LiwanOS foundation: access roles and capabilities, accounts and their links, sign-in codes, branch policy and
 branding. It depends on `base` only and names no application.
 
+## One establishment, one VAT number and country
+
+A branch is a location of its root company's legal establishment, so its VAT number and its country are the root's, on the
+company and on its partner. Both are root-delegated fields (`_get_company_root_delegated_field_names`), completed in four
+places base does not cover:
+
+- `create` puts them in the values, or on an empty contact given as `partner_id`, before base validates the new row.
+- A constraint of `res.partner` refuses a branch another value with `403 vat_is_set_on_the_root` or
+  `403 country_is_set_on_the_root`, on the company or on the partner and whoever writes.
+- A write of the root's partner reaches the active branches, as base's own write of the company does.
+- A restored branch takes them again: base skips archived branches (see section 9 of
+  [the Odoo update assessment](../../docs/odoo-update-assessment.md)).
+
+The partner of a company takes no parent contact and is never merged into another contact: stock would change its country
+or its number past these checks. A read-only branch still takes the values of its root (`_root_delegated_write` in
+`read_only_guard.py` of `liwan_platform`).
+
+A second legal entity needs a workspace of its own.
+
 ## The account fence (R9 exception)
 
 `models/account_fence.py` overrides `create`, `write` and `unlink` on `base`. It refuses the vendor-support account any

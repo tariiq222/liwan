@@ -48,6 +48,24 @@
       "minimum": 0,
       "description": "0 means the capability is included but unusable. null is rejected: an absent limit is expressed by omitting the key."
     },
+    "featureKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "featureModule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parent"],
+      "properties": {
+        "parent": { "$ref": "#/$defs/featureKey" },
+        "requires": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/featureKey" }
+        }
+      }
+    },
     "tier": {
       "type": "object",
       "additionalProperties": false,
@@ -69,6 +87,11 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/featureName" }
+        },
+        "feature_modules": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/featureModule" },
+          "description": "Every listed feature that is a module of the tier's application: its parent and the sibling modules it requires, as the feature registry declares them."
         },
         "limits": {
           "type": "object",

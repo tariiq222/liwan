@@ -65,7 +65,8 @@ describe('event fixtures', () => {
   it('carries exactly the SubscriptionSnapshot keys of the spec in the subscription events', () => {
     for (const type of ['subscription.created', 'subscription.updated', 'subscription.ended']) {
       const data = fixtures[type]!.event.data as Record<string, Record<string, unknown> & unknown[]>
-      expect(Object.keys(data).sort()).toEqual(SNAPSHOT_KEYS)
+      // One fixture has a chosen workspace address; without one the key is left out.
+      expect(Object.keys(data).sort()).toEqual([...SNAPSHOT_KEYS, ...(type === 'subscription.updated' ? ['workspace_slug'] : [])].sort())
       for (const [key, keys] of Object.entries(NESTED_KEYS)) expect(Object.keys(data[key]!).sort()).toEqual(keys)
       expect(Object.keys(data.company_profile!.address as object).sort()).toEqual(ADDRESS_KEYS)
       for (const line of data.lines!) expect(Object.keys(line as object).sort()).toEqual(LINE_KEYS)

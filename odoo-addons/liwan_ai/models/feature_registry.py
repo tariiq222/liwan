@@ -26,7 +26,10 @@ class LiwanAiFeatureRegistry(models.AbstractModel):
             # The free agents' (setup and help) one monthly budget, set by the vendor in the package (spec 2026-11-04 §6.10).
             {'key': 'ai.assist.monthly', 'type': 'limit', 'owner': 'liwan_ai', 'module': 'liwan_ai'},
             # Knowledge retrieval over the company's records (spec 2026-11-04 §6.3); the tenant also turns it on in the settings.
-            {'key': 'ai.knowledge', 'type': 'boolean', 'owner': 'liwan_ai', 'module': 'liwan_ai'},
+            {
+                'key': 'ai.knowledge', 'type': 'boolean', 'owner': 'liwan_ai', 'module': 'liwan_ai',
+                'parent': 'ai.enabled', 'label_ar': 'المعرفة', 'label_en': 'Knowledge',
+            },
         )
 
     @api.model

@@ -6,6 +6,7 @@ from . import (
     feature_registry,
     integration_registry,
     mail_message,
+    message_templates,
     notification_types,
     privacy_hooks,
     product_product,
@@ -22,6 +23,7 @@ from . import (
     subscription_log,
     subscription_notice,
     subscription_timers,
+    subscription_workspace,
     subscriptions_settings,
     tenant_export,
 )

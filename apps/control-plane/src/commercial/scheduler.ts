@@ -2,7 +2,7 @@ import type { Pool } from 'pg'
 import type { Config } from '../config.js'
 import { processFulfillmentOutbox } from './fulfillment.js'
 import { claimOutbox, completeOutbox, releaseOutbox } from './outbox.js'
-import { onSubscriptionActivated, sendInvitationOutbox, settleFailedInvitationOutbox } from './invitations.js'
+import { onFoundedWorkspaceDelivered, onSubscriptionActivated, sendInvitationOutbox, settleFailedInvitationOutbox } from './invitations.js'
 import { runWorkspaceLookups } from './workspace-lookup.js'
 import { reconcileUnknownAttempts } from './payments.js'
 import { recoverInterrupted } from '../shared/subscription-reconcile.js'
@@ -148,7 +148,10 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
         for (const row of await claimOutbox(pool, ['invitation.issue'], 20)) {
           if (o.signal?.aborted) { await releaseOutbox(pool, row.id); continue }
           try {
-            await onSubscriptionActivated(pool, (row.payload as { subscription_id: string }).subscription_id)
+            // A paid order names its subscription; a founded workspace has none here and names its tenant.
+            const payload = row.payload as { subscription_id: string } | { tenant_id: string }
+            if ('tenant_id' in payload) await onFoundedWorkspaceDelivered(pool, payload.tenant_id)
+            else await onSubscriptionActivated(pool, payload.subscription_id)
             await completeOutbox(pool, row.id)
           } catch (e) {
             log(`invitation.issue ${row.id} failed (attempt ${row.attempts + 1})`, e)

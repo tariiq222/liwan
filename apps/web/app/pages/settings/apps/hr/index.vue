@@ -22,6 +22,7 @@ import { isTruncated } from '@/utils/payrollFinanceSettings'
 import type { HrEosCase } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { isPayrollConflict } from '@/utils/payrollErrors'
+import { hrSettingsTextKeys } from '@/modules/hr/settingsTabs'
 
 // The HR domain settings under Settings > Applications (Domain #8: الموارد البشرية): three calm tabs —
 // leave & shifts, payroll & benefits (payroll, medical insurance, expenses), and HR settings (warnings, branch
@@ -34,6 +35,13 @@ const hydrated = useHydrated()
 const { can } = useAccess()
 const { title: domainTitle, description: domainDescription, icon: domainIcon, tint: domainTint } = useSettingsDomain('hr')
 const { parts, shows, activeTab, tabItems, inTab } = useSettingsPage('hr')
+const { me } = useMe()
+// A tenant missing any module named in the full HR description reads a neutral description; the time tab still narrows for leave-only or shifts-only.
+const textKeys = computed(() => hrSettingsTextKeys(me.value))
+const tabs = computed(() => {
+  const timeTab = textKeys.value?.timeTab
+  return timeTab ? tabItems.value.map(tab => tab.key === 'settings-tab-leave' ? { ...tab, label: t(timeTab) } : tab) : tabItems.value
+})
 const payrollJumpItems = computed(() => {
   const query = { ...route.query, tab: 'payroll' }
   return [
@@ -217,12 +225,12 @@ function retry() {
   <SharedSettingsPage>
     <SharedPageHeader
       :title="domainTitle || t('settings.domains.hr.title')"
-      :description="domainDescription || t('settings.domains.hr.description')"
+      :description="textKeys ? t(textKeys.description) : domainDescription || t('settings.domains.hr.description')"
       :icon="domainIcon"
     />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
-      <SharedRouteTabs :items="tabItems" :ariaLabel="t('hr.settingsGroups.label')" />
+      <SharedRouteTabs :items="tabs" :ariaLabel="t('hr.settingsGroups.label')" />
 
       <!-- Tab 1: Leave & Shifts -->
       <section v-if="shows('leave')" v-show="inTab('leave')" id="leave" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">

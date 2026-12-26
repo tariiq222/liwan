@@ -155,7 +155,14 @@ The restored database is the state at the capture start. Everything the old cont
    ```
    Clearing every tenant's markers is safe only after step 2, because a customer who paid in the gap and is still marked unpaid in the restored data would be suspended by the push.
 4. Compare entitlements. A plan or branch change applied in the gap leaves Odoo on a newer commercial revision than the restored subscription. No automatic comparison exists for this direction (`reconcileAfterRestore` handles a restored tenant database, the opposite case). Any reconfigure job the restored control plane enqueues carries the restored revision, so read each tenant's observed revision and compare it before the shared worker starts.
-5. Start the API, then the worker and the shared worker. Check the audit feed and the attention list in vendor admin for `payment.duplicate_charge`, failed fulfilment and pending suspensions, and re-run `check`.
+5. Set `LIWAN_FOUNDING_ENABLED=false` in the shared worker's environment. A workspace founded from a Liwan subscription in the gap exists on the host, but the restored database does not know it and would found it a second time. Founding counts as off by itself while `restored_at` is later than the time it was switched on; a copy taken before it was first switched on has no such time, so set it off by hand.
+6. Start the API, then the worker and the shared worker. Check the audit feed and the attention list in vendor admin for `payment.duplicate_charge`, failed fulfilment and pending suspensions, and re-run `check`.
+7. Turn founding on again only after comparing. Subscriptions that the first pull after the restore brings are left to the team; the ones that were already waiting at the capture are not. Once the shared worker has pulled, list what has no workspace and compare each with the tenants on the host:
+   ```sql
+   SELECT subscription_id, founding_mode, status, stored_at FROM billing_source_subscriptions
+     WHERE control_tenant_id IS NULL AND status <> 'ended' ORDER BY subscription_id;
+   ```
+   Set each one whose workspace exists to `billing-source-founding <id> --by-hand`, and use `--confirm` only for one that certainly has none. Then set `LIWAN_FOUNDING_ENABLED=true` and restart the shared worker.
 
 Write down the capture start time and the time the old control plane stopped; the width of that window is the real data loss of the incident.
 

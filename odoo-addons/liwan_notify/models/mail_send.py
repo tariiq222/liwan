@@ -39,6 +39,13 @@ def deliverable_email(text):
     return bool(local and domain and '@' not in domain)
 
 
+def document_mail_address(contact, customer):
+    """The address the mail of a document goes to, or None when it is not deliverable: its ``contact``'s own, else that of
+    the ``customer`` it is booked on. The contact's present company does not count: the contact may have changed it since."""
+    email = contact.email or customer.email
+    return email if deliverable_email(email) else None
+
+
 class LiwanMailSend(models.AbstractModel):
     """The one way tenant business mail leaves: a ``mail.mail`` row with our ``Message-Id``, then the stock send.
 
@@ -148,14 +155,19 @@ class LiwanMailSend(models.AbstractModel):
         (``outgoing``, deferred ones included) and the failed ones ``_liwan_retry_failed`` would queue again (held back
         or a transient failure under the attempt cap). Sent rows and final failures stay as they are, for their log.
 
+        Return the set of the ids that have rows and none of them left. An id without a row is not in it: its rows may
+        be past the retention, so nothing tells whether one left.
+
         Caller gate: as ``_liwan_send``, the caller must have checked its right to the records and the feature.
         """
         if not res_ids:
-            return
+            return set()
         outbox = self._liwan_outbox()
         records = Domain([('liwan_kind', '=', kind), ('model', '=', model), ('res_id', 'in', list(res_ids))])
         may_leave = Domain('state', '=', 'outgoing') | Domain(outbox._liwan_retry_domain())
         outbox.search(records & may_leave).write({'state': 'cancel'})
+        groups = outbox._read_group(records, ['res_id'], ['state:array_agg'])
+        return {res_id for res_id, states in groups if 'sent' not in states}
 
     @api.model
     def _liwan_addresses(self, recipients):

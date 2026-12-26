@@ -171,7 +171,7 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
         # The probe passes the same gates as a report: without a credential, or with the feature off, it answers like one.
         self.assertEqual(self._post({'items': []}, key='a' * 64).status_code, 401)
         profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(profile.features or {}), 'ai.enabled': False}})
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False}})
         self.assertEqual(self._post({'items': []}).status_code, 403)
 
     def test_the_session_route_is_gone(self):
@@ -480,7 +480,7 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
     def test_ai_disabled_takes_the_receipt_of_a_started_run_only(self):
         started = self._batch()
         profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(profile.features or {}), 'ai.enabled': False}})
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False}})
         # The call of a run that never started is no call the tenant owes for: the turn it names is another conversation's.
         never = dict(started['items'][0], conversation_id='r_never_started')
         self._assert_422(self._post({**started, 'items': [never]}), 'items.0.turn_id')

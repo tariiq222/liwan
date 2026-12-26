@@ -127,6 +127,16 @@ class TestCompanyTaxRoute(CompanyTaxCase):
             self.assertEqual(company.account_price_include, 'tax_excluded', company.name)
         self.assertEqual(self.clean_archived_branch.account_price_include, 'tax_included')
 
+    def test_the_root_s_mode_reaches_a_read_only_branch(self):
+        binding = self.env['liwan.tenant.branch'].create({
+            'branch_uid': 'ct-read-only', 'company_id': self.clean_branch.id, 'operation_id': 'fixture',
+        })
+        self.env['liwan.entitlement.service']._liwan_apply_flags(binding, {'read_only': True})
+        self.assertTrue(self.clean_branch.liwan_read_only)
+        self.ok(self.patch_as_system_admin({'price_mode': 'added'}))
+        self.env.invalidate_all()
+        self.assertEqual(self.clean_branch.account_price_include, 'tax_excluded')
+
     def test_the_operator_restore_of_an_archived_branch_syncs_the_root_s_mode(self):
         """The branch is reactivated through ``liwan.tenant.profile._liwan_restore_branch``: base only
         propagates to active branches, so ``res.company.write`` copies the parent's mode on the unarchive."""

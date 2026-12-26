@@ -5,9 +5,11 @@ import { transaction } from '../db.js'
 import type { SubscriptionReceipt } from '../commercial/fulfillment.js'
 import { pushTrialEndIfStale } from '../commercial/trial-checkout.js'
 import { deliveredEntitlement, observeTenantNext, pushAiIfStale } from '../commercial/ai-ledger.js'
+import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import { PRE_WRITE_REFUSALS } from './commercial-recovery.js'
 import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { releaseSink } from '../entitlements/providers.js'
+import { completeRequiredFeatures } from '../entitlements/required-features.js'
 import { appliedRevision, customerOfTenant, markApplied, releaseOf } from '../entitlements/store.js'
 import { findBlockingJob, lockTenantJobs } from './job-store.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
@@ -51,6 +53,19 @@ async function withLiveAiFeatures(client:PoolClient,job:SharedReconfigureJob):Pr
       authority.ai_expected_post_trial_digest = fallback.post_trial_digest
   }
   return { ...job, authority }
+}
+/**
+ * The job as the tenant accepts it: both feature maps completed with what the latest published release requires. Like the
+ * live AI keys it changes only what the runner is handed: the stored payload and the entitlement digests, which name the
+ * revision and not the map, stay as they are. An AI push is left alone: the tenant takes its three AI values and nothing else.
+ */
+async function withRequiredFeatures(client:PoolClient,job:SharedReconfigureJob):Promise<SharedReconfigureJob> {
+  const {authority}=job
+  if(authority.ai_push)return job
+  const applications=(await latestPublishedRelease(client))?.applications??[]
+  return {...job,authority:{...authority,
+    entitlement:{...authority.entitlement,features:completeRequiredFeatures(authority.entitlement.features,applications)},
+    ...(authority.post_trial_features?{post_trial_features:completeRequiredFeatures(authority.post_trial_features,applications)}:{})}}
 }
 /** The job's release may still be delivered (entitlements/authority.ts), to the binding it names or the approved restore target. */
 export async function assertReconfigureAuthority(client:PoolClient,job:SharedReconfigureJob) {
@@ -115,15 +130,17 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
   let effectReturned = false
   try {
     await assertOwned()
-    await owned(async client=>{
+    const job=await owned(async client=>{
+      const complete=await withRequiredFeatures(client,claim.job)
       await client.query(`UPDATE shared_jobs SET journal=$2::jsonb || jsonb_build_object('may_have_written',
         COALESCE(journal->>'may_have_written'='true' OR journal->>'stage'='started',false)) WHERE id=$1`,
       [id,{stage:'started',operation_id:claim.job.authority.operation_id,attemptId:claim.attemptId}])
       if(!claim.job.restore && !claim.job.authority.ai_push)await claim.sink?.started(client,claim.job.authority.order_id)
+      return complete
     })
     // Python always observes first. Same immutable operation_id returns the
     // existing receipt after a crash; it never duplicates modules/branches.
-    const receipt=await runner({...claim,action:'reconfigure',assertOwned}) as SubscriptionReceipt
+    const receipt=await runner({...claim,job,action:'reconfigure',assertOwned}) as SubscriptionReceipt
     effectReturned = true
     await assertOwned()
     const authority = claim.job.authority

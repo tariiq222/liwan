@@ -12,6 +12,8 @@ The acting identity is ``env.uid``:
   runs as the superuser and only carries a user's id as data is outside the ORM's reach.
 * A record bound to a read-only branch company refuses writes from every non-superuser identity. The owner
   comes from its own company field or an owning record (including parents of attachments and messages).
+* A read-only branch still follows its root: the values stock copies from the root company (see ``_root_delegated_write``)
+  pass the branch fence, or one read-only branch would refuse the root's own save.
 * Applications register what a read has to write (own bookkeeping rows, defaults seeded on first read) through
   ``liwan.entitlement.service._liwan_read_only_allowances``; the platform names none of their models.
 * A tenant suspended for non-payment (``payment_suspended``) refuses every write from every non-superuser identity,
@@ -88,6 +90,22 @@ def settle_write(env, model, keys):
 def _profile_counter_write(env, model, keys):
     fields = PROFILE_COUNTER_FIELDS.get(model)
     return bool(fields and keys and keys <= fields and env.context.get(PROFILE_COUNTER_CONTEXT) is PROFILE_COUNTER_TOKEN)
+
+
+def _root_delegated_write(records, vals):
+    """True for stock's copy of a root's delegated fields to its branches, which runs elevated inside the root's own write.
+
+    Only an elevated write that carries nothing but the fields of ``_get_company_root_delegated_field_names``, each with the
+    value the root holds now, so it can give a branch nothing its root did not decide.
+    """
+    if records._name != 'res.company' or not records.env.su or not vals:
+        return False
+    if not set(vals) <= set(records._get_company_root_delegated_field_names()):
+        return False
+    return all(
+        company.parent_id and vals == company._convert_to_write({name: company.root_id[name] for name in vals})
+        for company in records
+    )
 
 
 def _own_security_mail(records, vals_list):
@@ -270,7 +288,7 @@ def write_refusal(records, operation, vals=None, vals_list=None):
     if due and companies:
         demote, reopen = service._liwan_branch_flag_changes()
         restricted = (restricted | (companies & demote.company_id)) - reopen.company_id
-    if restricted and not _registered_allowance(records, vals, vals_list):
+    if restricted and not _root_delegated_write(records, vals) and not _registered_allowance(records, vals, vals_list):
         return 'branch_read_only'
     return None
 

@@ -16,6 +16,14 @@ export const SubscriptionCycleSchema = z.enum(['monthly', 'quarterly', 'yearly']
 export const SubscriptionStatusSchema = z.enum(['founding', 'active', 'suspended', 'ended'])
 export const SubscriptionDeliveryStateSchema = z.enum(['pending', 'delivered', 'failed'])
 
+/** The workspace address a seller may choose: the shape the server and the control plane check. Reserved and taken names are the control plane's to refuse. */
+export const WorkspaceSlugSchema = z.string().trim().toLowerCase().min(3).max(30)
+  .regex(/^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$/)
+  .refine((slug) => !/^[0-9]+$/.test(slug))
+
+/** A new or changed administrator login. Older rows may hold a login that is not an email, so answers stay plain strings. */
+export const AdminLoginSchema = z.string().trim().pipe(z.email().max(100))
+
 // ---- The snapshot (spec section 7): strict, every key always present ----
 
 const SnapshotLineSchema = z.object({
@@ -58,6 +66,8 @@ export const SubscriptionSnapshotSchema = z.object({
   renewal_date: IsoDay.nullable(),
   covered_until: IsoDay.nullable(),
   delivery_state: SubscriptionDeliveryStateSchema,
+  /** The chosen workspace address; the key is left out when none was chosen. */
+  workspace_slug: z.string().nullable().optional(),
   /** An https URL that carries the customer's portal token; null means there is no portal yet. */
   customer_portal_url: HttpsUrl.nullable(),
   updated_at: UtcTimestamp,
@@ -172,6 +182,8 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   delivery_state: SubscriptionDeliveryStateSchema,
   delivery_reason: z.string().nullable(),
   workspace_url: z.string().nullable(),
+  /** The address the seller chose; null means it is generated. */
+  workspace_slug: z.string().nullable(),
   usage_reported_at: UtcTimestamp.nullable(),
   delivery_failed_at: UtcTimestamp.nullable(),
   refund_due_at: UtcTimestamp.nullable(),
@@ -238,23 +250,25 @@ export const SubscriptionCreateSchema = z.object({
   customer_id: Id,
   lines: z.array(SubscriptionLineWriteSchema),
   admin_name: z.string(),
-  admin_login: z.string(),
+  admin_login: AdminLoginSchema,
+  workspace_slug: WorkspaceSlugSchema.nullish(),
   cycle: SubscriptionCycleSchema.nullish(),
   founding_ends_on: IsoDay.nullish(),
   external_ref: z.string().nullish(),
   user_id: Id.nullish(),
 }).strict()
 
-/** Edit of the administrator, the external reference, the salesperson or the customer; at least one of them. */
+/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. */
 export const SubscriptionEditSchema = z.object({
   reason: Reason,
   admin_name: z.string().optional(),
   admin_login: z.string().optional(),
+  workspace_slug: WorkspaceSlugSchema.nullable().optional(),
   external_ref: z.string().nullable().optional(),
   user_id: Id.optional(),
   customer_id: Id.optional(),
 }).strict().refine(
-  (body) => ['admin_name', 'admin_login', 'external_ref', 'user_id', 'customer_id'].some((key) => key in body),
+  (body) => ['admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'].some((key) => key in body),
   { message: 'nothing to change' },
 )
 

@@ -280,8 +280,36 @@
     },
     {
       "addon": "liwan_core",
+      "file": "odoo-addons/liwan_core/models/res_company.py",
+      "line": 112,
+      "class": "ResCompany",
+      "model": "res.company",
+      "method": "_get_company_root_delegated_field_names",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/company.py",
+          "line": 311,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c06d880fa2b84d63"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_company.py",
+          "line": 111,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "9e79e0420f291475"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_core",
       "file": "odoo-addons/liwan_core/models/res_partner.py",
-      "line": 133,
+      "line": 179,
       "class": "LiwanPartnerMerge",
       "model": "base.partner.merge.automatic.wizard",
       "method": "_merge",
@@ -1052,7 +1080,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 306,
+      "line": 305,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -1080,7 +1108,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
-      "line": 322,
+      "line": 321,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
@@ -1476,7 +1504,26 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 561,
+      "line": 236,
+      "class": "LiwanHrEmployee",
+      "model": "hr.employee",
+      "method": "_compute_leave_status",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/hr_employee.py",
+          "line": 137,
+          "class": "HrEmployee",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "02667bca613e5005"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/hr_employee.py",
+      "line": 572,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
       "method": "_search",
@@ -1556,7 +1603,28 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/res_users.py",
-      "line": 11,
+      "line": 12,
+      "class": "LiwanHrResUsers",
+      "model": "res.users",
+      "method": "_get_on_leave_ids",
+      "stock": [
+        {
+          "module": "hr_holidays",
+          "file": "addons/hr_holidays/models/res_users.py",
+          "line": 34,
+          "class": "ResUsers",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, partner ~ False",
+          "body_sha256": "293697955fabe816"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_hr",
+      "file": "odoo-addons/liwan_hr/models/res_users.py",
+      "line": 23,
       "class": "LiwanHrResUsers",
       "model": "res.users",
       "method": "_clean_leave_responsible_users",
@@ -2642,6 +2710,25 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "93501b4196a3b6d3"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments_notify",
+      "file": "odoo-addons/liwan_payments_notify/models/invoice_mail.py",
+      "line": 34,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_send_invoice",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/payment_transaction.py",
+          "line": 151,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "37374163581594c6"
         }
       ]
     },

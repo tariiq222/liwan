@@ -141,6 +141,9 @@ Unmerged branches and local lanes are not tracked here; check live state with
   settings managers in the bell when AI usage reaches 80% of a limit.
 - `odoo-addons/liwan_integrations_notify` (bridge, rank 5, `auto_install` on `liwan_integrations_sa` and `liwan_notify`) tells the
   integrations managers in the bell when an outbound event endpoint is disabled after repeated failures.
+- `odoo-addons/liwan_payments_notify` (bridge, rank 5, `auto_install` on `liwan_payments` and `liwan_notify`) mails the customer the
+  invoice issued for an online payment through `liwan.mail.send`, and tells the readers of online orders in the bell when
+  that customer has no address. Its contract is `odoo-addons/liwan_payments_notify/README.md`.
 - `odoo-addons/liwan_hr` owns the HR directory, departments, HR-specific
   serializers/controllers, `/api/v1/hr/*` (employee ids are
   `hr.employee` ids), and the `hr.*` capabilities, their groups and the
@@ -150,7 +153,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   account when an employee is archived (the foundation account routes `/api/v1/admin/users` know no HR);
   the employee and department documents context of `/api/v1/document-contexts` over
   `liwan_document_service`; and leave approval on the central workflow of `liwan_approval_service`.
-  Leave routes check the HR feature and the acting user's rights, review notifications link to the HR
+  Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
   form to edit and republish the process. Submitting a leave whose stage uses the HR leave officers

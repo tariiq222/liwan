@@ -52,6 +52,7 @@ describe('useStatementLink', () => {
     expect(read(undefined, { code: 'link_access_required' })).toBe(false)
     expect(read(undefined, { code: 'unavailable' })).toBe(true)
     expect(read({ path: null }, { code: 'link_access_required' })).toBe(true)
+    expect(read({ customer_id: 5, issued_at: '2026-10-31T10:15:00Z', path: null, can_issue: false }, null)).toBe(true)
   })
 
   it('words the refusals it knows and leaves the rest to the server', () => {

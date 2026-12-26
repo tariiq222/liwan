@@ -157,7 +157,7 @@ SMOKE_TAG="$(files_tag_of guard)" smoke_started guard \
   -e LIWAN_TENANCY_MODE=shared -e LIWAN_TENANT_REGISTRY_PATH=/etc/liwan/registry.json \
   -e "LIWAN_SHARED_PROXY_TOKEN=$PROXY_TOKEN" \
   -e "LIWAN_SESSION_KEYS={\"k1\":\"$SESSION_KEY\"}" -e LIWAN_SESSION_ACTIVE_KID=k1 \
-  -e LIWAN_GUARD_ODOO_URL=http://127.0.0.1:1 -e LIWAN_GUARD_WEB_URL=http://127.0.0.1:1
+  -e LIWAN_GUARD_ODOO_URL=http://127.0.0.1:1 -e LIWAN_GUARD_WEB_URL=http://127.0.0.1:1 -e LIWAN_GUARD_WS_URL=http://127.0.0.1:1
 # The guard denies an unknown host with 403 (a 5xx or no answer would be a broken guard).
 [ "$(docker exec "$(container_of guard)" node -e "fetch('http://127.0.0.1:8080/',{headers:{host:'unknown.invalid'}}).then(r => console.log(r.status))")" = 403 ]
 # odoo-mail: no start check (it needs an SMTP relay account); it is built, scanned and recorded like every other image.
@@ -184,11 +184,14 @@ docker run --rm --name "$(container_of proxy)" "$(tag_of proxy)" sh -c 'caddy li
 docker run --rm --name "$(container_of proxy)" --cap-drop ALL --cap-add NET_BIND_SERVICE "$(tag_of proxy)" \
   sh -c 'test "$(id -u)" != 0 && getcap /usr/bin/caddy | grep -q cap_net_bind_service'
 # The compose settings of the proxy (read-only root, no capability but NET_BIND_SERVICE, writable /config and /data as in
-# compose, where /data is the caddy_data volume): it must serve. The local file turns automatic HTTPS off for a machine
-# behind no outer edge, so the served host and the HTTPS mode are set back to serve TLS on localhost.
+# compose, where /data is the caddy_data volume, and its loopback admin healthcheck): it must serve and report healthy
+# with no upstream running. The local file turns automatic HTTPS off for a machine behind no outer edge, so the served
+# host and the HTTPS mode are set back to serve TLS on localhost.
 PROXY_RUN="$(container_of proxy)-hardened"
 docker run -d --name "$PROXY_RUN" --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE --tmpfs /tmp \
   --tmpfs /config:uid=10002,gid=10002 --tmpfs /data:uid=10002,gid=10002 --env-file "$PROXY_ENV" \
+  --health-cmd 'wget -q -T 3 -O /dev/null http://127.0.0.1:2019/reverse_proxy/upstreams' \
+  --health-interval 2s --health-timeout 5s --health-retries 3 --health-start-period 15s \
   -e DOMAIN=localhost -e LIWAN_AUTO_HTTPS=ignore_loaded_certs "$(files_tag_of proxy)" >/dev/null
 # wget exits non-zero on the expected 502 (no upstreams), so read its text instead of its status.
 proxy_answer() { docker exec "$PROXY_RUN" wget -q -S -O /dev/null --no-check-certificate https://localhost/ 2>&1 || true; }
@@ -200,6 +203,14 @@ case "$(proxy_answer)" in
   *"Bad Gateway"*) ;;
   *) echo "hardened proxy does not answer on 443: $(proxy_answer)" >&2; docker ps -a --filter "name=$PROXY_RUN" >&2; docker logs "$PROXY_RUN" >&2; exit 1 ;;
 esac
+proxy_health() { docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$PROXY_RUN"; }
+for _ in $(seq 1 15); do
+  case "$(proxy_health)" in healthy|unhealthy) break ;; esac
+  sleep 2
+done
+if [ "$(proxy_health)" != healthy ]; then
+  echo "hardened proxy is not healthy (status: $(proxy_health))" >&2; docker ps -a --filter "name=$PROXY_RUN" >&2; docker logs "$PROXY_RUN" >&2; exit 1
+fi
 docker rm -fv "$PROXY_RUN" >/dev/null
 
 # Every image of the build list is scanned and recorded, in that order (odoo first).

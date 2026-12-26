@@ -14,7 +14,7 @@ const serve = { msw: { handlers: { api: [
 const meta = {
   title: 'Subscriptions/SubscriptionsLinesEditor',
   component: SubscriptionsLinesEditor,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/components/subscriptions/SubscriptionsForm.vue:143', 'محرر بنود الاشتراك: المنتج والكمية والسعر المتفق عليه وآخر يوم مجاني.'), ...serve },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/components/subscriptions/SubscriptionsForm.vue:147', 'محرر بنود الاشتراك: المنتج والكمية والسعر المتفق عليه وآخر يوم مجاني.'), ...serve },
   args: { modelValue: subscriptionLinesDraft(activeSubscription), errors: [] },
   render: args => ({ components: { SubscriptionsLinesEditor }, setup: () => ({ args, value: ref(args.modelValue) }), template: '<SubscriptionsLinesEditor v-bind="args" v-model="value" />' }),
 } satisfies Meta<typeof SubscriptionsLinesEditor>

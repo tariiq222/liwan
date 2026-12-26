@@ -113,6 +113,8 @@ DECLARED = {
         NOT_SUPPORT, 'the requester holds tenant.export, which only the customer administrator role grants'),
     'liwan_notify/controllers/mail_domain.py::MailDomainController.test_send': Declared(
         NOT_SUPPORT, 'mails the caller, who holds mail.domain.manage, which the support role does not'),
+    'liwan_notify/controllers/message_templates.py::MessageTemplateController._send_email_test': Declared(
+        NOT_SUPPORT, 'mails the caller, who holds mail.templates.manage, which the support role does not'),
     # liwan_operations, on the reviewers liwan_approval_service resolves
     'liwan_operations/models/notification_types.py::LiwanOperationsNotificationDelivery._notify_current_reviewers': Declared(
         AT_SOURCE, guard='_operations_eligible_reviewers', where='liwan_approval_service/models/operation_request.py'),
@@ -191,6 +193,9 @@ DECLARED = {
         NOT_SUPPORT, 'the agents reply to conversations, a permission the support role does not hold'),
     'liwan_integrations_notify/models/endpoint_disabled.py::LiwanIntegrationsEndpointDisabled._liwan_notify_endpoint_disabled':
         Declared(AT_CALL),
+    # paid invoices
+    'liwan_payments_notify/models/invoice_mail.py::AccountMove._liwan_queue_mail': Declared(NOT_SUPPORT, CUSTOMER_ADDRESS),
+    'liwan_payments_notify/models/missing_address.py::AccountMove._liwan_tell_missing_address': Declared(AT_CALL),
     # AI, CRM, support desk and calls
     'liwan_ai_notify/models/limit_warning.py::LiwanAiLimitAudit._liwan_deliver_warnings': Declared(AT_CALL),
     'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_assigned': Declared(

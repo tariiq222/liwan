@@ -7,7 +7,7 @@ from odoo import models
 from odoo.exceptions import LockError, UserError
 from odoo.tools import float_round
 
-from .sale_order import ADMIN_FIELDS
+from .sale_order import ADMIN_FIELDS, WORKSPACE_FIELDS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_sales.models.sale_order import QUOTATION_STATES, ConfirmationHeld
 from odoo.addons.liwan_subscriptions.models.access_service import MANAGE
@@ -25,12 +25,12 @@ def refuse_first(*rules):
 
 
 @contextmanager
-def refused_as(reason):
-    """A refusal of a service called in the block, restated as ours: its own reason when it gives one, else ``reason``."""
+def refused_as(reason, message=None):
+    """A refusal of a service called in the block, restated as ours: its reason when it gives one, else ``reason``; ``message`` when given."""
     try:
         yield
     except LiwanAccessRule as error:
-        invalid(None, error.message, (error.details or {}).get('reason') or reason)
+        invalid(None, message or error.message, (error.details or {}).get('reason') or reason)
 
 
 class SaleOrder(models.Model):
@@ -98,6 +98,8 @@ class SaleOrder(models.Model):
         )
         env = self._liwan_env_of(user)
         Subscription = env['liwan.subscription']
+        with refused_as('administrator_missing', 'the login of the workspace administrator is not an email address of at most 100 characters: save the terms again'):
+            Subscription._liwan_clean_workspace_terms(self._liwan_workspace_terms())
         with refused_as('seller_not_allowed'):
             Subscription._liwan_seller(self.user_id.id, company)
         with refused_as('customer_unavailable'):
@@ -121,6 +123,9 @@ class SaleOrder(models.Model):
             resolved = Subscription._liwan_line_values(self._liwan_subscription_specs(), customer, self.company_id)
         if [variant.id for variant, _values in resolved] != lines.product_id.ids:
             invalid(None, 'a line sells a variant that Subscriptions does not', 'product_unavailable')
+
+    def _liwan_workspace_terms(self):
+        return {name.removeprefix('liwan_subscription_'): self[name] for name in WORKSPACE_FIELDS}
 
     def _liwan_subscription_specs(self):
         """The lines as ``liwan.subscription._liwan_create_subscription`` takes them, at the agreed prices."""
@@ -161,8 +166,7 @@ class SaleOrder(models.Model):
                 'cycle': self.liwan_subscription_cycle,
                 # An agreed day that passed before the confirmation is today.
                 'founding_ends_on': max(self.liwan_founding_ends_on, Subscription._liwan_today(self.company_id)),
-                'admin_name': self.liwan_subscription_admin_name, 'admin_login': self.liwan_subscription_admin_login,
-                'user_id': self.user_id.id,
+                'user_id': self.user_id.id, **self._liwan_workspace_terms(),
             })
         except LockError:
             raise
@@ -170,8 +174,8 @@ class SaleOrder(models.Model):
             held = ConfirmationHeld('subscription_not_opened', getattr(error, 'message', str(error)))
             held.details = {'reason': (getattr(error, 'details', None) or {}).get('reason') or 'refused'}
             raise held from error
-        # Subscriptions holds the administrator from now on; the cycle and the day stay as what the customer signed.
-        self.write({'liwan_subscription_id': subscription.id, **dict.fromkeys(ADMIN_FIELDS, False)})
+        # Subscriptions holds the administrator and the address from now on; the cycle and the day stay as what the customer signed.
+        self.write({'liwan_subscription_id': subscription.id, **dict.fromkeys(WORKSPACE_FIELDS, False)})
         self._liwan_prepay_subscription()
 
     def _liwan_prepay_subscription(self):

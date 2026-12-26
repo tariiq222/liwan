@@ -104,6 +104,7 @@ def dump_subscription(subscription):
         'delivery_state': subscription.delivery_state,
         'delivery_reason': subscription.delivery_reason or None,
         'workspace_url': subscription.workspace_url or None,
+        'workspace_slug': subscription.workspace_slug or None,
         'usage_reported_at': iso(subscription.usage_reported_at),
         'delivery_failed_at': iso(subscription.delivery_failed_at),
         'refund_due_at': iso(subscription.refund_due_at),
