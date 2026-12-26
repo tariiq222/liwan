@@ -45,7 +45,7 @@ async function open(kind = 'direct', writable = Vue.ref(true)) {
   const render = new Function('Vue', transpile(compileTemplate({ source: descriptor.template!.content, filename, id: 'start-conversation', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } }).code))(Vue)
   async function nodes() {
     const captured: { name: string; props: Record<string, any> }[] = []
-    const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => state, render }))
+    const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...state }), render }))
     for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) {
       app.component(name, Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => {
         captured.push({ name, props: { ...attrs } })
