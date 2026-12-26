@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.tests import tagged
 
 from .approval_common import LiwanPurchaseApprovalCase
@@ -19,6 +20,12 @@ class TestPurchaseApprovalSettings(SupportSettingsMixin, LiwanPurchaseApprovalCa
     manage_capability = 'purchase.settings.manage'
     protected_settings = {'order_approval': 'above_threshold', 'order_threshold': 900.0}
     open_settings = {'receipt_mode': 'manual'}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.settings_support.write({'company_ids': [Command.link(cls.branch.id)]})
+        cls.manage_every_branch(cls.settings_manager)
 
     def test_support_changes_no_second_approval_of_stock(self):
         """Confirming an order still asks stock's own approval of the company, which no route changes."""

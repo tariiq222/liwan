@@ -18,6 +18,8 @@
       "threshold": "Approval limit",
       "thresholdHint": "The order total is compared with it in the main company currency. It works with «Approve above a limit» only.",
       "thresholdInvalid": "Enter a valid amount of zero or more.",
+      "everyCompanyManager": "Approval is switched on by someone who holds «Manage purchase settings» in the main company and in every branch, because the setting applies to them all.",
+      "processMissingIn": "No approval process is published for purchase orders in: {companies}. Create one in each of them, then switch approval on.",
       "process": {
         "title": "Approval process",
         "ready": "The process «{name}» is published and ready to decide.",
@@ -29,6 +31,12 @@
         "confirmAction": "Create process",
         "readyBadge": "Ready",
         "notReadyBadge": "Not ready"
+      },
+      "blocked": {
+        "no_process": "No approval process",
+        "no_processHint": "Its orders cannot be approved, and approval cannot be switched on, until a process is published in it. Switch to it and create the default process from this page.",
+        "no_approver": "No approver",
+        "no_approverHint": "Its process is published, but nobody can decide one of its stages, so its orders cannot be sent for approval. Give one of its people the right to approve purchase orders."
       }
     },
     "receipt": {
@@ -65,7 +73,8 @@
   },
   "errors": {
     "codes": {
-      "approval_process_missing": "No approval process is published for purchase orders. Create the default process first.",
+      "approval_process_missing": "No approval process is published for purchase orders in every company approval applies to. Create the default process first.",
+      "approval_branches_unverified": "Switching approval on needs the «Manage purchase settings» right in the main company and in every branch. Ask someone who holds it.",
       "process_in_use": "The approval process is in use: approval requests are open or approval is on."
     }
   }

@@ -1,11 +1,13 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { personaLogin } from '../personas.ts';
 import { api, ODOO_ONLY, signInAs, type Json, type PageContext } from '../scratch.ts';
 
 /**
  * The Purchasing journey on the scratch Odoo stack (`npm run e2e:odoo`), through the real `/api/v1/purchase` routes:
- * the buyer makes a vendor, a product and an order, approval is switched to «always» with the default two-stage
- * process, the creator cannot review his own order, a rejection returns it to draft and a withdrawal too, two other
+ * the purchasing lead, who manages the settings in every company, creates the default two-stage process where one is
+ * missing and switches approval to «always» (a manager of the root alone may not), the buyer makes a vendor, a product
+ * and an order, the creator cannot review his own order, a rejection returns it to draft and a withdrawal too, two other
  * approvers decide the two stages (the first cannot decide the second), the buyer confirms, the receiver (who holds no
  * order right) receives in two parts and stock follows, an over-receipt is refused, a received order cannot be
  * cancelled, and a stale revision is a conflict.
@@ -13,7 +15,8 @@ import { api, ODOO_ONLY, signInAs, type Json, type PageContext } from '../scratc
  * The seeded personas hold no Purchasing, Sales, product or Inventory capability, so the system administrator grants
  * them built-in roles first (an administrator may not grant itself), keeping their assignments: staff1 buys (and holds
  * the sales and inventory manager roles for the vendor, the product and the stock read), cfo and ceo approve, staff2
- * receives. Names carry a timestamp because the database is reused. The approval setting is put back to what it was.
+ * receives; purchase_lead joins every branch with the purchase manager role. Names carry a timestamp because
+ * the database is reused. The approval setting is put back to what it was.
  */
 const PURCHASE = '/api/v1/purchase';
 const ORDERS = `${PURCHASE}/orders`;
@@ -51,6 +54,25 @@ async function grantRole(browser: PageContext, login: string, roleKey: string) {
   });
 }
 
+/** Add the purchasing lead to every branch as a purchase manager; the database is reused, so it may be a member already. */
+async function joinBranches(browser: PageContext) {
+  const roles = await call(browser, 'GET', '/api/v1/admin/roles?limit=200', 200);
+  const role = (roles.items as Json[]).find(item => item.key === 'purchase_manager')!;
+  const branches = await call(browser, 'GET', '/api/v1/admin/memberships/branches?limit=200', 200);
+  expect((branches.items as Json[]).length).toBeGreaterThan(0);
+  for (const { id, name } of branches.items as Json[]) {
+    const joined = await api(browser, 'POST', '/api/v1/admin/memberships', {
+      login: personaLogin('purchase_lead'), company_id: id, assignments: [{ role_id: role.id, scope: { kind: 'company', id } }],
+    });
+    expect([name, joined.status === 201 || joined.body.code === 'already_member']).toEqual([name, true]);
+  }
+}
+
+/** Work in the company ID for the calls that follow. */
+function workIn(browser: PageContext, id: unknown): Promise<Json> {
+  return call(browser, 'POST', '/api/v1/me/company', 200, { company_id: id });
+}
+
 /** POST ACTION on ORDER echoing its revision: the answered order, or the refusal when STATUS is not 200. */
 function act(browser: PageContext, order: Json, action: string, status: Expect, extra: Json = {}): Promise<Json> {
   return call(browser, 'POST', `${ORDERS}/${order.id}/${action}`, status, { revision: order.revision, ...extra });
@@ -77,24 +99,45 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
 
   await signInAs('it_admin', stage);
   for (const [login, roleKeys] of GRANTS) for (const roleKey of roleKeys) await grantRole(browser, login, roleKey);
+  await joinBranches(browser);
 
-  // The buyer reads the settings and the sector presets, and makes sure the default approval process exists.
-  await signInAs('staff1', stage);
+  // The lead reads the settings and the sector presets, and gives each company without an approval process the default one.
+  await signInAs('purchase_lead', stage);
   const settings = await call(browser, 'GET', `${PURCHASE}/settings`, 200);
   expect(settings.can_manage).toBe(true);
   const previousApproval = settings.order_approval as string;
   const presets = await call(browser, 'GET', `${PURCHASE}/settings/presets`, 200);
   expect(presets.total).toBe((presets.items as Json[]).length);
-  if (!(settings.approval as Json).process) {
+  const home = ((await call(browser, 'GET', '/api/v1/me', 200)).company as Json).id;
+  const missing = ((settings.approval as Json).blocked_companies as Json[]).filter(company => company.reason === 'no_process');
+  if (missing.length && previousApproval === 'off') {
+    const refused = await call(browser, 'PATCH', `${PURCHASE}/settings`, 422, { order_approval: 'always', revision: settings.revision });
+    expect(refused.code).toBe('approval_process_missing');
+    expect(((refused.details as Json).companies as Json[]).map(company => company.id)).toEqual(missing.map(company => company.id));
+  }
+  for (const company of missing) {
+    await workIn(browser, company.id);
     const made = await call(browser, 'POST', `${PURCHASE}/settings/approval/default-process`, 200, {});
     expect((made.approval as Json).ready).toBe(true);
   }
+  await workIn(browser, home);
   const again = await call(browser, 'POST', `${PURCHASE}/settings/approval/default-process`, 409, {});
   expect(again.code).toBe('conflict');
+
+  // The buyer manages the settings in the root alone: which branches are missing is not his to see, nor approval to switch on.
+  if (previousApproval === 'off') {
+    await signInAs('staff1', stage);
+    const seen = await call(browser, 'GET', `${PURCHASE}/settings`, 200);
+    expect((seen.approval as Json).blocked_companies).toBeNull();
+    const unverified = await call(browser, 'PATCH', `${PURCHASE}/settings`, 422, { order_approval: 'always', revision: seen.revision });
+    expect(unverified.code).toBe('approval_branches_unverified');
+    await signInAs('purchase_lead', stage);
+  }
   const always = await patchSettings(browser, { order_approval: 'always' });
   expect(always.order_approval).toBe('always');
 
   try {
+    await signInAs('staff1', stage);
     // A vendor and a storable product, then a draft of ten at 25.
     const vendor = await call(browser, 'POST', '/api/v1/customers', 201, { name: `مورد ${stamp}`, create_new: true });
     const product = await call(browser, 'POST', '/api/v1/products', 201, {
@@ -194,6 +237,7 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
     const cancelled = await act(browser, spare, 'cancel', 200);
     expect(cancelled.state).toBe('cancelled');
   } finally {
+    await signInAs('purchase_lead', stage);
     await patchSettings(browser, { order_approval: previousApproval });
   }
 });

@@ -2,21 +2,22 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
-import { PurchaseOrderApprovalModeSchema, PurchaseReceiptModeSchema, type PurchaseSettings } from '@liwan/contracts'
+import { PurchaseOrderApprovalModeSchema, PurchaseProcessMissingDetailsSchema, PurchaseReceiptModeSchema, type PurchaseSettings } from '@liwan/contracts'
+import type { PurchaseRefusal } from '../../../../composables/purchase/usePurchaseSettingsCard'
 import { formatThresholdInput, parseThresholdInput } from '../../../../composables/purchase/purchaseSettingsInput'
 import arSettings from '../../../../../i18n/locales/ar/purchase-settings.json'
 import enSettings from '../../../../../i18n/locales/en/purchase-settings.json'
 
 const settings: PurchaseSettings = {
   order_approval: 'off', order_threshold: 0, currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, receipt_mode: 'manual', receipt_mode_effective: 'manual',
-  approval: { process: null, ready: false }, revision: 3, can_manage: true,
+  approval: { process: null, ready: false, blocked_companies: [{ id: 1, name: 'الشركة', reason: 'no_process' }] }, revision: 3, can_manage: true,
 }
 const reloadSettings = async () => settings
 
 // The stand-ins print what each card hands its shared parts, so the assertions read the card's decisions and not the markup.
 const card = Vue.defineComponent({ inheritAttrs: false, props: ['title', 'canEdit'], setup: (props, { slots }) => () => Vue.h('section', { 'data-can-edit': String(props.canEdit) }, [props.title, slots.default?.()]) })
 const field = Vue.defineComponent({ props: ['label', 'error'], setup: (props, { slots }) => () => Vue.h('div', { 'data-error': props.error ?? '' }, [props.label, slots.default?.()]) })
-const options = Vue.defineComponent({ props: ['options', 'disabled'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-disabled': String(props.disabled) }, (props.options as { value: string }[]).map(item => Vue.h('i', { 'data-option': item.value }))) })
+const options = Vue.defineComponent({ props: ['options', 'disabled'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-disabled': String(props.disabled) }, (props.options as { value: string; disabled?: boolean; disabledReason?: string }[]).map(item => Vue.h('i', { 'data-option': item.value, 'data-option-disabled': String(item.disabled ?? false) }, item.disabledReason))) })
 const money = Vue.defineComponent({ inheritAttrs: false, props: ['modelValue', 'unit', 'unitLabel', 'disabled', 'error'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-disabled': String(props.disabled), 'data-unit': props.unit, 'data-unit-label': props.unitLabel, 'data-value': props.modelValue, 'data-error': props.error ?? '' }) })
 const row = Vue.defineComponent({ props: ['label', 'description'], setup: (props, { slots }) => () => Vue.h('div', [props.label, ' | ', props.description, slots.default?.()]) })
 const badge = Vue.defineComponent({ inheritAttrs: false, props: ['label', 'tone'], setup: (props, { attrs }) => () => Vue.h('span', { 'data-testid': attrs['data-testid'], 'data-tone': props.tone }, props.label) })
@@ -25,21 +26,22 @@ const confirm = Vue.defineComponent({ props: ['title', 'confirmLabel'], setup: (
 const stubs = { SharedSettingsCard: card, UFormField: field, SharedOptionCards: options, SharedMoneyField: money, SharedSettingRow: row, SharedStatusBadge: badge, UButton: button, SharedInlineConfirm: confirm }
 
 class ApiError extends Error {}
-const cardState = (draft: Record<string, unknown>) => ({ draft: Vue.ref(draft), state: Vue.ref({ saving: false, reloading: false, message: '' }), save: () => {}, revert: () => {}, reload: () => {}, refusal: Vue.ref(null) })
-const messages = { 'purchaseSettings.approval.process.none': 'NONE', 'purchaseSettings.approval.process.ready': 'READY {name}', 'purchaseSettings.approval.process.notReady': 'NOT-READY {name}', 'purchaseSettings.approval.process.create': 'CREATE', 'purchaseSettings.approval.process.confirmTitle': 'CONFIRM-TITLE', 'purchaseSettings.approval.process.confirmAction': 'DO-IT', 'purchaseSettings.approval.thresholdInvalid': 'BAD-AMOUNT', 'purchaseSettings.receipt.options.manual': 'MANUAL' }
+const cardState = (draft: Record<string, unknown>, refusal: PurchaseRefusal | null = null) => ({ draft: Vue.ref(draft), state: Vue.ref({ saving: false, reloading: false, message: refusal ? 'REFUSED' : '' }), save: () => {}, revert: () => {}, reload: () => {}, refusal: Vue.ref(refusal) })
+const messages = { 'purchaseSettings.approval.process.none': 'NONE', 'purchaseSettings.approval.process.ready': 'READY {name}', 'purchaseSettings.approval.process.notReady': 'NOT-READY {name}', 'purchaseSettings.approval.process.create': 'CREATE', 'purchaseSettings.approval.process.confirmTitle': 'CONFIRM-TITLE', 'purchaseSettings.approval.process.confirmAction': 'DO-IT', 'purchaseSettings.approval.thresholdInvalid': 'BAD-AMOUNT', 'purchaseSettings.approval.everyCompanyManager': 'EVERY-COMPANY', 'purchaseSettings.approval.processMissingIn': 'MISSING-IN {companies}', 'app.listSeparator': ', ', 'purchaseSettings.receipt.options.manual': 'MANUAL' }
 
-function renderApproval(props: Partial<{ settings: PurchaseSettings; canEdit: boolean }>, draft: Record<string, unknown> = { order_approval: 'off', order_threshold: 0 }, locked = false) {
+function renderApproval(props: Partial<{ settings: PurchaseSettings; canEdit: boolean }>, draft: Record<string, unknown> = { order_approval: 'off', order_threshold: 0 }, locked = false, refusal: PurchaseRefusal | null = null) {
   return renderShared(resolve(import.meta.dirname, '../PurchaseApprovalCard.vue'), { settings, canEdit: true, reloadSettings, ...props }, {}, {
     hydrated: true,
     messages,
     stubs,
     modules: {
       '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }) },
-      '@liwan/contracts': { PurchaseOrderApprovalModeSchema },
+      '@/composables/useMe': { useMe: () => ({ me: Vue.ref({ company: { id: 1 } }) }) },
+      '@liwan/contracts': { PurchaseOrderApprovalModeSchema, PurchaseProcessMissingDetailsSchema },
       '@/utils/formFeedback': { saveErrorMessage: () => 'FAILED' },
       '@/composables/purchase/purchaseSettingsInput': { formatThresholdInput, parseThresholdInput },
       '@/composables/purchase/usePurchaseSettings': { useCreateDefaultPurchaseProcess: () => ({ mutateAsync: async () => {}, isPending: Vue.ref(false) }) },
-      '@/composables/purchase/usePurchaseSettingsCard': { usePurchaseSettingsCard: () => cardState(draft) },
+      '@/composables/purchase/usePurchaseSettingsCard': { usePurchaseSettingsCard: () => cardState(draft, refusal) },
     },
   })
 }
@@ -68,16 +70,42 @@ describe('PurchaseApprovalCard', () => {
   })
 
   it('names a process that is not ready and still offers the default one', async () => {
-    const html = await renderApproval({ settings: { ...settings, approval: { process: { id: 7, name: 'مشتريات' }, ready: false } } })
+    const html = await renderApproval({ settings: { ...settings, approval: { process: { id: 7, name: 'مشتريات' }, ready: false, blocked_companies: [{ id: 1, name: 'الشركة', reason: 'no_approver' }] } } })
     expect(html).toContain('NOT-READY مشتريات')
     expect(html).toContain('data-testid="purchase-create-default-process"')
   })
 
   it('names a ready process and offers no creation', async () => {
-    const html = await renderApproval({ settings: { ...settings, approval: { process: { id: 7, name: 'مشتريات' }, ready: true } } })
+    const html = await renderApproval({ settings: { ...settings, approval: { process: { id: 7, name: 'مشتريات' }, ready: true, blocked_companies: [] } } })
     expect(html).toContain('READY مشتريات')
     expect(html).toContain('data-tone="success"')
     expect(html).not.toContain('purchase-create-default-process')
+  })
+
+  const approval = (blocked_companies: PurchaseSettings['approval']['blocked_companies']) => ({ settings: { ...settings, approval: { process: { id: 7, name: 'مشتريات' }, ready: true, blocked_companies } } })
+
+  it('names the other companies that block approval and why, and leaves the working company to its own row', async () => {
+    const html = await renderApproval(approval([{ id: 1, name: 'الشركة', reason: 'no_process' }, { id: 4, name: 'فرع جدة', reason: 'no_process' }, { id: 5, name: 'فرع الدمام', reason: 'no_approver' }]))
+    expect(html).toContain('فرع جدة | purchaseSettings.approval.blocked.no_processHint')
+    expect(html).toContain('فرع الدمام | purchaseSettings.approval.blocked.no_approverHint')
+    expect(html).not.toContain('الشركة | ')
+    expect(html).not.toContain('data-option-disabled="true"')
+  })
+
+  it('keeps every mode visible but offers only «off» to a manager of some companies, and says who can switch approval on', async () => {
+    const html = await renderApproval(approval(null), { order_approval: 'above_threshold', order_threshold: 25000 })
+    expect(html).toContain('data-option="off" data-option-disabled="false"')
+    for (const mode of ['always', 'above_threshold']) expect(html).toContain(`data-option="${mode}" data-option-disabled="true">EVERY-COMPANY`)
+    expect(html).toContain('data-testid="purchase-order-approval" data-disabled="false"')
+    expect(html).toContain('data-testid="purchase-order-threshold" data-disabled="false"')
+    expect(await renderApproval({ ...approval(null), canEdit: false })).not.toContain('EVERY-COMPANY')
+  })
+
+  it('explains a refusal at the mode, with the companies it names', async () => {
+    const draft = { order_approval: 'always', order_threshold: 0 }
+    const details = { companies: [{ id: 4, name: 'فرع جدة' }, { id: 5, name: 'فرع الدمام' }] }
+    expect(await renderApproval({}, draft, false, { field: 'order_approval', code: 'approval_process_missing', details })).toContain('data-error="MISSING-IN فرع جدة, فرع الدمام"')
+    expect(await renderApproval({}, draft, false, { field: 'order_approval', code: 'approval_branches_unverified' })).toContain('data-error="REFUSED"')
   })
 
   it('is read only for a caller who cannot manage: disabled fields and no process button', async () => {
@@ -164,9 +192,14 @@ describe('the purchase settings strings', () => {
     expect(JSON.stringify([arSettings, enSettings])).not.toContain('—')
   })
 
-  it('translates the two refusals the approval gate adds', () => {
+  it('explains in both languages why a company blocks approval and who switches it on', () => {
+    const paths = ['blocked.no_process', 'blocked.no_processHint', 'blocked.no_approver', 'blocked.no_approverHint', 'everyCompanyManager', 'processMissingIn'].map(path => `approval.${path}`)
+    expect([...missing(arSettings.purchaseSettings, 'ar', paths), ...missing(enSettings.purchaseSettings, 'en', paths)]).toEqual([])
+  })
+
+  it('translates the refusals of the approval settings', () => {
     for (const tree of [arSettings.errors.codes, enSettings.errors.codes]) {
-      expect(Object.keys(tree).sort()).toEqual(['approval_process_missing', 'process_in_use'])
+      expect(Object.keys(tree).sort()).toEqual(['approval_branches_unverified', 'approval_process_missing', 'process_in_use'])
     }
   })
 })

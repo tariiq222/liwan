@@ -6,8 +6,8 @@ import { useSavePurchaseSettings } from './usePurchaseSettings'
 
 type PurchaseSettingField = keyof Omit<PurchaseSettingsPatch, 'revision'>
 
-/** What a 422 refused: the field it names and its code, so the card shows the refusal at the field. */
-export interface PurchaseRefusal { field: string; code: string }
+/** What a 422 refused: the field it names, its code and its details, so the card shows the refusal at the field. */
+export interface PurchaseRefusal { field: string; code: string; details?: Record<string, unknown> }
 
 /**
  * The draft of one purchase settings card: it holds and saves only `fields`, with the revision the page knows.
@@ -25,7 +25,7 @@ export function usePurchaseSettingsCard<Field extends PurchaseSettingField>(fiel
       try {
         return await saveSettings({ ...draft, revision: latest.revision })
       } catch (error) {
-        if (error instanceof ApiError && error.status === 422 && error.field) refusal.value = { field: error.field, code: error.code }
+        if (error instanceof ApiError && error.status === 422 && error.field) refusal.value = { field: error.field, code: error.code, details: error.details }
         throw error
       }
     },

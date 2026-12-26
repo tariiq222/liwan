@@ -10,11 +10,15 @@ record page shows exactly the moves the server returns in `actions`. Personas an
 Persona note: the seed has no Purchasing roles yet. The journey grants the built-in roles through the access API: «موظف
 المشتريات» (`purchase_buyer`: read and manage orders), «أمين الاستلام» (`purchase_receiver`: read and receive) and «مدير
 المشتريات» (`purchase_manager`: every purchase capability) on `staff1`, `cfo`, `ceo` and `staff2` as the journey says.
+`purchase_lead` is a seeded purchase manager of the root; the journey adds it to every branch with the same role.
 Vendors are picked through `GET /api/v1/customers/pick`, products through `GET /api/v1/products/pick`.
 
 Approval policy (`liwan.purchase.settings`, tenant scope, written by `purchase.settings.manage` in the working and the root
 company): `order_approval` is `off`, `always` or `above_threshold` (with `order_threshold` in the root company currency).
-The default process has two stages, both decided by holders of `purchase.orders.approve`; the creator and the sender of an
+The policy binds the root company and every branch, and each company has its own approval process: changing the mode to one
+that needs approval takes `purchase.settings.manage` in all of them (422 `approval_branches_unverified`) and a published
+process in each (422 `approval_process_missing`, naming those without one). A branch created while the policy is on gets the
+default process. The default process has two stages, both decided by holders of `purchase.orders.approve`; the creator and the sender of an
 order never review it, and one approver cannot decide two stages of the same order.
 
 ## List and filters
@@ -63,8 +67,8 @@ order never review it, and one approver cannot decide two stages of the same ord
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | PUR-22 | Open the Purchasing settings | staff1 | The approval mode, the threshold with its currency, the receipt mode and the approval process status show; `can_manage` is true for a manager | `page /settings/apps/purchase` `GET /api/v1/purchase/settings` `cap purchase.settings.manage` | planned | |
-| PUR-23 | Create the default approval process, then again | staff1 | Two stages of the approvers, ready; the second request is 409 `conflict` | `POST /api/v1/purchase/settings/approval/default-process` | planned | |
-| PUR-24 | Switch approval to `always`, then to `above_threshold` with a threshold | staff1 | The new policy is saved and gates the next order; a stale revision is 409; approval without a published process is 422 `approval_process_missing` | `PATCH /api/v1/purchase/settings` | planned | |
+| PUR-23 | Create the default approval process, then again | purchase_lead | Two stages of the approvers, ready; the second request is 409 `conflict` | `POST /api/v1/purchase/settings/approval/default-process` | planned | |
+| PUR-24 | Switch approval to `always`, then to `above_threshold` with a threshold | purchase_lead, staff1 for the last refusal | The new policy is saved and gates the next order; a stale revision is 409; a company without a published process is 422 `approval_process_missing` and is named; a manager of some companies only gets 422 `approval_branches_unverified` | `PATCH /api/v1/purchase/settings` | planned | |
 | PUR-25 | Read the sector presets and apply one | staff1 | Each preset lists the values it writes and whether the settings already hold them; applying is an ordinary settings write | `GET /api/v1/purchase/settings/presets` `PATCH /api/v1/purchase/settings` | planned | |
 | PUR-26 | A buyer without the settings right opens the settings | custom `purchase.orders.read` only | The settings are read-only; the write routes answer 403 | `PATCH /api/v1/purchase/settings` `cap purchase.settings.manage` | planned | |
 | PUR-27 | Purchasing feature off | staff1 | The rail entry and the pages are hidden; every purchase route answers 403 `feature_not_included` | `GET /api/v1/purchase/settings` | planned | exclusive phase (feature off) |

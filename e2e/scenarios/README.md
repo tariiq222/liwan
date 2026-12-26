@@ -78,7 +78,7 @@ register is not ready, and `--manual-since YYYY-MM-DD` also blocks on an older `
 
 The demo company «شركة نخبة الأعمال للتقنية» and its personas are seeded through Odoo by
 [tools/e2e_seed.py](../../tools/e2e_seed.py) into the disposable `liwan_scratch_e2e`
-database. Login is `e2e_<key>`; the credentials are declared in
+database. Login is `e2e_<key>` (`purchase_lead` signs in with its email address); the credentials are declared in
 [e2e.config.ts](../../e2e.config.ts) (`credentials.user('<key>')` in a test).
 
 | Key | Persona | Department | Manager | Roles |
@@ -107,6 +107,7 @@ database. Login is `e2e_<key>`; the credentials are declared in
 | `tasks_only` | هيفاء الشهراني | العمليات | ops_manager | custom «مهام شخصية فقط» (`tasks.tasks.read`, `create`, `write`; no employee role, no `pmo.*`) |
 | `jeddah_staff` | وليد الحارثي | branch «فرع جدة» only | — | employee (in the branch) |
 | `dammam_manager` | منيرة الشهري | branch «فرع الدمام» only | — | employee, hr_manager, documents_manager, operations_manager, finance_manager (in the branch) |
+| `purchase_lead` | طلال الشهراني, مدير المشتريات | المالية | cfo | employee, purchase_manager; the purchase journey adds it to both branches |
 | `admin` | E2E Admin (technical) | — | — | legacy admin groups, used by the older journeys |
 | `employee` | E2E Employee (technical) | — | — | employee |
 
