@@ -47,10 +47,12 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
     @classmethod
     def _assign(cls, user, *roles, other=()):
         """``roles`` in the main company, ``other`` in the second one."""
-        cls.env['liwan.access.service']._liwan_replace_assignments(user, [
-            {'role_id': role.id, 'company_id': company.id}
-            for company, held in ((cls.company, roles), (cls.other_company, other)) for role in held
-        ])
+        # One call per working company; the main one last, so the user stays in it.
+        for company, held in ((cls.other_company, other), (cls.company, roles)):
+            if held:
+                user.company_id = company
+                cls.env['liwan.access.service']._liwan_replace_assignments(
+                    user, [{'role_id': role.id, 'company_id': company.id} for role in held])
 
     def ticket_of(self, team, **values):
         return self.env['helpdesk.ticket'].with_company(team.company_id).create({
@@ -134,9 +136,12 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
             self.assertEqual(refused.status_code, 403, refused.text)
 
     def test_a_requester_reaches_only_their_own_tickets(self):
-        self.ticket.liwan_requester_user_id = self.reader
+        requester = self._member('ticket_doc_reading_requester', 'liwan_core.role_employee')
+        library = self.env['liwan.access.role'].search([('key', '=', 'ticket_library_reader')])
+        self._assign(requester, self.env.ref('liwan_core.role_employee'), library)
+        self.ticket.liwan_requester_user_id = requester
         self.assertHidden(self.requester)
-        self.assertReads(self.reader)
+        self.assertReads(requester)
 
     def test_a_restricted_document_opens_by_grant_only_to_who_reaches_the_ticket(self):
         self.document.visibility = 'restricted'
@@ -223,9 +228,16 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
         self.team.active = False
         self.assertFalse(self.files_seen(self.stranger))
 
+    def set_visibility(self, mode, user):
+        self.settings.visibility = mode
+        # A real request starts with an empty record cache; this one test transaction keeps these computed fields.
+        user.invalidate_recordset([
+            'liwan_helpdesk_own_company_ids', 'liwan_helpdesk_team_company_ids', 'liwan_helpdesk_all_company_ids',
+        ])
+
     def test_a_visibility_change_reaches_the_cached_file_rule(self):
         self.assertFalse(self.files_seen(self.stranger))
-        self.settings.visibility = 'all'
+        self.set_visibility('all', self.stranger)
         self.assertTrue(self.files_seen(self.stranger))
-        self.settings.visibility = 'team'
+        self.set_visibility('team', self.stranger)
         self.assertFalse(self.files_seen(self.stranger))
