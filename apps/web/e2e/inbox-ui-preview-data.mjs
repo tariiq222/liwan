@@ -350,19 +350,20 @@ const WINDOW_OPEN = conv => !!conv.reply_window_ends_at && Date.parse(conv.reply
 const detail = conv => ({ ...conv, can_reply: true, can_assign: true, image_send_capable: true })
 const renderTemplate = (body, params) => body.replace(/\{\{\s*(\d+)\s*\}\}/g, (_, index) => params[Number(index) - 1] ?? '')
 
-function conversationList(url) {
-  const q = (url.searchParams.get('q') ?? '').trim()
-  const assignee = url.searchParams.get('assignee')
+function filterConversations(url, overrides = {}) {
+  const param = key => (key in overrides ? overrides[key] : url.searchParams.get(key))
+  const q = (param('q') ?? '').trim()
+  const assignee = param('assignee')
   const wanted = {
-    state: url.searchParams.get('state'),
-    priority: url.searchParams.get('priority'),
-    channelKind: url.searchParams.get('channel_kind'),
-    department: Number(url.searchParams.get('department_id')) || null,
-    csat: url.searchParams.get('csat'),
-    channelId: Number(url.searchParams.get('channel_id')) || null,
-    unread: url.searchParams.get('unread'),
+    state: param('state'),
+    priority: param('priority'),
+    channelKind: param('channel_kind'),
+    department: Number(param('department_id')) || null,
+    csat: param('csat'),
+    channelId: Number(param('channel_id')) || null,
+    unread: param('unread'),
   }
-  const items = state.conversations
+  return state.conversations
     .filter(c => !wanted.channelId || c.channel.id === wanted.channelId)
     .filter(c => !wanted.unread || !!c.unread === (wanted.unread === 'true'))
     .filter(c => !wanted.state || c.state === wanted.state)
@@ -372,10 +373,26 @@ function conversationList(url) {
     .filter(c => !wanted.csat || c.csat?.score === wanted.csat)
     .filter(c => !assignee || (assignee === 'me' ? c.assignee?.id === ME.id : assignee === 'unassigned' ? !c.assignee : c.assignee?.id === Number(assignee)))
     .filter(c => !q || [c.contact.name, c.contact.phone, c.last_message_preview].some(text => text?.includes(q)))
+}
+
+function conversationList(url) {
+  const items = filterConversations(url)
     .sort((a, b) => Date.parse(b.last_message_at) - Date.parse(a.last_message_at))
   const waitingStart = c => (c.waiting_since ? Date.parse(c.waiting_since) : Number.MAX_SAFE_INTEGER)
   if (url.searchParams.get('sort') === 'waiting') items.sort((a, b) => waitingStart(a) - waitingStart(b))
   return page(items, url)
+}
+
+function conversationCounts(url) {
+  for (const forbidden of ['state', 'assignee']) {
+    if (url.searchParams.has(forbidden)) return fail(422, 'invalid', `${forbidden} is not allowed on counts`, forbidden)
+  }
+  return ok({
+    open: filterConversations(url, { state: 'open' }).length,
+    pending: filterConversations(url, { state: 'pending' }).length,
+    unassigned: filterConversations(url, { state: 'open', assignee: 'unassigned' }).length,
+    mine: filterConversations(url, { state: 'open', assignee: 'me' }).length,
+  })
 }
 
 function patchConversation(conv, body) {
@@ -1317,6 +1334,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
 
   if (resource === 'conversations') {
     if (parts[4] === 'export.csv') return { file: { filename: 'conversations.csv', body: 'id,contact,state\n' + state.conversations.map(c => `${c.id},${c.contact.name},${c.state}`).join('\n') + '\n' } }
+    if (parts[4] === 'counts' && parts.length === 5) return method === 'GET' ? conversationCounts(url) : undefined
     if (id === undefined) return method === 'GET' ? ok(conversationList(url)) : undefined
     const conv = state.conversations.find(item => item.id === id)
     if (!conv) return fail(404, 'not_found', 'not found')

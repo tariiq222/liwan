@@ -53,6 +53,14 @@ def lock_writable_conversation(conversation):
     lock_conversation(conversation, 'opportunity_busy')
 
 
+def _set_conversation_lead(conversation, lead):
+    """Write ``lead`` on ``conversation`` and notify live viewers only when the link changes."""
+    if conversation.lead_id == (lead or request.env['crm.lead']):
+        return
+    conversation.lead_id = lead
+    conversation._liwan_notify_bus()
+
+
 class OpportunityConversationsController(http.Controller):
 
     @http.route('/api/v1/crm/opportunities/<int:opportunity_id>/conversations', type='json2', auth='user',
@@ -108,7 +116,7 @@ class OpportunityConversationsController(http.Controller):
         lead = create_opportunity_from_payload(
             conversation._liwan_opportunity_details(), partner=conversation.contact_id._liwan_linked_customer(),
         )
-        conversation.lead_id = lead
+        _set_conversation_lead(conversation, lead)
         return dump_opportunity_ref(lead)
 
     @http.route('/api/v1/inbox/conversations/<int:conversation_id>/opportunity', type='json2', auth='user',
@@ -135,7 +143,7 @@ class OpportunityConversationsController(http.Controller):
         if conversation.lead_id and conversation.lead_id != lead:
             raise ApiError(409, 'already_linked', 'the conversation is already linked to an opportunity')
         require_same_customer(conversation, lead)
-        conversation.lead_id = lead
+        _set_conversation_lead(conversation, lead)
         return dump_opportunity_ref(lead)
 
     @http.route('/api/v1/inbox/conversations/<int:conversation_id>/opportunity', type='json2', auth='user',
@@ -148,5 +156,5 @@ class OpportunityConversationsController(http.Controller):
         lock_writable_conversation(conversation)
         if conversation.lead_id:
             writable_lead(conversation.lead_id.id)
-            conversation.lead_id = False
+            _set_conversation_lead(conversation, False)
         return no_content()

@@ -1,6 +1,6 @@
-import { InboxAudienceListSchema, InboxCampaignListSchema, InboxConversationListSchema } from '@liwan/contracts'
+import { InboxAudienceListSchema, InboxCampaignListSchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import { inboxQueueCountsKey } from '../../utils/inboxKpis'
+import { inboxConversationCountsKey, inboxConversationCountsQuery, loadInboxConversationCounts } from '../../utils/inboxKpis'
 import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
@@ -16,14 +16,11 @@ const toolsSection = { id: 'inbox-tools', titleKey: 'inbox.sidebar.tools' } as c
 const insightSection = { id: 'inbox-insight', titleKey: 'inbox.sidebar.insight' } as const
 const settingsSection = { id: 'inbox-settings', titleKey: 'inbox.sidebar.settings' } as const
 
-/** One open queue's `limit=1` count; its row opens the same list without the limit. */
-const queueFilters = (assignee: 'unassigned' | 'me') => ({ state: 'open', assignee, limit: 1 })
-
 /**
  * The inbox sidebar: the conversations workspace with the agent's two
  * open queues (unassigned, mine), orders, outreach (campaigns, audiences, templates, forms), reply tools (canned
- * replies, catalog, automation rules), reports, and app settings. The numbers are the server's `limit: 1` totals of
- * the same queries the rows open, so a number always matches the list it leads to.
+ * replies, catalog, automation rules), reports, and app settings. The numbers are the server's counts under the
+ * same filters the rows open, so a number always matches the list it leads to.
  */
 export const inboxSidebar: AppSidebarMenu = {
   rows: [
@@ -99,12 +96,8 @@ export const inboxSidebar: AppSidebarMenu = {
   counts: [
     {
       capability: 'inbox.conversations.read',
-      queryKey: inboxQueueCountsKey(queueFilters('unassigned'), queueFilters('me')),
-      async load(api: AppSearchApi) {
-        const count = (assignee: 'unassigned' | 'me') => api('/api/v1/inbox/conversations', { query: queueFilters(assignee), schema: InboxConversationListSchema })
-        const [unassigned, mine] = await Promise.all([count('unassigned'), count('me')])
-        return { 'inbox-unassigned': unassigned.total, 'inbox-mine': mine.total }
-      },
+      queryKey: inboxConversationCountsKey(inboxConversationCountsQuery({})),
+      load: api => loadInboxConversationCounts(api, inboxConversationCountsQuery({})),
     },
     {
       capability: 'inbox.campaigns.manage',

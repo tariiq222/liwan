@@ -102,6 +102,14 @@ export const InboxConversationSchema = z.object({
 
 export const InboxConversationListSchema = list(InboxConversationSchema)
 
+const Count = z.number().int().nonnegative()
+export const InboxConversationCountsSchema = z.object({
+  open: Count,
+  pending: Count,
+  unassigned: Count,
+  mine: Count,
+}).strict()
+
 export const InboxConversationDetailSchema = InboxConversationSchema.extend({
   can_reply: z.boolean(),
   can_assign: z.boolean(),
@@ -864,6 +872,7 @@ export type InboxContact = z.infer<typeof InboxContactSchema>
 export type InboxContactDetail = z.infer<typeof InboxContactDetailSchema>
 export type InboxConversation = z.infer<typeof InboxConversationSchema>
 export type InboxConversationList = z.infer<typeof InboxConversationListSchema>
+export type InboxConversationCounts = z.infer<typeof InboxConversationCountsSchema>
 export type InboxConversationDetail = z.infer<typeof InboxConversationDetailSchema>
 export type InboxConversationPatch = z.infer<typeof InboxConversationPatchSchema>
 export type InboxAttachment = z.infer<typeof InboxAttachmentSchema>
