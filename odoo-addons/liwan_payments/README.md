@@ -22,9 +22,9 @@ when the tenant keeps "invoice when paid" on). The application keeps a link to t
 added; this addon has no field pointing at any application.
 
 An online order has no salesperson, whoever is responsible for its customer (`res.partner.user_id`), so everyone who reads
-Sales sees it. An invoice takes the salesperson of its order, else the user who made it
-(`_compute_invoice_default_sale_person`): stock would name the employee responsible for the customer, and its personal rule
-for the salesman group would open Finance's invoices to them.
+Sales sees it. An invoice made from an order takes the order's salesperson, or none when the order has none; any other
+invoice takes the user who made it (`_compute_invoice_default_sale_person`). Stock would name the employee responsible for
+the customer, and its personal rule for the salesman group would open Finance's invoices to them.
 
 A line keeps the taxes stock computed for the product in the order's company, so stock's one establishment-wide
 tax mode (`res.company.account_price_include`) decides whether the price the seller typed is charged whole or has
