@@ -4,7 +4,7 @@
 The run takes the subscriptions in turn (``_liwan_visit_in_turn`` of Subscriptions). For each it first tells Subscriptions what
 happened to its invoices without a hook (a payment cancelled in a way that fires none, an invoice deleted), then invoices what
 is due. Each is taken with ``_liwan_try_lock`` (one another transaction holds is skipped), works in a savepoint of its own, and
-is committed before the next.
+is committed before the next. Once every subscription had its turn the run mails the invoices that money paid to their customers.
 """
 import logging
 
@@ -54,8 +54,8 @@ class LiwanSubscription(models.Model):
     @api.model
     def _liwan_run_billing(self):
         """The hourly run: the catch-up of reports and the invoicing of every subscription that is live, has an unsettled charge
-        with an invoice or still has an open invoice, both in its one turn (``_liwan_visit_in_turn``). Nothing runs while
-        Subscriptions or Finance is not writable for the tenant."""
+        with an invoice or still has an open invoice, both in its one turn (``_liwan_visit_in_turn``), then the mail of the paid
+        invoices. Nothing runs while Subscriptions or Finance is not writable for the tenant."""
         service = self.env['liwan.entitlement.service']
         if not (service._liwan_feature_write(SUBSCRIPTIONS_FEATURE) and service._liwan_feature_write(FINANCE_FEATURE)):
             return
@@ -71,6 +71,14 @@ class LiwanSubscription(models.Model):
             ([('status', '=', 'ended'), ('id', 'in', ended.ids)], lambda subscription: subscription._liwan_run_row_billing()),
             ([('status', '!=', 'ended')], lambda subscription: subscription._liwan_run_row_billing()),
         ])
+        try:
+            # No time left: keep the mail tail in this pass, so billing cannot start a new pass before the mail gets its turn.
+            if not self._liwan_tail_has_time(lambda: self._liwan_mail_paid_invoices(pending_only=True)):
+                return
+            with self.env.cr.savepoint():
+                self._liwan_mail_paid_invoices()
+        except Exception:
+            _logger.exception('paid subscription invoices not mailed')
 
     def _liwan_catch_up(self):
         """Report what became of the invoices of the unsettled charges that no hook told: an invoice that is gone, back in
@@ -83,3 +91,26 @@ class LiwanSubscription(models.Model):
                 self._liwan_report_invoice_voided(charge.invoice_id)
             elif move._liwan_paid_by_money():
                 move._liwan_report_settled()
+
+    @api.model
+    def _liwan_mail_paid_invoices(self, *, pending_only=False):
+        """Mail every subscription invoice that money paid to its customer, once. One that was sent before, by staff too, is not
+        mailed again, and one that cannot be mailed yet is tried by the next run. That run is asked for now when this call
+        reached its limit, only after it queued something: each such run leaves fewer. The seller hears of a customer without
+        an address and of a mail that failed for good. ``pending_only`` only reads whether an unsent candidate needs this
+        evaluation, without checking money, rendering a PDF or queuing mail."""
+        charges = {charge.invoice_id: charge for charge in self._liwan_charges_to_mail()}
+        invoices = self.env['account.move'].browse(list(charges)).exists()._liwan_subscription_invoices('posted')
+        sent = invoices.filtered('is_move_sent')
+        if pending_only:
+            return bool(invoices - sent)
+        # The money check is costly: a mailed invoice gets it only when its mail failed, before the seller hears of it.
+        unsent = (invoices - sent).filtered(lambda move: move._liwan_paid_by_money())
+        outcomes = unsent._liwan_mail_to_customer()
+        delivery = sent._liwan_mail_delivery()
+        failed = sent.filtered(lambda move: delivery[move.id]['status'] == 'failed' and move._liwan_paid_by_money())
+        for invoice in unsent.filtered(lambda move: outcomes[move.id].code == 'no_address') | failed:
+            invoice.liwan_subscription_id._liwan_tell_not_mailed(charges[invoice.id])
+        if {'queued', 'busy'} <= {outcome.code for outcome in outcomes.values()}:
+            self.env.ref(BILLING_CRON)._trigger()
+        return None

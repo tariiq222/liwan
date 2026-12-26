@@ -12,7 +12,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | --- | --- |
 | `GET /invoices`, `GET /invoices/<id>` (carries the `zatca` block), `GET /invoices/<id>/pdf` | `finance.invoices.read` |
 | `POST /invoices` (201, a draft), `PATCH /invoices/<id>`, `DELETE /invoices/<id>` (204) | `finance.invoices.manage` |
-| `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft` | `finance.invoices.post` |
+| `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft`, `/send` (mails the document to its customer) | `finance.invoices.post` |
 | `GET /invoices/<id>` also carries `source_order` (`{id, number}`, else `null`) when `liwan_sales_finance` is installed, for a caller who reads that order in Sales | `finance.invoices.read` |
 | `GET /payments` | `finance.payments.read` |
 | `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
@@ -120,13 +120,14 @@ decides it from the record's state, the caller's capability in the record's comp
 facts that refuse the action:
 
 - `allowed_actions`: the actions that can run now (invoice `edit delete post reset_to_draft cancel debit_note credit_note register_payment
-  pdf zatca_submit zatca_retry`; entry `edit delete post reset_to_draft unreconcile`; payment `cancel reset_to_draft post edit
+  pdf send zatca_submit zatca_retry`; entry `edit delete post reset_to_draft unreconcile`; payment `cancel reset_to_draft post edit
   allocate unallocate`; budget `confirm reset_to_draft cancel edit_lines`; asset `validate edit delete dispose`);
 - `blocked_actions`: `[{action, reason}]` for an action the state and the caller's role offer but a fact refuses, so the page
   shows the button disabled and says why. `reason` is the code of the refusal the route would answer with: `tenant_read_only`,
   `tenant_suspended` or `feature_not_included` (every write while the tenant cannot write; a read such as `pdf` is not blocked
   by it), `period_locked` (post, cancel or reset of a document in a closed period), `has_payments` (cancel or reset of an
-  invoice with a live payment), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission).
+  invoice with a live payment), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission),
+  `zatca_pending`, `customer_email_missing` and `mail_waiting` (`send`, below).
 
 An action in neither list is not offered. The routes still enforce everything; the lists only say what they will answer.
 
@@ -1282,11 +1283,12 @@ zero.
 ## Invoice PDF and ZATCA fields
 
 `GET /invoices/<id>/pdf` returns the stock invoice report of a posted invoice, bill or credit note as
-`application/pdf` with a `Content-Disposition: attachment` filename built from the stock report file name
-(Arabic is kept, RFC 5987 `filename*`; quotes, slashes and control characters are replaced). The report lists the
+`application/pdf` with a `Content-Disposition: attachment` filename, the one the customer's mail
+gives the document (`_liwan_pdf_filename` of `liwan_payments`; Arabic is kept, RFC 5987 `filename*`; quotes, slashes and control
+characters are replaced). The report lists the
 invoice's payments, so it is `account.account_invoices` only for a caller who also holds `finance.payments.read`;
 anyone else gets `account.account_invoices_without_payment`. For a Saudi company Odoo prints the `l10n_sa` tax
-invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
+invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
 language, or both languages when the company has `l10n_gcc_dual_language_invoice` on. A draft or cancelled invoice
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
 failing `wkhtmltopdf` 503 `pdf_unavailable` (any other render error stays 422 `invalid`).
@@ -1305,6 +1307,29 @@ The invoice detail carries `zatca`: `null` unless the document is a Saudi sale d
 confirmation_datetime, submission}`. `qr_code` is the base64 TLV payload `l10n_sa` prints (seller, VAT number, issue time, total,
 VAT; `null` until the document is posted and the company has a VAT number) and `confirmation_datetime` the
 ISO-8601 UTC time `l10n_sa` stamps when it is posted.
+
+## Sending a document to its customer
+
+`POST /invoices/<id>/send` (`finance.invoices.post`, body `{resend?: boolean}`) mails a posted customer invoice, debit note or
+credit note with its PDF, and answers the invoice detail. The mail itself is `account.move._liwan_mail_to_customer`, declared in
+`liwan_payments` and filled by its mail bridge; that method checks nothing about the caller, so the route checks the feature,
+the capability, the company and the document first. Each mail queued writes one `invoice_sent` audit row (outcome `sent`, or
+`resent` for a document already marked sent).
+
+- **State.** The invoice detail carries `delivery`: `{status, at, to, with_document}`, where `status` is `not_sent`, `waiting`,
+  `sent` or `failed`, `at` is ISO-8601 UTC and `with_document` is `false` for an invoice that went as its pay link because the
+  PDF is too large. `at`, `to` and `with_document` are `null` when no mail is on record. `to` is also `null` for a reader who
+  holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
+- **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
+  the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment leaves by itself.
+- **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
+  route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
+  has not left yet).
+- **Refusals.** 422 `not_customer_document`, `not_posted`, `zatca_test_document`, the three above, `already_sent` (without
+  `resend`), `document_too_large` (a credit note, which has no pay link) and `mail_unavailable` with `details.reason`
+  (`no_sender`, `mail_domain_unverified`, `mail_paused` or `tenant_inactive`); 409 `conflict` when another transaction holds
+  the document; 503 `pdf_unavailable` when its PDF or mail could not be made. A refusal queues, marks and audits nothing.
 
 ## Withholding summary source
 

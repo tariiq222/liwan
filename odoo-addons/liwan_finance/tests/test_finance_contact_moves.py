@@ -620,6 +620,28 @@ class TestFinanceContactMoves(LiwanZatcaCase):
         self.assertMoved(self.new_customer)
         self.assertEqual(self.remind(invoice), [('charlie@people.example', 'sent')])
 
+    # --- the mail of the document ------------------------------------------------------------------------
+
+    def invoice_mails(self, move):
+        return [(mail.email_to, mail.state) for mail in self.env['mail.mail'].search([
+            ('model', '=', 'account.move'), ('res_id', '=', move.id), ('liwan_kind', '=', 'payments.invoice'),
+        ], order='id')]
+
+    def test_a_waiting_invoice_mail_to_the_contact_goes_to_the_former_customer_instead(self):
+        self.env['ir.config_parameter'].set_param('mail.default.from', 'no-reply@liwanos.example')
+        self.patch(type(self.env['ir.actions.report']), '_render_qweb_pdf', lambda *_args, **_kwargs: (b'%PDF-1.4', 'pdf'))
+        waiting, left = self.document(), self.document()
+        outcomes = (waiting | left)._liwan_mail_to_customer()
+        self.assertEqual({outcome.code for outcome in outcomes.values()}, {'queued'})
+        self.env['mail.mail'].search([('model', '=', 'account.move'), ('res_id', '=', left.id)]).state = 'sent'
+        self.assertMoved(self.new_customer)
+        self.assertEqual((self.invoice_mails(waiting), waiting.is_move_sent), ([('charlie@people.example', 'cancel')], False))
+        self.assertEqual((self.invoice_mails(left), left.is_move_sent), ([('charlie@people.example', 'sent')], True))
+        self.assertEqual(waiting._liwan_mail_to_customer()[waiting.id].code, 'queued')
+        self.assertEqual(
+            self.invoice_mails(waiting), [('charlie@people.example', 'cancel'), ('accounts@alpha.example', 'outgoing')],
+        )
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceContactMoveZatcaRace(TransactionCase):

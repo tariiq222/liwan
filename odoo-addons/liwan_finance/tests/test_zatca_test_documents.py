@@ -88,6 +88,18 @@ class TestZatcaDocumentEnvironment(ZatcaEnvironmentCase):
         self.assertEqual(self._document(sandbox).liwan_zatca_environment, 'sandbox')
         self.assertFalse(self._document(sandbox).copy_data()[0].get('liwan_zatca_environment'))
 
+    def test_a_document_of_another_environment_is_never_ready_to_be_mailed(self):
+        self.onboarded_journal()
+        invoice, bill = self.sale_invoice(), self.posted_invoice(self.bill_body())
+        move, bill = self.env['account.move'].browse([invoice['id'], bill['id']])
+        self.assertFalse(move._is_ready_to_be_sent())  # stock's own answer: the document waits
+        self.assertEqual(self.submit(invoice).json()['state'], 'accepted')
+        self.assertTrue(move._is_ready_to_be_sent())
+        for mode in ('preprod', 'prod'):
+            self.force_api_mode(mode)
+            self.assertFalse(move._is_ready_to_be_sent())
+            self.assertTrue(bill._is_ready_to_be_sent())  # no ZATCA document
+
     def test_the_submission_and_the_invoice_rows_show_the_environment(self):
         self.onboarded_journal()
         invoice = self.sale_invoice()

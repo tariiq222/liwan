@@ -90,6 +90,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
     def test_a_posted_unpaid_invoice_offers_the_transitions_and_the_follow_ups(self):
         allowed, blocked = self.actions(self.make_invoice('posted'))
         self.assertEqual(allowed, {'reset_to_draft', 'cancel', 'pdf', 'debit_note', 'credit_note', 'register_payment'})
+        self.assertEqual(blocked.pop('send'), 'customer_email_missing')
         self.assertLessEqual(set(blocked), {'zatca_submit', 'zatca_retry'})
 
     def test_payments_block_cancel_and_reset_exactly_as_the_routes_refuse_them(self):

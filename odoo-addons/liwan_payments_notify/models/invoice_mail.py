@@ -1,31 +1,42 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The invoice issued for an online payment reaches the customer through ``liwan.mail.send``.
+"""A customer invoice or credit note reaches the customer through ``liwan.mail.send``: the mail hooks of ``liwan_payments``.
 
-Stock ends every such path (the post-processing and its own cron) in ``payment.transaction._send_invoice``, which marks the
-invoice sent and builds stock mail; ``liwan_notify`` cancels that mail.
+The invoice of an online payment uses them by itself. Stock ends every such path (the post-processing and its own cron) in
+``payment.transaction._send_invoice``, which marks the invoice sent and builds stock mail; ``liwan_notify`` cancels that mail.
 The override here queues a contract mail instead and marks the invoice sent only with it, in the same transaction.
 
-No sudo: the callers run it as the superuser (the stock cron belongs to ``base.user_root``, and asynchronous mails are on in
-every LiwanOS database, so stock's post-processing only wakes that cron). A log line names record ids, a refusal code or an
-exception class, never the text of an exception: it can name the customer.
+No sudo: the online payment runs it as the superuser (the stock cron belongs to ``base.user_root``, and asynchronous mails are
+on in every LiwanOS database, so stock's post-processing only wakes that cron), and another caller with its own rights. The mail
+rows, which only administrators may read, are read through the outbox of the mail contract. A log line names record ids, a
+refusal code or an exception class, never the text of an exception: it can name the customer.
 """
 import logging
 import random
+from time import monotonic
 
 from odoo import fields, models
+from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from odoo.tools import format_amount
-from odoo.tools.osutil import clean_filename
 
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_notify.models.mail_mail import MAX_ENCODED_BYTES
 from odoo.addons.liwan_notify.models.mail_send import document_mail_address
+from odoo.addons.liwan_payments.models.account_move import MailOutcome
 
 _logger = logging.getLogger(__name__)
 
 MAIL_KIND = 'payments.invoice'
 MAIL_TEMPLATE = 'liwan_payments_notify.invoice_mail'
 INVOICE_REPORT = 'account.account_invoices'
-# The most invoices one call renders and queues, whatever their company: they are all locked until its transaction ends.
+# The documents that are mailed, each with the name its subject gives it.
+MAIL_SUBJECTS = {
+    'out_invoice': 'فاتورة %(number)s / Invoice %(number)s',
+    'out_refund': 'إشعار دائن %(number)s / Credit note %(number)s',
+}
+# The most documents one call renders and queues, whatever their company: they are all locked until its transaction ends.
 MAX_INVOICES_PER_RUN = 20
+# One call starts no other PDF after this many seconds: the cron that calls it is killed at 120 (``limit_time_real_cron``).
+RENDER_SECONDS = 60
 
 
 class PaymentTransaction(models.Model):
@@ -37,29 +48,18 @@ class PaymentTransaction(models.Model):
         Only a transaction of a confirmed order counts, whoever calls: the payment of a statement, of a subscription or of
         an invoice link has invoices too, and none of them is mailed here.
 
-        One call takes at most ``MAX_INVOICES_PER_RUN`` invoices, drawn at random so that those that fail every time cannot
-        keep the others out. It wakes the cron for the rest only when it queued one: each immediate rerun leaves fewer
-        invoices waiting, and a call that queued nothing leaves them to the next wake-up or the daily run.
-
-        Every PDF is rendered before the first mail is queued, because queuing takes the tenant's slot lock until the
-        transaction ends. Nothing is committed: a caller may hold a savepoint.
+        It wakes the cron for the invoices the call did not reach only when it queued one: each immediate rerun leaves fewer
+        invoices waiting, and a call that queued nothing leaves them to the next wake-up or the daily run. The readers of
+        online orders are told of the invoices whose customer has no address.
 
         A local workaround over stock Odoo (docs/odoo-update-assessment.md, section 9), so ``super()`` is not called.
         """
         invoices = self.filtered(lambda tx: 'sale' in tx.sale_order_ids.mapped('state')).invoice_ids
-        waiting = invoices.filtered(lambda invoice: invoice._liwan_awaits_mail())
-        if not waiting:
-            return
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
-            _logger.info('payment invoices not mailed: the tenant may not act outward')
-            return
-        ready = invoices.browse()
-        for company, group in waiting.grouped('company_id').items():
-            ready |= group.with_company(company)._liwan_mailable()
-        batch = ready.browse(random.sample(ready.ids, min(len(ready), MAX_INVOICES_PER_RUN)))
-        mails = [(invoice, invoice._liwan_mail_step(invoice._liwan_prepare_mail)) for invoice in batch]
-        queued = [invoice._liwan_mail_step(invoice._liwan_queue_mail, mail) for invoice, mail in mails if mail]
-        if any(queued) and len(batch) < len(ready):
+        outcomes = invoices._liwan_mail_to_customer()
+        for invoice in invoices:
+            if outcomes[invoice.id].code == 'no_address':
+                invoice._liwan_mail_step(invoice.with_company(invoice.company_id)._liwan_tell_missing_address)
+        if {'queued', 'busy'} <= {outcome.code for outcome in outcomes.values()}:
             self.env.ref('sale.send_invoice_cron')._trigger()
 
 
@@ -70,89 +70,159 @@ class AccountMove(models.Model):
         """An invoice reset to draft is not to reach the customer: its mail that has not left is cancelled, and the invoice
         may be mailed once it is posted again. One whose mail left stays sent."""
         result = super().button_draft()
-        unsent = self.env['liwan.mail.send']._liwan_cancel_queued(self._name, self.filtered('is_move_sent').ids, MAIL_KIND)
-        self.browse(unsent).is_move_sent = False
+        self.filtered('is_move_sent')._liwan_take_back_mail()
         return result
 
-    def _liwan_awaits_mail(self):
-        """Whether this is an issued customer invoice that was not mailed and may leave now.
+    def _liwan_mail_to_customer(self, resend=False):
+        """One call takes at most ``MAX_INVOICES_PER_RUN`` documents, drawn at random so that those that fail every time
+        cannot keep the others out, and starts no PDF after ``RENDER_SECONDS``. What it did not reach is ``busy``.
 
-        Stock says no while an electronic document of it still waits: a ZATCA invoice pending, blocked or rejected.
+        Every PDF is rendered before the first mail is queued, because queuing takes the tenant's slot lock until the
+        transaction ends. Nothing is committed: a caller may hold a savepoint.
+        """
+        outcomes = {move.id: move._liwan_mail_refusal(resend) for move in self}
+        asked = self.filtered(lambda move: not outcomes[move.id])
+        if not asked:
+            return outcomes
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            _logger.info('payment invoices not mailed: the tenant may not act outward')
+            return outcomes | dict.fromkeys(asked.ids, MailOutcome('unavailable', 'tenant_inactive'))
+        for company, group in asked.grouped('company_id').items():
+            outcomes |= group.with_company(company)._liwan_unmailable()
+        ready = asked.filtered(lambda move: not outcomes[move.id])
+        outcomes |= dict.fromkeys(ready.ids, MailOutcome('busy'))
+        started = monotonic()
+        prepared = []
+        for move in ready.browse(random.sample(ready.ids, min(len(ready), MAX_INVOICES_PER_RUN))):
+            if monotonic() - started >= RENDER_SECONDS:
+                break
+            prepared.append((move, move._liwan_mail_step(move._liwan_prepare_mail, resend)))
+        for move, mail in prepared:
+            refused = isinstance(mail, MailOutcome)
+            outcomes[move.id] = mail if refused else move._liwan_mail_step(move._liwan_queue_mail, mail)
+        return outcomes
+
+    def _liwan_mail_delivery(self):
+        """The latest mail of each document that was not cancelled decides; without one, the sent flag does."""
+        delivery = super()._liwan_mail_delivery()
+        rows = self.env['liwan.mail.send']._liwan_outbox().search([
+            ('liwan_kind', '=', MAIL_KIND), ('model', '=', self._name), ('res_id', 'in', self.ids), ('state', '!=', 'cancel'),
+        ], order='id')
+        retried = rows.filtered_domain(rows._liwan_retry_domain())
+        for row in rows:
+            waiting = row.state == 'outgoing' or row in retried
+            delivery[row.res_id] = {
+                'status': 'waiting' if waiting else 'sent' if row.state == 'sent' else 'failed',
+                'at': None if row in retried else row.scheduled_date,
+                'to': row.email_to,
+                'with_document': bool(row.attachment_ids),
+            }
+        return delivery
+
+    def _liwan_redirect_customer_mail(self):
+        """The mail that waits for an address its document no longer has is cancelled, and the cron woken: it mails the
+        invoice of an online payment again, to the new address. Any other document may be sent again by whoever sent it."""
+        super()._liwan_redirect_customer_mail()
+        delivery = self._liwan_mail_delivery()
+        astray = self.filtered(
+            lambda move: delivery[move.id]['status'] == 'waiting' and delivery[move.id]['to'] != move._liwan_mail_address(),
+        )
+        if astray:
+            astray._liwan_take_back_mail()
+            self.env.ref('sale.send_invoice_cron')._trigger()
+
+    def _liwan_take_back_mail(self):
+        """Cancel the mail of these documents that has not left. One with no mail that left counts as not sent again."""
+        unsent = self.env['liwan.mail.send']._liwan_cancel_queued(self._name, self.ids, MAIL_KIND)
+        self.browse(unsent).is_move_sent = False
+
+    def _liwan_mail_refusal(self, resend):
+        """The outcome that keeps this document from being mailed now, or None when it may leave.
+
+        Stock says a document is not ready while an electronic document of it still waits: a ZATCA invoice pending, blocked
+        or rejected. Finance says it of one that another ZATCA environment than the company's took.
         """
         self.ensure_one()
-        return self.move_type == 'out_invoice' and self.state == 'posted' and not self.is_move_sent and self._is_ready_to_be_sent()
+        if self.move_type not in MAIL_SUBJECTS or self.state != 'posted' or not self._is_ready_to_be_sent():
+            return MailOutcome('not_ready')
+        if not self.is_move_sent:
+            return None
+        if not resend:
+            return MailOutcome('already_sent')
+        return MailOutcome('waiting') if self._liwan_mail_delivery()[self.id]['status'] == 'waiting' else None
 
     def _liwan_mail_address(self):
         """The address the mail of this invoice goes to, or None."""
         self.ensure_one()
         return document_mail_address(self.partner_id, self.commercial_partner_id)
 
-    def _liwan_mailable(self):
-        """Those of these invoices, all of the current company, that can be mailed now: none while the company has no sender.
-        The team is told of the ones whose customer has no address."""
+    def _liwan_unmailable(self):
+        """``{id: outcome}`` of those of these documents, all of the current company, that cannot be mailed now: all of them
+        while the company has no sender, else the ones whose customer has no address."""
         sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
         if not sender:
-            _logger.warning(
-                'payment invoices of company %s not mailed: %s', self.env.company.id, refusal.code if refusal else 'no_sender',
-            )
-            return self.browse()
-        silent = self.filtered(lambda invoice: not invoice._liwan_mail_address())
-        for invoice in silent:
-            invoice._liwan_mail_step(invoice._liwan_tell_missing_address)
-        return self - silent
+            reason = refusal.code if refusal else 'no_sender'
+            _logger.warning('payment invoices of company %s not mailed: %s', self.env.company.id, reason)
+            return dict.fromkeys(self.ids, MailOutcome('unavailable', reason))
+        return {move.id: MailOutcome('no_address') for move in self if not move._liwan_mail_address()}
 
     def _liwan_mail_step(self, step, *args):
-        """What ``step`` of this invoice returns, or None when it failed: undone alone, logged, and left to the next run."""
+        """What ``step`` of this invoice returns, or the outcome of its failure: undone alone, logged, and left to the next
+        run."""
         self.ensure_one()
         try:
             with self.env.cr.savepoint():
                 return step(*args)
         except LiwanMailRefused as refusal:
             _logger.warning('payment invoice %s not mailed: %s', self.id, refusal.code)
+            return MailOutcome('unavailable', refusal.code)
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY:
+            _logger.info('payment invoice %s left to the next run: another transaction changed it', self.id)
+            return MailOutcome('busy')
         except Exception as error:  # noqa: BLE001 - one invoice that cannot be mailed must not hold the others back
             _logger.warning('payment invoice %s not mailed (%s); the next run tries again', self.id, type(error).__name__)
-        return None
+            return MailOutcome('failed')
 
-    def _liwan_prepare_mail(self):
-        """Lock this invoice and render its mail: the arguments of ``_liwan_send`` after the kind, or None when it is no
-        longer to be mailed. The lock stays until the transaction ends."""
+    def _liwan_prepare_mail(self, resend):
+        """Lock this document and render its mail: the arguments of ``_liwan_send`` after the kind, or the outcome when it is
+        not to be mailed after all. The lock stays until the transaction ends."""
         if not self.try_lock_for_update(allow_referencing=True):
             _logger.info('payment invoice %s left to the next run: it is busy', self.id)
-            return None
+            return MailOutcome('busy')
         self.invalidate_recordset()
-        if not self._liwan_awaits_mail():
-            return None
+        refusal = self._liwan_mail_refusal(resend)
+        if refusal:
+            return refusal
         invoice = self.with_company(self.company_id)
         report = invoice.env.ref(INVOICE_REPORT)
         pdf = invoice.env['ir.actions.report']._render_qweb_pdf(INVOICE_REPORT, invoice.ids)[0]
+        body, attachments = invoice._liwan_invoice_mail_body(), [(invoice._liwan_pdf_filename(report), pdf)]
+        # The pay page serves invoices only, so a large credit note has no link to go with instead.
+        has_page = invoice._liwan_is_pay_document()
+        if not has_page and invoice.env['liwan.mail.send']._liwan_encoded_size(body, attachments) > MAX_ENCODED_BYTES:
+            return MailOutcome('too_large')
         return {
             'recipients': [invoice._liwan_mail_address()],
-            'subject': f'فاتورة {invoice.name} / Invoice {invoice.name}',
-            'body': invoice._liwan_invoice_mail_body(),
-            'attachments': [(invoice._liwan_mail_filename(report), pdf)],
-            'download_link': f'{invoice.get_base_url()}{invoice.get_portal_url()}',
+            'subject': MAIL_SUBJECTS[invoice.move_type] % {'number': invoice.name},
+            'body': body,
+            'attachments': attachments,
+            'download_link': f'{invoice.get_base_url()}{invoice.get_portal_url()}' if has_page else None,
         }
 
-    def _liwan_mail_filename(self, report):
-        """Stock's name, which ZATCA defines for a Saudi invoice from the seller's VAT number. Without that number, the
-        display name: ``_get_report_base_filename`` of l10n_sa_edi would start with ``False`` too."""
-        self.ensure_one()
-        if self.company_id.vat:
-            return self._get_invoice_report_filename(report=report)
-        return f'{clean_filename(self._get_move_display_name(), "_")}.pdf'
-
     def _liwan_queue_mail(self, mail):
-        """Queue the prepared ``mail`` of this locked invoice, mark the invoice sent with it, and return its row."""
+        """Queue the prepared ``mail`` of this locked document and mark it sent with it. A resend writes the flag again on
+        purpose: the row changes, so a resend that ran beside this one is refused by the database instead of mailing twice."""
         row = self.env['liwan.mail.send'].with_company(self.company_id)._liwan_send(self._name, self.id, MAIL_KIND, **mail)
         if not row:
             # The sender went away between the company check and this send.
             message = 'No sender address is configured.'
             raise LiwanMailRefused(message, 'no_sender')
         self.is_move_sent = True
-        return row
+        return MailOutcome('queued')
 
     def _liwan_invoice_mail_body(self):
         return self.env['ir.qweb']._render(MAIL_TEMPLATE, {
+            'credit_note': self.move_type == 'out_refund',
             'company_name': self.company_id.name,
             'number': self.name,
             'date': fields.Date.to_string(self.invoice_date),

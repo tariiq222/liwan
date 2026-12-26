@@ -31,7 +31,7 @@ It does nothing unless `subscriptions.enabled` **and** `finance.enabled` are wri
 turns by `billing_visited_at`, the one that waited longest first, so a pass that needs several calls of the cron reaches all of
 them (`_liwan_visit_in_turn`, "The turns of an hourly run" in the README of `liwan_subscriptions`). Each is
 taken with `_liwan_try_lock` (one another transaction holds is skipped), works in its own company
-(`with_company`), and is committed before the next. Both steps below run in its one turn, each in its own savepoint, so neither
+(`with_company`), and is committed before the next. The two steps below run in its one turn, each in its own savepoint, so neither
 waits for the other to finish on all subscriptions. A step that fails is logged and the rest go on. In order:
 
 1. **Catch-up.** Every unsettled charge that has an invoice: an invoice that is gone, not posted any more or reversed is
@@ -61,6 +61,24 @@ waits for the other to finish on all subscriptions. A step that fails is logged 
 
 A refusal of Finance (locked period, approval or segregation rule, ZATCA, a missing journal) leaves the draft as it is, with
 a warning in the log and no charge, so the grace clock does not start; the same draft is tried again in the next run.
+
+### The mail of the paid invoices
+
+Once every subscription had its turn, and while the call has time left, the run mails the invoices that were paid to their
+customers (`_liwan_mail_paid_invoices`, through `account.move._liwan_mail_to_customer` of `liwan_payments`). The first report of
+a payment asks for the run, so the mail follows within minutes; no PDF is made in the payment or under a subscription's lock.
+
+- **Which.** A posted invoice of a subscription that real money settled (a saved card, a pay link, a transfer, a cheque once
+  collected), whose charge was settled in the last 30 days and is not refunded (`_liwan_charges_to_mail` of `liwan_subscriptions` decides). Each is mailed once: one that was
+  sent before, by staff too, is left out (`is_move_sent`).
+- **Not by itself**, only by staff: a payment on an ended subscription (`paid_on_ended`, `owed_invoice_paid`), and one the seller was
+  told to look at (`double_payment`, `period_mismatch`). A founding or free period has no invoice.
+- **Held back.** While `customer_notices_enabled` is off, the tenant may not act outward, there is no sender or ZATCA has not
+  accepted the invoice, nothing is queued or marked. The run tries again each hour until the 30 days are over.
+- **The seller is told** once per invoice (`invoice_not_mailed`) when the customer has no deliverable address or the mail failed for
+  good. An invoice without an address is mailed once the customer has one; a failed mail is sent again by staff only.
+- A call queues at most 20 invoices and asks for another run when some are left. A failure is logged and never undoes the
+  billing.
 
 ## Hooks on the invoice
 
