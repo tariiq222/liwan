@@ -166,6 +166,17 @@ class TestFinanceAccountArchive(LiwanFinanceWriteCase):
         self.assertEqual(self.archive(earnings).status_code, 200)
         self.assertBlocked(other, 'account_company')
 
+    def test_the_only_retained_earnings_account_of_a_company_keeps_its_type(self):
+        earnings = self.env['account.account']._liwan_retained_earnings(self.company)
+        url = f'{ACCOUNTS}/{earnings.id}'
+        result = self.api('PATCH', url, json={'account_type': 'equity'})
+        self.assertRefused(result, 422, 'account_in_use', 'account_type')
+        self.assertEqual(result.json()['details'], {'reason': 'account_company'}, result.text)
+        self.assertEqual(earnings.account_type, 'equity_unaffected')
+        self.account('equity_unaffected')
+        result = self.api('PATCH', url, json={'account_type': 'equity'})
+        self.assertEqual((result.status_code, result.json()['account_type']), (200, 'equity'), result.text)
+
     def test_a_partner_a_product_and_a_category_block_by_their_own_value(self):
         product = self.env['product.template'].create({'name': 'Consulting'})
         category = self.env['product.category'].create({'name': 'Services'})

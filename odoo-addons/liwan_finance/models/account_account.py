@@ -99,6 +99,8 @@ ACCOUNT_USES = (
     ),
 )
 
+ONLY_RETAINED_EARNINGS = ('account_company', 'the account is the only retained earnings account of a company')
+
 
 class AccountAccount(models.Model):
     _inherit = 'account.account'
@@ -122,14 +124,23 @@ class AccountAccount(models.Model):
         """The ``AccountUse`` rows that refuse the archive of an account. A bridge adds those of its own models."""
         return ACCOUNT_USES
 
-    def _liwan_archive_blocker(self):
-        """``(reason, message)`` of the first thing that still needs this account, or ``None``.
-
-        The documented elevated read of the archive (R7): the use may sit in a branch or in an application the caller
-        cannot read, and only its kind leaves.
-        """
+    def _liwan_elevated(self):
+        """The documented elevated read (R7) of the checks that keep an account in place: the use may sit in a branch or in
+        an application the caller cannot read, and only its kind leaves."""
         self.ensure_one()
-        account = self.sudo().with_context(active_test=True)
+        return self.sudo().with_context(active_test=True)
+
+    def _liwan_retained_earnings_blocker(self):
+        """``ONLY_RETAINED_EARNINGS`` when a company would be left without this account, else ``None``."""
+        account = self._liwan_elevated()
+        # A branch finds what its parent finds, so the companies of the account answer for their branches.
+        if any(account == account._liwan_retained_earnings(company) for company in account.company_ids):
+            return ONLY_RETAINED_EARNINGS
+        return None
+
+    def _liwan_archive_blocker(self):
+        """``(reason, message)`` of the first thing that still needs this account, or ``None``."""
+        account = self._liwan_elevated()
         if account._liwan_has_balance():
             return 'account_balance', 'the account has a balance'
         # The chart's own account of a payment whose method names none.
@@ -138,9 +149,8 @@ class AccountAccount(models.Model):
             for root in account.company_ids.root_id for name in (OUTSTANDING_RECEIPTS, OUTSTANDING_PAYMENTS)
         ):
             return 'account_company', 'the account is the default outstanding account of payments'
-        # A branch finds what its parent finds, so the companies of the account answer for their branches.
-        if any(account == account._liwan_retained_earnings(company) for company in account.company_ids):
-            return 'account_company', 'the account is the only retained earnings account of a company'
+        if blocker := account._liwan_retained_earnings_blocker():
+            return blocker
         companies = account.env['res.company'].search([('id', 'child_of', account.company_ids.ids)])
         return next(((use.reason, use.message) for use in account._liwan_account_uses() if account._liwan_is_used(use, companies)), None)
 

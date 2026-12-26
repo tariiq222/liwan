@@ -57,9 +57,14 @@ def _has_items(account):
 
 
 def _require_unused_for(account, values):
-    """A used account keeps its type: the posted history was reported under it."""
-    if 'account_type' in values and values['account_type'] != account.account_type and _has_items(account):
+    """A used account keeps its type: the posted history was reported under it. So does the only retained earnings account."""
+    if 'account_type' not in values or values['account_type'] == account.account_type:
+        return
+    if _has_items(account):
         raise ApiError(422, 'account_in_use', 'the account has journal items: its type cannot change', field='account_type')
+    if blocker := account._liwan_retained_earnings_blocker():
+        reason, message = blocker
+        raise ApiError(422, 'account_in_use', message, field='account_type', details={'reason': reason})
 
 
 class FinanceAccountController(http.Controller):

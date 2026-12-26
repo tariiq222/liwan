@@ -38,4 +38,4 @@ def require_state(record, state, code):
 def require_active_accounts(*settings):
     """Settings brought back from the archive post to their accounts again, so none of these may be archived."""
     if any(request.env['account.account']._liwan_archived_in(records) for records in settings):
-        raise ApiError(422, 'account_archived', 'an account used here is archived: restore the account first')
+        raise ApiError(422, 'account_archived', 'an account used here is archived: restore the account or choose another one')
