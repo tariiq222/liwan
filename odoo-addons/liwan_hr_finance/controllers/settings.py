@@ -51,7 +51,7 @@ def _settings_values(parsed, company):
         ).id
     for key, account_id in parsed.get('accounts', {}).items():
         field = f'accounts.{key}'
-        account = _optional_record('account.account', account_id, field, [('company_ids', 'in', [company.id])])
+        account = _optional_record('account.account', account_id, field, request.env['account.account']._check_company_domain(company))
         if account and key in RECONCILING_KEYS and not account.reconcile:
             raise ApiError(422, 'account_not_reconcilable', f'{field} must allow reconciliation', field=field)
         values[account_field(key)] = account.id
