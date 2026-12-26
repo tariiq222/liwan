@@ -3,11 +3,17 @@ import type { Pool } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { cancelledFirstOrderSql, getSubscription, latestUnresolvedOrderSql, subscriptionView, subscriptionViewColumnsSql, subscriptionViewJoinsSql } from './subscriptions.js'
 
+/** The customer still has to be set up in billing, over the customer alias and the subscription alias of its left join: it is flagged, or has no
+ * subscription. Never a customer whose workspace another source feeds (the Liwan instance or the team): billing has nothing to set up there. */
+export const needsSetupSql = (customer: string, subscription: string) => `((${customer}.commercial_setup_required OR ${subscription}.id IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM entitlement_state fed WHERE fed.control_tenant_id=${customer}.tenant_id AND fed.source<>'billing'))`
+
 // Match subscriptionDisplayState, using the same latest unresolved order as
-// getSubscription. Filter/count in SQL before slicing; hydrate only this page.
+// getSubscription; a customer another source feeds without a subscription here has no state. Filter/count in SQL before slicing; hydrate only this page.
 const statesSql = `WITH customer_states AS (
   SELECT c.*, CASE
-    WHEN c.commercial_setup_required OR s.id IS NULL THEN 'setup_required'
+    WHEN ${needsSetupSql('c', 's')} THEN 'setup_required'
+    WHEN s.id IS NULL THEN NULL
     WHEN o.fulfillment_state IN ('failed','needs_intervention') THEN 'failed'
     WHEN o.payment_state='awaiting_payment' THEN 'awaiting_payment'
     WHEN o.payment_state IN ('refund_pending','refunded') THEN 'failed'

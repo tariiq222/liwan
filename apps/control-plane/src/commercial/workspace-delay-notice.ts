@@ -4,7 +4,7 @@ import { sendMail, type MailContent } from './mail-layout.js'
 import { completeOutbox, enqueueOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
 import { logText } from '../log-text.js'
 
-/** A first workspace not delivered this long after the order was created is late: the customer is told once. */
+/** A first workspace not delivered this long after its order, or its founding, was created is late: the customer is told once. */
 export const WORKSPACE_DELAY_MINUTES = 10
 export const WORKSPACE_DELAY_MS = WORKSPACE_DELAY_MINUTES * 60_000
 /** The resolution window the delay notice promises; the vendor sees the same order as a stalled activation in attention. */
@@ -12,14 +12,22 @@ export const WORKSPACE_RESOLUTION_WINDOW = { ar: 'خلال يوم عمل', en: '
 
 /**
  * One email per customer when the first workspace is still not delivered WORKSPACE_DELAY_MINUTES after the order was created. A terminal provisioning failure is covered by the same row (it does not depend on the order state). Recovery retries
- * stay silent; the customer's administrator is invited by email once the workspace is delivered. A row that failed or was
+ * stay silent; the customer's administrator is invited by email once the workspace is delivered. A workspace a Liwan subscription founds has no
+ * order: it is late by the same measure from the creation of its onboarding, unless that subscription is suspended or has ended. A row that failed or was
  * interrupted is retried on the next run, a completed row is never sent again, and a row is sent by the one worker that leases it.
  */
 export async function sendWorkspaceDelayNotices(pool: Pool, input: { now: Date; mail: MailAdapter; signal?: AbortSignal }): Promise<number> {
-  const late = (await pool.query(`SELECT c.id AS customer_id,c.admin_login FROM orders o
-    JOIN subscriptions s ON s.id=o.subscription_id JOIN customers c ON c.id=o.customer_id
-    WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND s.applied_revision_id IS NULL
-      AND c.admin_login IS NOT NULL AND o.created_at <= $1::timestamptz - make_interval(mins => $2::int) ORDER BY o.created_at,o.id`,
+  const late = (await pool.query(`SELECT customer_id,admin_login FROM (
+      SELECT c.id AS customer_id,c.admin_login,o.created_at,o.id FROM orders o
+      JOIN subscriptions s ON s.id=o.subscription_id JOIN customers c ON c.id=o.customer_id
+      WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND s.applied_revision_id IS NULL
+      UNION ALL
+      SELECT c.id,b.admin_login,b.created_at,b.request_id FROM shared_onboardings b
+      JOIN customers c ON c.tenant_id=b.control_tenant_id JOIN entitlement_state e ON e.control_tenant_id=b.control_tenant_id
+      JOIN billing_source_subscriptions s ON s.control_tenant_id=b.control_tenant_id
+      WHERE b.founding_sha256 IS NOT NULL AND e.applied_release_id IS NULL AND s.status NOT IN ('suspended','ended')
+    ) undelivered
+    WHERE admin_login IS NOT NULL AND created_at <= $1::timestamptz - make_interval(mins => $2::int) ORDER BY created_at,id`,
   [input.now, WORKSPACE_DELAY_MINUTES])).rows
   let sent = 0
   for (const row of late) {
