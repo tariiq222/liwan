@@ -18,9 +18,12 @@ import SalesOrderLinesPanel from '@/components/sales/SalesOrderLinesPanel.vue'
 import SalesOrderOpportunity from '@/components/sales/SalesOrderOpportunity.vue'
 import SalesOrderPayment from '@/components/sales/SalesOrderPayment.vue'
 import SalesOrderRefund from '@/components/sales/SalesOrderRefund.vue'
+import SalesOrderSubscription from '@/components/sales/SalesOrderSubscription.vue'
+import SalesOrderSubscriptionForm from '@/components/sales/SalesOrderSubscriptionForm.vue'
 import { SALES_STATE_TONE } from '@/components/sales/salesStatus'
 import { salesRefusalKey } from '@/composables/sales/salesErrors'
 import { useDuplicateSalesOrder, useSalesOrder, useSalesTransition, useShareSalesOrderLink, type SalesTransition } from '@/composables/sales/useSalesOrders'
+import { useSalesSubscriptionTerms } from '@/composables/sales/useSalesSubscriptionTerms'
 
 // A quotation or order. The buttons are exactly what the server says the caller may do now (`order.actions`); an online
 // order has none and says where it is managed.
@@ -90,6 +93,20 @@ watch(() => me.value ? `${me.value.company.id}:${me.value.id}` : null, (identity
   }
 })
 const assigning = ref(false)
+// Subscription terms on this quotation (liwan_sales_subscriptions); fetched only with both read rights and features on.
+const canReadSubscription = computed(() => can('sales.read') && can('subscriptions.read'))
+const canManageSubscription = computed(() => can('sales.quotations.manage') && can('subscriptions.manage'))
+const subscriptionQuery = useSalesSubscriptionTerms(computed(() => isDetail.value && validId.value ? id.value : null), canReadSubscription)
+const subscriptionData = computed(() => subscriptionQuery.data.value ?? null)
+const canEditSubscription = computed(() => Boolean(order.value?.actions.edit && canManageSubscription.value))
+const subscriptionFormOpen = ref(false)
+watch(id, () => { subscriptionFormOpen.value = false })
+watch(canEditSubscription, allowed => { if (!allowed) subscriptionFormOpen.value = false })
+const subscriptionDraftHint = computed(() => Boolean(subscriptionData.value?.terms && !subscriptionData.value.subscription && canManageSubscription.value && !order.value?.actions.edit))
+function assigned() {
+  assigning.value = false
+  if (canReadSubscription.value) void subscriptionQuery.refetch()
+}
 // The refund form opens from the record's actions while the server says a refund may be recorded.
 const refunding = ref(false)
 const canRefund = computed(() => !!order.value?.payment?.can_refund)
@@ -130,6 +147,7 @@ async function move(name: SalesTransition) {
     confirming.value = null
     if (name === 'confirm' && saved.warnings.includes('credit_limit_exceeded')) creditWarning.value = true
     if (name === 'cancel' || name === 'reopen') clearShareLink()
+    if (canReadSubscription.value) void subscriptionQuery.refetch()
   } catch (failure) { actionError.value = failure }
 }
 // The first send is one click; sending again asks first, because the server clears the customer's earlier answer.
@@ -164,6 +182,7 @@ async function copyShareLink() {
     const { path } = await requestShareLink(order.value.id)
     const fullUrl = `${window.location.origin}${path}`
     shareUrl.value = fullUrl
+    if (canReadSubscription.value) void subscriptionQuery.refetch()
     await copyShareText(fullUrl)
   } catch (failure) { actionError.value = failure }
 }
@@ -206,6 +225,9 @@ const secondaryActions = computed<RowAction[]>(() => {
   }
   if (current.actions.assign) {
     items.push({ label: t('sales.actions.assign'), icon: 'i-lucide-user-round-cog', onSelect: () => { assigning.value = !assigning.value } })
+  }
+  if (canEditSubscription.value) {
+    items.push({ label: t('sales.subscription.open'), icon: 'i-lucide-repeat', onSelect: () => { subscriptionFormOpen.value = !subscriptionFormOpen.value } })
   }
   if (canInvoice.value && !invoiceIsPrimary.value) {
     items.push({ label: t('sales.invoicing.open'), icon: 'i-lucide-receipt', onSelect: toggleInvoice })
@@ -317,9 +339,10 @@ const headerTags = computed<PageHeaderTag[]>(() => {
       @confirm="move(confirmation.move)"
       @cancel="confirming = null"
     />
-    <SalesOrderAssign v-if="order && assigning && order.actions.assign" :order="order" @done="assigning = false" />
+    <SalesOrderAssign v-if="order && assigning && order.actions.assign" :order="order" @done="assigned" />
     <SalesOrderRefund v-if="order?.payment && refunding && canRefund" :order="order" :payment="order.payment" @done="refunding = false" />
     <SalesOrderInvoiceForm v-if="order && invoicing && invoiceOpen" :order="order" :invoicing="invoicing" @done="invoiceMade" @cancel="invoiceOpen = false" />
+    <SalesOrderSubscriptionForm v-if="order && subscriptionFormOpen && canEditSubscription" :order-id="order.id" :terms="subscriptionData?.terms ?? null" @done="subscriptionFormOpen = false" @cancel="subscriptionFormOpen = false" />
     <UAlert v-if="madeInvoiceTo" role="status" color="success" variant="subtle" icon="i-lucide-receipt" :title="t('sales.invoicing.created.title')" :description="t('sales.invoicing.created.body')" data-testid="sales-invoice-created">
       <template #actions>
         <UButton color="neutral" variant="outline" size="sm" :to="madeInvoiceTo" :label="t('sales.invoicing.openInvoice')" data-testid="sales-invoice-created-link" />
@@ -327,6 +350,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     </UAlert>
     <UAlert v-if="cancelBlock" role="status" color="info" variant="subtle" icon="i-lucide-info" :title="t(cancelBlockKey[cancelBlock])" data-testid="sales-cancel-blocked" />
     <SalesOrderLinesPanel v-if="order" :order="order" />
+    <SalesOrderSubscription v-if="order && subscriptionData?.terms" :terms="subscriptionData.terms" :problem="subscriptionData.problem" :subscription="subscriptionData.subscription" :return-to-draft-hint="subscriptionDraftHint" />
     <SalesOrderInvoicing v-if="order && invoicing && (order.state === 'confirmed' || invoicing.invoices.length)" :invoicing="invoicing" :currency="order.currency.name" :order-id="order.id" :online="order.source === 'online'" />
     <SalesOrderDelivery v-if="order?.delivery" :delivery="order.delivery" :order-id="order.id" />
     <template v-if="order" #aside>

@@ -39,6 +39,10 @@
 //    invoice (an `Idempotency-Key` repeats the first answer); an order with a posted invoice cannot be cancelled, and one with a draft is
 //    cancelled only by a caller who may manage invoices (settings also carry `invoice_actor`: who may invoice an order that is not theirs).
 //    `__mock/invoice-paid {id, amount}` registers a payment on a posted invoice, `__mock/credit-note {id, amount}` posts a credit note against it.
+//  - the Subscriptions bridge (the page asks for it only with `mock_caps=sales_subscriptions`): `GET`, `PUT` and `DELETE
+//    /api/v1/sales/orders/{id}/subscription` read and write the terms of a draft; under `mock_subscription=live` the customer
+//    already has a live subscription, so the terms carry that `problem` and saving or sending answers 422 `invalid` with it in
+//    `details.reason`. Confirming an order with terms opens a subscription, whose `GET /api/v1/subscriptions/{id}/contract` is the order.
 import { capabilitiesForRequest } from './mock-capabilities.mjs'
 import { findMockCustomer } from './customers-mock-routes.mjs'
 import { findMockProduct } from './products-mock-routes.mjs'
@@ -63,7 +67,8 @@ const SETTINGS_PATH = '/api/v1/sales/settings'
 const SALESPEOPLE_PATH = '/api/v1/sales/salespeople'
 const SALESPEOPLE_LIMIT = 50
 const LEAD_ORDERS_PATH = /^\/api\/v1\/crm\/opportunities\/(\d+)\/orders$/
-const RECORD_PATH = /^\/api\/v1\/sales\/orders\/(\d+)(?:\/(confirm|cancel|reopen|lock|unlock|duplicate|assign|send|share-link|pdf|refunds|invoices))?$/
+const RECORD_PATH = /^\/api\/v1\/sales\/orders\/(\d+)(?:\/(confirm|cancel|reopen|lock|unlock|duplicate|assign|send|share-link|pdf|refunds|invoices|subscription))?$/
+const CONTRACT_PATH = /^\/api\/v1\/subscriptions\/(\d+)\/contract$/
 const PUBLIC_PATH = /^\/api\/v1\/public\/sales\/quotations\/(\d+)(?:\/(accept|decline|pdf))?$/
 // The day of the mock's documents: a quotation whose validity date is before it has expired.
 const TODAY = '2026-11-14'
@@ -364,11 +369,53 @@ function create(body, caps, cookie) {
 }
 
 const MOVES = {
-  confirm: { allowed: actions => actions.confirm, apply: order => { order.state = 'confirmed' } },
+  confirm: { allowed: actions => actions.confirm, apply: order => {
+    order.state = 'confirmed'
+    if (order.terms_of_subscription) order.subscription = { id: order.id, reference: `SUB-${String(order.id).padStart(5, '0')}`, status: 'founding' }
+  } },
   cancel: { allowed: actions => actions.cancel, apply: order => { const was = order.state === 'confirmed'; order.state = 'cancelled'; cancelDraftInvoices(order); if (was) winOpportunity(order) } },
   reopen: { allowed: actions => actions.reopen, apply: order => { order.state = 'draft'; order.answer = null } },
   lock: { allowed: actions => actions.lock, apply: order => { order.locked = true } },
   unlock: { allowed: actions => actions.unlock, apply: order => { order.locked = false } },
+}
+
+/** Why the quotation could not open its subscription now, or null; the mock knows one reason. */
+function subscriptionProblem(order) {
+  if (!order.terms_of_subscription || order.subscription || (order.state !== 'draft' && order.state !== 'sent')) return null
+  return hasCookie(requestCookie, 'mock_subscription=live') ? { reason: 'customer_has_live_subscription', message: 'this customer already has a live subscription' } : null
+}
+
+const subscriptionRefusal = problem => refusal(422, 'invalid', problem.message, { details: { reason: problem.reason } })
+
+function subscriptionView(order) {
+  const terms = order.terms_of_subscription
+  const lines = order.lines.filter(stored => stored.kind === 'product').map((stored) => {
+    const shown = dumpLine(stored)
+    return { product_id: shown.product.id, name: shown.product.name, quantity: shown.quantity, unit_price: round2(shown.unit_price * (1 - shown.discount_percent / 100)) }
+  })
+  return { terms: terms ? { ...terms, currency: CURRENCY.name, lines } : null, problem: subscriptionProblem(order), subscription: order.subscription ?? null }
+}
+
+function setSubscriptionTerms(order, body) {
+  const before = order.terms_of_subscription
+  order.terms_of_subscription = { ...body, workspace_slug: body.workspace_slug ?? null }
+  const problem = subscriptionProblem(order)
+  if (problem) {
+    order.terms_of_subscription = before
+    return subscriptionRefusal(problem)
+  }
+  return { status: 200, body: subscriptionView(order) }
+}
+
+function contractOf(subscriptionId, caps) {
+  const order = orders.find(candidate => candidate.subscription?.id === subscriptionId && visible(candidate, caps))
+  if (!order) return refusal(404, 'not_found', 'this subscription has no contract')
+  const { cycle, founding_ends_on } = order.terms_of_subscription
+  return { status: 200, body: {
+    order: { id: order.id, number: order.number, state: order.state }, cycle, founding_ends_on, currency: CURRENCY.name,
+    amount_total: dumpItem(order).amount_total, prepaid: order.pay.received, answer: order.answer?.answer ?? null, answered_at: order.answer?.answered_at ?? null,
+    signed_by: order.answer?.signed_by ?? null, signed_at: order.answer?.signed_by ? order.answer.answered_at : null, signature_method: order.answer?.signature_method ?? null,
+  } }
 }
 
 /** Mails the quotation (how the customer may answer is read from the settings now); the refusal, or null when it was sent. */
@@ -378,6 +425,8 @@ function sendQuotation(order, caps) {
   if (!actionsOf(order, caps).send) return refusal(403, 'transition_forbidden', 'send is not allowed now')
   if (!order.lines.some(item => item.kind === 'product')) return invalid('lines', 'a quotation needs a product line to be sent')
   if (!EMAIL.test(findMockCustomer(order.customer_id)?.email ?? '')) return refusal(422, 'customer_email_missing', 'the customer has no email address')
+  const problem = subscriptionProblem(order)
+  if (problem) return subscriptionRefusal(problem)
   order.state = 'sent'
   order.answer = { ...waiting(settings.customer_answer), acceptance_confirms: settings.acceptance_confirms }
   order.signature_methods = settings.signature_methods
@@ -473,7 +522,8 @@ export async function handleSales(req, res, path, url, { json, readBody }) {
   if (await handleSalesTemplates(req, res, path, url, { json, readBody }, capabilities(req.headers.cookie), () => { paymentsOn = paymentsSwitch && !paymentsOff(req.headers.cookie); return settingsView(false) })) return true
   const record = path.match(RECORD_PATH)
   const ofLead = path.match(LEAD_ORDERS_PATH)
-  if (!(path === LIST_PATH || path === SETTINGS_PATH || path === SALESPEOPLE_PATH || record || ofLead)) return false
+  const contract = path.match(CONTRACT_PATH)
+  if (!(path === LIST_PATH || path === SETTINGS_PATH || path === SALESPEOPLE_PATH || record || ofLead || contract)) return false
   const caps = capabilities(req.headers.cookie)
   requestCookie = req.headers.cookie ?? ''
   paymentsOn = paymentsSwitch && !paymentsOff(req.headers.cookie)
@@ -485,10 +535,15 @@ export async function handleSales(req, res, path, url, { json, readBody }) {
     return false
   }
   let body = {}
-  if (req.method === 'POST' || req.method === 'PATCH') {
+  if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') {
     try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
   }
 
+  if (contract) {
+    if (req.method !== 'GET') return false
+    if (need('sales.read')) send(contractOf(Number(contract[1]), caps))
+    return true
+  }
   if (ofLead) {
     if (req.method !== 'GET' && req.method !== 'POST') return false
     send(leadOrders(req, Number(ofLead[1]), url, caps))
@@ -533,6 +588,18 @@ export async function handleSales(req, res, path, url, { json, readBody }) {
   if (action === 'pdf' && req.method === 'GET') {
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${order.number}.pdf"` })
     res.end(PDF_BYTES)
+    return true
+  }
+  if (action === 'subscription') {
+    if (req.method === 'GET') send({ status: 200, body: subscriptionView(order) })
+    else if (req.method !== 'PUT' && req.method !== 'DELETE') return false
+    else if (!need('sales.quotations.manage')) return true
+    else if (!actionsOf(order, caps).edit) send(refusal(403, 'forbidden', 'not editable'))
+    else if (req.method === 'PUT') send(setSubscriptionTerms(order, body))
+    else {
+      order.terms_of_subscription = null
+      send({ status: 200, body: subscriptionView(order) })
+    }
     return true
   }
   if (req.method !== (action ? 'POST' : 'PATCH')) return false

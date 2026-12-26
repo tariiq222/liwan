@@ -6,7 +6,7 @@ import { activeSubscription, endedSubscription, foundingSubscription, suspendedS
 const meta = {
   title: 'Subscriptions/SubscriptionsDelivery',
   component: SubscriptionsDelivery,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:97', 'تسليم مساحة العمل: حالته وسبب تعذّره ورابطه، واستخدام كل بند، وهل يُسترد ما دُفع.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:99', 'تسليم مساحة العمل: حالته وسبب تعذّره ورابطه، واستخدام كل بند، وهل يُسترد ما دُفع.') },
   args: { subscription: foundingSubscription },
 } satisfies Meta<typeof SubscriptionsDelivery>
 export default meta

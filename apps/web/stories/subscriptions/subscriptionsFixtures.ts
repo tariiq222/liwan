@@ -1,7 +1,9 @@
 import {
   MeSchema,
   ProductPickListSchema,
+  SubscriptionContractSchema,
   type Subscription,
+  type SubscriptionContract,
   type SubscriptionLogRow,
   type SubscriptionSummary,
   type SubscriptionsSettings,
@@ -94,3 +96,17 @@ export const customerPicks = [
   { id: 1, name: 'منى العتيبي', is_company: false, phone_last4: '0001' },
   { id: 2, name: 'مؤسسة النخيل', is_company: true, phone_last4: '0002' },
 ]
+
+export const signedContract: SubscriptionContract = SubscriptionContractSchema.parse({
+  order: { id: 42, number: 'S00042', state: 'confirmed' },
+  cycle: 'monthly',
+  founding_ends_on: '2027-01-01',
+  currency: 'SAR',
+  amount_total: 1495,
+  prepaid: 1495,
+  answer: 'accepted',
+  answered_at: '2026-12-18T07:45:00Z',
+  signed_by: 'منى العتيبي',
+  signed_at: '2026-12-18T07:45:00Z',
+  signature_method: 'drawn',
+})
