@@ -55,10 +55,42 @@ describe('session budget', () => {
     expect(budget.charge('a', START + 200)).toBe(true)
   })
 
-  it('neither drains nor refills a bucket when the clock is set back', () => {
+  it('takes a clock that goes back as no time passed, and refills an empty bucket from there', () => {
     const budget = create(8)
     spend(budget, 'a', CAPACITY - 1, START)
     expect(spend(budget, 'a', 2, START - 5_000)).toBe(1)
+    expect(budget.charge('a', START - 60_000)).toBe(false)
+    expect(spend(budget, 'a', REFILL_PER_SECOND + 1, START - 59_000)).toBe(REFILL_PER_SECOND)
+    expect(budget.isEmpty('a', START - 120_000)).toBe(true)
+    expect(budget.isEmpty('a', START - 119_000)).toBe(false)
+  })
+
+  it('refills by the monotonic clock when the wall clock steps back', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    try {
+      const budget = create(8)
+      for (let index = 0; index < CAPACITY; index++) budget.charge('a')
+      vi.setSystemTime(Date.now() - 3_600_000)
+      vi.advanceTimersByTime(1_000)
+      expect(Array.from({ length: REFILL_PER_SECOND + 1 }, () => budget.charge('a'))).toEqual([...Array(REFILL_PER_SECOND).fill(true), false])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('reports an empty bucket with its refill applied, without creating, charging or reordering an entry', () => {
+    const budget = create(2)
+    expect(budget.isEmpty('a', START)).toBe(false)
+    expect(budget.stats().sessions).toBe(0)
+    spend(budget, 'a', CAPACITY, START)
+    budget.charge('b', START)
+    expect(budget.isEmpty('a', START + 199)).toBe(true)
+    for (let ask = 0; ask < 3; ask++) expect(budget.isEmpty('a', START + 200)).toBe(false)
+    expect(spend(budget, 'a', 2, START + 200)).toBe(1)
+    // `b` is now the least recently charged; asking about it does not save it from eviction.
+    spend(budget, 'b', CAPACITY, START + 200)
+    budget.charge('a', START + 400)
+    expect(budget.isEmpty('b', START + 200)).toBe(true)
+    budget.charge('c', START + 400)
+    expect(budget.isEmpty('b', START + 200)).toBe(false)
   })
 
   it('keeps the map at its cap and evicts the least recently charged session, which starts full again', () => {
@@ -128,7 +160,7 @@ function isKnownSession(value = ''): boolean {
  * dedicated deployment behind its release boundary. */
 async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
   vi.resetModules()
-  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.useFakeTimers({ toFake: ['Date', 'performance'] })
   const root = mkdtempSync(join(tmpdir(), 'liwan-session-budget-'))
   writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: TARGETS }))
   vi.stubEnv('LIWAN_TENANCY_MODE', mode)
@@ -228,7 +260,7 @@ describe('session budget on the API route', () => {
       const refused = await wire.call('verified-busy')
       expect(refused).toEqual(refusal)
       expect(ApiErrorSchema.parse(refused.data)).toEqual(refusal.data)
-      vi.setSystemTime(Date.now() + 1_000)
+      vi.advanceTimersByTime(1_000)
       await wire.spend('verified-busy', REFILL_PER_SECOND)
       expect((await wire.call('verified-busy')).status).toBe(429)
     } finally { await wire.close() }
@@ -242,8 +274,54 @@ describe('session budget on the API route', () => {
       expect((await wire.call('verified-other')).status).toBe(200)
       expect((await wire.call('verified-busy', { host: HOST_B })).status).toBe(200)
       expect(wire.sessions).toBe(3)
-      // The boundary accepts any letter case of a host; that must not open a second budget.
+      // The boundary accepts any letter case of a host; that must neither open a second budget nor cost a probe.
+      const probes = wire.probes
       expect((await wire.call('verified-busy', { host: HOST_A.toUpperCase() })).status).toBe(429)
+      expect(wire.probes).toBe(probes)
+    } finally { await wire.close() }
+  })
+
+  it.each([['verified', 200], ['forged', 401]] as const)('probes a %s session once for every spelling of its host', async (session, status) => {
+    const wire = await fixture()
+    try {
+      for (const host of [HOST_A, HOST_A.toUpperCase(), 'A.example.test']) expect((await wire.call(session, { host })).status).toBe(status)
+      expect(wire.probes).toBe(1)
+    } finally { await wire.close() }
+  })
+
+  it('refuses a drained session before any probe, however its host or envelope is spelled', async () => {
+    const wire = await fixture()
+    try {
+      await wire.spend(seal(SID), CAPACITY)
+      const { length } = wire.charged
+      const retries: Array<[string, CallOptions]> = [
+        [seal(SID), { host: 'A.example.test' }], [seal(SID), { host: 'a.EXAMPLE.test' }],
+        [seal(SID, 1), {}], [seal(SID, 2), { path: '/api/v1/me' }], [SID, {}],
+        [seal(SID, 3), {}], [seal(SID, 3), {}],
+      ]
+      for (const [session, options] of retries) expect(await wire.call(session, options)).toEqual(refusal)
+      expect([wire.probes, wire.charged.length, wire.sessions]).toEqual([1, length, 1])
+    } finally { await wire.close() }
+  })
+
+  it('refuses a drained session on another client address before any probe', async () => {
+    const wire = await fixture('dedicated')
+    try {
+      await wire.spend('verified-roaming', CAPACITY)
+      expect(await wire.call('verified-roaming', { clientIp: '198.51.100.9' })).toEqual(refusal)
+      expect(wire.probes).toBe(1)
+    } finally { await wire.close() }
+  })
+
+  it('admits a drained session again after the refill, still from the verified cache', async () => {
+    const wire = await fixture()
+    try {
+      await wire.spend('verified-busy', CAPACITY)
+      for (let attempt = 0; attempt < 3; attempt++) expect((await wire.call('verified-busy')).status).toBe(429)
+      vi.advanceTimersByTime(1_000 / REFILL_PER_SECOND)
+      await wire.spend('verified-busy', 1)
+      expect(await wire.call('verified-busy')).toEqual(refusal)
+      expect(wire.probes).toBe(1)
     } finally { await wire.close() }
   })
 
@@ -383,7 +461,7 @@ describe('session budget on the API route', () => {
       await wire.spend('verified-busy', CAPACITY)
       expect((await wire.call('verified-busy')).status).toBe(429)
       expect(await wire.callInProcess('verified-busy')).toBe(200)
-      expect(wire.charged).toHaveLength(CAPACITY + 1)
+      expect(wire.charged).toHaveLength(CAPACITY)
     } finally { await wire.close() }
   })
 
@@ -395,6 +473,7 @@ describe('session budget on the API route', () => {
         expect([response.status, response.data]).toEqual([401, { code: 'session_required', message: 'A valid session is required.' }])
       }
       expect(wire.probes).toBe(1)
+      expect((await wire.call(`${seal(SID).split('.')[0]}.${'A'.repeat(43)}`)).status).toBe(401)
       expect([wire.charged, wire.sessions]).toEqual([[], 0])
     } finally { await wire.close() }
   })

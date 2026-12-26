@@ -56,7 +56,10 @@ const unavailable = () => createError({ statusCode: 503, data: { code: 'session_
 const required = () => createError({ statusCode: 401, data: { code: 'session_required', message: 'A valid session is required.' } })
 const refused = (code: NamedRefusal) => createError({ statusCode: 403, data: { code, message: NAMED_REFUSALS[code] } })
 const busy = () => createError({ statusCode: 429, data: { code: 'session_admission_busy', message: 'Session validation is busy. Try again shortly.' } })
-const overBudget = () => createError({ statusCode: 429, data: { code: 'rate_limited', message: 'Too many requests. Try again shortly.' } })
+const overBudget = (event: H3Event) => {
+  setResponseHeader(event, 'retry-after', BUDGET_RETRY_SECONDS)
+  return createError({ statusCode: 429, data: { code: 'rate_limited', message: 'Too many requests. Try again shortly.' } })
+}
 
 function remember<T>(cache: Map<string, T>, max: number, key: string, value: T) {
   if (cache.size >= max) cache.delete(cache.keys().next().value!)
@@ -120,11 +123,11 @@ function readSession(event: H3Event): string | undefined {
   return value.length <= MAX_SESSION_LENGTH && (SESSION_ID.test(value) || SEALED_SESSION.test(value)) ? value : undefined
 }
 
-/** The Odoo session id a verified cookie value names, or undefined for an envelope of an unknown layout. The guard seals a
+/** The Odoo session id a cookie value names, or undefined for an envelope of an unknown layout. The guard seals a
  * new envelope whenever Odoo sets the cookie again, so the envelope's text does not identify the session.
- * Call it only after verification. The signature is not checked here because the probe already passed the guard's internal
- * hop, which checks the signature, tenant and expiry of this exact text: a forged envelope naming another session never
- * verifies, so it can neither charge nor drain that session. */
+ * The signature is not checked here, so before verification the id is only a claim. After it the id is proven: the probe
+ * passed the guard's internal hop, which checks the signature, tenant and expiry of this exact text. A forged envelope
+ * naming another session never verifies, so it can neither charge nor drain that session. */
 function sessionId(session: string): string | undefined {
   if (!SEALED_SESSION.test(session)) return session
   try {
@@ -137,22 +140,25 @@ function sessionId(session: string): string | undefined {
 
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 
-/** Admits a request of a verified session and charges it once to that session's budget. The refusal
+/** Admits a request of a verified session and charges it once to that session's budget. A refusal
  * comes before the caller takes any body or response credit. A call made inside this process (server
  * rendering) never passed the edge, so it is verified but not charged. */
 export async function requireApiSession(event: H3Event, upstream: string, binding: Record<string, string>, identityHeaders?: Record<string, string>): Promise<Response | undefined> {
   const session = readSession(event)
   if (!session) throw required()
-  const identityBinding = Object.fromEntries(Object.entries(binding).filter(([name]) => name !== 'x-liwan-release-admission'))
-  const identity = await verifySession(digest([upstream, identityBinding, session]), session, upstream, binding, identityHeaders)
+  // The boundary accepts any letter case of a host; one spelling keeps a session to one cache entry and one budget.
+  const host = binding.host?.toLowerCase()
   const id = sessionId(session)
+  // The tenant host is the only binding field in this key: the client address, the tenant revision and the release may
+  // change while the session stays the same, and must not hand it a fresh budget.
+  const budgetKey = id && hasObservableOutput(event.node.res) ? digest([upstream, host ?? '', id]) : undefined
+  // A drained session must not cost Odoo a probe per request. Trusting an unverified claim is safe here: it charges nothing
+  // and can only refuse the caller that presents the id, which is a secret that caller must already hold.
+  if (budgetKey && budget.isEmpty(budgetKey)) throw overBudget(event)
+  const identityBinding = Object.fromEntries(Object.entries({ ...binding, host }).filter(([name]) => name !== 'x-liwan-release-admission'))
+  const identity = await verifySession(digest([upstream, identityBinding, session]), session, upstream, binding, identityHeaders)
   if (!id) throw required()
-  // The tenant host is the only binding field here: the client address, the tenant revision and the release may change
-  // while the session stays the same, and must not hand it a fresh budget; neither may another spelling of the host.
-  if (hasObservableOutput(event.node.res) && !budget.charge(digest([upstream, binding.host?.toLowerCase() ?? '', id]))) {
-    setResponseHeader(event, 'retry-after', BUDGET_RETRY_SECONDS)
-    throw overBudget()
-  }
+  if (budgetKey && !budget.charge(budgetKey)) throw overBudget(event)
   return identity
 }
 
