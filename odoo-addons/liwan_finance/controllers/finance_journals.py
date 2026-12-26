@@ -4,7 +4,7 @@ from odoo.exceptions import MissingError
 from odoo.http import request
 
 from .common import list_page, parse_choice, require_capability, require_finance_module
-from .write_support import company_records, currency_id_of
+from .write_support import company_records, currency_id_of, require_active_accounts
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -209,6 +209,7 @@ class FinanceJournalController(http.Controller):
         journal = _find_journal(journal_id)
         # Unarchiving puts the journal's currency back in use: a foreign one needs the multi-currency section.
         request.env['liwan.finance.settings']._liwan_require_currency(journal.currency_id.name or None, journal.company_id)
+        require_active_accounts(journal, journal.inbound_payment_method_line_ids | journal.outbound_payment_method_line_ids)
         attempt(journal.action_unarchive)
         request.env['liwan.finance.audit.event']._liwan_log('journal_unarchived', journal)
         return dump_journal(journal)

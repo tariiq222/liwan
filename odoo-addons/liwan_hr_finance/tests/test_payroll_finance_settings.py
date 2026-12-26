@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
@@ -106,6 +107,36 @@ class TestPayrollFinanceSettings(PayrollFinanceCase):
         self.assertRefused(res, 422, 'invalid', field='default_analytic_account_id')
         res = self.api('PATCH', SETTINGS, json={'accounts': {'unknown_role': 1}})
         self.assertRefused(res, 422, 'invalid', field='accounts.unknown_role')
+
+    def test_an_account_of_the_settings_is_not_archived_by_a_manager_who_cannot_read_them(self):
+        keeper = self.user_with('pf_accounts', ['finance.accounts.read', 'finance.accounts.manage'])
+        branch = self.env['res.company'].create({'name': 'Hidden Payroll Branch', 'parent_id': self.company.id})
+        for company in (self.company, branch):
+            with self.subTest(company=company.name):
+                account = self.env['account.account'].with_company(self.company).create({
+                    'code': f'77900{company.id}', 'name': 'Overtime', 'account_type': 'expense', 'company_ids': [Command.set(self.company.ids)],
+                })
+                self.env['liwan.hr.payroll.finance.settings']._liwan_save(company, {'variable_expense_account_id': account.id})
+                self.login_as(keeper)
+                self.assertRefused(self.api('GET', SETTINGS), 403, 'forbidden')
+                result = self.api('POST', f'/api/v1/finance/accounts/{account.id}/archive')
+                self.assertRefused(result, 422, 'account_in_use')
+                self.assertEqual(
+                    (result.json()['message'], result.json()['details']),
+                    ('the account is used by the payroll settings', {'reason': 'account_payroll'}),
+                )
+                self.assertTrue(account.active)
+
+    def test_an_archived_account_is_not_chosen_and_one_already_named_does_not_stop_other_changes(self):
+        self.full_settings()
+        archived = self.accounts['basic_expense']
+        archived.active = False
+        self.authenticate('finance_manager', 'finance_manager_pass_123')
+        refused = self.api('PATCH', SETTINGS, json={'accounts': {'gosi_expense': archived.id}})
+        self.assertRefused(refused, 422, 'invalid', field='accounts.gosi_expense')
+        saved = self.api('PATCH', SETTINGS, json={'journal_id': self.general_journal.id, 'entry_detail': 'per_employee'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual((saved.json()['entry_detail'], saved.json()['accounts']['basic_expense']['id']), ('per_employee', archived.id))
 
     def test_payable_accounts_must_reconcile(self):
         self.authenticate('finance_manager', 'finance_manager_pass_123')

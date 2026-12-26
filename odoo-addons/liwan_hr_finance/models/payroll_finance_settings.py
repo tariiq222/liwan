@@ -2,6 +2,8 @@
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from odoo.addons.liwan_finance.models.account_account import AccountUse
+
 # The mapping keys of the API, each one the stem of an ``<key>_account_id`` field.
 ACCOUNT_KEYS = (
     'basic_expense', 'allowance_expense', 'variable_expense', 'gosi_expense', 'gosi_payable',
@@ -75,3 +77,12 @@ class LiwanHrPayrollFinanceSettings(models.Model):
             record.write(vals)
             return record
         return self.create({**vals, 'company_id': company.id})
+
+
+class AccountAccount(models.Model):
+    _inherit = 'account.account'
+
+    def _liwan_account_uses(self):
+        named = tuple(map(account_field, ACCOUNT_KEYS))
+        return (*super()._liwan_account_uses(), AccountUse(
+            'liwan.hr.payroll.finance.settings', named, (), 'account_payroll', 'the account is used by the payroll settings'))
