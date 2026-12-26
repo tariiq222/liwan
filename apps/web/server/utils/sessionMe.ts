@@ -1,5 +1,6 @@
 import type { H3Event } from 'h3'
 import { MeSchema, type Me } from '@liwan/contracts'
+import { requireRequestSession } from './apiSessionAdmission'
 import { tenantTransport } from './tenantTransport'
 
 type SessionFailure = 'unauthorized' | 'demo_expired' | 'unavailable'
@@ -10,8 +11,9 @@ function sessionFailure(status: number, code: unknown): SessionFailure {
   return status === 401 || status === 403 ? 'unauthorized' : 'unavailable'
 }
 
-/** The signed-in user behind the request's session cookie, read from `/api/v1/me`; a refusal says whether the session is not valid, belongs to an expired demo or could not be checked. */
+/** The signed-in user behind the request's session cookie, read from `/api/v1/me` once the session is admitted (a refused admission is thrown); a refusal of that read says whether the session is not valid, belongs to an expired demo or could not be checked. */
 export async function readSessionMe(event: H3Event, odooUrl: string, tenantBound: boolean): Promise<{ me: Me; failure?: undefined } | { me?: undefined; failure: SessionFailure }> {
+  await requireRequestSession(event)
   let raw: unknown
   try {
     if (tenantBound || process.env.LIWAN_RELEASE_ROUTES_DIR) {

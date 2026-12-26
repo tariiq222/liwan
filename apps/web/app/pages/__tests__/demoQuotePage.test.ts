@@ -94,6 +94,7 @@ describe('/demo/quote', () => {
   })
 
   it.each([
+    [401, 'session_required', 'errors.api.unauthorized'],
     [401, 'unauthorized', 'errors.api.unauthorized'],
     [403, 'csrf_failed', 'demo.quote.refused'],
     [403, 'cross_site_request', 'demo.quote.refused'],
