@@ -128,6 +128,60 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
   من جديد. وعلى قاعدة الاستيج أضف `LIWAN_ZATCA_TEST_DOCUMENTS=1` إلى ملف البيئة المشترك قبل الإصدار
   ([التفصيل](finance/zatca-production-readiness.md#test-documents)).
 
+- `liwan_finance` 19.0.1.32.0: رمز يومية المبيعات فريد في المنشأة كلها (الشركة الأم وفروعها، والمؤرشف منها محسوب)، لأن Odoo يرقّم المستندات به.
+  ويتعارض الرمز أيضًا مع `R` أو `D` قبله، فهما أرقام الإشعارات الدائنة والمدينة، ومع رمز لا يختلف عنه إلا بسنة في آخره (`S2025` و`S2026`)،
+  لأن Odoo يعيد كتابة السنة. وتُعرف اليومية برمزها وبرموز السلاسل التي أصدرتها معًا: Odoo يكمل آخر رقم في اليومية مهما صار رمزها.
+  - اليومية النشطة التي رقّمت مستندات وتعارضت مع يومية للشركة الأم، أو مع يومية نشطة أخرى رقّمت، توقف الترقية في `pre-sale-journal-codes.py`
+    ويسمّيها بالشركة واليومية والرمز والسلاسل.
+  - اليومية التي لم ترقّم أي مستند تأخذ الرمز الحر التالي (`INV1` ثم `INV2`) إن تعارضت. تبقى يومية الشركة الأم على رمزها، إلا إن لم ترقّم شيئًا
+    وكانت يومية أخرى قد أصدرت أرقامًا بذلك الرمز.
+  - اليومية المؤرشفة لا تصدر أرقامًا فلا توقف الترقية. يتغير رمزها إن كان رمز يومية أخرى، وتبقى أرقامها الصادرة كما هي.
+
+  الاستعلام التالي يعرض ما سيوقف الترقية، ولا صفوف يعني أن الترحيل يمر. `clashing_codes` هي رموز اليومية المتعارضة، وفيها `~` مكان السنة.
+  لا تظهر فيه يومية مؤرشفة، ويبيّن `company_active` هل الشركة نفسها مؤرشفة. إن ظهر فرعان لا يتعارضان مع الشركة الأم فيكفي علاج أحدهما.
+
+  ```sql
+  WITH sale AS (
+    SELECT j.id, j.code, j.name ->> 'en_US' AS journal, c.name AS company, c.active AS company_active, c.parent_id IS NULL AS is_root,
+           split_part(c.parent_path, '/', 1)::int AS root_id
+      FROM account_journal j
+      JOIN res_company c ON c.id = j.company_id
+     WHERE j.type = 'sale' AND j.active
+  ), issued AS (
+    SELECT DISTINCT m.journal_id AS id,
+           CASE WHEN m.move_type IN ('out_refund', 'in_refund') THEN regexp_replace(split_part(m.sequence_prefix, '/', 1), '^R', '')
+                WHEN m.debit_origin_id IS NOT NULL THEN regexp_replace(split_part(m.sequence_prefix, '/', 1), '^D', '')
+                ELSE split_part(m.sequence_prefix, '/', 1) END AS code
+      FROM account_move m
+     WHERE COALESCE(m.name, '') NOT IN ('', '/')
+  ), known AS (
+    SELECT id, regexp_replace(COALESCE(code, ''), '(?<!\d)(19|20|21)\d\d$', '~') AS code
+      FROM (SELECT id, code FROM sale UNION SELECT id, code FROM issued) codes
+  )
+  SELECT a.company, a.company_active, a.id, a.journal, a.code, string_agg(DISTINCT x.code, ', ') AS clashing_codes,
+         b.company AS other_company, b.company_active AS other_company_active, b.id AS other_id, b.code AS other_code
+    FROM sale a
+    JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
+    JOIN known x ON x.id = a.id
+    JOIN known y ON y.id = b.id AND (y.code IN (x.code, 'R' || x.code, 'D' || x.code) OR x.code IN ('R' || y.code, 'D' || y.code))
+   WHERE a.id IN (SELECT id FROM issued)
+     AND ((b.is_root AND NOT a.is_root) OR (b.is_root = a.is_root AND b.id IN (SELECT id FROM issued)))
+   GROUP BY a.root_id, a.company, a.company_active, a.id, a.journal, a.code, b.company, b.company_active, b.id, b.code
+   ORDER BY a.root_id, a.company, a.id, b.id;
+  ```
+
+  العلاج قبل الترقية بالإصدار الحالي، من يوميات إعدادات المالية: رحّل مسودات اليومية أو احذفها، ثم أرشفها وأنشئ للفرع يومية مبيعات أخرى، واربطها
+  بزاتكا إن كانت القديمة مربوطة. لا حاجة إلى تغيير رمز القديمة، وتغييره وحده لا يكفي. وبعد الترقية لا تُستعاد المؤرشفة ما دامت يومية نشطة تصدر
+  أرقام سلسلتها. وإن كانت يومية الشركة الأم التي يتعارض معها الفرع لم ترقّم أي مستند، فيكفي إعطاؤها رمزًا آخر قبل الترقية. الأرقام الصادرة لا
+  يغيّرها الترحيل. إن توقفت الترقية فاستعد نسخة ما قبلها، وعالجها بذلك الإصدار، ثم أعد الترقية.
+
+  الفرع المؤرشف (`company_active` خطأ) لا جلسة له، فأرشف يوميته في `odoo shell` بالإصدار الحالي. إن استُعيد الفرع لاحقًا فأنشئ له يومية مبيعات.
+
+  ```python
+  env['account.journal'].browse(JOURNAL_ID).action_archive()
+  env.cr.commit()
+  ```
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).

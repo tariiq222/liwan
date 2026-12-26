@@ -101,7 +101,7 @@ class TestFinanceJournalWrite(LiwanFinanceWriteCase):
 
     def test_a_duplicate_code_is_refused(self):
         self.create_journal()
-        self.assertRefused(self.api('POST', JOURNALS, json={'name': 'Twin', 'code': 'BRS', 'type': 'sale'}), 422, 'invalid')
+        self.assertRefused(self.api('POST', JOURNALS, json={'name': 'Twin', 'code': 'BRS', 'type': 'sale'}), 422, 'journal_code_taken', 'code')
 
     def test_archive_and_unarchive(self):
         journal = self.create_journal()

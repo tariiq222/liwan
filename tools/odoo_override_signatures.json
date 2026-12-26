@@ -592,7 +592,28 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 87,
+      "line": 94,
+      "class": "AccountJournal",
+      "model": "account.journal",
+      "method": "_get_next_journal_default_code",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_journal.py",
+          "line": 884,
+          "class": "AccountJournal",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, journal_type, company, cache ~ None, protected_codes ~ False",
+          "body_sha256": "dd2388654d89916d"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_journal.py",
+      "line": 225,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_compatible_edi_ids",
@@ -613,7 +634,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 91,
+      "line": 229,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_edi_format_ids",
@@ -634,7 +655,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 104,
+      "line": 242,
       "class": "AccountChartTemplate",
       "model": "account.chart.template",
       "method": "_setup_utility_bank_accounts",

@@ -2669,3 +2669,32 @@ msgstr ""
 #: code:addons/liwan_finance/models/res_partner.py:0
 msgid "Invoices are being sent to ZATCA right now. Try again in a moment."
 msgstr "تُرسَل الآن فواتير إلى هيئة الزكاة والضريبة والجمارك. حاول مجددًا بعد لحظات."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid ""
+"The code of this journal cannot change: its documents already carry numbers "
+"made from it."
+msgstr "لا يمكن تغيير رمز دفتر اليومية هذا: أخذت مستنداته أرقامها منه."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid ""
+"The code %(code)s is used in this company or in another branch, or its "
+"documents could take the numbers of a journal there. %(free_code)s is free."
+msgstr ""
+"الرمز %(code)s مستخدم في هذه الشركة أو في فرع آخر، أو قد تأخذ مستنداته أرقام "
+"دفتر هناك. الرمز %(free_code)s متاح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid ""
+"This journal cannot be restored: its documents would take the numbers of "
+"another sales journal of this company or of another branch. Create another "
+"sales journal instead."
+msgstr ""
+"لا يمكن استعادة دفتر اليومية هذا: ستأخذ مستنداته أرقام دفتر مبيعات آخر في "
+"هذه الشركة أو في فرع آخر. أنشئ دفتر مبيعات آخر بدلًا منه."
