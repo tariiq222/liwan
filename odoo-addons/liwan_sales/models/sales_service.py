@@ -181,7 +181,8 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_update(self, order_id, values):
         """Write parsed ``values`` on the caller's draft ``order_id``; ``lines`` replaces the whole list. A draft that holds
-        money keeps its customer; its lines and percentage stay editable and the customer answers the new terms again."""
+        money keeps its customer; its lines and percentage stay editable and the customer answers the new terms again. An
+        unassigned draft stays unassigned, whoever its new customer belongs to, unless ``salesperson_id`` assigns it."""
         if 'customer_id' in values:
             self._liwan_require_payer_kept(order_id, values['customer_id'])
         order = self._liwan_writable(order_id, 'edit')
@@ -192,9 +193,10 @@ class LiwanSalesService(models.AbstractModel):
         if 'customer_id' in values:
             customer = self._liwan_customer(values['customer_id'], order.company_id)
         retax = customer != order.partner_id
-        # Stock derives the addresses, price list and terms again from a written customer, the same one included.
+        # Stock derives the addresses, price list and terms again from a written customer, the same one included. It would
+        # also give an unassigned draft to the customer's owner or the caller: only an assign names a salesperson.
         if retax:
-            header['partner_id'] = customer.id
+            header = {'user_id': order.user_id.id, **header, 'partner_id': customer.id}
         # An edit that leaves the stored date as it is saves even after the date has passed; only a changed date is checked.
         if 'validity_date' in values and (values['validity_date'] or False) != (order.validity_date or False):
             header['validity_date'] = self._liwan_validity(values['validity_date'])
