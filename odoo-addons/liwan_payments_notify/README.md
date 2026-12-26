@@ -93,8 +93,8 @@ invoices waiting, and a run that queues nothing leaves them to the next wake-up 
 ## Environment
 
 The code runs in the environment of its caller, the superuser `base.user_root` for stock's cron, and in the company of each
-invoice, so it holds no `sudo()`. It commits nothing, so a caller may hold a savepoint. Log lines carry record ids, refusal
-codes and exception classes only.
+invoice, so it holds no `sudo()`. Queuing a mail commits nothing, so a caller may hold a savepoint. `send` commits only with
+`auto_commit`. Log lines carry record ids, refusal codes and exception classes only.
 
 ## Removal
 
