@@ -57,9 +57,8 @@ describe('applyEvent', () => {
     expect(items.at(-2)).toMatchObject({ kind: 'assistant', streaming: false })
     expect(items.at(-1)).toEqual({ kind: 'agent', agent: 'hr', nameAr: 'وكيل الموارد البشرية', nameEn: 'HR agent' })
   })
-  it('notices a withheld sentence under the user message, once', () => {
+  it('notices a withheld sentence under the user message', () => {
     let items = applyEvent(start(), { event: 'token', data: { text: 'لحظة' } })
-    items = applyEvent(items, { event: 'withheld', data: { source: 'message' } })
     items = applyEvent(items, { event: 'withheld', data: { source: 'message' } })
     expect(items.map(item => item.kind)).toEqual(['user', 'withheld', 'assistant'])
     expect(items[1]).toEqual({ kind: 'withheld', source: 'message' })

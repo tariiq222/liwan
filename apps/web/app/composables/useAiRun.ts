@@ -99,12 +99,8 @@ export function applyEvent(items: AiThreadItem[], event: LocalEvent): AiThreadIt
     }
     case 'withheld': {
       if (event.data.source === 'tool') next.push({ kind: 'withheld', source: 'tool' })
-      else {
-        // Under the message it concerns, once: a resumed run may report the same message again.
-        const after = next.findLastIndex(item => item.kind === 'user') + 1
-        const noticed = next[after]
-        if (after > 0 && !(noticed?.kind === 'withheld' && noticed.source === 'message')) next.splice(after, 0, { kind: 'withheld', source: 'message' })
-      }
+      // Under the message it concerns, even when a reply has already started.
+      else next.splice(next.findLastIndex(item => item.kind === 'user') + 1, 0, { kind: 'withheld', source: 'message' })
       return next
     }
     case 'tool_result': {
