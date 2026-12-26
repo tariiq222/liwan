@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The ``SubscriptionSnapshot`` of the integration contract (spec section 7, ``packages/contracts/src/subscriptions``).
 
-One builder for the three outbound events and the pull route: every key is always present, a missing value is ``null``.
+One builder for the three outbound events and the pull route: every key is always present and a missing value is ``null``,
+but ``workspace_slug``, which is left out when no address was chosen.
 """
 from .subscription import day
 from odoo.addons.liwan_api.serializers.common import iso
@@ -20,7 +21,7 @@ def dump_address(partner):
     return address if any(address.values()) else None
 
 
-def dump_company_profile(partner):
+def dump_company_profile(partner, logo_url):
     """What the customer's company says about itself; ``liwan_legal_name`` is read where the field exists."""
     return {
         'name': partner.name,
@@ -30,8 +31,7 @@ def dump_company_profile(partner):
         'address': dump_address(partner),
         'phone': _text(partner.phone),
         'email': _text(partner.email),
-        # No public image address exists yet, so the logo is not carried.
-        'logo_url': None,
+        'logo_url': logo_url,
     }
 
 
@@ -44,8 +44,9 @@ def dump_snapshot(subscription):
         'revision': subscription.revision,
         'external_ref': _text(subscription.external_ref),
         'customer': {'id': partner.id, 'external_ref': _text(partner.ref)},
-        'company_profile': dump_company_profile(partner),
+        'company_profile': dump_company_profile(partner, subscription._liwan_logo_url()),
         'admin': {'name': subscription.admin_name, 'login': subscription.admin_login},
+        **({'workspace_slug': subscription.workspace_slug} if subscription.workspace_slug else {}),
         'lines': [
             {'product_code': line.product_id.default_code, 'quantity': line.quantity, 'free_until': day(line.free_until)}
             for line in subscription.line_ids.sorted('id')

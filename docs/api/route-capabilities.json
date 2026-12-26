@@ -6324,6 +6324,18 @@
       "handler": "pull_subscriptions",
       "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with."
     },
+    "GET /api/v1/integration/subscriptions/{subscription_id}/logo": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_logo",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the re-encoded logo of one subscription's customer, for the workspace the control plane founds."
+    },
     "GET /api/v1/integrations/communication-settings": {
       "addon": "liwan_integrations_sa",
       "auth": "user",

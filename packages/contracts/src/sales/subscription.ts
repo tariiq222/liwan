@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { SubscriptionCycleSchema } from '../subscriptions'
+import { AdminLoginSchema, SubscriptionCycleSchema, WorkspaceSlugSchema } from '../subscriptions'
 
 // The `liwan_sales_subscriptions` bridge: the subscription terms of a quotation and the quotation that is a
 // subscription's contract. Field for field with odoo-addons/liwan_sales_subscriptions/serializers. The routes exist only
@@ -9,7 +9,7 @@ const Id = z.number().int().positive()
 const Amount = z.number()
 const IsoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
-export const SALES_SUBSCRIPTION_LIMITS = { adminName: 200, adminLogin: 254 } as const
+export const SALES_SUBSCRIPTION_LIMITS = { adminName: 200 } as const
 
 /** Why a quotation could not open its subscription now (`problem.reason`, and `details.reason` of a refusal). */
 export const SalesSubscriptionProblemReasonSchema = z.enum([
@@ -33,6 +33,7 @@ export const SalesSubscriptionTermsSchema = z.object({
   // The workspace administrator; null once the subscription was opened, which holds them from then on, or the quotation was cancelled.
   admin_name: z.string().nullable(),
   admin_login: z.string().nullable(),
+  workspace_slug: z.string().nullable(),
   currency: z.string().min(1),
   lines: z.array(SalesSubscriptionLineSchema),
 }).strict()
@@ -49,12 +50,13 @@ export const SalesOrderSubscriptionSchema = z.object({
   }).strict().nullable(),
 }).strict()
 
-/** The body of `PUT /sales/orders/<id>/subscription`: every key, and a first billing day that is not before today. */
+/** The body of `PUT /sales/orders/<id>/subscription`: every key but the optional workspace address, and a first billing day that is not before today. */
 export const SalesOrderSubscriptionPutSchema = z.object({
   cycle: SubscriptionCycleSchema,
   founding_ends_on: IsoDay,
   admin_name: z.string().trim().min(1).max(SALES_SUBSCRIPTION_LIMITS.adminName),
-  admin_login: z.string().trim().min(1).max(SALES_SUBSCRIPTION_LIMITS.adminLogin),
+  admin_login: AdminLoginSchema,
+  workspace_slug: WorkspaceSlugSchema.nullable().optional(),
 }).strict()
 
 /** `GET /subscriptions/<id>/contract`: the quotation that opened a subscription. */

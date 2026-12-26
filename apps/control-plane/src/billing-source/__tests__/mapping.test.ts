@@ -35,9 +35,15 @@ describe('billing source mapping file', () => {
 
 describe('mapLines', () => {
   it('adds the base and the lines: an application grants once whatever its quantity, capacity lines multiply', () => {
-    const { mapped, unmapped } = mapLines(MAPPING, [line('APP-PEOPLE', 4), line('APP-CRM'), line('APP-CRM', 2), line('USERS-EXTRA', 5), line('BRANCH-EXTRA', 2), line('STORAGE-10GB', 3), line('SETUP-FEE')])
+    const { mapped: { choices: _choices, ...mapped }, unmapped } = mapLines(MAPPING, [line('APP-PEOPLE', 4), line('APP-CRM'), line('APP-CRM', 2), line('USERS-EXTRA', 5), line('BRANCH-EXTRA', 2), line('STORAGE-10GB', 3), line('SETUP-FEE')])
     expect(unmapped).toEqual([])
     expect(mapped).toEqual({ apps: ['crm', 'people'], users: 3 + 10, storageMb: 10240 + 3 * 10240, extraBranches: 2 })
+  })
+
+  it('carries the options of every line as they came, with the application the line buys', () => {
+    const { mapped } = mapLines(MAPPING, [{ ...line('APP-PEOPLE'), options: ['hr.leave'] }, { ...line('APP-PEOPLE'), options: [] }, line('APP-CRM'), { ...line('USERS-EXTRA'), options: ['hr.leave'] }])
+    expect(mapped.choices).toEqual([{ app: 'people', options: ['hr.leave'] }, { app: 'people', options: [] }, { app: 'crm', options: undefined }, { app: null, options: ['hr.leave'] }])
+    expect(mapped.apps).toEqual(['crm', 'people'])
   })
 
   it('never drops or grants an unmapped code, and a pack code on a subscription line counts as unmapped there', () => {

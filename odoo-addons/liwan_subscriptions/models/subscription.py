@@ -9,11 +9,11 @@ last day included. The first billing day, ``founding_ends_on``, anchors the peri
 before it. Every write goes through the guards below: the protected fields and every row of the child models are
 written only inside ``gate.opened`` by this addon's own methods.
 """
+import re
 from datetime import timedelta
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
-from odoo.tools import email_normalize
 
 from . import gate
 from .errors import conflict, forbidden, invalid
@@ -32,7 +32,7 @@ DELIVERY_STATES = ('pending', 'delivered', 'failed')
 # A change of one of these bumps ``revision``: they are what the outbound snapshot of a subscription carries.
 SNAPSHOT_FIELDS = (
     'external_ref', 'admin_name', 'admin_login', 'cycle', 'status', 'founding_ends_on', 'paid_until',
-    'renewal_stopped', 'delivery_state',
+    'renewal_stopped', 'delivery_state', 'workspace_slug',
 )
 # Written only inside ``gate.opened`` by the transition and billing methods.
 PROTECTED_FIELDS = frozenset({
@@ -45,7 +45,11 @@ MACHINE_FIELDS = frozenset({
     'delivery_state', 'delivery_reason', 'delivery_reported_at', 'delivery_failed_at', 'refund_due_at', 'workspace_url',
     'usage_reported_at',
 })
-LOGIN_MAX = 254
+# The email the control plane accepts as an administrator's login (``z.email().max(100)``): keep them equal.
+LOGIN_MAX = 100
+LOGIN_SHAPE = re.compile(
+    r"(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+\-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}",
+)
 NAME_MAX = 200
 REF_MAX = 100
 
@@ -75,11 +79,11 @@ def refuse_machine_write(records, vals, allowed):
 
 
 def clean_login(value):
-    """The workspace administrator's login: one token, an address when it has an ``@``."""
+    """The workspace administrator's login: an email address, in lower case."""
     login = clean_text(value, 'admin_login', LOGIN_MAX, required=True)
-    if any(char.isspace() for char in login) or ('@' in login and email_normalize(login) != login.lower()):
-        invalid('admin_login', 'admin_login must be one login without spaces, an email address when it has an @')
-    return login.lower() if '@' in login else login
+    if not LOGIN_SHAPE.fullmatch(login):
+        invalid('admin_login', 'admin_login must be an email address')
+    return login.lower()
 
 
 class LiwanSubscription(models.Model):
@@ -247,8 +251,8 @@ class LiwanSubscription(models.Model):
                 conflict('ended', 'an ended subscription cannot change')
             if 'cycle' in vals:
                 self._liwan_check_cycle_change()
-            if {'external_ref', 'admin_login'} & set(vals) and self.filtered(lambda s: s.delivery_state == 'delivered'):
-                conflict('frozen', 'the external reference and the administrator login are fixed once the workspace is delivered')
+            if {'external_ref', 'admin_login', 'workspace_slug'} & set(vals) and self.filtered(lambda s: s.delivery_state == 'delivered'):
+                conflict('frozen', 'the external reference, the administrator login and the address are fixed once the workspace is delivered')
         watched = [name for name in SNAPSHOT_FIELDS if name in vals]
         before = {subscription.id: tuple(subscription[name] for name in watched) for subscription in self} if watched else {}
         result = super().write(vals)

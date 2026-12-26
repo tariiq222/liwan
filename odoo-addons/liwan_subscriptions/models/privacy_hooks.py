@@ -10,8 +10,8 @@ from odoo.addons.liwan_customers.models.privacy_hooks import (
 OWNER = 'liwan_subscriptions'
 KEY = 'subscriptions'
 EXPORT_HEADER = (
-    'id', 'reference', 'customer_id', 'status', 'cycle', 'external_ref', 'admin_name', 'admin_login', 'founding_ends_on',
-    'paid_until', 'ended_on', 'created',
+    'id', 'reference', 'customer_id', 'status', 'cycle', 'external_ref', 'admin_name', 'admin_login', 'workspace_slug',
+    'founding_ends_on', 'paid_until', 'ended_on', 'created',
 )
 
 
@@ -20,10 +20,10 @@ def subscription_domain(partners):
 
 
 class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
-    """What Subscriptions holds about a customer: its subscriptions, with the administrator's name and login.
+    """What Subscriptions holds about a customer: its subscriptions, with the administrator's name and login and the chosen address.
 
     An erase is refused (409 ``erase_incomplete``) while a customer has a live subscription, and for the ended ones it
-    clears the administrator's name and login and keeps the record, its charges and its log: they are billing records.
+    clears those three and keeps the record, its charges and its log: they are billing records.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -52,7 +52,7 @@ class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
                     [
                         subscription.id, subscription.reference, subscription.partner_id.id, subscription.status,
                         subscription.cycle, subscription.external_ref or None, subscription.admin_name,
-                        subscription.admin_login, subscription.founding_ends_on, subscription.paid_until or None,
+                        subscription.admin_login, subscription.workspace_slug or None, subscription.founding_ends_on, subscription.paid_until or None,
                         subscription.ended_on or None, subscription.create_date,
                     ]
                     for subscription in self._liwan_subscriptions_of(partners)
@@ -79,7 +79,9 @@ class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
             counts = super()._liwan_subject_erase(partners)
             with gate.opened('liwan.subscription', subscriptions.ids):
                 for subscription in subscriptions:
-                    subscription.write({'admin_name': f'Erased {subscription.id}', 'admin_login': f'erased-{subscription.id}'})
+                    subscription.write({
+                        'admin_name': f'Erased {subscription.id}', 'admin_login': f'erased-{subscription.id}', 'workspace_slug': False,
+                    })
         counts[KEY] = len(subscriptions)
         return counts
 

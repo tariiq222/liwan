@@ -867,6 +867,9 @@ class CaddyAdminBehavior(unittest.TestCase):
 
 PLATFORM_SOURCE = ROOT / 'apps' / 'control-plane' / 'src'
 SAMPLE_ID = '0b9d5c1e-7f3a-4c2d-9e8f-a1b2c3d4e5f6'
+# A positive integer id (a subscription's), as a route's pattern writes its group, and one that fits it.
+INTEGER_ID_GROUP = '([1-9][0-9]{0,14})'
+SAMPLE_INTEGER_ID = '4821'
 # What a listed address may not send: anything but the exact raw spelling of a route of the two families.
 PLATFORM_REFUSED = (
     *((method, path) for method in ('GET', 'PUT', 'DELETE', 'OPTIONS', 'post') for path in (EVENTS_PATH, '/v1/platform/audit')),
@@ -926,6 +929,7 @@ def _platform_routes(directory: Path) -> list[str]:
             unpaired.append(source.name)
         for found in re.finditer(r'\bpattern: (?:/\^(.+)\$/|new RegExp\(`\^(.+)\$`\)),', text):
             path = (found[1] or found[2]).replace('\\/', '/').replace('${uuidPath}', SAMPLE_ID).replace('([^/]{1,64})', SAMPLE_ID)
+            path = path.replace(INTEGER_ID_GROUP, SAMPLE_INTEGER_ID)
             placeholder = re.search(r'\$\{(\w+)\}', path)
             suffixes = _helper_suffixes(text, found.start(), placeholder[1]) if placeholder else []
             if suffixes:
@@ -984,6 +988,10 @@ class PlatformRouteScan(unittest.TestCase):
     def test_a_local_helper_is_read_once_for_every_call(self) -> None:
         self.assertEqual(self.scan(self.HELPER + "route('a', '')\nroute('b', '/y')\n"), ['/v1/platform/x', '/v1/platform/x/y'])
 
+    def test_an_integer_id_group_is_read_as_a_concrete_path(self) -> None:
+        route = "const a = { method: 'POST', pattern: /^\\/v1\\/platform\\/a\\/([1-9][0-9]{0,14})\\/state$/, }\n"
+        self.assertEqual(self.scan(route), [f'/v1/platform/a/{SAMPLE_INTEGER_ID}/state'])
+
     def test_a_route_it_cannot_read_fails_loudly(self) -> None:
         readable = "const a = { method: 'POST', pattern: /^\\/v1\\/platform\\/a$/, }\n"
         for text in (
@@ -996,6 +1004,7 @@ class PlatformRouteScan(unittest.TestCase):
             self.HELPER.replace('${path}', '/${other}') + "route('a', '')\n",
             readable + "const b = { method: 'POST', pattern: new RegExp(`^/v1/platform/${other}$`), }\n",
             readable + "const b = { method: 'POST', pattern: joined('b'), }\n",
+            readable + "const b = { method: 'POST', pattern: /^\\/v1\\/platform\\/b\\/([0-9]{1,15})$/, }\n",
             readable + "const b = { method: 'POST', pattern, }\n",
             readable + "function read(name: string, pattern: RegExp) { return { name, method: 'POST', pattern, } }\n",
         ):
