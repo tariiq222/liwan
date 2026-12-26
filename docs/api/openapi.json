@@ -3023,6 +3023,36 @@
               "data": {
                 "additionalProperties": false,
                 "properties": {
+                  "source": {
+                    "enum": [
+                      "message",
+                      "tool"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source"
+                ],
+                "type": "object"
+              },
+              "event": {
+                "const": "withheld",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "additionalProperties": false,
+                "properties": {
                   "records": {
                     "items": {
                       "additionalProperties": false,
