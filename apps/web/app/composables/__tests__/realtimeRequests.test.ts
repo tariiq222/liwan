@@ -484,7 +484,10 @@ it.each([
   { load: '5 inbox events a second for 60 s', type: 'liwan/inbox', payload: { ids: [3], event: 'conversation' }, record: inboxKeys.messagesOf(3), collection: ['inbox', 'conversations', {}], events: 300, everyMs: 200, readMs: 20 },
   { load: '5 inbox events a second with slow reads', type: 'liwan/inbox', payload: { ids: [3], event: 'conversation' }, record: inboxKeys.messagesOf(3), collection: ['inbox', 'conversations', {}], events: 300, everyMs: 200, readMs: SLOW_READ_MS },
   { load: '5 chat events a second for 60 s', type: 'liwan/chat', payload: { id: 3, event: 'message_created' }, record: ['chat', 7, 'messages', 3, {}], collection: ['chat', 7, 'list'], events: 300, everyMs: 200, readMs: 20 },
-  { load: '5 task events a second for 60 s', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'timeline', 3], collection: ['tasks', 'list', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: timeline and list', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'timeline', 3], collection: ['tasks', 'list', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: detail and summary', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'detail', 3], collection: ['tasks', 'summary', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: timeline and attention', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'timeline', 3], collection: ['tasks', 'attention', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: detail and projects', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'detail', 3], collection: projectKeys.summary({}), events: 300, everyMs: 200, readMs: 20 },
 ])('bounds reads per query by time and still reflects the last event ($load)', async ({ type, payload, record, collection, events, everyMs, readMs }) => {
   vi.useFakeTimers()
   const { qc, starts, send, stops } = await setup([record, collection])
