@@ -3,7 +3,6 @@ from odoo import api, fields, models
 from odoo.tools import email_normalize
 
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 NAME_MAX = 200
 EMAIL_MAX = 254
@@ -112,27 +111,13 @@ class CrmLead(models.Model):
         return self.env['liwan.customers.service']._liwan_visible_parties(self.partner_id)
 
     def _liwan_customer_values(self):
-        """The identity of a new customer made from this lead: its contact name, phone, a valid email and its owner."""
+        """The identity of a new customer made from this lead: its contact name, phone and a valid email."""
         values = {'name': self.contact_name or self.name}
         if self.phone:
             values['phone'] = self.phone
         if self.email_from and email_normalize(self.email_from):
             values['email'] = self.email_from
-        owner = self._liwan_customer_owner()
-        if owner:
-            values['owner_id'] = owner.id
         return values
-
-    def _liwan_customer_owner(self):
-        """Who is responsible for a new customer made from this lead: its agent, when the customers service accepts them as
-        an owner. An agent it refuses (archived, vendor support, outside the working company) leaves the customer without
-        one instead of blocking the link or the sale."""
-        if not self.user_id:
-            return self.user_id
-        try:
-            return self.env['liwan.customers.service']._liwan_owner(self.user_id.id)
-        except LiwanAccessRule:
-            return self.env['res.users']
 
     def _liwan_check_customer_company(self, customer):
         """422 ``invalid`` on ``customer_id`` unless this lead's company may use ``customer``: a shared one, one of its own
@@ -153,6 +138,9 @@ class CrmLead(models.Model):
         service never merges on its own. A caller who may not pick a customer is 403 ``forbidden`` first, so the answer
         never tells a hidden link from none.
 
+        A new customer takes this lead's agent as its owner only when the caller could have picked that agent; otherwise
+        it has none, and the link or the sale goes through.
+
         A customer of a company this lead's company may not use is 422 on ``customer_id``
         (``_liwan_check_customer_company``). The company is kept as it is: stock gives a lead with no agent and no team
         of a company the company of its customer, which is none for a shared customer, and nobody reads a lead without a
@@ -169,7 +157,9 @@ class CrmLead(models.Model):
                 raise ApiError(409, 'already_linked', 'the opportunity is already linked to a customer')
             return linked
         values = None if customer_id is not None else self._liwan_customer_values()
-        customer = service._liwan_resolve(customer_id=customer_id, values=values, create_new=create_new)
+        customer = service._liwan_resolve(
+            customer_id=customer_id, values=values, create_new=create_new, suggested_owner=self.user_id,
+        )
         self._liwan_check_customer_company(customer)
         with self.env.protecting([self._fields['company_id']], self):
             self.partner_id = customer

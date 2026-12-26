@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The journey of an opportunity as the API reads it: the customer filter, the stage and agent history, the won date."""
-from odoo.tests import tagged
+from odoo import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanCrmCase
 from odoo.addons.liwan_api.serializers.common import iso
@@ -56,6 +57,41 @@ class TestCrmJourney(LiwanCrmCase):
         lead = self.make_lead(self.agent2, contact_name='Left behind', phone='+966500000222')
         self.agent2.active = False
         self.assertFalse(self._link(lead).user_id)
+
+    def test_an_agent_who_cannot_own_a_customer_does_not_block_the_sale(self):
+        package = self.make_package(1000)
+        lead = self.make_lead(self.agent2, contact_name='Sold after leaving', phone='+966500000333')
+        kept = self.make_lead(self.agent, contact_name='Sold', phone='+966500000444')
+        self.agent2.active = False
+        for sold, owner in ((lead, self.env['res.users']), (kept, self.agent)):
+            response = self.as_manager().api('POST', f'{URL}/{sold.id}/won', json={'package_id': package.id, 'final_price': 1000})
+            self.assertEqual((response.status_code, response.json().get('status')), (200, 'won'), response.text)
+            self.assertTrue(sold.partner_id)
+            self.assertEqual(sold.partner_id.user_id, owner)
+
+    def test_an_agent_the_caller_could_not_pick_is_no_owner(self):
+        """An agent homed in another branch is eligible here, but an access administrator sees only the users homed here."""
+        branch = self.env['res.company'].create({'name': 'Journey branch', 'parent_id': self.company.id})
+        groups = 'liwan_core.group_employee'
+        roaming = new_test_user(
+            self.env, login='crm_roaming_agent', groups=groups, company_id=branch.id,
+            company_ids=[Command.set([branch.id, self.company.id])],
+        )
+        admin = new_test_user(self.env, login='crm_link_admin', password='crm_link_admin_pass_123', groups=groups)
+        self.env['liwan.access.assignment'].create([
+            {'user_id': user.id, 'role_id': self.env.ref(role).id, 'company_id': self.company.id} for user, role in (
+                (roaming, 'liwan_crm.role_crm_agent'), (admin, 'liwan_core.role_system_admin'), (admin, 'liwan_crm.role_crm_manager'),
+            )
+        ])
+        self.assertIn(roaming, self.env['liwan.crm.distribution']._liwan_eligible_agents(self.company))
+        for caller, phone, owner in (
+            (admin, '+966500000661', self.env['res.users']), (self.manager, '+966500000662', roaming),
+        ):
+            with self.subTest(caller=caller.login):
+                lead = self.make_lead(roaming, contact_name='Roaming', phone=phone)
+                response = self.as_user(caller).api('POST', f'{URL}/{lead.id}/customer', json={})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(lead.partner_id.user_id, owner)
 
     def test_the_list_filters_by_the_linked_customer(self):
         customer = self.service._liwan_create({'name': 'Known', 'phone': '+966501234567'})

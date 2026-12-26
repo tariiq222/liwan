@@ -11,8 +11,10 @@ This file documents the lead intake and the journey reads; the rest is described
 - `GET /api/v1/crm/opportunities/<id>/history` (`limit`, `offset`) is the `{items, total}` page of the stage and agent changes,
   newest first. It is gated like the opportunity itself.
 - `won_at` on the opportunity is when it was won, and null unless it is won.
-- A new customer made from an opportunity (the link or the sale) takes its agent as owner, when the customers service
-  accepts that person; an existing customer keeps its own.
+- A new customer made from an opportunity (the link or the sale) takes its agent as owner only when the caller could have
+  picked that agent; otherwise it has no owner, and the link or the sale goes through. That leaves out an agent who was
+  archived or is vendor support, and, when a holder of `access.users.read` (a system administrator) links or wins, an agent
+  homed in another branch. An existing customer keeps its own owner.
 
 ## Lead intake
 
