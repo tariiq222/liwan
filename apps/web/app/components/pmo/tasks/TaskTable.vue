@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { defineAsyncComponent, hydrateOnVisible } from 'vue'
 import type { Task } from '@liwan/contracts'
 import type { TableColumn } from '@nuxt/ui'
 import type { RouteLocationRaw } from 'vue-router'
@@ -12,8 +13,10 @@ import type { TableSort } from '@liwan/ui/app/utils/dataTable'
 import { useTasks, type TaskListParams } from '@/composables/useTasks'
 import RecordNumber from '@liwan/ui/app/components/shared/data/RecordNumber.vue'
 import TaskDescriptionHint from './TaskDescriptionHint.vue'
-import PrioritySelect from './PrioritySelect.vue'
-import StateMenu from './StateMenu.vue'
+// Keep the real controls and their SSR markup. Rows outside the reader's next
+// screen need not create mutation observers and menus during initial hydration.
+const PrioritySelect = defineAsyncComponent({ loader: () => import('./PrioritySelect.vue'), hydrate: hydrateOnVisible({ rootMargin: '800px' }) })
+const StateMenu = defineAsyncComponent({ loader: () => import('./StateMenu.vue'), hydrate: hydrateOnVisible({ rootMargin: '800px' }) })
 
 // The task list on SharedDataTable. The title is a real link to `rowTo(task)` followed by a muted info icon (the
 // description's first line in a tooltip); a click on the row background opens it too, and StateMenu / PrioritySelect
