@@ -380,21 +380,19 @@ it('keeps as many verified sessions as the configured cache size and evicts the 
   } finally { await wire.close() }
 })
 
-// Without a guard or a declared edge header the caller itself writes the header, and could name a new address each time.
-it('charges a named client address only when the operator declared the edge that sets it', async () => {
+// Without a guard or a declared edge header the caller itself writes the header, so it names no client and nobody pays on it.
+it.each([
+  ['charges the client address of an edge the operator declared', CLIENT_ADDRESS_HEADER, 429],
+  ['charges nobody for an address no declared edge attests', '', 401],
+])('%s', async (_name, declaredHeader, beyondBurst) => {
   const BURST = 60
   vi.useFakeTimers({ toFake: ['Date', 'performance'] })
-  const statuses = async (wire: Awaited<ReturnType<typeof fixture>>) => {
-    try {
-      const seen = []
-      for (let index = 0; index <= BURST; index++) seen.push((await wire.call(`forged-${index}`, `198.51.100.${index}`)).status)
-      return seen
-    } finally { await wire.close() }
-  }
+  const wire = await fixture({ declaredHeader })
   try {
-    expect(await statuses(await fixture())).toEqual(Array(BURST + 1).fill(401))
-    expect(await statuses(await fixture({ declaredHeader: '' }))).toEqual([...Array(BURST).fill(401), 429])
-  } finally { vi.useRealTimers() }
+    const statuses = []
+    for (let index = 0; index <= BURST; index++) statuses.push((await wire.call(`forged-${index}`)).status)
+    expect(statuses).toEqual([...Array(BURST).fill(401), beyondBurst])
+  } finally { vi.useRealTimers(); await wire.close() }
 })
 
 it('allows a cold probe longer than two seconds within the default timeout', async () => {

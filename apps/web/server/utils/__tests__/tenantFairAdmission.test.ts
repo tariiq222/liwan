@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { H3Event } from 'h3'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.resetModules() })
@@ -72,7 +72,7 @@ it('splits slots and queue evenly while two tenants both wait, and refuses the f
   expect(more.map(item => item.state.refused)).toEqual([502, 502])
 })
 
-it('hands a freed slot to the waiting tenant holding the fewest slots, so admissions alternate', async () => {
+it('hands a freed slot to the waiting tenant holding the fewest slots', async () => {
   vi.useFakeTimers()
   const gate = await loadGate(2, 8)
   const labelled = [
@@ -92,13 +92,13 @@ it('hands a freed slot to the waiting tenant holding the fewest slots, so admiss
     running.push(admittedNow)
     order.push(admittedNow.tenant)
   }
-  // The quiet tenant holds no slot at the first release and is served; afterwards neither tenant takes two in a row
-  // while the other waits.
+  // The quiet tenant holds no slot at the first release and is served; afterwards each finished request
+  // leaves its own tenant with the fewest.
   expect(order).toEqual(['quiet', 'flood', 'quiet', 'flood', 'quiet', 'flood'])
 })
 
 // With one slot no waiting tenant holds any, so only the time since its last service tells a flood from a quiet tenant.
-it('alternates between two waiting tenants when there is a single slot', async () => {
+it('strictly alternates between two waiting tenants when there is a single slot', async () => {
   vi.useFakeTimers()
   const gate = await loadGate(1, 8)
   const waiting = [...Array(5).fill('flood'), ...Array(3).fill('quiet')].map(tenant => ({ tenant, item: request(gate, tenant) }))
@@ -111,6 +111,37 @@ it('alternates between two waiting tenants when there is a single slot', async (
     await settle()
   }
   expect(order).toEqual(['flood', 'quiet', 'flood', 'quiet', 'flood', 'quiet', 'flood', 'flood'])
+})
+
+// A tenant that leaves is forgotten; were it then ranked as never served, a rotation of tenants would keep a waiter behind it forever.
+describe.each([1, 3])('with %i slots', (slots) => {
+  it.each([
+    ['ever new tenants', (_finished: string, turn: number) => `new-${turn}`],
+    ['tenants that leave and return', (finished: string) => finished],
+  ])('serves a waiting tenant after at most one grant to each tenant active when it started waiting, while %s keep arriving', async (_kind, arrival) => {
+    vi.useFakeTimers()
+    const gate = await loadGate(slots, 20)
+    const enter = (tenant: string) => ({ tenant, item: request(gate, tenant) })
+    const others = Array.from({ length: slots + 2 }, (_, index) => `other-${index}`)
+    const running = ['waiter', ...others.slice(0, slots - 1)].map(enter)
+    const waiter = enter('waiter')
+    const waiting = [waiter, ...others.slice(slots - 1).map(enter)]
+    await settle()
+    const overtaking: string[] = []
+    for (let turn = 0; !waiter.item.state.release && turn < 10 * others.length; turn++) {
+      const finished = running.shift()!
+      finished.item.state.release!()
+      await settle()
+      const [admittedNow] = waiting.splice(waiting.findIndex(entry => entry.item.state.release), 1)
+      running.push(admittedNow!)
+      if (admittedNow !== waiter) overtaking.push(admittedNow!.tenant)
+      if (finished.tenant !== 'waiter') waiting.push(enter(arrival(finished.tenant, turn)))
+      await settle()
+    }
+    expect(waiter.item.state.release).toBeTypeOf('function')
+    expect(new Set(overtaking).size).toBe(overtaking.length)
+    expect(others).toEqual(expect.arrayContaining(overtaking))
+  })
 })
 
 it('leaves no per-tenant entry behind after admission, cancellation, timeout and refusal', async () => {

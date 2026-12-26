@@ -2,8 +2,6 @@ import { isIP } from 'node:net'
 
 /** The field the trusted hop in front of this server sets from the visitor's socket address. */
 export const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-/** The key of a caller with neither an address nor a tenant. */
-const NO_CLIENT = 'none'
 const HEXTETS = 8
 const NETWORK_HEXTETS = 4
 const MAPPED_IPV4_PREFIX = '0:0:0:0:0:ffff'
@@ -28,11 +26,10 @@ function ipv6Key(address: string): string {
   return `ip:${hextets.slice(6).flatMap(hextet => [hextet >> 8, hextet & 0xff]).join('.')}`
 }
 
-/** One key per client, however its address is written. A value that is not a plain IP address counts as no address: the
- * caller then shares the key of its tenant, or the one fixed key. */
-export function clientKey(address: string | undefined, tenantId: string | undefined): string {
+/** One key per client, however its address is written. A value that is not a plain IP address names no client. */
+export function clientAddressKey(address: string | undefined): string | undefined {
   const family = address && !address.includes('%') ? isIP(address) : 0
   if (family === 4) return `ip:${address}`
   if (family === 6) return ipv6Key(address!)
-  return tenantId ? `tenant:${tenantId}` : NO_CLIENT
+  return undefined
 }

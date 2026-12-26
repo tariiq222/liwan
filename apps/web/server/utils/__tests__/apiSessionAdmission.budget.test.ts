@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineEventHandler, toNodeListener, toWebHandler } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
-import { hopCookies, sessionCodec } from '../../../../../deploy/shared/guard.mjs'
+import { createGuard, hopCookies, sessionCodec } from '../../../../../deploy/shared/guard.mjs'
 import { createKeyedBudget } from '../apiSessionBudget'
 
 const CAPACITY = 300
@@ -129,7 +129,7 @@ const until = async (condition: () => boolean) => { while (!condition()) await n
 /** Lets every request that already arrived reach the point where it waits. */
 const settle = async () => { for (let turn = 0; turn < 10; turn++) await new Promise(resolve => setImmediate(resolve)) }
 const CLIENT = '203.0.113.7'
-type CallOptions = { host?: string, cookie?: string, path?: string, upload?: 'complete' | 'stalled', clientIp?: string }
+type CallOptions = { host?: string, cookie?: string, path?: string, upload?: 'complete' | 'stalled', clientIp?: string, proxyToken?: string }
 type BudgetOptions = Parameters<typeof createKeyedBudget>[0]
 /** The probes one client address may start. */
 const CHECKS: BudgetOptions = { capacity: 60, refillPerSecond: 3, maxKeys: 4_096 }
@@ -228,8 +228,8 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
     ...(clientIp && { 'x-liwan-client-ip': clientIp }),
     ...(mode === 'dedicated' && { 'x-liwan-client-host': host, 'x-liwan-client-proto': 'https' }),
   })
-  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = CLIENT, cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
-    const headers: http.OutgoingHttpHeaders = { ...boundary(session, host, clientIp), cookie }
+  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = CLIENT, proxyToken = PROXY_TOKEN, cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
+    const headers: http.OutgoingHttpHeaders = { ...boundary(session, host, clientIp), 'x-liwan-proxy-token': proxyToken, cookie }
     if (upload) Object.assign(headers, { origin: `https://${host}`, 'x-forwarded-proto': 'https', 'content-type': 'application/json', 'content-length': '2' })
     const request = http.request({ host: '127.0.0.1', port, path, method: upload ? 'POST' : 'GET', headers, agent: false }, response => {
       const chunks: Buffer[] = []
@@ -245,6 +245,21 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
   return {
     call, charged,
     async callInProcess(session: string, { host = HOST_A, path = TASKS, clientIp = CLIENT }: CallOptions = {}) { return (await inProcess(new Request(`http://localhost${path}`, { headers: boundary(session, host, clientIp) }))).status },
+    /** The shared guard in front of the web server, taking a browser's request with the address the edge wrote. */
+    async guarded() {
+      const webUrl = `http://127.0.0.1:${port}`
+      const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: PROXY_TOKEN, keys: SEAL_KEYS, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, releaseRoutesDir: undefined, releaseAssetsDir: undefined })
+      await new Promise<void>(resolve => guard.listen(0, '127.0.0.1', () => resolve()))
+      return {
+        status: (sid: string, headers: http.OutgoingHttpHeaders = {}) => new Promise<number>((resolve, reject) => {
+          const request = http.request({ host: '127.0.0.1', port: (guard.address() as { port: number }).port, path: TASKS, agent: false,
+            headers: { host: HOST_A, cookie: `__Host-session_id=${seal(sid)}`, 'x-liwan-client-ip': CLIENT, ...headers } }, response => { response.resume(); response.on('end', () => resolve(response.statusCode!)) })
+          request.on('error', reject)
+          request.end()
+        }),
+        async close() { guard.closeAllConnections(); await new Promise<void>(resolve => guard.close(() => resolve())) },
+      }
+    },
     switchRelease() { release.routeRevision++; release.fence++ },
     get probes() { return probed.length }, probed, get sessions() { return sessions() }, get arrived() { return arrived }, get held() { return held.length },
     hold() { hold = true }, fail() { outage = true },
@@ -602,14 +617,63 @@ describe('session checks of one client address', () => {
     } finally { await wire.close() }
   })
 
-  it('charges the tenant when the hop sends no address', async () => {
+  // One budget for callers nothing tells apart would let any of them lock out the rest.
+  it('never refuses a caller without an attested address for the flood of another caller of its tenant', async () => {
     const wire = await fixture()
     try {
-      await drain(wire, { clientIp: '' })
-      expect(await wire.call('verified', { clientIp: '' })).toEqual(limited)
-      expect((await wire.call('verified', { clientIp: '', host: HOST_B })).status).toBe(200)
-      expect((await wire.call('verified')).status).toBe(200)
+      const options = { clientIp: '' }
+      for (let index = 0; index < 2 * BURST; index++) expect((await wire.call(`forged-${index}`, options)).status).toBe(401)
+      expect((await wire.call('verified', options)).status).toBe(200)
+      expect(await wire.callInProcess('verified-rendering', options)).toBe(200)
     } finally { await wire.close() }
+  })
+
+  it('shares the lane between tenants when no address is attested', async () => {
+    const wire = await fixture()
+    const flood: Array<Promise<Reply>> = []
+    try {
+      wire.hold()
+      for (let index = 0; index < 2 * BURST; index++) flood.push(wire.call(`forged-${index}`, { clientIp: '' }))
+      await until(() => wire.arrived === flood.length)
+      await settle()
+      const other = wire.call('verified-other', { clientIp: '', host: HOST_B })
+      await until(() => wire.arrived === flood.length + 1)
+      await settle()
+      wire.answerOldest()
+      await until(() => wire.probes === 2)
+      expect(wire.probed[1]).toBe('verified-other')
+      wire.release()
+      expect((await other).status).toBe(200)
+      // The lane holds one check and queues 96; what the flood sent beyond that is refused as busy, never as over a budget.
+      const codes = (await Promise.all(flood)).filter(reply => reply.status === 429).map(reply => (reply.data as { code: string }).code)
+      expect(new Set(codes)).toEqual(new Set(['session_admission_busy']))
+    } finally { await wire.close(); await Promise.allSettled(flood) }
+  })
+
+  // The edge writes the address on every request and refuses a client's own copy (deploy/test_edge_rate_limit.py). This is the rest of the
+  // way: whatever else the caller sends, the real guard refuses it or the address the edge wrote still pays.
+  it('gives a caller of a shared deployment no way to be without an address', async () => {
+    const wire = await fixture()
+    const guard = await wire.guarded()
+    try {
+      const attempts: Array<[Record<string, string | string[]>, number]> = [
+        [{}, 401],
+        [{ connection: 'x-liwan-client-ip' }, 401],
+        [{ 'x-forwarded-for': OTHER_CLIENT, 'forwarded': `for=${OTHER_CLIENT}` }, 401],
+        [{ 'x-liwan-client-ip': '' }, 403],
+        [{ 'x-liwan-client-ip': 'unknown' }, 403],
+        [{ 'x-liwan-client-ip': [CLIENT, OTHER_CLIENT] }, 403],
+        [{ 'x-liwan-proxy-token': 'guessed' }, 403],
+      ]
+      for (const [index, [headers, status]] of attempts.entries()) expect(await guard.status(`attempt-${index}`, headers)).toBe(status)
+      const admitted = attempts.filter(([, status]) => status === 401)
+      for (let index = 0; index < 2 * BURST; index++) await guard.status(`rotated-${index}`, admitted[index % admitted.length]![0])
+      expect(wire.probes).toBe(BURST)
+      expect(await guard.status('rotated-last')).toBe(429)
+      // Reaching the web server around the guard proves no hop at all.
+      expect((await wire.call('verified', { proxyToken: 'guessed' })).status).toBe(403)
+      expect(wire.probes).toBe(BURST)
+    } finally { await guard.close(); await wire.close() }
   })
 
   it('checks one session once at a time and once per lifetime, across its envelopes and client addresses', async () => {
@@ -671,19 +735,22 @@ describe('session checks of one client address', () => {
     it.each([
       ['another', [{ name: 'office', checks: 8 }]],
       ['one of two others', [{ name: 'office', checks: 8 }, { name: 'third', checks: 3 }]],
-    ])('gives no address at or above its share two places in a row while %s waits', async (_rivals, others) => {
+    ])('never gives the next place to an address holding its share or more while %s is waiting', async (_rivals, others) => {
       const wire = await fixture('shared', lanes)
       try {
         const places = await serve(wire, [{ name: 'flood', checks: 20 }, ...others])
-        const repeated = inARow(places).filter(({ rivals }) => rivals.length)
-        // Among several places an address that holds fewer than every waiting one is served again, until the shares are level.
-        for (const { holds, rivals } of repeated) for (const rival of rivals) expect(rival.holds).toBeGreaterThan(holds)
-        // A single place leaves no shares to level: the addresses alternate.
-        if (lanes === 1) expect(repeated).toEqual([])
+        const contested = places.filter(({ rivals }) => rivals.length)
+        expect(contested.length).toBeGreaterThan(0)
+        for (const { holds, rivals } of contested) {
+          expect(holds).toBeLessThan(lanes / (rivals.length + 1))
+          expect(holds).toBeLessThanOrEqual(Math.min(...rivals.map(rival => rival.holds)))
+        }
+        // With one place nobody waiting holds any: that is strict alternation.
+        if (lanes === 1) expect(inARow(places).filter(({ rivals }) => rivals.length)).toEqual([])
       } finally { await wire.close() }
     })
 
-    it('serves every waiting address before a flood gets its next place', async () => {
+    it('serves the addresses holding fewer places before a flood gets its next one', async () => {
       const wire = await fixture('shared', lanes)
       try {
         const single = ['a', 'b', 'c', 'd', 'e', 'f'].map(name => ({ name, checks: 1 }))

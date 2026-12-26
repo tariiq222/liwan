@@ -481,8 +481,10 @@ export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
   return humanCheckSettings(config)
 }
 
-/** The edge (deploy/stack/Caddyfile) sets this from the client address on the invitation routes; the
- * guard refuses it everywhere else. The control plane reads the same name, with the signature, to key its invitation rate limit. */
+/** The edge (deploy/stack/Caddyfile) sets this from the client address on every request, and the guard passes it to this server on every
+ * tenant route, so its presence says nothing about the route. A call to the control plane carries it only where the code here signs the
+ * address with it: the public visitor calls and the deletion routes. The control plane reads the same name, with the signature, to key
+ * its invitation rate limit. */
 export const INVITATION_CLIENT_HEADER = 'x-liwan-client-ip'
 const MIN_SERVICE_KEY_LENGTH = 32
 

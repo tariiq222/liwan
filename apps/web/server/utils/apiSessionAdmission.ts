@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { createError, getHeader, setResponseHeader, type H3Event } from 'h3'
 import { createKeyedBudget } from './apiSessionBudget'
 import { createFairQueue, hasObservableOutput, readBoundedInteger } from './bufferAdmission.mjs'
-import { CLIENT_ADDRESS_HEADER, clientKey } from './clientAddress'
+import { CLIENT_ADDRESS_HEADER, clientAddressKey } from './clientAddress'
+import { admissionTenant } from './tenantTransport'
 import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
 // Session IDs are opaque, not proof of authentication. Validate unknown IDs with a
@@ -71,10 +72,10 @@ function remember<T>(cache: Map<string, T>, max: number, key: string, value: T) 
 }
 
 /** Waits for a place in the probe lane and returns the function that gives it back. */
-function acquireLane(client: string): Promise<() => void> {
+function acquireLane(laneKey: string): Promise<() => void> {
   return new Promise((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const place = lane.acquire(client, {
+    const place = lane.acquire(laneKey, {
       granted: (release) => { clearTimeout(timer); resolve(release) },
       refused: () => { clearTimeout(timer); reject(busy()) },
     })
@@ -142,12 +143,17 @@ function sessionId(session: string): string | undefined {
 
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 
-/** The client that pays for this request's session check. The address counts only when a trusted hop attests it: the guard,
- * whose token the binding proves, or a dedicated edge the operator declared. Otherwise a caller could name a new one each time. */
-function checkClient(event: H3Event, binding: Record<string, string>): string {
+/** Who a session check is for: the key of its share of the lane, and `pay`, which takes one check from the client's budget.
+ * The address counts only when a trusted hop attests it: the guard, whose token the binding proves, or a dedicated edge the
+ * operator declared; otherwise a caller could name a new one each time. Without an attested address nothing tells the clients
+ * of a tenant apart, and one shared budget would let any of them lock out the rest: the check is then unbudgeted and shares
+ * the lane as its tenant. A caller of a shared deployment cannot bring that about, because the edge writes the address on
+ * every request; it happens only behind an edge that does not yet, whose own request limit still holds. */
+function checkClient(event: H3Event, binding: Record<string, string>): { laneKey: string, pay: () => boolean } {
   const attested = 'x-liwan-proxy-token' in binding || useRuntimeConfig(event).authProxyClientIpHeader === CLIENT_ADDRESS_HEADER
-  const tenant = (event.context.tenant ?? event.context.liwanRelease) as { tenantId: string } | null | undefined
-  return clientKey(attested ? getHeader(event, CLIENT_ADDRESS_HEADER) : undefined, tenant?.tenantId)
+  const address = attested ? clientAddressKey(getHeader(event, CLIENT_ADDRESS_HEADER)) : undefined
+  if (!address) return { laneKey: `tenant:${admissionTenant(event)}`, pay: () => true }
+  return { laneKey: address, pay: () => checkBudget.charge(address) }
 }
 
 // These may change while the session stays the same, so they name no other check.
@@ -193,11 +199,11 @@ async function verifySession(event: H3Event, { key, session, upstream, binding, 
   }
   // Paid by the request that starts the probe, before it takes a place in the queue or leaves an entry.
   const client = checkClient(event, binding)
-  if (!checkBudget.charge(client)) throw overBudget(event)
+  if (!client.pay()) throw overBudget(event)
   // Registered before waiting for the lane, so identical keys share this one probe and
   // reuse its verified or rejected result instead of probing again.
   const check = (async () => {
-    const releaseLane = await acquireLane(client)
+    const releaseLane = await acquireLane(client.laneKey)
     try {
       const target = new URL('/api/v1/me', upstream)
       if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw required()
@@ -250,7 +256,7 @@ async function verifySession(event: H3Event, { key, session, upstream, binding, 
       // repeated, because the lane is held for the whole wait and queued probes would expire behind it. The repeat is a probe
       // like the first, so the client pays for it too.
       let valid = await probe()
-      if (valid === 'unavailable' && checkBudget.charge(client)) valid = await probe()
+      if (valid === 'unavailable' && client.pay()) valid = await probe()
       if (valid === 'unavailable' || valid === 'timeout') {
         // Names the outcome only: the cookie and identity never reach the log.
         console.warn(`[session-admission] validation unavailable: ${valid === 'timeout' ? `timeout after ${PROBE_TIMEOUT_MS}ms` : 'upstream failure'}`)
