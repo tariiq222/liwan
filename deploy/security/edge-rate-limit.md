@@ -95,10 +95,15 @@ verifies the cookie's signature, tenant and expiry before it forwards, answers 4
 request reaches neither Nuxt nor Odoo. What a forger can spend is the guard's signature check and audit line, 3,000 times a
 minute for each address, and the edge's memory for the zone, about 23 KB for each address that fills it.
 
-A cookie the guard sealed for a caller who never signed in is a different case. Odoo opens a session for anonymous callers too, for
-example when it serves the sign-in logo or answers a sign-in call, and the guard seals that session like any other. Such a cookie
-passes the guard and reaches the web server, which has to ask Odoo whether the session is signed in. A caller can collect many of
-them, so what bounds the questions is the check budget of the client address in the web server, described below.
+Behind the shared stack's guard, a caller who never signed in gets no session cookie from Odoo's replies: not from the
+sign-in logo, the auth routes or sign-out. Odoo opens a session for anonymous callers too, and the guard drops it unless
+the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The
+only requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by
+design, demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed
+cookie keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The
+web server still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget
+of the client address in the web server, described below. Odoo may set the cookie again on such a request (the bus
+handshake always does), and the guard seals that one too, for a new hour.
 
 The numbers come from measurement M1 (2026-12-25/26, a real browser on eleven staff pages, one account with many roles, no
 incoming live traffic):
@@ -296,5 +301,7 @@ npm -w apps/web run test -- server/utils/__tests__/authProxyIdentity.test.ts
 with one tenant) with independent socket peers: spoofed and Connection-nominated forwarding headers never reach Odoo,
 the 20-per-minute credential budget is aggregate across Nuxt and Odoo paths and path aliases, and the email-code and
 remembered-device sign-in works through the edge. A flood with a forged session cookie gets the guard's 403 up to the budget and
-the edge's 429 above it, and makes no call to Odoo. It publishes no host ports. The web tests exercise actual login/TOTP
+the edge's 429 above it, and makes no call to Odoo. An anonymous request for the sign-in logo or a sign-in call gets no
+session cookie, a signed-in call still answers when a look-alike of the session cookie's name travels beside the pair,
+and sign-out answers only a cleared cookie. It publishes no host ports. The web tests exercise actual login/TOTP
 handlers and observe the receiving HTTP wire.

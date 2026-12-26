@@ -242,9 +242,9 @@ test('real-Odoo ten-tenant isolation matrix: dbfilter-selected live Odoo behind 
   // Phase 1: login chain mirroring apps/web/server/api/auth/login.post.ts (which this
   // drill does not run — SSR/Nuxt BFF is explicitly out of scope). We call the guard's
   // internal /web/session/authenticate path with the real proxy token, exactly as the
-  // real Nuxt BFF would, then seal the resulting real Odoo session_id the same way the
-  // guard does for every other hop (the guard itself performs the sealing on the
-  // response path for ALL odoo-routed calls, so this already exercises real sealing).
+  // real Nuxt BFF would. The guard seals the resulting real Odoo session_id on the reply,
+  // as it does for the trusted hop's sign-in POST and for a request that carried an
+  // envelope that opens, so this already exercises real sealing.
   const cookies = new Map()
   for (const tenant of tenants) {
     const result = await call('POST', '/web/session/authenticate',
