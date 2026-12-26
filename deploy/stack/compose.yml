@@ -316,6 +316,9 @@ services:
       # an incomplete pair or a non-digit id (A4.21). See deploy/shared/README.md, "Sign-in SMS (Authentica)".
       LIWAN_AUTHENTICA_API_KEY: "${LIWAN_AUTHENTICA_API_KEY:-}"
       LIWAN_AUTHENTICA_TEMPLATE_ID: "${LIWAN_AUTHENTICA_TEMPLATE_ID:-}"
+      LIWAN_TWILIO_VERIFY_SERVICE_SID: "${LIWAN_TWILIO_VERIFY_SERVICE_SID:-}"
+      LIWAN_TWILIO_VERIFY_API_KEY_SID: "${LIWAN_TWILIO_VERIFY_API_KEY_SID:-}"
+      LIWAN_TWILIO_VERIFY_API_KEY_SECRET: "${LIWAN_TWILIO_VERIFY_API_KEY_SECRET:-}"
       # The TikTok app (D1). A shared tenant registers its connected TikTok account with the relay (D13) and exchanges
       # codes with the platform app; a deployment without these keeps its own direct webhook, so an
       # empty value must render instead of stopping the stack.
@@ -505,7 +508,7 @@ services:
     tmpfs: ["/run:uid=13,gid=13,mode=0750", "/var/spool/squid:uid=13,gid=13,mode=0750", "/var/log/squid:uid=13,gid=13,mode=0750"]
     expose: ["3128"]
     environment:
-      AI_EGRESS_HOSTS: "${ODOO_EGRESS_HOSTS:-api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,challenges.cloudflare.com,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com}${LIWAN_OBJECT_STORAGE_COMPAT_HOST:+,${LIWAN_OBJECT_STORAGE_COMPAT_HOST}}"
+      AI_EGRESS_HOSTS: "${ODOO_EGRESS_HOSTS:-api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,verify.twilio.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,challenges.cloudflare.com,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com}${LIWAN_OBJECT_STORAGE_COMPAT_HOST:+,${LIWAN_OBJECT_STORAGE_COMPAT_HOST}}"
       EGRESS_DENY_PRIVATE: "yes"
       # No tenant host files: nothing writes a tenant's own hosts for Odoo.
       AI_TENANT_EGRESS_DIR: ""

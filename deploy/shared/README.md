@@ -116,8 +116,28 @@ means Authentica whenever both variables are set.
 Template: Odoo generates and verifies the 6-digit code itself and passes it in the `otp` field of
 `send-otp`, so the approved template must accept a caller-supplied OTP and
 the Authentica application must allow SMS delivery. The call has a 3 s connect and 5 s read timeout and is made
-once; a refusal or timeout tells the user the channel is unavailable so they can pick email. At most 5 codes per
-user or per number per hour, 10 per user per day and 50 per tenant per day (SMS and email together).
+once. A failed SMS leaves email available within the existing per-user limits. Both providers share one local
+code, expiry, verification attempt count and issuance budget. Failed requests count toward the limits.
+
+### Optional Saudi SMS backup
+
+Set all three variables on serving Odoo only. Leave all three empty to disable the backup.
+Use separate credentials per environment and keep production credentials out of development and restores.
+
+| Variable | Value |
+| --- | --- |
+| `LIWAN_TWILIO_VERIFY_SERVICE_SID` | Verify service SID beginning with `VA`. Enable Custom Verification Code, six digits, SMS to Saudi Arabia and Fraud Guard. |
+| `LIWAN_TWILIO_VERIFY_API_KEY_SID` | Dedicated restricted API key SID beginning with `SK`, with permission to create Verify verifications. |
+| `LIWAN_TWILIO_VERIFY_API_KEY_SECRET` | Secret for that key. Never use the Main key or the tenant's WhatsApp credentials. |
+
+A connection outage, timeout, HTTP 408 or 5xx from Authentica permits one Twilio Verify SMS attempt to a Saudi
+mobile. The same code can arrive twice if the primary accepted it before timing out. A successful primary send,
+invalid request, rejection, rate limit, certificate error or missing primary configuration does not trigger a second
+provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS after acceptance.
+An operator overriding `ODOO_EGRESS_HOSTS` must include `verify.twilio.com`. After deployment, verify on a
+consenting Saudi test handset using a test environment and controlled primary failure. Check that one code works
+only once and that email remains available after a double failure within the limits. To roll back, clear all three variables and
+recreate serving Odoo with the authorized release workflow.
 
 Odoo needs an outbound HTTPS route to `api.authentica.sa:443`. The shared Compose overlay attaches `odoo` to
 internal-only networks, so this route must be provided by the operator (for example an egress proxy set as
