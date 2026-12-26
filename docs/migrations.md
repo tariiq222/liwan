@@ -97,19 +97,34 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
     كتابة الدولة على الفرع وعلى جهة اتصاله أيضًا، لأنها تعيد حساب دولته الضريبية فيقارن Odoo إعداداته بإعدادات الشركة الأعلى.
 
 - `liwan_finance` 19.0.1.31.0: كل فرع يأخذ بيئة زاتكا من شركته الأم، مؤرشفًا كان أو نشطًا. يوقف `post-one-zatca-environment.py` الترقية
-  عند فرع في الإنتاج وشركته الأم ليست فيه، لأن الإنتاج نهائي. لا صفوف يعني أن الترحيل يمر.
+  عند فرع في الإنتاج وشركته الأم ليست فيه، لأن الإنتاج نهائي، وعند فرع بيئته غير بيئة الأم وعملته أو طريقة تسعيره غير ما في الشركة الأعلى
+  مباشرة وفيه قيود. لا صفوف يعني أن الترحيل يمر.
 
   ```sql
-  SELECT b.id, bp.name AS branch, rp.name AS root, r.l10n_sa_api_mode AS root_environment, b.active
-    FROM res_company b
-    JOIN res_partner bp ON bp.id = b.partner_id
-    JOIN res_company r ON r.id = split_part(b.parent_path, '/', 1)::int
-    JOIN res_partner rp ON rp.id = r.partner_id
-   WHERE b.parent_id IS NOT NULL AND b.l10n_sa_api_mode = 'prod' AND r.l10n_sa_api_mode <> 'prod';
+  SELECT * FROM (
+    SELECT b.id, bp.name AS branch, rp.name AS root, r.l10n_sa_api_mode AS root_environment, b.active,
+           b.l10n_sa_api_mode = 'prod' AS production,
+           b.currency_id <> p.currency_id AND EXISTS (
+             SELECT 1 FROM account_move_line l JOIN res_company c ON c.id = l.company_id
+              WHERE c.parent_path LIKE r.parent_path || '%')
+           OR b.account_price_include IS DISTINCT FROM p.account_price_include AND EXISTS (
+             SELECT 1 FROM account_move_line l JOIN res_company c ON c.id = l.company_id
+              WHERE c.parent_path LIKE b.parent_path || '%') AS locked_settings
+      FROM res_company b
+      JOIN res_partner bp ON bp.id = b.partner_id
+      JOIN res_company p ON p.id = b.parent_id
+      JOIN res_company r ON r.id = split_part(b.parent_path, '/', 1)::int
+      JOIN res_partner rp ON rp.id = r.partner_id
+     WHERE b.parent_id IS NOT NULL AND b.l10n_sa_api_mode <> r.l10n_sa_api_mode
+  ) branches WHERE production OR locked_settings;
   ```
 
-  العلاج قبل الترقية: نقل الشركة الأم إلى الإنتاج من إعدادات المالية بالإصدار الحالي. إن توقفت الترقية عندها فاستعد نسخة ما قبلها، وانقل الشركة الأم
-  بذلك الإصدار، ثم أعد الترقية. النسخ نفسه في `end-one-zatca-environment.py`، فيشمل الفرع الذي لا دولة له حتى لو أعيدت الترقية يدويًا. الفرع الذي تتغير بيئته يفقد شهادات يومياته ويُربط
+  - `production`: انقل الشركة الأم إلى الإنتاج من إعدادات المالية بالإصدار الحالي. إن توقفت الترقية عندها فاستعد نسخة ما قبلها، وانقل الشركة الأم
+    بذلك الإصدار، ثم أعد الترقية.
+  - `locked_settings` دون `production`: قرار محاسبي قبل الترقية، لأن قيود الفرع سُجلت بإعداد غير إعداد المنشأة، ولا يحلّه أمر جاهز.
+
+  النسخ نفسه في `end-one-zatca-environment.py`، فيشمل الفرع الذي لا دولة له حتى لو أعيدت الترقية يدويًا. الفرع الذي لا ينقصه إلا الرقم الضريبي
+  يأخذ الرقم وحده. الفرع الذي تتغير بيئته يفقد شهادات يومياته ويُربط
   من جديد. وعلى قاعدة الاستيج أضف `LIWAN_ZATCA_TEST_DOCUMENTS=1` إلى ملف البيئة المشترك قبل الإصدار
   ([التفصيل](finance/zatca-production-readiness.md#test-documents)).
 
