@@ -233,9 +233,10 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    (`compose --profile admin run --rm --pull never -T control-admin catalog-sync <version> <reason>`; the version is
    `release-` plus the tag with `/` replaced by `-`, or `commit-` plus the first 12 characters of the commit when there is no
    tag; a non-zero exit is `catalog_sync_failed` and rolls the release back; running it last ensures a failed AI control
-   initialization never leaves a newly published catalog behind). A release whose catalog turns a base feature into a module
-   is refused here unless the stored subscriptions' options already list that module, so send those choices before the release
-   starts; the rule is item 6 of the [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
+   initialization never leaves a newly published catalog behind). A release whose catalog turns a base feature into a module is refused here while a subscription that has not ended
+   carries options for that application that leave the module out; send those choices before the release starts.
+   Subscriptions whose lines carry no options are granted the whole application and need nothing sent. The rule is item 6
+   of the [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
    order; the console waits for the API's health). The console's health gates the customer release: a console that fails
