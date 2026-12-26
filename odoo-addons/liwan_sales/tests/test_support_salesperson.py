@@ -57,6 +57,18 @@ class TestSupportSalesperson(SalesWriteCase):
             self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
             self.assertFalse(order.user_id)
 
+    def test_an_unassigned_quotation_stays_unassigned_until_someone_assigns_it(self):
+        order = self.make_order(None, lines=[])
+        # The owner of the new customer is not even allowed to hold quotations.
+        self.led_customer.user_id = self.outsider
+        for customer in (self.led_customer, self.customer):
+            edited = self.patch_order(self.manager, order.id, {'customer_id': customer.id})
+            self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
+        edited = self.patch_order(self.manager, order.id, {'customer_id': self.led_customer.id, 'salesperson_id': self.agent.id})
+        self.assertEqual((edited['customer']['id'], edited['salesperson']['id']), (self.led_customer.id, self.agent.id))
+        edited = self.patch_order(self.manager, order.id, {'customer_id': self.customer.id})
+        self.assertEqual(edited['salesperson']['id'], self.agent.id)
+
     def test_an_order_support_edits_keeps_the_salesperson_it_has(self):
         order = self.make_order(self.agent, lines=[])
         edited = self.patch_order(self.support, order.id, {'customer_id': self.customer.id})

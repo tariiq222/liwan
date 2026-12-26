@@ -123,6 +123,8 @@ included, is stock's, and with `sale.automatic_invoice` off stock calls no settl
 ## Visibility
 
 - `own`: a reader sees the documents they are the salesperson of and the unassigned ones, which are the online orders.
+  The owner of a customer (`liwan_customers`) is never made the salesperson of its documents: an online order has none, and
+  an unassigned draft keeps none when its customer changes, until `salesperson_id` or an assign names one.
 - `all`: a reader sees every document of the company and still writes only their own.
 - `sales.documents.assign`: sees and writes every document of the company and may change the salesperson.
 
