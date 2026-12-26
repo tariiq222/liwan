@@ -450,11 +450,11 @@ day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_e
 the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
 the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `await_invoice`,
 `period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`,
-`charge_failed`, `owed_invoice_paid`. The team
+`charge_failed`, `owed_invoice_paid`, `invoice_not_mailed` (a billing bridge could not mail a paid invoice). The team
 (audience `team`: the seller and the holders of `subscriptions.manage`) gets a bell each and one mail for `delivery_failed`,
 `refund_due`, `delivery_unpaid` and `payment_on_ended` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
 alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing
-invoice) also writes one `alert` row in the log.
+invoice, a paid invoice that did not reach the customer) also writes one `alert` row in the log.
 
 ## Data model
 
@@ -495,7 +495,7 @@ the working and the root company writes.
 | `default_cycle` | monthly, quarterly, yearly | monthly |
 | `default_founding_days` | 0 to 365 | 14 |
 | `one_live_per_customer` | boolean | true |
-| `customer_notices_enabled` | boolean | true |
+| `customer_notices_enabled` (every customer mail: the notices, and the paid invoices a billing bridge mails) | boolean | true |
 | `founding_notice_days_first`, `_second` | 1 to 90, 0 to 89, first greater than second | 7, 1 |
 | `suspension_notice_days_first`, `_second` | 1 to 90, 0 to 89, first greater than second | 3, 1 |
 
