@@ -133,6 +133,13 @@ class TestTrackingHistory(LiwanApiCase):
         with self.assertRaises(AccessError):
             self.history._liwan_history(self.partner.with_user(self.employee).sudo(), ['email'], 10, 0)
 
+    def test_an_elevated_message_is_refused(self):
+        self._write({'email': 'new@example.test'})
+        messages, _total = self.history._liwan_messages(self.partner.with_user(self.employee), ALL_CHANGES, 10, 0)
+        self.assertEqual([change['field'] for change in self.history._liwan_changes(messages)], ['email'])
+        with self.assertRaises(AccessError):
+            self.history._liwan_changes(messages.sudo())
+
     def test_another_records_messages_are_unreachable(self):
         other = self._partner(name='Other party', email='other@example.test')
         self._write({'email': 'other-new@example.test'}, partner=other)
