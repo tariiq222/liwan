@@ -120,7 +120,7 @@ class DealCase(SalesPaymentsCase, RiyalCompanyCase):
         """A live subscription the customer of ``order`` already has."""
         return self.env['liwan.subscription'].with_user(self.seller)._liwan_create_subscription({
             'customer_id': order.partner_id.id, 'lines': [{'product_id': self.desk.id, 'quantity': 1, 'unit_price': 5.0}],
-            'admin_name': 'Omar', 'admin_login': 'omar', 'founding_ends_on': self.today,
+            'admin_name': 'Omar', 'admin_login': 'omar@rowad.example.sa', 'founding_ends_on': self.today,
         }).with_env(self.env)
 
     def subscriptions_of(self, order):

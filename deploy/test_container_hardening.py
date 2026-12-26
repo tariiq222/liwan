@@ -4,6 +4,8 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 from deploy.stack import render as stack_render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,6 +185,17 @@ class TestProxyAdmissionSettings(unittest.TestCase):
             f'NUXT_ODOO_POOL_{pool.upper()}_{limit}' for pool in pools for limit in ('ACTIVE', 'QUEUED')})
 
 
+class TestSessionBudgetKey(unittest.TestCase):
+    def test_no_compose_file_names_the_per_session_request_budget_key(self):
+        for path in COMPOSE_FILES:
+            with self.subTest(compose=str(path.relative_to(ROOT))):
+                self.assertNotIn(
+                    stack_render.SESSION_BUDGET_KEY, path.read_text(encoding='utf-8'),
+                    'the deployed per-session request budget is fixed: only test stacks without an edge raise it, '
+                    'so no compose file may pass the key to a container',
+                )
+
+
 class TestBoundedLogs(unittest.TestCase):
     def test_every_service_of_the_stack_rotates_its_json_file_logs(self):
         for shape in STACK_SHAPES:
@@ -220,6 +233,96 @@ class TestBoundedLogs(unittest.TestCase):
         self.assertIsNone(LOGGING_ANCHOR.search('x-logging: &liwan-logging\n  driver: json-file\n'))
         self.assertIsNone(LOGGING_ANCHOR.search(
             'x-logging: &liwan-logging\n  driver: json-file\n  options: { max-size: "10m" }'))
+
+
+def _caddy_global_directives(caddyfile_text):
+    """Top-level directive names inside Caddyfile global options blocks (comments stripped)."""
+    directives = []
+    in_global = False
+    depth = 0
+    for raw in caddyfile_text.splitlines():
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        if not in_global:
+            if line == '{':
+                in_global = True
+                depth = 1
+            elif line.startswith('{') and line.endswith('}'):
+                inner = line[1:-1].strip()
+                if inner:
+                    directives.append(inner.split()[0])
+            continue
+        if line == '}':
+            depth -= 1
+            if depth == 0:
+                in_global = False
+            continue
+        if depth == 1:
+            directives.append(line.split()[0])
+        if line.endswith('{'):
+            depth += 1
+    return directives
+
+
+def _service_port_lines(service_block):
+    """Lines under a service's ``ports:`` key (line-based so compose overlays with ``!override`` still parse)."""
+    lines, in_ports = [], False
+    for line in service_block.splitlines():
+        if re.match(r'^    ports(?:\s*:|\s+!)', line):
+            in_ports = True
+            lines.append(line)
+        elif in_ports:
+            if re.match(r'^      ', line) or not line.strip() or line.lstrip().startswith('#'):
+                lines.append(line)
+            else:
+                in_ports = False
+    return lines
+
+
+class TestProxyHardening(unittest.TestCase):
+    EXPECTED_HEALTHCHECK = {
+        'test': ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null', 'http://127.0.0.1:2019/reverse_proxy/upstreams'],
+        'interval': '10s',
+        'timeout': '5s',
+        'retries': 3,
+        'start_period': '15s',
+    }
+
+    def test_proxy_declares_healthcheck_and_memswap_equal_to_mem_limit(self):
+        for shape in STACK_SHAPES:
+            proxy = yaml.safe_load(stack_text(shape))['services']['proxy']
+            with self.subTest(shape=shape):
+                self.assertEqual(proxy['healthcheck'], self.EXPECTED_HEALTHCHECK)
+                self.assertEqual(proxy['memswap_limit'], proxy['mem_limit'])
+                self.assertIn('LIWAN_PROXY_MEM_LIMIT', proxy['mem_limit'])
+
+    def test_caddy_admin_port_2019_is_not_published_by_any_service(self):
+        for path in COMPOSE_FILES:
+            for name, block in services(path.read_text(encoding='utf-8')).items():
+                for line in _service_port_lines(block):
+                    content = line.split('#', 1)[0]
+                    with self.subTest(compose=str(path.relative_to(ROOT)), service=name, line=line.strip()):
+                        self.assertNotRegex(content, r'(?:^|[^\d])2019(?:[^\d]|$)')
+        for shape in STACK_SHAPES:
+            ports = yaml.safe_load(stack_text(shape))['services']['proxy'].get('ports') or []
+            for entry in ports:
+                with self.subTest(shape=shape, port=entry):
+                    self.assertNotIn('2019', str(entry))
+
+    def test_caddyfile_has_no_admin_global_option(self):
+        caddyfile = stack_render.CADDYFILE.read_text(encoding='utf-8')
+        directives = _caddy_global_directives(caddyfile)
+        self.assertTrue(directives, 'expected a global options block in deploy/stack/Caddyfile')
+        self.assertNotIn(
+            'admin',
+            directives,
+            'deploy/stack/Caddyfile must not set an admin global option (such as admin off): '
+            'the proxy healthcheck depends on Caddy\'s default admin endpoint on 127.0.0.1:2019',
+        )
+        # Guard self-check: a future `admin off` is detected.
+        self.assertIn('admin', _caddy_global_directives('{\n\tadmin off\n}\n'))
+        self.assertIn('admin', _caddy_global_directives('{ admin off }\n'))
 
 
 if __name__ == '__main__':

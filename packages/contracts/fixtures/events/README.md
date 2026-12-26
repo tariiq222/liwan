@@ -23,12 +23,20 @@ them and `tools/contract_fixtures.py` never deletes or reports them.
   equals `event`.
 - `signed.header` is the value of the `Liwan-Signature` header for that body at time `t`.
 
+`subscription.updated.json` has a chosen workspace address (`workspace_slug`); the other two leave the key out, as a snapshot without one does.
+
 ## Redacted bodies
 
 `redacted/<type>.json` (`{ "event": ... }`, unsigned) is the same event after its customer was erased: the outbox replaces the
 personal values its type declares (`personal` in the owning application's `models/integration_registry.py`) and keeps the
 envelope. The contracts package proves that each one still parses, and the Odoo tests of the owning application prove that
 redacting the event of `<type>.json` gives exactly this one.
+
+## Shared cases
+
+`cases/workspace-slugs.json` lists workspace addresses a seller may type: `accepted` with the text that is kept, and `refused`. The
+contracts package and the Odoo tests of `liwan_subscriptions` run the same list. It holds the shape only: a reserved or taken name is
+the control plane's to refuse.
 
 ## Header scheme
 

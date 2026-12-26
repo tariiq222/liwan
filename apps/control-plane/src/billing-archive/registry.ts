@@ -110,11 +110,11 @@ const OUTBOX_PAYLOAD: Tree = {
 const SOURCE_SNAPSHOT: Tree = {
   id: true, revision: true, external_ref: true, customer: { id: true, external_ref: true },
   company_profile: { name: true, legal_name: true, tax_number: true, commercial_registration: true },
-  lines: { product_code: true, quantity: true, free_until: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
+  lines: { product_code: true, quantity: true, free_until: true, options: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
   delivery_state: true, workspace_slug: true, updated_at: true,
 }
 /** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates, names of changed fields and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
-const ISSUE_DETAIL: Tree = Object.fromEntries(['attempts', 'cause', 'code', 'count', 'error', 'failures', 'fields', 'from', 'hold', 'product_code', 'pulled', 'releases', 'revision',
+const ISSUE_DETAIL: Tree = Object.fromEntries(['app', 'attempts', 'cause', 'code', 'count', 'error', 'failures', 'feature', 'fields', 'from', 'hold', 'needs', 'product_code', 'pulled', 'releases', 'revision',
   'since', 'stored', 'subscription', 'to', 'valid_until', 'writeback'].map(key => [key, true]))
 const BILLING_SETTINGS_VIEW = ['refund_window_days', 'onboarding_fee_minor', 'onboarding_currency', 'onboarding_exponent', 'bank_account_name', 'bank_account_number',
   'bank_iban', 'bank_instructions_ar', 'bank_instructions_en', 'seller_legal_name_ar', 'seller_legal_name_en', 'seller_commercial_registration', 'seller_address',

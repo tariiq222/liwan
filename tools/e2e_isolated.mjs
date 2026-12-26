@@ -360,6 +360,8 @@ async function main() {
         NUXT_ODOO_URL: backend.url,
         NUXT_ODOO_DB: backend.db,
         NUXT_PUBLIC_WS_URL: `${backend.url.replace('http', 'ws')}/websocket`,
+        // No edge here and the runner navigates far faster than a person: raise the per-session request budget.
+        NUXT_SESSION_BUDGET_PER_MINUTE: '60000',
         // The feedback form's intake is the mock itself; the odoo stack has no intake, so the form stays off there.
         ...(stack === 'mock' ? { NUXT_FEEDBACK_INTAKE_URL: backend.url, NUXT_FEEDBACK_INTAKE_KEYS_FILE: join(WEB, 'e2e', 'feedback-intake-keys.json') } : {}),
       },

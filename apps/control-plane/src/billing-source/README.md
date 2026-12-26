@@ -32,6 +32,19 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 6. `events/catalogue.ts` uses strict objects: a key Liwan adds to the snapshot makes every event `rejected`
    (`invalid_data`, answered 2xx, never retried) and every pulled item unparsable. The pull then records no success, so
    nothing restrictive applies (section 8). For the coordinator: a new snapshot key needs this schema changed first.
+   `lines[].options` was added that way: accepted here before Liwan sends it. Liwan must raise a subscription's `revision`
+   when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`). A bound row keeps the
+   stored snapshot, which grants the application whole; an unbound row takes the pulled body (section 16).
+   The same holds after Liwan is rolled back and forward again: each subscription
+   edited in between needs another `revision` bump, because the key that returns at an unchanged revision is a
+   `revision_conflict` and the `module_choice_withdrawn` hold stays. The catalog that declares the modules (`parent`) must be
+   published before any `options` are sent, not only `[]`: against one without `parent` keys an application has no modules,
+   so `['hr.leave']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
+   `catalog-sync` publishes the catalog before `control-api` starts (`deploy/release/README.md`, steps 7 and 8). A catalog
+   that turns a base feature into a module closes it for every stored line of that application whose `options` do not
+   list it. So publishing one is safe only when each of those lines already lists the key: Liwan lists it first, with a
+   revision bump, then the catalog is published. Nothing enforces this yet: the publication gate that does is added in the
+   next change.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -43,7 +56,8 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 ## 1. Model
 
 - One row per Liwan subscription (`billing_source_subscriptions`, key `snapshot.id`) holds the latest full snapshot and
-  its `revision`. A higher revision replaces it; an older or equal one changes nothing.
+  its `revision`. A higher revision replaces it; an older or equal one changes nothing,
+  except that a pulled body at an equal revision replaces that of an unbound row (section 16).
 - One function, `evaluateSubscription`, turns the stored snapshot into seam writes. Events, the pull, a pack credit, a
   handover, a manual activation and the periodic pass all end in that call; a second run changes nothing.
 - Permissive changes (activate, extend, add) apply at once. Restrictive changes (suspend, end) wait for a
@@ -307,6 +321,40 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
   published, apps, quantities: { users, storage_mb: base + lines + credited storage packs, extra_branches }, limits:
   platform_limits })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
   compiler is not copied.
+- Modules of an application. `lines[].options` is an optional array of feature keys: the full choice of modules for the
+  line's application. A module is a boolean of the catalog release that names a `parent`.
+  - Key absent: the application is granted whole, every selectable boolean. This is a bridge for a sender that does not
+    send the key yet; delete it, and make the key required, once Liwan always sends it.
+  - The bridge is one-way. While the applied release of this source names a module of the application closed, a line without
+    the key never opens it: `module_choice_withdrawn`, with the `app` and one such `feature`. The applied release stays, a
+    status change in the same revision still applies, and a revision that carries `options` clears the hold. While the hold
+    is open no new release is authored for the subscription, so its other changes, such as added users or a paid storage
+    pack, wait until it clears. A line that is gone closes the application with no hold. A choice of every module closes
+    none, so it is no different from the whole application. The guard reads the applied release and not a record of the
+    choice, which leaves four residuals:
+    - Compiles whole: a choice that was never delivered.
+    - Compiles whole: an application whose line was removed, that release applied, and the line then added again without
+      the key. This also happens when the removal is still queued as the line comes back: that revision is held, but the
+      queued release stays authorized, and once it is applied the next evaluation authors the application whole.
+    - Compiles whole: a delivered choice, then a manual grant that is applied, then the tenant handed back while the stored
+      snapshot has no key. The applied release is the manual writer's, so the guard ignores it.
+    - Held without a choice: a later catalog moves a key of an application the customer did not buy under one they own
+      whole, so the applied release shows the parent open and the key closed. Nothing opens or closes; a revision that
+      carries `options` clears it.
+
+    This rule, its residuals, its guard (`assertChoiceKept`) and its code are deleted with the bridge.
+  - Key present: the root and the other booleans that are not modules are granted as before, listed or not (naming one has
+    no effect and leaves the digest as it was), exactly the listed modules are granted, and every other module of the
+    application is an explicit `false` in the release. `[]` is the base alone.
+  - Two lines of one application grant the union of their options. When only some of them carry the key the choice is
+    refused: the whole application and a part of it cannot both be what was sold.
+  - Nothing is completed or dropped. A choice that cannot be granted as made is a refusal of section 6 step 5, with the
+    code and the `app`, `feature` and `needs` it is about in the issue: `module_unknown` (not a key of the release),
+    `module_of_other_app`, `feature_not_module` (a limit of the application), `module_parent_missing`,
+    `module_requirement_missing`, `module_choice_without_app` (non-empty options on a line that buys no
+    application), `module_choice_mixed`, `module_choice_withdrawn`.
+  - The step that completes a release at sending (`entitlements/required-features.ts`) opens only keys the release does
+    not name. A later catalog that makes a granted module require a closed one fails the delivery with `features_invalid`.
 - A pack code on a subscription line grants nothing and counts as unmapped there.
 - An unmapped code is never dropped and never granted. On a subscription: the entitlement of that snapshot is not
   authored (the tenant keeps what it runs), `hold='unmapped_code'`, issue `unmapped_code` with subject `code:<code>`.
@@ -356,8 +404,8 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
    is not active yet stops here too (section 16).
 3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
-5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit) sets
-   `hold='compile_refused'` with its code in the issue, stop.
+5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit, a refused
+   choice of modules) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
    - it is the digest of the tenant's applied release (of this source): revoke any unapplied release, fail its queued
      jobs, clear the hold, stop;

@@ -180,7 +180,7 @@ async function boundedResponseBody(body: ReadableStream<Uint8Array>): Promise<Bu
  * stores it in `event.context.tenant`; a dedicated release stores its own in `liwanRelease`), never a request header, so
  * a client cannot choose its own lane. Nothing here reads or trusts the request; a request the boundary did not bind to a
  * tenant (the shared public host, a plain dedicated deployment) shares the one unscoped lane. */
-function admissionTenant(event: H3Event): string {
+export function admissionTenant(event: H3Event): string {
   const bound = event.context?.tenant as { tenantId?: string } | null | undefined
   const release = event.context?.liwanRelease as { tenantId?: string } | undefined
   return bound?.tenantId ?? release?.tenantId ?? UNSCOPED_TENANT

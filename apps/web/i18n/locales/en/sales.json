@@ -782,6 +782,76 @@
         "cancelled": "Cancelled"
       },
       "cancelBlocked": "Goods of this order were delivered, so it cannot be cancelled."
+    },
+    "subscription": {
+      "title": "Subscription terms",
+      "open": "Subscription terms",
+      "cycleLabel": "Billing cycle",
+      "foundingEnds": "First billing day",
+      "adminName": "Administrator",
+      "adminLogin": "Administrator email",
+      "workspaceSlug": "Workspace address",
+      "openedSubscription": "Opened subscription",
+      "linesTitle": "Subscription lines",
+      "linesEmpty": "No product lines yet.",
+      "perCycleTaxExclusive": "per cycle ({cycle}), before tax",
+      "everyLineNote": "Every product line on this quotation is billed each cycle.",
+      "pdfHint": "The customer sees the billing cycle and the first billing day in the quotation PDF.",
+      "returnToDraftHint": "Return this quotation to draft first to edit or remove the subscription terms.",
+      "problemTitle": "The subscription cannot open now",
+      "cycle": {
+        "monthly": "Monthly",
+        "quarterly": "Quarterly",
+        "yearly": "Yearly"
+      },
+      "status": {
+        "founding": "Founding",
+        "active": "Active",
+        "suspended": "Suspended",
+        "ended": "Ended"
+      },
+      "form": {
+        "title": "Subscription terms",
+        "hint": "These terms open a subscription for the customer when the quotation is confirmed.",
+        "cycle": "Billing cycle",
+        "cycleHint": "How often the subscription is billed.",
+        "foundingEnds": "First billing day",
+        "foundingEndsHint": "The days before it are free. It cannot be before today.",
+        "adminName": "Administrator name",
+        "adminLogin": "Administrator email",
+        "adminLoginHint": "An email address of at most 100 characters.",
+        "workspaceSlug": "Workspace address (optional)",
+        "workspaceSlugHint": "Left empty, it is generated automatically.",
+        "save": "Save terms",
+        "saveError": "The subscription terms were not saved",
+        "remove": "Remove terms",
+        "removeConfirmTitle": "Remove subscription terms from this quotation?",
+        "removeConfirmHint": "The quotation becomes an ordinary quotation and will not open a subscription when confirmed.",
+        "removeConfirmAction": "Remove terms"
+      },
+      "reasons": {
+        "subscriptions_closed": "Subscriptions cannot be changed in your current plan.",
+        "currency": "The quotation must use the company's currency to open a subscription.",
+        "administrator_missing": "The workspace administrator details are missing or invalid. Save the subscription terms again.",
+        "seller_not_allowed": "The salesperson of this quotation cannot manage subscriptions in this company.",
+        "customer_unavailable": "The customer is not available to this salesperson for a subscription.",
+        "customer_has_live_subscription": "This customer already has a live subscription, and the setting allows one live subscription per customer.",
+        "no_product_line": "A subscription needs at least one product line on the quotation.",
+        "quantity_not_whole": "Subscription line quantities must be whole numbers.",
+        "price_negative": "A subscription cannot have a negative line price.",
+        "product_repeated": "A product is repeated in the lines. Each product appears only once in a subscription.",
+        "product_unavailable": "A line uses a product or variant that Subscriptions does not sell.",
+        "product_code_missing": "A product has no code. Add one from the products page and try again."
+      },
+      "errors": {
+        "cycle": "Choose a valid billing cycle.",
+        "founding_ends_on": "Choose a first billing day that is not before today.",
+        "admin_name": "Enter the administrator name, up to 200 characters.",
+        "admin_login": "Enter a valid email address of at most 100 characters.",
+        "workspace_slug": "3 to 30 characters: English letters and digits, with single hyphens between them, and not digits only.",
+        "beingConfirmed": "This order is being confirmed right now. Wait a moment and try again.",
+        "notOpened": "The order was not confirmed because the subscription could not be opened. Check the subscription terms and try again."
+      }
     }
   }
 }

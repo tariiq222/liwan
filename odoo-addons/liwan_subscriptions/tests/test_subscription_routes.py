@@ -20,7 +20,7 @@ SUMMARY_KEYS = {
 }
 DETAIL_KEYS = SUMMARY_KEYS | {
     'today', 'seller', 'admin', 'paid_until', 'anchor_date', 'grace_ends_on', 'suspension_ends_on', 'ended_on', 'delivery_state',
-    'delivery_reason', 'workspace_url', 'usage_reported_at', 'delivery_failed_at', 'refund_due_at', 'lines', 'charges', 'refund',
+    'delivery_reason', 'workspace_url', 'workspace_slug', 'usage_reported_at', 'delivery_failed_at', 'refund_due_at', 'lines', 'charges', 'refund',
     'settle_period', 'created_at',
 }
 

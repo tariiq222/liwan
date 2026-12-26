@@ -76,10 +76,11 @@ An active subscription whose coverage moves (a payment, a manual cover) stays ac
 | Cover by hand (reason, the period) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
 | Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused |
 | Change the cycle (reason, a new price per line) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
-| Edit administrator, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
+| Edit administrator, chosen address, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
 | Change the customer | always refused `customer_fixed` | | | |
 
-The administrator login and the external reference are fixed once `delivery_state` is `delivered`. A voided invoice leaves the
+The administrator login, the external reference and the chosen address (`workspace_slug`) are fixed once `delivery_state` is
+`delivered` (409 `conflict`, `frozen`). A voided invoice leaves the
 charge without a live invoice, so a founding subscription can still be corrected afterwards. Every seller action takes a
 reason, locks the row, performs the due timer step first and then judges the state as it is today. A refused action changes
 nothing.
@@ -97,7 +98,7 @@ written by a caller). Each bump stamps `revised_at` (UTC, to the second) in the 
 [Outbound events](#outbound-events)):
 
 - on the subscription: `external_ref`, `admin_name`, `admin_login`, `cycle`, `status`, `founding_ends_on`, `paid_until`,
-  `renewal_stopped`, `delivery_state` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
+  `renewal_stopped`, `delivery_state`, `workspace_slug` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
 - on its lines: a line added or removed, a changed quantity or free day (a price alone does not bump);
 - on its customer: `name`, `liwan_legal_name` (where the field exists), `vat`, `company_registry`, `street`, `city`, `zip`,
   `country_id`, `phone`, `email`, `image_1920`, `ref` bump every subscription of that customer, ended ones included;
@@ -114,9 +115,28 @@ The snapshot (`serializers/snapshot.py`, `dump_snapshot`) is the `SubscriptionSn
 (`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`), `cycle`, `status`, `founding_ends_on`,
 `renewal_date`, `covered_until`, `delivery_state`, the administrator, `customer` (`id` and `external_ref` = the partner's `ref`), the
 `company_profile` read from the customer (legal name only where the partner has the field, an address object or null, `logo_url`
-always null for now: no public image address exists), `revision` and `updated_at` (= `revised_at`, UTC with `Z`).
+below), `workspace_slug` only when an address was chosen, `revision` and `updated_at` (= `revised_at`, UTC with `Z`).
 `customer_portal_url` comes from the hook `_liwan_customer_portal_url()`, which answers `None` in this addon; the statement portal
 supplies the https address, and the contract allows null until then.
+
+## The workspace to be founded
+
+`models/subscription_workspace.py` holds what the control plane founds the workspace from. All of it is in the snapshot.
+
+- **The address** (`workspace_slug`): optional. Empty means the control plane generates one, and the snapshot then leaves the key out.
+  It is trimmed, lowercased and judged by its shape alone (422 `invalid` on `workspace_slug`); whether a name is reserved or taken
+  comes back as `delivery_reason` (`workspace_slug_unavailable`, `workspace_slug_invalid`). Whoever holds `subscriptions.manage` sets it
+  while `delivery_state` is not `delivered`. It is what the seller asked for, not where the workspace is: the control plane freezes the
+  address when it reserves the workspace, and Liwan still reads `pending` then. A later change is accepted here and moves nothing
+  there; the control plane only opens its issue `founding_changed`. The real address is `workspace_url`, once a delivery reported it.
+- **The administrator's login** is an email of at most 100 characters. An older login that is no email stays, and an edit that sends
+  it back unchanged passes.
+- **The logo** is the customer's image when it is a PNG or a JPEG. `logo_url` is the address of
+  `GET /api/v1/integration/subscriptions/<id>/logo` under `web.base.url`, else null. The snapshot judges the type by the smallest
+  stored size and decodes nothing, so a damaged file still has an address, and the route answers it with the 404. A change of
+  `web.base.url` raises no revision, so the address has to be right before a receiver is connected.
+- The `19.0.1.5.0` migration raises once the revision of every subscription whose customer has an image. It emits no event: the
+  feature counts as closed while its module is being upgraded. The `updated_since` pull brings the raised snapshots to a receiver.
 
 Registered with the integrations service: the event types `subscription.created`, `subscription.updated` and `subscription.ended`
 (owner `liwan_subscriptions`, feature `subscriptions.enabled`) and the key scopes `subscriptions.read`,
@@ -137,7 +157,7 @@ one exception is a privacy erase: the customer is anonymised in several writes a
 affected subscription afterwards, with the final revision and snapshot (the revisions in between are skipped), so no event
 carries what is half erased. The events stored before the erase are redacted by the integrations service: each type registers
 `SNAPSHOT_PERSONAL` (`models/integration_registry.py`), which replaces the customer reference, the company profile, the
-administrator and the portal address, and every event names the subscription's customer. The `19.0.1.3.0` migration links the
+administrator, the chosen address (where the event has one) and the portal address, and every event names the subscription's customer. The `19.0.1.3.0` migration links the
 events stored before it, and redacts those whose customer is gone or already erased. A
 write that changes nothing, a price alone, a usage report, a charge, the grace or suspension dates and the log do not bump.
 The snapshot is read with one elevated read (`subscription_events.py`): a customer edit or a product edit by a user who cannot read
@@ -145,7 +165,7 @@ subscriptions still bumps and emits, and the event reads the same whoever caused
 
 ## Machine write-back and pull
 
-All three are methods of `liwan.subscription` (`models/subscription_integration.py`) that the routes under
+All four are methods of `liwan.subscription` (`models/subscription_integration.py`, `models/subscription_workspace.py`) that the routes under
 `/api/v1/integration/subscriptions` call; none checks the caller (the key scope was checked) and none uses `sudo()`.
 
 | Method | Answer |
@@ -153,6 +173,7 @@ All three are methods of `liwan.subscription` (`models/subscription_integration.
 | `_liwan_apply_delivery(state, reported_at, reason=None, workspace_url=None)` | `{'applied': True, 'revision': n}` or `{'applied': False}` |
 | `_liwan_apply_usage(lines, reported_at)` | the same shape |
 | `_liwan_pull_snapshots(updated_since, after_id, limit)` | `(subscriptions, total)` |
+| `_liwan_logo()` | `(content type, bytes)`, written again without its metadata and at most 512 KiB, or None |
 
 - `reported_at` is a timezone-aware UTC datetime and counts to the second. The row is locked first. A report older than **or
   equal to** the stored one (`delivery_reported_at`, `usage_reported_at`; the two are independent) is ignored: nothing changes,
@@ -447,7 +468,7 @@ All models are company scoped except the settings (one per tenant).
   reads subscriptions), `external_ref` (unique among live subscriptions of a company), `admin_name`, `admin_login`,
   `currency_id`, `cycle`, `status`, `founding_ends_on`, `paid_until`, `renewal_stopped`, `anchor_date`, `grace_ends_on`,
   `suspension_ends_on`, `ended_on`, `delivery_state` (`pending`, `delivered`, `failed`), `delivery_reason`,
-  `delivery_reported_at`, `delivery_failed_at`, `refund_due_at`, `workspace_url`, `usage_reported_at`, `revision`, `revised_at`
+  `delivery_reported_at`, `delivery_failed_at`, `refund_due_at`, `workspace_url`, `workspace_slug`, `usage_reported_at`, `revision`, `revised_at`
   (the moment of the last bump), and the lines, charges and log.
   With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so concurrent creates in the tenant (any customer) take turns and the later one is retried on fresh data.
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
@@ -458,11 +479,11 @@ All models are company scoped except the settings (one per tenant).
 - `liwan.subscription.log`: append only, no exemption for anyone: `kind`, `from_status`, `to_status`, `old_date`, `new_date`,
   `detail`, `trigger` (`seller`, `timer`, `invoice_paid`, `system`), `reason` (required for a seller), `user_id`, `at`,
   `charge_id`, `invoice_id` (voided numbers), `revision_after`. Money edits keep their old and new values; an edit of the
-  administrator's name or login records only that it changed, so an erase leaves no personal value in the log.
+  administrator's name or login or of the address records only that it changed, so an erase leaves no personal value in the log.
 - `liwan.subscriptions.settings`: see below.
 
 A privacy export lists a customer's subscriptions; an erase is refused (409 `erase_incomplete`) while one is live and for the
-ended ones clears the administrator's name and login. The tenant export has one dataset per model.
+ended ones clears the administrator's name and login and the chosen address. The tenant export has one dataset per model.
 
 ## Settings
 
@@ -506,6 +527,6 @@ Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured
 
 ## Not built here
 
-- `customer_portal_url` (the hook answers `None` until the statement portal supplies it) and `logo_url`.
+- `customer_portal_url` (the hook answers `None` until the statement portal supplies it).
 - The 300-second bound on `reported_at` is the route's check, not the model's.
 - Adjustment charges and proration for a mid-cycle change.

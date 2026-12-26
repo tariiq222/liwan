@@ -8,7 +8,7 @@ const serve = (items: typeof subscriptionLog, total = items.length) => ({ msw: {
 const meta = {
   title: 'Subscriptions/SubscriptionsLog',
   component: SubscriptionsLog,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:94', 'سجل نشاط الاشتراك، الأحدث أولًا: ما حدث ومن فعله وسببه وقيمه القديمة والجديدة.'), ...serve(subscriptionLog) },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:95', 'سجل نشاط الاشتراك، الأحدث أولًا: ما حدث ومن فعله وسببه وقيمه القديمة والجديدة.'), ...serve(subscriptionLog) },
   args: { subscriptionId: 1 },
 } satisfies Meta<typeof SubscriptionsLog>
 export default meta

@@ -27,11 +27,15 @@ export default {
           // The runner passes the child only PATH/HOME/temp vars plus
           // command.env, so forward NUXT_* vars explicitly; unset ones keep
           // the nuxt.config.ts defaults.
-          env: Object.fromEntries(
-            Object.entries(process.env).filter(
-              ([k, v]) => k.startsWith('NUXT_') && v !== undefined,
-            ),
-          ) as Record<string, string>,
+          env: {
+            // No edge here and the runner navigates far faster than a person: raise the per-session request budget.
+            NUXT_SESSION_BUDGET_PER_MINUTE: '60000',
+            ...Object.fromEntries(
+              Object.entries(process.env).filter(
+                ([k, v]) => k.startsWith('NUXT_') && v !== undefined,
+              ),
+            ) as Record<string, string>,
+          },
           // First Nuxt dev compile can exceed the 60s default.
           startupTimeout: 180_000,
           reuseExisting: true,
