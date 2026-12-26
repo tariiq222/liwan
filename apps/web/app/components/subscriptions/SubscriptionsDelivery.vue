@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import type { Subscription } from '@liwan/contracts'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
-import { SUBSCRIPTION_DELIVERY_TONE } from '@/composables/subscriptions/subscriptionsStatus'
+import { SUBSCRIPTION_DELIVERY_REASONS, SUBSCRIPTION_DELIVERY_TONE } from '@/composables/subscriptions/subscriptionsStatus'
 
-// Where the customer's workspace stands (the delivery state the delivery side reported, its reason when it failed, the link to
+// Where the customer's workspace stands (the delivery state the delivery side reported, the reason while it is held or failed, the chosen address and the link to
 // the workspace once it exists) and whether a payment would be refunded today, with the reason the server gives. A failed
 // delivery says since when, and since when a refund is owed. Usage is what the workspace last reported, line by line; a limit
 // of zero is one never reported.
-const props = defineProps<{ subscription: Pick<Subscription, 'delivery_state' | 'delivery_reason' | 'workspace_url' | 'refund' | 'usage_reported_at' | 'delivery_failed_at' | 'refund_due_at' | 'lines'> }>()
+const props = defineProps<{ subscription: Pick<Subscription, 'delivery_state' | 'delivery_reason' | 'workspace_url' | 'workspace_slug' | 'refund' | 'usage_reported_at' | 'delivery_failed_at' | 'refund_due_at' | 'lines'> }>()
 const { t } = useI18n()
 // A link is shown only when it is an https address: the delivery side reports one, and anything else is plain text.
 const workspaceLink = computed(() => props.subscription.workspace_url?.startsWith('https://') ? props.subscription.workspace_url : null)
+const reason = computed(() => {
+  const code = props.subscription.delivery_reason
+  if (!code) return null
+  const known = SUBSCRIPTION_DELIVERY_REASONS.find(value => value === code)
+  return known ? t(`subscriptions.delivery.reasons.${known}`) : t('subscriptions.delivery.reasons.unknown', { code })
+})
 </script>
 
 <template>
@@ -20,7 +26,8 @@ const workspaceLink = computed(() => props.subscription.workspace_url?.startsWit
       <SharedStatusBadge :tone="SUBSCRIPTION_DELIVERY_TONE[props.subscription.delivery_state]" :label="t(`subscriptions.delivery.${props.subscription.delivery_state}`)" size="sm" data-testid="subscriptions-delivery-state" />
     </SharedPropertyRow>
     <SharedPropertyRow v-if="props.subscription.delivery_failed_at" :label="t('subscriptions.delivery.failedSince')" data-testid="subscriptions-delivery-failed-since"><bdi dir="ltr" class="tabular-nums">{{ formatDateTime(props.subscription.delivery_failed_at) }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow v-if="props.subscription.delivery_reason" :label="t('subscriptions.delivery.reason')" :value="props.subscription.delivery_reason" data-testid="subscriptions-delivery-reason" />
+    <SharedPropertyRow v-if="reason" :label="t('subscriptions.delivery.reason')" :value="reason" data-testid="subscriptions-delivery-reason" />
+    <SharedPropertyRow v-if="props.subscription.workspace_slug" :label="t('subscriptions.delivery.address')" data-testid="subscriptions-workspace-slug"><bdi dir="ltr">{{ props.subscription.workspace_slug }}</bdi></SharedPropertyRow>
     <SharedPropertyRow v-if="props.subscription.workspace_url" :label="t('subscriptions.delivery.workspace')">
       <a v-if="workspaceLink" :href="workspaceLink" target="_blank" rel="noopener noreferrer" class="text-primary hover:underline" dir="ltr">{{ workspaceLink }}</a>
       <bdi v-else dir="ltr">{{ props.subscription.workspace_url }}</bdi>

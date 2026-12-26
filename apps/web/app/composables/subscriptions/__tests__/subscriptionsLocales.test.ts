@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { SubscriptionCycleSchema, SubscriptionDeliveryStateSchema, SubscriptionLogKindSchema, SubscriptionLogRowSchema, SubscriptionRefundSchema, SubscriptionStatusSchema } from '@liwan/contracts'
 import { SUBSCRIPTION_ACTIONS } from '../subscriptionsActions'
 import { SUBSCRIPTION_FIELDS } from '../subscriptionsErrors'
-import { CHARGE_STANDING_TONE } from '../subscriptionsStatus'
+import { CHARGE_STANDING_TONE, SUBSCRIPTION_DELIVERY_REASONS } from '../subscriptionsStatus'
 
 const appRoot = resolve(import.meta.dirname, '../../../..')
 const read = (code: 'ar' | 'en') => JSON.parse(readFileSync(join(appRoot, `i18n/locales/${code}/subscriptions.json`), 'utf8')) as Record<string, unknown>
@@ -57,6 +57,7 @@ describe.each(['ar', 'en'] as const)('subscriptions %s messages', (locale) => {
       ...Object.keys(CHARGE_STANDING_TONE).map(value => `charges.standing.${value}`),
       ...SUBSCRIPTION_ACTIONS.flatMap(action => [`actions.${action}`, `panels.${action}.title`, `panels.${action}.confirm`]),
       ...SUBSCRIPTION_FIELDS.map(field => `errors.field.${field}`),
+      ...[...SUBSCRIPTION_DELIVERY_REASONS, 'unknown'].map(value => `delivery.reasons.${value}`),
     ].filter(key => !has(key))
     expect(missing).toEqual([])
   })
