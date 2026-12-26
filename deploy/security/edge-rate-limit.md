@@ -97,14 +97,13 @@ minute for each address, and the edge's memory for the zone, about 23 KB for eac
 
 Behind the shared stack's guard, a caller who never signed in gets no session cookie from Odoo's replies: not from the
 sign-in logo, the auth routes or sign-out. Odoo opens a session for anonymous callers too, and the guard drops it unless
-the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The only
-requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by design,
-demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed cookie
-keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The web server
-still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget of the client
-address in the web server, described below. After a sign-out the session file is gone, and Odoo keeps the presented id
-without sending a new cookie. Odoo issues a new id only when the file still exists but its token no longer checks (for
-example after a password change), and only on `auth='public'` or `auth='none'` routes; the guard seals that one too.
+the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The
+only requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by
+design, demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed
+cookie keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The
+web server still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget
+of the client address in the web server, described below. Odoo may set the cookie again on such a request (the bus
+handshake always does), and the guard seals that one too, for a new hour.
 
 The numbers come from measurement M1 (2026-12-25/26, a real browser on eleven staff pages, one account with many roles, no
 incoming live traffic):
