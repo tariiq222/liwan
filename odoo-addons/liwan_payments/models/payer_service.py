@@ -33,7 +33,7 @@ RECONCILE_BATCH = 50
 RECONCILE_OVERDUE_EVERY = 5
 RECONCILE_OVERDUE_INTERVAL = timedelta(hours=1)
 # A received payment not recorded on its document after this long needs a person (spec 5.2), and so does a recorded one whose
-# order still owes it something.
+# order still owes it something, and a refund that is not recorded or waits for its credit note.
 STUCK_AFTER = timedelta(hours=1)
 
 
@@ -60,10 +60,12 @@ def payment_stuck(transactions, now):
 
 def needs_a_person(now):
     """The payments received more than ``STUCK_AFTER`` ago that are not recorded yet, or that still wait for the confirmation of
-    their order, its invoice or what follows them."""
-    return Domain('state', '=', 'done') & Domain('last_state_change', '<', now - STUCK_AFTER) & (
+    their order, its invoice or what follows them; and those with a refund made as long ago that is not recorded yet, or that
+    waits for its credit note."""
+    waits = Domain('state', '=', 'done') & Domain('last_state_change', '<', now - STUCK_AFTER) & (
         Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False)
     )
+    return waits | Domain('child_transaction_ids', 'any', Domain('operation', '=', 'refund') & waits)
 
 
 def awaiting_gateway(transactions, now):

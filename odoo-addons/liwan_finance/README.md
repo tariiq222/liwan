@@ -987,21 +987,23 @@ attachments. Rejection or withdrawal releases it. The final decision does not po
 the current company policy, actual approvers, posting rights and accounting locks. Resetting a posted document to draft
 requires a new approval. Payroll documents are resumed only through the originating application.
 
-Recording a completed gateway refund requires `payments.refund` in the order's company. The refund service locks
-the order and checks the amount and replay rules before generating any credits. Only those new credit notes linked
-to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
-locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note. A refund is
-recorded although an invoice of its payment was cancelled; one that is a draft again refuses it (`not_posted`).
+One rule, `generated_document(move)` in `models/payment_transaction.py`, says which documents the payment flow posts without
+a person: without `finance.enabled`, a posting right, an approval request or segregation. A tenant with online payments and
+without Finance issues them too, whoever brings the money. The rule holds only while
+`liwan.payments.service._liwan_post_order_documents` posts the documents the flow just made, on that cursor, and ends with that
+call, a refused one included. The document is a draft without an approval request, of the company of its orders, which are
+online orders or staff quotations (`sale.order._liwan_invoices_receipts`). Every product line of an invoice, deposit lines
+included, comes from the lines of those orders; a credit note reverses a posted invoice of them. Accounting locks, VAT, ZATCA,
+exchange rate and asset checks still apply. Every other posting needs a person's right and approval: a staff draft of the same
+order posted meanwhile and a person's own credit note included. When the sales journal is not linked to ZATCA, the money is
+recorded and what waits keeps the cause `not_linked` (`liwan_payments`, "A receipt is always recorded").
 
 A captured gateway payment is always recorded, whatever became of the invoice it was paid for. One that was cancelled or went
 back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that
 invoice was booked on (`_liwan_payment_customer`), for staff to allocate or refund, and settles the draft when staff post it. Starting a payment of such an invoice is
-still refused.
-
-The invoice a gateway settlement generates needs neither `finance.enabled` nor a posting right, whoever brings the payment: a
-tenant with online payments and without Finance issues it on the gateway's own notification. Every other posting still needs both.
-When its sales journal is not linked to ZATCA, the payment is recorded and the receipt waits with the cause `not_linked`
-(`liwan_payments`, "A receipt is always recorded").
+still refused. A refund the gateway made is recorded the same way beside a draft or cancelled document, on the customer its
+payment is booked on; recording one requires `payments.refund` in the order's company. A document of another company than the
+refund's still refuses it (`not_posted`).
 
 `payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
 `draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended

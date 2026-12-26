@@ -194,7 +194,6 @@ class SaleOrder(models.Model):
         if not received:
             return
         subscription = self.liwan_subscription_id.with_env(received.env)._liwan_lock()
-        for transaction in received:
-            transaction._liwan_settle_own_refunds()
+        received._liwan_reconcile_own_refunds()
         received.payment_id.write({'liwan_subscription_id': subscription.id})
         subscription._liwan_receive_payment()

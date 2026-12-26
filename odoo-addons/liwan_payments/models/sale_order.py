@@ -162,6 +162,19 @@ class SaleOrder(models.Model):
         invoices, credit_notes = self._liwan_invoices_and_credit_notes()
         return sum(invoices.mapped('amount_total')) - sum(credit_notes.mapped('amount_total'))
 
+    def _liwan_creditable(self):
+        """What a refund of this order may still credit: what it invoiced above what it keeps, once it is cancelled."""
+        self.ensure_one()
+        return max(self._liwan_open_invoiced() - self.liwan_retained_amount, 0.0) if self.state == 'cancel' else 0.0
+
+    def _liwan_open_credit_notes(self, refund):
+        """The posted credit notes of these orders the customer was not paid yet, the oldest first, but none made for another
+        refund than ``refund``."""
+        notes = self.env['account.move'].union(*(order._liwan_invoices_and_credit_notes()[1] for order in self))
+        return notes.filtered(
+            lambda note: note.currency_id.compare_amounts(note.amount_residual, 0.0) > 0 and note.transaction_ids <= refund,
+        ).sorted('id')
+
     def _liwan_unpaid_invoices(self):
         """The posted customer invoices of this order that still owe something, the oldest first."""
         return self._liwan_invoices_and_credit_notes()[0].filtered(
@@ -202,11 +215,18 @@ class SaleOrder(models.Model):
         self.flush_recordset(['liwan_finish_revision'])
 
     def _liwan_receipts(self):
-        """The recorded payments of this order alone, the oldest first."""
-        self.ensure_one()
+        """The recorded payments of this order alone (of exactly these orders, for a payment of several), the oldest first."""
         return self.transaction_ids.filtered(
             lambda tx: tx._liwan_is_receipt() and tx.payment_id and tx.sale_order_ids == self,
         ).sorted('id')
+
+    def _liwan_recorded_refunds(self):
+        """The recorded refunds of the payments of these orders, the oldest first: a list, since the parts one gateway refund took
+        from several payments are one refund. They share its reference and its whole amount, which staff record once."""
+        parts = self.transaction_ids._liwan_done_refunds().filtered('payment_id').sorted('id')
+        return list(parts.grouped(
+            lambda tx: (tx.provider_reference, tx.liwan_refund_amount) if tx.liwan_refund_amount else tx.id,
+        ).values())
 
     def _liwan_invoices_receipts(self):
         """Extension point: whether each receipt of this order gets its invoice here, as those of an online order do."""
