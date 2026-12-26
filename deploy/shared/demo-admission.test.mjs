@@ -47,7 +47,7 @@ async function slowGuard(t) {
     req.once('end', () => { if (req.headers['x-test-hang']) hung.push(res); else res.end('ok') })
   })
   const backendUrl = await listen(backend)
-  const guard = createGuard({ registryPath: publish('registry.json', tenant), demoRegistryPath: publish('demo-registry.json', demo), proxyToken: token, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const guard = createGuard({ registryPath: publish('registry.json', tenant), demoRegistryPath: publish('demo-registry.json', demo), proxyToken: token, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { mock.timers.reset(); for (const server of [guard, backend]) { server.closeAllConnections(); server.close() } })
   const send = ({ host, path, headers, method = 'POST' }, { hang = false, timeout = 0 } = {}) => new Promise((resolve, reject) => {

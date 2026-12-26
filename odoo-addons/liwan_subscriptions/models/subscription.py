@@ -135,6 +135,8 @@ class LiwanSubscription(models.Model):
     # ``_liwan_held_payments``, which never trusts the cache.
     open_payment = fields.Boolean(compute='_compute_held_payments', compute_sudo=True)
     prepaid_charge_ids = fields.Many2many('liwan.subscription.charge', compute='_compute_held_payments', compute_sudo=True)
+    # The last turn in the hourly run of the timers: bookkeeping of ``_liwan_visit_in_turn`` alone, which writes it in SQL.
+    timers_visited_at = fields.Datetime(readonly=True, copy=False, groups=fields.NO_ACCESS)
     line_ids = fields.One2many('liwan.subscription.line', 'subscription_id')
     charge_ids = fields.One2many('liwan.subscription.charge', 'subscription_id')
     log_ids = fields.One2many('liwan.subscription.log', 'subscription_id')
@@ -165,6 +167,7 @@ class LiwanSubscription(models.Model):
     _status_founding_ends_on = models.Index('(status, founding_ends_on)')
     _status_paid_until = models.Index('(status, paid_until)')
     _revised_at_id = models.Index('(revised_at, id)')
+    _live_timers_visited_at = models.Index("(timers_visited_at NULLS FIRST, id) WHERE status <> 'ended'")
 
     @api.constrains('partner_id', 'company_id')
     def _check_partner_company(self):
@@ -255,6 +258,9 @@ class LiwanSubscription(models.Model):
         result = super().write(vals)
         if 'delivery_state' in vals:
             self._liwan_follow_delivery_clock()
+        if vals.get('delivery_failed_at'):
+            # The failure that wakes the timers is told by the pass that goes on now, also after this row had its turn.
+            self._liwan_visit_first('timers_visited_at')
         if watched:
             changed = self.filtered(lambda subscription: tuple(subscription[name] for name in watched) != before[subscription.id])
             # Only the revision in which the status became ``ended`` says so; a later one of an ended row is an update.

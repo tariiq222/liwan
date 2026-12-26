@@ -81,7 +81,7 @@ async function fixture(mode: 'shared' | 'dedicated') {
   const webUrl = await listen(web)
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'r1', odooUrl, webUrl, wsUrl: odooUrl } } }))
   const guard = track(mode === 'shared'
-    ? shared.createGuard({ registryPath, proxyToken: token, keys, activeKid: 'test', odooUrl, webUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
+    ? shared.createGuard({ registryPath, proxyToken: token, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
     : dedicated.createDedicatedGuard({ bindingPath: join(root, 'binding.json'), releaseRoutesDir: root, proxyToken: token, releaseAssetsDir: undefined }))
   guardUrl = await listen(guard)
   const issuedCookies = new Map<string, string>()

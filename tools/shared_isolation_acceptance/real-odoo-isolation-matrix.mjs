@@ -224,7 +224,7 @@ test('real-Odoo ten-tenant isolation matrix: dbfilter-selected live Odoo behind 
   await waitHealthy()
   console.log('Live Odoo process healthy, serving all 10 tenant databases via dbfilter')
 
-  const guard = createGuard({ registryPath: registry, proxyToken: token, keys, activeKid: 'test', odooUrl: `http://127.0.0.1:${odooPort}`, webUrl: `http://127.0.0.1:${webPort}` })
+  const guard = createGuard({ registryPath: registry, proxyToken: token, keys, activeKid: 'test', odooUrl: `http://127.0.0.1:${odooPort}`, webUrl: `http://127.0.0.1:${webPort}`, wsUrl: `http://127.0.0.1:${odooPort}` })
   const guardPort = await new Promise((resolvePort) => { guard.listen(0, '127.0.0.1', () => resolvePort(guard.address().port)) })
   resources.guard = guard
 
