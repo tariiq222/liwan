@@ -95,15 +95,16 @@ verifies the cookie's signature, tenant and expiry before it forwards, answers 4
 request reaches neither Nuxt nor Odoo. What a forger can spend is the guard's signature check and audit line, 3,000 times a
 minute for each address, and the edge's memory for the zone, about 23 KB for each address that fills it.
 
-A caller who never signed in gets no session cookie from Odoo's replies: not from the sign-in logo, the auth routes or
-sign-out. Odoo opens a session for anonymous callers too, and the guard drops it unless the request carried a cookie that
-passes its check, or is the web server's own `POST /web/session/authenticate`. The only requests without a cookie that are
-answered with one are `POST /api/auth/login` with the right password and, by design, demo entry
-(`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed cookie that a caller
-holds stays valid for up to an hour (24 hours on a demo) after its Odoo session ended. A request that carries it passes the
-guard, gets the fresh session Odoo opens sealed in turn, and reaches the web server, which has to ask Odoo whether that
-session is signed in. What bounds those questions is the check budget of the client address in the web server, described
-below.
+Behind the shared stack's guard, a caller who never signed in gets no session cookie from Odoo's replies: not from the
+sign-in logo, the auth routes or sign-out. Odoo opens a session for anonymous callers too, and the guard drops it unless
+the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The only
+requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by design,
+demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed cookie
+keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The web server
+still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget of the client
+address in the web server, described below. After a sign-out the session file is gone, and Odoo keeps the presented id
+without sending a new cookie. Odoo issues a new id only when the file still exists but its token no longer checks (for
+example after a password change), and only on `auth='public'` or `auth='none'` routes; the guard seals that one too.
 
 The numbers come from measurement M1 (2026-12-25/26, a real browser on eleven staff pages, one account with many roles, no
 incoming live traffic):
@@ -302,6 +303,6 @@ with one tenant) with independent socket peers: spoofed and Connection-nominated
 the 20-per-minute credential budget is aggregate across Nuxt and Odoo paths and path aliases, and the email-code and
 remembered-device sign-in works through the edge. A flood with a forged session cookie gets the guard's 403 up to the budget and
 the edge's 429 above it, and makes no call to Odoo. An anonymous request for the sign-in logo or a sign-in call gets no
-session cookie, a look-alike of the session cookie's name counts as no session, and sign-out answers only a cleared
-cookie. It publishes no host ports. The web tests exercise actual login/TOTP
+session cookie, a signed-in call still answers when a look-alike of the session cookie's name travels beside the pair,
+and sign-out answers only a cleared cookie. It publishes no host ports. The web tests exercise actual login/TOTP
 handlers and observe the receiving HTTP wire.

@@ -9,7 +9,9 @@ import {
 } from 'h3'
 
 // Every flow that gives a browser a session, on the wire: browser -> real shared guard -> real tenant boundary, auth handlers
-// and API proxy -> real guard -> an Odoo stub that, like Odoo, answers EVERY request with a session cookie of its own.
+// and API proxy -> real guard -> an Odoo stub that answers every request it serves with a session cookie of its own. Odoo sets
+// none on a raised error or a `save_session=False` route; the stub sends one anyway, the hard case for the guard. Only the
+// refused sign-out answers as Odoo does.
 type Answer = { status: number; headers: http.IncomingHttpHeaders; cookies: string[]; body: any }
 type State = 'pending' | 'signed' | 'anonymous'
 
@@ -43,7 +45,7 @@ const open = (state: State) => { const sid = `${state}-sid-${++serial}`; session
 const sessionLine = (sid: string) => `session_id=${sid}; Path=/; HttpOnly; Max-Age=604800`
 const pairOf = (cookie: string, name: string) => cookie.split(';').map(part => part.trim()).find(part => part.startsWith(`${name}=`))?.slice(name.length + 1)
 
-/** The stub's one rule: a request that names a session it knows keeps it, any other one is handed a fresh anonymous one. */
+/** The stub's cookie rule: a request that names a session it knows keeps it, any other one is handed a fresh anonymous one. */
 function odooAnswer(method: string, path: string, cookie: string, body: string): { status: number; body: unknown; cookies: string[] } {
   const held = pairOf(cookie, 'session_id') ?? ''
   const route = path.split('?')[0]!
@@ -60,7 +62,12 @@ function odooAnswer(method: string, path: string, cookie: string, body: string):
     if (JSON.parse(body).params.password !== PASSWORD) return reply(200, { jsonrpc: '2.0', error: { code: 200, message: 'Odoo Server Error', data: { name: 'odoo.exceptions.AccessDenied' } } }, open('anonymous'))
     return reply(200, { jsonrpc: '2.0', result: { uid: null } }, open('pending'))
   }
-  if (route === '/web/session/destroy') { sessions.delete(held); return reply(200, { jsonrpc: '2.0', result: true }, open('anonymous')) }
+  if (route === '/web/session/destroy') {
+    // `auth='user'`: without a signed-in session Odoo raises, which is a JSON-RPC error on HTTP 200 and sets no cookie.
+    if (sessions.get(held) !== 'signed') return { status: 200, body: { jsonrpc: '2.0', error: { code: 100, message: 'Odoo Session Expired', data: { name: 'odoo.http.SessionExpiredException' } } }, cookies: [] }
+    sessions.delete(held)
+    return reply(200, { jsonrpc: '2.0', result: true }, open('anonymous'))
+  }
   if (route.startsWith('/api/v1/auth/')) {
     if (sessions.get(held) !== 'pending') return reply(401, { code: 'no_pending_login', message: 'x' })
     if (route === '/api/v1/auth/channels') return reply(200, { channels: ['email'], sms_available: false, has_mobile: false, has_email: true })
@@ -321,10 +328,17 @@ describe('flows that give a browser a session', () => {
     expect(sessions.has(sid)).toBe(false)
   })
 
-  it.each([['no cookie', ''], ['a rejected envelope', '__Host-session_id=garbled']])('sign-out with %s issues nothing', async (_name, cookie) => {
-    const answer = await new Browser().send('POST', '/api/auth/logout', { body: {}, cookie })
-    expect(answer.status).toBe(204)
-    for (const line of sessionLines(answer)) expect(line).toMatch(/^__Host-session_id=;.*Max-Age=0/)
+  it.each([
+    ['no cookie', '', []],
+    ['a rejected envelope', 'garbled', [CLEARED]],
+  ])('sign-out with %s is refused by Odoo and issues nothing', async (_name, held, cleared) => {
+    const browser = new Browser()
+    if (held) browser.jar.set('__Host-session_id', held)
+    const answer = await browser.logout()
+    expect(answer.status).toBe(502)
+    expect(calls.map(call => call.path)).toEqual(['/web/session/destroy'])
+    expect(sessionLines(answer)).toEqual(cleared)
+    expect(browser.jar.size).toBe(0)
   })
 
   it.each([
