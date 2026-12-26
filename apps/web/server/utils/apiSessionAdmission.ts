@@ -1,8 +1,9 @@
 import http from 'node:http'
 import https from 'node:https'
 import { createHash } from 'node:crypto'
-import { createError, getCookie, type H3Event } from 'h3'
-import { readBoundedInteger } from './bufferAdmission.mjs'
+import { createError, getCookie, setResponseHeader, type H3Event } from 'h3'
+import { createSessionBudget } from './apiSessionBudget'
+import { hasObservableOutput, readBoundedInteger } from './bufferAdmission.mjs'
 import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
 // Session IDs are opaque, not proof of authentication. Validate unknown IDs with a
@@ -26,6 +27,13 @@ const rejected = new Map<string, { until: number, code?: NamedRefusal }>()
 // timer drift, so a steadily polling session is probed at most once per lifetime instead of on every poll.
 const MAX_VERIFIED = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_CACHE_SIZE', fallback: 512, min: 64, max: 65_536 })
 const MAX_REJECTED = 128
+// Only a session that passed verification is charged, so a forged cookie never creates an entry. The key can only raise the
+// budget, for test stacks that run without an edge; a deployment leaves it unset.
+const DEFAULT_BUDGET_PER_MINUTE = 300
+const BUDGET_PER_MINUTE = readBoundedInteger(process.env, { name: 'NUXT_SESSION_BUDGET_PER_MINUTE', fallback: DEFAULT_BUDGET_PER_MINUTE, min: DEFAULT_BUDGET_PER_MINUTE, max: 60_000 })
+if (BUDGET_PER_MINUTE !== DEFAULT_BUDGET_PER_MINUTE) console.warn(`[session-admission] per-session request budget raised to ${BUDGET_PER_MINUTE} a minute (default ${DEFAULT_BUDGET_PER_MINUTE})`)
+const budget = createSessionBudget({ capacity: BUDGET_PER_MINUTE, refillPerSecond: BUDGET_PER_MINUTE / 60, maxSessions: MAX_VERIFIED })
+const BUDGET_RETRY_SECONDS = 1
 const TTL_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TTL_MS', fallback: 45_000, min: 1_000, max: 60_000 })
 const REJECTED_TTL_MS = 5_000
 // The default assumes two Odoo HTTP workers: one stays available for verified application
@@ -48,6 +56,7 @@ const unavailable = () => createError({ statusCode: 503, data: { code: 'session_
 const required = () => createError({ statusCode: 401, data: { code: 'session_required', message: 'A valid session is required.' } })
 const refused = (code: NamedRefusal) => createError({ statusCode: 403, data: { code, message: NAMED_REFUSALS[code] } })
 const busy = () => createError({ statusCode: 429, data: { code: 'session_admission_busy', message: 'Session validation is busy. Try again shortly.' } })
+const overBudget = () => createError({ statusCode: 429, data: { code: 'rate_limited', message: 'Too many requests. Try again shortly.' } })
 
 function remember<T>(cache: Map<string, T>, max: number, key: string, value: T) {
   if (cache.size >= max) cache.delete(cache.keys().next().value!)
@@ -92,14 +101,29 @@ function readRefusal(response: http.IncomingMessage): Promise<NamedRefusal | fal
   })
 }
 
-/** Only the request that owns a cold probe may consume its identity response. Coalesced
- * callers share admission, never application data; the TTL stores no identity or capabilities. */
+const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+
+/** Admits a request of a verified session and charges it once to that session's budget. The refusal
+ * comes before the caller takes any body or response credit. A call made inside this process (server
+ * rendering) never passed the edge, so it is verified but not charged. */
 export async function requireApiSession(event: H3Event, upstream: string, binding: Record<string, string>, identityHeaders?: Record<string, string>): Promise<Response | undefined> {
-  let identity: Response | undefined
   const session = getCookie(event, 'session_id')?.trim()
   if (!session || session.length > 1024) throw required()
   const identityBinding = Object.fromEntries(Object.entries(binding).filter(([name]) => name !== 'x-liwan-release-admission'))
-  const key = createHash('sha256').update(JSON.stringify([upstream, identityBinding, session])).digest('hex')
+  const identity = await verifySession(digest([upstream, identityBinding, session]), session, upstream, binding, identityHeaders)
+  // The tenant host is the only binding field here: the client address, the tenant revision and the release may change
+  // while the session stays the same, and must not hand it a fresh budget; neither may another spelling of the host.
+  if (hasObservableOutput(event.node.res) && !budget.charge(digest([upstream, binding.host?.toLowerCase() ?? '', session]))) {
+    setResponseHeader(event, 'retry-after', BUDGET_RETRY_SECONDS)
+    throw overBudget()
+  }
+  return identity
+}
+
+/** Only the request that owns a cold probe may consume its identity response. Coalesced
+ * callers share admission, never application data; the TTL stores no identity or capabilities. */
+async function verifySession(key: string, session: string, upstream: string, binding: Record<string, string>, identityHeaders?: Record<string, string>): Promise<Response | undefined> {
+  let identity: Response | undefined
   if ((verified.get(key) ?? 0) > Date.now()) return
   verified.delete(key)
   const refusal = rejected.get(key)

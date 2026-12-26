@@ -187,7 +187,7 @@ function disconnected(req, res) { return req.aborted || (res.destroyed && !res.w
 
 /** Nitro's in-process fetch answers with a socketless node-mock-http response that never reports settled output, so only a real ServerResponse is awaited.
  * @param {import('node:http').ServerResponse} res */
-const hasObservableOutput = res => res instanceof ServerResponse
+export const hasObservableOutput = res => res instanceof ServerResponse
 
 /** @typedef {keyof typeof POOL_LIMITS} AdmissionPool */
 
