@@ -5,7 +5,13 @@ the same VAT number and the same commercial registration.
 Stock names the company of the document alone, which for a branch is not the taxpayer registered with ZATCA. The stock
 overrides below and when to remove them are entry 10 of ``docs/odoo-update-assessment.md``, section 9.
 """
+import re
+
+from lxml import etree
+
 from odoo import api, fields, models
+
+from odoo.addons.liwan_finance.serializers.zatca import zatca_document
 
 # Set around the stock code that writes the seller into a QR code: there ``res.company.display_name`` is the seller name.
 SELLER_NAME_CONTEXT = 'liwan_zatca_seller_name'
@@ -16,11 +22,15 @@ MAX_QR_VALUE_BYTES = 255
 CSR_TEXT_KEYS = ('org_unit_name', 'org_name', 'common_name', 'state_name', 'locality_name', 'location', 'industry')
 MAX_CSR_VALUE_BYTES = 64
 COMMERCIAL_REGISTRATION_SCHEME = 'CRN'
+# What continues a word: the letters and digits, and the Arabic vowel marks, which a word class leaves out.
+WORD_CHARACTER = r'[\w\u064b-\u0652\u0670]'
 
 
 def cut_to_bytes(text, limit):
-    """``text`` when its UTF-8 form fits in ``limit`` bytes, else its start, without a split character or a trailing space."""
-    encoded = text.encode()
+    """``text`` when its UTF-8 form fits in ``limit`` bytes, else its start, without a split character or a trailing space.
+
+    An empty value, which stock gives for a missing address part, comes back as it is."""
+    encoded = (text or '').encode()
     return text if len(encoded) <= limit else encoded[:limit].decode(errors='ignore').rstrip()
 
 
@@ -48,10 +58,13 @@ class ResCompany(models.Model):
                 company.display_name = company._liwan_seller_name()
 
     def _liwan_seller_name(self):
-        """The seller a sales document of this company names: the head office, then the branch unless its name says both."""
+        """The seller a sales document of this company names: the head office, then the branch unless its name says both.
+
+        The name of the root counts in whole words: a branch called PLACE does not name the root ACE."""
         self.ensure_one()
         root_name = self.liwan_establishment_name
-        name = self.name if root_name in self.name else f'{root_name} - {self.name}'
+        named = re.search(f'(?<!{WORD_CHARACTER}){re.escape(root_name)}(?!{WORD_CHARACTER})', self.name)
+        name = self.name if named else f'{root_name} - {self.name}'
         return cut_to_bytes(name, MAX_QR_VALUE_BYTES)
 
     def _liwan_seller_identifier(self):
@@ -73,8 +86,27 @@ class ResCompany(models.Model):
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
+    @api.depends('edi_document_ids.state', 'edi_document_ids.attachment_id')
     def _compute_qr_code_str(self):
-        super(AccountMove, self.with_context(**{SELLER_NAME_CONTEXT: True}))._compute_qr_code_str()
+        """A document ZATCA accepted keeps the QR code it was accepted with. Stock does so for a standard invoice only and
+        builds the code of a simplified one again from the data of today."""
+        others = self.browse()
+        for move in self:
+            if code := move._liwan_accepted_qr_code():
+                move.l10n_sa_qr_code_str = code
+            else:
+                others |= move
+        super(AccountMove, others.with_context(**{SELLER_NAME_CONTEXT: True}))._compute_qr_code_str()
+
+    def _liwan_accepted_qr_code(self):
+        """The QR code inside the stored XML that ZATCA accepted for this document, ``None`` for any other document."""
+        self.ensure_one()
+        document = zatca_document(self)
+        accepted_xml = document.state == 'sent' and document.attachment_id.with_context(bin_size=False).raw
+        if self.state == 'draft' or not accepted_xml:
+            return None
+        nodes = etree.fromstring(accepted_xml).xpath('//*[local-name()="ID"][text()="QR"]/following-sibling::*/*')
+        return nodes[0].text if nodes else None
 
 
 class AccountJournal(models.Model):

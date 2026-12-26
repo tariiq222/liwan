@@ -1355,7 +1355,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 44,
+      "line": 54,
       "class": "ResCompany",
       "model": "res.company",
       "method": "_compute_display_name",
@@ -1376,7 +1376,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 76,
+      "line": 90,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_qr_code_str",
@@ -1408,7 +1408,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 83,
+      "line": 115,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_l10n_sa_prepare_compliance_xml",
@@ -1427,7 +1427,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 92,
+      "line": 124,
       "class": "AccountEdiXmlUbl21Zatca",
       "model": "account.edi.xml.ubl_21.zatca",
       "method": "_get_party_node",
@@ -1455,7 +1455,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 112,
+      "line": 144,
       "class": "CertificateCertificate",
       "model": "certificate.certificate",
       "method": "_l10n_sa_get_csr_vals",

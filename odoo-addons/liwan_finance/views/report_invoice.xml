@@ -8,14 +8,15 @@
         </xpath>
     </template>
 
-    <!-- The seller of the document as its XML and QR code name it. Stock prints an identifier the company filled in, never
-         the commercial registration that stands in for it. -->
+    <!-- The seller of a sales document as its XML and QR code name it. Stock prints an identifier the company filled in,
+         never the commercial registration that stands in for it, and labels it in the language of the caller. The
+         layout runs before "o" takes the language of the document, so the label asks for it. -->
     <template id="report_invoice_document_zatca_seller" inherit_id="l10n_sa.l10n_sa_report_invoice_document">
-        <xpath expr="//t[@t-set='additional_address_sa']" position="replace">
-            <t t-if="o.company_id.country_id.code == 'SA'">
+        <xpath expr="//t[@t-set='additional_address_sa']" position="after">
+            <t t-if="o.company_id.country_id.code == 'SA' and o.is_sale_document()">
                 <t t-set="zatca_seller_name" t-value="o.company_id._liwan_seller_name()"/>
                 <t t-set="zatca_seller_identifier" t-value="o.company_id._liwan_seller_identifier()"/>
-                <t t-set="zatca_seller_schemes" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.env))"/>
+                <t t-set="zatca_seller_schemes" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.with_context(lang=lang).env))"/>
                 <t t-set="additional_address_sa">
                     <li t-if="all(zatca_seller_identifier)">
                         <span t-out="zatca_seller_schemes[zatca_seller_identifier[0]]"/>:

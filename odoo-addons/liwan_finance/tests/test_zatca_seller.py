@@ -16,7 +16,13 @@ from odoo.service import common as service_common
 from odoo.tests import new_test_user, tagged
 
 from .write_common import INVOICES, PASSWORD
-from .zatca_common import BUYER_VAT, SELLER_VAT, FakeZatca, LiwanZatcaCase
+from .zatca_common import (
+    BUYER_VAT,
+    SELLER_VAT,
+    FakeZatca,
+    LiwanZatcaCase,
+    unreachable,
+)
 from odoo.addons.l10n_sa_edi.models.account_edi_xml_ubl_21_zatca import (
     AccountEdiXmlUbl_21Zatca as StockXml,
 )
@@ -44,6 +50,9 @@ SELLER_NAME_NODES = (
 # Over the 64 bytes of a certificate value and under the 255 of a QR code value: an Arabic letter takes two.
 LONG_ARABIC_NAME = 'شركة الأفق الأزرق للمقاولات العامة والتجارة والتشغيل والصيانة المحدودة'
 REASON = 'BR-KSA-17-reason-1'
+QR_PATH = '//*[local-name()="ID"][text()="QR"]/following-sibling::*/*'
+SIMULATION_PATH = '/e-invoicing/simulation/'
+SANDBOX_PATH = '/e-invoicing/developer-portal/'
 
 
 def qr_tags(code):
@@ -57,11 +66,15 @@ def qr_tags(code):
 
 
 class ComplianceGateway(FakeZatca):
-    """The fake gateway that also keeps the certificate requests and the compliance files it receives."""
+    """The fake gateway that also keeps the certificate requests and the compliance files it receives, and answers the
+    simulation like the sandbox."""
 
     def __init__(self):
         super().__init__()
         self.requests, self.compliance_files = [], []
+
+    def __call__(self, method, url, data=None, **kwargs):
+        return super().__call__(method, url.replace(SIMULATION_PATH, SANDBOX_PATH), data=data, **kwargs)
 
     def _ccsid(self, body):
         self.requests.append(x509.load_pem_x509_csr(base64.b64decode(json.loads(body)['csr'])))
@@ -117,8 +130,8 @@ class ZatcaSellerCase(LiwanZatcaCase):
     def work_in(self, company):
         self.login_as(self.members[company].login)
 
-    def member_env(self, company):
-        return self.env(user=self.members[company], context={'allowed_company_ids': company.ids, 'lang': 'en_US'})
+    def member_env(self, company, lang='en_US'):
+        return self.env(user=self.members[company], context={'allowed_company_ids': company.ids, 'lang': lang})
 
     def link(self, company):
         """Onboard the sales journal of ``company`` as its own manager."""
@@ -164,9 +177,9 @@ class ZatcaSellerCase(LiwanZatcaCase):
         identifiers = node.xpath('cac:PartyIdentification/cbc:ID', namespaces=namespaces)
         return names, vat_numbers, {item.get('schemeID'): item.text for item in identifiers}
 
-    def letterhead(self, move):
+    def letterhead(self, move, lang='en_US'):
         """The lines of the company block in the print of ``move``, rendered for the manager of its company, and the page text."""
-        reports = self.member_env(move.company_id)['ir.actions.report']
+        reports = self.member_env(move.company_id, lang)['ir.actions.report']
         content, _type = reports._render_qweb_pdf('account.account_invoices', move.ids)
         page = html.fromstring(content)
         lines = page.xpath('//ul[@name="company_address_list"]/li')
@@ -189,6 +202,20 @@ class ZatcaSellerCase(LiwanZatcaCase):
     def assert_qr(self, code, seller):
         tags = qr_tags(code)
         self.assertEqual((tags[1], tags[2]), (seller.encode(), SELLER_VAT.encode()))
+
+    def assert_compliance_files(self, seller):
+        """The six files of the last onboarding name ``seller``, and so do the QR codes of the simplified ones."""
+        files, codes = self.zatca.compliance_files, []
+        self.assertEqual(len(files), 6)
+        for xml in files:
+            names = self.party(xml)[0]
+            self.assertEqual((names[0], names[2]), (seller, seller))
+            if xml.xpath('//*[local-name()="InvoiceTypeCode"]')[0].get('name').startswith('02'):
+                codes.append(xml.xpath(QR_PATH)[0].text)
+        self.assertEqual(len(codes), 3)
+        for code in codes:
+            self.assert_qr(code, seller)
+        files.clear()
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -216,7 +243,7 @@ class TestZatcaSeller(ZatcaSellerCase):
                         self.assert_xml(xml, seller, registry)
                         self.assert_print(move, seller, registry)
                         if partner == self.b2c_buyer:
-                            embedded = xml.xpath('//*[local-name()="ID"][text()="QR"]/following-sibling::*/*')[0].text
+                            embedded = xml.xpath(QR_PATH)[0].text
                             self.assertEqual(embedded, move.l10n_sa_qr_code_str)
                             self.assert_qr(embedded, seller)
                         else:
@@ -243,9 +270,18 @@ class TestZatcaSeller(ZatcaSellerCase):
         self.env.invalidate_all()
         self.assertEqual(companies.browse(self.nested.id)._liwan_seller_name(), f'{ROOT} - {NESTED}')
 
-    def test_a_branch_whose_name_holds_the_name_of_the_root_is_named_once(self):
-        self.branch.name = f'{ROOT}, Jeddah'
-        self.assertEqual(self.branch._liwan_seller_name(), f'{ROOT}, Jeddah')
+    def test_a_branch_is_named_alone_only_when_its_name_holds_the_name_of_the_root_in_whole_words(self):
+        cases = (
+            ('ACE', 'ACE Mall', True), ('ACE', 'Mall of ACE', True), ('ACE', 'Mall (ACE), Jeddah', True), ('ACE Co.', 'ACE Co. Jeddah', True),
+            ('ACE', 'PLACE Mall', False), ('ACE', 'ACES', False), ('ACE', 'ACE2', False),
+            ('نور', 'نور - جدة', True), ('نور', 'فرع نور، جدة', True),
+            ('نور', 'فرع نورة', False), ('نور', 'فرع النور', False), ('نور', 'فرع نورَة', False),
+        )
+        for root, branch, alone in cases:
+            with self.subTest(root=root, branch=branch):
+                self.company.name, self.branch.name = root, branch
+                self.assertEqual(self.branch._liwan_seller_name(), branch if alone else f'{root} - {branch}')
+                self.assertEqual(self.company._liwan_seller_name(), root)
 
     def test_renaming_the_root_reaches_every_branch(self):
         archived = self._branch('Closed Branch', self.company, '1010000003')
@@ -267,8 +303,10 @@ class TestZatcaSeller(ZatcaSellerCase):
         first = self.move(self.sale_invoice(self.b2c_buyer))
         self._journal(self.branch, 'sale').edi_format_ids = [Command.link(self.zatca_format.id)]
         self.link(self.branch)
+        # Signed and sent without an answer: the code of a phase 2 document that is still built from the present data.
+        self.zatca.answers['invoices/reporting/single'] = unreachable
         document = self.sale_invoice(self.b2c_buyer)
-        self.assertEqual(self.submit(document).json()['state'], 'accepted')
+        self.assertRefused(self.submit(document), 502, 'zatca_unavailable')
         for move, count in ((first, 5), (self.move(document), 9)):
             with self.subTest(tags=count):
                 with patch.object(type(self.env['account.move']), '_compute_qr_code_str', StockMove._compute_qr_code_str):
@@ -283,6 +321,78 @@ class TestZatcaSeller(ZatcaSellerCase):
                 self.env.invalidate_all()
                 self.assertEqual(self.env['res.company'].browse(self.branch.id).display_name, BRANCH)
                 self.assertEqual(qr_tags(move.l10n_sa_qr_code_str), {**stock, 1: BRANCH_SELLER.encode()})
+
+    def accepted_then_renamed(self):
+        """A simplified invoice of the root company that ZATCA accepted, and the QR code it was sent with; the company has
+        another name since."""
+        self.work_in(self.company)
+        self.link(self.company)
+        document = self.sale_invoice(self.b2c_buyer)
+        self.assertEqual(self.submit(document).json()['state'], 'accepted')
+        embedded = self.sent_xml(self.move(document)).xpath(QR_PATH)[0].text
+        self.assert_qr(embedded, ROOT)
+        self.company.name = 'New Name'
+        return self.move(document), embedded
+
+    def test_an_accepted_simplified_invoice_keeps_the_qr_code_it_was_sent_with(self):
+        for mode in ('sandbox', 'preprod'):
+            with self.subTest(mode=mode), self.env.cr.savepoint() as savepoint:
+                self.force_api_mode(mode)
+                move, embedded = self.accepted_then_renamed()
+                self.assertEqual(move.l10n_sa_qr_code_str, embedded)
+                self.assertEqual(self.sent_xml(move).xpath(QR_PATH)[0].text, embedded)
+                # The letterhead of a reprint is the present one.
+                self.assertEqual(self.letterhead(move)[0][0], 'New Name')
+                savepoint.rollback()
+            self.env.invalidate_all()
+
+    def test_canary_stock_still_builds_the_qr_code_of_an_accepted_simplified_invoice_again(self):
+        """Fails once stock reads it from the accepted XML: remove ``_liwan_accepted_qr_code`` and its use."""
+        move, embedded = self.accepted_then_renamed()
+        with patch.object(type(self.env['account.move']), '_compute_qr_code_str', StockMove._compute_qr_code_str):
+            self.assertNotEqual(move.l10n_sa_qr_code_str, embedded)
+        self.env.invalidate_all()
+
+    def test_the_identifier_is_labelled_in_the_language_of_the_document(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        labels = {'700': 'الرقم الموحد', 'CRN': 'السجل التجاري'}
+        for value, label in labels.items():
+            self.env['ir.model.fields.selection'].search([
+                ('field_id.model', '=', 'res.partner'), ('field_id.name', '=', 'l10n_sa_edi_additional_identification_scheme'),
+                ('value', '=', value),
+            ]).with_context(lang='ar_001').name = label
+        self.phase_one()
+        invoice = self.move(self.sale_invoice(self.b2c_buyer))
+        partner = self.company.partner_id
+        partner.l10n_sa_edi_additional_identification_scheme = '700'
+        for number, arabic, english in (
+            ('7001234567', f"{labels['700']}: 7001234567", '700 Number: 7001234567'),
+            (False, f"{labels['CRN']}: 1010000000", 'Commercial Registration Number: 1010000000'),
+        ):
+            partner.l10n_sa_edi_additional_identification_number = number
+            for document_lang, caller_lang, printed in (('ar_001', 'en_US', arabic), ('en_US', 'ar_001', english)):
+                with self.subTest(number=number, document=document_lang, caller=caller_lang):
+                    self.b2c_buyer.lang = document_lang
+                    self.env.flush_all()
+                    self.assertEqual(self.letterhead(invoice, caller_lang)[0][-1], printed)
+
+    def test_a_vendor_bill_and_its_refund_print_as_stock_prints_them(self):
+        self.branch.partner_id.write({
+            'l10n_sa_edi_additional_identification_scheme': '700', 'l10n_sa_edi_additional_identification_number': '7001234567',
+        })
+        self.work_in(self.branch)
+        bill = self.posted_invoice(self.bill_body())
+        refund = self.api('POST', f'{INVOICES}/{bill["id"]}/credit-note', json={})
+        self.assertEqual(refund.status_code, 201, refund.text)
+        moves = self.move(bill) | self.move(refund.json())
+        self.assertEqual(moves.mapped('move_type'), ['in_invoice', 'in_refund'])
+        printed = [self.letterhead(move) for move in moves]
+        for name in ('report_invoice_document_zatca_seller', 'external_layout_standard_zatca_seller'):
+            self.env.ref(f'liwan_finance.{name}').active = False
+        self.assertEqual(printed, [self.letterhead(move) for move in moves])
+        for lines, _text in printed:
+            self.assertTrue(lines[0].startswith(BRANCH), lines)
+            self.assertEqual(lines[-1], '700 Number: 7001234567')
 
     def test_a_joined_name_over_255_bytes_posts_and_the_surfaces_agree(self):
         self.company.name = 'ا' * 80
@@ -359,21 +469,30 @@ class TestZatcaSeller(ZatcaSellerCase):
                     self.assertEqual(attribute.value, attribute.value.strip())
                     self.assertNotIn('\ufffd', attribute.value)
                 self.assertEqual(subject[x509.ObjectIdentifier('2.5.4.97')], SELLER_VAT)
-                # The files ZATCA checks before it issues the certificate carry the seller too.
-                self.assertEqual(len(self.zatca.compliance_files), 6)
-                for xml in self.zatca.compliance_files:
-                    names = self.party(xml)[0]
-                    self.assertEqual((names[0], names[2]), (seller, seller))
-                    code = xml.xpath('//*[local-name()="ID"][text()="QR"]/following-sibling::*/*')
-                    if xml.xpath('//*[local-name()="InvoiceTypeCode"]')[0].get('name').startswith('02'):
-                        self.assert_qr(code[0].text, seller)
-                self.zatca.compliance_files.clear()
+                self.assert_compliance_files(seller)
+
+    def test_the_files_checked_at_onboarding_name_the_seller(self):
+        for company, seller, _registry in self.sellers():
+            with self.subTest(company=company.name):
+                self.work_in(company)
+                self.link(company)
+                self.assert_compliance_files(seller)
 
     def test_a_value_is_cut_between_letters_without_a_trailing_space(self):
         self.assertEqual(cut_to_bytes('abc ', 4), 'abc ')
         self.assertEqual(cut_to_bytes('abc def', 4), 'abc')
         self.assertEqual(cut_to_bytes('ابج', 5), 'اب')
         self.assertEqual(cut_to_bytes('a€b', 3), 'a')
+
+    def test_a_missing_address_part_of_the_certificate_request_stays_as_stock_gives_it(self):
+        self.company.write({'state_id': False, 'city': False, 'street': False})
+        certificates = self.env['certificate.certificate']
+        values, stock = (
+            {key: source(certificates, self.sale_journal)[key]['value'] for key in ('state_name', 'locality_name', 'location')}
+            for source in (type(certificates)._l10n_sa_get_csr_vals, StockCertificate._l10n_sa_get_csr_vals)
+        )
+        self.assertEqual(values, stock)
+        self.assertFalse(any(values.values()))
 
     def test_a_number_of_the_certificate_request_is_never_cut(self):
         certificates = self.env['certificate.certificate']
@@ -403,6 +522,13 @@ class TestZatcaSeller(ZatcaSellerCase):
             self.env.invalidate_all()
             self.assertEqual(qr_tags(move.l10n_sa_qr_code_str)[1], b'display name')
         self.env.invalidate_all()
+
+    def test_canary_stock_still_writes_the_display_name_of_the_company_in_the_compliance_files(self):
+        """Fails once stock names the seller there itself: remove ``_l10n_sa_prepare_compliance_xml``."""
+        journal = self._journal(self.branch, 'sale')
+        for raw in journal._l10n_sa_get_compliance_files().values():
+            names = self.party(etree.fromstring(journal._l10n_sa_prepare_invoice_xml(raw)))[0]
+            self.assertEqual((names[0], names[2]), (BRANCH, BRANCH))
 
     @staticmethod
     def _marked_display_name(companies):
