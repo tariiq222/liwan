@@ -1,0 +1,15 @@
+{
+  "accepted": [
+    { "given": "abc", "kept": "abc" },
+    { "given": "a1b", "kept": "a1b" },
+    { "given": "123a", "kept": "123a" },
+    { "given": "al-nakheel", "kept": "al-nakheel" },
+    { "given": "a-b-c-d", "kept": "a-b-c-d" },
+    { "given": " Acme-2 ", "kept": "acme-2" },
+    { "given": "ROWAD", "kept": "rowad" },
+    { "given": "abcdefghijklmnopqrstuvwxyz0123", "kept": "abcdefghijklmnopqrstuvwxyz0123" }
+  ],
+  "refused": [
+    "ab", "abcdefghijklmnopqrstuvwxyz01234", "-abc", "abc-", "a--b", "xn--abc", "a_b", "a.b", "a b", "abc\n-d", "https://abc", "acmé", "شركة", "١٢٣ab", "123", "12345"
+  ]
+}

@@ -16,6 +16,13 @@ export const SUBSCRIPTION_DELIVERY_TONE: Record<SubscriptionDeliveryState, Statu
   failed: 'destructive',
 }
 
+/** The delivery reasons the screens word for the seller; any other is shown inside the general sentence. */
+export const SUBSCRIPTION_DELIVERY_REASONS = [
+  'awaiting_workspace', 'workspace_slug_unavailable', 'workspace_slug_invalid', 'customer_has_workspace', 'company_name_invalid',
+  'admin_login_invalid', 'admin_login_is_team', 'country_unsupported', 'catalog_missing', 'founding_failed',
+  'unmapped_product_code', 'configuration_refused', 'delivery_failed',
+] as const
+
 /** Where a charge stands, in the order the sentence reads: refunded, settled, invoiced, then only planned. */
 export type ChargeStanding = 'refunded' | 'paid' | 'manual' | 'free' | 'invoiced' | 'planned'
 

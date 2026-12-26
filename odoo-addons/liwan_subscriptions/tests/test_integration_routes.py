@@ -7,8 +7,10 @@ from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
 from .common import SubscriptionEventsCase
+from .logo_images import SVG, damage, opened, picture, stored
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
+from odoo.addons.liwan_subscriptions.models.subscription_workspace import LOGO_MAX_BYTES
 
 BASE = '/api/v1/integration/subscriptions'
 SCOPE_READ = 'subscriptions.read'
@@ -281,6 +283,67 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         for subscription in (shared, owned, archived):
             self.assertEqual(names.get(subscription.id), subscription.partner_id.name)
 
+    # ---- the logo ----
+
+    def logo(self, subscription, value, method='GET'):
+        return self.key_call(f'{BASE}/{subscription.id}/logo', value, method=method, body={})
+
+    def branded(self, content=None, company=None):
+        subscription = self.subscribe('Customer with a logo', company or self.company)
+        subscription.partner_id.image_1920 = stored(content or picture())
+        return subscription
+
+    def test_the_logo_is_a_png_or_a_jpeg_of_at_most_512_kib(self):
+        _key, value = self.machine_key(SCOPE_READ)
+        for image_format, size, noise in (('PNG', (40, 20), False), ('JPEG', (40, 20), False), ('PNG', (1500, 1200), True), ('JPEG', (1500, 1200), True)):
+            with self.subTest(image_format=image_format, size=size):
+                subscription = self.branded(picture(image_format, size, noise=noise))
+                response = self.logo(subscription, value)
+                self.assertEqual(response.status_code, 200, response.text[:200])
+                self.assertEqual(response.headers['Content-Type'], f'image/{image_format.lower()}')
+                self.assertEqual(int(response.headers['Content-Length']), len(response.content))
+                self.assertEqual((response.headers['X-Content-Type-Options'], response.headers['Cache-Control']), ('nosniff', 'no-store'))
+                self.assertNotIn('Set-Cookie', response.headers)
+                self.assertLessEqual(len(response.content), LOGO_MAX_BYTES)
+                self.assertEqual(opened(response.content).format, image_format)
+
+    def test_the_address_a_snapshot_names_is_the_one_that_answers(self):
+        _key, value = self.machine_key(SCOPE_READ)
+        subscription = self.branded()
+        self.env['ir.config_parameter'].set_param('web.base.url', self.base_url())
+        named = {item['id']: item['company_profile']['logo_url'] for item in self.pull(value).json()['items']}
+        self.assertEqual(named[subscription.id], f'{self.base_url()}{BASE}/{subscription.id}/logo')
+        self.assertEqual(self.key_call(named[subscription.id].removeprefix(self.base_url()), value).status_code, 200)
+
+    def test_every_refusal_of_the_logo_is_the_same_404(self):
+        subscription = self.branded()
+        _key, value = self.machine_key()
+        _other_scope, other_scope = self.machine_key(SCOPE_DELIVERY, SCOPE_USAGE)
+        _foreign, foreign = self.machine_key(company=self.other_company)
+        bound, bound_value = self.machine_key(SCOPE_READ)
+        self.env.cr.execute(
+            "UPDATE liwan_integration_key SET bound_model = 'liwan.subscription', bound_res_id = %s WHERE id = %s",
+            (subscription.id, bound.id),
+        )
+        bound.invalidate_recordset()
+        plain = self.subscribe('Customer without a logo', self.company)
+        vector, broken = self.branded(SVG), self.branded()
+        damage(broken.partner_id)
+        baseline = self.answer(self.put_delivery(subscription, None, state='delivered', reported_at=self.at(-60)))
+        self.assertEqual(baseline[0], 404)
+        missing = self.env['liwan.subscription'].browse(999999999)
+        for name, request_it in {
+            'no key': lambda: self.logo(subscription, None), 'wrong value': lambda: self.logo(subscription, WRONG_VALUE),
+            'without the scope': lambda: self.logo(subscription, other_scope), 'bound key': lambda: self.logo(subscription, bound_value),
+            'another company': lambda: self.logo(subscription, foreign), 'missing subscription': lambda: self.logo(missing, value),
+            'no image': lambda: self.logo(plain, value), 'svg': lambda: self.logo(vector, value), 'broken image': lambda: self.logo(broken, value),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.answer(request_it()), baseline)
+        self.assertEqual(self.logo(subscription, value).status_code, 200)
+        set_probe_feature(self, key='subscriptions.enabled', enabled=False)
+        self.assertEqual(self.answer(self.logo(subscription, value)), baseline)
+
     # ---- refusals: the one 404 ----
 
     def test_every_refusal_is_the_same_404(self):
@@ -477,7 +540,7 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
                 f'write {name}': lambda name=name, changed=changed: mine.write({name: changed})
                 for name, changed in {
                     'admin_name': 'Mallory', 'admin_login': 'mallory@example.sa', 'external_ref': 'EXT-1', 'cycle': 'yearly',
-                    'user_id': self.reader.id, 'renewal_stopped': True,
+                    'user_id': self.reader.id, 'renewal_stopped': True, 'workspace_slug': 'mallory',
                 }.items()
             },
             'write a usage limit and a price': lambda: line.write({'usage_limit': 1.0, 'unit_price': 0.0}),

@@ -16,6 +16,7 @@ describe('subscriptionRefusalKey', () => {
     expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'cycle', { reason: 'unchanged' }))).toBe('subscriptions.errors.invalid.unchanged')
     expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'lines', { reason: 'product_code_missing' }))).toBe('subscriptions.errors.invalid.product_code_missing')
     expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'admin_login'))).toBe('subscriptions.errors.field.admin_login')
+    expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'workspace_slug'))).toBe('subscriptions.errors.field.workspace_slug')
     expect(subscriptionRefusalKey(new ApiError(422, 'invalid', 'x', 'something_else'))).toBeNull()
   })
 

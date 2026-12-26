@@ -836,6 +836,13 @@
         ],
         "type": "string"
       },
+      "AdminLoginSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "format": "email",
+        "maxLength": 100,
+        "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+        "type": "string"
+      },
       "AdminUserDetailSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -25837,6 +25844,12 @@
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
+                  },
+                  "workspace_slug": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -26165,6 +26178,12 @@
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
+                  },
+                  "workspace_slug": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -26493,6 +26512,12 @@
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
+                  },
+                  "workspace_slug": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -154050,8 +154075,9 @@
         "additionalProperties": false,
         "properties": {
           "admin_login": {
-            "maxLength": 254,
-            "minLength": 1,
+            "format": "email",
+            "maxLength": 100,
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
             "type": "string"
           },
           "admin_name": {
@@ -154070,6 +154096,19 @@
           "founding_ends_on": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "type": "string"
+          },
+          "workspace_slug": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "minLength": 3,
+                "pattern": "^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -154218,6 +154257,12 @@
                       "type": "object"
                     },
                     "type": "array"
+                  },
+                  "workspace_slug": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -154225,6 +154270,7 @@
                   "founding_ends_on",
                   "admin_name",
                   "admin_login",
+                  "workspace_slug",
                   "currency",
                   "lines"
                 ],
@@ -155779,6 +155825,12 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "workspace_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -155786,6 +155838,7 @@
           "founding_ends_on",
           "admin_name",
           "admin_login",
+          "workspace_slug",
           "currency",
           "lines"
         ],
@@ -157973,6 +158026,9 @@
         "additionalProperties": false,
         "properties": {
           "admin_login": {
+            "format": "email",
+            "maxLength": 100,
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
             "type": "string"
           },
           "admin_name": {
@@ -158069,6 +158125,19 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspace_slug": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "minLength": 3,
+                "pattern": "^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -158208,6 +158277,19 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "workspace_slug": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "minLength": 3,
+                "pattern": "^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -158487,6 +158569,12 @@
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
+          },
+          "workspace_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -159506,6 +159594,12 @@
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                   "type": "string"
+                },
+                "workspace_slug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -160110,6 +160204,12 @@
               }
             ]
           },
+          "workspace_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workspace_url": {
             "type": [
               "string",
@@ -160144,6 +160244,7 @@
           "delivery_state",
           "delivery_reason",
           "workspace_url",
+          "workspace_slug",
           "usage_reported_at",
           "delivery_failed_at",
           "refund_due_at",
@@ -160622,6 +160723,12 @@
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
+          },
+          "workspace_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -172491,6 +172598,13 @@
           "employees",
           "followers"
         ],
+        "type": "string"
+      },
+      "WorkspaceSlugSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "maxLength": 30,
+        "minLength": 3,
+        "pattern": "^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$",
         "type": "string"
       }
     },
@@ -216867,6 +216981,60 @@
           ],
           "feature_operation": "write",
           "handler": "write_delivery",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/logo": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.read_logo.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "read_logo",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_logo",
           "readonly": false,
           "route_type": "json2"
         }

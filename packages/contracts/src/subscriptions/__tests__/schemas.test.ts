@@ -3,11 +3,15 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
+  AdminLoginSchema,
   SubscriptionCycleChangeSchema,
   SubscriptionDeliveryWriteSchema,
   SubscriptionChargeSchema,
+  SubscriptionCreateSchema,
   SubscriptionEditSchema,
+  WorkspaceSlugSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
   SubscriptionReasonBodySchema,
@@ -35,7 +39,8 @@ describe('SubscriptionSnapshotSchema', () => {
 
   it('rejects a missing key, an extra key and a null where none is allowed', () => {
     const data = fixture('subscription.created')
-    for (const key of Object.keys(data)) {
+    // The workspace address is the one key a snapshot may leave out.
+    for (const key of Object.keys(data).filter(name => name !== 'workspace_slug')) {
       const { [key]: _removed, ...rest } = data
       expect(SubscriptionSnapshotSchema.safeParse(rest).success, key).toBe(false)
     }
@@ -104,6 +109,40 @@ describe('write-back and pull', () => {
     const items = TYPES.map(fixture)
     expect(SubscriptionPullResponseSchema.parse({ items, total: 3 }).items).toHaveLength(3)
     expect(SubscriptionPullResponseSchema.safeParse({ items, total: 3, next: 1 }).success).toBe(false)
+  })
+})
+
+describe('the workspace address', () => {
+  it('is trimmed and lowercased, and keeps the host-label shape of 3 to 30 characters', () => {
+    const { accepted, refused } = JSON.parse(readFileSync(join(FIXTURES, 'cases/workspace-slugs.json'), 'utf8')) as { accepted: { given: string; kept: string }[]; refused: string[] }
+    for (const { given, kept } of accepted) expect(WorkspaceSlugSchema.parse(given)).toBe(kept)
+    for (const bad of ['', ...refused]) expect(WorkspaceSlugSchema.safeParse(bad).success, bad).toBe(false)
+  })
+
+  it('is optional in the create and edit bodies, and an edit may clear it', () => {
+    const create = { customer_id: 1, lines: [], admin_name: 'Sara', admin_login: 'sara@rowad.example.sa' }
+    for (const extra of [{}, { workspace_slug: null }, { workspace_slug: 'rowad' }]) expect(SubscriptionCreateSchema.safeParse({ ...create, ...extra }).success).toBe(true)
+    expect(SubscriptionCreateSchema.safeParse({ ...create, workspace_slug: 'a_b' }).success).toBe(false)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: null }).success).toBe(true)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: 'a_b' }).success).toBe(false)
+  })
+
+  it('needs an email of at most 100 characters for a new administrator login', () => {
+    const create = { customer_id: 1, lines: [], admin_name: 'Sara' }
+    expect(SubscriptionCreateSchema.safeParse({ ...create, admin_login: ' Sara@Rowad.example.sa ' }).success).toBe(true)
+    for (const admin_login of ['sara', `${'a'.repeat(60)}@${'b'.repeat(37)}.sa`]) expect(SubscriptionCreateSchema.safeParse({ ...create, admin_login }).success, admin_login).toBe(false)
+  })
+
+  it('states the login limit on the email itself, where the API document reads it', () => {
+    expect(z.toJSONSchema(AdminLoginSchema)).toMatchObject({ format: 'email', maxLength: 100 })
+  })
+
+  it('is left out of a snapshot that chose none', () => {
+    const data = fixture('subscription.created')
+    const { workspace_slug: _none, ...without } = data
+    expect(SubscriptionSnapshotSchema.safeParse(without).success).toBe(true)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, workspace_slug: 'rowad' }).success).toBe(true)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, workspace_slug: 3 }).success).toBe(false)
   })
 })
 
