@@ -22,7 +22,7 @@ class LiwanSalesSubscriptionsPrivacyHooks(models.AbstractModel):
     def _liwan_subject_export(self, partners):
         return [*super()._liwan_subject_export(partners), {
             'key': KEY, 'title': 'Subscription terms',
-            'header': ['id', 'number', 'cycle', 'founding_ends_on', 'admin_name', 'admin_login'],
+            'header': ['id', 'number', 'cycle', 'founding_ends_on', 'admin_name', 'admin_login', 'workspace_slug'],
             'rows': [[order[name] or None for name in ('id', 'name', *TERMS_FIELDS)] for order in self._liwan_open_terms(partners)],
         }]
 

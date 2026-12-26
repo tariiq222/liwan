@@ -37,9 +37,24 @@ describe('subscription draft validation', () => {
     expect(validateSubscriptionDraft({ ...valid(), lines: [] }).noLines).toBe(true)
   })
 
-  it('a login is one word', () => {
-    expect(validateSubscriptionDraft({ ...valid(), adminLogin: 'mona ali' }).adminLogin).toBe(true)
-    expect(validateSubscriptionDraft({ ...valid(), adminLogin: '   ' }).adminLogin).toBe(true)
+  it('a login is an email of at most 100 characters', () => {
+    for (const adminLogin of ['mona ali', '   ', 'mona', `${'a'.repeat(60)}@${'b'.repeat(37)}.sa`]) {
+      expect(validateSubscriptionDraft({ ...valid(), adminLogin }).adminLogin, adminLogin).toBe(true)
+    }
+    expect(validateSubscriptionDraft({ ...valid(), adminLogin: ' Mona@Example.sa ' }).adminLogin).toBe(false)
+  })
+
+  it('the workspace address is optional, and a typed one keeps the host-label shape', () => {
+    expect(validateSubscriptionDraft({ ...valid(), workspaceSlug: '  ' }).workspaceSlug).toBe(false)
+    expect(validateSubscriptionDraft({ ...valid(), workspaceSlug: ' Al-Nakheel ' }).workspaceSlug).toBe(false)
+    const errors = validateSubscriptionDraft({ ...valid(), workspaceSlug: 'al_nakheel' })
+    expect(errors.workspaceSlug).toBe(true)
+    expect(hasSubscriptionDraftErrors(errors)).toBe(true)
+  })
+
+  it('sends a chosen workspace address as the server keeps it', () => {
+    const body = subscriptionCreateBody({ ...valid(), workspaceSlug: ' Al-Nakheel ' })
+    expect(body.workspace_slug).toBe('al-nakheel')
   })
 
   it('a line needs a whole quantity from 1, a price in range or blank, and a product only once', () => {
