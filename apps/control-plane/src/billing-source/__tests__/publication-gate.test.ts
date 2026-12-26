@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CatalogApplication } from '@liwan/commercial-contracts'
 import { catalogApplicationsFromSolution } from '@liwan/commercial-contracts/server'
+import { CatalogGateError } from '../../commercial/catalog-gate.js'
 import { mapLines, type Queryable } from '../mapping.js'
-import { assertModulesListed, blockedModules, ModuleDeclarationError, type StoredChoices } from '../publication-gate.js'
+import { assertReleaseCompatible, blockedModules, ModuleDeclarationError, type StoredChoices } from '../publication-gate.js'
 import { MAPPING } from './support.js'
 
 const LEAVE = { 'hr.leave': { parent: 'hr.enabled' } }
@@ -62,15 +63,17 @@ describe('blockedModules', () => {
   })
 })
 
-describe('assertModulesListed', () => {
-  /** Answers the one read of the gate, the stored subscriptions, and counts it. */
-  const clientOf = (...lines: Line[]) => {
-    const query = vi.fn(async () => ({ rows: [{ id: '41', lines }] }))
-    return { query, client: { query } as unknown as Queryable }
-  }
+/** Answers the one read of the gate, the stored subscriptions, and counts it. */
+const storing = (...subscriptions: Line[][]) => {
+  const query = vi.fn(async () => ({ rows: subscriptions.map((lines, index) => ({ id: String(41 + index), lines })) }))
+  return { query, client: { query } as unknown as Queryable }
+}
+
+describe('assertReleaseCompatible, a base boolean that becomes a module', () => {
+  const clientOf = (...lines: Line[]) => storing(lines)
 
   it('refuses with 422 and the application, the feature and the count, in the body and in the message', async () => {
-    const error = await assertModulesListed(clientOf(line([])).client, base, declared, MAPPING).then(() => undefined, (reason: unknown) => reason)
+    const error = await assertReleaseCompatible(clientOf(line([])).client, base, declared, MAPPING).then(() => undefined, (reason: unknown) => reason)
     expect(error).toBeInstanceOf(ModuleDeclarationError)
     expect(error).toMatchObject({
       code: 'module_declaration_blocked', status: 422, detail: { app: 'people', feature: 'hr.leave', subscriptions: '1' },
@@ -81,15 +84,67 @@ describe('assertModulesListed', () => {
 
   it.each<[string, CatalogApplication[], CatalogApplication[]]>([['there is no release yet', [], declared], ['no base boolean becomes a module', declared, declared]])('passes without reading the subscriptions while %s', async (_case, published, candidate) => {
     const { client, query } = clientOf(line([]))
-    await expect(assertModulesListed(client, published, candidate, undefined)).resolves.toBeUndefined()
+    await expect(assertReleaseCompatible(client, published, candidate, undefined)).resolves.toBeUndefined()
     expect(query).not.toHaveBeenCalled()
   })
 
   it('names the missing mapping when stored lines carry options, and passes when none does', async () => {
-    await expect(assertModulesListed(clientOf(line(), line(['hr.leave'])).client, base, declared, undefined)).rejects.toMatchObject({
+    await expect(assertReleaseCompatible(clientOf(line(), line(['hr.leave'])).client, base, declared, undefined)).rejects.toMatchObject({
       code: 'billing_source_mapping_missing', status: 409,
-      message: 'LIWAN_BILLING_SOURCE_MAPPING is not configured: the module options of the stored subscriptions cannot be checked',
+      message: 'LIWAN_BILLING_SOURCE_MAPPING is not configured: the stored subscriptions cannot be checked against the release',
     })
-    await expect(assertModulesListed(clientOf(line()).client, base, declared, undefined)).resolves.toBeUndefined()
+    await expect(assertReleaseCompatible(clientOf(line()).client, base, declared, undefined)).resolves.toBeUndefined()
+  })
+})
+
+describe('assertReleaseCompatible, a boolean an application loses', () => {
+  const withoutLeave = catalog({}, { people: ['hr.enabled', 'hr.shifts'] })
+  const leaveInCrm = catalog({}, { people: ['hr.enabled', 'hr.shifts'], crm: ['crm.enabled', 'hr.leave'] })
+  const withoutPeople = base.filter(({ id }) => id !== 'people')
+  const refusalOf = (client: Queryable, published: CatalogApplication[], candidate: CatalogApplication[]) =>
+    assertReleaseCompatible(client, published, candidate, MAPPING).then(() => undefined, (reason: unknown) => reason)
+
+  it.each<[string, CatalogApplication[], CatalogApplication[], Line]>([
+    ['is deleted, for a line without options', base, withoutLeave, line()],
+    ['is deleted, for a line whose options list it', base, withoutLeave, line(['hr.leave'])],
+    ['is deleted, for a line whose options leave it out', base, withoutLeave, line([])],
+    ['was a module', declared, withoutLeave, line(['hr.leave'])],
+    ['moves to another application', base, leaveInCrm, line()],
+    ['goes with its whole application', base, withoutPeople, line()],
+  ])('refuses with 409 and the number of subscriptions when it %s', async (_case, published, candidate, stored) => {
+    const { client, query } = storing([stored], [stored, line(undefined, 'APP-CRM')], [line(undefined, 'APP-CRM')])
+    const error = await refusalOf(client, published, candidate)
+    expect(error).toBeInstanceOf(CatalogGateError)
+    expect(error).toMatchObject({ code: 'catalog_feature_removed', status: 409, affected_count: 2, message: 'catalog_feature_removed' })
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts a subscription once however many of its lines and features are concerned', async () => {
+    const onlyPeople = catalog({}, { people: ['hr.enabled'] })
+    expect(await refusalOf(storing([line(), line([])]).client, base, onlyPeople)).toMatchObject({ code: 'catalog_feature_removed', affected_count: 1 })
+  })
+
+  it.each<[string, CatalogApplication[], CatalogApplication[], Line[]]>([
+    ['no line of the application', base, withoutLeave, [line(undefined, 'APP-CRM')]],
+    ['a line whose code the mapping does not name', base, withoutLeave, [line(undefined, 'APP-UNKNOWN')]],
+    ['a line that buys no application', base, withoutLeave, [line(undefined, 'SETUP-FEE')]],
+    ['a boolean that becomes a module of the same application', base, declared, [line()]],
+  ])('passes with %s', async (_case, published, candidate, lines) => {
+    await expect(assertReleaseCompatible(storing(lines).client, published, candidate, MAPPING)).resolves.toBeUndefined()
+  })
+
+  it.each<[string, CatalogApplication[], CatalogApplication[]]>([
+    ['there is no release yet', [], withoutLeave],
+    ['nothing is removed', base, base],
+    ['a boolean is only added', withoutLeave, base],
+  ])('passes without reading the subscriptions while %s', async (_case, published, candidate) => {
+    const { client, query } = storing([line()])
+    await expect(assertReleaseCompatible(client, published, candidate, undefined)).resolves.toBeUndefined()
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('names the missing mapping while any subscription is stored, options or none, and passes when none is', async () => {
+    await expect(assertReleaseCompatible(storing([line()]).client, base, withoutLeave, undefined)).rejects.toMatchObject({ code: 'billing_source_mapping_missing', status: 409 })
+    await expect(assertReleaseCompatible(storing().client, base, withoutLeave, undefined)).resolves.toBeUndefined()
   })
 })

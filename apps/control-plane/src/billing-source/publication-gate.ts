@@ -1,6 +1,7 @@
 import type { CatalogApplication } from '@liwan/commercial-contracts'
 import { isModuleFeature } from '@liwan/commercial-contracts/server'
 import type { SubscriptionSnapshot } from '../events/catalogue.js'
+import { CatalogGateError } from '../commercial/catalog-gate.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { mapLines, optionsByApp, type BillingSourceMapping, type LineChoice, type Queryable } from './mapping.js'
 
@@ -23,14 +24,14 @@ export class ModuleDeclarationError extends CommercialHttpError {
 }
 
 /**
- * Stored lines carry options and this process has no mapping to read them with. A 409 and not a 5xx: the vendor console masks
+ * The release needs the stored lines judged and this process has no mapping to read them with. A 409 and not a 5xx: the vendor console masks
  * every 5xx of the control plane, and the team has to read this one.
  */
 export class MappingMissingError extends CommercialHttpError {
   constructor() {
     super('billing_source_mapping_missing', 409)
     this.name = 'MappingMissingError'
-    this.message = 'LIWAN_BILLING_SOURCE_MAPPING is not configured: the module options of the stored subscriptions cannot be checked'
+    this.message = 'LIWAN_BILLING_SOURCE_MAPPING is not configured: the stored subscriptions cannot be checked against the release'
   }
 }
 
@@ -56,20 +57,44 @@ export function blockedModules(published: readonly CatalogApplication[], candida
     .filter(({ subscriptions }) => subscriptions.length > 0)
 }
 
+/** The published applications that have a boolean the candidate's application of the same id does not have. A boolean that becomes a module stays one. */
+function applicationsLosingBooleans(published: readonly CatalogApplication[], candidate: readonly CatalogApplication[]): Set<string> {
+  return new Set(published.filter(({ id, features }) => {
+    const kept = new Set(candidate.find(app => app.id === id)?.features.filter(feature => feature.kind === 'boolean').map(feature => feature.key))
+    return features.some(feature => feature.kind === 'boolean' && !kept.has(feature.key))
+  }).map(({ id }) => id))
+}
+
+/** The subscriptions with a line of one of the applications, whatever its options say. */
+function subscriptionsOf(applications: ReadonlySet<string>, stored: readonly StoredChoices[]): string[] {
+  return stored.filter(({ choices }) => choices.some(({ app }) => app !== null && applications.has(app))).map(({ subscriptionId }) => subscriptionId)
+}
+
 type StoredLines = { id: string; lines: SubscriptionSnapshot['lines'] }
 
+/** The lines of every stored subscription that has not ended. */
+async function storedLines(client: Queryable): Promise<StoredLines[]> {
+  return (await client.query("SELECT subscription_id::text AS id,snapshot->'lines' AS lines FROM billing_source_subscriptions WHERE status <> 'ended' ORDER BY subscription_id")).rows
+}
+
 /**
- * Refuses, inside the transaction that creates it, a release that turns a base boolean into a module some stored line has not
- * listed. `published` is the newest release, which the tenants are compiled against, empty while there is none. Without a
- * mapping no line has an application, so stored options cannot be judged and the release is refused as a configuration fault.
+ * Refuses, inside the transaction that creates it, a release that closes a capability a stored subscription runs with: one that
+ * takes a boolean away from an application the subscription has a line of (the twin of rule 2 of `assertCatalogCompatible`), or
+ * one that turns a base boolean into a module its lines have not listed. `published` is the newest release, which the tenants are
+ * compiled against, empty while there is none. Without a mapping no line has an application, so a release that needs the stored
+ * lines judged is refused as a configuration fault: any line for a removal, one with options for a module.
  */
-export async function assertModulesListed(client: Queryable, published: readonly CatalogApplication[], candidate: readonly CatalogApplication[], mapping: BillingSourceMapping | undefined): Promise<void> {
-  if (!newlyDeclared(published, candidate).length) return
-  const rows: StoredLines[] = (await client.query("SELECT subscription_id::text AS id,snapshot->'lines' AS lines FROM billing_source_subscriptions WHERE status <> 'ended' ORDER BY subscription_id")).rows
+export async function assertReleaseCompatible(client: Queryable, published: readonly CatalogApplication[], candidate: readonly CatalogApplication[], mapping: BillingSourceMapping | undefined): Promise<void> {
+  const losing = applicationsLosingBooleans(published, candidate)
+  if (!losing.size && !newlyDeclared(published, candidate).length) return
+  const rows = await storedLines(client)
   if (!mapping) {
-    if (rows.some(({ lines }) => lines.some(line => line.options))) throw new MappingMissingError()
+    if (losing.size ? rows.length : rows.some(({ lines }) => lines.some(line => line.options))) throw new MappingMissingError()
     return
   }
-  const [first, ...rest] = blockedModules(published, candidate, rows.map(({ id, lines }) => ({ subscriptionId: id, choices: mapLines(mapping, lines).mapped.choices })))
+  const stored = rows.map(({ id, lines }) => ({ subscriptionId: id, choices: mapLines(mapping, lines).mapped.choices }))
+  const affected = subscriptionsOf(losing, stored)
+  if (affected.length) throw new CatalogGateError('catalog_feature_removed', affected.length)
+  const [first, ...rest] = blockedModules(published, candidate, stored)
   if (first) throw new ModuleDeclarationError([first, ...rest])
 }
