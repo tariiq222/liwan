@@ -3,6 +3,19 @@ import { activeManifests } from '../../modules/manifests'
 import { appRootFallback, canReach, canReachPath, hasCapability, firstAllowedPath, isNavPathActive, mayDecide, requiredCapabilityForPath, requiredFeatureForPath, postLoginPath, planDenialCode } from '../accessPolicy'
 
 describe('access policy navigation', () => {
+  it('keeps SaaS settings access bound to each identity when requests interleave', async () => {
+    const saas = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: true }
+    const dedicated = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: false }
+    const denied = { capabilities: [], customerCommercialEnabled: true }
+    const check = async (identity: typeof saas, expected: boolean) => {
+      await Promise.resolve()
+      expect(canReachPath(identity, '/settings/messaging')).toBe(expected)
+      expect(postLoginPath(identity, '/settings/messaging')).toBe(expected ? '/settings/messaging' : '/')
+      expect(firstAllowedPath(identity)).toBe(expected ? '/settings/messaging' : '/account')
+      expect(canReachPath(identity, '/settings/team/users')).toBe(false)
+    }
+    await Promise.all([check(saas, true), check(dedicated, false), check(denied, false), check(saas, true)])
+  })
   it('fails closed for legacy role names without server capabilities', () => {
     expect(hasCapability({ role: 'admin' }, 'access.users.read')).toBe(false)
     expect(hasCapability(null, 'hr.employees.read')).toBe(false)

@@ -8,6 +8,8 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 
 /** Server capabilities gate navigation; resource authorization remains on the API. */
 export type AccessIdentity = {
+  /** UI deployment context captured by useMe in this request; never a server capability grant. */
+  customerCommercialEnabled?: boolean
   role?: string
   capabilities?: readonly string[]
   /** What the account holds in its home company, where the personal pages are served from. */
@@ -60,39 +62,43 @@ export function mayDecide(identity: AccessIdentity): boolean {
   return !isVendorSupportSession(identity)
 }
 
-/** Runtime flag for the customer commercial BFF / SaaS-only features; false in tests/non_saas unless runtime config enables it. */
-export function isCustomerCommercialEnabled(): boolean {
-  try {
-    const flag = typeof useRuntimeConfig === 'function' ? (useRuntimeConfig() as { public?: { customerCommercialEnabled?: unknown } }).public?.customerCommercialEnabled : false
-    return flag === true || flag === 'true'
-  } catch { return false }
-}
+/** The deployment mode already captured on this UI identity; policy evaluation needs no Nuxt context. */
+export const isCustomerCommercialEnabled = (identity: AccessIdentity): boolean => identity?.customerCommercialEnabled === true
 
 type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[], capabilityPaths?: Readonly<Record<string, string>>]
 const FOUNDATION_RETURN_TO = ['/', '/account', '/search', '/notifications']
 /** The destinations of a settings page's parts: a part with its own or full list page opens it, a card opens the page. */
-function pageDestinations(pages: readonly SettingsPage[]): Destination[] {
-  const commercialOn = isCustomerCommercialEnabled()
+function pageDestinations(pages: readonly SettingsPage[], commercialOn: boolean): Destination[] {
   return pages.flatMap(page => page.parts
     .filter(part => !part.saasOnly || commercialOn)
     .map((part): Destination => [part.to ?? part.within ?? page.to, part.capability, undefined, part.capabilityPaths]))
 }
-const settingsPage = (id: string) => settingsPages().filter(page => page.id === id)
+// Only immutable manifest/navigation metadata is shared. Identity and deployment mode are evaluated below per call.
+const destinationIndexes = new WeakMap<ReturnType<typeof activeManifests>, Map<boolean, readonly Destination[]>>()
 /** Application landings in rail order, then team settings, then the landings that sort after settings, the applications' settings pages, then company, integrations, messaging and system settings. */
-function destinations(): readonly Destination[] {
-  const landing = activeManifests().flatMap(manifest => manifest.landing ?? [])
+function destinations(commercialOn: boolean): readonly Destination[] {
+  const manifests = activeManifests()
+  const variants = destinationIndexes.get(manifests) ?? new Map<boolean, readonly Destination[]>()
+  const cached = variants.get(commercialOn)
+  if (cached) return cached
+  const landing = manifests.flatMap(manifest => manifest.landing ?? [])
+  const pages = settingsPages()
+  const settingsPage = (id: string) => pages.filter(page => page.id === id)
   const toDestination = (entry: { path: string; capability: string; anyCapabilities?: string[] }): Destination =>
     [entry.path, entry.capability, entry.anyCapabilities]
-  return [
+  const index: readonly Destination[] = [
     ...landing.filter(entry => !entry.late).map(toDestination),
-    ...pageDestinations(settingsPage('team')),
+    ...pageDestinations(settingsPage('team'), commercialOn),
     ...landing.filter(entry => entry.late).map(toDestination),
-    ...pageDestinations(appSettingsPages()),
-    ...pageDestinations(settingsPage('company')),
-    ...pageDestinations(settingsPage('integrations')),
-    ...pageDestinations(settingsPage('messaging')),
-    ...pageDestinations(settingsPage('system')),
+    ...pageDestinations(appSettingsPages(), commercialOn),
+    ...pageDestinations(settingsPage('company'), commercialOn),
+    ...pageDestinations(settingsPage('integrations'), commercialOn),
+    ...pageDestinations(settingsPage('messaging'), commercialOn),
+    ...pageDestinations(settingsPage('system'), commercialOn),
   ]
+  variants.set(commercialOn, index)
+  destinationIndexes.set(manifests, variants)
+  return index
 }
 /**
  * A capability's own feature gate on `path`. A write capability needs its feature writable, except on a page that opens
@@ -135,7 +141,7 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
  */
 export function planDenialCode(identity: AccessIdentity, path: string): 'feature_not_included' | 'tenant_read_only' | 'section_disabled' | null {
   if (isPersonalPath(path)) identity = personalIdentity(identity)
-  const capability = requiredCapabilityForPath(path)
+  const capability = requiredCapabilityForPath(path, isCustomerCommercialEnabled(identity))
   const capabilityFeature = ownedRouteRule(path)?.capabilityFeature
   const featuresClosed = (write: boolean) => [capabilityFeature ?? featureForPath(path), requiredFeatureForPath(path)].some(key => !hasFeature(identity, key ?? null, write))
   if (featuresClosed(false)) return 'feature_not_included'
@@ -147,7 +153,7 @@ export function planDenialCode(identity: AccessIdentity, path: string): 'feature
 }
 /** The first destination the identity may open: its own right, or one of the alternatives it declares. */
 export function firstAllowedPath(identity: AccessIdentity): string {
-  const opened = destinations().find(([path, capability, anyCapabilities, capabilityPaths]) => (
+  const opened = destinations(isCustomerCommercialEnabled(identity)).find(([path, capability, anyCapabilities, capabilityPaths]) => (
     (canReach(identity, capability, capabilityPaths?.[capability] ?? path)
       || (anyCapabilities ?? []).some(key => canReach(identity, key, capabilityPaths?.[key] ?? path)))
     && canReachPath(identity, path)
@@ -169,7 +175,7 @@ export function appRootFallback(identity: AccessIdentity, path: string): string 
 export function postLoginPath(identity: AccessIdentity, next: unknown): string {
   // An identity that is not loaded yet (right after sign-in) lands on `/`, which the route guard resolves with the real identity.
   const fallback = !identity || Array.isArray(identity.capabilities) ? '/' : firstAllowedPath(identity)
-  const target = safeReturnTo(next, fallback, [...destinations().map(([path]) => path), ...FOUNDATION_RETURN_TO, ...activeManifests().flatMap(manifest => manifest.returnToPaths ?? [])])
+  const target = safeReturnTo(next, fallback, [...destinations(isCustomerCommercialEnabled(identity)).map(([path]) => path), ...FOUNDATION_RETURN_TO, ...activeManifests().flatMap(manifest => manifest.returnToPaths ?? [])])
   const pathname = new URL(target, 'http://liwan.local').pathname
   return canReachPath(identity, pathname) ? target : fallback
 }
@@ -199,7 +205,7 @@ export function disabledSectionForPath(identity: AccessIdentity, path: string): 
 export function requiredFeatureForPath(path: string): string | undefined {
   return ownedRouteRule(path)?.feature
 }
-export function requiredCapabilityForPath(path: string): string | null {
+export function requiredCapabilityForPath(path: string, commercialOn = false): string | null {
   const normalized = normalizedPath(path)
   const owned = ownedRouteRule(normalized)
   if (owned) return owned.capability
@@ -216,7 +222,7 @@ export function requiredCapabilityForPath(path: string): string | null {
   if (/^\/settings\/team\/users\/[^/]+\/(access|branches)$/.test(normalized)) return 'access.users.assign_roles'
   if (/^\/settings\/team\/roles\/(new|[^/]+\/edit)$/.test(normalized)) return 'access.roles.manage'
   if (/^\/settings\/messaging\/templates(\/|$)/.test(normalized)) return 'mail.templates.manage'
-  const targets = destinations()
+  const targets = destinations(commercialOn)
   const exact = targets.find(([target]) => target === normalized)
   if (exact) return exact[1]
   return targets
@@ -224,11 +230,11 @@ export function requiredCapabilityForPath(path: string): string | null {
     .sort((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null
 }
 /** The cards of a settings page when `path` is that page itself: it opens for anyone who may see one of them. */
-function settingsCardsOpeningPage(path: string): Array<{ capability: string; path: string }> | null {
+function settingsCardsOpeningPage(identity: AccessIdentity, path: string): Array<{ capability: string; path: string }> | null {
   const normalized = normalizedPath(path)
   const page = settingsPageForPath(normalized)
   if (!page || normalized !== page.to) return null
-  const commercialOn = isCustomerCommercialEnabled()
+  const commercialOn = isCustomerCommercialEnabled(identity)
   const cards = page.parts.filter(part => part.to === undefined && (!part.saasOnly || commercialOn))
   return cards.length
     ? cards.flatMap(({ capability, anyCapabilities, capabilityPaths }) =>
@@ -262,9 +268,9 @@ export function canReachPath(identity: AccessIdentity, path: string): boolean {
   }
   if (rule?.anyCapabilities && !rule.anyCapabilities.some(key => hasCapability(identity, key))) return false
   if (rule?.requiredCapabilities && !rule.requiredCapabilities.every(key => canReach(identity, key))) return false
-  const cards = settingsCardsOpeningPage(normalized)
+  const cards = settingsCardsOpeningPage(identity, normalized)
   if (cards) return cards.some(({ capability, path: target }) => canReach(identity, capability, target))
-  const capability = requiredCapabilityForPath(normalized)
+  const capability = requiredCapabilityForPath(normalized, isCustomerCommercialEnabled(identity))
   if (capability) return canReach(identity, capability, normalized, feature)
   const manifest = manifestForPath(normalized)
   return !manifest || hasFeature(identity, manifest.feature, pathIsWrite(normalized))

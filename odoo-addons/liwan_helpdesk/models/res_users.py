@@ -2,10 +2,10 @@
 """The companies whose tickets a user reads in each visibility mode.
 
 Record rules evaluate SQL domains, so each mode is one computed company set per user, exactly as
-Sales does for its order book. The sets are computed per request (not stored), so saving a setting
-or changing a role is visible to the next request without a cache to clear.
+Sales does for its order book. The sets are not stored, but the rules cache the domain they end up in,
+so a change of the setting or of the team members clears it (``liwan.helpdesk.visibility._liwan_forget``).
 """
-from odoo import fields, models
+from odoo import api, fields, models
 
 from .access_service import ASSIGN, READ
 
@@ -16,6 +16,19 @@ class ResUsers(models.Model):
     liwan_helpdesk_own_company_ids = fields.Many2many('res.company', compute='_compute_liwan_helpdesk_company_ids')
     liwan_helpdesk_team_company_ids = fields.Many2many('res.company', compute='_compute_liwan_helpdesk_company_ids')
     liwan_helpdesk_all_company_ids = fields.Many2many('res.company', compute='_compute_liwan_helpdesk_company_ids')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        users = super().create(vals_list)
+        if any('helpdesk_team_ids' in vals for vals in vals_list):
+            self.env['liwan.helpdesk.visibility']._liwan_forget()
+        return users
+
+    def write(self, vals):
+        result = super().write(vals)
+        if 'helpdesk_team_ids' in vals:
+            self.env['liwan.helpdesk.visibility']._liwan_forget()
+        return result
 
     def _compute_liwan_helpdesk_company_ids(self):
         service = self.env['liwan.access.service']

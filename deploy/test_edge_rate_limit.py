@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from deploy import odoo_sizing
 from deploy.stack import render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -332,6 +333,30 @@ def _echo_upstreams(config: dict) -> dict:
     return echoed
 
 
+def _adapt_whole_edge() -> dict:
+    """The stack Caddyfile followed by every snippet the compose file mounts for it to import, behind a trusted 127.0.0.1."""
+    files = (SHARED_CADDYFILE, *odoo_sizing.compose_commercial_caddy_snippets())
+    return _adapt_shared_caddyfile('\n'.join(path.read_text(encoding='utf-8') for path in files),
+                                   env={'LIWAN_TRUSTED_PROXIES': '127.0.0.1/32'})
+
+
+def _zone_handlers(adapted: dict) -> dict[str, dict]:
+    """Every zone of the adapted edge by name, each as its own `rate_limit` handler without the other zones."""
+    zones: dict[str, dict] = {}
+    for handler in _find_handlers(adapted, 'rate_limit'):
+        for name, zone in handler['rate_limits'].items():
+            alone = {**handler, 'rate_limits': {name: zone}}
+            if zones.setdefault(name, alone) != alone:
+                raise AssertionError(f'zone {name} is declared twice with different settings')
+    return zones
+
+
+def _zone_request(zone: dict) -> tuple[str, str | None]:
+    """A (path, Cookie) the first matcher set of the adapted zone accepts; a wrong guess is never refused, so the caller sees it."""
+    match = zone.get('match', [{}])[0]
+    return match.get('path', ['/'])[0].replace('*', 'x'), SESSION_COOKIE if 'header_regexp' in match else None
+
+
 # The release proof route (`deploy/release/proof.py`): the root the Caddyfile serves and one commit whose file exists.
 PROOF_ROOT = '/srv/liwan-release-proof'
 PROOF_COMMIT = '0123456789abcdef0123456789abcdef01234567'
@@ -568,7 +593,7 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
 
     def test_image_builds_the_rate_limit_module(self) -> None:
         text = DOCKERFILE.read_text(encoding='utf-8')
-        self.assertIn('github.com/mholt/caddy-ratelimit@v0.1.0', text)
+        self.assertIn('github.com/mholt/caddy-ratelimit@v0.1.1-0.20260612195517-5625512f24f6\n', text)
         self.assertIn("grep -q 'http.handlers.rate_limit'", text)
         self.assertIn('deploy/proxy/Dockerfile', STACK_COMPOSE.read_text(encoding='utf-8'))
         self.assertNotIn('caddy:2', STACK_COMPOSE.read_text(encoding='utf-8'))
@@ -1057,6 +1082,90 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         api = text.split('zone liwan_api {', 1)[1].split('zone liwan_api_session {', 1)[0]
         self.assertIn('path /api/v1/inbox/hooks/*', hook)
         self.assertIn('/api/v1/inbox/hooks/*', api.split('not path', 1)[1].split('}', 1)[0])
+
+
+class TestEdgeClientKey(unittest.TestCase):
+    """What counts as one client: an IPv6 `/64` or one IPv4 address, in every zone of every file the edge loads."""
+
+    IPV6, SAME_64, OTHER_64 = '2001:db8:aaaa:1::1', '2001:db8:aaaa:1:ffff::2', '2001:db8:aaaa:2::1'
+    IPV4, IPV4_NEIGHBOUR = '203.0.113.1', '203.0.113.2'
+
+    def _assert_client_grouping(self, config: dict, host: str, budget: int, path: str, cookie: str | None) -> None:
+        """Exhaust `budget` from one address of each family, then ask once from its neighbours."""
+        results = _probe_bursts(config, host, [
+            (budget + 1, self.IPV6, path, cookie), (1, self.SAME_64, path, cookie), (1, self.OTHER_64, path, cookie),
+            (budget + 1, self.IPV4, path, cookie), (1, self.IPV4_NEIGHBOUR, path, cookie),
+        ])
+        first6, same64, other64, first4, neighbour4 = ([status for status, _ in burst] for burst in results)
+        self.assertEqual(first6, [200] * budget + [429])
+        self.assertEqual(same64, [429], 'an address of the same /64 must share the exhausted budget')
+        self.assertEqual(other64, [200], 'another /64 has a budget of its own')
+        self.assertEqual(first4, [200] * budget + [429])
+        self.assertEqual(neighbour4, [200], 'IPv4 clients are counted per address')
+
+    def test_every_zone_groups_ipv6_by_64_and_ipv4_by_address(self) -> None:
+        """Behavioral: the real limiter groups the clients of every zone the adapted edge declares.
+
+        Each zone runs alone with its adapted matcher, key and prefix. Only `max_events` is lowered in the probe's copy: the property
+        is which addresses share a budget, not its size (`test_every_zone_keeps_its_budget_and_its_key`).
+        """
+        adapted, budget = _adapt_whole_edge(), 2
+        for name, handler in _zone_handlers(adapted).items():
+            with self.subTest(zone=name):
+                zone = handler['rate_limits'][name]
+                config = _probe_config(adapted, None)
+                config['apps']['http']['servers']['probe']['routes'][0]['handle'].insert(
+                    0, {**handler, 'rate_limits': {name: {**zone, 'max_events': budget}}})
+                self._assert_client_grouping(config, 'a.example.test', budget, *_zone_request(zone))
+
+    def test_the_sign_in_budget_is_shared_by_a_64(self) -> None:
+        """Behavioral: the whole adapted tenant site refuses the 21st sign-in of a /64, whichever of its addresses sends it."""
+        host = 'a.example.test'
+        config = _echo_upstreams(_probe_config(_adapt_whole_edge(), host))
+        self._assert_client_grouping(config, host, ZONE_BUDGETS['liwan_auth'][0], '/api/auth/login', None)
+
+    def test_every_zone_is_adapted_with_the_client_key_and_the_64_prefix(self) -> None:
+        """Every zone of every file is keyed by the client address; one with another key needs a grouping rule of its own here."""
+        zones = _zone_handlers(_adapt_whole_edge())
+        self.assertEqual(set(zones), {zone.name for zone in odoo_sizing.caddyfile_rate_zones()})
+        for name, handler in zones.items():
+            with self.subTest(zone=name):
+                zone = handler['rate_limits'][name]
+                self.assertEqual((zone['key'], zone.get('ipv6_prefix')), ('{http.vars.client_ip}', 64))
+
+    def test_an_unknown_rate_limit_option_fails_the_adaptation(self) -> None:
+        """A misspelled or unsupported option must never be ignored, in a zone or in the `rate_limit` block itself."""
+        text = SHARED_CADDYFILE.read_text(encoding='utf-8')
+        for place, known in (('zone', 'ipv6_prefix 64\n'), ('handler', 'disable_metrics\n')):
+            with self.subTest(place=place), self.assertRaisesRegex(AssertionError, "unrecognized subdirective 'no_such_option'"):
+                _adapt_shared_caddyfile(text.replace(known, known + 'no_such_option 64\n', 1))
+
+    def test_every_rate_limit_block_disables_its_metrics(self) -> None:
+        handlers = _find_handlers(_adapt_whole_edge(), 'rate_limit')
+        self.assertTrue(handlers)
+        for handler in handlers:
+            with self.subTest(zones=sorted(handler['rate_limits'])):
+                self.assertIs(handler.get('disable_metrics'), True)
+
+    def test_the_metrics_name_no_client(self) -> None:
+        """Behavioral: after many clients no metric carries an address; the same site with the option removed proves the probe would see one."""
+        host, metrics_host = 'a.example.test', 'metrics.example.test'
+        clients = [f'203.0.113.{n}' for n in range(1, 51)] + [f'2001:db8:aaaa:{n:x}::1' for n in range(1, 51)]
+        requests = [(host, {'X-Forwarded-For': client}) for client in clients] + [(metrics_host, {})]
+        disabled = _echo_upstreams(_probe_config(_adapt_whole_edge(), host))
+        disabled['apps']['http']['servers']['probe']['routes'].insert(
+            0, {'match': [{'host': [metrics_host]}], 'handle': [{'handler': 'metrics'}]})
+        enabled = copy.deepcopy(disabled)
+        for handler in _find_handlers(enabled, 'rate_limit'):
+            handler.pop('disable_metrics', None)
+        for config, named in ((disabled, False), (enabled, True)):
+            with self.subTest(metrics_enabled=named):
+                *served, (status, exposition) = _probe_requests(config, requests)
+                self.assertEqual({code for code, _ in served}, {200})
+                self.assertEqual(status, 200)
+                self.assertIn('go_goroutines', exposition)
+                series = [line for line in exposition.splitlines() if '203.0.113.' in line or '2001:db8:' in line]
+                self.assertEqual(bool(series), named, series[:3])
 
 
 class TestEdgeRoutingHeaders(unittest.TestCase):
