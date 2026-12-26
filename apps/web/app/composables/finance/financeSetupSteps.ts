@@ -20,6 +20,7 @@ export const FINANCE_SETUP_TARGETS: Readonly<Record<Blocker, string>> = {
   company_registry_missing: '/settings/company#profile',
   company_address_incomplete: '/settings/company#address',
   zatca_not_onboarded: '/settings/apps/finance?tab=zatca#zatca',
+  zatca_test_environment: '/settings/apps/finance?tab=zatca#zatca',
 }
 
 /** The route that fixes one step. */
@@ -28,7 +29,11 @@ export function financeSetupTarget(code: Blocker): string {
 }
 
 export function financeSetupSteps(setup: Pick<FinanceSetup, 'blockers'>): FinanceSetupStep[] {
-  return FINANCE_SETUP_STEPS.map(code => ({ code, done: !setup.blockers.includes(code) }))
+  // The ZATCA step names what is wrong with the link while there is one to a test environment only.
+  const testLink = setup.blockers.includes('zatca_test_environment')
+  return FINANCE_SETUP_STEPS
+    .map(code => code === 'zatca_not_onboarded' && testLink ? 'zatca_test_environment' : code)
+    .map(code => ({ code, done: !setup.blockers.includes(code) }))
 }
 
 /** How many of the steps are done, for the progress hint. */

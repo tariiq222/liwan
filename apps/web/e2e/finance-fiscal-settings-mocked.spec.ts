@@ -48,6 +48,7 @@ const SETUP = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },
   ready: false,
   blockers: ['company_registry_missing', 'zatca_not_onboarded'],
+  warnings: [],
 }
 
 const capabilities = () => (mode === 'manager'

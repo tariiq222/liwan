@@ -6,6 +6,7 @@
     "retry": 0,
     "to_send": 0
   },
+  "environment_editable": true,
   "journals": [
     {
       "expires_at": "2026-01-01T00:00:00Z",
@@ -22,5 +23,6 @@
   "onboarded": true,
   "overdue_reporting": 0,
   "private_key_present": true,
-  "test_documents": 0
+  "test_documents": 0,
+  "test_documents_allowed": true
 }

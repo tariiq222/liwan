@@ -20,7 +20,7 @@ export const FinanceAuditActionSchema = z.enum([
   'tax_created', 'tax_changed', 'tax_archived', 'tax_unarchived',
   'fiscal_position_created', 'fiscal_position_changed', 'fiscal_position_archived', 'fiscal_position_unarchived',
   'payment_term_created', 'payment_term_changed', 'payment_term_archived', 'payment_term_unarchived',
-  'company_written', 'finance_settings_changed', 'lock_date_changed', 'hard_lock_set', 'fiscal_year_closed', 'zatca_onboarded', 'zatca_production_enabled', 'zatca_test_documents_acknowledged', 'zatca_submitted',
+  'company_written', 'finance_settings_changed', 'lock_date_changed', 'hard_lock_set', 'fiscal_year_closed', 'zatca_onboarded', 'zatca_production_enabled', 'zatca_test_documents_acknowledged', 'zatca_test_document_issued', 'zatca_submitted',
   'approval_submitted', 'approval_approved', 'approval_rejected', 'approval_released', 'approval_consumed',
 ])
 

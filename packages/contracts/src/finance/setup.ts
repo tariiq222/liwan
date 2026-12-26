@@ -11,11 +11,16 @@ export const FinanceSetupCompanyFieldSchema = z.enum([
 export const FinanceSetupBlockerSchema = z.enum([
   'vat_15_tax_missing', 'company_vat_missing', 'company_registry_missing',
   'company_address_incomplete', 'zatca_not_onboarded',
+  // Takes the place of `zatca_not_onboarded` while a sales journal is linked to a test environment that does not count.
+  'zatca_test_environment',
 ])
+/** What the user has to know although nothing is blocked. */
+export const FinanceSetupWarningSchema = z.enum(['zatca_test_documents_allowed'])
 
 export const FinanceZatcaModeSchema = z.enum(['sandbox', 'preprod', 'prod'])
 
-export const FinanceZatcaJournalStateSchema = z.enum(['not_started', 'compliance_checked', 'onboarded'])
+/** `test_link`: a certificate of a test environment, which is no link to ZATCA unless the installation allows test documents. */
+export const FinanceZatcaJournalStateSchema = z.enum(['not_started', 'compliance_checked', 'test_link', 'onboarded'])
 
 /** Status only: no key material, CSR, CSID or secret is part of this shape. */
 export const FinanceZatcaJournalSchema = z.object({
@@ -70,7 +75,9 @@ export const FinanceSetupSchema = z.object({
   taxes: z.object({ sale_count: count, purchase_count: count, vat_15_present: z.boolean() }).strict(),
   zatca: FinanceZatcaReadinessSchema,
   ready: z.boolean(),
+  /** `ready` depends on the blockers alone. */
   blockers: z.array(FinanceSetupBlockerSchema),
+  warnings: z.array(FinanceSetupWarningSchema),
 }).strict()
 
 /** PATCH /finance/setup/fiscal: the fiscal year end, the transfer account and the soft locks, which move both ways. The hard lock is never written here. */

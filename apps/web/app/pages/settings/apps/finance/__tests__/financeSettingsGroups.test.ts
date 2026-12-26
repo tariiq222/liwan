@@ -54,6 +54,7 @@ vi.mock('@/components/finance/analytic/AnalyticPlansSection.vue', () => ({ defau
 vi.mock('@/components/finance/governance/AuditPreview.vue', () => ({ default: stubComponent('AuditPreview') }))
 vi.mock('@/components/finance/governance/ClosingView.vue', () => ({ default: stubComponent('ClosingView') }))
 vi.mock('@/components/finance/governance/ZatcaView.vue', () => ({ default: stubComponent('ZatcaView') }))
+vi.mock('@/components/finance/governance/zatcaOnboarding', () => ({ ZATCA_JOURNAL_TONE: {} }))
 vi.mock('@/components/finance/FiscalHardLockCard.vue', () => ({ default: anchorStub('FiscalHardLockCard', 'setup-hard-lock') }))
 vi.mock('@/components/finance/FiscalSetupCard.vue', () => ({ default: anchorStub('FiscalSetupCard', 'setup-fiscal') }))
 vi.mock('@/components/finance/settings/FinanceModulesCard.vue', () => ({ default: anchorStub('FinanceModulesCard', 'modules') }))

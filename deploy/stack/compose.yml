@@ -316,6 +316,9 @@ services:
       # an incomplete pair or a non-digit id (A4.21). See deploy/shared/README.md, "Sign-in SMS (Authentica)".
       LIWAN_AUTHENTICA_API_KEY: "${LIWAN_AUTHENTICA_API_KEY:-}"
       LIWAN_AUTHENTICA_TEMPLATE_ID: "${LIWAN_AUTHENTICA_TEMPLATE_ID:-}"
+      # Exactly 1 on a test installation (staging) only: a sales journal linked to a ZATCA test environment then counts as
+      # linked and issues test documents. Empty everywhere else, where the bring-up refuses any value (A4.24).
+      LIWAN_ZATCA_TEST_DOCUMENTS: "${LIWAN_ZATCA_TEST_DOCUMENTS:-}"
       LIWAN_TWILIO_VERIFY_SERVICE_SID: "${LIWAN_TWILIO_VERIFY_SERVICE_SID:-}"
       LIWAN_TWILIO_VERIFY_API_KEY_SID: "${LIWAN_TWILIO_VERIFY_API_KEY_SID:-}"
       LIWAN_TWILIO_VERIFY_API_KEY_SECRET: "${LIWAN_TWILIO_VERIFY_API_KEY_SECRET:-}"
