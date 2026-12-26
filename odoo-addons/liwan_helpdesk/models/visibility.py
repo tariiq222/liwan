@@ -7,7 +7,7 @@ the same way. Three modes per company, from ``liwan.helpdesk.settings``: ``own``
 to me and the unassigned ones of my teams), ``team`` (my teams' tickets and my own) and ``all`` (the
 whole company). Holding ``helpdesk.tickets.assign`` opens the whole company whatever the setting,
 because assigning a ticket to somebody else requires seeing it first. Every employee who holds
-``helpdesk.tickets.request`` also reads the tickets they asked for, whatever the mode.
+``helpdesk.requests.read`` also reads the tickets they asked for, whatever the mode.
 """
 from odoo import api, models
 from odoo.fields import Domain
@@ -24,6 +24,16 @@ class LiwanHelpdeskVisibility(models.AbstractModel):
     @api.model
     def _liwan_keys(self, user, company):
         return self.env['liwan.access.service']._liwan_capability_keys(user, company=company)
+
+    @api.model
+    def _liwan_forget(self):
+        """Drop the cached record rules now and after commit.
+
+        The rules built on this policy hold the visibility mode and the user's team ids as literals, so whoever
+        changes either calls this. Role, company and feature changes already clear the cache where they are made.
+        """
+        self.env.registry.clear_cache()
+        self.env.cr.postcommit.add(self.env.registry.clear_cache)
 
     @api.model
     def _liwan_domain(self, user=None):
