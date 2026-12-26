@@ -39,6 +39,7 @@ CADDY_IMAGE_REPOSITORY = 'liwan-caddy-test'
 DOCKER_UNAVAILABLE = ('cannot connect to the docker daemon', 'is the docker daemon running',
                       'error during connect', 'failed to connect to the docker api')
 
+EXPORT_DOWNLOAD = '/api/v1/admin/tenant-export/7/download'  # the one API route the guard sends to Odoo without the web server
 # Independent review observations: expected singleton sets also detect overlaps.
 SHARED_ZONE_CASES = (
     ('/web/session/get_session_info', {'liwan_odoo'}),
@@ -67,6 +68,7 @@ SHARED_ZONE_CASES = (
     ('/api/v1/integration/crm/leads?x=1', {'liwan_integration'}),
     ('/api/v1/integrations/x', {'liwan_api'}),
     ('/api/v1/integration', {'liwan_api'}),
+    (EXPORT_DOWNLOAD, {'liwan_api'}),
     ('/api/v1/inbox/hooks/whatsapp', {'liwan_provider_hook'}),
     ('/api/v1/inbox/hooks/tiktok', {'liwan_provider_hook'}),
     ('/api/v1/public/account/password/forgot', {'liwan_account'}),
@@ -95,7 +97,8 @@ COOKIE_ZONE_CASES = (
     ('the name in another case', ('__host-session_id=payload.signature',), 'liwan_api'),
     ('the name inside a value', ('a=__Host-session_id=payload.signature',), 'liwan_api'),
 )
-# The zone of each path for a request that carries the session cookie: only the signed-in API leaves its zone.
+# The zone of each path for a request that carries the session cookie: only the signed-in API leaves its zone. Every family that reaches
+# Odoo without the web server's session check (public, branding, auth, hooks, integration, the export file) is listed outside `liwan_api_session`.
 SESSION_PATH_CASES = (
     ('/api/v1/me', 'liwan_api_session'),
     ('/API/V1/me', 'liwan_api_session'),
@@ -109,6 +112,11 @@ SESSION_PATH_CASES = (
     ('/api/v1/branding', 'liwan_api'),
     ('/api/v1/branding/', 'liwan_api'),
     ('/api/v1/branding?x=1', 'liwan_api'),
+    (EXPORT_DOWNLOAD, 'liwan_api'),
+    ('/API/v1/admin/Tenant-Export/7/download', 'liwan_api'),
+    ('/api/v1/admin/tenant%2Dexport/7/download', 'liwan_api'),
+    ('/api/v1/x/../admin/tenant-export/7/download', 'liwan_api'),
+    ('/api/v1/admin/tenant-export', 'liwan_api_session'),
     ('/api/v1/public/account/password/forgot', 'liwan_account'),
     ('/api/v1/public/appointments/bookings/7/slots', 'liwan_public_appointments_ip'),
     ('/api/v1/auth/verify', 'liwan_auth'),
@@ -304,30 +312,23 @@ def _probe_bursts(config: dict, host: str, bursts: list[tuple[int, str, str, str
 
 
 SEEN_CLIENT_HEADER = 'x-seen-client-ip'
+ECHO_PORT = 8091
 
 
 def _echo_upstreams(config: dict) -> dict:
-    """A copy of a probe config whose every `reverse_proxy` answers 200 and echoes the client address header it would forward.
+    """A copy of a probe config whose every `reverse_proxy` dials an echo in the same Caddy, which answers 200 and names the client
+    address header it received.
 
-    The matchers, the refusals, the rate limits and the header writes before the hop stay the adapted ones; only the hop
-    itself (an upstream the probe container does not have) is replaced.
+    The matchers, the refusals, the rate limits, the header writes and the hop itself stay the adapted ones; only the address of the
+    upstream (which the probe container does not have) is replaced.
     """
     echoed = copy.deepcopy(config)
-
-    def walk(obj: object) -> None:
-        if isinstance(obj, dict):
-            if obj.get('handler') == 'reverse_proxy':
-                obj.clear()
-                obj.update({'handler': 'static_response', 'status_code': 200,
-                            'headers': {SEEN_CLIENT_HEADER: ['{http.request.header.X-Liwan-Client-Ip}']}})
-                return
-            for value in obj.values():
-                walk(value)
-        elif isinstance(obj, list):
-            for item in obj:
-                walk(item)
-
-    walk(echoed)
+    for proxy in _find_handlers(echoed, 'reverse_proxy'):
+        proxy['upstreams'] = [{'dial': f'127.0.0.1:{ECHO_PORT}'}]
+    echoed['apps']['http']['servers']['echo'] = {
+        'listen': [f'127.0.0.1:{ECHO_PORT}'], 'automatic_https': {'disable': True},
+        'routes': [{'handle': [{'handler': 'static_response', 'status_code': 200,
+                                'headers': {SEEN_CLIENT_HEADER: ['{http.request.header.X-Liwan-Client-Ip}']}}]}]}
     return echoed
 
 
@@ -653,12 +654,12 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         self.assertEqual(excluded['path'], ['/api/v1/auth/*', '/api/v1/public/account/*', '/api/v1/public/appointments/*',
                                             '/api/v1/inbox/hooks/*', '/api/v1/integration/*'])
         self.assertEqual(set(session_cookie['header_regexp']), {'Cookie'})
-        self.assertEqual(api[1], {'path': ['/api/v1/public/*', '/api/v1/branding', '/api/v1/branding/'],
+        self.assertEqual(api[1], {'path': ['/api/v1/public/*', '/api/v1/branding', '/api/v1/branding/', '/api/v1/admin/tenant-export/*'],
                                   'not': [{'path': ['/api/v1/public/account/*', '/api/v1/public/appointments/*']}]})
         self.assertEqual(zones['liwan_api_session']['match'], [{
             'path': ['/api/v1/*'], **session_cookie,
             'not': [{'path': ['/api/v1/auth/*', '/api/v1/public/*', '/api/v1/inbox/hooks/*', '/api/v1/integration/*',
-                              '/api/v1/branding', '/api/v1/branding/']}]}])
+                              '/api/v1/branding', '/api/v1/branding/', '/api/v1/admin/tenant-export/*']}]}])
 
         # The integration API has its own coarse budget above the largest per-key limit (600 a minute), kept out of the staff's budgets.
         integration = zones['liwan_integration']
@@ -737,7 +738,7 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
                 self.assertEqual(matched, {expected})
 
     def test_the_session_cookie_moves_only_the_signed_in_api(self) -> None:
-        """Behavioral: with the cookie, public and branding calls stay in `liwan_api` and every other zone keeps its paths."""
+        """Behavioral: with the cookie, public, branding and export file calls stay in `liwan_api` and every other zone keeps its paths."""
         actual = _probe_shared_zones(SHARED_CADDYFILE.read_text(encoding='utf-8'),
                                      [path for path, _ in SESSION_PATH_CASES], [(SESSION_COOKIE,)] * len(SESSION_PATH_CASES))
         for (path, expected), matched in zip(SESSION_PATH_CASES, actual):
@@ -774,6 +775,24 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         # A refused signed-in call may retry within its own short window, a cookie-less one within the minute.
         self.assertTrue(0 < results[1][-1][1] <= session_window, results[1][-1])
         self.assertTrue(session_window < results[0][-1][1] <= window, results[0][-1])
+
+    def test_the_export_file_spends_the_cookie_less_budget(self) -> None:
+        """Behavioral: a signed-in export download draws on the 300 a minute and leaves the whole signed-in budget."""
+        host = 'a.example.test'
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'), domain=host,
+                                          env={'LIWAN_TRUSTED_PROXIES': '127.0.0.1/32'})
+        anonymous, session = ZONE_BUDGETS['liwan_api'][0], ZONE_BUDGETS['liwan_api_session'][0]
+        client = '203.0.113.4'
+        results = _probe_bursts(_echo_upstreams(_probe_config(adapted, host)), host, [
+            (anonymous + 1, client, EXPORT_DOWNLOAD, SESSION_COOKIE),
+            (1, client, EXPORT_DOWNLOAD, None),
+            (1, client, '/api/v1/me', None),
+            (session + 1, client, '/api/v1/me', SESSION_COOKIE),
+        ])
+        statuses = [[status for status, _ in burst] for burst in results]
+        self.assertEqual(statuses[0], [200] * anonymous + [429])
+        self.assertEqual(statuses[1] + statuses[2], [429, 429])
+        self.assertEqual(statuses[3], [200] * session + [429])
 
     def test_shared_zone_probe_detects_removed_auth_exemption(self) -> None:
         # Mutation is an in-memory COPY only; never write the shared Caddyfile.
@@ -1041,23 +1060,25 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
 
 
 class TestEdgeRoutingHeaders(unittest.TestCase):
-    """A routing header is the edge's to write: the internal ones are refused, client forwarding headers are removed, and the client address reaches its routes only."""
+    """A routing header is the edge's to write: the internal ones are refused, client forwarding headers are removed, and the client address reaches the guard on every request."""
 
     HOST = 'a.example.test'
     FORGED = ({'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
     FORWARDING = ({'X-Forwarded-For': '203.0.113.9'}, {'X-Forwarded-Host': 'evil.example.test'}, {'X-Forwarded-Proto': 'https'},
                   {'X-Forwarded-Port': '8443'}, {'X-Forwarded-Server': 'evil.example.test'}, {'Forwarded': 'for=203.0.113.9'})
-    ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
-                 '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
-                 '/api/commercial/v1/deletion/request',
-                 '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw',
-                 '/api/commercial/demo/start', '/api/commercial/demo/status', '/api/commercial/demo/enter',
-                 '/api/v1/integration/crm/leads', '/api/v1/integration/crm/leads?x=1')
+    UPGRADE = {'Connection': 'Upgrade', 'Upgrade': 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='}
+    # One request of every kind the guard receives: API, document, public, integration, sign-in, relay, export, image, asset and socket.
+    GUARDED = (({}, '/api/v1/me'), ({'Cookie': SESSION_COOKIE}, '/api/v1/me'), ({}, '/'), ({}, '/projects/7?view=board'),
+               ({}, '/api/v1/public/quotations/7'), ({}, '/api/v1/integration/crm/leads'), ({}, '/api/auth/channels'),
+               ({}, '/api/invitations/check'), ({}, '/api/commercial/payment-callback?attempt=x'), ({}, '/api/commercial/public/contact'),
+               ({'Cookie': SESSION_COOKIE}, EXPORT_DOWNLOAD), ({}, '/web/image/res.company/1/logo/32x32'), ({}, '/_nuxt/entry.js'),
+               (UPGRADE, '/websocket'))
 
-    def _probe(self, cases: list[tuple[dict[str, str], str]], *, host: str = HOST,
+    def _probe(self, cases: list[tuple[dict[str, str], str]], *, host: str = HOST, site: str | None = None,
                env: dict[str, str] | None = None) -> list[tuple[int, dict[str, str]]]:
+        """Send `cases` to `host`; `site` is its address in the Caddyfile when that is a wildcard."""
         adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'), env=env)
-        config = _echo_upstreams(_probe_config(adapted, host))
+        config = _echo_upstreams(_probe_config(adapted, site or host))
         return _probe_downloads(config, [(host, headers, path) for headers, path in cases])
 
     def test_a_forged_routing_header_is_answered_403(self) -> None:
@@ -1066,6 +1087,17 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         cases = [(headers, path) for headers in self.FORGED for path in paths]
         self.assertEqual([status for status, _ in self._probe(cases)], [403] * len(cases))
         self.assertEqual([status for status, _ in self._probe([({}, path) for path in paths])], [200] * len(paths))
+
+    def test_a_client_sent_address_is_refused_before_anything_else(self) -> None:
+        """Behavioral: a claimed address is a 403 on every kind of request, and the refusal comes before the zones, so it spends no budget."""
+        claimed = {'X-Liwan-Client-Ip': '203.0.113.9'}
+        results = self._probe([({**headers, **claimed}, path) for headers, path in self.GUARDED])
+        self.assertEqual([status for status, _ in results], [403] * len(self.GUARDED))
+        self.assertEqual({headers.get(SEEN_CLIENT_HEADER) for _, headers in results}, {None})
+        budget = ZONE_BUDGETS['liwan_auth'][0]
+        login = '/api/auth/login'
+        cases = [(claimed, login)] * (budget + 1) + [({}, login)] * (budget + 1) + [(claimed, login)]
+        self.assertEqual([status for status, _ in self._probe(cases)], [403] * (budget + 1) + [200] * budget + [429, 403])
 
     def test_a_connection_header_nominating_a_routing_header_is_answered_403(self) -> None:
         """Behavioral: `Connection: X-Liwan-*` would make the proxy drop the address the edge sets, so it is refused; ordinary values are served."""
@@ -1082,7 +1114,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         cases = [(headers, path) for headers in self.FORWARDING for path in paths]
         results = self._probe(cases)
         self.assertEqual([status for status, _ in results], [200] * len(cases))
-        # The hop itself is replaced by an echo in the probe, so the removal is read from the adapted configuration.
+        # The probe's echo reports the client address alone, so the removal is read from the adapted configuration.
         hops: list[dict] = []
 
         def walk(obj: object) -> None:
@@ -1116,33 +1148,28 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
                                ({**forwarded, 'X-Liwan-Client-Ip': '198.51.100.7'}, '/api/invitations/check'),
                                ({**forwarded, 'X-Liwan-Proxy-Token': 'forged'}, '/')], env=trusted)
         self.assertEqual([status for status, _ in results], [200, 200, 403, 403])
-        # The address the route receives is the one the trusted edge appended, not a header of the client's.
-        self.assertEqual(results[0][1].get(SEEN_CLIENT_HEADER), '203.0.113.9')
-        self.assertEqual(results[1][1].get(SEEN_CLIENT_HEADER, ''), '')
+        # The address the guard receives is the one the trusted edge appended, not a header of the client's.
+        self.assertEqual([headers.get(SEEN_CLIENT_HEADER) for _, headers in results[:2]], ['203.0.113.9'] * 2)
 
-    def test_the_client_address_reaches_the_invitation_check_and_the_payment_return(self) -> None:
-        """Behavioral: the edge writes the socket peer on the addressed routes and on no other."""
-        # The probes are GETs: the contact form's address belongs to its POST alone (asserted below).
-        others = ('/', '/api/v1/me', '/api/v1/integrations/x', '/api/v1/integration', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription',
-                  '/api/commercial/public/contact', '/api/commercial/demo', '/demo/enter')
-        results = self._probe([({}, path) for path in (*self.ADDRESSED, *others)])
-        self.assertEqual([status for status, _ in results], [200] * len(results))
-        seen = [headers.get(SEEN_CLIENT_HEADER, '') for _, headers in results]
-        self.assertEqual(seen, ['127.0.0.1'] * len(self.ADDRESSED) + [''] * len(others))
+    def test_the_client_address_reaches_the_guard_on_every_request(self) -> None:
+        """Behavioral: tenant and restore sites hand the guard the connection's address whatever the request is, never a forwarded claim."""
+        cases = [(headers, path) for sent, path in self.GUARDED for headers in (sent, {**sent, 'X-Forwarded-For': '203.0.113.9'})]
+        restore = {'host': 'rabc.restore.invalid.invalid', 'site': '*.restore.invalid.invalid', 'env': {'LIWAN_RESTORE_ALLOW': '127.0.0.1'}}
+        for name, site in (('tenant', {}), ('restore', restore)):
+            with self.subTest(site=name):
+                results = self._probe(cases, **site)
+                self.assertEqual([status for status, _ in results], [200] * len(cases))
+                self.assertEqual([headers.get(SEEN_CLIENT_HEADER) for _, headers in results], ['127.0.0.1'] * len(cases))
 
-    def test_the_contact_form_address_is_written_for_its_post_only(self) -> None:
-        """The form's CORS preflight must reach the guard without the address header, or the guard refuses it."""
+    def test_the_client_address_is_written_once_per_guarded_site_and_without_a_matcher(self) -> None:
+        """Any method, a CORS preflight included, gets it; the TikTok relay, which is not behind the guard, gets none."""
         adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))
-        matchers: list[dict] = []
+        writers: list[dict] = []
 
         def walk(obj: object) -> None:
             if isinstance(obj, dict):
-                sets_address = any(
-                    'X-Liwan-Client-Ip' in handler.get('request', {}).get('set', {})
-                    for handler in obj.get('handle', []) if isinstance(handler, dict) and handler.get('handler') == 'headers')
-                if sets_address:
-                    matchers.extend(match for match in obj.get('match', [])
-                                    if '/api/commercial/public/contact' in match.get('path', []))
+                writers.extend(obj for handler in obj.get('handle', []) if isinstance(handler, dict) and handler.get('handler') == 'headers'
+                               and 'X-Liwan-Client-Ip' in handler.get('request', {}).get('set', {}))
                 for value in obj.values():
                     walk(value)
             elif isinstance(obj, list):
@@ -1150,9 +1177,11 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
                     walk(item)
 
         walk(adapted['apps']['http']['servers'])
-        self.assertTrue(matchers, 'the contact route must still receive the client address')
-        for match in matchers:
-            self.assertEqual(match.get('method'), ['POST'])
+        self.assertEqual(len(writers), len(_proxy_handlers(adapted, 'guard:8080')))
+        for writer in writers:
+            self.assertNotIn('match', writer)
+        (status, headers), = self._probe([({}, '/tiktok/webhook')], host='hooks.example.test')
+        self.assertEqual((status, headers.get(SEEN_CLIENT_HEADER, '')), (200, ''))
 
     def test_the_guarded_route_compresses_before_it_proxies(self) -> None:
         """Every route that proxies to the guard (tenant and restore hosts) compresses its responses, zstd first."""
