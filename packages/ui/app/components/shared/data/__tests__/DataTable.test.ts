@@ -3,7 +3,9 @@ import { h, type VNode } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import * as dataTable from '../../../../utils/dataTable'
 import * as errorState from '../../../../utils/errorState'
-import { renderShared, type SharedRenderOptions } from '../../../../../test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, renderShared, type SharedRenderOptions } from '../../../../../test/helpers/renderShared'
+
+import { createHostNode, findNodes, hostRenderer, type HostNode } from '../../../../../test/helpers/hostRenderer'
 
 interface Row { id: number; name: string; manager: string }
 interface Column { id?: string; accessorKey?: string; header?: string; meta?: { sortable?: boolean } }
@@ -231,4 +233,98 @@ describe('SharedDataTable layout', () => {
     expect(classes[2]).toContain('liwan-sticky-end')
     expect((seen[1] as { meta: { style: { td: unknown } } }).meta.style.td).toEqual({ '--liwan-label': '"Manager"' })
   })
+})
+
+
+describe('SharedDataTable mounted rows', () => {
+  it('decorates 4, 50 and loaded-more rows without resolving their routes until a click', async () => {
+    const current = Vue.ref(Array.from({ length: 4 }, (_, id) => ({ id, name: `Row ${id}`, manager: 'Sara' })))
+    const rowTo = vi.fn((row: Row) => `/rows/${row.id}`)
+    const navigateTo = vi.fn()
+    const Pass = Vue.defineComponent({ setup: (_, { slots }) => () => h('section', slots.default?.()) })
+    const Table = Vue.defineComponent({ props: ['data'], setup: props => () => h('div', { 'data-slot': 'root' }, [h('table', [h('tbody', (props.data as Row[]).map(row => h('tr', { 'data-slot': 'tr' }, [h('td', row.name)])))])]) })
+    const component = loadShared('DataTable', options({
+      globals: { navigateTo },
+      modules: {
+        '../../../composables/useRowNavigation': { useRowNavigation: () => {} },
+        '../../../utils/dataTable': dataTable,
+        '../feedback/PageState.vue': { __esModule: true, default: Pass },
+        './Pagination.vue': { __esModule: true, default: Pass },
+      },
+    }))
+    const root = createHostNode()
+    const app = hostRenderer.createApp({ render: () => h(component, { rows: current.value, columns: [{ id: 'name', cell: () => 'custom' }], rowKey: 'id', rowTo }) })
+    for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, UTable: Table })) app.component(name, stub)
+    app.mount(root)
+    const frame = findNodes(root, node => node.props['data-slot'] === 'data-table-frame')[0]!
+    const scroller = findNodes(frame, node => node.props['data-slot'] === 'root')[0]!
+    const table = findNodes(scroller, node => node.type === 'table')[0]!
+    const patchRow = (node: HostNode) => Object.assign(node, {
+      setAttribute: (key: string, value: string) => { node.props[key] = value },
+      getAttribute: (key: string) => node.props[key] ?? null,
+      hasAttribute: (key: string) => key in node.props,
+      toggleAttribute: (key: string, on: boolean) => { if (on) node.props[key] = ''; else delete node.props[key] },
+    })
+    const renderedRows = () => findNodes(frame, node => node.type === 'tr').map(patchRow)
+    Object.assign(frame, {
+      clientWidth: 1440,
+      querySelector: () => scroller,
+      querySelectorAll: (selector: string) => selector === dataTable.TABLE_BODY_ROWS ? renderedRows() : [],
+      toggleAttribute: () => {},
+    })
+    Object.assign(scroller, { querySelector: () => table, addEventListener: () => {}, removeEventListener: () => {}, scrollLeft: 0, scrollWidth: 1440, clientWidth: 1440 })
+    for (const count of [4, 50, 60]) {
+      current.value = Array.from({ length: count }, (_, id) => ({ id, name: `Row ${id}`, manager: 'Sara' }))
+      await Vue.nextTick(); await Vue.nextTick(); await Vue.nextTick()
+      expect(renderedRows()).toHaveLength(count)
+      expect(renderedRows().at(-1)!.props).toMatchObject({ 'data-row-index': String(count - 1), 'data-row-opens': '', tabindex: '-1' })
+      expect(rowTo).not.toHaveBeenCalled()
+    }
+    const body = findNodes(root, node => node.props['data-slot'] === 'data-table-body')[0]!
+    vi.stubGlobal('window', { getSelection: () => null })
+    try {
+      const target = { closest: (selector: string) => selector === '[data-shortcut-row]' ? renderedRows()[49] : null }
+      ;(body.props.onClick as (event: unknown) => void)({ target, button: 0 })
+      expect(rowTo).toHaveBeenCalledExactlyOnceWith(current.value[49])
+      expect(navigateTo).toHaveBeenCalledExactlyOnceWith('/rows/49')
+    } finally {
+      app.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+
+it('keeps sorting disabled until hydration and cycles the server sort on each actual click', async () => {
+  const hydrated = Vue.ref(false)
+  const sort = Vue.ref<dataTable.TableSort | null>(null)
+  const emitted: (dataTable.TableSort | null)[] = []
+  const Pass = Vue.defineComponent({ setup: (_, { slots }) => () => h('section', slots.default?.()) })
+  const component = loadShared('DataTable', options({
+    globals: { useHydrated: () => hydrated },
+    modules: {
+      '../../../composables/useRowNavigation': { useRowNavigation: () => {} },
+      '../../../utils/dataTable': { ...dataTable, markTableRows: () => {}, markSortHeaders: () => {} },
+      '../feedback/PageState.vue': { __esModule: true, default: Pass }, './Pagination.vue': { __esModule: true, default: Pass },
+    },
+  }))
+  const root = createHostNode()
+  const app = hostRenderer.createApp({ render: () => h(component, {
+    rows, rowKey: 'id', columns: [{ accessorKey: 'name', header: 'Name', meta: { sortable: true } }], sort: sort.value,
+    'onUpdate:sort': (value: dataTable.TableSort | null) => { emitted.push(value); sort.value = value },
+  }) })
+  for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, UTable: TableStub })) app.component(name, stub)
+  app.mount(root)
+  await Vue.nextTick()
+  const button = () => findNodes(root, node => node.props['data-slot'] === 'sort-button')[0]!
+  expect(button().props.disabled).toBe(true)
+  hydrated.value = true
+  await Vue.nextTick()
+  expect(button().props.disabled).toBe(false)
+  for (let click = 0; click < 3; click++) {
+    ;(button().props.onClick as () => void)()
+    await Vue.nextTick()
+  }
+  expect(emitted).toEqual([{ column: 'name', direction: 'asc' }, { column: 'name', direction: 'desc' }, null])
+  app.unmount()
 })
