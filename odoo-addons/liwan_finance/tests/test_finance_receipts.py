@@ -354,6 +354,60 @@ class TestRefundCredits(FinanceReceiptCase):
             self.company.sudo().sale_lock_date = day
         self.assert_retried_once_unblocked('other', lambda: lock(fields.Date.today()), lambda: lock(False))
 
+    def assert_refund_refused_by_lock(self, field):
+        self.onboarded_journal()
+        order, invoice = self.paid_and_invoiced()
+        receipt = order.transaction_ids
+        self.env['liwan.payments.service']._liwan_request_cancel(order)
+        self.assertEqual((order.state, order.liwan_refund_due_amount), ('cancel', 115.0))
+        self.assert_recorded(receipt, 115.0)
+        self.assertFalse(receipt.child_transaction_ids)
+        self.assertFalse(self.credit_notes(invoice))
+        self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual, self.left_open(receipt)), ('posted', 115.0, 0.0, 0.0))
+
+        def ledger():
+            company = [('company_id', '=', self.company.id)]
+            lines = receipt.payment_id.move_id.line_ids
+            return (
+                self.env['account.payment'].search(company), self.env['account.move'].search(company),
+                receipt.child_transaction_ids, self.credit_notes(invoice),
+                receipt.payment_id, receipt.payment_id.state, receipt.payment_id.amount, receipt.payment_id.move_id.state,
+                [(line.id, line.debit, line.credit, line.amount_residual, line.full_reconcile_id.id) for line in lines.sorted('id')],
+                invoice.state, invoice.amount_total, invoice.amount_residual, invoice._get_reconciled_payments(),
+                self.left_open(receipt), order.liwan_refund_due_amount,
+            )
+
+        before = ledger()
+        today, old_lock = fields.Date.today(), self.company[field]
+        self.force_lock(today, field)
+        try:
+            # The request rolls back when recording the outbound payment fails, including the done child it made first.
+            with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                self.record_refund(order, 115.0, 'FIN-R-LOCK')
+            self.assertEqual((caught.exception.code, caught.exception.field), ('period_locked', 'date'))
+            self.env.invalidate_all()
+            self.assertEqual(ledger(), before, 'a refused recording must leave every payment, entry and refund due unchanged')
+            self.assert_recorded(receipt, 115.0)
+        finally:
+            self.force_lock(old_lock or None, field)
+
+        refund = self.record_refund(order, 115.0, 'FIN-R-LOCK')
+        self.assert_recorded(refund, 115.0)
+        self.assertEqual((refund.payment_id.payment_type, order.liwan_refund_due_amount), ('outbound', 0.0))
+        self.assertEqual(receipt.child_transaction_ids, refund)
+        self.assert_credited_once(order, invoice, refund)
+        for _run in range(2):
+            self.finish_due()
+            self.assertEqual(receipt.child_transaction_ids, refund)
+            self.assert_recorded(refund, 115.0)
+            self.assert_credited_once(order, invoice, refund)
+
+    def test_a_hard_lock_refuses_the_refund_without_recording_it_and_the_same_reference_can_be_retried(self):
+        self.assert_refund_refused_by_lock('hard_lock_date')
+
+    def test_a_fiscal_lock_refuses_the_refund_without_recording_it_and_the_same_reference_can_be_retried(self):
+        self.assert_refund_refused_by_lock('fiscalyear_lock_date')
+
     def test_without_finance_a_refund_and_its_credit_note_are_booked(self):
         self.sale_journal.edi_format_ids = False
         set_probe_feature(self, 'finance.enabled', False)
