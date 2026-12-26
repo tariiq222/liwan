@@ -2764,7 +2764,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 237,
+      "line": 246,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_send_order_confirmation_mail",
@@ -2783,7 +2783,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 242,
+      "line": 251,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",
@@ -3577,7 +3577,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/payments.py",
-      "line": 34,
+      "line": 33,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -3614,7 +3614,7 @@
     {
       "addon": "liwan_sales_subscriptions",
       "file": "odoo-addons/liwan_sales_subscriptions/models/sale_order.py",
-      "line": 51,
+      "line": 53,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",

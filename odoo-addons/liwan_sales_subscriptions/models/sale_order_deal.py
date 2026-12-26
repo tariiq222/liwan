@@ -155,9 +155,8 @@ class SaleOrder(models.Model):
 
     def _liwan_open_subscription(self):
         """Open the subscription of this order, just confirmed in the same transaction; nothing when it has one. The person
-        who confirms creates it when they hold ``subscriptions.manage``, else the salesperson. A refusal is a
-        ``ConfirmationHeld``: the confirmation is undone and the acceptance or payment stays recorded. A lost lock is not a
-        refusal: it is retried."""
+        who confirms creates it when they hold ``subscriptions.manage``, else the salesperson. A refusal is a ``ConfirmationHeld``:
+        the confirmation is undone and the acceptance or payment stays recorded. A lost lock is not a refusal: it is retried."""
         self.ensure_one()
         if self.liwan_subscription_id:
             return
@@ -183,9 +182,8 @@ class SaleOrder(models.Model):
         self._liwan_prepay_subscription()
 
     def _liwan_prepay_subscription(self):
-        """Hand the recorded payments of this order, even a cancelled one, to the subscription it opened, once each. It is locked
-        before they are written, so an invoice being posted and a payment being handed over never miss each other: the later one
-        fails serialization and runs again on what the first one left."""
+        """Hand this order's recorded payments, even a cancelled order's, to its subscription, once each. It is locked before they
+        are written, so an invoice posting and a hand-over never miss each other: the later one fails serialization and reruns."""
         self.ensure_one()
         if not self.liwan_subscription_id:
             return
