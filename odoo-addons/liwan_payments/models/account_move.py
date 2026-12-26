@@ -36,9 +36,10 @@ class AccountMove(models.Model):
         return {**vals, 'partner_id': customer.id}
 
     def _compute_invoice_default_sale_person(self):
-        """An invoice made from an order carries the order's salesperson, or none; any other takes the user who made it. Stock
-        puts the employee responsible for the customer first, and its personal rule for the salesman group (which
-        ``sales.read`` implies) would then open Finance's invoices to them."""
+        """When it is made, an invoice from an order carries the order's salesperson, or none; any other takes the user who
+        made it. A later change of the customer by Finance gives an invoice with no salesperson to the user who makes the
+        change, never to the employee responsible for the customer. Stock puts that employee first, and its personal rule
+        for the salesman group (which ``sales.read`` implies) would then open Finance's invoices to them."""
         unsold = self.filtered(
             lambda move: move.partner_id and not move.invoice_user_id and move.is_sale_document(include_receipts=True),
         )
