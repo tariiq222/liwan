@@ -50,7 +50,7 @@ class FakeDocker:
         self.timeouts = []
         self.restarts = []
 
-    def __call__(self, command, timeout=edge_recover.COMMAND_TIMEOUT_SECONDS):
+    def __call__(self, command, timeout=edge_recover.LOOKUP_TIMEOUT_SECONDS):
         argv = list(command)
         self.commands.append(argv)
         subcommand = argv[1]
@@ -304,13 +304,70 @@ class AlertDeliveryTests(unittest.TestCase):
         self.assertEqual(run.go(at=NOW), edge_recover.EXIT_FAILED)
         self.assertEqual(len(run.docker.restarts), 1)
         self.assertEqual(edge_recover.read_state(run.state),
-                         edge_recover.State(restarts=(NOW,), incident_alerted=False))
+                         edge_recover.State(restarts=(NOW,), incident_alerted=False, alert_pending=True))
         # Channels come back; next run restarts (#2) and delivers the incident alert.
         run.email_error = None
         run.telegram_error = None
         self.assertEqual(run.go(at=NOW + 60), edge_recover.EXIT_OK)
         self.assertEqual((len(run.docker.restarts), len(run.telegrams)), (2, 1))
-        self.assertTrue(edge_recover.read_state(run.state).incident_alerted)
+        self.assertEqual(edge_recover.read_state(run.state),
+                         edge_recover.State(restarts=(NOW, NOW + 60), incident_alerted=True, alert_pending=False))
+
+    def test_late_alert_sent_once_on_healthy_tick_after_undelivered_restart_alert(self):
+        run = Harness(self, docker=FakeDocker(health='unhealthy'),
+                      email_error=OSError('smtp down'), telegram_error=OSError('bot api down'))
+        self.assertEqual(run.go(at=NOW), edge_recover.EXIT_FAILED)
+        self.assertEqual((len(run.docker.restarts), len(run.emails), len(run.telegrams)), (1, 0, 0))
+        self.assertTrue(edge_recover.read_state(run.state).alert_pending)
+        # Channels recover and the proxy is healthy on the next tick: late alert is delivered once, then incident clears.
+        run.email_error = None
+        run.telegram_error = None
+        self.assertEqual(run.go(at=NOW + 60, health='healthy'), edge_recover.EXIT_OK)
+        self.assertEqual((len(run.docker.restarts), len(run.emails), len(run.telegrams)), (1, 1, 1))
+        self.assertIn(CONTAINER_NAME, run.telegrams[0])
+        self.assertIn('container_unhealthy', run.telegrams[0])
+        self.assertIn('restarted automatically and is healthy again', run.telegrams[0])
+        self.assertIn('1/3 in 30 minutes', run.telegrams[0])
+        self.assertIn('decision=cleared', run.out)
+        self.assertEqual(edge_recover.read_state(run.state),
+                         edge_recover.State(restarts=(NOW,), incident_alerted=False, alert_pending=False))
+        # No second late alert on subsequent healthy ticks.
+        self.assertEqual(run.go(at=NOW + 120, health='healthy'), edge_recover.EXIT_OK)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (1, 1))
+        self.assertIn('decision=noop', run.out)
+
+    def test_late_alert_delivery_failure_keeps_pending_and_exits_one_until_delivered(self):
+        run = Harness(self, docker=FakeDocker(health='healthy'),
+                      email_error=OSError('smtp down'), telegram_error=OSError('bot api down'))
+        # Simulate a run killed after recording the restart attempt and before alerting.
+        edge_recover.write_state(run.state, edge_recover.State(
+            restarts=(NOW - 60,), incident_alerted=False, alert_pending=True))
+        self.assertEqual(run.go(at=NOW, health='healthy'), edge_recover.EXIT_FAILED)
+        self.assertIn('alert delivery failed:', run.err)
+        self.assertIn('decision=alert_pending', run.out)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (0, 0))
+        self.assertTrue(edge_recover.read_state(run.state).alert_pending)
+        # Next healthy tick delivers the pending alert once and clears it.
+        run.email_error = None
+        run.telegram_error = None
+        self.assertEqual(run.go(at=NOW + 60, health='healthy'), edge_recover.EXIT_OK)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (1, 1))
+        self.assertIn('restarted automatically and is healthy again', run.telegrams[0])
+        self.assertFalse(edge_recover.read_state(run.state).alert_pending)
+        # Next healthy tick sends nothing.
+        self.assertEqual(run.go(at=NOW + 120, health='healthy'), edge_recover.EXIT_OK)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (1, 1))
+
+    def test_healthy_run_with_no_pending_restart_sends_nothing_including_legacy_state_file(self):
+        run = Harness(self, docker=FakeDocker(health='healthy'))
+        # Existing v1 state file without alert_pending reads as alert_pending=False and sends nothing.
+        run.state.write_text(json.dumps({
+            'version': 1, 'restarts': [], 'incident_alerted': False, 'exhausted': False, 'exhausted_alerted': False,
+        }), encoding='utf-8')
+        self.assertFalse(edge_recover.read_state(run.state).alert_pending)
+        self.assertEqual(run.go(at=NOW, health='healthy'), edge_recover.EXIT_OK)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (0, 0))
+        self.assertIn('decision=noop', run.out)
 
     def test_exhausted_alert_retries_when_all_channels_fail_without_restarting(self):
         run = Harness(self, docker=FakeDocker(health='unhealthy'),
@@ -374,7 +431,8 @@ class DockerAndStateFailureTests(unittest.TestCase):
         self.assertIn('restart failed:', run.err)
         self.assertIn('alert delivery failed:', run.err)
         self.assertEqual(edge_recover.read_state(run.state),
-                         edge_recover.State(restarts=(NOW,), incident_alerted=False, exhausted=False, exhausted_alerted=False))
+                         edge_recover.State(restarts=(NOW,), incident_alerted=False, alert_pending=True,
+                                            exhausted=False, exhausted_alerted=False))
         run.email_error = None
         run.telegram_error = None
         self.assertEqual(run.go(at=NOW + 60), edge_recover.EXIT_FAILED)
@@ -382,7 +440,8 @@ class DockerAndStateFailureTests(unittest.TestCase):
         self.assertIn('failed or timed out', run.telegrams[0])
         self.assertIn('2/3 in 30 minutes', run.telegrams[0])
         self.assertEqual(edge_recover.read_state(run.state),
-                         edge_recover.State(restarts=(NOW, NOW + 60), incident_alerted=True, exhausted=False, exhausted_alerted=False))
+                         edge_recover.State(restarts=(NOW, NOW + 60), incident_alerted=True, alert_pending=False,
+                                            exhausted=False, exhausted_alerted=False))
 
     def test_restart_failure_three_times_reaches_bound_and_alerts_needs_person(self):
         run = Harness(self, docker=FakeDocker(health='unhealthy',
@@ -416,14 +475,14 @@ class DockerAndStateFailureTests(unittest.TestCase):
         self.assertFalse(run.state.exists())
 
     def test_restart_uses_longer_timeout_and_other_docker_commands_keep_short_timeout(self):
-        self.assertGreater(edge_recover.RESTART_TIMEOUT_SECONDS, edge_recover.COMMAND_TIMEOUT_SECONDS)
-        self.assertLess(
-            edge_recover.RESTART_TIMEOUT_SECONDS + alerts.SMTP_TIMEOUT_SECONDS + alerts.TELEGRAM_TIMEOUT_SECONDS, 120)
+        self.assertEqual(edge_recover.LOOKUP_TIMEOUT_SECONDS, 10)
+        self.assertEqual(edge_recover.RESTART_TIMEOUT_SECONDS, 45)
+        self.assertGreater(edge_recover.RESTART_TIMEOUT_SECONDS, edge_recover.LOOKUP_TIMEOUT_SECONDS)
         run = Harness(self, docker=FakeDocker(health='unhealthy'))
         self.assertEqual(run.go(at=NOW), edge_recover.EXIT_OK)
         self.assertEqual(run.docker.timeouts, [
-            ('ps', edge_recover.COMMAND_TIMEOUT_SECONDS),
-            ('inspect', edge_recover.COMMAND_TIMEOUT_SECONDS),
+            ('ps', edge_recover.LOOKUP_TIMEOUT_SECONDS),
+            ('inspect', edge_recover.LOOKUP_TIMEOUT_SECONDS),
             ('restart', edge_recover.RESTART_TIMEOUT_SECONDS),
         ])
         ok = subprocess.CompletedProcess(['docker'], 0, '%s\n' % CONTAINER_ID, '')
@@ -434,7 +493,7 @@ class DockerAndStateFailureTests(unittest.TestCase):
             edge_recover.restart_container(CONTAINER_ID, edge_recover.run_docker)
         self.assertEqual(
             [call.kwargs['timeout'] for call in mocked.call_args_list],
-            [edge_recover.COMMAND_TIMEOUT_SECONDS, edge_recover.COMMAND_TIMEOUT_SECONDS, edge_recover.RESTART_TIMEOUT_SECONDS],
+            [edge_recover.LOOKUP_TIMEOUT_SECONDS, edge_recover.LOOKUP_TIMEOUT_SECONDS, edge_recover.RESTART_TIMEOUT_SECONDS],
         )
 
     def test_real_run_docker_wraps_nonzero_oserror_and_timeout(self):
@@ -459,6 +518,7 @@ class DockerAndStateFailureTests(unittest.TestCase):
             json.dumps({'version': 1, 'restarts': [-1], 'incident_alerted': False, 'exhausted': False, 'exhausted_alerted': False}),
             '{"version": 1, "restarts": [NaN], "incident_alerted": false, "exhausted": false, "exhausted_alerted": false}',
             json.dumps({'version': 1, 'restarts': [], 'incident_alerted': 'yes', 'exhausted': False, 'exhausted_alerted': False}),
+            json.dumps({'version': 1, 'restarts': [], 'incident_alerted': False, 'alert_pending': 'yes', 'exhausted': False, 'exhausted_alerted': False}),
         )
         for content in bad_contents:
             with self.subTest(content=content):
@@ -499,6 +559,18 @@ class UnitsTests(unittest.TestCase):
         ):
             with self.subTest(line=expected):
                 self.assertIn(expected, lines)
+
+    def test_service_timeout_covers_all_docker_and_alert_timeouts(self):
+        matched = re.search(r'(?m)^TimeoutStartSec=(\d+)\s*$', self.SERVICE)
+        self.assertIsNotNone(matched, 'TimeoutStartSec missing from liwan-edge-recover.service')
+        timeout_start_sec = int(matched.group(1))
+        declared_max = (
+            2 * edge_recover.LOOKUP_TIMEOUT_SECONDS
+            + edge_recover.RESTART_TIMEOUT_SECONDS
+            + alerts.SMTP_TIMEOUT_SECONDS
+            + alerts.TELEGRAM_TIMEOUT_SECONDS
+        )
+        self.assertLess(declared_max, timeout_start_sec)
 
     def test_timer_fires_every_minute_and_starts_the_service(self):
         self.assertIn('OnCalendar=minutely', self.TIMER)

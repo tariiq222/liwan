@@ -8,8 +8,10 @@ healthcheck, or a missing container is never restarted.
 
 Restarts are bounded to at most 3 in any rolling 30-minute window (configurable). Once the bound is reached, automatic
 restarts stop and one alert tells the owner that the edge needs a person. One alert is sent per incident (on the first
-restart attempt, and once more if the bound is reached); a ``healthy`` run clears the incident so the next incident
-alerts again. Alerts go through ``deploy/alerts.py`` using the ``LIWAN_ALERT_*`` environment variables.
+restart attempt, and once more if the bound is reached); if a restart alert was not delivered before the container
+recovers, the healthy run sends it late once before clearing the incident. A ``healthy`` run clears the incident once no
+alert is pending so the next incident alerts again. Alerts go through ``deploy/alerts.py`` using the ``LIWAN_ALERT_*``
+environment variables.
 
 Exit codes: 0 run finished cleanly, 1 a Docker command, state I/O or alert delivery failed, 2 invalid configuration or
 damaged state file.
@@ -52,8 +54,9 @@ PROXY_SERVICE = 'proxy'
 HEALTH_NONE = 'none'
 VALID_HEALTH_STATES = frozenset({alerts.DOCKER_HEALTHY, alerts.DOCKER_STARTING, alerts.DOCKER_UNHEALTHY, HEALTH_NONE})
 INSPECT_FORMAT = '{{.Name}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'
-COMMAND_TIMEOUT_SECONDS = 30
-# 45s (> Docker's 10s stop timeout + start) + 2*30s alert channels = 105s, leaving 15s under TimeoutStartSec=120 for ps/inspect.
+# One run's declared maxima: ps (10s) + inspect (10s) + restart (45s) + two alert channels (2 * 30s) = 125s,
+# leaving 55s under TimeoutStartSec=180 for alert channels that need several socket operations.
+LOOKUP_TIMEOUT_SECONDS = 10
 RESTART_TIMEOUT_SECONDS = 45
 PROJECT_PATTERN = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 
@@ -96,6 +99,7 @@ class ContainerHealth:
 class State:
     restarts: Tuple[float, ...] = ()
     incident_alerted: bool = False
+    alert_pending: bool = False
     exhausted: bool = False
     exhausted_alerted: bool = False
 
@@ -108,7 +112,7 @@ class AlertOutcome:
 
 
 class DockerRunner(Protocol):
-    def __call__(self, command: Sequence[str], timeout: int = COMMAND_TIMEOUT_SECONDS) -> str: ...
+    def __call__(self, command: Sequence[str], timeout: int = LOOKUP_TIMEOUT_SECONDS) -> str: ...
 
 
 Alerter = Callable[[alerts.AlertMessage], AlertOutcome]
@@ -148,7 +152,7 @@ def resolve_state_path(env: Mapping[str, str]) -> Path:
     return Path(DEFAULT_STATE_DIR) / STATE_FILE_NAME
 
 
-def run_docker(command: Sequence[str], timeout: int = COMMAND_TIMEOUT_SECONDS) -> str:
+def run_docker(command: Sequence[str], timeout: int = LOOKUP_TIMEOUT_SECONDS) -> str:
     try:
         done = subprocess.run(list(command), capture_output=True, text=True,
                               timeout=timeout, check=False)
@@ -167,7 +171,7 @@ def find_proxy_container(project: str, runner: DockerRunner) -> Optional[Contain
         '--filter', 'label=%s=%s' % (COMPOSE_PROJECT_LABEL, project),
         '--filter', 'label=%s=%s' % (COMPOSE_SERVICE_LABEL, PROXY_SERVICE),
     ]
-    ids = [line.strip() for line in runner(ps_command, timeout=COMMAND_TIMEOUT_SECONDS).splitlines() if line.strip()]
+    ids = [line.strip() for line in runner(ps_command, timeout=LOOKUP_TIMEOUT_SECONDS).splitlines() if line.strip()]
     if not ids:
         return None
     if len(ids) > 1:
@@ -175,7 +179,7 @@ def find_proxy_container(project: str, runner: DockerRunner) -> Optional[Contain
             PROXY_SERVICE, project, len(ids)))
     container_id = ids[0]
     inspected = runner(['docker', 'inspect', '--format', INSPECT_FORMAT, container_id],
-                       timeout=COMMAND_TIMEOUT_SECONDS).strip()
+                       timeout=LOOKUP_TIMEOUT_SECONDS).strip()
     parts = inspected.split('\t')
     if len(parts) != 2:
         raise DockerError('unexpected docker inspect output for %s: %r' % (container_id, inspected))
@@ -209,15 +213,17 @@ def read_state(path: Path) -> State:
         raise StateDataError('state file %s has an unsupported shape; fix or remove it' % path)
     restarts = raw.get('restarts')
     incident_alerted = raw.get('incident_alerted')
+    alert_pending = raw.get('alert_pending', False)
     exhausted = raw.get('exhausted')
     exhausted_alerted = raw.get('exhausted_alerted')
     if (not isinstance(restarts, list) or not all(_valid_timestamp(item) for item in restarts)
-            or not isinstance(incident_alerted, bool) or not isinstance(exhausted, bool)
-            or not isinstance(exhausted_alerted, bool)):
+            or not isinstance(incident_alerted, bool) or not isinstance(alert_pending, bool)
+            or not isinstance(exhausted, bool) or not isinstance(exhausted_alerted, bool)):
         raise StateDataError('state file %s is damaged; fix or remove it' % path)
     return State(
         restarts=tuple(float(item) for item in restarts),
         incident_alerted=incident_alerted,
+        alert_pending=alert_pending,
         exhausted=exhausted,
         exhausted_alerted=exhausted_alerted,
     )
@@ -228,6 +234,7 @@ def write_state(path: Path, state: State) -> None:
         'version': STATE_VERSION,
         'restarts': list(state.restarts),
         'incident_alerted': state.incident_alerted,
+        'alert_pending': state.alert_pending,
         'exhausted': state.exhausted,
         'exhausted_alerted': state.exhausted_alerted,
     }
@@ -279,6 +286,18 @@ def restart_message(container: ContainerHealth, count: int, config: Config, now:
     )
 
 
+def late_restart_message(container: ContainerHealth, count: int, config: Config, now: datetime) -> alerts.AlertMessage:
+    window = _window_label(config.window_seconds)
+    return alerts.AlertMessage(
+        event=alerts.AlertEvent.CONTAINER_UNHEALTHY,
+        target=container.name,
+        observed='edge proxy was restarted automatically and is healthy again (%d/%d in %s)' % (
+            count, config.max_restarts, window),
+        threshold='healthy (at most %d restarts in %s)' % (config.max_restarts, window),
+        timestamp=now,
+    )
+
+
 def needs_person_message(container: ContainerHealth, count: int, config: Config, now: datetime) -> alerts.AlertMessage:
     window = _window_label(config.window_seconds)
     shown = max(count, config.max_restarts)
@@ -293,9 +312,32 @@ def needs_person_message(container: ContainerHealth, count: int, config: Config,
 
 
 def _handle_healthy(config: Config, container: ContainerHealth, state: State, state_path: Path,
-                    now_ts: float, dry_run: bool) -> int:
+                    alerter: Alerter, now_ts: float, dry_run: bool) -> int:
     recent = prune_restarts(state.restarts, now_ts, config.window_seconds)
-    cleared = State(restarts=recent, incident_alerted=False, exhausted=False, exhausted_alerted=False)
+    cleared = State(restarts=recent, incident_alerted=False, alert_pending=False,
+                    exhausted=False, exhausted_alerted=False)
+    if state.alert_pending:
+        if dry_run:
+            print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d alert=restarted_late decision=cleared (dry run)' % (
+                config.project, container.name, len(recent), config.max_restarts))
+            return EXIT_OK
+        now_dt = datetime.fromtimestamp(now_ts, timezone.utc)
+        outcome = alerter(late_restart_message(container, len(recent), config, now_dt))
+        decision = 'cleared' if outcome.delivered else 'alert_pending'
+        print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d alert=restarted_late decision=%s' % (
+            config.project, container.name, len(recent), config.max_restarts, decision))
+        if outcome.delivered:
+            if cleared != state:
+                write_state(state_path, cleared)
+        else:
+            pending = State(restarts=recent, incident_alerted=state.incident_alerted, alert_pending=True,
+                            exhausted=state.exhausted, exhausted_alerted=state.exhausted_alerted)
+            if pending != state:
+                write_state(state_path, pending)
+        if outcome.failed:
+            print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
+            return EXIT_FAILED
+        return EXIT_OK
     had_incident = state.incident_alerted or state.exhausted or state.exhausted_alerted
     decision = 'cleared' if had_incident else 'noop'
     print('edge-recover: project=%s container=%s status=healthy restarts=%d/%d decision=%s%s' % (
@@ -317,7 +359,7 @@ def _attempt_restart(config: Config, container: ContainerHealth, state: State, s
             'restarted' if will_alert else 'suppressed'))
         return EXIT_OK
     write_state(state_path, State(restarts=new_restarts, incident_alerted=state.incident_alerted,
-                                  exhausted=False, exhausted_alerted=False))
+                                  alert_pending=will_alert, exhausted=False, exhausted_alerted=False))
     restart_error: Optional[DockerError] = None
     try:
         restart_container(container.container_id, runner)
@@ -334,7 +376,7 @@ def _attempt_restart(config: Config, container: ContainerHealth, state: State, s
     if will_alert:
         outcome = alerter(restart_message(container, len(new_restarts), config, now_dt, succeeded=succeeded))
         if outcome.delivered:
-            write_state(state_path, State(restarts=new_restarts, incident_alerted=True,
+            write_state(state_path, State(restarts=new_restarts, incident_alerted=True, alert_pending=False,
                                           exhausted=False, exhausted_alerted=False))
         if outcome.failed:
             print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
@@ -354,6 +396,7 @@ def _handle_unhealthy(config: Config, container: ContainerHealth, state: State, 
         if dry_run:
             return EXIT_OK
         after_bound = State(restarts=recent, incident_alerted=state.incident_alerted,
+                            alert_pending=state.alert_pending,
                             exhausted=True, exhausted_alerted=state.exhausted_alerted)
         if after_bound != state:
             write_state(state_path, after_bound)
@@ -362,7 +405,7 @@ def _handle_unhealthy(config: Config, container: ContainerHealth, state: State, 
         outcome = alerter(needs_person_message(container, len(recent), config, now_dt))
         if outcome.delivered:
             write_state(state_path, State(restarts=recent, incident_alerted=state.incident_alerted,
-                                          exhausted=True, exhausted_alerted=True))
+                                          alert_pending=False, exhausted=True, exhausted_alerted=True))
         if outcome.failed:
             print('edge-recover: alert delivery failed: %s' % outcome.detail, file=sys.stderr)
             return EXIT_FAILED
@@ -380,7 +423,7 @@ def run(config: Config, runner: DockerRunner, alerter: Alerter, state_path: Path
         return EXIT_OK
     now_ts = clock()
     if container.status == alerts.DOCKER_HEALTHY:
-        return _handle_healthy(config, container, state, state_path, now_ts, dry_run)
+        return _handle_healthy(config, container, state, state_path, alerter, now_ts, dry_run)
     if container.status in (alerts.DOCKER_STARTING, HEALTH_NONE):
         print('edge-recover: project=%s container=%s status=%s decision=noop' % (
             config.project, container.name, container.status))

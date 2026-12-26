@@ -62,8 +62,10 @@ Two other env files stay separate, because the services read them directly: the 
 - Every long-running container carries a memory limit and the sizing plan reserves each one
   ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production and staging x86 server (`e5_6ocpu_48g`, 6 OCPU / 48 GB,
   no swap) Odoo is limited to 10 GB and reserved 7.5 GB (nine workers, the most one instance runs), PostgreSQL gets 17 GB, the edge
-  proxy gets 896 MiB (`GOMEMLIMIT=784MiB`, sized from the Caddyfile rate zones for 4,000 addresses), and the
-  reservations leave 13.8 GB free (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md)). PostgreSQL and
+  proxy gets 1152 MiB (`GOMEMLIMIT=1008MiB`, sized for 4,000 addresses from the 17 rate zones in `deploy/stack/Caddyfile` and the
+  three commercial snippets mounted under `/etc/caddy/commercial/` in `deploy/stack/compose.yml`:
+  `deploy/control-plane/Caddyfile.snippet`, `deploy/vendor-admin/Caddyfile.snippet` and
+  `deploy/control-plane/Caddyfile.platform.snippet`), and the reservations leave 13.6 GB free (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md)). PostgreSQL and
   the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); live Odoo is `500`, and `restore-db`,
   `restore-odoo`, `tenant-storage` and `tenant-storage-egress` (retryable work, `800`) are killed before it.
   Staging uses the same profile as production, so it behaves like it. The old Arm staging host (12 GB, 4 GB of swap, also hosting
