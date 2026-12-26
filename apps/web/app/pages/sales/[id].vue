@@ -98,15 +98,13 @@ const canReadSubscription = computed(() => can('sales.read') && can('subscriptio
 const canManageSubscription = computed(() => can('sales.quotations.manage') && can('subscriptions.manage'))
 const subscriptionQuery = useSalesSubscriptionTerms(computed(() => isDetail.value && validId.value ? id.value : null), canReadSubscription)
 const subscriptionData = computed(() => subscriptionQuery.data.value ?? null)
-const canEditSubscription = computed(() => Boolean(order.value?.actions.edit && canManageSubscription.value))
+// A closed bridge reads as null; anything else that fails leaves nothing to show or to overwrite.
+const subscriptionError = computed(() => canReadSubscription.value && !subscriptionData.value ? subscriptionQuery.error.value : null)
+const canEditSubscription = computed(() => Boolean(subscriptionData.value && order.value?.actions.edit && canManageSubscription.value))
 const subscriptionFormOpen = ref(false)
 watch(id, () => { subscriptionFormOpen.value = false })
 watch(canEditSubscription, allowed => { if (!allowed) subscriptionFormOpen.value = false })
 const subscriptionDraftHint = computed(() => Boolean(subscriptionData.value?.terms && !subscriptionData.value.subscription && canManageSubscription.value && !order.value?.actions.edit))
-function assigned() {
-  assigning.value = false
-  if (canReadSubscription.value) void subscriptionQuery.refetch()
-}
 // The refund form opens from the record's actions while the server says a refund may be recorded.
 const refunding = ref(false)
 const canRefund = computed(() => !!order.value?.payment?.can_refund)
@@ -147,7 +145,6 @@ async function move(name: SalesTransition) {
     confirming.value = null
     if (name === 'confirm' && saved.warnings.includes('credit_limit_exceeded')) creditWarning.value = true
     if (name === 'cancel' || name === 'reopen') clearShareLink()
-    if (canReadSubscription.value) void subscriptionQuery.refetch()
   } catch (failure) { actionError.value = failure }
 }
 // The first send is one click; sending again asks first, because the server clears the customer's earlier answer.
@@ -182,7 +179,6 @@ async function copyShareLink() {
     const { path } = await requestShareLink(order.value.id)
     const fullUrl = `${window.location.origin}${path}`
     shareUrl.value = fullUrl
-    if (canReadSubscription.value) void subscriptionQuery.refetch()
     await copyShareText(fullUrl)
   } catch (failure) { actionError.value = failure }
 }
@@ -339,7 +335,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
       @confirm="move(confirmation.move)"
       @cancel="confirming = null"
     />
-    <SalesOrderAssign v-if="order && assigning && order.actions.assign" :order="order" @done="assigned" />
+    <SalesOrderAssign v-if="order && assigning && order.actions.assign" :order="order" @done="assigning = false" />
     <SalesOrderRefund v-if="order?.payment && refunding && canRefund" :order="order" :payment="order.payment" @done="refunding = false" />
     <SalesOrderInvoiceForm v-if="order && invoicing && invoiceOpen" :order="order" :invoicing="invoicing" @done="invoiceMade" @cancel="invoiceOpen = false" />
     <SalesOrderSubscriptionForm v-if="order && subscriptionFormOpen && canEditSubscription" :order-id="order.id" :terms="subscriptionData?.terms ?? null" @done="subscriptionFormOpen = false" @cancel="subscriptionFormOpen = false" />
@@ -350,6 +346,9 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     </UAlert>
     <UAlert v-if="cancelBlock" role="status" color="info" variant="subtle" icon="i-lucide-info" :title="t(cancelBlockKey[cancelBlock])" data-testid="sales-cancel-blocked" />
     <SalesOrderLinesPanel v-if="order" :order="order" />
+    <SharedRecordSection v-if="order && subscriptionError" variant="panel" :title="t('sales.subscription.title')" data-testid="sales-subscription-error">
+      <SharedPageState :error="subscriptionError" @retry="subscriptionQuery.refetch()" />
+    </SharedRecordSection>
     <SalesOrderSubscription v-if="order && subscriptionData?.terms" :terms="subscriptionData.terms" :problem="subscriptionData.problem" :subscription="subscriptionData.subscription" :return-to-draft-hint="subscriptionDraftHint" />
     <SalesOrderInvoicing v-if="order && invoicing && (order.state === 'confirmed' || invoicing.invoices.length)" :invoicing="invoicing" :currency="order.currency.name" :order-id="order.id" :online="order.source === 'online'" />
     <SalesOrderDelivery v-if="order?.delivery" :delivery="order.delivery" :order-id="order.id" />

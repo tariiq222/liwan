@@ -2,7 +2,6 @@
 import {
   SALES_SUBSCRIPTION_LIMITS,
   SubscriptionCycleSchema,
-  type SalesOrderSubscription,
   type SalesSubscriptionTerms,
 } from '@liwan/contracts'
 import { focusFormField } from '@liwan/ui/app/utils/formErrors'
@@ -28,7 +27,7 @@ const NO_ERRORS: SalesSubscriptionDraftErrors = { cycle: false, foundingEndsOn: 
 
 // Inline panel on /sales/{id} to attach, update or remove subscription terms on an editable draft quotation.
 const props = defineProps<{ orderId: number; terms: SalesSubscriptionTerms | null }>()
-const emit = defineEmits<{ done: [saved: SalesOrderSubscription]; cancel: [] }>()
+const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { mutateAsync: saveTerms, isPending: saving } = useSetSalesSubscriptionTerms()
@@ -107,9 +106,9 @@ async function save() {
     return
   }
   try {
-    const saved = await saveTerms({ id: props.orderId, terms: salesSubscriptionPutBody(draft.value) })
+    await saveTerms({ id: props.orderId, terms: salesSubscriptionPutBody(draft.value) })
     savedState.value = salesSubscriptionDraftSnapshot(draft.value)
-    emit('done', saved)
+    emit('done')
   } catch (error) {
     failure.value = error
   }
@@ -119,10 +118,10 @@ async function remove() {
   if (off.value) return
   failure.value = null
   try {
-    const saved = await clearTerms(props.orderId)
+    await clearTerms(props.orderId)
     confirmingRemove.value = false
     savedState.value = salesSubscriptionDraftSnapshot(draft.value)
-    emit('done', saved)
+    emit('done')
   } catch (error) {
     confirmingRemove.value = false
     failure.value = error

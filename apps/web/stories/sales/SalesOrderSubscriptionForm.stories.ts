@@ -13,7 +13,7 @@ const meta = {
   component: SalesOrderSubscriptionForm,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/sales/[id].vue:345', 'لوحة شروط الاشتراك المضمّنة في صفحة السجل: الدورة وأول يوم فوترة وبيانات المسؤول وعنوان مساحة العمل الاختياري، مع حفظ أو إزالة الشروط.'),
+    ...storyContext('apps/web/app/pages/sales/[id].vue:341', 'لوحة شروط الاشتراك المضمّنة في صفحة السجل: الدورة وأول يوم فوترة وبيانات المسؤول وعنوان مساحة العمل الاختياري، مع حفظ أو إزالة الشروط.'),
     msw: { handlers: { api: [saved, removed] } },
   },
   args: { orderId: 1, terms: null },

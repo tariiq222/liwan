@@ -31,13 +31,12 @@ export async function fetchSubscriptionContract($api: Api, id: number, signal?: 
   }
 }
 
-export function useSubscriptionContract(id: MaybeRefOrGetter<number | null>, enabled: MaybeRefOrGetter<boolean> = true) {
+/** Callers pass `useSubscriptionContractAccess()` as `enabled`. */
+export function useSubscriptionContract(id: MaybeRefOrGetter<number | null>, enabled: MaybeRefOrGetter<boolean>) {
   const { $api } = useApi()
-  const allowed = useSubscriptionContractAccess()
   const active = computed(() => {
     const subscriptionId = toValue(id)
     return typeof subscriptionId === 'number' && Number.isSafeInteger(subscriptionId) && subscriptionId > 0
-      && allowed.value
       && toValue(enabled)
   })
   return useQuery({

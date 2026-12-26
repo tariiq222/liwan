@@ -34,10 +34,10 @@ function mountContract(id: number | null, user: AccessIdentity, $api: ReturnType
   const vue = createApp({ render: () => null })
   vue.use(VueQueryPlugin, { queryClient: client })
   const scope = effectScope()
-  const result = vue.runWithContext(() => scope.run(() => ({
-    access: useSubscriptionContractAccess(),
-    query: useSubscriptionContract(id),
-  }))!)
+  const result = vue.runWithContext(() => scope.run(() => {
+    const access = useSubscriptionContractAccess()
+    return { access, query: useSubscriptionContract(id, access) }
+  })!)
   cleanups.push(() => { scope.stop(); client.clear() })
   return result
 }

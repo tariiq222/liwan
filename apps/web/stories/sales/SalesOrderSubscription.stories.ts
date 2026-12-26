@@ -8,7 +8,7 @@ const meta = {
   component: SalesOrderSubscription,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/sales/[id].vue:353', 'شروط الاشتراك المرتبطة بعرض السعر في صفحة السجل: الدورة وأول يوم فوترة والمسؤول والبنود وأي مانع ورابط الاشتراك المفتوح.'),
+    ...storyContext('apps/web/app/pages/sales/[id].vue:352', 'شروط الاشتراك المرتبطة بعرض السعر في صفحة السجل: الدورة وأول يوم فوترة والمسؤول والبنود وأي مانع ورابط الاشتراك المفتوح.'),
   },
   args: {
     terms: orderSubscription.terms!,

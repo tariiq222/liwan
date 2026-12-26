@@ -2,7 +2,7 @@
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { formatCurrency } from '@/utils/formatCurrency'
-import { isContractHiddenError, subscriptionContractPdfPath, useSubscriptionContract, useSubscriptionContractAccess } from '@/composables/subscriptions/useSubscriptionContract'
+import { subscriptionContractPdfPath, useSubscriptionContract, useSubscriptionContractAccess } from '@/composables/subscriptions/useSubscriptionContract'
 
 // The signed quotation behind a subscription, served by the Sales–Subscriptions bridge. Requested only when both
 // applications are open to the caller; a 403 or 404 (a subscription created by hand) hides the card without an error.
@@ -11,7 +11,7 @@ const { t, locale } = useI18n()
 const canRead = useSubscriptionContractAccess()
 const query = useSubscriptionContract(() => props.subscriptionId, canRead)
 const contract = computed(() => canRead.value ? (query.data.value ?? null) : null)
-const failure = computed(() => canRead.value && query.error.value && !isContractHiddenError(query.error.value) ? query.error.value : null)
+const failure = computed(() => canRead.value ? query.error.value : null)
 const pdfHref = computed(() => subscriptionContractPdfPath(props.subscriptionId))
 const money = (amount: number) => contract.value ? formatCurrency(amount, contract.value.currency, locale.value) : ''
 const answer = computed<'accepted' | 'declined' | 'none'>(() => contract.value?.answer ?? 'none')

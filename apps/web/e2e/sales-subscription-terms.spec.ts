@@ -54,7 +54,7 @@ test('terms are added to a draft quotation, shown on it and removed', async ({ p
   await expect(page.getByTestId('sales-subscription-form')).toHaveCount(0)
   await expect(page.getByTestId('sales-subscription-cycle')).toHaveText('شهري')
   await expect(page.getByTestId('sales-subscription-admin-name')).toContainText(TERMS.admin_name)
-  await expect(page.getByTestId('sales-subscription-line-1')).toContainText('باقة أساسية')
+  await expect(page.getByTestId('sales-subscription-line-0')).toContainText('باقة أساسية')
 
   await openTermsForm(page)
   await page.getByTestId('sales-subscription-remove').click()

@@ -72,7 +72,7 @@ describe('SalesOrderSubscription', () => {
     expect(html).toContain('سارة القحطاني')
     expect(html).toContain('sara@nakheel.sa')
     expect(html).toContain('al-nakheel')
-    expect(html).toContain('data-testid="sales-subscription-line-1"')
+    expect(html).toContain('data-testid="sales-subscription-line-0"')
     expect(html).toContain('باقة أساسية')
     expect(html).toContain('108 SAR')
     expect(html).toContain('sales.subscription.perCycleTaxExclusive')
@@ -292,7 +292,9 @@ describe('sales record page subscription visibility', () => {
   const mutation = () => ({ mutateAsync: async () => undefined, isPending: Vue.ref(false), variables: Vue.ref(undefined) })
   const OTHER_SECTIONS = ['CustomerAnswer', 'OrderAssign', 'OrderDelivery', 'OrderDetails', 'OrderInvoiceForm', 'OrderInvoicing', 'OrderLinesPanel', 'OrderOpportunity', 'OrderPayment', 'OrderRefund', 'OrderSubscriptionForm']
 
-  async function renderOrderPage(opts: { identity: AccessIdentity; edit: boolean; data: SalesOrderSubscription | null }) {
+  const pageState = Vue.defineComponent({ props: ['error'], emits: ['retry'], setup: () => () => Vue.h('div', { 'data-testid': 'stub-page-state' }) })
+
+  async function renderOrderPage(opts: { identity: AccessIdentity; edit: boolean; data: SalesOrderSubscription | null | undefined; error?: unknown }) {
     let queryEnabled: boolean | undefined
     const order = { ...ORDER, actions: { ...ACTIONS, edit: opts.edit } }
     const html = await renderShared(PAGE, {}, {}, {
@@ -314,7 +316,7 @@ describe('sales record page subscription visibility', () => {
         '@/composables/sales/useSalesSubscriptionTerms': {
           useSalesSubscriptionTerms: (_id: unknown, enabled: Vue.MaybeRefOrGetter<boolean>) => {
             queryEnabled = Boolean(Vue.toValue(enabled))
-            return { data: Vue.ref(queryEnabled ? opts.data : null), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: () => undefined }
+            return { data: Vue.ref(queryEnabled ? opts.data : null), error: Vue.ref(opts.error ?? null), isLoading: Vue.ref(false), refetch: () => undefined }
           },
         },
       },
@@ -326,7 +328,7 @@ describe('sales record page subscription visibility', () => {
         useToast: () => ({ add: () => undefined }),
         navigateTo: () => undefined,
       },
-      stubs: { SharedRecordPage: block, SharedRecordSection: block, SharedInlineConfirm: block, SharedRowActions: rowActions, UInput: block, NuxtPage: block },
+      stubs: { SharedRecordPage: block, SharedRecordSection: block, SharedInlineConfirm: block, SharedRowActions: rowActions, SharedPageState: pageState, UInput: block, NuxtPage: block },
     })
     return { html, queryEnabled }
   }
@@ -357,6 +359,20 @@ describe('sales record page subscription visibility', () => {
     expect(readOnly.queryEnabled).toBe(true)
     expect(readOnly.html).not.toContain('sales.subscription.open')
     expect(readOnly.html).toContain('data-testid="stub-subscription" data-draft-hint="false"')
+  })
+
+  it('offers the form only once the terms have loaded, and shows a failed read with a retry', async () => {
+    const loading = await renderOrderPage({ identity: fullIdentity(), edit: true, data: undefined })
+    expect(loading.html).not.toContain('sales.subscription.open')
+    expect(loading.html).not.toContain('stub-page-state')
+
+    const failed = await renderOrderPage({ identity: fullIdentity(), edit: true, data: undefined, error: new Error('down') })
+    expect(failed.html).not.toContain('sales.subscription.open')
+    expect(failed.html).toContain('data-testid="stub-page-state"')
+
+    const ordinary = await renderOrderPage({ identity: fullIdentity(), edit: true, data: { terms: null, problem: null, subscription: null } })
+    expect(ordinary.html).toContain('sales.subscription.open')
+    expect(ordinary.html).not.toContain('stub-page-state')
   })
 
   it('hides the action and shows the return-to-draft hint when terms exist on a non-editable order, and renders nothing when data is null', async () => {

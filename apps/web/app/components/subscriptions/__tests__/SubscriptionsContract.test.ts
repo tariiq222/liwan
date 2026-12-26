@@ -5,7 +5,7 @@ import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { signedContract } from '../../../../stories/subscriptions/subscriptionsFixtures'
 import { ApiError } from '../../../composables/useApi'
-import { isContractHiddenError, subscriptionContractPdfPath } from '../../../composables/subscriptions/useSubscriptionContract'
+import { subscriptionContractPdfPath } from '../../../composables/subscriptions/useSubscriptionContract'
 import { formatCurrency } from '../../../utils/formatCurrency'
 
 const filename = resolve(import.meta.dirname, '../SubscriptionsContract.vue')
@@ -49,7 +49,6 @@ async function render(setup: Setup = {}) {
       '@liwan/ui/app/utils/formatDate': { formatDate, formatDateTime },
       '@/utils/formatCurrency': { formatCurrency },
       '@/composables/subscriptions/useSubscriptionContract': {
-        isContractHiddenError,
         subscriptionContractPdfPath,
         useSubscriptionContractAccess: () => Vue.ref(read),
         useSubscriptionContract: useContract,
@@ -102,18 +101,10 @@ describe('SubscriptionsContract', () => {
     expect(unsigned.html).not.toContain('subscriptions-contract-signature-method')
   })
 
-  it('hides without an error on 404 (manual subscription) and on 403', async () => {
-    const missing = await render({ data: null })
-    expect(missing.html).not.toContain('subscriptions-contract')
-    expect(missing.html).not.toContain('contract-error')
-
-    const notFound = await render({ data: undefined, error: new ApiError(404, 'not_found', 'no contract') })
-    expect(notFound.html).not.toContain('subscriptions-contract')
-    expect(notFound.html).not.toContain('contract-error')
-
-    const forbidden = await render({ data: undefined, error: new ApiError(403, 'forbidden', 'forbidden') })
-    expect(forbidden.html).not.toContain('subscriptions-contract')
-    expect(forbidden.html).not.toContain('contract-error')
+  it('renders nothing when there is no contract to show', async () => {
+    const { html } = await render({ data: null })
+    expect(html).not.toContain('subscriptions-contract')
+    expect(html).not.toContain('contract-error')
   })
 
   it('hides and disables the query without sales.read', async () => {
