@@ -4,6 +4,8 @@ import { executeTool } from '../pump'
 import type { RunSession } from '../session'
 import { tokenKeyFrom } from '../outbound'
 
+// Admission is a stand-in here; the apiSessionAdmission suites run the real one on the AI routes.
+vi.mock('../../apiSessionAdmission', () => ({ requireRequestSession: async () => undefined }))
 vi.mock('../../tenantRequest', () => ({ tenantUpstreamHeaders: () => ({ host: 'a.example.test' }) }))
 vi.mock('../../tenantTransport', () => ({
   tenantTransport: async (_event: unknown, _url: string, path: string) => {

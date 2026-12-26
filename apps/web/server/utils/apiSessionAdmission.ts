@@ -5,6 +5,7 @@ import { createError, getHeader, setResponseHeader, type H3Event } from 'h3'
 import { createKeyedBudget } from './apiSessionBudget'
 import { createFairQueue, hasObservableOutput, readBoundedInteger } from './bufferAdmission.mjs'
 import { CLIENT_ADDRESS_HEADER, clientAddressKey } from './clientAddress'
+import { tenantUpstreamHeaders } from './tenantRequest'
 import { admissionTenant } from './tenantTransport'
 import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
@@ -178,6 +179,23 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
   const identity = await verifySession(event, { key: digest([upstream, identityBinding, id]), session, upstream, binding, identityHeaders })
   if (budgetKey && !budget.charge(budgetKey)) throw overBudget(event)
   return identity
+}
+
+// One request is one admission, however often it asks and however long it lives: a run that outlives the TTL is not checked again.
+const admissions = new WeakMap<H3Event, Promise<void>>()
+
+/** Admits a request of the web server's own routes that ask Odoo about its session, from the same cache and budgets as the
+ * `/api/v1` proxy. It answers nothing about the caller: the route still asks Odoo itself, and a refusal is thrown as it is. */
+export function requireRequestSession(event: H3Event): Promise<void> {
+  const known = admissions.get(event)
+  if (known) return known
+  const admission = admitRequest(event)
+  admissions.set(event, admission)
+  return admission
+}
+
+async function admitRequest(event: H3Event): Promise<void> {
+  await requireApiSession(event, useRuntimeConfig(event).odooUrl, tenantUpstreamHeaders(event))
 }
 
 type SessionCheck = { key: string, session: string, upstream: string, binding: Record<string, string>, identityHeaders?: Record<string, string> }
