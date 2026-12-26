@@ -85,6 +85,21 @@ class TestZatcaTestLink(LiwanZatcaCase):
         self.assertEqual(self.zatca.endpoints(), ONBOARDING_ENDPOINTS)
         self.assertFalse(self._issued())
 
+    def test_a_simulation_journal_is_a_test_link_without_the_variable(self):
+        self.onboarded_journal()
+        self.force_api_mode('preprod')
+        self._forbid_test_documents()
+        self.assertIs(self.sale_journal._liwan_zatca_test_link(), True)
+        self.assertIs(self.sale_journal._liwan_zatca_linked(), False)
+        self.assertEqual(self._get(SETUP)['blockers'], ['zatca_test_environment'])
+        draft = self._draft()
+        with self.zatca.patched():
+            refused = self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={})
+        self.assertTestLinkRefused(refused)
+        self.assertEqual(self.zatca.endpoints(), ONBOARDING_ENDPOINTS)
+        with zatca_test_documents():
+            self.assertIs(self.sale_journal._liwan_zatca_linked(), True)
+
     def test_a_journal_that_was_never_linked_keeps_its_own_answer(self):
         self._forbid_test_documents()
         self.assertEqual(self._get(SETUP)['blockers'], ['zatca_not_onboarded'])
