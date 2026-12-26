@@ -97,6 +97,22 @@ it('hands a freed slot to the waiting tenant holding the fewest slots, so admiss
   expect(order).toEqual(['quiet', 'flood', 'quiet', 'flood', 'quiet', 'flood'])
 })
 
+// With one slot no waiting tenant holds any, so only the time since its last service tells a flood from a quiet tenant.
+it('alternates between two waiting tenants when there is a single slot', async () => {
+  vi.useFakeTimers()
+  const gate = await loadGate(1, 8)
+  const waiting = [...Array(5).fill('flood'), ...Array(3).fill('quiet')].map(tenant => ({ tenant, item: request(gate, tenant) }))
+  await settle()
+  const order: string[] = []
+  while (waiting.length) {
+    const running = waiting.splice(waiting.findIndex(entry => entry.item.state.release), 1)[0]!
+    order.push(running.tenant)
+    running.item.state.release!()
+    await settle()
+  }
+  expect(order).toEqual(['flood', 'quiet', 'flood', 'quiet', 'flood', 'quiet', 'flood', 'flood'])
+})
+
 it('leaves no per-tenant entry behind after admission, cancellation, timeout and refusal', async () => {
   vi.useFakeTimers()
   const gate = await loadGate(1, 2)

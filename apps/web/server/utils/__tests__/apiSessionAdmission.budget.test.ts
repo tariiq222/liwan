@@ -6,16 +6,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineEventHandler, toNodeListener, toWebHandler } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
 import { hopCookies, sessionCodec } from '../../../../../deploy/shared/guard.mjs'
-import { createSessionBudget } from '../apiSessionBudget'
+import { createKeyedBudget } from '../apiSessionBudget'
 
 const CAPACITY = 300
 const REFILL_PER_SECOND = 5
 const IDLE_MS = 60_000
 const START = 1_000_000
 
-describe('session budget', () => {
-  const create = (maxSessions: number, perMinute = CAPACITY) => createSessionBudget({ capacity: perMinute, refillPerSecond: perMinute / 60, maxSessions })
-  const spend = (budget: ReturnType<typeof createSessionBudget>, key: string, count: number, now: number) =>
+describe('keyed budget', () => {
+  const create = (maxKeys: number, perMinute = CAPACITY) => createKeyedBudget({ capacity: perMinute, refillPerSecond: perMinute / 60, maxKeys })
+  const spend = (budget: ReturnType<typeof createKeyedBudget>, key: string, count: number, now: number) =>
     Array.from({ length: count }, () => budget.charge(key, now)).filter(Boolean).length
 
   it('admits a burst of the capacity, refuses the next request and refills five a second', () => {
@@ -29,7 +29,7 @@ describe('session budget', () => {
     expect(spend(budget, 'a', 1_201, START)).toBe(1_200)
     expect(spend(budget, 'a', 21, START + 1_000)).toBe(20)
     budget.charge('b', START + 1_000 + IDLE_MS)
-    expect(budget.stats().sessions).toBe(1)
+    expect(budget.stats().keys).toBe(1)
   })
 
   it('never refuses a sustained five a second, even from an empty bucket', () => {
@@ -79,7 +79,7 @@ describe('session budget', () => {
   it('reports an empty bucket with its refill applied, without creating, charging or reordering an entry', () => {
     const budget = create(2)
     expect(budget.isEmpty('a', START)).toBe(false)
-    expect(budget.stats().sessions).toBe(0)
+    expect(budget.stats().keys).toBe(0)
     spend(budget, 'a', CAPACITY, START)
     budget.charge('b', START)
     expect(budget.isEmpty('a', START + 199)).toBe(true)
@@ -93,7 +93,7 @@ describe('session budget', () => {
     expect(budget.isEmpty('b', START + 200)).toBe(false)
   })
 
-  it('keeps the map at its cap and evicts the least recently charged session, which starts full again', () => {
+  it('keeps the map at its cap and evicts the least recently charged key, which starts full again', () => {
     const budget = create(3)
     spend(budget, 'a', CAPACITY, START)
     spend(budget, 'b', CAPACITY, START + 1)
@@ -101,11 +101,11 @@ describe('session budget', () => {
     // `a` was created first but is charged again, so `b` is now the least recently charged.
     expect(budget.charge('a', START + 200)).toBe(true)
     budget.charge('d', START + 200)
-    expect(budget.stats().sessions).toBe(3)
+    expect(budget.stats().keys).toBe(3)
     expect(budget.charge('a', START + 200)).toBe(false)
     expect(spend(budget, 'b', CAPACITY + 1, START + 200)).toBe(CAPACITY)
     for (let index = 0; index < 50; index++) budget.charge(`extra-${index}`, START + 201)
-    expect(budget.stats().sessions).toBe(3)
+    expect(budget.stats().keys).toBe(3)
   })
 
   it('drops an entry idle for a minute and keeps one that is not', () => {
@@ -113,9 +113,9 @@ describe('session budget', () => {
     budget.charge('idle', START)
     budget.charge('recent', START + 1)
     budget.charge('other', START + IDLE_MS)
-    expect(budget.stats().sessions).toBe(2)
+    expect(budget.stats().keys).toBe(2)
     budget.charge('other', START + IDLE_MS + 1)
-    expect(budget.stats().sessions).toBe(1)
+    expect(budget.stats().keys).toBe(1)
   })
 })
 
@@ -126,8 +126,13 @@ const HOST_B = 'b.example.test'
 type Reply = { status: number, retryAfter?: string, data?: unknown }
 /** Waits for socket events; `vi.waitFor` would advance the frozen clock and refill the bucket. */
 const until = async (condition: () => boolean) => { while (!condition()) await new Promise(resolve => setImmediate(resolve)) }
+/** Lets every request that already arrived reach the point where it waits. */
+const settle = async () => { for (let turn = 0; turn < 10; turn++) await new Promise(resolve => setImmediate(resolve)) }
+const CLIENT = '203.0.113.7'
 type CallOptions = { host?: string, cookie?: string, path?: string, upload?: 'complete' | 'stalled', clientIp?: string }
-type BudgetOptions = Parameters<typeof createSessionBudget>[0]
+type BudgetOptions = Parameters<typeof createKeyedBudget>[0]
+/** The probes one client address may start. */
+const CHECKS: BudgetOptions = { capacity: 60, refillPerSecond: 3, maxKeys: 4_096 }
 
 /** The session the next hop reads from a raw header: the shared guard's own pairs, or werkzeug's parsing in Odoo (names and
  * values stripped, quoted values unescaped, first pair wins, no percent-decoding). */
@@ -146,19 +151,16 @@ const sessionReadBy = {
 const TARGETS = ['a', 'b'].map(id => ({ host: `${id}.example.test`, tenantId: id, database: `db_${id}`, filestore: `db_${id}`, registryRevision: 1, enabled: true }))
 const SEAL_KEYS = { test: 'synthetic-session-budget-seal-key-'.repeat(2) }
 /** The guard's own envelope of one session id, sealed the given number of seconds ago. */
-const seal = (sid: string, secondsAgo = 0): string => sessionCodec(SEAL_KEYS, 'test', () => Math.floor(Date.now() / 1000) - secondsAgo).seal(sid, TARGETS[0])
-/** An envelope the upstream vouches for whatever its payload says, as a guard with another envelope layout would. */
-const vouched = (payload: string) => `${Buffer.from(payload).toString('base64url')}.vouched`
+const seal = (sid: string, secondsAgo = 0, target = TARGETS[0]): string => sessionCodec(SEAL_KEYS, 'test', () => Math.floor(Date.now() / 1000) - secondsAgo).seal(sid, target)
 /** Whether the upstream knows a session: by Odoo's id, or by an envelope the guard's codec opens. */
 function isKnownSession(value = ''): boolean {
-  if (value.endsWith('.vouched')) return true
   if (!value.includes('.')) return value.startsWith('verified')
   try { return sessionCodec(SEAL_KEYS, 'test').open(value, TARGETS[0]).startsWith('verified') } catch { return false }
 }
 
 /** The real route over HTTP, with the clock frozen and every charge recorded: two tenants of one shared deployment, or one
  * dedicated deployment behind its release boundary. */
-async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
+async function fixture(mode: 'shared' | 'dedicated' = 'shared', lanes = 1) {
   vi.resetModules()
   vi.useFakeTimers({ toFake: ['Date', 'performance'] })
   const root = mkdtempSync(join(tmpdir(), 'liwan-session-budget-'))
@@ -174,27 +176,31 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
   vi.stubEnv('LIWAN_TENANT_REGISTRY_PATH', join(root, 'registry.json'))
   // One body credit, so a request that needs one while it is held cannot be answered.
   vi.stubEnv('NUXT_ODOO_POOL_SESSION_ACTIVE', '1')
+  vi.stubEnv('NUXT_SESSION_CHECK_CONCURRENCY', String(lanes))
   const charged: string[] = []
   let sessions = () => 0
   vi.doMock('../apiSessionBudget', async importOriginal => {
     const original = await importOriginal<typeof import('../apiSessionBudget')>()
     return {
-      createSessionBudget: (options: BudgetOptions) => {
-        const budget = original.createSessionBudget(options)
-        sessions = () => budget.stats().sessions
+      createKeyedBudget: (options: BudgetOptions) => {
+        const budget = original.createKeyedBudget(options)
+        if (options.capacity === CHECKS.capacity) return budget
+        sessions = () => budget.stats().keys
         return { ...budget, charge: (key: string) => { charged.push(key); return budget.charge(key) } }
       },
     }
   })
-  let probes = 0
+  const probed: string[] = []
   let hold = false
+  let outage = false
   const held: Array<() => void> = []
   const upstream = http.createServer((req, res) => {
     req.resume()
     res.setHeader('content-type', 'application/json')
     if (req.url !== '/api/v1/me') { res.end('{}'); return }
-    probes++
+    probed.push(sessionReadBy[mode](req.headers.cookie) ?? '')
     const respond = () => {
+      if (outage) res.statusCode = 503; else
       if (!isKnownSession(sessionReadBy[mode](req.headers.cookie))) res.statusCode = 401
       res.end(JSON.stringify({ id: 7, company: { id: 1 } }))
     }
@@ -208,6 +214,7 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
   // What the tenant boundary installs in a dedicated deployment; the route revision changes with a release switch.
   const release = { tenantId: 'a', poolId: 'blue', routeRevision: 1, fence: 1 }
   if (mode === 'dedicated') h3.use(defineEventHandler(event => { event.context.liwanRelease = { ...release } }))
+  else h3.use((await import('../../middleware/tenant-boundary')).default)
   h3.use((await import('../../routes/api/v1/[...path]')).default)
   let arrived = 0
   const app = http.createServer(toNodeListener(h3))
@@ -215,11 +222,13 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
   await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
   const port = (app.address() as { port: number }).port
 
+  // An empty address stands for a hop that sent none.
   const boundary = (session: string, host: string, clientIp: string): Record<string, string> => ({
     host, cookie: `session_id=${session}`, 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-tenant-revision': '1',
-    ...(mode === 'dedicated' && { 'x-liwan-client-ip': clientIp, 'x-liwan-client-host': host, 'x-liwan-client-proto': 'https' }),
+    ...(clientIp && { 'x-liwan-client-ip': clientIp }),
+    ...(mode === 'dedicated' && { 'x-liwan-client-host': host, 'x-liwan-client-proto': 'https' }),
   })
-  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = '203.0.113.7', cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
+  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = CLIENT, cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
     const headers: http.OutgoingHttpHeaders = { ...boundary(session, host, clientIp), cookie }
     if (upload) Object.assign(headers, { origin: `https://${host}`, 'x-forwarded-proto': 'https', 'content-type': 'application/json', 'content-length': '2' })
     const request = http.request({ host: '127.0.0.1', port, path, method: upload ? 'POST' : 'GET', headers, agent: false }, response => {
@@ -235,10 +244,11 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
   const inProcess = toWebHandler(h3)
   return {
     call, charged,
-    async callInProcess(session: string) { return (await inProcess(new Request(`http://localhost${TASKS}`, { headers: boundary(session, HOST_A, '203.0.113.7') }))).status },
+    async callInProcess(session: string, { host = HOST_A, path = TASKS, clientIp = CLIENT }: CallOptions = {}) { return (await inProcess(new Request(`http://localhost${path}`, { headers: boundary(session, host, clientIp) }))).status },
     switchRelease() { release.routeRevision++; release.fence++ },
-    get probes() { return probes }, get sessions() { return sessions() }, get arrived() { return arrived }, get held() { return held.length },
-    hold() { hold = true },
+    get probes() { return probed.length }, probed, get sessions() { return sessions() }, get arrived() { return arrived }, get held() { return held.length },
+    hold() { hold = true }, fail() { outage = true },
+    answerOldest() { held.shift()!() },
     release() { hold = false; for (const respond of held.splice(0)) respond() },
     async spend(session: string, count: number) { for (let index = 0; index < count; index++) expect((await call(session)).status).toBe(200) },
     async close() {
@@ -325,14 +335,14 @@ describe('session budget on the API route', () => {
     } finally { await wire.close() }
   })
 
-  it('keeps one budget for a session across client addresses and a release switch, though each is verified anew', async () => {
+  it('keeps one budget for a session across client addresses and a release switch, which alone verifies it anew', async () => {
     const wire = await fixture('dedicated')
     try {
       await wire.spend('verified-roaming', CAPACITY - 2)
       expect((await wire.call('verified-roaming', { clientIp: '198.51.100.9' })).status).toBe(200)
       wire.switchRelease()
       expect((await wire.call('verified-roaming')).status).toBe(200)
-      expect([wire.probes, wire.sessions]).toEqual([3, 1])
+      expect([wire.probes, wire.sessions]).toEqual([2, 1])
       expect(await wire.call('verified-roaming', { clientIp: '198.51.100.10' })).toEqual(refusal)
     } finally { await wire.close() }
   })
@@ -365,14 +375,12 @@ describe('session budget on the API route', () => {
       } finally { await wire.close() }
     })
 
-    it('admits a real id and a sealed envelope among other cookies', async () => {
+    it('admits the deployment\'s own form of the session among other cookies', async () => {
       const wire = await fixture(mode)
       try {
-        for (const value of [SID, seal(SID)]) {
-          for (const path of ['/api/v1/me', TASKS]) expect((await wire.call('', { cookie: `liwan-locale=ar;  session_id=${value} ; __Host-session_id=other`, path })).status).toBe(200)
-        }
-        // Each is verified on its own text, and both name one session.
-        expect([wire.probes, wire.charged.length, wire.sessions]).toEqual([2, 4, 1])
+        const value = mode === 'shared' ? seal(SID) : SID
+        for (const path of ['/api/v1/me', TASKS]) expect((await wire.call('', { cookie: `liwan-locale=ar;  session_id=${value} ; __Host-session_id=other`, path })).status).toBe(200)
+        expect([wire.probes, wire.charged.length, wire.sessions]).toEqual([1, 2, 1])
       } finally { await wire.close() }
     })
   })
@@ -395,7 +403,7 @@ describe('session budget on the API route', () => {
         expect(older).not.toBe(newer)
         await wire.spend(older, CAPACITY / 2)
         await wire.spend(newer, CAPACITY / 2)
-        expect([wire.probes, wire.sessions]).toEqual([2, 1])
+        expect([wire.probes, wire.sessions]).toEqual([1, 1])
         for (const envelope of [older, newer]) expect(await wire.call(envelope)).toEqual(refusal)
         expect((await wire.call(seal(`${SID}2`))).status).toBe(200)
         expect(wire.sessions).toBe(2)
@@ -423,31 +431,30 @@ describe('session budget on the API route', () => {
       ['an object', JSON.stringify({ 0: 1, 5: SID, length: 6 })],
       ['null', 'null'],
       ['broken JSON', `[1,"test","a",1,2000,"${SID}"`],
-    ])('refuses a verified envelope with %s and never keys it on its text', async (_layout, payload) => {
+    ])('refuses an envelope with %s before any probe', async (_layout, payload) => {
       const wire = await fixture()
       try {
-        const reply = await wire.call(vouched(payload))
+        const reply = await wire.call(`${Buffer.from(payload).toString('base64url')}.signature`)
         expect([reply.status, reply.data]).toEqual([401, { code: 'session_required', message: 'A valid session is required.' }])
-        expect([wire.probes, wire.charged, wire.sessions]).toEqual([1, [], 0])
+        expect([wire.probes, wire.charged, wire.sessions]).toEqual([0, [], 0])
       } finally { await wire.close() }
     })
 
-    it('refuses a verified envelope whose payload is not base64 of anything readable', async () => {
+    it('refuses an envelope whose payload is not base64 of anything readable', async () => {
       const wire = await fixture()
       try {
-        expect((await wire.call('A.vouched')).status).toBe(401)
-        expect([wire.probes, wire.charged, wire.sessions]).toEqual([1, [], 0])
+        expect((await wire.call('A.signature')).status).toBe(401)
+        expect([wire.probes, wire.charged, wire.sessions]).toEqual([0, [], 0])
       } finally { await wire.close() }
     })
 
-    it('charges nothing for a forged envelope that names the id of another session', async () => {
-      const wire = await fixture()
+    // Only a shared deployment has a guard that opens envelopes; elsewhere the id inside one is a bare claim.
+    it('refuses an envelope outside a shared deployment, even one naming a verified session', async () => {
+      const wire = await fixture('dedicated')
       try {
-        await wire.call(seal(SID))
-        const charges = wire.charged.length
-        const forged = `${seal(SID, 1).split('.')[0]}.${'A'.repeat(43)}`
-        for (let attempt = 0; attempt < 2; attempt++) expect((await wire.call(forged)).status).toBe(401)
-        expect([wire.charged.length, wire.sessions]).toEqual([charges, 1])
+        expect((await wire.call(SID)).status).toBe(200)
+        expect((await wire.call(seal(SID))).status).toBe(401)
+        expect([wire.probes, wire.charged.length]).toEqual([1, 1])
       } finally { await wire.close() }
     })
   })
@@ -529,15 +536,203 @@ describe('session budget on the API route', () => {
   })
 })
 
+// A sealed cookie proves that Odoo once issued the id, not that anyone signed in, and can be collected without an account.
+describe('session checks of one client address', () => {
+  afterEach(() => { vi.useRealTimers(); vi.doUnmock('../apiSessionBudget'); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules() })
+
+  const BURST = CHECKS.capacity
+  const PER_SECOND = CHECKS.refillPerSecond
+  const TTL_MS = 45_000
+  const OTHER_CLIENT = '198.51.100.9'
+  const limited = { status: 429, retryAfter: '1', data: { code: 'rate_limited', message: 'Too many requests. Try again shortly.' } }
+  type Wire = Awaited<ReturnType<typeof fixture>>
+
+  it.each([
+    ['one IPv4 address', () => CLIENT],
+    ['one IPv4 address in both notations', (index: number) => index % 2 ? CLIENT : `::ffff:${CLIENT}`],
+    ['neighbours of one IPv6 /64', (index: number) => `2001:db8:0:1::${index.toString(16)}`],
+  ] as const)('starts at most 60 probes at once and 3 a second for %s, whatever it presents', async (_kind, address) => {
+    const wire = await fixture()
+    try {
+      const hosts = [HOST_A, HOST_B, HOST_A.toUpperCase(), 'B.example.test']
+      const present = (index: number) => {
+        const options = { host: hosts[index % 4], path: [TASKS, '/api/v1/me', '/api/v1/projects?page=2'][index % 3], clientIp: address(index) }
+        const cookie = seal(`anonymous-${index}`, 0, TARGETS[index % 2])
+        return index % 5 ? wire.call(cookie, options).then(reply => reply.status) : wire.callInProcess(cookie, options)
+      }
+      const statuses = []
+      for (let index = 0; index < 260; index++) statuses.push(await present(index))
+      expect(statuses).toEqual([...Array(BURST).fill(401), ...Array(260 - BURST).fill(429)])
+      expect(wire.probes).toBe(BURST)
+      vi.advanceTimersByTime(10_000)
+      for (let index = 0; index < 100; index++) await present(index)
+      expect(wire.probes).toBe(BURST + 10 * PER_SECOND)
+    } finally { await wire.close() }
+  })
+
+  it('counts the repeated probe of a failing upstream', async () => {
+    const wire = await fixture()
+    try {
+      wire.fail()
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const statuses = []
+      for (let index = 0; index < BURST; index++) statuses.push((await wire.call(`verified-${index}`)).status)
+      expect(statuses).toEqual([...Array(BURST / 2).fill(503), ...Array(BURST / 2).fill(429)])
+      expect(wire.probes).toBe(BURST)
+    } finally { await wire.close(); vi.restoreAllMocks() }
+  })
+
+  const drain = async (wire: Wire, options: CallOptions = {}) => {
+    for (let index = 0; index < BURST; index++) expect((await wire.call(`forged-${index}`, options)).status).toBe(401)
+  }
+
+  it('refuses a check over the budget without a probe or an entry, and leaves other addresses and cached sessions alone', async () => {
+    const wire = await fixture()
+    try {
+      expect((await wire.call('verified-warm')).status).toBe(200)
+      for (let index = 1; index < BURST; index++) await wire.call(`forged-${index}`)
+      for (let attempt = 0; attempt < 2; attempt++) expect(await wire.call('verified-late')).toEqual(limited)
+      expect(await wire.callInProcess('verified-late')).toBe(429)
+      expect([wire.probes, wire.charged.length]).toEqual([BURST, 1])
+      expect((await wire.call('verified-warm')).status).toBe(200)
+      // Neither rejected nor pending: another address has it checked at once, and so does this one after the refill.
+      expect((await wire.call('verified-late', { clientIp: OTHER_CLIENT })).status).toBe(200)
+      vi.advanceTimersByTime(1_000)
+      expect((await wire.call('verified-later')).status).toBe(200)
+    } finally { await wire.close() }
+  })
+
+  it('charges the tenant when the hop sends no address', async () => {
+    const wire = await fixture()
+    try {
+      await drain(wire, { clientIp: '' })
+      expect(await wire.call('verified', { clientIp: '' })).toEqual(limited)
+      expect((await wire.call('verified', { clientIp: '', host: HOST_B })).status).toBe(200)
+      expect((await wire.call('verified')).status).toBe(200)
+    } finally { await wire.close() }
+  })
+
+  it('checks one session once at a time and once per lifetime, across its envelopes and client addresses', async () => {
+    const wire = await fixture()
+    try {
+      const envelopes = Array.from({ length: 12 }, (_, age) => seal('verified-resealed', age))
+      const present = () => envelopes.map((envelope, index) => wire.call(envelope, { clientIp: `203.0.113.${index}` }))
+      wire.hold()
+      const together = present()
+      await until(() => wire.held === 1 && wire.arrived === envelopes.length)
+      await settle()
+      expect([wire.probes, wire.held]).toEqual([1, 1])
+      wire.release()
+      expect((await Promise.all(together)).map(reply => reply.status)).toEqual(Array(envelopes.length).fill(200))
+      vi.advanceTimersByTime(TTL_MS - 1)
+      await Promise.all(present())
+      expect(wire.probes).toBe(1)
+      vi.advanceTimersByTime(1)
+      await Promise.all(present())
+      expect(wire.probes).toBe(2)
+    } finally { await wire.close() }
+  })
+
+  describe.each([1, 4])('with a lane of %i', lanes => {
+    /** Queues every session of each client in turn, then answers the oldest probe each time. Reports who took each place
+     * after the first ones, and which clients still waited then, with the places each held. */
+    async function serve(wire: Wire, clients: Array<{ name: string, checks: number }>) {
+      const waiting = new Map(clients.map(({ name, checks }) => [name, checks]))
+      const replies: Array<Promise<Reply>> = []
+      const total = clients.reduce((sum, { checks }) => sum + checks, 0)
+      wire.hold()
+      for (const [position, { name, checks }] of clients.entries()) {
+        for (let index = 0; index < checks; index++) replies.push(wire.call(`${name}-${index}`, { clientIp: `198.51.100.${position}` }))
+        await until(() => wire.arrived === replies.length)
+        await settle()
+      }
+      await until(() => wire.held === lanes)
+      const owner = (index: number) => wire.probed[index]!.split('-')[0]!
+      const running = Array.from({ length: lanes }, (_, index) => owner(index))
+      for (const name of running) waiting.set(name, waiting.get(name)! - 1)
+      const places = []
+      while (wire.probes < total) {
+        running.shift()
+        const rivals = [...waiting].filter(([, count]) => count > 0).map(([name]) => ({ name, holds: running.filter(item => item === name).length }))
+        const { probes } = wire
+        wire.answerOldest()
+        await until(() => wire.probes === probes + 1)
+        const name = owner(probes)
+        running.push(name)
+        waiting.set(name, waiting.get(name)! - 1)
+        places.push({ name, rivals: rivals.filter(rival => rival.name !== name), holds: rivals.find(rival => rival.name === name)!.holds })
+      }
+      wire.release()
+      await Promise.all(replies)
+      return places
+    }
+    const inARow = (places: Awaited<ReturnType<typeof serve>>) => places.filter(({ name }, index) => index > 0 && places[index - 1]!.name === name)
+
+    it.each([
+      ['another', [{ name: 'office', checks: 8 }]],
+      ['one of two others', [{ name: 'office', checks: 8 }, { name: 'third', checks: 3 }]],
+    ])('gives no address at or above its share two places in a row while %s waits', async (_rivals, others) => {
+      const wire = await fixture('shared', lanes)
+      try {
+        const places = await serve(wire, [{ name: 'flood', checks: 20 }, ...others])
+        const repeated = inARow(places).filter(({ rivals }) => rivals.length)
+        // Among several places an address that holds fewer than every waiting one is served again, until the shares are level.
+        for (const { holds, rivals } of repeated) for (const rival of rivals) expect(rival.holds).toBeGreaterThan(holds)
+        // A single place leaves no shares to level: the addresses alternate.
+        if (lanes === 1) expect(repeated).toEqual([])
+      } finally { await wire.close() }
+    })
+
+    it('serves every waiting address before a flood gets its next place', async () => {
+      const wire = await fixture('shared', lanes)
+      try {
+        const single = ['a', 'b', 'c', 'd', 'e', 'f'].map(name => ({ name, checks: 1 }))
+        const places = await serve(wire, [{ name: 'flood', checks: 20 }, ...single])
+        expect(places.slice(0, single.length).map(({ name }) => name)).toEqual(single.map(({ name }) => name))
+      } finally { await wire.close() }
+    })
+  })
+
+  const OFFICE = Array.from({ length: 50 }, (_, index) => `verified-desk-${index}`)
+
+  it('admits an office of 50 sessions behind one address whose checks all go cold at once', async () => {
+    const wire = await fixture()
+    try {
+      wire.hold()
+      const cold = OFFICE.map(session => wire.call(session))
+      await until(() => wire.held === 1 && wire.arrived === OFFICE.length)
+      wire.release()
+      expect((await Promise.all(cold)).map(reply => reply.status)).toEqual(Array(OFFICE.length).fill(200))
+      expect(wire.probes).toBe(OFFICE.length)
+    } finally { await wire.close() }
+  })
+
+  it('leaves the burst whole while 50 sessions of one address are re-checked once per lifetime', async () => {
+    const LIFETIMES = 3
+    const wire = await fixture()
+    try {
+      for (let lifetime = 0; lifetime < LIFETIMES; lifetime++) {
+        for (const session of OFFICE) {
+          expect((await wire.call(session)).status).toBe(200)
+          vi.advanceTimersByTime(TTL_MS / OFFICE.length)
+        }
+      }
+      expect(wire.probes).toBe(LIFETIMES * OFFICE.length)
+      await drain(wire)
+      expect(await wire.call('verified-new')).toEqual(limited)
+    } finally { await wire.close() }
+  })
+})
+
 describe('NUXT_SESSION_BUDGET_PER_MINUTE', () => {
   afterEach(() => { vi.doUnmock('../apiSessionBudget'); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.resetModules() })
 
-  /** Loads the module as a server start does, and reports the budget it created and what it logged. */
+  /** Loads the module as a server start does, and reports the budgets it created and what it logged. */
   async function start(value?: string) {
     vi.resetModules()
     if (value !== undefined) vi.stubEnv('NUXT_SESSION_BUDGET_PER_MINUTE', value)
     const created: BudgetOptions[] = []
-    vi.doMock('../apiSessionBudget', () => ({ createSessionBudget: (options: BudgetOptions) => { created.push(options) } }))
+    vi.doMock('../apiSessionBudget', () => ({ createKeyedBudget: (options: BudgetOptions) => { created.push(options) } }))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await import('../apiSessionAdmission')
     return { created, warnings: warn.mock.calls.map(([line]) => String(line)) }
@@ -545,13 +740,13 @@ describe('NUXT_SESSION_BUDGET_PER_MINUTE', () => {
 
   it.each([undefined, '', '300'])('keeps 300 a minute without a warning when set to %j', async value => {
     const { created, warnings } = await start(value)
-    expect(created).toEqual([{ capacity: CAPACITY, refillPerSecond: REFILL_PER_SECOND, maxSessions: 512 }])
+    expect(created).toEqual([{ capacity: CAPACITY, refillPerSecond: REFILL_PER_SECOND, maxKeys: 4_096 }, CHECKS])
     expect(warnings).toEqual([])
   })
 
   it('raises the burst and the refill together and says so once', async () => {
     const { created, warnings } = await start('60000')
-    expect(created).toEqual([{ capacity: 60_000, refillPerSecond: 1_000, maxSessions: 512 }])
+    expect(created).toEqual([{ capacity: 60_000, refillPerSecond: 1_000, maxKeys: 4_096 }, CHECKS])
     expect(warnings).toEqual(['[session-admission] per-session request budget raised to 60000 a minute (default 300)'])
   })
 
