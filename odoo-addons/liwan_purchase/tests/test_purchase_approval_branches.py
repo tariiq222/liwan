@@ -267,7 +267,22 @@ class TestPurchaseApprovalBranches(LiwanPurchaseOrderCase):
                 profile._liwan_restore_branch('restore', binding.branch_uid)
                 self.assertEqual((closed.active, closed.liwan_read_only, len(self.published(closed))), (True, False, 1))
 
-    def test_the_default_process_is_named_in_the_language_of_its_maker(self):
-        self.env['res.lang']._activate_lang('ar_001')
-        values, steps = self.env['liwan.operation.process'].with_context(lang='ar_001')._purchase_default_process()
-        self.assertEqual([values['name'], *(step['name'] for step in steps)], ['اعتماد أوامر الشراء', 'مراجعة الشراء', 'الاعتماد النهائي'])
+    def test_a_seeded_default_process_is_named_in_arabic_without_a_language(self):
+        self.set_approval('always')
+        shell = self.env(context={key: value for key, value in self.env.context.items() if key != 'lang'})
+        self.assertFalse(shell.lang)
+        branch = shell['res.company'].create({'name': 'Arabic seed branch', 'parent_id': self.company.id})
+        process = self.published(branch)
+        self.assertEqual(
+            [process.name, *process.step_ids.sorted('sequence').mapped('name')],
+            ['اعتماد أوامر الشراء', 'مراجعة الشراء', 'الاعتماد النهائي'],
+        )
+
+    def test_reopening_a_read_only_branch_through_the_seat_route_seeds_its_process(self):
+        admin = self._member('purchase_branch_seat_admin', self.company, 'liwan_core.role_system_admin')
+        self.set_read_only(self.bind_branch(self.branch), True)
+        self.set_approval('always')
+        response = self.api_as(admin, 'PATCH', f'/api/v1/admin/branches/{self.branch.id}/seat', {'read_only': False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['read_only'])
+        self.assertEqual(len(self.published(self.branch)), 1)
