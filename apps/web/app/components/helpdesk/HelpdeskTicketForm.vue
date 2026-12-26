@@ -148,7 +148,7 @@ const saveLabel = computed(() => editing.value ? t('helpdesk.form.save') : t('he
         <UTextarea v-model="description" class="w-full" :rows="6" :disabled="off" data-testid="helpdesk-description" />
       </SharedFormField>
       <SharedFormField :label="t('helpdesk.form.team')" name="helpdesk-team">
-        <USelect v-model="teamId" class="w-full" :items="teamItems" :disabled="off" data-testid="helpdesk-team-select" />
+        <USelect v-model="teamId" class="w-full" :items="teamItems" :disabled="off || (editing && !can('helpdesk.tickets.assign'))" data-testid="helpdesk-team-select" />
       </SharedFormField>
       <SharedFormField :label="t('helpdesk.form.priority')" name="helpdesk-priority">
         <USelect v-model="priority" class="w-full" :items="priorityItems" :disabled="off" data-testid="helpdesk-priority-select" />

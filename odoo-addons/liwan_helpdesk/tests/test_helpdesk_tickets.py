@@ -352,6 +352,32 @@ class TicketApiTest(LiwanHelpdeskCase):
         removed = self.api('DELETE', f'/api/v1/helpdesk/tickets/{ticket["id"]}/attachments/{attachment["id"]}', json={})
         self.assertEqual(removed.json()['items'], [])
 
+    def test_requester_uploads_only_to_their_own_ticket(self):
+        self.as_user(self.requester)
+        own = self.ticket_body()
+        payload = {'name': 'screen.txt', 'mimetype': 'text/plain', 'data': self.encoded('screen')}
+        uploaded = self.api('POST', f'/api/v1/helpdesk/tickets/{own["id"]}/attachments', json=payload)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        attachment = uploaded.json()['items'][0]
+        deleted = self.api('DELETE', f'/api/v1/helpdesk/tickets/{own["id"]}/attachments/{attachment["id"]}', json={})
+        self.assertEqual(deleted.status_code, 403)
+        # A requester with read visibility through another desk capability must still own the request to upload.
+        role = self.env['liwan.access.role'].create({
+            'key': 'upload_reader', 'name_ar': 'Upload reader', 'name_en': 'Upload reader', 'type': 'custom',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', [
+                'helpdesk.tickets.read', 'helpdesk.requests.read', 'helpdesk.requests.create',
+            ])]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(self.requester, [{
+            'role_id': role.id, 'company_id': self.company.id,
+        }])
+        self.settings.visibility = 'all'
+        self.as_user(self.agent)
+        other = self.ticket_body(customer_id=self.customer.id)
+        self.as_user(self.requester)
+        refused = self.api('POST', f'/api/v1/helpdesk/tickets/{other["id"]}/attachments', json=payload)
+        self.assertEqual(refused.status_code, 403, refused.text)
+
     def test_an_attachment_on_a_closed_ticket_is_refused(self):
         """A closed ticket takes no new file, as it takes no new reply."""
         self.as_user(self.agent)
@@ -378,6 +404,29 @@ class TicketApiTest(LiwanHelpdeskCase):
         self.assertEqual(body['mine'], 1)
         self.assertEqual(body['unassigned'], 1)
         self.assertEqual(body['overdue'], 0)
+
+    def test_ticket_reference_offers_only_applicable_stages(self):
+        self.as_user(self.agent)
+        ticket = self.ticket_body()
+        other_team = self._team(self.company, 'Another support team')
+        other_stages = other_team._get_applicable_stages().filtered(lambda stage: stage.team_ids)
+        shared = self.env['helpdesk.ticket.stage'].create({
+            'name': 'Shared ticket stage', 'company_id': self.company.id,
+        })
+        response = self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={ticket["id"]}')
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        offered = {stage['id'] for stage in body['stages']}
+        self.assertIn(shared.id, offered)
+        self.assertTrue(set(self.team._get_applicable_stages().ids) <= offered)
+        self.assertFalse(set(other_stages.ids) & offered)
+        # The edit form still receives every visible team as a valid reassignment target.
+        self.assertIn(other_team.id, {team['id'] for team in body['teams']})
+        self.assertEqual(self.api('GET', '/api/v1/helpdesk/reference?ticket_id=999999999').status_code, 404)
+        foreign = self.env['helpdesk.ticket'].with_company(self.other_company).create({
+            'name': 'Foreign', 'company_id': self.other_company.id, 'team_id': self.other_team.id,
+        })
+        self.assertEqual(self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={foreign.id}').status_code, 404)
 
     def test_the_reference_lists_serve_the_company(self):
         self.as_user(self.agent)
@@ -546,7 +595,7 @@ class BranchTicketScopeTest(LiwanApiCase):
             {cls.branch: supervisor, cls.open_only: supervisor})
         cls.agent = cls._member('scope_branch_agent', cls.root, both, {cls.branch: agent})
         cls.agent2 = cls._member('scope_branch_agent2', cls.root, both, {cls.branch: agent})
-        # A branch employee with no membership of the parent: the assignee check of the recorded gap.
+        # A branch employee with no membership of the parent: assignment follows the ticket company.
         cls.colleague = cls._member('scope_branch_colleague', cls.branch, [cls.branch], {cls.branch: agent})
         # Supervises the parent and is no member of the branch, so its tickets stay out of reach.
         cls.root_supervisor = cls._member(
@@ -755,21 +804,20 @@ class BranchTicketScopeTest(LiwanApiCase):
         self.assertEqual([message['body'] for message in page['messages']], ['<p>Any news?</p>'])
         self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
 
-    def test_a_recorded_gap_the_assignee_is_checked_against_the_session_company(self):
-        """Recorded gap, not a fix: ``_liwan_assignee`` still compares the assignee with the session company.
-
-        The actor holds the assign capability in the branch and works from the parent it is homed in, so the action
-        passes its own gate; the assignee must then belong to the company the request works in, so the branch employee
-        with no parent membership is refused. That is the session-company comparison the fix has not touched; the case
-        pins today's answer as it is.
-        """
+    def test_assignee_membership_follows_the_ticket_company(self):
         ticket = self._branch_ticket()
         self.sign_in(self.supervisor, self.root)
         response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
                             json={'assignee_id': self.colleague.id})
-        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
-        self.assertEqual(response.json()['field'], 'assignee_id')
-        self.assertEqual(response.json()['message'], 'the assignee is not an internal user of the company')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self._stored(ticket.id).user_id, self.colleague)
+        response = self.api('PATCH', f'/api/v1/helpdesk/tickets/{ticket.id}',
+                            json={'assignee_id': self.agent.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self._stored(ticket.id).user_id, self.agent)
+        response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
+                            json={'assignee_id': self.root_supervisor.id})
+        self.assertEqual((response.status_code, response.json()['field']), (422, 'assignee_id'))
         self.assertEqual(self._stored(ticket.id).user_id, self.agent)
 
     def test_a_branch_agent_keeps_its_ordinary_writes(self):

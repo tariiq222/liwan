@@ -11,7 +11,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_helpdesk.controllers.tickets import is_desk_reader
+from odoo.addons.liwan_helpdesk.controllers.tickets import find, is_desk_reader
 from odoo.addons.liwan_helpdesk.models.helpdesk_settings import (
     CUSTOMER_STAGE_MAIL,
     INTEGER_RANGES,
@@ -148,11 +148,16 @@ class HelpdeskSettingsController(http.Controller):
     @requires_feature('helpdesk.enabled', operation='read')
     @requires_capability('helpdesk.tickets.read', 'helpdesk.requests.read', match='any')
     def reference(self, **_):
-        company = request.env.company
+        ticket_id = request.httprequest.args.get('ticket_id')
+        ticket = find(parse_positive_int(ticket_id, 'ticket_id')) if ticket_id is not None else None
+        company = ticket.company_id if ticket else request.env.company
         shared = ['|', ('company_id', '=', False), ('company_id', '=', company.id)]
         teams = request.env['helpdesk.ticket.team'].search([('company_id', '=', company.id)],
                                                            order='sequence, name, id')
-        stages = request.env['helpdesk.ticket.stage'].search(shared, order='sequence, name, id')
+        stage_domain = list(shared)
+        if ticket and ticket.team_id:
+            stage_domain += ['|', ('team_ids', '=', False), ('team_ids', 'in', ticket.team_id.ids)]
+        stages = request.env['helpdesk.ticket.stage'].search(stage_domain, order='sequence, name, id')
         default_team = settings_model()._liwan_for(company).default_team_id
         return {
             'teams': named(teams),
