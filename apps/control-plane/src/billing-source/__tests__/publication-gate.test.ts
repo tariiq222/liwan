@@ -7,13 +7,15 @@ import { assertReleaseCompatible, blockedModules, ModuleDeclarationError, type S
 import { MAPPING } from './support.js'
 
 const LEAVE = { 'hr.leave': { parent: 'hr.enabled' } }
+const descriptor = (key: string) => key.includes(':') ? key : `boolean:${key}`
 
-/** A catalog that sells people and crm; `modules` are the keys of each application that name a parent. */
-const catalog = (modules: Record<string, { parent: string }>, keys: { people?: string[]; crm?: string[] } = {}): CatalogApplication[] => catalogApplicationsFromSolution({
+/** A catalog that sells people and crm, with a core when its keys are given; a key is a boolean unless it says its kind, and `modules` are the keys of each application that name a parent. */
+const catalog = (modules: Record<string, { parent: string }>, keys: { people?: string[]; crm?: string[]; core?: string[] } = {}): CatalogApplication[] => catalogApplicationsFromSolution({
   schema_version: 1,
   tiers: [
-    { id: 'people', sellable: true, modules: [], features: (keys.people ?? ['hr.enabled', 'hr.leave', 'hr.shifts']).map(key => `boolean:${key}`), feature_modules: modules },
-    { id: 'crm', sellable: true, modules: [], features: (keys.crm ?? ['crm.enabled']).map(key => `boolean:${key}`), feature_modules: modules },
+    ...(keys.core ? [{ id: 'core', modules: [], features: keys.core.map(descriptor) }] : []),
+    { id: 'people', sellable: true, modules: [], features: (keys.people ?? ['hr.enabled', 'hr.leave', 'hr.shifts']).map(descriptor), feature_modules: modules },
+    { id: 'crm', sellable: true, modules: [], features: (keys.crm ?? ['crm.enabled']).map(descriptor), feature_modules: modules },
   ],
 }, 'v1')
 
@@ -110,18 +112,64 @@ describe('assertReleaseCompatible, a boolean an application loses', () => {
     ['is deleted, for a line whose options leave it out', base, withoutLeave, line([])],
     ['was a module', declared, withoutLeave, line(['hr.leave'])],
     ['moves to another application', base, leaveInCrm, line()],
-    ['goes with its whole application', base, withoutPeople, line()],
+    ['becomes a limit', base, catalog({}, { people: ['hr.enabled', 'limit:hr.leave', 'hr.shifts'] }), line()],
   ])('refuses with 409 and the number of subscriptions when it %s', async (_case, published, candidate, stored) => {
     const { client, query } = storing([stored], [stored, line(undefined, 'APP-CRM')], [line(undefined, 'APP-CRM')])
     const error = await refusalOf(client, published, candidate)
     expect(error).toBeInstanceOf(CatalogGateError)
-    expect(error).toMatchObject({ code: 'catalog_feature_removed', status: 409, affected_count: 2, message: 'catalog_feature_removed' })
+    expect(error).toMatchObject({ code: 'catalog_feature_removed', status: 409, affected_count: 2, message: 'catalog_feature_removed: hr.leave of people is used by 2 subscription(s)' })
     expect(query).toHaveBeenCalledTimes(1)
   })
 
-  it('counts a subscription once however many of its lines and features are concerned', async () => {
+  it('counts a subscription once however many of its lines and features are concerned, and names every key', async () => {
     const onlyPeople = catalog({}, { people: ['hr.enabled'] })
-    expect(await refusalOf(storing([line(), line([])]).client, base, onlyPeople)).toMatchObject({ code: 'catalog_feature_removed', affected_count: 1 })
+    expect(await refusalOf(storing([line(), line([])]).client, base, onlyPeople)).toMatchObject({
+      code: 'catalog_feature_removed', affected_count: 1,
+      message: 'catalog_feature_removed: hr.leave of people is used by 1 subscription(s); hr.shifts of people is used by 1 subscription(s)',
+    })
+  })
+
+  it('refuses when the whole application goes', async () => {
+    const error = await refusalOf(storing([line()]).client, base, withoutPeople)
+    expect(error).toMatchObject({ code: 'catalog_feature_removed', status: 409, affected_count: 1 })
+    expect((error as Error).message).toContain('hr.enabled of people is used by 1 subscription(s)')
+  })
+
+  describe('of the base application', () => {
+    const core = ['chat.enabled', 'meetings.enabled']
+    const withCore = catalog({}, { core })
+    const meetingsInCrm = catalog({}, { core: ['chat.enabled'], crm: ['crm.enabled', 'meetings.enabled'] })
+
+    it.each([['with a mapping', MAPPING], ['without a mapping', undefined]])('refuses for every subscription, whatever its lines, %s', async (_case, mapping) => {
+      await expect(assertReleaseCompatible(storing([line()], [line(undefined, 'APP-UNKNOWN')]).client, withCore, meetingsInCrm, mapping)).rejects.toMatchObject({
+        code: 'catalog_feature_removed', status: 409, affected_count: 2,
+        message: 'catalog_feature_removed: meetings.enabled of core is included for every subscription, now 2 subscription(s)',
+      })
+    })
+
+    it('passes while no subscription is stored', async () => {
+      await expect(assertReleaseCompatible(storing().client, withCore, meetingsInCrm, undefined)).resolves.toBeUndefined()
+    })
+
+    it('counts the subscriptions of two applications together', async () => {
+      const both = catalog({}, { core: ['chat.enabled'], people: ['hr.enabled', 'hr.shifts'] })
+      expect(await refusalOf(storing([line()], [line(undefined, 'APP-CRM')]).client, withCore, both)).toMatchObject({
+        affected_count: 2,
+        message: 'catalog_feature_removed: meetings.enabled of core is included for every subscription, now 2 subscription(s); hr.leave of people is used by 1 subscription(s)',
+      })
+    })
+  })
+
+  describe('beside a base boolean that becomes a module', () => {
+    const crmWithExport = catalog({}, { crm: ['crm.enabled', 'crm.export'] })
+
+    it('leaves the module rule to judge a subscription the removal does not concern', async () => {
+      expect(await refusalOf(storing([line([])]).client, crmWithExport, declared)).toMatchObject({ code: 'module_declaration_blocked', status: 422, detail: { app: 'people', feature: 'hr.leave', subscriptions: '1' } })
+    })
+
+    it('wins when both concern the same subscription', async () => {
+      expect(await refusalOf(storing([line([]), line(undefined, 'APP-CRM')]).client, crmWithExport, declared)).toMatchObject({ code: 'catalog_feature_removed', affected_count: 1 })
+    })
   })
 
   it.each<[string, CatalogApplication[], CatalogApplication[], Line[]]>([

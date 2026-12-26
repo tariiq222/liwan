@@ -6,11 +6,14 @@ import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { mapLines, optionsByApp, type BillingSourceMapping, type LineChoice, type Queryable } from './mapping.js'
 
 const REFUSAL = 'module_declaration_blocked'
+const REMOVED = 'catalog_feature_removed'
 
 /** What one stored subscription that has not ended chose, line by line. */
 export type StoredChoices = { subscriptionId: string; choices: readonly LineChoice[] }
 /** A base boolean the candidate declares as a module, and the subscriptions that would lose it. */
 export type BlockedModule = { app: string; feature: string; subscriptions: string[] }
+/** A boolean the candidate removes from an application, and the subscriptions that would lose it; `included` when every subscription has the application. */
+export type BlockedRemoval = BlockedModule & { included: boolean }
 
 /** The candidate release closes a capability some subscriptions run with. The detail names the first module, the issues and the message every one. */
 export class ModuleDeclarationError extends CommercialHttpError {
@@ -57,17 +60,28 @@ export function blockedModules(published: readonly CatalogApplication[], candida
     .filter(({ subscriptions }) => subscriptions.length > 0)
 }
 
-/** The published applications that have a boolean the candidate's application of the same id does not have. A boolean that becomes a module stays one. */
-function applicationsLosingBooleans(published: readonly CatalogApplication[], candidate: readonly CatalogApplication[]): Set<string> {
-  return new Set(published.filter(({ id, features }) => {
+/** Each boolean of a published application that the candidate's application of the same id does not have as a boolean. One that becomes a module stays one. */
+function removedBooleans(published: readonly CatalogApplication[], candidate: readonly CatalogApplication[]): { app: string; feature: string; included: boolean }[] {
+  return published.flatMap(({ id, features, selectable }) => {
     const kept = new Set(candidate.find(app => app.id === id)?.features.filter(feature => feature.kind === 'boolean').map(feature => feature.key))
-    return features.some(feature => feature.kind === 'boolean' && !kept.has(feature.key))
-  }).map(({ id }) => id))
+    return features.filter(feature => feature.kind === 'boolean' && !kept.has(feature.key)).map(({ key }) => ({ app: id, feature: key, included: !selectable }))
+  })
 }
 
-/** The subscriptions with a line of one of the applications, whatever its options say. */
-function subscriptionsOf(applications: ReadonlySet<string>, stored: readonly StoredChoices[]): string[] {
-  return stored.filter(({ choices }) => choices.some(({ app }) => app !== null && applications.has(app))).map(({ subscriptionId }) => subscriptionId)
+/**
+ * The booleans the candidate removes from an application, each with the subscriptions that would lose it, whatever their options
+ * say: those with a line of the application, and every one when the application is not selectable, which the compiler includes for all.
+ */
+export function blockedRemovals(published: readonly CatalogApplication[], candidate: readonly CatalogApplication[], stored: readonly StoredChoices[]): BlockedRemoval[] {
+  return removedBooleans(published, candidate)
+    .map(removed => ({ ...removed, subscriptions: stored.filter(({ choices }) => removed.included || choices.some(({ app }) => app === removed.app)).map(({ subscriptionId }) => subscriptionId) }))
+    .filter(({ subscriptions }) => subscriptions.length > 0)
+}
+
+/** The refusal of rule 2 of `assertCatalogCompatible`, with a message that names every removed key. */
+function removalError(blocked: readonly BlockedRemoval[]): CatalogGateError {
+  const named = blocked.map(({ app, feature, included, subscriptions }) => `${feature} of ${app} is ${included ? 'included for every subscription, now' : 'used by'} ${subscriptions.length} subscription(s)`)
+  return new CatalogGateError(REMOVED, new Set(blocked.flatMap(({ subscriptions }) => subscriptions)).size, undefined, `${REMOVED}: ${named.join('; ')}`)
 }
 
 type StoredLines = { id: string; lines: SubscriptionSnapshot['lines'] }
@@ -79,22 +93,23 @@ async function storedLines(client: Queryable): Promise<StoredLines[]> {
 
 /**
  * Refuses, inside the transaction that creates it, a release that closes a capability a stored subscription runs with: one that
- * takes a boolean away from an application the subscription has a line of (the twin of rule 2 of `assertCatalogCompatible`), or
- * one that turns a base boolean into a module its lines have not listed. `published` is the newest release, which the tenants are
- * compiled against, empty while there is none. Without a mapping no line has an application, so a release that needs the stored
- * lines judged is refused as a configuration fault: any line for a removal, one with options for a module.
+ * takes a boolean away from an application the subscription has (the twin of rule 2 of `assertCatalogCompatible`), or one that
+ * turns a base boolean into a module its lines have not listed. The removal is judged first. `published` is the newest release,
+ * which the tenants are compiled against, empty while there is none. Without a mapping no line has an application, so only a
+ * removal from an included application can be judged; any other release that needs the lines is refused as a configuration
+ * fault: any stored line for a removal, one with options for a module.
  */
 export async function assertReleaseCompatible(client: Queryable, published: readonly CatalogApplication[], candidate: readonly CatalogApplication[], mapping: BillingSourceMapping | undefined): Promise<void> {
-  const losing = applicationsLosingBooleans(published, candidate)
-  if (!losing.size && !newlyDeclared(published, candidate).length) return
+  const removes = removedBooleans(published, candidate).length > 0
+  if (!removes && !newlyDeclared(published, candidate).length) return
   const rows = await storedLines(client)
+  const stored = rows.map(({ id, lines }) => ({ subscriptionId: id, choices: mapping ? mapLines(mapping, lines).mapped.choices : [] }))
+  const removals = blockedRemovals(published, candidate, stored)
+  if (removals.length) throw removalError(removals)
   if (!mapping) {
-    if (losing.size ? rows.length : rows.some(({ lines }) => lines.some(line => line.options))) throw new MappingMissingError()
+    if (removes ? rows.length : rows.some(({ lines }) => lines.some(line => line.options))) throw new MappingMissingError()
     return
   }
-  const stored = rows.map(({ id, lines }) => ({ subscriptionId: id, choices: mapLines(mapping, lines).mapped.choices }))
-  const affected = subscriptionsOf(losing, stored)
-  if (affected.length) throw new CatalogGateError('catalog_feature_removed', affected.length)
   const [first, ...rest] = blockedModules(published, candidate, stored)
   if (first) throw new ModuleDeclarationError([first, ...rest])
 }

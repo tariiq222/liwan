@@ -26,7 +26,7 @@ const REFUSED = {
   detail: { app: 'people', feature: 'hr.leave', subscriptions: '1' },
 }
 
-const REMOVED = { code: 'catalog_feature_removed', message: 'catalog_feature_removed', affected_count: 1 }
+const REMOVED = { code: 'catalog_feature_removed', message: 'catalog_feature_removed: hr.former of people is used by 1 subscription(s)', affected_count: 1 }
 
 // A database of its own: the releases created here become the newest one, which every other suite compiles against.
 suite('a catalog release and the stored lines it would close a capability for', () => {
@@ -76,10 +76,10 @@ suite('a catalog release and the stored lines it would close a capability for', 
       [id, version, status, JSON.parse(bytes.toString('utf8')), createHash('sha256').update(bytes).digest('hex')])
     return id
   }
-  /** Makes the newest release one whose people application differs from the publishable catalog. */
-  async function releaseEarlier(change: (people: { features: string[]; feature_modules: Record<string, unknown> }) => void) {
+  /** Makes the newest release one of whose applications, people unless named, differs from the publishable catalog. */
+  async function releaseEarlier(change: (app: { features: string[]; feature_modules: Record<string, unknown> }) => void, id = 'people') {
     const solution = JSON.parse(sourceBytes.toString('utf8'))
-    change(solution.tiers.find((tier: { id: string }) => tier.id === 'people'))
+    change(solution.tiers.find((tier: { id: string }) => tier.id === id))
     const version = `earlier-${randomUUID()}`
     await addEntry(version, 'published', Buffer.from(JSON.stringify(solution)))
     await createRelease(pool, { issuer: 'module-gate-test', actorUid: 7 }, { catalog_version: version, reason: 'module gate tests' }, NO_PRODUCTS)
@@ -196,9 +196,21 @@ suite('a catalog release and the stored lines it would close a capability for', 
     it('catalog-sync leaves a refused version published without a release, and a rerun creates it once the subscription ended', async () => {
       const version = `sync-removed-${randomUUID()}`
       await store(undefined)
-      const published = await expectSyncRefused(version, 'catalog_feature_removed\n', { code: 'catalog_feature_removed', affected_count: 1 })
+      const published = await expectSyncRefused(version, `${REMOVED.message}\n`, { code: 'catalog_feature_removed', affected_count: 1 })
       await store(undefined, 'ended')
       await expectSynced(version, published)
     }, 120_000)
   })
+
+  it.each([['with a mapping', () => origin], ['without a mapping', () => unmappedOrigin]])('the release route refuses a feature removed from the base application while any subscription has not ended, %s', async (_case, base) => {
+    await store(undefined, 'ended')
+    await releaseEarlier(core => { core.features.push('boolean:former.enabled') }, 'core')
+    await store(undefined)
+    const version = `removed-core-${randomUUID()}`
+    await addEntry(version, 'published')
+    expect(await release(base(), version)).toEqual({ status: 409, body: { ...REMOVED, message: 'catalog_feature_removed: former.enabled of core is included for every subscription, now 1 subscription(s)' } })
+    expect(await releasesOf(version)).toBe(0)
+    await store(undefined, 'ended')
+    expect((await release(base(), version)).status).toBe(201)
+  }, 60_000)
 })
