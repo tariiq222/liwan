@@ -93,6 +93,39 @@ ODOO_OOM_SCORE_ADJ = 500
 # At least two HTTP workers: one worker cannot serve a request while another waits on a long one, and the web tier's
 # session-check concurrency (`max(1, workers // 2)`) needs a second worker to leave capacity for real requests.
 MIN_HTTP_WORKERS = 2
+# Web and guard admission defaults and buffer bounds, mirrored from:
+# - `DEFAULT_POOL_LIMITS` in `apps/web/server/utils/bufferAdmission.mjs`
+# - `MAX_REQUEST` and `MAX_RESPONSE` in `apps/web/server/utils/tenantTransport.ts`
+# - the session body queues (`acquireExternalBody`, `acquireInternalBody`) and 16 MiB bound in `deploy/shared/guard.mjs`
+# `deploy/` imports no app package, so `test_odoo_sizing.py` reads those source files and fails when any mirrored number drifts.
+WEB_DEFAULT_POOL_LIMITS: dict[str, tuple[int, int]] = {
+    'session': (4, 64),
+    'public': (2, 16),
+    'booking': (2, 16),
+    'integration': (2, 16),
+    'heavy': (2, 8),
+    'pdf': (1, 4),
+}
+WEB_MAX_REQUEST_MIB = 16
+WEB_MAX_RESPONSE_MIB = 32
+GUARD_MAX_REQUEST_MIB = 16
+# `guard.mjs` owns two full-body (16 MiB) session queues (`acquireExternalBody` and `acquireInternalBody`);
+# its third session queue (`acquireDemoBody`) is bounded by `DEMO_BODY_LIMIT` (8 KiB) and is negligible.
+GUARD_FULL_BODY_QUEUES = 2
+# Minimum Node.js runtime headroom kept inside the container limit on top of worst-case admission buffers:
+# 128 MiB for the bare `node:http` guard process (4 session credits = 128 MiB buffers fit a 256 MiB container, while
+# 7 credits = 224 MiB buffers require raising the limit to 384 MiB) and 256 MiB for the Nuxt/Nitro web process
+# (all six pools' active credits: session plus the five default pools).
+GUARD_RUNTIME_HEADROOM_MIB = 128
+WEB_RUNTIME_HEADROOM_MIB = 256
+# Session pool sizing from Odoo HTTP workers: keep two workers outside the session pool for probes/health/non-session
+# traffic, never below the 4-active code default, with 16 queued slots per active credit (the 4 -> 64 default ratio).
+WEB_SESSION_POOL_WORKER_RESERVE = 2
+WEB_SESSION_POOL_MIN_ACTIVE = WEB_DEFAULT_POOL_LIMITS['session'][0]
+WEB_SESSION_POOL_QUEUED_PER_ACTIVE = WEB_DEFAULT_POOL_LIMITS['session'][1] // WEB_DEFAULT_POOL_LIMITS['session'][0]
+WEB_SESSION_POOL_ACTIVE_KEY = 'NUXT_ODOO_POOL_SESSION_ACTIVE'
+WEB_SESSION_POOL_QUEUED_KEY = 'NUXT_ODOO_POOL_SESSION_QUEUED'
+WEB_SESSION_CHECK_CONCURRENCY_KEY = 'NUXT_SESSION_CHECK_CONCURRENCY'
 # `maintenance_work_mem` is a setting, not a reservation: autovacuum workers allocate it lazily, up to the setting, and
 # tenant databases at this scale rarely reach it, so the plan has no separate line for them. The bound is the database
 # container limit, rounded up to a whole GiB and counted as written. How far autovacuum really goes is UNMEASURED: the
@@ -275,9 +308,11 @@ class Assumptions:
     postgres_backends_per_tenant: int = 2
     # The memory limits of the plan-set containers on the same box (`compose_variables` writes them as `mem_limit`):
     # the Nuxt server, Caddy, the guard and the AI service. ASSUMPTIONS, not measurements: drill H12 measures them.
+    # `guard_mib` is 384 MiB so a 9-worker box (7 session credits -> 224 MiB across its two 16 MiB body queues +
+    # 128 MiB Node.js runtime = 352 MiB) satisfies `guard_buffers_fit`; `staging_12g` keeps 256 MiB at 4 credits.
     web_rss_mib: int = 1024
     proxy_mib: int = 256
-    guard_mib: int = 256
+    guard_mib: int = 384
     ai_mib: int = 512
     # `pgbouncer` and the egress proxies (`odoo-egress`, `web-egress`, and `ai-egress` beside the AI service): small
     # proxies. Assumed (H12).
@@ -346,6 +381,7 @@ BOX_PROFILES: dict[str, BoxProfile] = {
             max_cron_threads=1,
             postgres_shared_buffers_mib=1024,
             web_rss_mib=512,
+            guard_mib=256,
             os_headroom_mib=2048,
             fixed_workers=MIN_HTTP_WORKERS,
             customer_facing=False,
@@ -391,6 +427,42 @@ def plan_for_profile(name: str | None, *, tenants: int = DEFAULT_TENANT_CAPACITY
 
 
 @dataclass(frozen=True)
+class WebAdmission:
+    """The web and guard admission ceilings derived from the Odoo HTTP worker count.
+
+    Only the ``session`` pool and ``session_check_concurrency`` are sized from the box profile; the other five pools
+    (``public``, ``booking``, ``integration``, ``heavy``, ``pdf``) and ``NUXT_ODOO_MAX_CONCURRENCY`` keep their code defaults.
+    """
+
+    session_active: int
+    session_queued: int
+    session_check_concurrency: int
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            'session_active': self.session_active,
+            'session_queued': self.session_queued,
+            'session_check_concurrency': self.session_check_concurrency,
+        }
+
+
+def compute_web_admission(workers: int) -> WebAdmission:
+    """Every web/guard admission number the plan derives from Odoo's HTTP worker count.
+
+    - ``session`` pool: ``active = max(4, workers - 2)``, ``queued = 16 * active``.
+    - ``session_check_concurrency``: ``max(1, workers // 2)``, so forged cookies cannot hold every worker real requests need.
+    """
+    session_active = max(WEB_SESSION_POOL_MIN_ACTIVE, workers - WEB_SESSION_POOL_WORKER_RESERVE)
+    session_queued = WEB_SESSION_POOL_QUEUED_PER_ACTIVE * session_active
+    session_check_concurrency = max(1, workers // 2)
+    return WebAdmission(
+        session_active=session_active,
+        session_queued=session_queued,
+        session_check_concurrency=session_check_concurrency,
+    )
+
+
+@dataclass(frozen=True)
 class Sizing:
     """A computed plan, with the invariants that were checked to accept it."""
 
@@ -418,6 +490,7 @@ class Sizing:
     odoo_reservation_mib: int
     postgres_limit_mib: int
     overcommit_mib: int
+    web_admission: WebAdmission
     caps_applied: tuple[str, ...] = ()
     invariants: tuple[dict[str, object], ...] = ()
 
@@ -533,6 +606,7 @@ class Sizing:
                             'burst_mib': self.odoo_burst_mib},
             'postgres_limit_mib': self.postgres_limit_mib,
             'overcommit_mib': self.overcommit_mib,
+            'web_admission': self.web_admission.as_dict(),
             'oom_score_adj': {'database': DATABASE_OOM_SCORE_ADJ, 'odoo': ODOO_OOM_SCORE_ADJ,
                               'optional_services': OPTIONAL_SERVICE_OOM_SCORE_ADJ},
             'caps_applied': list(self.caps_applied),
@@ -748,6 +822,14 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     overcommit_mib = max(0, planned_mib - usable_mib)
     databases_fit = (postgres_mib + _database_containers_mib(assumptions)
                      + assumptions.os_headroom_mib + MEMORY_RESERVE_MIB) <= memory_total_mib
+    admission = compute_web_admission(workers)
+    guard_buffers_mib = GUARD_FULL_BODY_QUEUES * admission.session_active * GUARD_MAX_REQUEST_MIB
+    guard_required_mib = guard_buffers_mib + GUARD_RUNTIME_HEADROOM_MIB
+    other_web_active = sum(active for pool, (active, _) in WEB_DEFAULT_POOL_LIMITS.items() if pool != 'session')
+    web_active_credits = admission.session_active + other_web_active
+    web_buffers_mib = web_active_credits * (WEB_MAX_REQUEST_MIB + WEB_MAX_RESPONSE_MIB)
+    web_required_mib = web_buffers_mib + WEB_RUNTIME_HEADROOM_MIB
+    web_overcommit_mib = max(0, web_required_mib - assumptions.web_rss_mib)
 
     invariants = (
         {'name': 'connections_fit_pgbouncer',
@@ -779,6 +861,18 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         {'name': 'workers_at_least_two',
          'holds': workers >= MIN_HTTP_WORKERS,
          'detail': f'{workers} >= {MIN_HTTP_WORKERS}'},
+        {'name': 'guard_buffers_fit',
+         'holds': guard_required_mib <= assumptions.guard_mib,
+         'detail': f'{guard_buffers_mib} MiB session buffers ({GUARD_FULL_BODY_QUEUES} x {admission.session_active} '
+                   f'x {GUARD_MAX_REQUEST_MIB} MiB) + {GUARD_RUNTIME_HEADROOM_MIB} MiB runtime '
+                   f'<= {assumptions.guard_mib} MiB guard limit'},
+        {'name': 'web_buffers_fit',
+         'holds': web_overcommit_mib == 0 or over_commit_allowed,
+         'detail': f'{web_buffers_mib} MiB all-pools buffers '
+                   f'(({admission.session_active} session + {other_web_active} other pools) x '
+                   f'({WEB_MAX_REQUEST_MIB} + {WEB_MAX_RESPONSE_MIB}) MiB) + {WEB_RUNTIME_HEADROOM_MIB} MiB runtime '
+                   f'= {web_required_mib} MiB of {assumptions.web_rss_mib} MiB web limit, '
+                   f'over-commit {web_overcommit_mib} MiB, customer facing {assumptions.customer_facing}'},
     )
     failed = [item['name'] for item in invariants if not item['holds']]
     cause = (f'; the reservations exceed what this box holds: name fewer optional services in {SIZING_SERVICES_KEY} '
@@ -811,6 +905,7 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         odoo_reservation_mib=odoo_reservation_mib,
         postgres_limit_mib=postgres_mib,
         overcommit_mib=overcommit_mib,
+        web_admission=admission,
         caps_applied=tuple(caps),
         invariants=invariants,
     )
@@ -860,6 +955,9 @@ def compose_variables(sizing: Sizing) -> dict[str, str]:
         'LIWAN_PGBOUNCER_DEFAULT_POOL_SIZE': str(pgbouncer['default_pool_size']),
         'LIWAN_PGBOUNCER_MAX_DB_CONNECTIONS': str(pgbouncer['max_db_connections']),
         'LIWAN_PGBOUNCER_RESERVE_POOL_SIZE': str(pgbouncer['reserve_pool_size']),
+        WEB_SESSION_POOL_ACTIVE_KEY: str(sizing.web_admission.session_active),
+        WEB_SESSION_POOL_QUEUED_KEY: str(sizing.web_admission.session_queued),
+        WEB_SESSION_CHECK_CONCURRENCY_KEY: str(sizing.web_admission.session_check_concurrency),
     }
 
 

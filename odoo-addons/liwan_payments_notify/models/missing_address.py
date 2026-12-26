@@ -1,0 +1,81 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""The bell row the readers of online orders get when the invoice of an online payment has no address to go to.
+
+No sudo: the row is delivered through ``liwan.notify.service`` in the environment that mails the invoices. The body names the
+invoice and its company, not the customer. The row records that company (``record_company_id``) and shows only to a user who
+still holds ``payments.orders.read`` there.
+"""
+from odoo import api, fields, models
+from odoo.tools import html2plaintext
+
+from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_payments.models.access_service import ORDERS_READ
+
+KIND = 'payments.invoice_without_address'
+INVOICE_MODEL = 'account.move'
+FEATURE = 'payments.enabled'
+BODY = (
+    'لم تُرسل الفاتورة «%(number)s» من «%(company)s» إلى العميل لأنه بلا بريد إلكتروني صالح. '
+    'أضف بريده في بياناته لتصله الفاتورة.'
+)
+
+
+class LiwanPaymentsNotifyMessage(models.Model):
+    _inherit = 'mail.message'
+
+    liwan_notification_kind = fields.Selection(
+        selection_add=[(KIND, 'Paid invoice without a customer address')], ondelete={KIND: 'cascade'},
+    )
+
+
+class LiwanPaymentsNotifyTypes(models.AbstractModel):
+    _inherit = 'liwan.notify.registry'
+
+    @api.model
+    def _liwan_notification_types(self):
+        return (
+            *super()._liwan_notification_types(),
+            {'kind': KIND, 'owner': 'liwan_payments_notify', 'model': INVOICE_MODEL, 'feature_key': FEATURE},
+        )
+
+    @api.model
+    def _liwan_notify_visible_domain(self):
+        domains = super()._liwan_notify_visible_domain()
+        access = self.env['liwan.access.service']
+        companies = self.env.companies.filtered(
+            lambda company: access._liwan_has_capability(self.env.user, ORDERS_READ, company=company),
+        )
+        if companies:
+            domains.append([
+                ('mail_message_id.liwan_notification_kind', '=', KIND),
+                ('mail_message_id.model', '=', INVOICE_MODEL),
+                ('mail_message_id.record_company_id', 'in', companies.ids),
+            ])
+        return domains
+
+    @api.model
+    def _liwan_notify_dump(self, row, extra):
+        message = row.mail_message_id
+        if message.liwan_notification_kind == KIND:
+            return {
+                'id': row.id,
+                'kind': KIND,
+                'title': html2plaintext(message.body).strip(),
+                'created_at': iso(message.date),
+                'is_read': bool(row.is_read),
+            }
+        return super()._liwan_notify_dump(row, extra)
+
+
+class AccountMove(models.Model):
+    _inherit = INVOICE_MODEL
+
+    def _liwan_tell_missing_address(self):
+        """One bell row per reader of the online orders of this invoice's company, once per invoice (a re-run adds none)."""
+        self.ensure_one()
+        body = BODY % {'number': self.name, 'company': self.company_id.name}
+        for user in self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, ORDERS_READ):
+            self.env['liwan.notify.service']._liwan_deliver(
+                INVOICE_MODEL, self.id, KIND, user.partner_id, body, key=f'{KIND}:{self.id}:{user.id}',
+                values={'record_company_id': self.company_id.id},
+            )

@@ -18,7 +18,7 @@ from odoo.exceptions import ValidationError
 from odoo.tools import format_amount
 
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
-from odoo.addons.liwan_notify.models.mail_send import deliverable_email
+from odoo.addons.liwan_notify.models.mail_send import document_mail_address
 from odoo.addons.liwan_platform.models.usage_window import BILLING_TIMEZONE
 
 _logger = logging.getLogger(__name__)
@@ -333,8 +333,7 @@ class AccountMove(models.Model):
     def _liwan_reminder_email(self):
         """The address the reminders of this invoice go to, or None when there is no deliverable one."""
         self.ensure_one()
-        email = self.partner_id.email or self.partner_id.commercial_partner_id.email
-        return email if deliverable_email(email) else None
+        return document_mail_address(self.partner_id, self.commercial_partner_id)
 
     def _liwan_reminder_email_missing(self):
         """Whether the schedule of its company would remind this invoice but has no address to send to."""

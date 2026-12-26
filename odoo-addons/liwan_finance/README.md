@@ -1603,7 +1603,7 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   just before sending. The mails are committed after each company and every 50 invoices, and the run stops once the
   cron's time is up.
 - **Mail.** Through `liwan.mail.send._liwan_send` (kind `finance.payment_reminder`, the tenant's own sender), to the
-  invoice partner's email or its commercial partner's; no deliverable email skips the invoice, and
+  invoice partner's email or that of the customer it is booked on (`document_mail_address`); no deliverable email skips the invoice, and
   `reminder_email_missing` on the invoice detail response is then `true` (a posted customer invoice with something left to
   pay, in a company whose schedule is on), which the invoice page shows as a warning. The invoices of a contact that left its customer go to that customer's own email, and a reminder
   still queued for the contact is cancelled and its step goes to that email in the next run. The bilingual body

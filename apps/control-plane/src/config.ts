@@ -3,6 +3,8 @@ import { isAbsolute } from 'node:path'
 import { normalizeEmail } from './admin-auth/accounts.js'
 import { parseKeyring, type Keyring } from './shared/keyring.js'
 import { utcTimestampSchema } from './events/envelope.js'
+import { isSupportAccountLogin, isSupportAccountName } from './billing-source/founding-profile.js'
+import type { SupportAccount } from './shared/founding-payload.js'
 import { loadMapping, type BillingSourceMapping } from './billing-source/mapping.js'
 import { platformConfig, type PlatformConfig } from './platform/config.js'
 import type { DemoSettings } from './demo/settings.js'
@@ -31,6 +33,8 @@ export type Config = {
   liwanEvents?: { secret: string; sourceUrl: string }
   /** The Liwan instance as a billing source (src/billing-source): its mapping file and, for the shared worker only, the integration key it pulls and writes back with. Unset: nothing of it runs. `invoicesFrom` is read through `requireInvoiceCutoff`. */
   billingSource?: { sourceUrl: string; mapping: BillingSourceMapping; key?: string; pullIntervalMs: number; alertAfterMs: number; invoicesFrom?: Date }
+  /** A live subscription of the billing source creates its customer's workspace by itself (`LIWAN_FOUNDING_ENABLED`, the shared worker only). Unset: nothing is founded. */
+  founding?: { supportAccount: SupportAccount }
   installationId: string
   key: string
   inventoryPath: string
@@ -76,6 +80,7 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const contactNotifyEmail = contactNotifyEmailConfig(process.env)
   const liwanEvents = liwanEventsConfig(process.env)
   const billingSource = billingSourceConfig(process.env)
+  const founding = foundingConfig(process.env)
   const demo = demoConfig(process.env)
   const demoRegistryPath = demoRegistryPathConfig(process.env)
   const inventoryPath = required('LIWAN_CLI_INVENTORY')
@@ -96,7 +101,7 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), ...(liwanEvents ? { liwanEvents } : {}), ...(billingSource ? { billingSource } : {}), ...(demo ? { demo } : {}), ...(demoRegistryPath ? { demoRegistryPath } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(platform ? { platform } : {}), ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(backupReportDir ? { backupReportDir } : {}), ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), ...(backupSocket ? { backupSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
+  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), ...(liwanEvents ? { liwanEvents } : {}), ...(billingSource ? { billingSource } : {}), ...(founding ? { founding } : {}), ...(demo ? { demo } : {}), ...(demoRegistryPath ? { demoRegistryPath } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(platform ? { platform } : {}), ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(backupReportDir ? { backupReportDir } : {}), ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), ...(backupSocket ? { backupSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
     tls: tlsKey && tlsCert ? { key: readFileSync(tlsKey), cert: readFileSync(tlsCert) } : undefined }
 }
 
@@ -157,6 +162,38 @@ function invoiceCutoff(env: Record<string, string | undefined>): Date | undefine
 export function requireInvoiceCutoff(billingSource: NonNullable<Config['billingSource']>): Date {
   if (!billingSource.invoicesFrom) throw new Error('LIWAN_BILLING_SOURCE_INVOICES_FROM is required when LIWAN_BILLING_SOURCE_MAPPING is set')
   return billingSource.invoicesFrom
+}
+
+/** What a worker needs before it may found a workspace: the source it founds from, and the shared runtime it builds on. */
+const FOUNDING_REQUIRES = ['LIWAN_BILLING_SOURCE_MAPPING', 'LIWAN_BILLING_SOURCE_KEY', 'LIWAN_SHARED_RUNTIME_CONFIG', 'LIWAN_TENANT_REGISTRY_PATH'] as const
+
+/** Founding from a subscription, off unless LIWAN_FOUNDING_ENABLED is exactly `true` (the other keys are then not read). Errors name the variable,
+ * never its value. */
+export function foundingConfig(env: Record<string, string | undefined>): Config['founding'] {
+  const enabled = env.LIWAN_FOUNDING_ENABLED
+  if (enabled === undefined || enabled === 'false') return undefined
+  if (enabled !== 'true') throw new Error('LIWAN_FOUNDING_ENABLED must be true or false')
+  const missing = FOUNDING_REQUIRES.find(name => !env[name])
+  if (missing) throw new Error(`${missing} is required when LIWAN_FOUNDING_ENABLED is true`)
+  if (env.LIWAN_TENANCY_MODE !== 'shared') throw new Error('LIWAN_TENANCY_MODE must be shared when LIWAN_FOUNDING_ENABLED is true')
+  requireInvitationMail(env)
+  const name = env.LIWAN_SUPPORT_ACCOUNT_NAME ?? ''
+  if (!isSupportAccountName(name)) throw new Error('LIWAN_SUPPORT_ACCOUNT_NAME must be a name of 1 to 120 characters without a control character')
+  const login = env.LIWAN_SUPPORT_ACCOUNT_LOGIN ?? ''
+  if (!isSupportAccountLogin(login)) throw new Error('LIWAN_SUPPORT_ACCOUNT_LOGIN must be a lower-case email address of at most 100 characters')
+  return { supportAccount: { name, login } }
+}
+
+/** A founded workspace is reached only through its mailed invitation. The rules of `mailAdapterFromEnv`, which this module cannot import (the
+ * adapter's modules import this one), and at least one origin to link to; a disabled mail sends nothing. */
+function requireInvitationMail(env: Record<string, string | undefined>): void {
+  const suffix = 'when LIWAN_FOUNDING_ENABLED is true'
+  if ((env.LIWAN_MAIL_MODE ?? 'smtp') !== 'smtp') throw new Error(`LIWAN_MAIL_MODE must be smtp ${suffix}`)
+  const missing = (['LIWAN_MAIL_SMTP_HOST', 'LIWAN_MAIL_SMTP_PORT', 'LIWAN_MAIL_FROM'] as const).find(name => !env[name])
+  if (missing) throw new Error(`${missing} is required ${suffix}`)
+  integerSetting(env, 'LIWAN_MAIL_SMTP_PORT', 1, 65535, 0)
+  if (!env.LIWAN_MAIL_SMTP_USER !== !env.LIWAN_MAIL_SMTP_PASSWORD) throw new Error(`LIWAN_MAIL_SMTP_USER and LIWAN_MAIL_SMTP_PASSWORD must be set together ${suffix}`)
+  if (!(env.LIWAN_PAYMENT_RETURN_ORIGINS ?? '').split(',').some(origin => origin.trim())) throw new Error(`LIWAN_PAYMENT_RETURN_ORIGINS is required ${suffix}`)
 }
 
 /** Every other secret a process of the control plane may hold, as bytes. */

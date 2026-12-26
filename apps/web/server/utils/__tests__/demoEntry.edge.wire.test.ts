@@ -124,7 +124,7 @@ beforeAll(async () => {
   const { createGuard, sessionCodec } = await import('../../../../../deploy/shared/guard.mjs')
   codec = sessionCodec(keys, 'test')
   oldCodec = sessionCodec(keys, 'test', () => 0)
-  guardUrl = await listen(createGuard({ registryPath, demoRegistryPath, proxyToken: TOKEN, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl, webUrl, releaseRoutesDir: undefined, releaseAssetsDir: undefined }))
+  guardUrl = await listen(createGuard({ registryPath, demoRegistryPath, proxyToken: TOKEN, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, releaseRoutesDir: undefined, releaseAssetsDir: undefined }))
 })
 afterAll(async () => {
   for (const server of servers) {

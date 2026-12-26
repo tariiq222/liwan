@@ -139,7 +139,7 @@ async function fixture(mode: 'shared' | 'dedicated' | 'legacy') {
   const shared = await import('../../../../../deploy/shared/guard.mjs')
   const dedicated = await import('../../../../../deploy/shared/dedicated_guard.mjs')
   const guard = mode === 'legacy' ? undefined : track(mode === 'shared'
-    ? shared.createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: upstreamUrl, webUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
+    ? shared.createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: upstreamUrl, webUrl, wsUrl: upstreamUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
     : dedicated.createDedicatedGuard({ bindingPath: join(root, 'binding.json'), releaseRoutesDir: root, proxyToken: token, releaseAssetsDir: undefined }))
   guardUrl = guard ? await listen(guard) : webUrl
   const cookie = mode === 'shared' ? '__Host-session_id=' + shared.sessionCodec(keys, 'test').seal('verified', tenant) : mode === 'dedicated' ? '__Host-session_id=verified' : 'session_id=verified'

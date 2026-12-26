@@ -29,7 +29,7 @@ test('a Nuxt document carries every shared-edge security header', async t => {
     res.end('<html></html>')
   })
   const upstream = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, wsUrl: upstream })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const headers = { host: targets[0].host }
@@ -53,7 +53,7 @@ test('an Odoo answer carries none of the document headers', async t => {
   writeFileSync(path, JSON.stringify(registry))
   const backend = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end('{}') })
   const upstream = await listen(backend)
-  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, wsUrl: upstream })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
 

@@ -12,6 +12,7 @@ import { TENANT_DELETION_HOLD_HOURS } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
 import { seedPaymentMethod, url } from './commercial-helpers.js'
 import { removeAuditEvents } from './helpers/audit-events.js'
+import { byHandSubscription, foundedRows, type FoundedOptions } from './helpers/founded-workspace.js'
 import { attention } from '../commercial/attention.js'
 import { withdrawDeletion, requestDeletion, markDueDeletions } from '../commercial/tenant-deletion.js'
 import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDeletionDeps } from '../commercial/tenant-deletion-run.js'
@@ -156,7 +157,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
   })
 
   /** A customer with a workspace whose request is `due` and whose hold has ended `holdEnded` minutes ago (negative: still running). */
-  async function fixture(opts: { holdEndedMinutes?: number; card?: boolean; backup?: boolean; dueNotice?: boolean; lastCall?: boolean } = {}) {
+  async function fixture(opts: { holdEndedMinutes?: number; card?: boolean; backup?: boolean; dueNotice?: boolean; lastCall?: boolean; founded?: FoundedOptions } = {}) {
     const customer = randomUUID(), tenant = randomUUID(), request = randomUUID()
     const slug = `t${tenant.replaceAll('-', '').slice(0, 20)}`
     const database = `liwan_scratch_${slug.slice(1)}`
@@ -165,7 +166,8 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await pool.query("INSERT INTO tenant_storage(control_tenant_id,operation,state,stage,next_run_at) VALUES($1,'ensure','active','verified',NULL)", [tenant])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, `Company ${slug}`, tenant, 'Manager Name', `${slug}@example.test`])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, database])
-    await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [randomUUID(), customer, tenant])
+    const source = opts.founded ? await foundedRows(pool, { tenant, slug, database, host: `${slug}.test`, login: `${slug}@example.test` }, opts.founded) : undefined
+    if (!source) await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [randomUUID(), customer, tenant])
     await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,renewal_outcome,renewal_refusal)
       VALUES($1,$2,'due',now() - interval '100 days','manager',now() - interval '93 days','manager',now() - interval '3 days',now() - interval '3 days',now() - make_interval(mins => $3),'not_cancellable','no_subscription')`,
     [request, customer, opts.holdEndedMinutes ?? 1])
@@ -179,7 +181,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       await pool.query(`INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by)
         VALUES($1,$2,$3,$4,$4,'{"schemaVersion":1}',$5,$5,$6,'verified','test')`, [backup, tenant, slug, database, 'a'.repeat(64), `/tmp/del-${backup}.json`])
     }
-    return { customer, tenant, request, slug, database, card, backup, login: `${slug}@example.test` }
+    return { customer, tenant, request, slug, database, card, backup, source, login: `${slug}@example.test` }
   }
   type Fx = Awaited<ReturnType<typeof fixture>>
   /** An invoice of the customer with one stored receipt. */
@@ -313,6 +315,58 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(left).toEqual({ audit: 0, outbox: 0 })
     // What is not personal stays: the audit row and the notice are still there.
     expect((await pool.query("SELECT metadata FROM audit_events WHERE subject=$1 AND action='customer.admin_login_changed'", [f.customer])).rows[0].metadata).toEqual({ tenant_id: f.tenant })
+  })
+
+  /** Every row that held a personal value of a founded workspace, as text. */
+  const foundedText = async (f: Fx) => (await pool.query(`SELECT string_agg(row,' ') AS text FROM (
+    SELECT to_jsonb(c)::text AS row FROM customers c WHERE id=$1 UNION ALL SELECT to_jsonb(o)::text FROM shared_onboardings o WHERE control_tenant_id=$2
+    UNION ALL SELECT to_jsonb(s)::text FROM billing_source_subscriptions s WHERE control_tenant_id=$2) kept`, [f.customer, f.tenant])).rows[0].text as string
+  /** What the snapshot, the onboarding and the customer row hold about people and the company; the company's display name stays on `customers`, as for every customer. */
+  const personalValues = (f: Fx) => {
+    const { company_profile: { name: _displayName, address, ...profile }, admin, customer_portal_url } = f.source!.snapshot
+    return ['Manager Name', 'Frozen Manager', '+966500000777', f.login, admin.name, admin.login, customer_portal_url!, address!.street!, address!.postal_code!, ...Object.values(profile).filter(value => value !== null)] as string[]
+  }
+
+  it.each(['active', 'needs_intervention'] as const)('leaves no personal value of a founded workspace whose onboarding is %s, and no row kept by hand is touched', async stage => {
+    const byHand = await byHandSubscription(pool), before = await byHand.row()
+    const f = await fixture({ founded: { stage } })
+    for (const value of personalValues(f).filter(value => stage !== 'active' || value !== '+966500000777')) expect(await foundedText(f)).toContain(value)
+    await run()
+    await sendTenantDeletionNotices(pool, { mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) } })
+    await drive(2)
+    expect((await steps(f)).anonymise_contacts).toMatchObject({ state: 'done' })
+    const kept = await foundedText(f)
+    for (const value of personalValues(f)) expect(kept).not.toContain(value)
+    expect((await pool.query('SELECT founding,founding_sha256,stage FROM shared_onboardings WHERE control_tenant_id=$1', [f.tenant])).rows).toEqual([{ founding: null, founding_sha256: null, stage }])
+    expect((await pool.query('SELECT erased_at IS NOT NULL AS erased FROM billing_source_subscriptions WHERE control_tenant_id=$1', [f.tenant])).rows).toEqual([{ erased: true }])
+    expect(await byHand.row()).toEqual(before)
+  })
+
+  it('finishes both halves of the erasure after a crash between them', async () => {
+    const f = await fixture({ founded: {} })
+    await run()
+    await sendTenantDeletionNotices(pool, { mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) } })
+    let crashed = false
+    const crashing = new Proxy(pool, { get(target, property) {
+      const value = Reflect.get(target, property)
+      if (property !== 'connect') return typeof value === 'function' ? value.bind(target) : value
+      return async () => {
+        const client = await target.connect(), { query, release } = client
+        client.query = ((...args: unknown[]) => {
+          if (String(args[0]).startsWith('UPDATE customers SET admin_name=NULL')) { crashed = true; return Promise.reject(new Error('the process is gone')) }
+          return Reflect.apply(query, client, args)
+        }) as typeof query
+        client.release = ((destroy?: boolean) => { client.query = query; client.release = release; release.call(client, destroy) }) as typeof release
+        return client
+      }
+    } })
+    await settle(); await run({ pool: crashing, log: () => {} })
+    expect(crashed).toBe(true)
+    expect(await foundedText(f)).toContain(f.login)
+    expect(await foundedText(f)).not.toContain(f.source!.snapshot.admin.name)
+    await settle(); await run()
+    for (const value of personalValues(f)) expect(await foundedText(f)).not.toContain(value)
+    expect((await steps(f)).anonymise_contacts).toMatchObject({ state: 'done' })
   })
 
   it('anonymises the contacts only after the final mail is closed, and scrubs recipients and codes from this customer only', async () => {

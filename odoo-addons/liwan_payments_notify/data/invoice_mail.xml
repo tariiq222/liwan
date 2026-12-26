@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The body of the mail that brings a customer the invoice of an online payment (models/invoice_mail.py), Arabic then
+         English. Every value is escaped by t-out. The text names no attachment: a PDF over the mail limit goes as a link. -->
+    <template id="invoice_mail">
+        <div dir="rtl">
+            <p>فاتورتك رقم <t t-out="number"/> من <t t-out="company_name"/>.</p>
+            <p>تاريخ الفاتورة: <t t-out="date"/></p>
+            <p>المبلغ الإجمالي: <t t-out="amount"/></p>
+        </div>
+        <hr/>
+        <div dir="ltr">
+            <p>Your invoice <t t-out="number"/> from <t t-out="company_name"/>.</p>
+            <p>Invoice date: <t t-out="date"/></p>
+            <p>Total: <t t-out="amount"/></p>
+        </div>
+    </template>
+</odoo>

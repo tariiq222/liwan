@@ -44,6 +44,29 @@ it('persists one provisioning business key across distinct request IDs', async (
   expect(inserts).toBe(1)
   expect(audits).toEqual(['shared_job.queued','shared_job.replayed'])
 })
+it('names the founding payload of the tenant by its digest, and leaves the job of a tenant without one as it was', async () => {
+  const queued = async (foundingSha256: string | null) => {
+    let payload: Record<string, unknown> | undefined
+    const client={release(){},async query(sql:string,params:any[]=[]){
+      const result=(rows:unknown[]=[])=>({rows,rowCount:rows.length})
+      if (sql.includes('FROM vendor_account_roles')) return result([{role:'sales_manager'},{role:'operations'}])
+      if (sql.includes('FROM shared_registry_bindings')) return result([{...binding,host:'a.invalid'}])
+      if (sql.includes('founding_sha256')) return result([{catalog_version:'v1',catalog_tier:'core',founding_sha256:foundingSha256}])
+      if (sql.includes('FROM catalog_entries')) return result([{source_sha256:'a'.repeat(64),solution:{schema_version:1,base_modules:['liwan_core'],tiers:[{id:'core',modules:[],features:[]}]}}])
+      if (sql.includes('FROM shared_jobs')) return result()
+      if (sql.startsWith('INSERT INTO shared_jobs')) payload=params[3]
+      return result([{}])
+    }}
+    await enqueueSharedJob({connect:async()=>client} as unknown as Pool,request.requestId,{issuer:'vendor:vendor-account',actorUid:7},{schemaVersion:1,operation:'provision',requestId:request.requestId},'Provision fixture')
+    return payload!
+  }
+  const digest='b'.repeat(64)
+  const { foundingSha256, ...rest } = await queued(digest)
+  const plain = await queued(null)
+  expect(foundingSha256).toBe(digest)
+  expect(Object.keys(plain)).toEqual(['schemaVersion','requestId','binding','operation','catalog','policy'])
+  expect(rest).toEqual(plain)
+})
 it('enqueues and replays signed HTTP backup through actual store with registry-owned binding', async () => {
   const inserted:any[][]=[]
   const client={release(){},async query(sql:string,params:any[]=[]){

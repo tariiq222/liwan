@@ -66,24 +66,33 @@ describe('the leave module', () => {
   })
 })
 
-describe('the leave and shifts settings tab', () => {
+describe('the leave and shifts settings tab and neutral HR description', () => {
   const manager = (...features: string[]) => ({ ...identity(...features), capabilities: [...CAPABILITIES, 'hr.shifts.manage'] })
   const tabParts = (actor: ReturnType<typeof identity>) => {
     const { page, parts } = visibleSettingsPages(actor).find(entry => entry.page.id === 'hr')!
     return visibleSettingsGroups(page.groups, parts.map(part => part.id)).find(group => group.id === 'leave')?.parts
   }
 
+  it('keeps the full domain description and default time tab when all four named modules are open', () => {
+    const full = manager('hr.leave', 'hr.shifts', 'hr.payroll', 'hr.insurance')
+    expect(hrSettingsTextKeys(full)).toBeNull()
+    expect(tabParts(full)).toEqual(['leave', 'shifts'])
+  })
+
   it.each([
-    [['hr.leave', 'hr.shifts'], null, ['leave', 'shifts']],
-    [['hr.shifts'], { description: 'settings.domains.hr.descriptionShiftsOnly', timeTab: 'settings.domains.hr.tabs.shiftsOnly' }, ['shifts']],
-    [['hr.leave'], { description: 'settings.domains.hr.descriptionLeaveOnly', timeTab: 'settings.domains.hr.tabs.leaveOnly' }, ['leave']],
-  ])('is named after the open modules (%j)', (features, keys, parts) => {
+    [['hr.leave', 'hr.shifts', 'hr.insurance'], { description: 'settings.domains.hr.descriptionNeutral' }, ['leave', 'shifts']],
+    [['hr.leave', 'hr.shifts', 'hr.payroll'], { description: 'settings.domains.hr.descriptionNeutral' }, ['leave', 'shifts']],
+    [['hr.shifts', 'hr.payroll', 'hr.insurance'], { description: 'settings.domains.hr.descriptionNeutral', timeTab: 'settings.domains.hr.tabs.shiftsOnly' }, ['shifts']],
+    [['hr.leave', 'hr.payroll', 'hr.insurance'], { description: 'settings.domains.hr.descriptionNeutral', timeTab: 'settings.domains.hr.tabs.leaveOnly' }, ['leave']],
+    [['hr.shifts'], { description: 'settings.domains.hr.descriptionNeutral', timeTab: 'settings.domains.hr.tabs.shiftsOnly' }, ['shifts']],
+    [['hr.leave'], { description: 'settings.domains.hr.descriptionNeutral', timeTab: 'settings.domains.hr.tabs.leaveOnly' }, ['leave']],
+  ])('uses the neutral description when any of the four modules is missing and keeps the time tab rule (%j)', (features, keys, parts) => {
     expect(hrSettingsTextKeys(manager(...features))).toEqual(keys)
     expect(tabParts(manager(...features))).toEqual(parts)
   })
 
-  it('is hidden with both modules off, and the description names neither', () => {
-    expect(hrSettingsTextKeys(manager())).toEqual({ description: 'settings.domains.hr.descriptionWithoutTime' })
+  it('uses the neutral description and hides the time tab with the base alone', () => {
+    expect(hrSettingsTextKeys(manager())).toEqual({ description: 'settings.domains.hr.descriptionNeutral' })
     expect(tabParts({ ...manager(), capabilities: [...CAPABILITIES, 'hr.shifts.manage', 'hr.employees.manage'] })).toBeUndefined()
   })
 })

@@ -4,6 +4,7 @@ import type { CliCommand } from './args.js'
 import { billingSourceActivate } from './billing-source-activate.js'
 import { billingSourceAdopt } from './billing-source-adopt.js'
 import { billingSourceDeactivate } from './billing-source-deactivate.js'
+import { billingSourceFounding } from './billing-source-founding.js'
 import { deletionWithdraw } from './deletion-withdraw.js'
 import { entitlementGrant } from './entitlement-grant.js'
 import { operationCancel } from './operation-cancel.js'
@@ -27,6 +28,7 @@ export const commands: Record<string, CliCommand> = {
   'billing-source-adopt': billingSourceAdopt,
   'billing-source-activate': billingSourceActivate,
   'billing-source-deactivate': billingSourceDeactivate,
+  'billing-source-founding': billingSourceFounding,
   'entitlement-grant': entitlementGrant,
   'tenant-export': tenantExport,
   'tenant-adopt': tenantAdopt,

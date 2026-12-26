@@ -30,12 +30,21 @@ UNLOGGED = {'tenant-storage'}
 POSTGRES_IMAGE = re.compile(r'^    image: (?:postgres|pgvector/pgvector)[:@]', re.M)
 # What each PostgreSQL server may say in its own log: the error line, and nothing of the statement or its values.
 POSTGRES_LOG_SETTINGS = {'log_min_error_statement': 'panic', 'log_error_verbosity': 'terse'}
-PROXY_ADMISSION_SETTINGS = {
-    'NUXT_ODOO_MAX_CONCURRENCY', 'NUXT_SESSION_CHECK_CACHE_SIZE', 'NUXT_SESSION_CHECK_CONCURRENCY',
-    'NUXT_SESSION_CHECK_TIMEOUT_MS', 'NUXT_SESSION_CHECK_TTL_MS',
-    *(f'NUXT_ODOO_POOL_{pool}_{limit}' for pool in ('SESSION', 'PUBLIC', 'BOOKING', 'HEAVY', 'INTEGRATION', 'PDF')
+# Admission keys sized by deploy/odoo_sizing.py (rendered into sizing.env, required in compose.yml).
+PLAN_SIZED_ADMISSION_SETTINGS = {
+    'NUXT_ODOO_POOL_SESSION_ACTIVE', 'NUXT_ODOO_POOL_SESSION_QUEUED', 'NUXT_SESSION_CHECK_CONCURRENCY',
+}
+# Non-capacity session-check tuning keys: optional pass-through in compose.yml, code defaults when unset.
+OPTIONAL_ADMISSION_SETTINGS = {
+    'NUXT_SESSION_CHECK_CACHE_SIZE', 'NUXT_SESSION_CHECK_TIMEOUT_MS', 'NUXT_SESSION_CHECK_TTL_MS',
+}
+# Capacity keys that keep their code defaults: never passed through compose.yml and refused by render.py in env files.
+CODE_DEFAULT_CAPACITY_SETTINGS = {
+    'NUXT_ODOO_MAX_CONCURRENCY',
+    *(f'NUXT_ODOO_POOL_{pool}_{limit}' for pool in ('PUBLIC', 'BOOKING', 'HEAVY', 'INTEGRATION', 'PDF')
       for limit in ('ACTIVE', 'QUEUED')),
 }
+PROXY_ADMISSION_SETTINGS = PLAN_SIZED_ADMISSION_SETTINGS | OPTIONAL_ADMISSION_SETTINGS | CODE_DEFAULT_CAPACITY_SETTINGS
 
 
 def services(compose_text):
@@ -142,18 +151,27 @@ class TestDedicatedCompose(unittest.TestCase):
 
 
 class TestProxyAdmissionSettings(unittest.TestCase):
-    """A ceiling the proxy reads from its environment is useless unless the stack passes it to the container."""
+    """Plan-sized capacity keys are required from sizing.env, tuning keys stay optional, and unsized capacity keys
+    stay at their code defaults without pass-through."""
 
-    def passed(self, service):
+    def passed_required(self, service):
+        block = services(stack_text())[service]
+        return set(re.findall(r'^      (NUXT_[A-Z_]+): "\$\{\1:\?[^}]+\}"$', block, re.M))
+
+    def passed_optional(self, service):
         block = services(stack_text())[service]
         return set(re.findall(r'^      (NUXT_[A-Z_]+): "\$\{\1:-\}"$', block, re.M))
 
-    def test_web_receives_every_admission_setting(self):
-        self.assertLessEqual(PROXY_ADMISSION_SETTINGS, self.passed('web'))
+    def test_web_receives_plan_sized_and_optional_admission_settings_only(self):
+        self.assertLessEqual(PLAN_SIZED_ADMISSION_SETTINGS, self.passed_required('web'))
+        self.assertLessEqual(OPTIONAL_ADMISSION_SETTINGS, self.passed_optional('web'))
+        all_web_nuxt = set(re.findall(r'^      (NUXT_[A-Z_]+):', services(stack_text())['web'], re.M))
+        self.assertEqual(set(), CODE_DEFAULT_CAPACITY_SETTINGS & all_web_nuxt)
 
     def test_guard_receives_the_pool_it_shares_with_web(self):
-        self.assertEqual(self.passed('guard'),
+        self.assertEqual(self.passed_required('guard'),
                          {'NUXT_ODOO_POOL_SESSION_ACTIVE', 'NUXT_ODOO_POOL_SESSION_QUEUED'})
+        self.assertEqual(self.passed_optional('guard'), set())
 
     def test_the_listed_settings_are_the_ones_the_proxy_reads(self):
         sources = ''.join((ROOT / 'apps/web/server/utils' / name).read_text()

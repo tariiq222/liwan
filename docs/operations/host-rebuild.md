@@ -153,8 +153,9 @@ recovery paragraphs. It also covers a restore that is older than the build (migr
 
 ### 6. Reconcile the control database
 
-Run steps 1 to 4 of control-plane-backup-restore.md, "Reconcile after a restore up to one hour old", with the workers
-stopped: the invoice sequence, payments in the window, tenant status markers and entitlements. Write down the capture start
+Run steps 1 to 5 of control-plane-backup-restore.md, "Reconcile after a restore up to one hour old", with the workers
+stopped: the invoice sequence, payments in the window, tenant status markers, entitlements and founding switched off. Its
+step 7 turns founding on again, once the shared worker runs and has pulled. Write down the capture start
 time and the time the old host stopped. The width of that window is the control plane's data loss (step 15).
 
 ### 7. Republish the registry

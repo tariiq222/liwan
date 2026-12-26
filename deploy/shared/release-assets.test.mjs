@@ -46,7 +46,7 @@ async function fixture(t) {
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: Object.fromEntries([['blue', blueUrl], ['green', greenUrl]].map(([id, url]) => [id, { poolId: id, releaseId: 'release_' + id, odooUrl: url, webUrl: url, wsUrl: url }])) }))
   const route = (poolId, revision) => ({ schemaVersion: 1, tenantId: tenant.tenantId, identityRevision: 1, routeRevision: revision, fence: revision, poolId, releaseId: 'release_' + poolId, state: 'serving' })
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify(route('blue', 1)))
-  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root, releaseAssetsDir: store })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl, releaseRoutesDir: root, releaseAssetsDir: store })
   servers.push(guard)
   return { root, store, calls, url: await listen(guard), route }
 }

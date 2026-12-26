@@ -464,6 +464,20 @@ class TestWhoPauses(PauseCase):
         self.go_to(4)
         self.assert_grace_ends(subscription, 28)
 
+    def test_a_cheque_left_to_the_timers_pauses_the_clock_in_the_pass_that_goes_on(self):
+        """The run is in the middle of its pass and the subscription had its turn already."""
+        billing = self.env.ref('liwan_subscriptions.group_subscriptions_billing')
+        self.env.ref('account.group_account_invoice').implied_ids = [Command.unlink(billing.id)]
+        clerk = self.custom_user('subs_pause_after_turn', PAYMENTS_CLERK)
+        subscription, invoice = self.overdue(4)
+        started = subscription._liwan_pass_start()
+        self.patch(type(subscription), '_liwan_pass_start', lambda model: started)
+        self.go_to(4, billing=False)
+        self.record_through_finance(clerk, invoice, self.receiving)
+        self.assert_grace_ends(subscription, GRACE_END)
+        self.go_to(4, billing=False)
+        self.assert_grace_ends(subscription, 28)
+
     def test_a_seller_without_finance_rights_acts_during_the_pause(self):
         subscription, invoice = self.overdue(4)
         self.cheque_of(invoice, dated=25)

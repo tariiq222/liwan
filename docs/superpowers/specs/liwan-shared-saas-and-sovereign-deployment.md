@@ -48,6 +48,7 @@
 لا يُقدَّم من Odoo إلا ما يلي، وكل مسار غيره مرفوض:
 
 - `/api/v1/*` عبر القناة الداخلية الموثوقة، ومنها تنزيل المرفقات.
+- `GET` و`HEAD` على `/api/v1/admin/tenant-export/<id>/download` من المتصفح مباشرة إلى منفذ الأحداث في Odoo (evented)، بهذا المسار حرفيًا وبجلسة المستخدم، لأن ملف التصدير بلا حد للحجم. الشروط والحدود في [deploy/shared/README.md](../../../deploy/shared/README.md) ("Export download").
 - `/web/image/res.company/<id>/logo/32x32` و`/web/image/hr.employee/<id>/avatar_128` بشروط استعلام محددة.
 - `/web/binary/company_logo` بمعاملين اثنين فقط.
 - `/websocket`.

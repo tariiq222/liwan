@@ -48,6 +48,12 @@ describe('catalogue data schemas', () => {
     const { email: _email, ...profileMissing } = profile
     expect(subscriptionSnapshotSchema.safeParse({ ...data, company_profile: profileMissing }).success).toBe(false)
   })
+  it('accepts a snapshot with the workspace address the customer chose, null included, and one without the key', () => {
+    for (const workspace_slug of ['najd-trading', null]) expect(subscriptionSnapshotSchema.parse({ ...data, workspace_slug })).toEqual({ ...data, workspace_slug })
+    expect(subscriptionSnapshotSchema.parse(data)).not.toHaveProperty('workspace_slug')
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, workspace_slug: 7 }).success).toBe(false)
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, workspace_slug: null, workspace_name: null }).success).toBe(false)
+  })
   it('refuses a non-https portal URL, a malformed date and a local timestamp', () => {
     expect(subscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: 'http://billing.example.com/x' }).success).toBe(false)
     expect(subscriptionSnapshotSchema.safeParse({ ...data, renewal_date: '2027-3-1' }).success).toBe(false)

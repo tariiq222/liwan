@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
-import { ODOO_SESSION_ROUTES, admitOdooRoute, hopCookies, hostPrefixedCookie, isIntegrationApiRequest, isIntegrationBearer, pipeReplyReleasingLease, resemblesIntegrationApi } from './guard.mjs'
+import { ODOO_SESSION_ROUTES, admitOdooRoute, carriesBody, createExportDownloads, hopCookies, hostPrefixedCookie, isExportDownloadRequest, isIntegrationApiRequest, isIntegrationBearer, pipeReplyReleasingLease, resemblesIntegrationApi } from './guard.mjs'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
@@ -50,8 +50,6 @@ export function readLocalBinding(path) {
 /** Whether the request carries exactly one non-empty session cookie (a browser's under its `__Host-` name; an unprefixed pair from a browser is planted and dropped by hopCookies).
  * It refuses a socket with no session cookie. It does not validate the value: the dedicated edge has no session codec, Odoo authenticates the session. */
 const hasSession = (cookie, internal) => { const sessions = hopCookies(cookie, internal).filter(value => value.startsWith('session_id=')); return sessions.length === 1 && sessions[0].length > 'session_id='.length }
-// A GET or HEAD never carries a body here: the body checks below run for other methods only, so a body on these would pass them unread.
-const carriesBody = req => req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== 0)
 function cleanHeaders(headers) {
   const result = { ...headers }
   const nominated = String(result.connection ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean)
@@ -106,7 +104,7 @@ function statusEvidence(root, binding) {
     maintenance: route.state === 'maintenance' || existsSync(join(root, `${binding.tenantId}.maintenance`)), leases }
 }
 
-export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken, trustedEdgeAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'], releaseAssetsDir }) {
+export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken, trustedEdgeAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'], releaseAssetsDir, exportDownload = {} }) {
   if (typeof proxyToken !== 'string' || Buffer.byteLength(proxyToken) < 32) throw fail()
   if (!Array.isArray(trustedEdgeAddresses) || !trustedEdgeAddresses.length || trustedEdgeAddresses.some(ip => !isIP(ip))) throw fail()
   if (releaseAssetsDir !== undefined) validateAssetStore(releaseAssetsDir)
@@ -117,6 +115,14 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   readReleasePools(releaseRoutesDir)
   const tenant = { tenantId: binding.tenantId, registryRevision: binding.identityRevision }
   const createReleaseLease = orderedReleaseLeases()
+  const serveExportDownload = createExportDownloads(exportDownload)
+  /** Whether the route generation a download was admitted on still serves: a barrier or a new generation ends it. */
+  const downloadStillServed = ({ poolId, routeRevision, fence }) => {
+    try {
+      const current = readReleaseRoute(releaseRoutesDir, binding.tenantId)
+      return current.identityRevision === binding.identityRevision && current.poolId === poolId && current.routeRevision === routeRevision && current.fence === fence
+    } catch { return false }
+  }
   const plan = async req => {
     const hostFields = (req.rawHeaders ?? []).filter((_, index) => index % 2 === 0 && req.rawHeaders[index].toLowerCase() === 'host')
     if (hostFields.length !== 1 || req.headers.host !== binding.host) throw fail()
@@ -154,8 +160,9 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const odoo = admitOdooRoute(req, url, internal)
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
     const headers = cleanHeaders(req.headers)
-    // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names.
-    headers.cookie = hopCookies(req.headers.cookie, internal).join('; ')
+    const download = isExportDownloadRequest(req.url)
+    // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names. A download takes the session alone.
+    headers.cookie = hopCookies(req.headers.cookie, internal).filter(value => !download || value.startsWith('session_id=')).join('; ')
     if (!headers.cookie || integration) delete headers.cookie
     // A credential passes only as an integration key, or as the AI usage report's derived bearer on the trusted hop to Odoo (as on the shared edge).
     const serviceBearer = req.headers.authorization
@@ -181,7 +188,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       headers['x-liwan-release-fence'] = String(lease.context.fence)
       headers['x-liwan-release-admission'] = lease.context.admissionId
     } else if (integration) headers['x-liwan-client-ip'] = headers['x-forwarded-for']
-    return { internal, odoo, websocket, path, headers, lease }
+    return { internal, odoo, websocket, download, path, headers, lease }
   }
   const server = http.createServer(async (req, res) => {
     let p
@@ -202,6 +209,13 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       if (!asset) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end('release_asset_not_found'); return }
       if (req.headers['if-none-match'] === asset.headers.etag) { res.writeHead(304, asset.headers); res.end(); return }
       res.writeHead(200, asset.headers); res.end(req.method === 'HEAD' ? undefined : asset.body); return
+    }
+    if (p.download) {
+      serveExportDownload(req, res, {
+        tenantId: binding.tenantId, signedIn: hasSession(req.headers.cookie, p.internal), headers: p.headers, closeLease: p.lease.release,
+        target: new URL(p.lease.context.wsUrl), replyHeaders: headers => browserReplyHeaders(headers, p.internal), stillServed: () => downloadStillServed(p.lease.context),
+      })
+      return
     }
     let body
     let releaseBody = () => {}
@@ -238,7 +252,8 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.lease.release)
     })
     upstream.once('close', releaseBody)
-    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('dedicated_upstream_unavailable') })
+    // After the headers a failure also breaks the reply, and its pipe cuts the caller.
+    upstream.on('error', () => { if (!res.headersSent) { res.writeHead(502); res.end('dedicated_upstream_unavailable') } })
     destroyUpstreamWhenCallerCloses(res, upstream, p.internal)
     if (body !== null) upstream.end(body); else req.pipe(upstream)
   })

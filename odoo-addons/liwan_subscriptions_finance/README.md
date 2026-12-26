@@ -22,14 +22,17 @@ Depends on `liwan_subscriptions` and `liwan_finance`.
   to the billed period").
 - An hourly `ir.cron` (`model._liwan_run_billing()`, as `base.user_root`, no `sudo()`).
 - Hooks: `liwan.subscription._liwan_invoicing_linked()` is true while `finance.enabled` can be read (included or retained),
-  so the grace clock waits for an invoice; `_liwan_on_ended()` calls `super()` and then triggers the hourly run.
+  so the grace clock waits for an invoice; `_liwan_on_ended()` calls `super()`, puts the subscription first in line and triggers the
+  hourly run.
 
 ## The hourly run
 
-It does nothing unless `subscriptions.enabled` **and** `finance.enabled` are writable for the tenant. Each subscription is
-taken with `_liwan_try_lock` (one another transaction holds is skipped), works in its own savepoint in its own company
-(`with_company`), and its progress is committed before the next (`ir.cron._commit_progress`). One that fails is logged and
-the rest go on. In order:
+It does nothing unless `subscriptions.enabled` **and** `finance.enabled` are writable for the tenant. The subscriptions take
+turns by `billing_visited_at`, the one that waited longest first, so a pass that needs several calls of the cron reaches all of
+them (`_liwan_visit_in_turn`, "The turns of an hourly run" in the README of `liwan_subscriptions`). Each is
+taken with `_liwan_try_lock` (one another transaction holds is skipped), works in its own company
+(`with_company`), and is committed before the next. Both steps below run in its one turn, each in its own savepoint, so neither
+waits for the other to finish on all subscriptions. A step that fails is logged and the rest go on. In order:
 
 1. **Catch-up.** Every unsettled charge that has an invoice: an invoice that is gone, not posted any more or reversed is
    reported voided; one settled by a real payment (a cheque once collected) is reported paid. This repairs what a hook could
@@ -115,7 +118,7 @@ The pause of the grace ends with the billed period at the latest; the pause of a
   `_liwan_refresh_clock` corrects it by the difference: in the payment that settles the invoice, under the subscription's
   lock, when a suspension starts, and in the hourly run of `liwan_subscriptions`, which is also what notices a cheque that is
   gone. Only the invoice of the period that is due moves the clock. A payer who may not read the settlement or write the subscription is not refused:
-  that run is triggered at once instead, and so is it when a seller without Finance rights sets off a suspension; the end of a
+  that run is triggered at once instead, this subscription first (`_liwan_ask_timers`), and so is it when a seller without Finance rights sets off a suspension; the end of a
   suspension is then left to that run. Until it has run a seller's action still judges by the old date, a run after
   midnight counts the pause from the later day, and when no run happens until after the date of the cheque that pause is
   never counted.

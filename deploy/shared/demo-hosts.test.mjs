@@ -60,7 +60,7 @@ async function serve(t, paths, { setCookie, ...options } = {}) {
   }
   const servers = ['odoo', 'web', 'restore-odoo'].map(upstream)
   const [odooUrl, webUrl, restoreOdooUrl] = await Promise.all(servers.map(listen))
-  const guard = createGuard({ ...paths, proxyToken: token, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl, webUrl, restoreOdooUrl, ...options })
+  const guard = createGuard({ ...paths, proxyToken: token, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, restoreOdooUrl, restoreWsUrl: restoreOdooUrl, ...options })
   const url = await listen(guard)
   t.after(() => { for (const server of [guard, ...servers]) { server.closeAllConnections(); server.close() } })
   return { url, seen }

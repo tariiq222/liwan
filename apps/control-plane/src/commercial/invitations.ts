@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { disabledRouteRefusal, onSharedRuntime } from '../entitlements/source.js'
+import { foundedStageOf } from '../shared/onboarding.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, claimOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { isTenantHost, type ReturnOrigin } from './return-origin.js'
@@ -144,6 +145,20 @@ export async function onSubscriptionActivated(pool: Pool, subscription_id: strin
     const existing = await c.query(`SELECT id FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2 ORDER BY created_at DESC LIMIT 1`, [s.tenant_id, admin_login])
     if (existing.rowCount) return existing.rows[0].id as string
     return (await insertInvitation(c, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })).id
+  })
+}
+
+/** The same rule for a workspace a Liwan subscription founded, which has no subscription here: ready once it is active and its first release is
+ *  applied. The person invited is the administrator the onboarding froze and the workspace was built with, whatever the source says since.
+ *  A workspace is founded once, so any invitation it already has is answered as it is. */
+export async function onFoundedWorkspaceDelivered(pool: Pool, tenant_id: string): Promise<string> {
+  return withTenantInvitationLock(pool, tenant_id, async c => {
+    const founded = (await c.query(`SELECT c.id AS customer_id, o.admin_login FROM shared_onboardings o JOIN customers c ON c.tenant_id=o.control_tenant_id
+      JOIN entitlement_state e ON e.control_tenant_id=o.control_tenant_id WHERE o.control_tenant_id=$1 AND e.applied_release_id IS NOT NULL`, [tenant_id])).rows[0]
+    if (!founded?.admin_login || await foundedStageOf(c, tenant_id) !== 'active') throw new InvitationError('not_ready')
+    const existing = await c.query('SELECT id FROM admin_invitations WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1', [tenant_id])
+    if (existing.rowCount) return existing.rows[0].id as string
+    return (await insertInvitation(c, { customer_id: founded.customer_id, tenant_id, admin_login: founded.admin_login, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS })).id
   })
 }
 

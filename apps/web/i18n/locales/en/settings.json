@@ -678,7 +678,10 @@
         "forbidden": "Only the system administrator of the main company can do this.",
         "failed": "The request could not be completed. Try again.",
         "download": "The file could not be downloaded. {reason}",
-        "cooldown": "A new export is not possible yet. See the next export time on the page."
+        "cooldown": "A new export is not possible yet. See the next export time on the page.",
+        "signedOut": "Your session has ended. Sign in and try again.",
+        "fileGone": "The file is no longer available. Request a new export.",
+        "tooManyDownloads": "Other downloads are running now. Try again in a minute."
       },
       "nextAt": "The next export can be requested after {time}. One export is allowed every {hours} hours after a successful one.",
       "progress": "Build progress",
@@ -830,9 +833,7 @@
       "hr": {
         "title": "Human Resources",
         "description": "Leave, shifts, payroll, insurance, and employee policies.",
-        "descriptionLeaveOnly": "Leave, payroll, insurance, and employee policies.",
-        "descriptionShiftsOnly": "Shifts, payroll, insurance, and employee policies.",
-        "descriptionWithoutTime": "Payroll, insurance, and employee policies.",
+        "descriptionNeutral": "Employee settings and policies.",
         "tabs": {
           "leave": "Leave & Shifts",
           "leaveOnly": "Leave",

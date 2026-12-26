@@ -36,7 +36,7 @@ const { can } = useAccess()
 const { title: domainTitle, description: domainDescription, icon: domainIcon, tint: domainTint } = useSettingsDomain('hr')
 const { parts, shows, activeTab, tabItems, inTab } = useSettingsPage('hr')
 const { me } = useMe()
-// A tenant without leave or shifts reads texts that name only what it has.
+// A tenant missing any module named in the full HR description reads a neutral description; the time tab still narrows for leave-only or shifts-only.
 const textKeys = computed(() => hrSettingsTextKeys(me.value))
 const tabs = computed(() => {
   const timeTab = textKeys.value?.timeTab

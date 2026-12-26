@@ -12,7 +12,7 @@ import { bumpCoverageRevision } from '../entitlements/store.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import type { Config } from '../config.js'
 import type { RegistryActor } from '../shared/registry-store.js'
-import { onboardSharedTenant, quarantinedOnboardingSql } from '../shared/onboarding.js'
+import { generatedWorkspaceSlug, onboardSharedTenant, quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { maintenanceOpenSql } from '../shared/workspace-maintenance-read.js'
 import { commercialEnrollmentActor } from '../shared/commercial-enrollment-authority.js'
 import { enqueueOutbox } from './outbox.js'
@@ -196,7 +196,7 @@ async function enrollNewOrder(pool: Pool, orderId: string, runtime?: EnrollmentR
     // mandatory applications; reconfigure applies the purchased entitlement later.
     // The host label is derived from the request: a customer with an active slug of its own already has an onboarding row and returned above.
     return { input: { request_id: requestId, name: customer.name, admin_name: customer.admin_name ?? customer.name.slice(0,120), admin_login: customer.admin_login,
-      slug: `w${requestId.replaceAll('-','').slice(0,12)}`,
+      slug: generatedWorkspaceSlug(requestId),
       catalog_version: catalog.catalog_version, catalog_tier: 'core', reason: `Enroll paid subscription ${sub.id}` }, customerId, subscriptionId: sub.id }
   })
   if (!reservation || 'reason' in reservation) return reservation
