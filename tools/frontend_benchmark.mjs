@@ -23,6 +23,7 @@ export function parseArgs(argv) {
   options.runs = Number(options.runs)
   if (!Number.isInteger(options.runs) || options.runs < 1 || options.runs > 100 || !options.out) throw new Error('runs must be 1–100 and out is required')
   if (options.only && !['/login','/','/tasks','/customers'].includes(options.only)) throw new Error('Unknown --only route')
+  if (options.only === '/customers' && !options.adminBase) throw new Error('/customers requires both admin origins')
   return options
 }
 export function clsWindows(entries) {
@@ -144,18 +145,26 @@ async function navigation(page,origin,route,admin,repeatNavigation) {
   if(repeatNavigation)for(const path of [route,target,route])await push(path)
   return {target,kind:'nuxt-router',durationMs,completed:repeatNavigation?4:1}
 }
-async function sample(context,origin,route,admin,cache,mobile,repeatNavigation) {
+export async function sample(context,origin,route,admin,cache,mobile,repeatNavigation) {
   const page=await context.newPage();await page.bringToFront();const cdp=await context.newCDPSession(page)
   await cdp.send('Network.enable')
   if(mobile)await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:80,downloadThroughput:5*1000*1000/8,uploadThroughput:5*1000*1000/8})
   if(mobile)await cdp.send('Emulation.setCPUThrottlingRate',{rate:4})
   await cdp.send('Performance.enable')
-  const requests=[],pageErrors=[],responses=[]
+  const requests=[],pageErrors=[],responses=[],apiResponses=[]
   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/'))requests.push(safeRequest(request.url()))})
   page.on('pageerror',error=>pageErrors.push({name:error.name}))
-  page.on('response',response=>{if(response.request().resourceType()==='document')responses.push({status:response.status(),encoding:response.headers()['content-encoding']||'identity'})})
+  page.on('response',response=>{
+    if(new URL(response.url()).pathname.startsWith('/api/')) {
+      const details={...safeRequest(response.url()),method:response.request().method(),status:response.status()}
+      // useShellNotice treats a company without a subscription as an empty notice.
+      details.expected=!admin&&details.method==='GET'&&details.path==='/api/commercial/v1/subscription'&&details.status===404
+      apiResponses.push(details)
+    }
+    if(response.request().resourceType()==='document')responses.push({status:response.status(),encoding:response.headers()['content-encoding']||'identity'})
+  })
   await page.addInitScript(observePage,{selector:readySelector(route,admin)})
-  const result={cache,route,apiRequests:requests,pageErrors,documents:responses}
+  const result={cache,route,apiRequests:requests,apiResponses,pageErrors,documents:responses}
   try {
     await page.goto(origin+route,{waitUntil:'domcontentloaded',timeout:30000})
     result.readyMs=await ready(page,route,admin)
@@ -180,16 +189,28 @@ async function sample(context,origin,route,admin,cache,mobile,repeatNavigation) 
     result.heap={beforeBytes:before,afterBytes:after,deltaBytes:before===null||after===null?null:after-before}
     result.apiRequestCount=requests.length
       } catch(error) {process.stderr.write(error.message.split('\n')[0].replace(/https?:\/\/[^\s]+/g,'[local-url]')+'\n');result.failure={name:error.name,phase:'interaction-navigation',code:error.name==='TimeoutError'?'timeout':'browser-failure'}}
-      finally {await page.close()}
+      finally {
+        await page.close()
+        if(!result.failure&&apiResponses.some(failedApiResponse))result.failure={phase:'api-response',code:'http-error'}
+      }
       return result
     }}
   } catch(error) {process.stderr.write(error.message.split('\n')[0].replace(/https?:\/\/[^\s]+/g,'[local-url]')+'\n');result.failure={name:error.name,phase:'sample',code:error.name==='TimeoutError'?'timeout':'browser-failure'}}
   if(result.failure)await page.close()
   return {result,finish:async()=>result}
 }
+function failedApiResponse(response) {
+  return response.status>=400&&!response.expected
+}
+function validSample(sample) {
+  return !sample.failure && !sample.pageErrors?.length && !sample.documents?.some(response=>response.status>=400) && !sample.apiResponses?.some(failedApiResponse)
+}
+export function reportFailed(report) {
+  return !report.samples.length || report.samples.some(sample=>!validSample(sample)) || Object.values(report.summary).some(summary=>!summary.compressionParity)
+}
 export function summarizeSamples(samples) {
   const groups={}
-  for(const s of samples) {
+  for(const s of samples.filter(validSample)) {
     const key=[s.application,s.viewport,s.route,s.cache].join(':')
     const row=groups[key]??={base:[],candidate:[]};row[s.version].push(s)
   }
@@ -230,7 +251,7 @@ export async function main(argv=process.argv.slice(2)) {
         }
       } finally {await context.close()}
     }
-    report.completedAt=new Date().toISOString();await save();if(report.samples.some(s=>s.failure||s.pageErrors.length||s.documents.some(d=>d.status>=400))||Object.values(report.summary).some(s=>!s.compressionParity))process.exitCode=1
+    report.completedAt=new Date().toISOString();await save();if(reportFailed(report))process.exitCode=1
   } finally {await browser.close()}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(error=>{process.stderr.write(`${error.name}: ${error.message}\n`);process.exitCode=1})
