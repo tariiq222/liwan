@@ -1,7 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import { createHash } from 'node:crypto'
-import { createError, getCookie, setResponseHeader, type H3Event } from 'h3'
+import { createError, getHeader, setResponseHeader, type H3Event } from 'h3'
 import { createSessionBudget } from './apiSessionBudget'
 import { hasObservableOutput, readBoundedInteger } from './bufferAdmission.mjs'
 import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
@@ -101,14 +101,30 @@ function readRefusal(response: http.IncomingMessage): Promise<NamedRefusal | fal
   })
 }
 
+// The two values this cookie holds: an Odoo session id, or on a shared deployment the envelope the guard sealed around one.
+// Odoo's ids are 84 characters of URL-safe base64 (`_base64_urlsafe_re` in odoo/http.py); `sessionCodec` in
+// deploy/shared/guard.mjs seals up to 256 of that alphabet and opens only `payload.signature` of it.
+const SESSION_VALUE = /^(?:[\w-]{1,256}|[\w-]+\.[\w-]+)$/
+const MAX_SESSION_LENGTH = 1024
+
+/** The request's session, only when every parser behind this one reads the same: a single pair, spelled plainly. The raw
+ * header is forwarded, and Odoo's parser unquotes and unescapes values, strips Unicode spaces around names and takes the
+ * first of two pairs, so any other spelling could name one session here and another there. */
+function readSession(event: H3Event): string | undefined {
+  const pairs = (getHeader(event, 'cookie') ?? '').split(';').map(pair => pair.trim())
+    .filter(pair => pair.split('=')[0]!.replace(/[^\w-]/g, '') === 'session_id')
+  const value = pairs.length === 1 && pairs[0]!.startsWith('session_id=') ? pairs[0]!.slice('session_id='.length) : ''
+  return value.length <= MAX_SESSION_LENGTH && SESSION_VALUE.test(value) ? value : undefined
+}
+
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 
 /** Admits a request of a verified session and charges it once to that session's budget. The refusal
  * comes before the caller takes any body or response credit. A call made inside this process (server
  * rendering) never passed the edge, so it is verified but not charged. */
 export async function requireApiSession(event: H3Event, upstream: string, binding: Record<string, string>, identityHeaders?: Record<string, string>): Promise<Response | undefined> {
-  const session = getCookie(event, 'session_id')?.trim()
-  if (!session || session.length > 1024) throw required()
+  const session = readSession(event)
+  if (!session) throw required()
   const identityBinding = Object.fromEntries(Object.entries(binding).filter(([name]) => name !== 'x-liwan-release-admission'))
   const identity = await verifySession(digest([upstream, identityBinding, session]), session, upstream, binding, identityHeaders)
   // The tenant host is the only binding field here: the client address, the tenant revision and the release may change
@@ -155,7 +171,7 @@ async function verifySession(key: string, session: string, upstream: string, bin
         }
         const request = (target.protocol === 'https:' ? https : http).request(target, {
           method: 'GET', agent: false,
-          headers: { ...identityHeaders, ...binding, cookie: identityHeaders?.cookie ?? `session_id=${encodeURIComponent(session)}`, accept: 'application/json', 'accept-encoding': 'identity', connection: 'close' },
+          headers: { ...identityHeaders, ...binding, cookie: identityHeaders?.cookie ?? `session_id=${session}`, accept: 'application/json', 'accept-encoding': 'identity', connection: 'close' },
         }, response => {
           if (response.statusCode === 403) { readRefusal(response).then(finish); return }
           if (response.statusCode !== 200) { response.destroy(); finish(response.statusCode === 401 ? false : 'unavailable'); return }

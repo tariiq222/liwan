@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineEventHandler, toNodeListener, toWebHandler } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
+import { hopCookies } from '../../../../../deploy/shared/guard.mjs'
 import { createSessionBudget } from '../apiSessionBudget'
 
 const CAPACITY = 300
@@ -93,8 +94,22 @@ const HOST_B = 'b.example.test'
 type Reply = { status: number, retryAfter?: string, data?: unknown }
 /** Waits for socket events; `vi.waitFor` would advance the frozen clock and refill the bucket. */
 const until = async (condition: () => boolean) => { while (!condition()) await new Promise(resolve => setImmediate(resolve)) }
-type CallOptions = { host?: string, path?: string, upload?: 'complete' | 'stalled', clientIp?: string }
+type CallOptions = { host?: string, cookie?: string, path?: string, upload?: 'complete' | 'stalled', clientIp?: string }
 type BudgetOptions = Parameters<typeof createSessionBudget>[0]
+
+/** The session the next hop reads from a raw header: the shared guard's own pairs, or werkzeug's parsing in Odoo (names and
+ * values stripped, quoted values unescaped, first pair wins, no percent-decoding). */
+const sessionReadBy = {
+  shared: (header = '') => {
+    const sessions = hopCookies(header, true).filter((pair: string) => pair.startsWith('session_id='))
+    return sessions.length === 1 ? sessions[0]!.slice('session_id='.length) : undefined
+  },
+  dedicated: (header = '') => {
+    const pair = Buffer.from(header, 'latin1').toString().split(';').find(item => item.split('=')[0]!.replace(/^[\s\x85]+|[\s\x85]+$/g, '') === 'session_id')
+    const value = pair?.slice(pair.indexOf('=') + 1).trim()
+    return value?.startsWith('"') ? value.slice(1, -1).replace(/\\([0-3][0-7]{2}|.)/g, (_, code: string) => code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : code) : value
+  },
+}
 
 /** The real route over HTTP, with the clock frozen and every charge recorded: two tenants of one shared deployment, or one
  * dedicated deployment behind its release boundary. */
@@ -136,7 +151,7 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
     if (req.url !== '/api/v1/me') { res.end('{}'); return }
     probes++
     const respond = () => {
-      if (!req.headers.cookie?.startsWith('session_id=verified')) res.statusCode = 401
+      if (!sessionReadBy[mode](req.headers.cookie)?.startsWith('verified')) res.statusCode = 401
       res.end(JSON.stringify({ id: 7, company: { id: 1 } }))
     }
     if (hold) held.push(respond); else respond()
@@ -160,8 +175,8 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
     host, cookie: `session_id=${session}`, 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-tenant-revision': '1',
     ...(mode === 'dedicated' && { 'x-liwan-client-ip': clientIp, 'x-liwan-client-host': host, 'x-liwan-client-proto': 'https' }),
   })
-  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = '203.0.113.7' }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
-    const headers = boundary(session, host, clientIp)
+  const call = (session: string, { host = HOST_A, path = TASKS, upload, clientIp = '203.0.113.7', cookie = `session_id=${session}` }: CallOptions = {}) => new Promise<Reply>((resolve, reject) => {
+    const headers: http.OutgoingHttpHeaders = { ...boundary(session, host, clientIp), cookie }
     if (upload) Object.assign(headers, { origin: `https://${host}`, 'x-forwarded-proto': 'https', 'content-type': 'application/json', 'content-length': '2' })
     const request = http.request({ host: '127.0.0.1', port, path, method: upload ? 'POST' : 'GET', headers, agent: false }, response => {
       const chunks: Buffer[] = []
@@ -229,6 +244,53 @@ describe('session budget on the API route', () => {
       expect((await wire.call('verified-roaming')).status).toBe(200)
       expect([wire.probes, wire.sessions]).toEqual([3, 1])
       expect(await wire.call('verified-roaming', { clientIp: '198.51.100.10' })).toEqual(refusal)
+    } finally { await wire.close() }
+  })
+
+  // The shape of a real Odoo session id: 84 URL-safe base64 characters.
+  const SID = `verified_-${'aB3'.repeat(24)}xy`.padEnd(84, '0')
+  const OTHER = `decoy_-${'zY9'.repeat(24)}`.padEnd(84, '1')
+
+  // A cold GET /me sends the caller's own cookie header to Odoo, so a spelling only Odoo understands would be verified there.
+  describe.each(['shared', 'dedicated'] as const)('spellings of one session in %s mode', mode => {
+    it.each([
+      ['quoted', `session_id="${SID}"`],
+      ['backslash-escaped', `session_id="\\${SID}"`],
+      ['octal-escaped', `session_id="\\${SID.charCodeAt(0).toString(8)}${SID.slice(1)}"`],
+      ['percent-encoded', `session_id=%${SID.charCodeAt(0).toString(16)}${SID.slice(1)}`],
+      ['spaced', `session_id= ${SID}`],
+      ['duplicated', `session_id=${SID}; session_id=${SID}`],
+      ['shadowed by a decoy before it', `session_id=${OTHER}; session_id=${SID}`],
+      ['shadowed by a decoy after it', `session_id=${SID}; session_id=${OTHER}`],
+      ['shadowed by a spaced name', `session_id =${OTHER}; session_id=${SID}`],
+      ['hidden behind a Unicode space', `session_id\xc2\x85=${SID}; session_id=${OTHER}`],
+    ])('refuses the session %s before any probe or charge', async (_spelling, cookie) => {
+      const wire = await fixture(mode)
+      try {
+        for (const path of ['/api/v1/me', TASKS]) {
+          const reply = await wire.call('', { cookie, path })
+          expect([reply.status, reply.data]).toEqual([401, { code: 'session_required', message: 'A valid session is required.' }])
+        }
+        expect([wire.probes, wire.charged, wire.sessions]).toEqual([0, [], 0])
+      } finally { await wire.close() }
+    })
+
+    it('admits a real id and a sealed envelope among other cookies', async () => {
+      const wire = await fixture(mode)
+      try {
+        for (const value of [SID, `${SID}.${'b'.repeat(43)}`]) {
+          for (const path of ['/api/v1/me', TASKS]) expect((await wire.call('', { cookie: `liwan-locale=ar;  session_id=${value} ; __Host-session_id=other`, path })).status).toBe(200)
+        }
+        expect([wire.probes, wire.charged.length, wire.sessions]).toEqual([2, 4, 2])
+      } finally { await wire.close() }
+    })
+  })
+
+  it('refuses a value outside the alphabet or the length of a session', async () => {
+    const wire = await fixture()
+    try {
+      for (const value of ['', 'verified id', 'verified/id', 'verified.', 'verified.a.b', `verified${'a'.repeat(249)}`, `verified.${'a'.repeat(1_016)}`]) expect((await wire.call(value)).status).toBe(401)
+      expect(wire.probes).toBe(0)
     } finally { await wire.close() }
   })
 
