@@ -47,12 +47,14 @@ class FakeDocker:
         self.restart_error = restart_error
         self.inspect_raw = inspect_raw
         self.commands = []
+        self.timeouts = []
         self.restarts = []
 
-    def __call__(self, command):
+    def __call__(self, command, timeout=edge_recover.COMMAND_TIMEOUT_SECONDS):
         argv = list(command)
         self.commands.append(argv)
         subcommand = argv[1]
+        self.timeouts.append((subcommand, timeout))
         if subcommand == 'ps':
             if self.ps_error is not None:
                 raise self.ps_error
@@ -328,7 +330,7 @@ class AlertDeliveryTests(unittest.TestCase):
 
 
 class DockerAndStateFailureTests(unittest.TestCase):
-    def test_docker_ps_inspect_or_restart_failure_exits_one_and_preserves_state(self):
+    def test_docker_ps_or_inspect_failure_exits_one_and_preserves_state(self):
         saved = edge_recover.State(restarts=(NOW - 60,), incident_alerted=True)
         cases = (
             ('ps_error', FakeDocker(ps_error=DockerError('docker exited 1: daemon unreachable'))),
@@ -336,7 +338,6 @@ class DockerAndStateFailureTests(unittest.TestCase):
             ('inspect_error', FakeDocker(inspect_error=DockerError('docker: timed out'))),
             ('inspect_malformed', FakeDocker(inspect_raw='bad-output\n')),
             ('inspect_unknown_health', FakeDocker(inspect_raw='/proxy\tunknown\n')),
-            ('restart_error', FakeDocker(health='unhealthy', restart_error=DockerError('docker exited 1: timeout'))),
         )
         for label, docker in cases:
             with self.subTest(case=label):
@@ -348,6 +349,93 @@ class DockerAndStateFailureTests(unittest.TestCase):
                 self.assertEqual(docker.restarts, [])
                 self.assertEqual((run.emails, run.telegrams), ([], []))
                 self.assertEqual(run.state.read_text(encoding='utf-8'), before)
+
+    def test_restart_failure_counts_attempt_alerts_once_and_exits_one(self):
+        run = Harness(self, docker=FakeDocker(health='unhealthy',
+                                              restart_error=DockerError('docker exited 1: timeout')))
+        self.assertEqual(run.go(at=NOW), edge_recover.EXIT_FAILED)
+        self.assertIn('restart failed:', run.err)
+        self.assertIn('decision=restart_failed', run.out)
+        self.assertEqual(run.docker.restarts, [])
+        self.assertEqual((len(run.emails), len(run.telegrams)), (1, 1))
+        self.assertIn(CONTAINER_NAME, run.telegrams[0])
+        self.assertIn('container_unhealthy', run.telegrams[0])
+        self.assertIn('failed or timed out', run.telegrams[0])
+        self.assertNotIn('restarted automatically', run.telegrams[0])
+        self.assertIn('1/3 in 30 minutes', run.telegrams[0])
+        self.assertEqual(edge_recover.read_state(run.state),
+                         edge_recover.State(restarts=(NOW,), incident_alerted=True, exhausted=False, exhausted_alerted=False))
+
+    def test_restart_failure_with_alert_delivery_failure_still_counts_attempt_and_retries_alert(self):
+        run = Harness(self, docker=FakeDocker(health='unhealthy',
+                                              restart_error=DockerError('docker: timed out')),
+                      email_error=OSError('smtp down'), telegram_error=OSError('bot api down'))
+        self.assertEqual(run.go(at=NOW), edge_recover.EXIT_FAILED)
+        self.assertIn('restart failed:', run.err)
+        self.assertIn('alert delivery failed:', run.err)
+        self.assertEqual(edge_recover.read_state(run.state),
+                         edge_recover.State(restarts=(NOW,), incident_alerted=False, exhausted=False, exhausted_alerted=False))
+        run.email_error = None
+        run.telegram_error = None
+        self.assertEqual(run.go(at=NOW + 60), edge_recover.EXIT_FAILED)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (1, 1))
+        self.assertIn('failed or timed out', run.telegrams[0])
+        self.assertIn('2/3 in 30 minutes', run.telegrams[0])
+        self.assertEqual(edge_recover.read_state(run.state),
+                         edge_recover.State(restarts=(NOW, NOW + 60), incident_alerted=True, exhausted=False, exhausted_alerted=False))
+
+    def test_restart_failure_three_times_reaches_bound_and_alerts_needs_person(self):
+        run = Harness(self, docker=FakeDocker(health='unhealthy',
+                                              restart_error=DockerError('docker exited 1: hung')))
+        self.assertEqual(run.go(at=NOW), edge_recover.EXIT_FAILED)
+        self.assertEqual(run.go(at=NOW + 60), edge_recover.EXIT_FAILED)
+        self.assertEqual(run.go(at=NOW + 120), edge_recover.EXIT_FAILED)
+        restart_commands = [cmd for cmd in run.docker.commands if cmd[1] == 'restart']
+        self.assertEqual(len(restart_commands), 3)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (1, 1))
+        self.assertIn('failed or timed out', run.telegrams[0])
+        # 4th unhealthy run within the window: bound reached, no restart attempted, one "needs a person" alert.
+        self.assertEqual(run.go(at=NOW + 180), edge_recover.EXIT_OK)
+        restart_commands = [cmd for cmd in run.docker.commands if cmd[1] == 'restart']
+        self.assertEqual(len(restart_commands), 3)
+        self.assertEqual((len(run.emails), len(run.telegrams)), (2, 2))
+        self.assertIn('needs a person', run.telegrams[1])
+        self.assertIn('3/3 in 30 minutes', run.telegrams[1])
+        self.assertEqual(edge_recover.read_state(run.state),
+                         edge_recover.State(restarts=(NOW, NOW + 60, NOW + 120),
+                                            incident_alerted=True, exhausted=True, exhausted_alerted=True))
+
+    def test_state_write_failure_before_restart_issues_no_restart_and_exits_one(self):
+        run = Harness(self, docker=FakeDocker(health='unhealthy'))
+        with mock.patch.object(edge_recover.common, 'write_json', side_effect=OSError('No space left on device')):
+            self.assertEqual(run.go(at=NOW), edge_recover.EXIT_FAILED)
+        self.assertIn('failed:', run.err)
+        self.assertEqual(run.docker.restarts, [])
+        self.assertNotIn('restart', [cmd[1] for cmd in run.docker.commands])
+        self.assertEqual((run.emails, run.telegrams), ([], []))
+        self.assertFalse(run.state.exists())
+
+    def test_restart_uses_longer_timeout_and_other_docker_commands_keep_short_timeout(self):
+        self.assertGreater(edge_recover.RESTART_TIMEOUT_SECONDS, edge_recover.COMMAND_TIMEOUT_SECONDS)
+        self.assertLess(
+            edge_recover.RESTART_TIMEOUT_SECONDS + alerts.SMTP_TIMEOUT_SECONDS + alerts.TELEGRAM_TIMEOUT_SECONDS, 120)
+        run = Harness(self, docker=FakeDocker(health='unhealthy'))
+        self.assertEqual(run.go(at=NOW), edge_recover.EXIT_OK)
+        self.assertEqual(run.docker.timeouts, [
+            ('ps', edge_recover.COMMAND_TIMEOUT_SECONDS),
+            ('inspect', edge_recover.COMMAND_TIMEOUT_SECONDS),
+            ('restart', edge_recover.RESTART_TIMEOUT_SECONDS),
+        ])
+        ok = subprocess.CompletedProcess(['docker'], 0, '%s\n' % CONTAINER_ID, '')
+        inspect_ok = subprocess.CompletedProcess(['docker'], 0, '/%s\tunhealthy\n' % CONTAINER_NAME, '')
+        with mock.patch.object(edge_recover.subprocess, 'run', side_effect=[ok, inspect_ok, ok]) as mocked:
+            found = edge_recover.find_proxy_container(PROJECT, edge_recover.run_docker)
+            self.assertIsNotNone(found)
+            edge_recover.restart_container(CONTAINER_ID, edge_recover.run_docker)
+        self.assertEqual(
+            [call.kwargs['timeout'] for call in mocked.call_args_list],
+            [edge_recover.COMMAND_TIMEOUT_SECONDS, edge_recover.COMMAND_TIMEOUT_SECONDS, edge_recover.RESTART_TIMEOUT_SECONDS],
+        )
 
     def test_real_run_docker_wraps_nonzero_oserror_and_timeout(self):
         failed = subprocess.CompletedProcess(['docker', 'ps'], 1, '', 'Cannot connect to the Docker daemon')

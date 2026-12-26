@@ -1444,13 +1444,17 @@ stack's `proxy` container (Caddy) by its Compose labels (`com.docker.compose.pro
   missing container is never restarted and raises no alert (exit 0). Because the timer runs every minute, recovery happens within about
   two minutes of Docker marking `proxy` unhealthy.
 - **Bounded restarts and alerts:** restarts are bounded to at most 3 in any rolling 30 minutes (`LIWAN_EDGE_RECOVER_MAX_RESTARTS`,
-  `LIWAN_EDGE_RECOVER_WINDOW_SECONDS`), tracked in `/var/lib/liwan-edge-recover/state.json` (`StateDirectory=liwan-edge-recover`). The
-  first restart of an incident sends one `container_unhealthy` alert through `deploy/alerts.py` stating that the edge proxy was
-  restarted. Repeated runs during the same incident restart within the bound without sending a second alert. Once the bound is reached,
-  automatic restarts stop and one alert states that the edge needs a person. A `healthy` run clears the incident so the next incident
-  alerts again, while the 30-minute restart history still bounds a container that flaps healthy between hangs.
-- **Docker failures:** a failed or timed-out `docker` command exits non-zero, writes a line to the journal, changes no state and
-  restarts nothing; it is never read as `healthy` or `unhealthy`.
+  `LIWAN_EDGE_RECOVER_WINDOW_SECONDS`), tracked in `/var/lib/liwan-edge-recover/state.json` (`StateDirectory=liwan-edge-recover`). Each
+  restart attempt is recorded before `docker restart` runs (if the state file cannot be written, no restart is attempted and the run
+  exits non-zero). The first restart attempt of an incident sends one `container_unhealthy` alert through `deploy/alerts.py` stating
+  that the edge proxy was restarted (or that the automatic restart failed or timed out). Repeated runs during the same incident try
+  within the bound without sending a second alert. Once the bound is reached, automatic restarts stop and one alert states that the
+  edge needs a person. A `healthy` run clears the incident so the next incident alerts again, while the 30-minute restart history still
+  bounds a container that flaps healthy between hangs.
+- **Docker failures:** a failed or timed-out `docker ps` or `docker inspect` command exits non-zero, writes a line to the journal,
+  changes no state and restarts nothing; it is never read as `healthy` or `unhealthy`. A failed or timed-out `docker restart` keeps
+  its recorded attempt toward the bound, still sends the incident alert once if this incident has not alerted yet, writes a line to the
+  journal and exits non-zero.
 - **Impact of a restart:** restarting `proxy` resets every per-address rate budget held in memory by Caddy and drops all open sockets
   (in-flight HTTP requests, SSE streams and WebSocket connections must reconnect).
 
