@@ -36,7 +36,7 @@
       },
       "capacity": {
         "title": "Capacity",
-        "purpose": "Choose the user seats, storage, and extra branches that fit your team.",
+        "purpose": "Review the user seats, storage, and extra branches included in your current plan.",
         "action": "Open subscription settings",
         "holder": "The subscription manager"
       },
@@ -88,9 +88,12 @@
       "openBilling": "Manage subscription",
       "perExtraUserMonth": "/ extra user monthly",
       "perExtraUserYear": "/ extra user yearly",
+      "usersValue": "{count} user | {count} users",
       "storageIncludedHint": "Included: {gb} {unit}",
+      "storageValue": "{gb} {unit}",
       "perExtraBranchMonth": "/ extra branch monthly",
       "perExtraBranchYear": "/ extra branch yearly",
+      "branchesValue": "{count} branch | {count} branches",
       "summaryTitle": "Apps & capacity summary",
       "editApps": "Edit apps",
       "noSelectedApps": "No paid add-on apps selected — you can add them now or later.",

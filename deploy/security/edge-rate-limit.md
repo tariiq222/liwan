@@ -14,9 +14,20 @@ does not trust browser `Forwarded` or
 `X-Forwarded-For`, nor trust every private network as an upstream proxy. A request matches at most one zone, except the
 calls of `liwan_public_site` and `liwan_demo`, which also count in `liwan_web`.
 
-Known limit: IPv6 clients are not grouped by prefix. Every zone declares `ipv6_prefix 64`, but the pinned module
-(v0.1.0) accepts the option and ignores it, so each IPv6 address has its own budget and a client that rotates addresses
-inside its `/64` gets a new one each time.
+One client is one IPv4 address or one IPv6 `/64`: every zone sets `ipv6_prefix 64`, so all addresses of a `/64` share one
+budget and one key in edge memory. See "The pinned module" for the version this needs.
+
+Known limits of the `/64` key:
+
+- A client that holds a block wider than a `/64` has one budget per `/64` in it: 256 for a `/56`, 65,536 for a `/48`. The
+  grouping stops rotation inside a `/64`, not across them, the same way an IPv4 limit does not stop a client that holds
+  many addresses.
+- Clients that share one `/64` share one budget, for example customers of a host that assigns single addresses from a
+  shared `/64`.
+- An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is counted per address, separately from the plain IPv4 form of the same
+  address. A client cannot choose the form: the outer edge writes the address.
+- Addresses of the NAT64 prefix `64:ff9b::/96` fall in one `/64` and share one budget. This matters only if a NAT64
+  translator sits in front of the edge; none does.
 
 | Zone | Paths | Events / minute | Why |
 | --- | --- | --- | --- |
@@ -95,10 +106,15 @@ verifies the cookie's signature, tenant and expiry before it forwards, answers 4
 request reaches neither Nuxt nor Odoo. What a forger can spend is the guard's signature check and audit line, 3,000 times a
 minute for each address, and the edge's memory for the zone, about 23 KB for each address that fills it.
 
-A cookie the guard sealed for a caller who never signed in is a different case. Odoo opens a session for anonymous callers too, for
-example when it serves the sign-in logo or answers a sign-in call, and the guard seals that session like any other. Such a cookie
-passes the guard and reaches the web server, which has to ask Odoo whether the session is signed in. A caller can collect many of
-them, so what bounds the questions is the check budget of the client address in the web server, described below.
+Behind the shared stack's guard, a caller who never signed in gets no session cookie from Odoo's replies: not from the
+sign-in logo, the auth routes or sign-out. Odoo opens a session for anonymous callers too, and the guard drops it unless
+the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The
+only requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by
+design, demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed
+cookie keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The
+web server still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget
+of the client address in the web server, described below. Odoo may set the cookie again on such a request (the bus
+handshake always does), and the guard seals that one too, for a new hour.
 
 The numbers come from measurement M1 (2026-12-25/26, a real browser on eleven staff pages, one account with many roles, no
 incoming live traffic):
@@ -188,6 +204,24 @@ one call every 50 ms, more than that sender should reach with a new connection f
 zones for the same reason. A refused event is not lost: 429 counts as a failed attempt and is retried after a minute, within 24
 hours. The bound still stops a runaway caller; the signature, not this limit, protects the API from a forged one.
 
+## The pinned module
+
+`deploy/proxy/Dockerfile` pins `caddy-ratelimit` to `v0.1.1-0.20260612195517-5625512f24f6`, which is commit
+`5625512f24f6f59d6f64fb3aafe5eecff0b286db` of `master` (2026-06-12). It is an untagged commit because upstream has no tag after
+v0.1.0, and v0.1.0 has no `ipv6_prefix`: it accepted the option, like any other it did not know, and ignored it, so each IPv6
+address had a budget of its own. The owner approved this version on 2026-12-26. Move to a tag when upstream publishes one that
+contains the commit.
+
+- An unknown option in a zone or in the `rate_limit` block now fails `caddy adapt`, so a misspelled option stops the validation
+  below and the proxy does not start with it.
+- Every `rate_limit` block sets `disable_metrics`. This version records Prometheus metrics by default, among them series labelled
+  with the zone and the client address that are never removed, so edge memory would grow with every address ever seen (200
+  addresses made 2,600 series). A new block needs the option too; the tests refuse one without it.
+
+Publishing an IPv6 address (`AAAA` record) for the tenant domains is a separate owner decision. It becomes available only after
+this version is merged and released, because with v0.1.0 every IPv6 address had a budget of its own. The decision should
+weigh the "Known limits of the `/64` key" listed under "Zones". The pin itself changes no DNS.
+
 ## Authentication client identity
 
 Odoo behind the guard keeps `proxy_mode=False` and sees the guard's address: the edge and the guard answer 403 to a client
@@ -258,7 +292,9 @@ What follows from it:
 client-sent `X-Forwarded-For` (one or several values, with and without trusted hops) never changes `{client_ip}`
 behind a trusted edge; the guard receives the connection's address on every kind of request, a websocket upgrade included, and a
 client-sent one is refused before any budget is spent; the two `/api/v1` budgets are refused at their own limits, are spent
-separately and classify every cookie form above as stated; the export file spends the 300 with the cookie; and the restore route stays closed (404) for a client outside the allowlist, for a claimed
+separately and classify every cookie form above as stated; the export file spends the 300 with the cookie; every zone of the
+stack Caddyfile and of the commercial snippets shares a budget inside an IPv6 `/64`, keeps two `/64`s and two IPv4 neighbours
+apart; an unknown option fails the adaptation; no metric names a client address; and the restore route stays closed (404) for a client outside the allowlist, for a claimed
 allowlisted address, for `private_ranges` through the gateway and for an empty list.
 
 ## Failure behavior
@@ -296,5 +332,7 @@ npm -w apps/web run test -- server/utils/__tests__/authProxyIdentity.test.ts
 with one tenant) with independent socket peers: spoofed and Connection-nominated forwarding headers never reach Odoo,
 the 20-per-minute credential budget is aggregate across Nuxt and Odoo paths and path aliases, and the email-code and
 remembered-device sign-in works through the edge. A flood with a forged session cookie gets the guard's 403 up to the budget and
-the edge's 429 above it, and makes no call to Odoo. It publishes no host ports. The web tests exercise actual login/TOTP
+the edge's 429 above it, and makes no call to Odoo. An anonymous request for the sign-in logo or a sign-in call gets no
+session cookie, a signed-in call still answers when a look-alike of the session cookie's name travels beside the pair,
+and sign-out answers only a cleared cookie. It publishes no host ports. The web tests exercise actual login/TOTP
 handlers and observe the receiving HTTP wire.

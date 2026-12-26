@@ -59,6 +59,9 @@ export function isSchemaError(error: unknown): boolean {
 }
 
 export function useMe(options: { immediate?: boolean } = {}) {
+  // Capture in the synchronous Nuxt scope: computed policy consumers also run after that scope has ended.
+  const commercialFlag: unknown = useRuntimeConfig().public.customerCommercialEnabled
+  const customerCommercialEnabled = commercialFlag === true || commercialFlag === 'true'
   const headers = useRequestHeaders(['cookie'])
   // Nuxt's default SSR initial cache reads static data, so later consumers can
   // fetch again after middleware resolved this request's identity. Reuse that
@@ -84,10 +87,12 @@ export function useMe(options: { immediate?: boolean } = {}) {
   })
   const { data, refresh, error } = request
   const sections = useTenantSections()
-  // The identity carries the tenant's own section switches on top of what `/me` says, so every access check reads one object.
+  // Add UI-only context to the identity, leaving the fetched /me payload and non-commercial references unchanged.
   const me = computed(() => {
     if (error.value || !data.value) return null
-    return Object.keys(sections.value).length ? { ...data.value, sections: sections.value } : data.value
+    const hasSections = Object.keys(sections.value).length > 0
+    if (!hasSections && !customerCommercialEnabled) return data.value
+    return { ...data.value, ...(hasSections ? { sections: sections.value } : {}), ...(customerCommercialEnabled ? { customerCommercialEnabled } : {}) }
   })
   // Ownership is cache/view provenance only, never a source of authorization.
   // Nuxt settles data/error before status, so pending and unverified failures
@@ -98,7 +103,7 @@ export function useMe(options: { immediate?: boolean } = {}) {
     return undefined
   })
   const loggedIn = computed(() => me.value !== null)
-  return { me, ownershipIdentity, refresh, loggedIn, error, ready: request }
+  return { me, ownershipIdentity, customerCommercialEnabled, refresh, loggedIn, error, ready: request }
 }
 
 /** Where a signed-in user who has no mobile number yet is sent, and the only page besides sign-out that answers meanwhile. */
