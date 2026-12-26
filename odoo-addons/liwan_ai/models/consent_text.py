@@ -29,7 +29,7 @@ CONSENT_TEXT_AR = """مسودة بانتظار المراجعة القانوني
 - الحقول والأقسام: لا تُقبل أي أداة تعرض حقلًا من هذه الحقول، ولا تُتاح للمساعد أقسام الرواتب والإنذارات والتأمين الطبي.
 - الجمل: يفحص الخادم كل نص قبل خروجه، وإذا وجد في جملة كلمة من قائمة محددة تدل على بيانات حساسة حجب الجملة كلها.
 - الأرقام والعناوين: يحجب الخادم بعد ذلك أرقام الهوية والإقامة والآيبان والبطاقات البنكية المكتوبة بصيغها المعروفة، ويضع مكان أرقام الهاتف والبريد الإلكتروني رموزًا لا يستطيع المزوّد قراءتها.
-وتمر سجلات المنشأة التي تُفهرس ليبحث فيها المساعد بالفحص نفسه، وتُحجب منها أرقام الهاتف والبريد الإلكتروني، ولا تُرسل عناوين الروابط ولا الصور الموجودة فيها.
+وتمر سجلات المنشأة التي تُفهرس ليبحث فيها المساعد بالفحص نفسه، وتُحجب منها أرقام الهاتف والبريد الإلكتروني، ولا تُرسل الصور ولا العناوين المخفية خلف كلمات الروابط. أما الرابط المكتوب في النص نفسه فيُرسل كأي نص آخر.
 ولهذا المنع حدود: تُرسل أسماء الأشخاص ومسمياتهم الوظيفية ونصوص العمل العادية. ويتعرّف فحص الجمل على كلمات قائمته فقط، فقد تمر معلومة حساسة كُتبت بعبارة غير متوقعة أو بخطأ إملائي أو بلغة أخرى، وقد يمر رقم جواز أو راتب كُتب داخل نص. ولا يشمل فحص الجمل المحادثات المحفوظة قبل تطبيقه. وقد يحجب الفحص أحيانًا جملة عادية أو رقمًا عاديًا يشبه رقم هوية.
 
 رابعًا: الحمايات الأخرى
@@ -64,7 +64,7 @@ The block works in three steps:
 - fields and sections: no tool that exposes one of these fields is accepted, and the payroll, warnings and medical insurance sections are not available to the assistant;
 - sentences: the server scans every text before it leaves, and when a sentence contains a word from a fixed list that points to sensitive data, it withholds the whole sentence;
 - numbers and addresses: the server then withholds identity and iqama numbers, IBANs and payment card numbers written in their known forms, and puts codes the provider cannot read in place of phone numbers and email addresses.
-The organization's records that are indexed for the assistant to search pass the same scan; phone numbers and email addresses are withheld from them, and the link addresses and images they contain are not sent.
+The organization's records that are indexed for the assistant to search pass the same scan; phone numbers and email addresses are withheld from them, and images and the addresses behind linked words are not sent. A link address written in the text itself is sent like any other text.
 This block has limits. People's names, job titles and ordinary business text are sent. The sentence scan knows only the words on its list, so a sensitive fact in an unexpected wording, with a misspelling or in another language can pass, and so can a passport number or a salary written inside a text. The sentence scan does not cover conversations saved before it applied. The scan may sometimes withhold an ordinary sentence, or an ordinary number that looks like an identity number.
 
 4. Other safeguards

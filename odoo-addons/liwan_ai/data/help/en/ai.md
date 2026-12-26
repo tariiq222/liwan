@@ -14,7 +14,7 @@ page: /ai
 1. A whole sentence is withheld when it contains a word that points to sensitive data about health, faith, opinions, origin, or a security or credit file, and you see a notice.
 2. Identity and iqama numbers, IBANs and payment card numbers are withheld. Phone numbers and email addresses are replaced with codes the provider cannot read.
 3. The assistant does not read employees' salaries, warnings or insurance data.
-4. Links and images inside the records the assistant searches are not sent.
+4. Images in the records the assistant searches, and the addresses behind linked words, are not sent. A link address written in the text itself is sent like any other text.
 5. Names and ordinary business text are sent. A sensitive fact in an unexpected wording can pass, so do not type it into the conversation.
 
 ## Ask how to use LiwanOS
