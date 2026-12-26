@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Recording a captured payment of an order: the payment entry always, whatever becomes of the confirmation and the invoice."""
 import logging
+from collections import defaultdict
 
 from psycopg2 import OperationalError
 from psycopg2.errors import SerializationFailure
@@ -8,7 +9,7 @@ from psycopg2.errors import SerializationFailure
 from odoo import Command, fields, models
 from odoo.exceptions import AccessError, ConcurrencyError, LockError
 
-from .order_service import OPEN_STATES
+from .order_service import FINISHED_BY_CALLER, OPEN_STATES
 from .sale_order import FOLLOW_UP, MAIL_AFTER_CONFIRMATION
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -19,6 +20,7 @@ class PaymentTransaction(models.Model):
     _inherit = 'payment.transaction'
 
     # Why what this recorded receipt is owed was not done yet: the confirmation of its order, its invoice, or what listens to it.
+    # On a refund: why its credit note was not made yet.
     # Empty when nothing waits. ``pending`` was not tried yet, or could not be tried where the payment arrived. Other addons add theirs.
     liwan_invoice_cause = fields.Selection(
         [
@@ -31,15 +33,20 @@ class PaymentTransaction(models.Model):
     liwan_invoice_tried_at = fields.Datetime(copy=False, readonly=True)
 
     def _post_process(self):
-        """Record these payments and tell who listens. Only the call that records a payment tells; a repeated one does not."""
+        """Record these payments and tell who listens. Only the call that records a payment tells; a repeated one does not.
+
+        A refund of an order that is recorded here waits for the cron, unless the caller finishes it (``FINISHED_BY_CALLER``)."""
         fresh = self.filtered(lambda tx: tx._liwan_is_receipt() and not tx.is_post_processed)
+        refunds = self.filtered(lambda tx: tx.state == 'done' and tx.operation == 'refund' and not tx.is_post_processed)
         # The order rows first, then the transactions: the order every finish takes them in.
-        fresh.sale_order_ids._liwan_take()
+        (fresh | refunds.source_transaction_id).sale_order_ids._liwan_take()
         super()._post_process()
         for tx in fresh:
             for order in tx.sale_order_ids:
                 order._liwan_due_receipts().filtered(lambda due: not due.liwan_invoice_cause)._liwan_wait(tx.liwan_invoice_cause or 'pending')
             tx._liwan_tell_recorded()
+        if not self.env.context.get(FINISHED_BY_CALLER):
+            refunds.filtered('source_transaction_id.sale_order_ids')._liwan_wait('pending')
 
     # ---- the steps of recording ----
 
@@ -168,14 +175,19 @@ class PaymentTransaction(models.Model):
 
         Stock links an invoice to every open receipt of the order and matches it with all of them as it posts. A deposit
         invoice is for its one receipt; a final one is for this receipt and those before it. It would match what went back of
-        them too, so their refunds are taken off first. Stock also forgets the invoices this payment was linked to before.
+        them too, so their refunds are taken off first. A receipt the ledger still holds more open of, because a refund is not
+        recorded yet or stands on another account, is not linked: ``_liwan_match_open_invoices`` gives the invoice its share
+        later. Stock also forgets the invoices this payment was linked to before.
         """
         made = (self.invoice_ids - known).filtered(lambda move: move.state == 'draft')
         self.invoice_ids |= known
         for invoice in made:
-            earlier = invoice.transaction_ids.filtered(lambda tx: tx.id < self.id)
-            invoice.transaction_ids = self if invoice._is_downpayment() else self | earlier
-            invoice.transaction_ids._liwan_reconcile_own_refunds()
+            deposit = invoice._is_downpayment()
+            receipts = self if deposit else self | invoice.transaction_ids.filtered(lambda tx: tx.id < self.id)
+            receipts._liwan_reconcile_own_refunds()
+            invoice.transaction_ids = receipts if deposit else receipts.filtered(
+                lambda tx: tx.currency_id.compare_amounts(tx._liwan_ledger_open(), tx._liwan_open_amount()) <= 0,
+            )
             self.env['liwan.payments.service']._liwan_post_order_documents(self.sale_order_ids, invoice)
 
     def _liwan_after_receipt(self):
@@ -215,24 +227,56 @@ class PaymentTransaction(models.Model):
         if not self.payment_id:
             return self._liwan_net_amount()
         if self._liwan_lacks_entry():
-            invoiced = sum(self.invoice_ids.filtered(lambda move: move.state == 'posted').mapped('amount_residual'))
-            return max(self.currency_id.round(self._liwan_net_amount() - invoiced), 0.0)
+            billed = self._liwan_billed_without_entry()
+            return self.currency_id.round(self._liwan_net_amount() - sum(part for (tx, _invoice), part in billed.items() if tx == self))
         refunds = self._liwan_done_refunds()
         lines = (self.payment_id | refunds.payment_id)._liwan_open_receivables()
         unrecorded = refunds.filtered(lambda tx: not tx.payment_id)
         return self.currency_id.round(sum(unrecorded.mapped('amount')) - sum(lines.mapped('amount_residual_currency')))
 
+    def _liwan_ledger_open(self):
+        """What the ledger holds open of this payment, and stock would match, whatever went back of it."""
+        self.ensure_one()
+        return self.currency_id.round(-sum(self.payment_id._liwan_open_receivables().mapped('amount_residual_currency')))
+
+    def _liwan_billed_without_entry(self):
+        """``{(receipt, invoice): amount}``: what the posted invoices bill of each payment without a journal entry, among those of
+        the orders of this payment.
+
+        The ledger cannot tell: the invoice looks open until a bank line settles it, and nothing names the payment then. So an
+        invoice counts for its total, less its credit notes and what its receipts with an entry paid of it, and is shared among
+        its receipts without one, the oldest first, each for no more than the older invoices left of it.
+        """
+        orders = self.sale_order_ids
+        receipts = (self | orders.transaction_ids | orders.invoice_ids.transaction_ids).filtered(
+            lambda tx: tx._liwan_is_receipt() and tx._liwan_lacks_entry(),
+        ).sorted('id')
+        left = {tx: tx._liwan_net_amount() for tx in receipts}
+        billed = defaultdict(float)
+        for invoice in receipts.invoice_ids.filtered(lambda move: move.state == 'posted' and move.move_type == 'out_invoice').sorted('id'):
+            credited = invoice.reversal_move_ids.filtered(lambda move: move.state == 'posted')
+            entries = invoice.transaction_ids.payment_id.move_id
+            matched = invoice.line_ids.matched_credit_ids.filtered(lambda partial, entries=entries: partial.credit_move_id.move_id in entries)
+            share = invoice.amount_total - sum(credited.mapped('amount_total')) - sum(matched.mapped('debit_amount_currency'))
+            for tx in receipts.filtered(lambda tx, invoice=invoice: invoice in tx.invoice_ids):
+                part = max(min(left[tx], share), 0.0)
+                billed[tx, invoice] = part
+                left[tx] -= part
+                share -= part
+        return billed
+
     def _liwan_payable_invoices(self):
-        """The open posted invoices of the order that this payment may still pay, the oldest first. One that other payments
-        without a journal entry paid is settled, although the ledger shows it open, and such a payment pays none itself."""
+        """The open posted invoices of the order that this payment may still pay, the oldest first. One that bills other payments
+        without a journal entry is settled, although the ledger shows it open, and such a payment pays none itself."""
         self.ensure_one()
         unpaid = self.env['account.move'].union(*(order._liwan_unpaid_invoices() for order in self.sale_order_ids))
         if self._liwan_lacks_entry():
             return unpaid.browse()
+        billed = self._liwan_billed_without_entry()
 
         def settled(invoice):
-            paid = (invoice.transaction_ids - self).filtered(lambda tx: tx._liwan_is_receipt() and tx._liwan_lacks_entry())
-            return invoice.currency_id.compare_amounts(sum(tx._liwan_net_amount() for tx in paid), invoice.amount_residual) >= 0
+            paid = sum(part for (_tx, move), part in billed.items() if move == invoice)
+            return invoice.currency_id.compare_amounts(paid, invoice.amount_residual) >= 0
         return unpaid.filtered(lambda invoice: not settled(invoice))
 
     def _liwan_reconcile_own_refunds(self):

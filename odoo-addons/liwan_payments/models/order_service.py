@@ -1,12 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import Command, api, fields, models
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, UserError
 
 from .access_service import ORDERS_READ, REFUND, SYSTEM_ADMIN
 from .payer_service import needs_a_person
-from odoo.addons.liwan_core.models.protected_write import marked
 
 OPEN_STATES = ('draft', 'sent')
+# Context key of the recording of a refund by who finishes it in the same call (``_liwan_finish_refund``): it does not wait for the cron.
+FINISHED_BY_CALLER = 'liwan_payments_finished_by_caller'
 ONLINE_ORDER = ('liwan_payment_deadline', '!=', False)
 
 
@@ -115,8 +116,9 @@ class LiwanPaymentsService(models.AbstractModel):
 
         Stock Paymob has no refund API (spec F14), so the money moves on the gateway first. Each part is
         a refund child of a received payment, newest first, done with ``reference``; stock post-processing
-        then records the outbound payment and reconciles it with the credit notes of a cancelled order.
-        The order is locked, so two refunds never both take the same amount due.
+        then records the outbound payment. That stands whatever becomes of the credit note, which
+        ``_liwan_finish_refund`` makes afterwards. The order is locked, so two refunds never both take the same
+        amount due.
 
         :return: the refund transactions, unelevated.
         :raise AccessError: when the caller lacks ``payments.refund`` in the order's company.
@@ -151,29 +153,14 @@ class LiwanPaymentsService(models.AbstractModel):
             raise RefundRefused(self.env._("A refund is more than zero and at most the amount due."))
         if not order._liwan_allows_partial_refunds() and currency.compare_amounts(amount, due) != 0:
             raise RefundRefused(self.env._("The refund rules of this order ask for the whole amount due at once."))
-        credit_notes = self.env['account.move']
-        if order.state == 'cancel':
-            # What the merchant keeps stays invoiced: only the rest of the invoiced amount is credited.
-            to_credit = min(amount, max(order._liwan_open_invoiced() - order.liwan_retained_amount, 0.0))
-            credit_notes = order._liwan_credit_notes(to_credit)
-        refunds = self._liwan_refund_payments(order, amount, reference, credit_notes)
+        refunds = self._liwan_refund_payments(order, amount, reference)
         refunds._set_done()
-        # The gateway has already returned the money. Only this authorized, locked order's
-        # freshly generated credits may be posted by these children, including split refunds.
-        links = {(tx.id, note.id) for tx in refunds for note in credit_notes}
-        with marked(self.env, {'liwan.payments.refund_credits': links}):
-            refunds._post_process()
-        order._liwan_drop_causes()
+        refunds.with_context(**{FINISHED_BY_CALLER: True})._post_process()
         # Who recorded which gateway refund: the order is elevated, so its author is the caller, named here.
         order.message_post(author_id=self.env.user.partner_id.id, body=self.env._(
             "Refund of %(amount)s recorded under the gateway reference %(reference)s.", amount=amount, reference=reference,
         ))
-        credited = sum(credit_notes.mapped('amount_total'))
-        if credit_notes and currency.compare_amounts(credited, to_credit) != 0:
-            order.message_post(body=self.env._(
-                "The credit notes of this refund total %(credited)s, not %(amount)s: review them with an accountant.",
-                credited=credited, amount=to_credit,
-            ))
+        self._liwan_finish_refund(refunds)
         return self.env['payment.transaction'].browse(refunds.ids)
 
     @api.model
@@ -189,7 +176,7 @@ class LiwanPaymentsService(models.AbstractModel):
         )[:1]
 
     @api.model
-    def _liwan_refund_payments(self, order, amount, reference, credit_notes):
+    def _liwan_refund_payments(self, order, amount, reference):
         """The refund children taking ``amount`` from the order's received payments, newest first."""
         currency = order.currency_id
         payments = order.transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
@@ -201,13 +188,137 @@ class LiwanPaymentsService(models.AbstractModel):
             if currency.compare_amounts(part, 0.0) <= 0:
                 continue
             refunds |= payment._create_child_transaction(
-                part, is_refund=True, provider_reference=reference, invoice_ids=[Command.set(credit_notes.ids)],
-                liwan_refund_amount=amount,
+                part, is_refund=True, provider_reference=reference, liwan_refund_amount=amount,
             )
             left -= part
             if currency.compare_amounts(left, 0.0) <= 0:
                 break
         return refunds
+
+    # ---- what a recorded refund still needs ----
+
+    @api.model
+    def _liwan_finish_refund(self, refunds):
+        """Credit what these recorded refunds give back of an invoice and match them in the ledger; it may run again at any time.
+
+        The outbound payment is posted before and nothing here undoes it. A credit note that is refused leaves its cause on every
+        part of its refund (``liwan_invoice_cause``) and no draft; a conflict with another transaction is raised.
+        """
+        refunds = self._liwan_elevated(refunds)
+        # The order rows first, then the transactions: the order every recording and finish takes them in.
+        refunds.source_transaction_id.sale_order_ids._liwan_take()
+        refunds.source_transaction_id.sale_order_ids.invalidate_recordset()
+        for orders, given_back in refunds.grouped(lambda tx: tx.source_transaction_id.sale_order_ids).items():
+            orders = orders.with_company(orders.company_id[:1])
+            for refund in orders._liwan_recorded_refunds():
+                if refund & given_back:
+                    self._liwan_finish_one_refund(orders, refund)
+            orders._liwan_drop_causes()
+
+    @api.model
+    def _liwan_finish_one_refund(self, orders, refund):
+        """Finish one gateway refund of ``orders``, all its parts together: the credit note first, then the money no note takes."""
+        part = refund[:1]
+        _matched, error = part._liwan_attempt(lambda: self._liwan_match_credit_notes(orders, refund))
+        if error:
+            refund._liwan_wait(self._liwan_invoice_cause_of(error))
+            return
+        due = self._liwan_refund_to_credit(orders, refund)
+        notes, refused = part._liwan_attempt(lambda: self._liwan_credit_refund(orders, refund, due))
+        _returned, error = part._liwan_attempt(lambda: self._liwan_return_payments(orders, refund, due if refused else 0.0))
+        if refused or error:
+            refund._liwan_wait(self._liwan_invoice_cause_of(refused or error))
+        else:
+            refund._liwan_stop_waiting()
+        credited = sum(notes.mapped('amount_total')) if notes else 0.0
+        if notes and refund.currency_id.compare_amounts(credited, due) != 0:
+            for order in orders:
+                order.message_post(body=self.env._(
+                    "The credit notes of this refund total %(credited)s, not %(amount)s: review them with an accountant.",
+                    credited=credited, amount=due,
+                ))
+
+    @api.model
+    def _liwan_open_refund(self, refund):
+        """What of ``refund`` nothing took yet. A part recorded without a journal entry is open for all of it: the ledger can
+        match it with nothing."""
+        lines = refund.payment_id._liwan_open_receivables()
+        unseen = refund.filtered(lambda tx: tx._liwan_lacks_entry())
+        return refund.currency_id.round(sum(lines.mapped('amount_residual_currency')) - sum(unseen.mapped('amount')))
+
+    @api.model
+    def _liwan_refund_to_credit(self, orders, refund):
+        """What of ``refund`` a credit note is still to be made for: its open money, up to what the cancelled orders invoiced above
+        what they keep, less what earlier refunds of them wait to credit, the oldest first. One that has its credit note is due none."""
+        if refund.invoice_ids.filtered(lambda move: move.state == 'posted' and move.move_type == 'out_refund'):
+            return 0.0
+        left = sum(order._liwan_creditable() for order in orders)
+        for earlier in orders._liwan_recorded_refunds():
+            due = min(self._liwan_open_refund(earlier), left)
+            if earlier == refund:
+                return refund.currency_id.round(due)
+            if any(earlier.mapped('liwan_invoice_cause')):
+                left -= due
+        return 0.0
+
+    @api.model
+    def _liwan_match_credit_notes(self, orders, refund):
+        """Match the open credit notes staff posted for ``orders`` with the refunds that wait for one, the oldest first, up to
+        ``refund``: no second note is made for that money."""
+        for waiting in orders._liwan_recorded_refunds():
+            if waiting == refund or any(waiting.mapped('liwan_invoice_cause')):
+                for note in orders._liwan_open_credit_notes(waiting):
+                    lines = waiting.payment_id._liwan_open_receivables()
+                    for line in lines.filtered(lambda line, note=note: line.account_id in note.line_ids.account_id):
+                        if note.amount_residual:
+                            note.js_assign_outstanding_line(line.id)
+            if waiting == refund:
+                return
+
+    @api.model
+    def _liwan_credit_refund(self, orders, refund, amount):
+        """Make and post the credit notes of ``orders`` for ``amount`` of ``refund``; stock matches each with the refunds it is
+        linked to as it posts."""
+        notes = orders.env['account.move']
+        for order in orders:
+            part = min(amount, order._liwan_creditable())
+            if refund.currency_id.compare_amounts(part, 0.0) <= 0:
+                continue
+            drafts = order._liwan_credit_notes(part)
+            drafts.transaction_ids = refund
+            # What the ledger cannot match is named on the payment, as stock does: the note then reads as paid.
+            refund.filtered(lambda tx: tx._liwan_lacks_entry()).payment_id.invoice_ids |= drafts
+            self._liwan_post_order_documents(order, drafts)
+            notes |= drafts
+            amount -= part
+        return notes
+
+    @api.model
+    def _liwan_return_payments(self, orders, refund, kept):
+        """Match what no credit note takes of ``refund`` with the payments it gives back, then with the other open payments of
+        ``orders``: a refund is taken from the newest payment, whose money an invoice may have taken.
+
+        ``kept`` of it stays open for the note that was refused. Stock offers no way to match less than what is open, so a
+        payment that would take more is left until that note is posted.
+        """
+        def may_take(payment, part):
+            taken = min(payment._liwan_ledger_open(), self._liwan_open_refund(part))
+            return refund.currency_id.compare_amounts(self._liwan_open_refund(refund) - taken, kept) >= 0
+
+        for part in refund:
+            payment = part.source_transaction_id
+            # It takes every refund of the payment, so also one that waits for its note.
+            others_wait = any((payment._liwan_done_refunds() - refund).mapped('liwan_invoice_cause'))
+            if not others_wait and may_take(payment, part):
+                payment._liwan_reconcile_own_refunds()
+        for payment in orders._liwan_receipts():
+            for part in refund:
+                if not may_take(payment, part):
+                    continue
+                held = payment.payment_id._liwan_open_receivables()
+                given = part.payment_id._liwan_open_receivables().filtered(lambda line, held=held: line.account_id in held.account_id)
+                if given:
+                    (held.filtered(lambda line, given=given: line.account_id in given.account_id) | given).reconcile()
 
     @api.model
     def _liwan_company_orders(self, company, refund_due=None, needs_attention=None, states=None, limit=None, offset=0):
@@ -270,7 +381,8 @@ class LiwanPaymentsService(models.AbstractModel):
         ``status`` is the payer's status, or ``cancelled``; ``expires_at`` is the payment deadline;
         ``amount_received`` is what it received less its refunds, ``amount_to_refund`` what it must give back.
         ``needs_attention``: money was received more than an hour ago and is not recorded on the order yet, or still
-        waits for the order's confirmation, its invoice or what follows it (``needs_a_person``).
+        waits for the order's confirmation, its invoice or what follows it, or a refund made more than an hour ago is not
+        recorded or waits for its credit note (``needs_a_person``).
         """
         order = self._liwan_elevated(order)
         cancelled = order.state == 'cancel'

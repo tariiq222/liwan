@@ -36,15 +36,15 @@ class PaymentTransaction(models.Model):
         for prepayment in self.filtered(lambda tx: tx.state == 'done').source_transaction_id.filtered('payment_id.liwan_subscription_id'):
             # Locked first, so an hourly run never marks a refund as due while it is recorded.
             subscription = prepayment.payment_id.liwan_subscription_id._liwan_lock()
-            prepayment._liwan_settle_own_refunds()
+            prepayment._liwan_reconcile_own_refunds()
             subscription._liwan_payment_given_back()
 
-    def _liwan_settle_own_refunds(self):
-        """Reconcile what was given back of this payment with it, then with the other money its subscription holds: Sales records
-        a refund on the newest payment, whose money an invoice may have taken. So only the money kept prepays."""
-        self.ensure_one()
-        refunds = self.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund' and tx.state == 'done').payment_id
-        others = self.payment_id.liwan_subscription_id._liwan_with_fresh_prepayment().liwan_prepayment_line_ids.payment_id
-        for held in (self.payment_id, others):
+    def _liwan_reconcile_own_refunds(self):
+        """Then with the other money the subscription holds: Sales records a refund on the newest payment, whose money an
+        invoice may have taken. So only the money kept prepays."""
+        super()._liwan_reconcile_own_refunds()
+        for tx in self.filtered('sale_order_ids.liwan_subscription_id'):
+            refunds = tx._liwan_done_refunds().payment_id
             if refunds._liwan_open_receivables():
-                (held | refunds)._liwan_open_receivables().reconcile()
+                others = tx.payment_id.liwan_subscription_id._liwan_with_fresh_prepayment().liwan_prepayment_line_ids.payment_id
+                (others | refunds)._liwan_open_receivables().reconcile()

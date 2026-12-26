@@ -80,6 +80,18 @@ class TestPrepayment(ReceiptMoves, DealCase):
         move = self.report_created(subscription, self.subscription_invoice(order, 500.0))
         self.assertEqual(move.amount_residual, 200.0)
 
+    def test_money_refunded_after_the_receivable_account_changed_prepays_nothing(self):
+        order = self.deal('full')
+        self.live_subscription(order)
+        self.pay(order, 300.0)
+        customer = order.partner_id.with_company(self.company)
+        receivable = customer.property_account_receivable_id
+        customer.property_account_receivable_id = receivable.copy({'code': '199996'})
+        self.env['liwan.payments.service']._liwan_record_refund(order, 300.0, 'GW-MOVED')
+        self.subscriptions_of(order).with_user(self.seller)._liwan_end('moved')
+        self.act(self.boss, order.id, 'confirm')
+        self.assertEqual(self.left(self.opened(order)), 0.0)
+
     @mute_logger(LOGGER)
     def test_a_hand_over_that_is_refused_keeps_the_payment_and_is_retried(self):
         order = self.deal('full')

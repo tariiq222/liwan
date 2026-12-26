@@ -10,7 +10,7 @@ from odoo.exceptions import AccessError, LockError
 
 from . import posting_source
 from .fiscal_position import compute_revision
-from .payment_transaction import generated_credit, generated_invoice
+from .payment_transaction import generated_document
 from .posting_gate import PostingRefused, is_period_locked
 from .purchase_tax import expected_fiscal_position
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -169,7 +169,7 @@ def check_conversion(doc):
 
 
 def required(doc):
-    if not enabled(doc):
+    if not enabled(doc) or generated_document(doc):
         return False
     row = policy(doc)
     return row.approval == 'always' or (row.approval == 'above_threshold'
@@ -324,7 +324,7 @@ def post_block(doc):
         posting_day(doc), doc.journal_id, doc._affect_tax_report(), company=doc.company_id,
     ):
         return 'period_locked'
-    if not doc._liwan_posting_kind().policy or not enabled(doc):
+    if not doc._liwan_posting_kind().policy or not enabled(doc) or generated_document(doc):
         return None
     rule = segregation(doc)
     if rule != 'off' and (unknown_creator(doc) or doc.env.uid in creators(doc)):
@@ -354,15 +354,15 @@ def post_block(doc):
 def check_post_right(doc, family):
     """Apply the same live posting grant to booking and undoing a booking.
 
-    A document the gateway settlement generated needs neither the Finance feature nor a grant: a tenant with online payments
-    and no Finance still owes its customer the invoice, whoever brings the payment. The entry of a gateway payment is a system
-    posting kind and never comes here.
+    A document the payment flow generated (``generated_document``) needs neither the Finance feature nor a grant: a tenant with
+    online payments and no Finance still owes its customer the invoice, or the credit note of a refund, whoever brings the
+    money. The entry of a gateway payment is a system posting kind and never comes here.
     """
     env = doc.env
     if _is_root(env.uid):
         return
     access = env['liwan.access.service']
-    if not (generated_invoice(doc) or generated_credit(doc)):
+    if not generated_document(doc):
         env['liwan.entitlement.service'].require('finance.enabled')
         if not access._liwan_has_capability(env.user, f'finance.{family}.post', company=doc.company_id):
             raise AccessError(env._('Posting this document requires its posting permission.'))
@@ -392,10 +392,6 @@ def check_post(doc):
         return
     env = doc.env
     check_post_right(doc, kind.family)
-    if generated_credit(doc):
-        # Payment refund authorization replaces human review only for this new credit.
-        # The enclosing move gate still locks it and enforces the period, VAT and EDI checks.
-        return
     # A registered kind without a provisioned row is a configuration error, never an exemption.
     policy(doc)
     check_conversion(doc)

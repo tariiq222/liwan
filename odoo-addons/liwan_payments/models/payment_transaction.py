@@ -168,15 +168,21 @@ class PaymentTransaction(models.Model):
         return super()._apply_updates(payment_data)
 
     def _create_payment(self, **extra_create_values):
-        """Book the payment on ``_liwan_payment_customer``: the contact may have another customer by now.
+        """Book the payment on ``_liwan_payment_customer``: the contact may have another customer by now. That of a refund goes to
+        the account of the payment it gives back, as its invoice did: the customer's may be another by now. What the caller
+        names wins.
 
         A local workaround over stock Odoo (docs/odoo-update-assessment.md, section 9): stock books a payment on the payer's
         present company. Remove it when ``test_canary_stock_still_books_a_payment_on_the_present_customer`` fails.
         """
+        booked = {}
         customer = self._liwan_payment_customer()
         if customer:
-            extra_create_values = {'partner_id': customer.id, **extra_create_values}
-        return super()._create_payment(**extra_create_values)
+            booked['partner_id'] = customer.id
+        given_back = self.source_transaction_id.payment_id if self.operation == 'refund' else self.payment_id.browse()
+        if given_back.destination_account_id:
+            booked['destination_account_id'] = given_back.destination_account_id.id
+        return super()._create_payment(**{**booked, **extra_create_values})
 
     def _liwan_payment_customer(self):
         """The customer that what this transaction settles or gives back is booked on, or an empty partner.

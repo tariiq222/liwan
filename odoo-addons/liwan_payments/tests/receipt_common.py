@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import NamedTuple
 
@@ -91,6 +92,28 @@ class ReceiptMoves:
         if recorded:
             refund._post_process()
         return refund
+
+    @contextmanager
+    def another_receivable(self, customer):
+        """What is booked on ``customer`` inside this block stands on another receivable account than the rest."""
+        usual = customer.property_account_receivable_id
+        customer.property_account_receivable_id = usual.copy({'code': 'LW.OTHER.RECEIVABLE'})
+        try:
+            yield
+        finally:
+            customer.property_account_receivable_id = usual
+
+    def settle_by_bank(self, invoice):
+        """A bank statement line that brings all ``invoice`` still asks for, matched with it."""
+        line = self.env['account.bank.statement.line'].create({
+            'journal_id': self.paymob.sudo().journal_id.id, 'payment_ref': 'Payout', 'amount': invoice.amount_residual,
+            'partner_id': invoice.commercial_partner_id.id,
+        })
+        _bank, received, _other = line._seek_for_lines()
+        asked = invoice.line_ids.filtered(lambda item: item.display_type == 'payment_term')
+        received.account_id = asked.account_id
+        (received | asked).reconcile()
+        self.assertEqual(invoice.amount_residual, 0.0)
 
     def left_open(self, tx):
         """What the ledger still holds open of the payment of ``tx``."""

@@ -4,8 +4,10 @@ from datetime import timedelta
 from odoo import Command, fields
 from odoo.exceptions import AccessError, LockError
 from odoo.tests import new_test_user, tagged
+from odoo.tools import mute_logger
 
 from .common import LiwanOrderCase, branch_values, company_values
+from .receipt_common import LOGGER, RECEIPT_LOGGER, ReceiptMoves
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_payments.models.order_service import (
     RefundConflict,
@@ -343,6 +345,233 @@ class TestRecordedRefunds(LiwanRefundCase):
                 self.assertLessEqual(gap, 0.01)
                 if gap:
                     self.assertIn('review them with an accountant', order.message_ids[:1].body)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestRefundAlwaysRecorded(ReceiptMoves, LiwanRefundCase):
+    """The outbound payment of a refund is posted whatever becomes of its credit note, which is made once it may be."""
+
+    def setUp(self):
+        super().setUp()
+        self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'True')
+
+    def refund(self, order, amount, reference):
+        return self.env['payment.transaction'].browse(self.record(order, amount, reference).ids)
+
+    def finish(self, refunds):
+        self.service_api._liwan_finish_refund(refunds)
+        self.env.invalidate_all()
+
+    def refuse_notes(self):
+        return self.refuse('account.move', 'action_post', lambda moves: 'out_refund' in moves.mapped('move_type'))
+
+    def cancelled(self, *amounts, **rules):
+        """A cancelled order whose payments of ``amounts`` are all recorded and invoiced as far as the order asked."""
+        self.rules(refund_amounts='any', **rules)
+        order = self.online_order()
+        for amount in amounts:
+            self.captured(order, amount)
+        self.finish_due()
+        self.cancel_by_customer(order, hours_before=30)
+        return order
+
+    def staff_note(self, invoice, amount):
+        note = invoice._reverse_moves([invoice._liwan_reversal_values()])
+        note.invoice_line_ids.filtered(lambda line: line.display_type == 'product').price_unit = amount
+        note.action_post()
+        return note
+
+    def still_open(self, order):
+        """What the ledger holds open of the payments, the refunds and the documents of ``order``: every open item by itself."""
+        payments = order.transaction_ids | order.transaction_ids.child_transaction_ids
+        lines = (payments.payment_id.move_id | order.invoice_ids | self.credit_notes(order)).line_ids
+        lines = lines.filtered(lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted')
+        return sorted(line.amount_residual for line in lines if not line.reconciled)
+
+    def assert_waits(self, order, refunds, amount):
+        """``refunds`` of ``amount`` in all are recorded and wait for a credit note, of which nothing is left."""
+        self.assertEqual(set(refunds.mapped('liwan_invoice_cause')), {'other'})
+        self.assertEqual((sum(refunds.mapped('amount')), set(refunds.payment_id.mapped('payment_type'))), (-amount, {'outbound'}))
+        self.assertLessEqual(set(refunds.payment_id.mapped('state')), {'in_process', 'paid'})
+        self.assertEqual(set(refunds.payment_id.move_id.mapped('state')), {'posted'})
+        self.assertFalse(refunds.invoice_ids | self.credit_notes(order))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_refund_is_recorded_whichever_step_of_its_credit_note_is_refused(self):
+        steps = (
+            ('account.move', '_liwan_reversal'),
+            ('liwan.payments.service', '_liwan_post_order_documents'),
+            ('account.move', 'js_assign_outstanding_line'),
+        )
+        for number, (model, method) in enumerate(steps):
+            with self.subTest(step=method):
+                order = self.cancelled(115.0)
+                invoice = order.invoice_ids
+                refusal = self.refuse(model, method)
+                refund = self.refund(order, 115.0, f'KEPT-{number}')
+                self.assert_waits(order, refund, 115.0)
+                self.assertEqual((order.liwan_refund_due_amount, self.still_open(order)), (0.0, [115.0]))
+                with self.assertRaises(RefundConflict):
+                    self.record(order, 115.0, f'KEPT-{number}')
+                with self.assertRaises(RefundRefused):
+                    self.record(order, 115.0, f'KEPT-{number}-again')
+                self.finish(refund)
+                self.assert_waits(order, refund, 115.0)
+
+                refusal['on'] = False
+                self.finish(refund)
+                note = self.credit_notes(order)
+                self.assertEqual((note.state, note.amount_total, note.reversed_entry_id), ('posted', 115.0, invoice))
+                self.assertIn(invoice.name, note.ref)
+                self.assertEqual((note.transaction_ids, refund.liwan_invoice_cause, self.still_open(order)), (refund, False, []))
+                self.finish(refund)
+                self.assertEqual(self.credit_notes(order), note)
+                self.assertNotIn(note.id, self.mailed)
+
+    def test_a_conflict_is_no_refusal_of_the_credit_note(self):
+        order = self.cancelled(115.0)
+        self.refuse('liwan.payments.service', '_liwan_post_order_documents', error=LockError)
+        with self.assertRaises(LockError), self.env.cr.savepoint():
+            self.record(order, 115.0, 'CONFLICT-1')
+        self.assertEqual((order.liwan_refund_due_amount, order.transaction_ids.child_transaction_ids.ids), (115.0, []))
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_refund_before_any_invoice_leaves_nothing_open(self):
+        for parts in ((115.0,), (15.0, 100.0)):
+            with self.subTest(parts=parts):
+                refusal = self.refuse_invoices()
+                order = self.cancelled(115.0)
+                refusal['on'] = False
+                left = 115.0
+                for part in parts:
+                    refund = self.refund(order, part, f'EARLY-{len(parts)}-{part}')
+                    left -= part
+                    self.assertEqual((refund.liwan_invoice_cause, self.still_open(order)), (False, [-left] if left else []))
+                self.assertFalse(order.invoice_ids | refund.invoice_ids)
+                self.assertEqual(order.liwan_refund_due_amount, 0.0)
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_a_refund_over_two_payments_ends_the_same_when_its_credit_note_was_refused_first(self):
+        ends = []
+        for refused in (False, True):
+            order = self.cancelled(50.0, 65.0)
+            self.assertEqual(self.still_open(order), [])
+            refusal = self.refuse_notes()
+            refusal['on'] = refused
+            refunds = self.refund(order, 100.0, f'SPLIT-{refused}')
+            if refused:
+                self.assert_waits(order, refunds, 100.0)
+                refusal['on'] = False
+                self.finish(refunds[:1])  # One part is enough: the refund is one.
+            notes = self.credit_notes(order)
+            self.assertEqual((set(notes.mapped('state')), set(refunds.mapped('liwan_invoice_cause'))), ({'posted'}, {False}))
+            self.assertTrue(all(note.transaction_ids == refunds for note in notes))
+            ends.append((
+                sorted(refunds.mapped('amount')), sorted(notes.mapped('amount_total')), self.still_open(order), order.liwan_refund_due_amount,
+            ))
+        self.assertEqual(ends[0], ends[1])
+        self.assertEqual((ends[0][0], sum(ends[0][1]), ends[0][2:]), ([-65.0, -35.0], 100.0, ([], 15.0)))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_two_waiting_refunds_are_each_credited_once(self):
+        """Whichever is tried first, and with money no invoice took beside them."""
+        for paid, amounts, credited in (
+            ((115.0,), (50.0, 65.0), [50.0, 65.0]),
+            ((115.0, 115.0), (100.0, 130.0), [15.0, 100.0]),
+        ):
+            for backwards in (False, True):
+                with self.subTest(paid=paid, backwards=backwards):
+                    refusal = self.refuse_notes()
+                    order = self.cancelled(*paid)
+                    refunds = [self.refund(order, amount, f'TWO-{len(paid)}-{backwards}-{amount}') for amount in amounts]
+                    for refund, amount in zip(refunds, amounts):
+                        self.assert_waits(order, refund, amount)
+                    refusal['on'] = False
+                    for refund in reversed(refunds) if backwards else refunds:
+                        self.finish(refund)
+                    self.assertEqual(sorted(self.credit_notes(order).mapped('amount_total')), credited)
+                    self.assertEqual((self.still_open(order), order._liwan_open_invoiced()), ([], 0.0))
+                    self.assertFalse(any(refund.liwan_invoice_cause for refund in refunds[0] | refunds[1]))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_what_the_merchant_keeps_is_never_credited_by_two_waiting_refunds(self):
+        order = self.cancelled(115.0, refund_policy='notice', refund_tiers=[{'notice_hours': 24, 'percent': 50}])
+        refusal = self.refuse_notes()
+        refunds = self.refund(order, 20.0, 'KEEP-1') | self.refund(order, 37.5, 'KEEP-2')
+        refusal['on'] = False
+        self.finish(refunds)
+        self.assertEqual(sorted(self.credit_notes(order).mapped('amount_total')), [20.0, 37.5])
+        self.assertEqual((order.liwan_retained_amount, order._liwan_open_invoiced(), self.still_open(order)), (57.5, 57.5, []))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_money_no_invoice_took_is_matched_at_once_while_the_credit_note_waits(self):
+        """The second payment is not invoiced: the refund that gives it back whole waits only for the note of the first."""
+        order = self.cancelled(115.0, 115.0)
+        refusal = self.refuse_notes()
+        refund = self.refund(order, 230.0, 'LATE-1')
+        self.assert_waits(order, refund, 230.0)
+        self.assertEqual(self.still_open(order), [115.0])
+        refusal['on'] = False
+        self.finish(refund)
+        self.assertEqual((self.credit_notes(order).amount_total, self.still_open(order)), (115.0, []))
+
+    def test_a_part_given_back_of_an_invoiced_payment_takes_the_open_money_of_another(self):
+        self.rules(refund_amounts='any')
+        order = self.online_order()
+        order.order_line.price_unit = 100.0
+        first, second = self.captured(order, 40.0), self.captured(order, 70.0)
+        self.finish_due()
+        self.assertEqual((order.state, self.left_open(first), self.left_open(second)), ('sale', 0.0, 10.0))
+        refund = self.gateway_refund(first, 10.0)
+        self.finish(refund)
+        self.assertEqual((order.liwan_refund_due_amount, refund.liwan_invoice_cause, self.still_open(order)), (0.0, False, []))
+        self.assertFalse(self.credit_notes(order))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_credit_note_staff_posted_meanwhile_is_the_one_of_the_refund(self):
+        for amount in (115.0, 50.0):
+            with self.subTest(amount=amount):
+                refusal = self.refuse_notes()
+                order = self.cancelled(115.0)
+                refund = self.refund(order, amount, f'HAND-{amount}')
+                self.assert_waits(order, refund, amount)
+                refusal['on'] = False
+                note = self.staff_note(order.invoice_ids, amount)
+                self.finish(refund)
+                self.assertEqual((self.credit_notes(order), refund.liwan_invoice_cause), (note, False))
+                self.assertEqual((note.amount_residual, self.still_open(order)), (0.0, []))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_credit_note_staff_posted_for_a_waiting_refund_is_not_taken_by_a_later_one(self):
+        refusal = self.refuse_notes()
+        order = self.cancelled(115.0)
+        first = self.refund(order, 50.0, 'OLDER')
+        refusal['on'] = False
+        by_hand = self.staff_note(order.invoice_ids, 50.0)
+        second = self.refund(order, 65.0, 'NEWER')
+        self.assertEqual((second.invoice_ids.amount_total, second.liwan_invoice_cause), (65.0, False))
+        self.finish(first)
+        self.assertEqual((self.credit_notes(order), first.liwan_invoice_cause), (by_hand | second.invoice_ids, False))
+        self.assertEqual(self.still_open(order), [])
+
+    def test_a_refund_is_booked_on_the_account_of_its_payment(self):
+        order = self.cancelled(115.0)
+        booked = order.transaction_ids.payment_id.destination_account_id
+        self.customer.property_account_receivable_id = booked.copy({'code': '1199001'})
+        refund = self.refund(order, 115.0, 'ACCOUNT-1')
+        self.assertEqual((refund.payment_id.destination_account_id, self.still_open(order)), (booked, []))
+
+    def test_a_refund_without_a_journal_entry_gets_its_credit_note_once(self):
+        order = self.cancelled(115.0)
+        self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
+        self.paymob.sudo().journal_id.inbound_payment_method_line_ids.payment_account_id = False
+        refund = self.refund(order, 115.0, 'NO-ENTRY-1')
+        note = self.credit_notes(order)
+        self.assertFalse(refund.payment_id.move_id)
+        self.assertEqual((note.state, note.amount_total, refund.liwan_invoice_cause), ('posted', 115.0, False))
+        self.assertEqual(note.payment_state, 'in_payment')
+        self.finish(refund)
+        self.assertEqual(self.credit_notes(order), note)
 
 
 @tagged('post_install', '-at_install', 'liwan')
