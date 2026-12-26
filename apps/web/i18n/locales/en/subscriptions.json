@@ -43,8 +43,8 @@
       "customer": "Customer",
       "customerRequired": "Choose the customer.",
       "seller": "Salesperson",
-      "sellerHint": "Left empty, the salesperson is you.",
-      "sellerPlaceholder": "You",
+      "sellerHint": "Left empty, the salesperson is the employee responsible for the customer when they can read subscriptions, otherwise you.",
+      "sellerPlaceholder": "Automatic",
       "plan": "Cycle and founding period",
       "planHint": "How often the subscription is billed and when the first billing day is.",
       "cycle": "Billing cycle",
@@ -200,7 +200,8 @@
         "refund": "Refund",
         "invoice": "Invoice",
         "alert": "Alert",
-        "refund_due": "Refund due"
+        "refund_due": "Refund due",
+        "delivery": "Workspace delivery"
       },
       "trigger": {
         "seller": "Seller",

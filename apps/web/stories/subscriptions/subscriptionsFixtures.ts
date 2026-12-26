@@ -81,6 +81,7 @@ export const subscriptionRows: SubscriptionSummary[] = [
 ]
 
 export const subscriptionLog: SubscriptionLogRow[] = [
+  { id: 4, kind: 'delivery', from_status: 'pending', to_status: 'delivered', old_date: null, new_date: null, detail: null, trigger: 'system', reason: null, user: null, at: '2026-12-20T09:05:00Z', charge_id: null, revision_after: 4 },
   { id: 3, kind: 'founding_end', from_status: null, to_status: null, old_date: '2027-01-01', new_date: '2027-01-15', detail: null, trigger: 'seller', reason: 'العميل طلب أسبوعين إضافيين للتجهيز.', user: seller, at: '2026-12-20T09:00:00Z', charge_id: null, revision_after: 3 },
   { id: 2, kind: 'line', from_status: null, to_status: null, old_date: null, new_date: null, detail: 'LIWAN-CRM: quantity 5 -> 10', trigger: 'seller', reason: 'زيادة عدد المستخدمين.', user: seller, at: '2026-12-19T10:30:00Z', charge_id: null, revision_after: 2 },
   { id: 1, kind: 'created', from_status: null, to_status: 'founding', old_date: null, new_date: null, detail: null, trigger: 'seller', reason: null, user: seller, at: '2026-12-18T08:00:00Z', charge_id: null, revision_after: 1 },

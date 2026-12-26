@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SubscriptionLogRow } from '@liwan/contracts'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
+import { deliveryReasonLabel } from '@/composables/subscriptions/subscriptionsStatus'
 import { SUBSCRIPTION_LOG_PAGE_SIZE, useSubscriptionLog } from '@/composables/subscriptions/useSubscriptions'
 
 // The activity log of a subscription, newest first and paged: what happened (a status move, a date or line change, a payment, an
@@ -16,8 +17,13 @@ const total = computed(() => query.data.value?.total ?? 0)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / SUBSCRIPTION_LOG_PAGE_SIZE)))
 watch(() => props.subscriptionId, () => { page.value = 1 })
 
+const stateLabel = (kind: SubscriptionLogRow['kind'], value: string | null): string => {
+  if (!value) return '—'
+  return kind === 'delivery' ? t(`subscriptions.delivery.${value}`, value) : t(`subscriptions.status.${value}`, value)
+}
+
 const change = (row: SubscriptionLogRow): string | null => {
-  if (row.from_status || row.to_status) return `${row.from_status ? t(`subscriptions.status.${row.from_status}`, row.from_status) : '—'} → ${row.to_status ? t(`subscriptions.status.${row.to_status}`, row.to_status) : '—'}`
+  if (row.from_status || row.to_status) return `${stateLabel(row.kind, row.from_status)} → ${stateLabel(row.kind, row.to_status)}`
   if (row.old_date || row.new_date) return `${row.old_date ? formatDate(row.old_date) : '—'} → ${row.new_date ? formatDate(row.new_date) : '—'}`
   return null
 }
@@ -35,7 +41,10 @@ const change = (row: SubscriptionLogRow): string | null => {
           <bdi dir="ltr" class="ms-auto text-xs tabular-nums text-muted">{{ formatDateTime(row.at) }}</bdi>
         </div>
         <p class="text-sm text-muted">{{ t(`subscriptions.log.trigger.${row.trigger}`) }}<template v-if="row.user"> · {{ row.user.name }}</template></p>
-        <p v-if="row.detail" class="text-sm text-default"><bdi dir="ltr">{{ row.detail }}</bdi></p>
+        <p v-if="row.detail" class="text-sm text-default">
+          <template v-if="row.kind === 'delivery'">{{ deliveryReasonLabel(t, row.detail) }}</template>
+          <bdi v-else dir="ltr">{{ row.detail }}</bdi>
+        </p>
         <p v-if="row.reason" class="whitespace-pre-line text-sm text-default">{{ t('subscriptions.log.reason') }}: {{ row.reason }}</p>
       </li>
     </ul>

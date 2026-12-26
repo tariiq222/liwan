@@ -378,12 +378,18 @@ class LiwanSubscription(models.Model):
                 'user_id': self.env.uid if trigger == 'seller' else False, 'revision_after': self.revision,
             })
 
+    def _liwan_log_delivery(self, before, reason=None):
+        """One ``delivery`` row when ``delivery_state`` is no longer ``before``, with the reason the report carried."""
+        self.ensure_one()
+        if self.delivery_state != before:
+            self._liwan_log('delivery', 'system', detail=reason, from_status=before, to_status=self.delivery_state)
+
     def _liwan_transition(self, to, trigger, reason=None, values=None, charge=None):
         """Move ``status`` to ``to`` along one of the seven legal edges, with the other ``values`` of the same write,
         and log it; any other pair is 409 ``illegal_transition``. Reaching ``ended`` stamps the day and calls the hook. No
         delivery report counts after it, so a retry that is pending then is a failed delivery."""
         self.ensure_one()
-        before = self.status
+        before, delivery_before = self.status, self.delivery_state
         if (before, to) not in LEGAL_EDGES:
             conflict('illegal_transition', f'a {before} subscription cannot become {to}', **{'from': before, 'to': to})
         vals = {'status': to, **(values or {})}
@@ -393,6 +399,7 @@ class LiwanSubscription(models.Model):
                 vals['delivery_state'] = 'failed'
         self._liwan_write(vals)
         self._liwan_log('status', trigger, reason, from_status=before, to_status=to, charge=charge)
+        self._liwan_log_delivery(delivery_before)
         if to == 'ended':
             self._liwan_on_ended()
             self._liwan_notify('ended', self.ended_on)

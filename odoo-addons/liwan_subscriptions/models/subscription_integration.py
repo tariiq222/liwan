@@ -75,7 +75,9 @@ class LiwanSubscriptionIntegration(models.Model):
         values = {'delivery_state': state, 'delivery_reason': reason or False, 'delivery_reported_at': reported}
         if workspace_url:
             values['workspace_url'] = workspace_url
+        before = self.delivery_state
         self._liwan_write(values)
+        self._liwan_log_delivery(before, reason)
         return {'applied': True, 'revision': self.revision}
 
     def _liwan_follow_delivery_clock(self):

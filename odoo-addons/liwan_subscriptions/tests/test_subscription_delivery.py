@@ -21,6 +21,35 @@ class TestDeliveryReport(SubscriptionEventsCase):
     def updates(self, subscription):
         return [item['data'] for item in self.events(subscription) if item['type'] == 'subscription.updated']
 
+    def delivery_rows(self, subscription):
+        return [
+            (row.from_status, row.to_status, row.trigger, row.detail, row.revision_after)
+            for row in subscription.log_ids.sorted('id') if row.kind == 'delivery'
+        ]
+
+    def test_each_change_of_the_delivery_state_writes_one_log_row(self):
+        subscription = self.make()
+        subscription._liwan_apply_delivery('failed', self.at(10), reason='no capacity')
+        subscription._liwan_apply_delivery('failed', self.at(11), reason='still no capacity')
+        subscription._liwan_apply_delivery('delivered', self.at(5))
+        rows = [('pending', 'failed', 'system', 'no capacity', 2)]
+        self.assertEqual(self.delivery_rows(subscription), rows)
+        subscription._liwan_apply_delivery('delivered', self.at(12))
+        self.assertEqual(self.delivery_rows(subscription), [*rows, ('failed', 'delivered', 'system', False, 3)])
+
+    def test_ending_logs_the_failed_delivery_only_when_the_state_changes(self):
+        retried, failed = self.make(), self.make()
+        for subscription in (retried, failed):
+            subscription._liwan_apply_delivery('failed', self.at())
+        retried._liwan_apply_delivery('pending', self.at(1))
+        for subscription in (retried, failed):
+            subscription._liwan_end('over')
+        self.assertEqual(
+            self.delivery_rows(retried)[-1], ('pending', 'failed', 'system', False, retried.revision),
+        )
+        self.assertEqual(len(self.delivery_rows(retried)), 3)
+        self.assertEqual(len(self.delivery_rows(failed)), 1)
+
     def test_a_delivery_report_changes_the_state_bumps_once_and_emits_updated(self):
         subscription = self.make()
         answer = subscription._liwan_apply_delivery('delivered', self.at(), workspace_url=WORKSPACE)

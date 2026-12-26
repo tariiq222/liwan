@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Subscription } from '@liwan/contracts'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
-import { SUBSCRIPTION_DELIVERY_REASONS, SUBSCRIPTION_DELIVERY_TONE } from '@/composables/subscriptions/subscriptionsStatus'
+import { deliveryReasonLabel, SUBSCRIPTION_DELIVERY_TONE } from '@/composables/subscriptions/subscriptionsStatus'
 
 // Where the customer's workspace stands (the delivery state the delivery side reported, the reason while it is held or failed, the chosen address until the
 // workspace exists and the link to it after) and whether a payment would be refunded today, with the reason the server gives. A failed
@@ -11,12 +11,7 @@ const props = defineProps<{ subscription: Pick<Subscription, 'delivery_state' | 
 const { t } = useI18n()
 // A link is shown only when it is an https address: the delivery side reports one, and anything else is plain text.
 const workspaceLink = computed(() => props.subscription.workspace_url?.startsWith('https://') ? props.subscription.workspace_url : null)
-const reason = computed(() => {
-  const code = props.subscription.delivery_reason
-  if (!code) return null
-  const known = SUBSCRIPTION_DELIVERY_REASONS.find(value => value === code)
-  return known ? t(`subscriptions.delivery.reasons.${known}`) : t('subscriptions.delivery.reasons.unknown', { code })
-})
+const reason = computed(() => props.subscription.delivery_reason ? deliveryReasonLabel(t, props.subscription.delivery_reason) : null)
 </script>
 
 <template>
