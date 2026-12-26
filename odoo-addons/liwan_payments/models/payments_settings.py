@@ -12,6 +12,7 @@ from .refund_policy import (
     DEFAULT_POLICY,
     REFUND_AMOUNTS,
 )
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 # Inclusive (min, max) minutes an unpaid online order may hold what it sells; the CHECK and the API parser read it.
 EXPIRY_RANGE = (5, 1440)
@@ -111,15 +112,31 @@ class LiwanPaymentsSettings(models.Model):
             raise AccessError(self.env._('forbidden'))
 
     @api.model
+    def _liwan_tenant_env(self):
+        """The elevated environment of what is one for the whole tenant: the one whitelisted stock parameter, which is
+        system-only, and whether any company is registered for VAT."""
+        return self.sudo().env
+
+    @api.model
     def _liwan_invoices_when_paid(self):
         """Whether stock invoices and posts a paid online order at once (one value for the whole tenant).
 
         Read by the server when it decides; no capability is needed to know it.
         """
-        # ir.config_parameter is system-only; this reads the one whitelisted key.
-        return str2bool(self.env['ir.config_parameter'].sudo().get_param(AUTOMATIC_INVOICE, 'False'))
+        return str2bool(self._liwan_tenant_env()['ir.config_parameter'].get_param(AUTOMATIC_INVOICE, 'False'))
 
     @api.model
     def _liwan_set_invoice_when_paid(self, value):
+        """Set the tenant's choice, after the capability check. It cannot be switched off while a company is registered for VAT:
+        an advance the company received owes a tax invoice."""
         self._liwan_require_tenant_manager()
-        self.env['ir.config_parameter'].sudo().set_param(AUTOMATIC_INVOICE, 'True' if value else 'False')
+        if not value and self._liwan_tenant_env()['res.company'].search_count([('liwan_vat_registered', '=', True)], limit=1):
+            code = 'invoice_when_paid_required'
+            raise LiwanAccessRule(
+                code, self.env._("A company registered for VAT invoices every online payment it receives."), field='invoice_when_paid',
+            )
+        self._liwan_write_invoice_when_paid(value)
+
+    @api.model
+    def _liwan_write_invoice_when_paid(self, value):
+        self._liwan_tenant_env()['ir.config_parameter'].set_param(AUTOMATIC_INVOICE, 'True' if value else 'False')

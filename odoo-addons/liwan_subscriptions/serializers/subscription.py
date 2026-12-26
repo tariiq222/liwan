@@ -139,18 +139,19 @@ def dump_log_row(row):
 
 
 def parse_filters(args):
-    """The search domain of the list's query arguments: ``status``, ``customer_id`` and ``q``."""
+    """The search domain of the list's query arguments: ``status``, ``customer_id``, ``seller_id`` and ``q``."""
     domain = []
     status = args.get('status')
     if status is not None:
         if status not in STATUSES:
             raise ApiError(422, 'invalid', f'status must be one of {STATUSES}', field='status')
         domain.append(('status', '=', status))
-    customer = args.get('customer_id')
-    if customer is not None:
-        if not customer.isdecimal() or int(customer) < 1:
-            raise ApiError(422, 'invalid', 'customer_id must be a positive integer', field='customer_id')
-        domain.append(('partner_id', '=', int(customer)))
+    for param, field in (('customer_id', 'partner_id'), ('seller_id', 'user_id')):
+        raw = args.get(param)
+        if raw is not None:
+            if not raw.isdecimal() or int(raw) < 1:
+                raise ApiError(422, 'invalid', f'{param} must be a positive integer', field=param)
+            domain.append((field, '=', int(raw)))
     query = args.get('q')
     if query:
         domain += ['|', '|', ('reference', 'ilike', query), ('external_ref', 'ilike', query), ('partner_id.name', 'ilike', query)]

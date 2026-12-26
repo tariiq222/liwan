@@ -20,6 +20,7 @@ const messages = {
   'ai.thread.you': 'أنت', 'ai.thread.assistant': 'المساعد', 'ai.thread.records': 'المصادر',
   'ai.context.chip': 'من صفحة: {page}', 'ai.context.pages.project': 'مشروع',
   'ai.limits.balanceEmpty': 'نفد الرصيد', 'ai.limits.renewsAt': 'يُستأنف العمل في {at}.',
+  'ai.withheld.message': 'حُجب من رسالتك', 'ai.withheld.tool': 'حُجب من القراءة',
   'ai.composer.stop': 'إيقاف', 'ai.composer.send': 'إرسال', 'ai.composer.sending': 'جارٍ الإرسال…',
 }
 const globals = { resolveComponent: () => DEFAULT_STUBS.NuxtLink!, useI18n: () => ({ t: fakeT(messages), te: (key: string) => key in messages }), useAccess: () => ({ can: () => false }), useToast: () => ({ add: () => {} }) }
@@ -63,6 +64,13 @@ describe('AiRecordCards', () => {
     expect(html.match(/<a /g)).toHaveLength(2)
     expect(html).toMatch(/>1<\/span><span[^>]*>بوابة العملاء</)
     expect(html).toMatch(/>3<\/span><span[^>]*>فاتورة</)
+  })
+})
+
+describe('AiWithheldLine', () => {
+  it('says whether the message or a read was withheld', async () => {
+    expect(await render('AiWithheldLine', { source: 'message' })).toContain('حُجب من رسالتك')
+    expect(await render('AiWithheldLine', { source: 'tool' })).toContain('حُجب من القراءة')
   })
 })
 

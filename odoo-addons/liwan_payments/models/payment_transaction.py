@@ -219,12 +219,12 @@ class PaymentTransaction(models.Model):
         """
         self.ensure_one()
         invoice = self.invoice_ids
-        # In memory: the link the customer paid from may have been replaced or revoked meanwhile.
-        statement = self.env['liwan.payments.statement'].new({
-            'partner_id': invoice._liwan_customer().id, 'company_id': invoice.company_id.root_id.id,
-        })
         try:
             with self.env.cr.savepoint():
+                # In memory: the link the customer paid from may have been replaced or revoked meanwhile.
+                statement = self.env['liwan.payments.statement'].new({
+                    'partner_id': invoice._liwan_customer().id, 'company_id': invoice.company_id.root_id.id,
+                })
                 self.env['liwan.payments.service']._liwan_statement_apply_credit(statement, invoice, self.liwan_statement_credit)
         except (ConcurrencyError, OperationalError):
             raise
@@ -296,9 +296,9 @@ class PaymentTransaction(models.Model):
         """Confirm, record and reconcile these settled transactions now, as stock's status poll does.
 
         This does not depend on the post-processing cron, which stock switches off with the last active
-        gateway. A failure is logged and handed to that cron, switched back on if needed (stock retries
-        for four days); the payment itself stays recorded. With ``lock_timeout_ms`` a row another
-        transaction holds (the invoice being posted, say) is waited for only that long.
+        gateway. A failure undoes the whole recording, the payment entry included; it is logged and handed to that cron,
+        switched back on if needed. Stock gives up after four days, ``_liwan_cron_finish_due_invoices`` never does. With
+        ``lock_timeout_ms`` a row another transaction holds (the invoice being posted, say) is waited for only that long.
         """
         for tx in self:
             if tx.is_post_processed or tx.state not in ('authorized', 'done'):

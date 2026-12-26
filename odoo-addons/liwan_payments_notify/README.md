@@ -39,7 +39,8 @@ invoice issued for an online payment and defines no model, route, capability or 
 - An invoice another transaction holds is left to the next run, and the flag is read again under the lock.
 - An invoice reset to draft: its mail that has not left is cancelled and the flag cleared, so it is mailed again after its
   next posting. When the mail had left, the invoice stays sent.
-- Stock's cron looks only at payments whose last change is within two days.
+- Stock's cron looks only at payments whose last change is within two days. The hourly cron of `liwan_payments` offers what is
+  still not mailed for 30 days (its README, "An invoice that could not be mailed at once").
 
 ## One run
 

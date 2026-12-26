@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as settingsSections from '../../../composables/nav/settingsSections'
 import * as shellModules from '../../../composables/nav/shellModules'
@@ -188,18 +188,13 @@ describe('SettingsMobileNav', () => {
     expect(coreOnlyHtml).not.toContain('settings.domains.groups.apps')
     expect(coreOnlyHtml).not.toContain('settings-mobile-nav-billing')
 
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const saasHtml = await renderMobileNav({
-        identity: { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage'] },
-        path: '/subscription/invoices',
-      })
-      expect(saasHtml).toContain('data-testid="settings-mobile-nav-billing"')
-      expect(saasHtml).toMatch(/label="settings\.domains\.billing\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
-      expect(saasHtml).toMatch(/data-testid="settings-mobile-nav-billing"[^>]*data-active="true"/)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    const saasHtml = await renderMobileNav({
+      identity: { customerCommercialEnabled: true, role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage'] },
+      path: '/subscription/invoices',
+    })
+    expect(saasHtml).toContain('data-testid="settings-mobile-nav-billing"')
+    expect(saasHtml).toMatch(/label="settings\.domains\.billing\.title"[^>]*data-testid="settings-mobile-page-trigger"/)
+    expect(saasHtml).toMatch(/data-testid="settings-mobile-nav-billing"[^>]*data-active="true"/)
   })
 
   it('disables triggers before hydration, toggles SettingsSearch on click, and renders nothing without visible domains', async () => {

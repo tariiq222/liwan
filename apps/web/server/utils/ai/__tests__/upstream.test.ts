@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { odooJson, readSse } from '../upstream'
 
 const transport = vi.hoisted(() => vi.fn())
+const admission = vi.hoisted(() => vi.fn(async () => undefined as void))
+// Admission is a stand-in here; the apiSessionAdmission suites run the real one on the AI routes.
+vi.mock('../../apiSessionAdmission', () => ({ requireRequestSession: admission }))
 vi.mock('../../tenantTransport', () => ({ tenantTransport: transport }))
 vi.mock('../../tenantRequest', () => ({ tenantUpstreamHeaders: () => ({ host: 'a.example.test' }) }))
 
@@ -138,6 +141,19 @@ describe('release write fencing', () => {
     transport.mockReset().mockResolvedValue(new Response('{"ok":true}', { status: 200 }))
   })
   const event = (permit?: <T>(action: () => Promise<T>) => Promise<T>) => ({ node: { req: { headers: { cookie: 'session_id=s1' } }, res: { once: () => undefined } }, context: { liwanRelease: { releaseId: 'r1', poolId: 'blue', routeRevision: 3, fence: 8, aiUrl: 'http://ai-blue.test', aiStateVersion: '1' }, liwanReleaseWritePermit: permit } }) as never
+  it('admits the session before it asks for the permit, and a refused admission takes none', async () => {
+    const order: string[] = []
+    const permit = async <T>(action: () => Promise<T>): Promise<T> => { order.push('lease'); return action() }
+    admission.mockImplementationOnce(async () => { order.push('admission') })
+    await odooJson(event(permit), 'POST', '/api/v1/tasks/7/transition', { body: {} })
+    expect(order).toEqual(['admission', 'lease'])
+    transport.mockClear()
+    const refusal = Object.assign(new Error('refused'), { statusCode: 429, data: { code: 'rate_limited' } })
+    admission.mockRejectedValueOnce(refusal)
+    await expect(odooJson(event(permit), 'POST', '/api/v1/tasks/7/transition', { body: {}, signal: null })).rejects.toBe(refusal)
+    expect(order).toEqual(['admission', 'lease'])
+    expect(transport).not.toHaveBeenCalled()
+  })
   it('refuses ordinary and claimed writes before dispatch when the durable permit is absent', async () => {
     for (const signal of [undefined, null]) {
       await expect(odooJson(event(), 'POST', '/api/v1/tasks/7/transition', { body: {}, signal })).rejects.toMatchObject({ statusCode: 503 })

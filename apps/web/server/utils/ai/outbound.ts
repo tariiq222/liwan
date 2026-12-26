@@ -1,31 +1,32 @@
 /**
  * The outbound data policy's content scan (spec 2026-11-04 §6.12, layer 2). Before a user message, a tool result or a
- * submitted draft leaves this server for the AI service, every value with a fixed shape that the policy covers is replaced:
+ * submitted draft leaves this server for the AI service, every sentence that carries a sensitive term is withheld whole
+ * (`sensitiveTerms.ts`, nothing restores it), and then every value with a fixed shape that the policy covers is replaced:
  * identity and iqama numbers, IBANs and card numbers by a marker naming their kind (they never come back), phone numbers and
  * emails by a token that carries the value encrypted under a key only this server holds. On the way back (the streamed
  * answer, a tool call's input, a run's history) every token this server issued is replaced by its value again, so the user and
  * the tools see the real number while the provider and the AI service never do. Layer 1 (the tool registry in Odoo) already
  * refuses tools that expose blocked fields; this scan catches the same values inside free text, whatever the provider or key.
  *
- * The patterns live in `shared/utils/sensitiveValues.ts`, which `odoo-addons/liwan_platform/outbound_scan.py` ports for the
+ * The value patterns live in `shared/utils/sensitiveValues.ts`, which `odoo-addons/liwan_platform/outbound_scan.py` ports for the
  * knowledge text Odoo indexes; it has no token key, so there every kind is withheld with its marker.
  */
 import { createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createError, type H3Event } from 'h3'
 import type { Owner } from './upstream'
-import { findSensitiveSpans, mapStrings, WITHHELD, type ScannedKind, type ScannedSpan } from '../../../shared/utils/sensitiveValues'
+import { findSensitiveSpans, mapStrings, replaceSpans, WITHHELD, type ScannedKind, type Span } from '../../../shared/utils/sensitiveValues'
+import { withholdSentences } from './sensitiveTerms'
 
 type TokenKind = Extract<ScannedKind, 'phone' | 'email'>
 
 /**
- * Every covered value of `text`, ascending and non-overlapping. A token this server issued is left as it is; anything that
- * only looks like one (a forged `[phone:…]` around an ID number) is scanned like any other text.
+ * Every token of `text` this server issued, ascending: both scans leave it as it is. Anything that only looks like one (a
+ * forged `[phone:…]` around an ID number) is scanned like any other text.
  */
-function findSpans(text: string, key: TokenKey): ScannedSpan[] {
-  const issued = [...text.matchAll(TOKEN)]
+function issuedTokens(text: string, key: TokenKey): Span[] {
+  return [...text.matchAll(TOKEN)]
     .filter(([, kind, payload]) => valueOf(key, kind as TokenKind, payload!) !== null)
     .map(match => ({ start: match.index, end: match.index + match[0].length }))
-  return findSensitiveSpans(text, issued)
 }
 
 // --- Tokens -------------------------------------------------------------------------------------------------------------
@@ -100,19 +101,21 @@ function valueOf(key: TokenKey, kind: TokenKind, payload: string): string | null
 
 // --- Outbound and back --------------------------------------------------------------------------------------------------
 
-/** One text as it may leave: identity numbers, IBANs and card numbers withheld for good, phone numbers and emails as tokens. */
+const withholdTerms = (text: string, key: TokenKey): string => withholdSentences(text, issuedTokens(text, key))
+
+/**
+ * One text as it may leave: sentences with a sensitive term, identity numbers, IBANs and card numbers withheld for good,
+ * phone numbers and emails as tokens.
+ */
 export function protectText(text: string, key: TokenKey): string {
-  const spans = findSpans(text, key)
-  if (spans.length === 0) return text
-  const parts: string[] = []
-  let cursor = 0
-  for (const { start, end, kind } of spans) {
-    const replacement = kind === 'phone' || kind === 'email' ? tokenFor(key, kind, text.slice(start, end)) : WITHHELD[kind]
-    parts.push(text.slice(cursor, start), replacement)
-    cursor = end
-  }
-  parts.push(text.slice(cursor))
-  return parts.join('')
+  const allowed = withholdTerms(text, key)
+  const spans = findSensitiveSpans(allowed, issuedTokens(allowed, key))
+  if (spans.length === 0) return allowed
+  const replaced = replaceSpans(allowed, spans, ({ start, end, kind }) => (
+    kind === 'phone' || kind === 'email' ? tokenFor(key, kind, allowed.slice(start, end)) : WITHHELD[kind]
+  ))
+  // A term glued to an email by a soft hyphen reads as one word with it, and shows only once the token stands there.
+  return withholdTerms(replaced, key)
 }
 
 /** Whether `text` holds a token, whole or cut: it reads as its value for the one user it was issued to, and for nobody else. */

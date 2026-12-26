@@ -16,6 +16,7 @@ export function isOnboardable(journal: Pick<ZatcaJournal, 'onboarded' | 'renewab
 export const ZATCA_JOURNAL_TONE: Record<ZatcaJournal['state'], StatusTone> = {
   not_started: 'neutral',
   compliance_checked: 'info',
+  test_link: 'warning',
   onboarded: 'success',
 }
 

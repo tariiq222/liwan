@@ -700,6 +700,8 @@ class BringupTest(unittest.TestCase):
         source = (HERE / 'bringup.py').read_text(encoding='utf-8')
         self.assertIsNone(re.search(r"(==|!=|\bin\b)\s*\(?['\"](staging|production)['\"]", source))
         self.assertIsNone(re.search(r"environment\s*(==|!=)", source))
+        # The one exception, stated beside its constant: a test installation is known by its name alone.
+        self.assertEqual(['ZATCA_TEST_ENVIRONMENTS'], re.findall(r'(\w+)\.\w*match\(ctx\.environment\)', source))
 
     def test_paths_default_to_the_release_command_paths(self):
         paths = Paths()
@@ -1646,6 +1648,27 @@ class PostRunTest(unittest.TestCase):
                 host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
                 self.assertEqual(expected, statuses(run(host)[1])['shared-db-passwords'])
 
+    def test_optional_twilio_verify_values_are_checked_together_without_exposing_them(self):
+        settings = {'LIWAN_TWILIO_VERIFY_SERVICE_SID': 'VA' + 'a' * 32,
+                    'LIWAN_TWILIO_VERIFY_API_KEY_SID': 'SK' + 'b' * 32,
+                    'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': 'c' * 32}
+        for field, value in ((None, ''), *[(key, '') for key in settings],
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SECRET', 'REPLACE_WITH_SECRET'),
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SECRET', 'مثال'),
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SECRET', 'replace_with_secret'),
+                             ('LIWAN_TWILIO_VERIFY_SERVICE_SID', 'VA/other'),
+                             ('LIWAN_TWILIO_VERIFY_API_KEY_SID', 'AC' + 'e' * 32)):
+            with self.subTest(field=field, valid=field is None):
+                values = settings if field is None else {**settings, field: value}
+                host = seeded_host()
+                text = SHARED_TEXT + ''.join(f'{key}={val}\n' for key, val in values.items())
+                host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
+                _, lines = run(host)
+                self.assertEqual(statuses(lines)['shared-required-values'], 'MISSING' if field else 'ok')
+                if field:
+                    self.assertIn(field, ' '.join(lines))
+                self.assertNotIn('c' * 32, ' '.join(lines))
+
     def test_required_operator_values_must_be_filled_in(self):
         for name, key, text, expected in (
                 ('all set', None, SHARED_TEXT, 'ok'),
@@ -1699,6 +1722,34 @@ class PostRunTest(unittest.TestCase):
                 self.assertEqual(expected, statuses(lines)['shared-required-values'])
                 self.assertNotIn(SECRET_RING, ' '.join(lines))
                 self.assertNotIn(extended, ' '.join(lines))
+
+    def test_zatca_test_documents_are_refused_outside_staging_wherever_they_are_set(self):
+        key = 'LIWAN_ZATCA_TEST_DOCUMENTS'
+        line = f'{key}=1\n'
+        for name, environment, policy, shared, config, process, expected in (
+                ('production, empty', 'production', 'explicit', f'{key}=\n', '', {}, 'ok'),
+                ('production, shared file', 'production', 'explicit', line, '', {}, 'MISSING'),
+                ('production, another value', 'production', 'explicit', f'{key}=0\n', '', {}, 'MISSING'),
+                ('production, release config', 'production', 'explicit', '', line, {}, 'MISSING'),
+                ('production, process environment', 'production', 'explicit', '', '', {key: '1'}, 'MISSING'),
+                ('production, shared file with empty overrides', 'production', 'explicit', line, f'{key}=\n', {key: ''}, 'MISSING'),
+                ('production, release config with empty process value', 'production', 'explicit', '', line, {key: ''}, 'MISSING'),
+                ('production, process value with empty release config', 'production', 'explicit', '', f'{key}=\n', {key: '1'}, 'MISSING'),
+                ('production that follows the highest tag', 'production', 'highest', line, '', {}, 'MISSING'),
+                ('the host of the vendor workspace', 'production-liwan', 'highest', line, '', {}, 'MISSING'),
+                ('a name that only looks like staging', 'stagingold', 'highest', line, '', {}, 'MISSING'),
+                ('staging, shared file', 'staging', 'highest', line, '', {}, 'ok'),
+                ('staging, process environment', 'staging', 'highest', '', '', {key: '1'}, 'ok'),
+                ('another staging, whatever its tag policy', 'staging-x86', 'explicit', line, '', {}, 'ok')):
+            with self.subTest(name), mock.patch.dict(os.environ, process):
+                host = seeded_host()
+                host.files[f'/etc/liwan-release/{environment}.env'] = regular(0o600, text=CONFIG_TEXT + config)
+                host.files[f'{SRV}/shared.env'] = regular(
+                    0o600, text=f'{SHARED_TEXT}LIWAN_RELEASE_TAG_POLICY={policy}\n{shared}')
+                out = io.StringIO()
+                bringup.main(['--environment', environment], out=out, host=host)
+                self.assertEqual(expected, statuses(out.getvalue().splitlines())['shared-required-values'])
+                self.assertEqual(expected == 'MISSING', f'{key} is set' in out.getvalue())
 
     def test_process_ring_overrides_are_included_in_preflight(self):
         host = seeded_host()

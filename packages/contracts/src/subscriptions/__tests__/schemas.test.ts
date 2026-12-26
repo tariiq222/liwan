@@ -14,6 +14,8 @@ import {
   WorkspaceSlugSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
+  SubscriptionListQuerySchema,
+  SubscriptionLogRowSchema,
   SubscriptionReasonBodySchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
@@ -234,5 +236,22 @@ describe('the session record', () => {
 
   it('names the twenty events a seller\'s bell can carry', () => {
     expect(SubscriptionNoticeEventSchema.options).toHaveLength(20)
+  })
+
+  it('parses a delivery log row', () => {
+    const row = {
+      id: 4, kind: 'delivery', from_status: 'pending', to_status: 'failed',
+      old_date: null, new_date: null, detail: 'founding_failed', trigger: 'system',
+      reason: null, user: null, at: '2026-12-21T09:00:00Z', charge_id: null, revision_after: 2,
+    }
+    expect(SubscriptionLogRowSchema.parse(row)).toEqual(row)
+  })
+
+  it('accepts seller_id in the list query and refuses a non-positive value', () => {
+    expect(SubscriptionListQuerySchema.parse({ customer_id: 2, seller_id: 7 })).toEqual({ customer_id: 2, seller_id: 7 })
+    for (const bad of [0, -1, 1.5]) {
+      expect(SubscriptionListQuerySchema.safeParse({ customer_id: bad }).success, `customer_id ${bad}`).toBe(false)
+      expect(SubscriptionListQuerySchema.safeParse({ seller_id: bad }).success, `seller_id ${bad}`).toBe(false)
+    }
   })
 })

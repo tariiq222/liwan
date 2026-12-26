@@ -97,17 +97,14 @@ class SaleOrder(models.Model):
             'to_invoice': money(to_invoice), 'paid': money(max(paid, 0.0)),
         }
 
-    def _liwan_open_receivables(self, currency):
-        """The posted customer invoices of this order that still owe something, in ``currency``, oldest first.
+    def _liwan_invoice_owed(self):
+        """A staff order follows its billing plan: it owes the room the plan has, whatever the gateway received of it, since
+        finance may have billed it, and been paid, another way."""
+        return self._liwan_invoice_figures()['to_invoice'] if self.liwan_staff_document else super()._liwan_invoice_owed()
 
-        A final invoice of a staff order is posted by finance like any other, so what a receipt settles is what the
-        ledger still holds on this order, not what an origin text says.
-        """
-        self.ensure_one()
-        return self.invoice_ids.filtered(
-            lambda move: move.state == 'posted' and move.move_type == 'out_invoice'
-            and move.currency_id == currency and move.currency_id.compare_amounts(move.amount_residual, 0.0) > 0,
-        ).sorted('id')
+    def _liwan_invoices_receipts(self):
+        """The receipts of a staff order are billed by its plan, one that came before the confirmation included."""
+        return self.liwan_staff_document or super()._liwan_invoices_receipts()
 
     def _liwan_draft_deposits(self):
         """The deposit invoices of this order that are still drafts: a final invoice must not deduct one of those."""
@@ -202,7 +199,7 @@ class LiwanSalesBilling(models.AbstractModel):
     def _liwan_settle(self, transactions):
         """Bill each staff order of ``transactions`` once for the receipt that just settled it.
 
-        The stock invoicing hook of ``payment.transaction._invoice_sale_orders`` calls it (with ``sale.automatic_invoice``
+        The invoicing hook ``payment.transaction._liwan_make_order_invoices`` calls it (with ``sale.automatic_invoice``
         on) instead of stock's own decision for these orders, which bills again what an invoice already carries. The order
         row is locked before any figure is read, then its invoices in id order. The receipt settles the posted
         receivables first; a draft invoice reserves its amount and is left as it is; what is left uncovered may become a
@@ -217,20 +214,24 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_apply(self, order, transaction):
-        """The invoices ``transaction`` settles or earns on the confirmed ``order``: receivables first, then what is left."""
+        """The invoices ``transaction`` settles or earns on the confirmed ``order``: receivables first, then what is left.
+
+        Only what is still open of this receipt counts: a part may have gone back, or paid an invoice, before a late run bills it.
+        """
         currency = order.currency_id
         receipt = currency.round(transaction.currency_id._convert(
-            transaction.amount, currency, order.company_id, fields.Date.context_today(self),
+            transaction._liwan_open_amount(), currency, order.company_id, fields.Date.context_today(self),
         ))
         if currency.compare_amounts(receipt, 0.0) <= 0:
             return self.env['account.move']
         invoices, uncovered = self._liwan_settle_receivables(order, transaction, receipt)
-        room = order._liwan_invoice_figures()['to_invoice']
+        room = order._liwan_invoice_owed()
         if currency.compare_amounts(room, 0.0) <= 0:
             # A draft invoice claims the room; linking it would post an invoice finance has not reviewed, so the
-            # receipt stays unapplied until finance posts that invoice and reconciles it there.
+            # receipt waits until finance posts that invoice, and is matched with it then.
             return invoices
-        if order._is_paid() and order.invoice_status == 'to invoice' and not order._liwan_draft_deposits():
+        paid_whole = currency.compare_amounts(order._liwan_received(), order.amount_total) >= 0
+        if paid_whole and order.invoice_status == 'to invoice' and not order._liwan_draft_deposits():
             # The receipt pays the order whole: the final invoice of the manual plan, deducting the posted deposits.
             return invoices | self._liwan_draft_invoice(order, {'method': FINAL})
         if currency.compare_amounts(uncovered, 0.0) <= 0:
@@ -239,11 +240,16 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_settle_receivables(self, order, transaction, receipt):
-        """The posted receivables ``receipt`` settles, in id order, and the part of it they do not cover."""
+        """The posted receivables ``receipt`` settles, in id order, and the part of it they do not cover.
+
+        A final invoice of a staff order is posted by finance like any other, so what a receipt settles is what the ledger
+        still holds on this order, not what an origin text says; an invoice another payment paid without a journal entry is
+        settled already.
+        """
         currency = order.currency_id
         left = receipt
         settled = self.env['account.move']
-        for invoice in order._liwan_open_receivables(transaction.currency_id):
+        for invoice in transaction._liwan_payable_invoices():
             if currency.compare_amounts(left, 0.0) <= 0:
                 break
             settled |= invoice

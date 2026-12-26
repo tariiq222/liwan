@@ -206,7 +206,7 @@ export const SubscriptionNoticeEventSchema = z.enum([
 
 export const SubscriptionLogKindSchema = z.enum([
   'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
-  'void', 'refund', 'invoice', 'alert', 'refund_due',
+  'void', 'refund', 'invoice', 'alert', 'refund_due', 'delivery',
 ])
 
 export const SubscriptionLogRowSchema = z.object({
@@ -227,10 +227,11 @@ export const SubscriptionLogRowSchema = z.object({
 
 export const SubscriptionLogListSchema = z.object({ items: z.array(SubscriptionLogRowSchema), total: Count }).strict()
 
-/** Query of `GET /api/v1/subscriptions`: `status`, `customer_id`, `q`, and the shared `limit`/`offset` paging. */
+/** Query of `GET /api/v1/subscriptions`: `status`, `customer_id`, `seller_id`, `q`, and the shared `limit`/`offset` paging. */
 export const SubscriptionListQuerySchema = z.object({
   status: SubscriptionStatusSchema.optional(),
   customer_id: Id.optional(),
+  seller_id: Id.optional(),
   q: z.string().optional(),
   limit: z.number().int().min(1).optional(),
   offset: z.number().int().min(0).optional(),

@@ -38,8 +38,13 @@ function engineSolution() {
   return { schema_version: 3, descriptor_grammar: 'limit:key | limit:key:<int> | boolean:key', id: 'engine_fixture', name: 'Engine fixture', industry: 'none',
     base_modules: ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations'], tiers }
 }
+/**
+ * Publishes the engine fixture catalog. Its core has fewer features than a release file's, and every billing-source subscription
+ * that has not ended has the core: the ones an earlier suite left in the shared database are ended, or they would refuse the release.
+ */
 export async function setup(pool: Pool) {
   await migrate(pool)
+  await pool.query(`UPDATE billing_source_subscriptions SET snapshot=jsonb_set(snapshot,'{status}','"ended"') WHERE status <> 'ended'`)
   const solution = engineSolution()
   const version = `commercial-${randomUUID()}`
   await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)", [randomUUID(), version, solution, createHash('sha256').update(JSON.stringify(solution)).digest('hex')])

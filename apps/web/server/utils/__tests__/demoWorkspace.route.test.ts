@@ -217,15 +217,20 @@ describe('POST /api/commercial/demo/enter', () => {
   })
 })
 
-const session = { cookie: `session_id=demo-envelope; __Host-liwan_csrf=${CSRF}`, origin: `https://${demo.host}`, 'x-liwan-csrf': CSRF }
+const session = { cookie: '', origin: `https://${demo.host}`, 'x-liwan-csrf': CSRF }
+let visitors = 0
+/** A visitor whose session the web server has not seen yet; the next quote is theirs. */
+const newVisitor = () => { session.cookie = `session_id=demo-${++visitors}; __Host-liwan_csrf=${CSRF}` }
 const quote = (body = '{"message":"Call me"}', headers: Record<string, string> = session) => post('/api/commercial/demo/quote', body, headers)
 
 describe('POST /api/commercial/demo/quote', () => {
+  beforeEach(newVisitor)
   it('forwards the request of a demo session signed with its tenant', async () => {
     const res = await quote()
     expect(res.status).toBe(202)
     expect(res.body).toEqual({ status: 'received' })
-    expect(odooCalls.map(call => [call.path, call.headers.cookie])).toEqual([['/api/v1/me', session.cookie]])
+    // The admission check of a new session, then the route's own read of who it is.
+    expect(odooCalls.map(call => [call.path, call.headers.cookie])).toEqual([['/api/v1/me', `session_id=demo-${visitors}`], ['/api/v1/me', session.cookie]])
     const [call] = controlCalls
     expect(call!.path).toBe('/v1/customer/demo/quote')
     expect(call!.body).toBe('{"message":"Call me"}')
@@ -247,7 +252,8 @@ describe('POST /api/commercial/demo/quote', () => {
   it('needs a session, and a demo one', async () => {
     me = { status: 401, body: { code: 'unauthorized', message: 'x' } }
     const anonymous = await quote()
-    expect([anonymous.status, anonymous.body.data?.code]).toEqual([401, 'unauthorized'])
+    expect([anonymous.status, anonymous.body.data?.code]).toEqual([401, 'session_required'])
+    newVisitor()
     me = { status: 200, body: actor(false) }
     const paying = await quote()
     expect([paying.status, paying.body.data?.code]).toEqual([404, 'not_found'])
@@ -260,9 +266,13 @@ describe('POST /api/commercial/demo/quote', () => {
     expect(controlCalls).toHaveLength(0)
   })
   it.each([
-    ['demo_expired', 403, 'demo_expired'],
-    ['tenant_suspended', 401, 'unauthorized'],
-  ])('answers a session refused as %s with %s %s', async (refusal, status, code) => {
+    ['a new', 'demo_expired', 403, 'demo_expired'],
+    ['a new', 'tenant_suspended', 403, 'tenant_suspended'],
+    ['a verified', 'demo_expired', 403, 'demo_expired'],
+    ['a verified', 'tenant_suspended', 401, 'unauthorized'],
+  ])('answers %s session refused as %s with %s %s', async (state, refusal, status, code) => {
+    if (state === 'a verified') expect((await quote()).status).toBe(202)
+    controlCalls = []
     me = { status: 403, body: { code: refusal, message: 'x' } }
     const res = await quote()
     expect([res.status, res.body.data?.code]).toEqual([status, code])

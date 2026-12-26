@@ -357,26 +357,14 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.lock()
         self.assertGateRefuses(payment.action_post)
 
-    def test_an_online_payment_waits_for_the_draft_invoice_and_can_be_retried(self):
+    def test_done_provider_cannot_auto_post_a_preexisting_draft_even_in_an_open_period(self):
+        """The captured payment is recorded all the same, without the draft: test_finance_receipts covers its entry."""
         invoice = self.draft_invoice(day=OPEN_DAY)
         transaction = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done')
         transaction.payment_id = self.draft_payment(OPEN_DAY)  # the payment the provider's journal would create
-        self.lock()
-        with self.assertRaises(PostingRefused):
-            transaction._post_process()
-        self.assertEqual(invoice.state, 'draft')
-        invoice.action_post()
         transaction._post_process()
-        self.assertEqual(invoice.state, 'posted')
-
-    def test_done_provider_cannot_auto_post_a_preexisting_draft_even_in_an_open_period(self):
-        invoice = self.draft_invoice(day=OPEN_DAY)
-        transaction = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done')
-        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
-            transaction._post_process()
-        self.assertEqual(caught.exception.code, 'not_posted')
-        self.assertFalse(transaction.is_post_processed or transaction.payment_id)
-        self.assertEqual(invoice.state, 'draft')
+        self.assertTrue(transaction.is_post_processed)
+        self.assertEqual((invoice.state, invoice.transaction_ids), ('draft', transaction))
 
     def refund_of_posted_invoice(self):
         invoice = self.draft_invoice(day=OPEN_DAY)
@@ -427,9 +415,8 @@ class TestPostingGate(LiwanFinanceOcaCase):
         transaction = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done')
         transaction.payment_id = self.draft_payment(OPEN_DAY)
         self.lock()
-        with self.assertRaises(PostingRefused):
-            transaction._post_process()
-        self.assertEqual(invoice.state, 'draft')
+        transaction._post_process()
+        self.assertEqual((invoice.state, invoice.transaction_ids), ('draft', transaction))
 
     def test_collection_refuses_a_draft_before_contacting_a_provider(self):
         invoice = self.draft_invoice()

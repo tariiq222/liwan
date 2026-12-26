@@ -27,6 +27,7 @@ from . import (
     credit_limit,
     customers_service,
     edi_document,
+    entitlement_service,
     feature_registry,
     finance_approval_process,
     finance_approval_request,
@@ -68,5 +69,6 @@ from . import (
     zakat,
     zatca_expiry_alerts,
     zatca_runtime,
+    zatca_seller,
     zatca_service,
 )

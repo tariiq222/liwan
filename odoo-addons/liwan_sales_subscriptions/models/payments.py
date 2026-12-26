@@ -8,12 +8,6 @@ class AccountPayment(models.Model):
     # The subscription this payment prepays: money received on the quotation that opened it.
     liwan_subscription_id = fields.Many2one('liwan.subscription', 'Prepaid subscription', readonly=True, copy=False, index='btree_not_null')
 
-    def _liwan_open_receivables(self):
-        """The posted receivable lines of these payments that nothing has settled in full yet."""
-        return self.move_id.line_ids.filtered(
-            lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted' and not line.reconciled,
-        )
-
     def _liwan_invoices_keeping_money(self):
         """What took money of these payments and gave back less than that on its own credit notes, by a payment or a bank
         statement line: the invoices they settled."""
@@ -30,14 +24,16 @@ class AccountPayment(models.Model):
 class PaymentTransaction(models.Model):
     _inherit = 'payment.transaction'
 
-    def _post_process(self):
-        """Hand the payment stock just recorded to the subscription its order opened (the order is confirmed before stock
-        creates the payment, so the opening itself found none), and settle a refund with the prepayment it gives back."""
-        super()._post_process()
-        done = self.filtered(lambda tx: tx.state == 'done')
-        for order in done.sale_order_ids:
+    def _liwan_after_receipt(self):
+        """Hand the payment to its order's subscription: the confirmation came before the payment, so its opening found none."""
+        super()._liwan_after_receipt()
+        for order in self.sale_order_ids:
             order._liwan_prepay_subscription()
-        for prepayment in done.source_transaction_id.filtered('payment_id.liwan_subscription_id'):
+
+    def _post_process(self):
+        """Settle a refund with the prepayment it gives back."""
+        super()._post_process()
+        for prepayment in self.filtered(lambda tx: tx.state == 'done').source_transaction_id.filtered('payment_id.liwan_subscription_id'):
             # Locked first, so an hourly run never marks a refund as due while it is recorded.
             subscription = prepayment.payment_id.liwan_subscription_id._liwan_lock()
             prepayment._liwan_settle_own_refunds()

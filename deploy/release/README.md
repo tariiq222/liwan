@@ -215,28 +215,35 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
 7. Upgrade every tenant database with `-u base -i <upgradeModules>`: `-u base` is Odoo's own "every installed module", so
-   stock and OCA modules are raised with the LiwanOS ones (a module left behind would make the cron schema gate skip the
-   tenant), and `-i` installs the release modules the tenant lacks. Every installed module is reloaded per tenant, so this
-   step, and with it the maintenance window, is longer than an upgrade of the release modules alone and grows with the
-   tenant's installed set. Then `tools/upgrade_log_guard.py` on its log and `deploy/odoo/upgrade_smoke.py`. The upgrade of one
-   tenant is `deploy/release/tenant_upgrade.py`, which `deploy.restore upgrade` shares for a restored copy
-   ([OPERATIONS.md](../OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)). With two or
-   more tenants the canary goes first and the others wait for its probe ("The canary tenant"). Then
-   converge the control roles again (idempotent; a first deploy has no control database before this) and migrate the control plane as the
-   owner role (a populated database must sit on a version this build knows: one that is unknown, or newer
-   than the build's newest migration, is refused and rolls the release back; only a host's first deploy passes
-   `-e CONTROL_ALLOW_EMPTY_DATABASE=1`, because that host has no control database yet), then create the AI service's control tables
-   (`compose run --rm ai python -m liwan_ai_service.store --initialize-control`, idempotent; skipped when `AI_DATABASE_URL`
-   is empty in every place compose reads it: the process environment and release config, then the shared env file; the `ai`
-   service validates them when it starts and refuses to start without them, and the per-tenant provisioning creates them only
-   after the first start; failure reason `ai_control_initialization_failed`), then sync the commercial catalog
+   stock and OCA modules are raised with the LiwanOS ones (a module left behind would make the cron schema gate
+   skip the tenant), and `-i` installs the release modules the tenant lacks. Every installed module is reloaded per
+   tenant, so this step, and with it the maintenance window, is longer than an upgrade of the release modules alone
+   and grows with the tenant's installed set. Then `tools/upgrade_log_guard.py` on its log and
+   `deploy/odoo/upgrade_smoke.py`. The upgrade of one tenant is `deploy/release/tenant_upgrade.py`, which
+   `deploy.restore upgrade` shares for a restored copy
+   ([OPERATIONS.md](../OPERATIONS.md#restore-one-workspace-on-a-shared-host-deployrestore)). With two or more
+   tenants the canary goes first and the others wait for its probe ("The canary tenant"). Then converge
+   the control roles again (idempotent; a first deploy has no control database before this) and migrate the
+   control plane as the owner role (a populated database must sit on a version this build knows: one that is
+   unknown, or newer than the build's newest migration, is refused and rolls the release back; only a host's first
+   deploy passes `-e CONTROL_ALLOW_EMPTY_DATABASE=1`, because that host has no control database yet), then create
+   the AI service's control tables (`compose run --rm ai python -m liwan_ai_service.store --initialize-control`,
+   idempotent; skipped when `AI_DATABASE_URL` is empty in every place compose reads it: the process environment
+   and release config, then the shared env file; the `ai` service validates them when it starts and refuses to
+   start without them, and the per-tenant provisioning creates them only after the first start; failure reason
+   `ai_control_initialization_failed`), then sync the commercial catalog
    (`compose --profile admin run --rm --pull never -T control-admin catalog-sync <version> <reason>`; the version is
-   `release-` plus the tag with `/` replaced by `-`, or `commit-` plus the first 12 characters of the commit when there is no
-   tag; a non-zero exit is `catalog_sync_failed` and rolls the release back; running it last ensures a failed AI control
-   initialization never leaves a newly published catalog behind). A release whose catalog turns a base feature into a module is refused here while a subscription that has not ended
-   carries options for that application that leave the module out; send those choices before the release starts.
-   Subscriptions whose lines carry no options are granted the whole application and need nothing sent. The rule is item 6
-   of the [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
+   `release-` plus the tag with `/` replaced by `-`, or `commit-` plus the first 12 characters of the commit when
+   there is no tag; a non-zero exit is `catalog_sync_failed` and rolls the release back; running it last ensures
+   a failed AI control initialization never leaves a newly published catalog behind). A release whose catalog turns
+   a base feature into a module is refused here while a subscription that has not ended carries options for that
+   application that leave the module out; send those choices before the release starts. Subscriptions whose lines
+   carry no options are granted the whole application and need nothing sent. A release whose catalog removes a feature
+   from an application that a subscription that has not ended has a line of, or from `core` while any subscription
+   has not ended, is refused here too (`catalog_feature_removed`, with the keys in the message), with or without
+   options. There is no override for either refusal: publish a new version that keeps the key in its application,
+   or wait until the subscriptions the message counts have ended. Both rules are in item 6 of the
+   [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
    order; the console waits for the API's health). The console's health gates the customer release: a console that fails

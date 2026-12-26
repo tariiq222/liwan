@@ -95,6 +95,12 @@ BRIDGE_PERSONAS = (
 EXPENSE_PERSONAS = (
     ('expense_officer', 'هدى الشمراني', 'مسؤولة المصروفات', 'المالية', 'cfo', ('employee', 'expense_officer')),
 )
+# Manages the purchase settings of every company (the purchase journey adds it to the branches); seeded last.
+PURCHASE_PERSONAS = (
+    ('purchase_lead', 'طلال الشهراني', 'مدير المشتريات', 'المالية', 'cfo', ('employee', 'purchase_manager')),
+)
+# Personas whose login is their email address: the membership routes add an account to a branch by its email only.
+EMAIL_LOGINS = ('purchase_lead',)
 # Branches (child companies of the root) and the people who work only there.
 BRANCHES = ('فرع جدة', 'فرع الدمام')
 BRANCH_PERSONAS = (
@@ -178,9 +184,13 @@ roles = {role.key: role for role in Role.search([('company_id', 'in', (False, co
 employees = {}
 
 
+def login_of(key):
+    return f'{key}@{EMAIL_DOMAIN}' if key in EMAIL_LOGINS else f'e2e_{key}'
+
+
 def ensure_persona(key, name, job_title, home, role_keys, department=False, manager=False):
-    """The login e2e_<key> working in HOME only, holding ROLE_KEYS there, with one linked employee."""
-    login = f'e2e_{key}'
+    """The login of KEY working in HOME only, holding ROLE_KEYS there, with one linked employee."""
+    login = login_of(key)
     password = os.environ.get(f'E2E_USER_{key.upper()}_PASSWORD') or f'liwan-e2e-{key}-2026'
     values = {
         'name': name, 'email': f'{key}@{EMAIL_DOMAIN}', 'password': password, 'liwan_mobile': mobile_of(login),
@@ -217,7 +227,7 @@ for key, name, job_title, department_name, manager_key, role_keys in PERSONAS + 
     ensure_persona(key, name, job_title, company, role_keys, departments[department_name], employees.get(manager_key, False))
 for key, name, job_title, branch_name, role_keys in BRANCH_PERSONAS:
     ensure_persona(key, name, job_title, branches[branch_name], role_keys)
-for key, name, job_title, department_name, manager_key, role_keys in INBOX_PERSONAS + TASKS_PERSONAS + BRIDGE_PERSONAS + EXPENSE_PERSONAS:
+for key, name, job_title, department_name, manager_key, role_keys in INBOX_PERSONAS + TASKS_PERSONAS + BRIDGE_PERSONAS + EXPENSE_PERSONAS + PURCHASE_PERSONAS:
     ensure_persona(key, name, job_title, company, role_keys, departments[department_name], employees.get(manager_key, False))
 
 for department_name, head_key in DEPARTMENT_HEADS.items():
@@ -288,7 +298,7 @@ if not env['hr.employee'].with_context(active_test=False).search_count([('user_i
 device_file = os.environ.get('E2E_DEVICE_FILE')
 if device_file:
     devices = {}
-    for login in [account[0] for account in ACCOUNTS] + [f'e2e_{key}' for key in employees]:
+    for login in [account[0] for account in ACCOUNTS] + [login_of(key) for key in employees]:
         device_user = users.search([('login', '=', login)], limit=1)
         devices[login] = env['liwan.login.device']._liwan_issue(device_user, 'e2e scratch')[1]  # noqa: F821
     os.makedirs(os.path.dirname(device_file), exist_ok=True)
@@ -297,4 +307,4 @@ if device_file:
         json.dump(devices, handle)
 
 env.cr.commit()  # noqa: F821
-print('e2e seed done:', [account[0] for account in ACCOUNTS], [f'e2e_{key}' for key in employees])  # noqa: T201
+print('e2e seed done:', [account[0] for account in ACCOUNTS], [login_of(key) for key in employees])  # noqa: T201
