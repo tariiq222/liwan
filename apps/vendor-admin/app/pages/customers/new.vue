@@ -80,7 +80,7 @@ async function submit() {
     }
     const tenantId = (await request<{ id: string }>('tenants', { method: 'POST', body: { name: form.name, commercial_mode: form.commercial_mode, hosting_model: form.hosting_model, inventory_target: form.inventory_target, catalog_version: form.catalog_version, catalog_tier: form.catalog_tier, reason: form.reason } })).id
     submitted.value = true
-    const navigation = await navigateTo(`/tenants/${encodeURIComponent(tenantId)}`)
+    const navigation = await navigateTo({ path: '/operations', query: { tenant_id: tenantId } })
     if (navigation === false || navigation instanceof Error) submitted.value = false
   } catch (cause) { submitted.value = false; saveError.value = cause }
   finally { busy.value = false }

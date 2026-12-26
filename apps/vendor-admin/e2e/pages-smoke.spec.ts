@@ -5,17 +5,16 @@ import { expectNoSecondH1, fitsWidth, login, navigateClient, open, RESTRICTED_EM
 // no raw translation keys, no horizontal overflow.
 const PLAN = '00000000-0000-4000-8000-000000000010'
 const BUNDLE = '00000000-0000-4000-8000-000000000020'
-const CATALOG_VERSION = '00000000-0000-4000-8000-000000000401'
 
 const PAGES = [
-  '/overview', '/customers', '/customers/cust-alpha', '/customers/cust-alpha/change', '/customers/cust-alpha/terms/new',
+  '/customers', '/customers/cust-alpha', '/customers/cust-alpha/change', '/customers/cust-alpha/terms/new',
   ...['subscription', 'invoices', 'workspace', 'operations', 'history'].map(tab => `/customers/cust-alpha?tab=${tab}`), '/customers/new', '/operations', '/operations/op-1',
   '/plans', '/plans/new', `/plans/${PLAN}`, `/plans/${PLAN}/edit`,
   '/addons', '/addons/new', `/addons/${BUNDLE}`, `/addons/${BUNDLE}/edit`,
-  '/catalog', '/catalog/apps/pmo', '/catalog/releases', `/catalog/releases/${CATALOG_VERSION}`, '/invoices', '/invoices/inv-1', '/ai-billing-settings', '/audit',
+  '/catalog', '/catalog/apps/pmo', '/invoices', '/invoices/inv-1', '/ai-billing-settings',
 ]
 // Entries that only redirect: the destination is what renders.
-const REDIRECTS: Record<string, string> = { '/': '/overview', '/tenants/tenant-1': '/customers/cust-alpha' }
+const REDIRECTS: Record<string, string> = { '/': '/customers' }
 const RAW_KEY = /^(vendor|commercial|adminAuth|app|states)\.[A-Za-z0-9_.]+$/
 
 async function expectCleanPage(page: Page, path: string, errors: string[]) {
@@ -51,7 +50,7 @@ test.describe('list states', () => {
   test.beforeEach(async ({ page }) => { await login(page) })
 
   test('an empty commercial list shows no table and no raw key', async ({ page }) => {
-    await open(page, '/overview')
+    await open(page, '/operations')
     await page.route('**/api/vendor/v1/commercial/clients**', route => route.fulfill({ json: { items: [], total: 0 } }))
     await navigateClient(page, '/customers')
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('العملاء')
@@ -60,14 +59,14 @@ test.describe('list states', () => {
   })
 
   test('an upstream failure shows the error state', async ({ page }) => {
-    await open(page, '/overview')
+    await open(page, '/operations')
     await page.route('**/api/vendor/v1/commercial/clients**', route => route.fulfill({ status: 503, json: { code: 'vendor_unavailable', message: 'down' } }))
     await navigateClient(page, '/customers')
     await expect(page.locator('[data-slot="error-state"]')).toBeVisible()
   })
 
   test('a refused list shows the forbidden state', async ({ page }) => {
-    await open(page, '/overview')
+    await open(page, '/operations')
     await page.route('**/api/vendor/v1/commercial/clients**', route => route.fulfill({ status: 403, json: { code: 'forbidden', message: 'no' } }))
     await navigateClient(page, '/customers')
     await expect(page.locator('[data-slot="forbidden-state"]')).toBeVisible()

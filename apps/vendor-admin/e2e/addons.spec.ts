@@ -34,7 +34,7 @@ test('bundle history keeps returnTo', async ({ page }) => {
 const RELEASE = '00000000-0000-4000-8000-000000000100'
 
 test('a new bundle asks for the catalog version from the published ones and creates the release from it', async ({ page }) => {
- await open(page, '/overview')
+ await open(page, '/customers')
  let created: { catalog_version?: string, reason?: string } | undefined
  const release = { id: RELEASE, version: '2026.10', applications: [], base_modules: [], source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64) }
  await page.route('**/api/vendor/v1/commercial/catalog/releases', async route => {
@@ -50,7 +50,7 @@ test('a new bundle asks for the catalog version from the published ones and crea
 })
 
 test('without a published catalog version a new bundle says to publish one first and offers no form', async ({ page }) => {
- await open(page, '/overview')
+ await open(page, '/customers')
  await page.route('**/api/vendor/v1/commercial/catalog/releases', route => route.fulfill({ json: { items: [], total: 0 } }))
  await page.route('**/api/vendor/v1/catalog', route => route.fulfill({ json: { items: [{ id: '00000000-0000-4000-8000-000000000401', version: '2026.12', status: 'draft', created_at: '2026-11-10T08:00:00Z', solution: { tiers: [] } }], total: 1 } }))
  await navigateClient(page, '/addons/new')

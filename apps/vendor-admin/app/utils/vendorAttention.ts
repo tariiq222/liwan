@@ -2,14 +2,10 @@ import type { AttentionItem, AttentionKind } from '@liwan/commercial-contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { clientTab, CUSTOMER_TABS, type ClientTab } from './vendorClients'
 
-/** One count of the overview status strip; `to` opens the list it counts. */
-export type StatusStat = { id: string, label: string, value: number, to?: string }
 export type AttentionLink = { path: string, query?: Record<string, string> }
 export type AttentionPresentation = { to: AttentionLink | null, tone: StatusTone, icon: `i-lucide-${string}`, actionKey: string | null }
 
 const DAY_MS = 86_400_000
-/** The audit action the control plane writes for a paid payment the provider reported that nothing could settle. */
-const PROVIDER_PAYMENT_REJECTED_ACTION = 'payment.form_payment_rejected'
 const customerTab = (item: AttentionItem, tab: string): AttentionLink | null =>
   item.customer_id ? { path: `/customers/${item.customer_id}`, query: { tab } } : null
 
@@ -68,9 +64,9 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       // Read only: the alert itself named the page and could not be delivered, so there is nothing the list opens.
       return { to: null, tone: 'destructive', icon: 'i-lucide-mail-x', actionKey: null }
     case 'operation_failed':
-      return { to: item.operation_id ? { path: `/operations/${item.operation_id}`, query: { source: 'legacy', returnTo: '/overview' } } : null, tone: 'destructive', icon: 'i-lucide-circle-alert', actionKey: action(item.kind) }
+      return { to: item.operation_id ? { path: `/operations/${item.operation_id}`, query: { source: 'legacy' } } : null, tone: 'destructive', icon: 'i-lucide-circle-alert', actionKey: action(item.kind) }
     case 'shared_operation_failed':
-      return { to: item.operation_id ? { path: `/operations/${item.operation_id}`, query: { source: 'shared', returnTo: '/overview' } } : null, tone: 'destructive', icon: 'i-lucide-circle-alert', actionKey: action(item.kind) }
+      return { to: item.operation_id ? { path: `/operations/${item.operation_id}`, query: { source: 'shared' } } : null, tone: 'destructive', icon: 'i-lucide-circle-alert', actionKey: action(item.kind) }
     case 'setup_required':
       return { to: customerTab(item, 'subscription'), tone: 'warning', icon: 'i-lucide-wrench', actionKey: action(item.kind) }
     case 'tenant_deletion_due':
@@ -78,10 +74,10 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
     case 'tenant_deletion_stuck':
       return { to: customerTab(item, 'subscription'), tone: 'destructive', icon: 'i-lucide-octagon-alert', actionKey: action(item.kind) }
     case 'form_payment_review':
-      // A payment no customer is shown to have made has no invoice to open; the audit log is where the provider's rejected payments are recorded.
+      // A payment no customer is shown to have made has no invoice to open, so the item is read only.
       return item.customer_id
         ? { to: customerTab(item, 'invoices'), tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: action(item.kind) }
-        : { to: { path: '/audit', query: { action: PROVIDER_PAYMENT_REJECTED_ACTION } }, tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: `${action(item.kind)}_provider` }
+        : { to: null, tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: null }
     case 'service_down':
       // Read only: a service that is down has no page of its own to open.
       return { to: null, tone: 'destructive', icon: 'i-lucide-server-off', actionKey: null }

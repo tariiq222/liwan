@@ -11,14 +11,15 @@ export function clientListQuery(p: { q?: string; state?: string; page: number })
   return { q: p.q || undefined, state: p.state && p.state !== 'all' ? p.state : undefined, page: p.page > 1 ? p.page : undefined }
 }
 
-/** A client opens on its customer page, or on its workspace page when it has no commercial record. */
+/** A client opens on its customer page, or on its operations when it has no commercial record. */
 export function clientTo(row: Pick<ClientRow, 'customer_id' | 'tenant_id'>, returnTo: string): RouteLocationRaw {
-  return { path: row.customer_id ? `/customers/${encodeURIComponent(row.customer_id)}` : `/tenants/${encodeURIComponent(row.tenant_id!)}`, query: { returnTo } }
+  return row.customer_id
+    ? { path: `/customers/${encodeURIComponent(row.customer_id)}`, query: { returnTo } }
+    : { path: '/operations', query: { tenant_id: row.tenant_id! } }
 }
 
 // ---- Record tabs (the `tab` query) ----
 export const CUSTOMER_TABS = ['summary', 'subscription', 'invoices', 'workspace', 'operations', 'history'] as const
-export const TENANT_TABS = ['summary', 'workspace', 'operations'] as const
 export type ClientTab = (typeof CUSTOMER_TABS)[number]
 
 /** The tab named by the URL when this page offers it, else the summary. */

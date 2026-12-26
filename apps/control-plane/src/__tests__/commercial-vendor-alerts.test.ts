@@ -109,6 +109,9 @@ suite('live PostgreSQL owner alerts', () => {
     expect(mail).toHaveLength(1)
     expect(mail[0].subject).toContain('[يتطلب إجراء]')
     for (const text of ['حدث من ليوان رُفض ولم يُطبَّق', 'subscription.updated', 'invalid_data', 'إعادة إرساله']) expect(mail[0].text).toContain(text)
+    // It is about no customer, so it opens the console's home list.
+    expect(mail[0].text).toContain(`${origin}/customers`)
+    expect(mail[0].text).not.toContain(`${origin}/overview`)
     expect(ch.mails.some(m => m.text.includes(ignored) || m.text.includes(handled))).toBe(false)
     await run(ch)
     expect(await alerts('liwan_event_rejected')).toHaveLength(1)

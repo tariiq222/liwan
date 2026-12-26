@@ -460,14 +460,4 @@ describe('client record tabs', () => {
     p.state.operationsDirty.value = true
     expect((await p.rendered()).captured.find(c => c.name === 'SharedUnsavedChanges')?.props.dirty).toBe(true)
   })
-  it('offers a workspace without a customer only the summary, workspace and operations tabs', async () => {
-    const p = await page('tenants/[id].vue', { tenantId: 'tenant-9', tab: 'invoices' })
-    expect(p.state.tab.value).toBe('summary')
-    expect((p.state.tabs.value as { key: string }[]).map(item => item.key)).toEqual(['tenant-tab-summary', 'tenant-tab-workspace', 'tenant-tab-operations'])
-    const { captured } = await (await page('tenants/[id].vue', { tenantId: 'tenant-9', tab: 'operations' })).rendered()
-    expect(captured.find(c => c.name === 'VendorTenantOperationsPanel')?.props['tenant-id']).toBe('tenant-9')
-    expect((await (await page('tenants/[id].vue', { tenantId: 'tenant-9', tab: 'workspace' })).rendered()).captured.some(c => c.name === 'VendorWorkspacePanel')).toBe(true)
-    expect((await (await page('tenants/[id].vue', { tenantId: 'tenant-9' })).rendered()).captured.some(c => c.name === 'VendorTenantProperties')).toBe(true)
-    expect(captured.find(c => c.name === 'SharedRecordPage')?.props['back-to']).toBe('/customers?state=active')
-  })
 })

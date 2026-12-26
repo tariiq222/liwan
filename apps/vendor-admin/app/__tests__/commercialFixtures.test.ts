@@ -26,7 +26,6 @@ describe('commercial e2e fixtures', () => {
   it('carries the fixed counts the page specs rely on', () => {
     expect(fixtures.customers.total).toBe(3)
     expect(fixtures.invoices.total).toBe(3)
-    expect(fixtures.audit.total).toBe(60)
   })
 })
 

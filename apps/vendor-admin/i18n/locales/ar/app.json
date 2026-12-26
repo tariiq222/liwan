@@ -9,18 +9,14 @@
       "unavailable": "الخدمة غير متاحة الآن. حاول بعد قليل"
     },
     "nav": {
-      "overview": "اليوم",
       "analytics": "التحليلات",
       "customers": "العملاء",
       "catalog": "تطبيقات ليوان",
       "operations": "العمليات",
-      "backup-status": "حالة النسخ الاحتياطي",
-      "releases": "إصدارات التطبيقات",
       "leads": "صندوق الاستفسارات",
       "invoices": "الفواتير",
       "billing-settings": "إعدادات الفوترة",
       "ai-billing-settings": "فوترة الذكاء الاصطناعي",
-      "audit": "التدقيق",
       "team": "الفريق",
       "ai-provider": "مزوّد الذكاء"
     },

@@ -19,10 +19,9 @@ const SEGMENT = '[A-Za-z0-9_-]+'
 const RECEIPT_UPLOAD = new RegExp(`^/v1/commercial/invoices/${SEGMENT}/receipts$`)
 const RECEIPT_TYPES: readonly string[] = RECEIPT_MEDIA_TYPES
 const ALLOWED = [
-  new RegExp(`^/v1/(audit|context|operations|overview|targets|tenants|shared/tenants)(/${SEGMENT})*$`),
+  new RegExp(`^/v1/(context|operations|targets|tenants|shared/tenants)(/${SEGMENT})*$`),
   // Catalog versions are read-only in the console; validation and publishing live in the release pipeline.
   /^\/v1\/catalog$/,
-  /^\/v1\/backup-status$/,
   new RegExp(`^/v1/commercial/(bundles|plans)(/${SEGMENT}(/(validate|publish|withdraw|restore|revisions))?)?$`),
   new RegExp(`^/v1/commercial/(customers|invoices|quotes)(/${SEGMENT})?$`),
   /^\/v1\/commercial\/(attention|catalog\/releases|clients|policies|customer-terms|customer-quotes|orders|analytics)$/,
@@ -51,9 +50,9 @@ const ALLOWED = [
   // D8: the refund of a later AI top-up, which the general refund request refuses (not the customer's first payment).
   new RegExp(`^/v1/commercial/ai-topups/${SEGMENT}/refund$`),
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/(trial|invitations)$`),
-  // Workspace deletions are the customer's own: the console reads every request and its run (plan, pre-checks, step ledger) and withdraws one on the customer's behalf. It cannot ask for or confirm one, or drive the run.
+  // Workspace deletions are the customer's own: the console reads the request and its run (plan, pre-checks, step ledger). It cannot ask for, confirm or withdraw one, or drive the run.
   /^\/v1\/commercial\/deletion-requests$/,
-  new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion(/withdraw|/run)?$`),
+  new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion(/run)?$`),
   // The address on record that receives every control-plane mail for a workspace: the vendor changes it with a reason and a fresh step-up.
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/admin-login$`),
   new RegExp(`^/v1/commercial/trials/${SEGMENT}/(extend|end)$`),
@@ -115,7 +114,6 @@ const METHOD_BOUND = [
   { pattern: /^\/v1\/commercial\/deletion-requests$/, methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion/run$`), methods: ['GET'] },
-  { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion/withdraw$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/admin-login$`), methods: ['PATCH'] },
   { pattern: new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/disable-auto-renew$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/payment-methods/${SEGMENT}/remove$`), methods: ['POST'] },
@@ -124,7 +122,6 @@ const METHOD_BOUND = [
   // Team account actions and the shared job actions are commands: POST only.
   { pattern: /^\/v1\/admin\/accounts\/[1-9][0-9]{0,15}\/(roles|disable|enable|reset)$/, methods: ['POST'] },
   { pattern: new RegExp(`^/v1/shared/tenants/${SEGMENT}/jobs/${SEGMENT}/(recover|abandon)$`), methods: ['POST'] },
-  { pattern: /^\/v1\/backup-status$/, methods: ['GET'] },
   // The shared backup flow: read the listing, approve a restore of one backup, queue a backup or a restore job.
   { pattern: new RegExp(`^/v1/shared/tenants/${SEGMENT}/backups$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/shared/tenants/${SEGMENT}/(restore-approvals|jobs)$`), methods: ['POST'] },

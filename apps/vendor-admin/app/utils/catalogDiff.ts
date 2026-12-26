@@ -37,9 +37,6 @@ export type CatalogDiff = {
   apps: CatalogAppDiff[]
 }
 
-export type CatalogDiffSummaryKey = 'appsAdded' | 'appsRemoved' | 'featuresAdded' | 'featuresRemoved' | 'limitsChanged' | 'sellableChanged' | 'modulesChanged'
-export type CatalogDiffSummary = { key: CatalogDiffSummaryKey, count: number }
-
 export function parseFeature(raw: unknown): CatalogFeatureRef {
   const text = typeof raw === 'string' ? raw : raw == null ? '' : String(raw)
   try {
@@ -118,19 +115,4 @@ export function catalogDiff(version: CatalogVersion | undefined, previous: Catal
     }
   }
   return diff
-}
-
-/** The changed families of a diff, with their counts; only non-zero ones, in a stable order for the chips. */
-export function catalogDiffSummary(diff: CatalogDiff): CatalogDiffSummary[] {
-  const sum = (pick: (app: CatalogAppDiff) => number): number => diff.apps.reduce((total, app) => total + pick(app), 0)
-  const summary: CatalogDiffSummary[] = [
-    { key: 'appsAdded', count: diff.appsAdded.length },
-    { key: 'appsRemoved', count: diff.appsRemoved.length },
-    { key: 'featuresAdded', count: sum(app => app.featuresAdded.length) },
-    { key: 'featuresRemoved', count: sum(app => app.featuresRemoved.length) },
-    { key: 'limitsChanged', count: sum(app => app.limitChanges.length) },
-    { key: 'sellableChanged', count: sum(app => (app.sellableFrom !== app.sellableTo ? 1 : 0)) },
-    { key: 'modulesChanged', count: diff.baseModulesAdded.length + diff.baseModulesRemoved.length + sum(app => app.modulesAdded.length + app.modulesRemoved.length) },
-  ]
-  return summary.filter(chip => chip.count > 0)
 }

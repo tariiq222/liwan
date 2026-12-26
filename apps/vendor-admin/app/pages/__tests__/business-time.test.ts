@@ -2,9 +2,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// The control plane cuts days on the Riyadh clock, so the audit log and the AI provider page print its times on that clock too.
-describe.each(['audit.vue', 'ai-provider.vue'])('the times of %s', file => {
-  const source = readFileSync(resolve(import.meta.dirname, '..', file), 'utf8')
+// The control plane cuts days on the Riyadh clock, so the AI provider page prints its times on that clock too.
+describe('the times of ai-provider.vue', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../ai-provider.vue'), 'utf8')
   it('are formatted in Riyadh time, never in the browser zone', () => {
     expect(source).toContain('formatBusinessDateTime(')
     expect(source).not.toMatch(/\bformatDateTime\(/)

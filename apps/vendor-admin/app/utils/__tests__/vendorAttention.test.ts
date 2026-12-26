@@ -40,7 +40,7 @@ describe('attentionPresentation', () => {
     expect(attentionPresentation(item({ kind: 'tenant_deletion_due' })).to).toEqual({ path: '/customers/c1', query: { tab: 'subscription' } })
     expect(attentionPresentation(item({ kind: 'tenant_deletion_stuck' })).to).toEqual({ path: '/customers/c1', query: { tab: 'subscription' } })
     expect(attentionPresentation(item({ kind: 'renewal_missed' })).to).toEqual({ path: '/customers/c1', query: { tab: 'subscription' } })
-    expect(attentionPresentation(item({ kind: 'operation_failed', customer_id: null, operation_id: 'o1' })).to).toEqual({ path: '/operations/o1', query: { source: 'legacy', returnTo: '/overview' } })
+    expect(attentionPresentation(item({ kind: 'operation_failed', customer_id: null, operation_id: 'o1' })).to).toEqual({ path: '/operations/o1', query: { source: 'legacy' } })
   })
   it('words a due deletion request as its own kind and needs the owner (destructive tone)', () => {
     expect(attentionPresentation(item({ kind: 'tenant_deletion_due' }))).toMatchObject({ tone: 'destructive', actionKey: 'vendor.today.actions.tenant_deletion_due' })
@@ -59,8 +59,8 @@ describe('attentionPresentation', () => {
     expect(attentionPresentation(item({ kind: 'form_payment_review' }))).toMatchObject({ to: { path: '/customers/c1', query: { tab: 'invoices' } }, tone: 'destructive', actionKey: 'vendor.today.actions.form_payment_review' })
     expect(attentionMessage(item({ kind: 'form_payment_review', detail: 'amount_mismatch' }), now)).toEqual({ key: 'form_payment_review', days: null, operation: 'amount_mismatch' })
   })
-  it('sends a provider payment no customer made to the audit log of rejected payments, worded for it', () => {
-    expect(attentionPresentation(item({ kind: 'form_payment_review', customer_id: null }))).toMatchObject({ to: { path: '/audit', query: { action: 'payment.form_payment_rejected' } }, actionKey: 'vendor.today.actions.form_payment_review_provider' })
+  it('opens nothing for a provider payment no customer made', () => {
+    expect(attentionPresentation(item({ kind: 'form_payment_review', customer_id: null }))).toMatchObject({ to: null, actionKey: null })
   })
   it('opens nothing for a service that is down, and words each state', () => {
     const down = (detail: string) => item({ kind: 'service_down', customer_id: null, name: 'shared_worker', detail })
@@ -81,7 +81,7 @@ describe('attentionPresentation', () => {
   it('links nowhere rather than to a guessed page when the record is missing', () => {
     expect(attentionPresentation(item({ kind: 'setup_required', customer_id: null })).to).toBeNull()
     expect(attentionPresentation(item({ kind: 'operation_failed', operation_id: null })).to).toBeNull()
-    expect(attentionPresentation(item({ kind: 'shared_operation_failed', customer_id: null, operation_id: 'o1' })).to).toEqual({ path: '/operations/o1', query: { source: 'shared', returnTo: '/overview' } })
+    expect(attentionPresentation(item({ kind: 'shared_operation_failed', customer_id: null, operation_id: 'o1' })).to).toEqual({ path: '/operations/o1', query: { source: 'shared' } })
   })
 })
 

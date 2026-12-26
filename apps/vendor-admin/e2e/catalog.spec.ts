@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { expectNoSecondH1, fitsWidth, hydrated, login, mobileRows, navigateClient, open, RESTRICTED_EMAIL, rows } from './commercial-helpers'
+import { expectNoSecondH1, fitsWidth, hydrated, login, mobileRows, navigateClient, open, rows } from './commercial-helpers'
 
 const DRAFT = '00000000-0000-4000-8000-000000000401'
-const PUBLISHED = 'cat-1'
 const PMO_BUNDLE = '00000000-0000-4000-8000-000000000020'
 const PMO_BUNDLE_V2 = '00000000-0000-4000-8000-000000000022'
 const HR_BUNDLE = '00000000-0000-4000-8000-000000000021'
@@ -30,60 +29,12 @@ test('the catalog lists the applications of the current published version', asyn
   await expect(mobileRows(page)).toHaveCount(4); await expect(page.locator('table')).toBeHidden(); expect(await fitsWidth(page)).toBe(true)
 })
 
-test('an unpublished current version says so and links to the releases timeline', async ({ page }) => {
-  await open(page, '/overview')
+test('an unpublished current version says so', async ({ page }) => {
+  await open(page, '/customers')
   await page.route('**/api/vendor/v1/catalog', route => route.fulfill({ json: { items: [{ id: DRAFT, version: '2026.12', status: 'draft', created_at: '2026-11-10T08:00:00Z', solution: { tiers: [{ id: 'pmo', name: 'المشاريع', sellable: true }] } }], total: 1 } }))
   await navigateClient(page, '/catalog')
   const alert = page.getByTestId('catalog-not-published'); await expect(alert).toBeVisible()
-  await alert.getByRole('link').click(); await expect(page).toHaveURL(/\/catalog\/releases$/)
-})
-
-test('the releases timeline lists every import with its changes and opens the version record', async ({ page }) => {
-  await open(page, '/catalog/releases'); await expectNoSecondH1(page)
-  await expect(rows(page)).toHaveCount(3)
-  await expect(page.locator('tbody [data-testid="catalog-row"]')).toHaveCount(3)
-  await expect(page.locator('tbody [data-testid="catalog-row"]').first()).toHaveAttribute('href', `/catalog/releases/${DRAFT}`)
-  await expect(rows(page).first()).toContainText('2026.12')
-  await expect(page.locator('tbody [data-testid="catalog-legacy-draft"]')).toHaveCount(1)
-  await expect(page.getByTestId('catalog-action')).toHaveCount(0)
-  await page.setViewportSize({ width: 390, height: 844 }); await open(page, '/catalog/releases')
-  await expect(mobileRows(page)).toHaveCount(3); await expect(page.locator('table')).toBeHidden(); expect(await fitsWidth(page)).toBe(true)
-})
-
-test('the releases table fits its card at 1440px, so the last change chip is never clipped', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await open(page, '/catalog/releases')
-  const scroller = page.locator('.liwan-table-frame [data-slot="root"]')
-  await expect(scroller).toBeVisible()
-  // The table's own scroller, not the page: a positive overflow is the clipped inline-end edge the compact columns remove.
-  await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-  const chips = page.getByTestId('catalog-diff-chips').first()
-  await expect(chips).toBeVisible()
-  const clipped = await chips.evaluate((el) => {
-    const frame = el.closest('.liwan-table-frame')!.getBoundingClientRect()
-    const chip = el.getBoundingClientRect()
-    return chip.right > frame.right + 1 || chip.left < frame.left - 1
-  })
-  expect(clipped).toBe(false)
-})
-
-test('a version record is read-only: its applications and changes, with no approve or publish form', async ({ page }) => {
-  await open(page, `/catalog/releases/${PUBLISHED}`); await expectNoSecondH1(page)
-  await expect(page.locator('[data-template="record"]')).toHaveCount(1)
-  await expect(page.getByTestId('catalog-app')).toHaveCount(4)
-  await expect(page.getByTestId('catalog-sellable')).toHaveCount(4)
-  await expect(page.getByTestId('catalog-changes')).toBeVisible()
-  await expect(page.getByTestId('catalog-action')).toHaveCount(0)
-  await expect(page.getByTestId('catalog-action-submit')).toHaveCount(0)
-  await expect(page.getByTestId('catalog-release-form')).toHaveCount(0)
-  await expect(page.getByTestId('catalog-next-step').getByRole('link')).toHaveAttribute('href', '/addons/new')
-})
-
-test('a draft version record says a new import validates it and offers no action', async ({ page }) => {
-  await open(page, `/catalog/releases/${DRAFT}`)
-  await expect(page.getByTestId('catalog-legacy-draft')).toBeVisible()
-  await expect(page.getByTestId('catalog-action')).toHaveCount(0)
-  await expect(page.getByTestId('catalog-action-submit')).toHaveCount(0)
+  await expect(alert.getByRole('link')).toHaveCount(0)
 })
 
 const bundleFixture = (id: string, appId: string, overrides: Record<string, unknown> = {}) => ({
@@ -193,11 +144,4 @@ test('a new add-on opened without an application starts empty', async ({ page })
   await expect(page.getByTestId('bundle-form')).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'الاجتماعات' })).not.toBeChecked()
   await expect(page.getByRole('checkbox', { name: 'المشاريع' })).not.toBeChecked()
-})
-
-test('a read-only account sees the version record but no form to take a step', async ({ page }) => {
-  await login(page, RESTRICTED_EMAIL)
-  await open(page, `/catalog/releases/${DRAFT}`)
-  await expect(page.getByTestId('catalog-legacy-draft')).toBeVisible()
-  await expect(page.getByTestId('catalog-action-form')).toHaveCount(0)
 })

@@ -38,23 +38,13 @@ describe('vendor commercial customers and invoices pages', () => {
   })
   it('customer profile has the required sections and hides technical ids under details', () => {
     const p = page('customers/[id].vue')
-    for (const s of ['subscription', 'services', 'branches', 'usage', 'invoices', 'terms', 'audit']) expect(p).toContain(`sections.${s}`)
+    for (const s of ['subscription', 'services', 'branches', 'usage', 'invoices', 'terms']) expect(p).toContain(`sections.${s}`)
     expect(p.indexOf('view.id')).toBeGreaterThan(p.indexOf('<details'))
     expect(p).toContain('VendorEntitlementSummary'); expect(p).toContain('VendorUsageMeters')
   })
   it('invoices are labelled not official and show payment attempts and adjustments', () => {
     const p = page('invoices/[id].vue')
     expect(p).toContain('notOfficial'); expect(p).toContain('attempts'); expect(p).toContain('adjustments'); expect(p).toContain('SharedInvoiceLines')
-  })
-  it('today page takes its items and counts from the server attention endpoint, not price lists', () => {
-    const p = page('overview.vue')
-    expect(p).toContain("'commercial/attention'"); expect(p).not.toContain('listCustomers'); expect(p).not.toMatch(/revenue|prices/)
-  })
-  it('today page shows the services between the attention list and the counts, and the workspace check inside them', () => {
-    const p = page('overview.vue')
-    expect(p.indexOf('today-attention')).toBeLessThan(p.indexOf('today-services'))
-    expect(p.indexOf('today-services')).toBeLessThan(p.indexOf('today-status'))
-    expect(p).toContain('<VendorHealthStrip'); expect(p).toContain('last_health_at'); expect(p).not.toContain('lastHealth')
   })
   it('uses logical properties only', () => {
     for (const p of ['customers/index.vue', 'customers/[id].vue', 'invoices/index.vue', 'invoices/[id].vue']) expect(page(p)).not.toMatch(/\b(ml|mr|pl|pr)-\d|\btext-left\b|\bleft-\d/)

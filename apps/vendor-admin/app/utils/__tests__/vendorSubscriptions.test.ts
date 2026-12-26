@@ -3,7 +3,7 @@ import type { Adjustment, Invoice, Order, SubscriptionView } from '@liwan/commer
 import {
   customersReturnTo, invoicePrintable, invoicesReturnTo, customerQuoteBody, normalizeQuoteResponse, withoutDraftTerms, emptyTermsDraft, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, termsPayload, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, aiTopupRefundable, transferFormDefaults, validRefundDraft, validRefundReason,
   planBundleIds, requestedQuantities, currentPaidQuantities, orderOutcomeUnknown,
-  type VendorCustomer, type VendorInvoice, adminLoginErrorKey, cardActionErrorKey, deletionErrorKey,
+  type VendorCustomer, type VendorInvoice, adminLoginErrorKey, cardActionErrorKey,
 } from '../vendorSubscriptions'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { sar } from '../vendorCommercial'
@@ -209,13 +209,6 @@ describe('bank transfer form values', () => {
     expect(parseTransferAmount('123.456', 2)).toEqual({ issue: 'decimals' })
     expect(parseTransferAmount('١٢٣٫٤٥٦', 2)).toEqual({ issue: 'decimals' })
     for (const text of ['', 'abc', '-5', '1e3', '12.3.4']) expect(parseTransferAmount(text, 2), text).toEqual({ issue: 'invalid' })
-  })
-})
-
-describe('deletionErrorKey', () => {
-  it('names the closed window and leaves every other failure to the shared message', () => {
-    expect(deletionErrorKey({ status: 409, data: { code: 'deletion_in_progress' } })).toBe('vendor.customers.deletion.errors.deletion_in_progress')
-    expect(deletionErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.pricing.errors.not_found')
   })
 })
 

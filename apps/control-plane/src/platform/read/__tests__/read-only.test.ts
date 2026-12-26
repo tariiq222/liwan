@@ -20,6 +20,7 @@ const WRITER_NAMES = ['enqueue', 'enqueueSharedJob', 'withdrawDeletion', 'record
 const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   '../../audit-feed.js': ['contains', 'listAudit'],
   '../../billing-source/mapping.js': ['loadMapping'],
+  '../../commercial/attention.js': ['attention'],
   '../../commercial/catalog-releases.js': ['latestPublishedRelease'],
   '../../commercial/lifecycle.js': ['CommercialHttpError'],
   '../../operation-feed.js': ['allOperationCounts', 'allOperations', 'sharedOperationDetail', 'withTenantLabels'],
@@ -41,7 +42,7 @@ const allowedImports = Object.entries(ALLOWED_IMPORTS).flatMap(([module, names])
 describe('the platform read models stay read-only', () => {
   it('scans every source file of read/', () => {
     expect(sources.map(path => path.slice(readRoot.length + 1)).sort()).toEqual([
-      'audit.ts', 'backups.ts', 'common.ts', 'demos.ts', 'health.ts', 'index.ts', 'operations.ts', 'releases.ts', 'report-file.ts', 'sources.ts', 'subscriptions.ts', 'workspaces.ts',
+      'attention.ts', 'audit.ts', 'backups.ts', 'common.ts', 'demos.ts', 'health.ts', 'index.ts', 'operations.ts', 'releases.ts', 'report-file.ts', 'sources.ts', 'subscriptions.ts', 'workspaces.ts',
     ])
   })
 

@@ -6,10 +6,10 @@ test.describe('Plan 7: commercial dates hydrate in the interface language', () =
   test.use({ locale: 'ar-SA', viewport: { width: 1440, height: 900 } })
 
   for (const locale of ['ar', 'en']) {
-    for (const path of ['/overview', '/customers/cust-alpha', '/operations']) {
+    for (const path of ['/customers/cust-alpha', '/operations']) {
       test(`${path} renders ${locale} dates independently of the browser language`, async ({ page }) => {
         await login(page)
-        await open(page, '/overview')
+        await open(page, '/customers')
         const warnings: string[] = []
         page.on('console', message => {
           if (message.type() === 'warning' && /Hydration text (?:content )?mismatch/.test(message.text())) warnings.push(message.text())
@@ -22,14 +22,11 @@ test.describe('Plan 7: commercial dates hydrate in the interface language', () =
         }
         await expect(page.locator('html')).toHaveAttribute('lang', new RegExp(`^${locale}(?:-|$)`))
         await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
-        if (path === '/overview') await expect(page.locator('time[datetime]')).toBeVisible()
-        else if (path.includes('/customers/')) await expect(page.locator('[data-slot="customer-glance"]')).toBeVisible()
+        if (path.includes('/customers/')) await expect(page.locator('[data-slot="customer-glance"]')).toBeVisible()
         else await expect(page.locator('tbody tr[data-shortcut-row]').first()).toBeVisible()
-        const timestamp = path === '/overview'
-          ? page.locator('time[datetime]')
-          : path.includes('/customers/')
-            ? page.locator('[data-slot="customer-glance"] [data-testid="metric-tile"]').nth(1).locator('p[dir="ltr"]')
-            : page.locator('tbody tr[data-shortcut-row]').first().locator('td').last()
+        const timestamp = path.includes('/customers/')
+          ? page.locator('[data-slot="customer-glance"] [data-testid="metric-tile"]').nth(1).locator('p[dir="ltr"]')
+          : page.locator('tbody tr[data-shortcut-row]').first().locator('td').last()
         if (locale === 'en') {
           await expect(timestamp).toContainText('2026')
           await expect(timestamp).not.toContainText(/[٠-٩]/)

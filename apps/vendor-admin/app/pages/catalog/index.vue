@@ -21,9 +21,7 @@ const columns = computed<TableColumn<CatalogVersionTier>[]>(() => [
   <SharedListPage :title="t('vendor.catalog.applications')">
     <template #filters><VendorCatalogTabs class="mb-3" /></template>
     <VendorCatalogGlossary class="mb-4" />
-    <UAlert v-if="version && version.status !== 'published'" class="mb-4" color="info" variant="subtle" :title="t('vendor.catalog.notPublishedTitle')" data-testid="catalog-not-published">
-      <template #description><NuxtLink to="/catalog/releases" class="font-medium text-primary hover:underline">{{ t('vendor.catalog.toReleases') }}</NuxtLink></template>
-    </UAlert>
+    <UAlert v-if="version && version.status !== 'published'" class="mb-4" color="info" variant="subtle" :title="t('vendor.catalog.notPublishedTitle')" data-testid="catalog-not-published" />
     <SharedDataTable :rows="apps" :columns="columns" row-key="id" :row-to="path" :loading="pending" :error="error" :empty-text="t('vendor.catalog.empty')" :caption="t('vendor.catalog.applications')" @retry="refresh">
       <template #app-cell="{ row: { original: tier } }"><NuxtLink :to="path(tier)" data-testid="catalog-app-row" class="font-medium hover:underline">{{ tierLabel(tier.id, tier.name, t, te) }}</NuxtLink></template>
       <template #description-cell="{ row: { original: tier } }"><span v-if="tier.description" class="text-muted">{{ tier.description }}</span></template>

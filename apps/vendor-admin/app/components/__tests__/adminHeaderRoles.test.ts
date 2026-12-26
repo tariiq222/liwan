@@ -14,7 +14,7 @@ async function header(lang: 'ar' | 'en') {
   const page = await mountPage('../components/AdminHeader.vue', {
     useI18n: () => ({ t: (key: string) => String(lookup(key) ?? key), te: (key: string) => typeof lookup(key) === 'string', locale: ref(lang), locales: ref([]) }),
     useAdminSession: () => ({ me: ref({ display_name: 'Sara', roles: ['owner', 'support'] }), signOut: () => {} }),
-    usePageHeaderTitle: () => ref(null), useRoute: () => ({ path: '/overview' }), useLocalePreference: () => ({ choose: () => {} }),
+    usePageHeaderTitle: () => ref(null), useRoute: () => ({ path: '/customers' }), useLocalePreference: () => ({ choose: () => {} }),
     useAppearance: () => ({ mode: ref('light'), setMode: () => {} }),
     adminCrumbs: () => [], catalogTabOf: () => null,
   })

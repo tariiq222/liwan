@@ -32,7 +32,7 @@ describe('/catalog: the offer as it stands', () => {
     expect(src).toContain("version.status !== 'published'")
     expect(src).toContain('data-testid="catalog-not-published"')
     expect(src).toContain('vendor.catalog.notPublishedTitle')
-    expect(src).toContain('to="/catalog/releases"')
+    expect(src).not.toContain('/catalog/releases')
   })
 
   it('links every application to its record and marks the sellable ones, never core', () => {
@@ -40,26 +40,6 @@ describe('/catalog: the offer as it stands', () => {
     expect(src).toContain("tier.id !== 'core'")
     expect(src).toContain('data-testid="catalog-app-sellable"')
     expect(src).toContain('vendor.catalog.sellableApps')
-  })
-})
-
-describe('/catalog/releases: a version with no step', () => {
-  const list = page('catalog/releases/index.vue')
-  const record = page('catalog/releases/[id].vue')
-
-  it('offers no publish or validate action on the list or the record', () => {
-    for (const src of [list, record]) {
-      expect(src).not.toContain('<VendorCatalogVersionAction')
-      expect(src).not.toContain('catalog-approve')
-      expect(src).not.toContain("t('vendor.catalog.timeline.approve')")
-    }
-  })
-
-  it('says a legacy draft has to be imported again, on the list and on the record, with no action', () => {
-    expect(list).toContain('legacyDraft(version.status)')
-    expect(list).toContain("t('vendor.catalog.legacyDraft')")
-    expect(record).toContain('legacyDraft(version.status)')
-    expect(record).toContain("t('vendor.catalog.legacyDraft')")
   })
 })
 
@@ -90,6 +70,11 @@ describe('/catalog/apps/[app]: one application', () => {
     expect(src).toContain('useVendorCatalogVersions().load()')
     expect(src).toContain('api.releases()')
     expect(src).not.toMatch(/audit/i)
+  })
+
+  it('lists the import history without a link to a release page', () => {
+    expect(src).toContain('data-testid="catalog-app-history-item"')
+    expect(src).not.toContain('/catalog/releases')
   })
 
   it('links to /addons routes instead of /bundles', () => {
