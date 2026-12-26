@@ -133,7 +133,7 @@
         "catalog_missing": "The workspace setup is not published yet. Tell the operations team.",
         "founding_failed": "The workspace could not be created. Tell the operations team.",
         "unmapped_product_code": "A product of this subscription is not set up for delivery. Tell the operations team.",
-        "configuration_refused": "The products of this subscription cannot be set up together. Check the lines or tell the operations team.",
+        "configuration_refused": "The subscription cannot be set up with its current lines. Check the lines or tell the operations team.",
         "delivery_failed": "The workspace could not be delivered. Tell the operations team.",
         "unknown": "Delivery could not proceed. Give the operations team this reason: {code}"
       },

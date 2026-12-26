@@ -72,7 +72,7 @@ class TestDealRoutes(DealCase):
         order = self.draft_deal()
         order.liwan_subscription_admin_login = 'sara'
         self.assertEqual(self.ask(self.seller, 'GET', self.terms_url(order))['problem'], {
-            'reason': 'administrator_missing', 'message': 'the login of the workspace administrator is not an email address: save the terms again',
+            'reason': 'administrator_missing', 'message': 'the login of the workspace administrator is not an email address of at most 100 characters: save the terms again',
         })
         self.assertIsNone(self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body())['problem'])
 

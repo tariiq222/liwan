@@ -98,7 +98,7 @@ class SaleOrder(models.Model):
         )
         env = self._liwan_env_of(user)
         Subscription = env['liwan.subscription']
-        with refused_as('administrator_missing', 'the login of the workspace administrator is not an email address: save the terms again'):
+        with refused_as('administrator_missing', 'the login of the workspace administrator is not an email address of at most 100 characters: save the terms again'):
             Subscription._liwan_clean_workspace_terms(self._liwan_workspace_terms())
         with refused_as('seller_not_allowed'):
             Subscription._liwan_seller(self.user_id.id, company)
