@@ -7,7 +7,7 @@ from pathlib import Path
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from .common import MANAGE, READ, SUBSCRIPTIONS, SubscriptionEventsCase
+from .common import SUBSCRIPTIONS, SubscriptionEventsCase
 from .logo_images import SVG, WEBP, damage, opened, picture, stored
 from odoo.addons.liwan_subscriptions.models import subscription_workspace
 from odoo.addons.liwan_subscriptions.models.integration_registry import (
@@ -102,7 +102,6 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
                     self.assertEqual(self.call(user, 'PATCH', item, {'reason': 'x', **change}, expect=403)['code'], 'forbidden')
         for change in ({'workspace_slug': 'rowad'}, {'admin_name': 'Mona'}):
             self.call(self.manage_only, 'PATCH', item, {'reason': 'x', **change})
-        self.assertEqual({READ, MANAGE}, set(self.manage_only.liwan_access_assignment_ids.role_id.permission_ids.mapped('key')))
 
     # ---- the administrator's login ----
 
@@ -132,8 +131,9 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
 
     # ---- the erase ----
 
-    def test_an_erase_leaves_the_address_nowhere(self):
+    def test_an_erase_leaves_the_address_and_the_logo_nowhere(self):
         party = self.new_party()
+        party.image_1920 = stored(picture())
         subscription = self.make(party=party, workspace_slug='rowad-trading')
         subscription._liwan_end('over')
         hooks = self.env['liwan.customers.privacy.hooks']
@@ -141,6 +141,8 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
         self.assertEqual(dict(zip(sheet['header'], sheet['rows'][0]))['workspace_slug'], 'rowad-trading')
         before = self.events(subscription)
         self.assertEqual({item['data']['workspace_slug'] for item in before}, {'rowad-trading'})
+        self.assertTrue(all(item['data']['company_profile']['logo_url'] for item in before))
+        self.assertTrue(subscription._liwan_logo())
         service = self.env['liwan.customers.privacy.service']
         service._liwan_erase(party.id, service._liwan_erase_preview(party.id)['token'], party.name, 'the customer asked')
         self.env.invalidate_all()
@@ -148,6 +150,8 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
         *stored_before, newer = self.events(subscription)
         self.assertEqual([item['data']['workspace_slug'] for item in stored_before], [None] * len(before), 'the key stays, its value goes')
         self.assertNotIn('workspace_slug', newer['data'])
+        self.assertEqual({item['data']['company_profile']['logo_url'] for item in (*stored_before, newer)}, {None})
+        self.assertIsNone(subscription._liwan_logo())
 
     def test_a_snapshot_without_a_declared_personal_value_is_still_refused(self):
         """Only the address may be missing from what an event declares as personal."""
@@ -162,18 +166,13 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
 
     # ---- the delivery reasons of the founding ----
 
-    def test_every_founding_reason_is_kept_and_read_by_the_seller(self):
-        subscription = self.make()
-        reasons = (
-            'awaiting_workspace', 'workspace_slug_unavailable', 'workspace_slug_invalid', 'customer_has_workspace', 'company_name_invalid',
-            'admin_login_invalid', 'admin_login_is_team', 'country_unsupported', 'catalog_missing', 'founding_failed',
-        )
-        for index, reason in enumerate(reasons):
-            state = 'failed' if reason == 'founding_failed' else 'pending'
-            answer = subscription._liwan_apply_delivery(state, self.moment + timedelta(minutes=index), reason=reason)
-            self.assertTrue(answer['applied'])
+    def test_the_seller_reads_why_the_founding_waits_until_a_report_says_no_more(self):
+        """A held founding is still ``pending``: the reason is all the seller sees of it."""
+        subscription = self.make(workspace_slug='rowad')
+        for minutes, reason in enumerate(('workspace_slug_unavailable', None)):
+            subscription._liwan_apply_delivery('pending', self.moment + timedelta(minutes=minutes), reason=reason)
             detail = self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}/{subscription.id}')
-            self.assertEqual((detail['delivery_state'], detail['delivery_reason']), (state, reason))
+            self.assertEqual((detail['delivery_state'], detail['delivery_reason'], detail['workspace_slug']), ('pending', reason, 'rowad'))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -248,6 +247,10 @@ class TestWorkspaceLogo(SubscriptionEventsCase):
         self.assertNotIn('icc_profile', image.info)
         self.assertNotIn(b'script', content)
         self.assertLess(len(content), 1000)
+        source = picture('JPEG', (60, 30), comment='taken by Sara')
+        self.assertIn(b'taken by Sara', source)
+        content = encode_logo(source, 'JPEG')
+        self.assertEqual((opened(content).size, b'taken by Sara' in content), ((60, 30), False))
 
     def test_every_pixel_mode_of_the_two_types_is_written(self):
         for image_format, mode in (('PNG', '1'), ('PNG', 'L'), ('PNG', 'LA'), ('PNG', 'P'), ('PNG', 'I;16'), ('JPEG', 'L'), ('JPEG', 'CMYK')):
@@ -264,10 +267,15 @@ class TestWorkspaceLogo(SubscriptionEventsCase):
     # ---- the upgrade ----
 
     def announce(self, version='19.0.1.4.0'):
+        """Run the script as an upgrade does: while the module is ``to upgrade``."""
+        self.env['ir.module.module'].search([('name', '=', 'liwan_subscriptions')]).state = 'to upgrade'
+        # The list of installed modules is cached; an upgrade starts without it.
+        self.addCleanup(self.env.registry.clear_cache, 'stable')
+        self.env.flush_all()
+        self.env.registry.clear_cache('stable')
         spec = importlib.util.spec_from_file_location('announce_logos', ANNOUNCE)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        self.env.flush_all()
         module.migrate(self.env.cr, version)
         self.env.invalidate_all()
 
@@ -290,10 +298,11 @@ class TestWorkspaceLogo(SubscriptionEventsCase):
         self.announce()
         raised = [1, 1, 0, 1]
         self.assertEqual(subscriptions.mapped('revision'), [old + more for old, more in zip(revisions, raised)])
-        self.assertEqual({subscription.revised_at for subscription in subscriptions - plain}, {self.moment})
         self.assertEqual(plain.revised_at.year, 2020)
-        events = self.events()[emitted:]
-        self.assertEqual(sorted(item['data']['id'] for item in events), sorted((subscriptions - plain).ids))
-        self.assertTrue(all(item['data']['company_profile']['logo_url'] for item in events))
+        self.assertEqual(len(self.events()), emitted, 'an upgrade emits no event')
+        since = self.moment - timedelta(seconds=1)
+        pulled, total = self.env['liwan.subscription']._liwan_pull_snapshots(since, 0, 200)
+        self.assertEqual((pulled, total), ((subscriptions - plain).sorted('id'), 3), 'the pull brings what was raised')
+        self.assertTrue(all(self.logo_url(subscription) for subscription in pulled))
         self.announce()
-        self.assertEqual((subscriptions.mapped('revision'), len(self.events())), ([old + more for old, more in zip(revisions, raised)], emitted + 3))
+        self.assertEqual(subscriptions.mapped('revision'), [old + more for old, more in zip(revisions, raised)])

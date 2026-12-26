@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
+  AdminLoginSchema,
   SubscriptionCycleChangeSchema,
   SubscriptionDeliveryWriteSchema,
   SubscriptionChargeSchema,
@@ -129,6 +131,10 @@ describe('the workspace address', () => {
     const create = { customer_id: 1, lines: [], admin_name: 'Sara' }
     expect(SubscriptionCreateSchema.safeParse({ ...create, admin_login: ' Sara@Rowad.example.sa ' }).success).toBe(true)
     for (const admin_login of ['sara', `${'a'.repeat(60)}@${'b'.repeat(37)}.sa`]) expect(SubscriptionCreateSchema.safeParse({ ...create, admin_login }).success, admin_login).toBe(false)
+  })
+
+  it('states the login limit on the email itself, where the API document reads it', () => {
+    expect(z.toJSONSchema(AdminLoginSchema)).toMatchObject({ format: 'email', maxLength: 100 })
   })
 
   it('is left out of a snapshot that chose none', () => {

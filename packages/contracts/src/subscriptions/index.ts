@@ -22,7 +22,7 @@ export const WorkspaceSlugSchema = z.string().trim().toLowerCase().min(3).max(30
   .refine((slug) => !/^[0-9]+$/.test(slug))
 
 /** A new or changed administrator login. Older rows may hold a login that is not an email, so answers stay plain strings. */
-export const AdminLoginSchema = z.string().trim().max(100).pipe(z.email())
+export const AdminLoginSchema = z.string().trim().pipe(z.email().max(100))
 
 // ---- The snapshot (spec section 7): strict, every key always present ----
 

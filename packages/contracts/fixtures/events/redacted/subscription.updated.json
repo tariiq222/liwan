@@ -27,6 +27,7 @@
         "name": "Erased",
         "login": "erased"
       },
+      "workspace_slug": null,
       "lines": [
         {
           "product_code": "APP-CRM",

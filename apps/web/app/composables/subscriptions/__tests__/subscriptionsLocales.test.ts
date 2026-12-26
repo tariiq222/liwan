@@ -41,6 +41,15 @@ describe.each(['ar', 'en'] as const)('subscriptions %s messages', (locale) => {
     expect(keys.sort()).toEqual(leaves(read(locale === 'ar' ? 'en' : 'ar')).sort())
   })
 
+  it('tells a reserved address from a used one, and a missing setup from a missing product', () => {
+    const { reasons } = (read(locale).subscriptions as { delivery: { reasons: Record<string, string> } }).delivery
+    const [reserved, published] = locale === 'ar' ? ['محجوز', 'لم يُنشر'] : ['reserved', 'not published']
+    expect(reasons.workspace_slug_invalid).toContain(reserved)
+    expect(reasons.workspace_slug_unavailable).not.toContain(reserved)
+    expect(reasons.catalog_missing).toContain(published)
+    expect(reasons.unmapped_product_code).not.toContain(published)
+  })
+
   it('has no key the web layer does not ask for', () => {
     expect(keys.filter(key => !patterns.some(pattern => pattern.test(key)))).toEqual([])
   })
@@ -57,7 +66,8 @@ describe.each(['ar', 'en'] as const)('subscriptions %s messages', (locale) => {
       ...Object.keys(CHARGE_STANDING_TONE).map(value => `charges.standing.${value}`),
       ...SUBSCRIPTION_ACTIONS.flatMap(action => [`actions.${action}`, `panels.${action}.title`, `panels.${action}.confirm`]),
       ...SUBSCRIPTION_FIELDS.map(field => `errors.field.${field}`),
-      ...[...SUBSCRIPTION_DELIVERY_REASONS, 'unknown'].map(value => `delivery.reasons.${value}`),
+      // Every reason the control plane writes back (`WritebackReason`), and the fallback.
+      ...[...SUBSCRIPTION_DELIVERY_REASONS, 'unmapped_product_code', 'configuration_refused', 'delivery_failed', 'unknown'].map(value => `delivery.reasons.${value}`),
     ].filter(key => !has(key))
     expect(missing).toEqual([])
   })

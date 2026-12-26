@@ -23,6 +23,8 @@ them and `tools/contract_fixtures.py` never deletes or reports them.
   equals `event`.
 - `signed.header` is the value of the `Liwan-Signature` header for that body at time `t`.
 
+`subscription.updated.json` has a chosen workspace address (`workspace_slug`); the other two leave the key out, as a snapshot without one does.
+
 ## Redacted bodies
 
 `redacted/<type>.json` (`{ "event": ... }`, unsigned) is the same event after its customer was erased: the outbox replaces the

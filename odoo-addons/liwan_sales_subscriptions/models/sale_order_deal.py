@@ -25,12 +25,12 @@ def refuse_first(*rules):
 
 
 @contextmanager
-def refused_as(reason):
-    """A refusal of a service called in the block, restated as ours: its own reason when it gives one, else ``reason``."""
+def refused_as(reason, message=None):
+    """A refusal of a service called in the block, restated as ours: its reason when it gives one, else ``reason``; ``message`` when given."""
     try:
         yield
     except LiwanAccessRule as error:
-        invalid(None, error.message, (error.details or {}).get('reason') or reason)
+        invalid(None, message or error.message, (error.details or {}).get('reason') or reason)
 
 
 class SaleOrder(models.Model):
@@ -98,7 +98,7 @@ class SaleOrder(models.Model):
         )
         env = self._liwan_env_of(user)
         Subscription = env['liwan.subscription']
-        with refused_as('administrator_missing'):
+        with refused_as('administrator_missing', 'the login of the workspace administrator is not an email address: save the terms again'):
             Subscription._liwan_clean_workspace_terms(self._liwan_workspace_terms())
         with refused_as('seller_not_allowed'):
             Subscription._liwan_seller(self.user_id.id, company)

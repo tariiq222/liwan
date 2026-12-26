@@ -134,10 +134,10 @@ async function submit() {
             <UInput v-model="draft.adminName" class="w-full" :maxlength="SUBSCRIPTION_ADMIN_NAME_MAX" :disabled="off" data-testid="subscriptions-admin-name" />
           </UFormField>
           <UFormField data-field="subscriptions-admin-login" :label="t('subscriptions.form.adminLogin')" name="subscriptions-admin-login" required :help="t('subscriptions.form.adminLoginHint')" :error="errors.adminLogin ? t('subscriptions.form.adminLoginRequired') : fieldError('admin_login')">
-            <UInput v-model="draft.adminLogin" type="email" dir="ltr" class="w-full" :maxlength="100" :disabled="off" data-testid="subscriptions-admin-login" />
+            <UInput v-model="draft.adminLogin" type="email" dir="ltr" class="w-full" :disabled="off" data-testid="subscriptions-admin-login" />
           </UFormField>
           <UFormField class="liwan-span-full" data-field="subscriptions-workspace-slug" :label="t('subscriptions.form.workspaceSlug')" name="subscriptions-workspace-slug" :help="t('subscriptions.form.workspaceSlugHint')" :error="errors.workspaceSlug ? t('subscriptions.form.workspaceSlugInvalid') : fieldError('workspace_slug')">
-            <UInput v-model="draft.workspaceSlug" dir="ltr" class="w-full" :maxlength="30" autocapitalize="off" spellcheck="false" :disabled="off" data-testid="subscriptions-workspace-slug" />
+            <UInput v-model="draft.workspaceSlug" dir="ltr" class="w-full" autocapitalize="off" spellcheck="false" :disabled="off" data-testid="subscriptions-workspace-slug" />
           </UFormField>
         </div>
       </SharedFormSection>

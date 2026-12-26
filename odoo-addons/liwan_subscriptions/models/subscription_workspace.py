@@ -25,9 +25,10 @@ LOGO_PATH = '/api/v1/integration/subscriptions/%s/logo'
 LOGO_MAX_BYTES = 512 * 1024
 # The longest sides tried until the logo fits; the last one fits whatever the picture shows.
 LOGO_SIDES = (1024, 768, 512, 384, 256)
-# The image types a logo may have, by the type word of Odoo, with how each is written. Never SVG: it can carry script.
+# The image types a logo may have, by the type word of Odoo, with how each is written: Pillow copies a PNG's colour profile and a
+# JPEG's comment unless told not to. Never SVG: it can carry script.
 LOGO_FORMATS = {'png': 'PNG', 'jpg': 'JPEG'}
-LOGO_OPTIONS = {'PNG': {'optimize': True, 'icc_profile': None}, 'JPEG': {'optimize': True, 'quality': 95}}
+LOGO_OPTIONS = {'PNG': {'optimize': True, 'icc_profile': None}, 'JPEG': {'optimize': True, 'quality': 95, 'comment': b''}}
 
 _logger = logging.getLogger(__name__)
 

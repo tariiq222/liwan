@@ -71,7 +71,9 @@ class TestDealRoutes(DealCase):
     def test_a_quotation_with_an_older_login_asks_for_its_terms_again(self):
         order = self.draft_deal()
         order.liwan_subscription_admin_login = 'sara'
-        self.assertEqual(self.ask(self.seller, 'GET', self.terms_url(order))['problem']['reason'], 'administrator_missing')
+        self.assertEqual(self.ask(self.seller, 'GET', self.terms_url(order))['problem'], {
+            'reason': 'administrator_missing', 'message': 'the login of the workspace administrator is not an email address: save the terms again',
+        })
         self.assertIsNone(self.ask(self.seller, 'PUT', self.terms_url(order), self.terms_body())['problem'])
 
     def test_a_body_is_refused_on_its_field(self):

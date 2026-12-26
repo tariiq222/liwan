@@ -105,6 +105,8 @@ describe('SubscriptionsDelivery', () => {
     expect(chosen).toContain('data-testid="subscriptions-workspace-slug"')
     expect(chosen).toContain('al-nakheel')
     expect(await render('SubscriptionsDelivery.vue', { subscription: foundingSubscription })).not.toContain('subscriptions-workspace-slug')
+    // Once the workspace exists its link says the address.
+    expect(await render('SubscriptionsDelivery.vue', { subscription: activeSubscription })).not.toContain('subscriptions-workspace-slug')
   })
 
   it('says since when a delivery failed and that a refund is due, only when the server says so', async () => {
@@ -139,6 +141,18 @@ describe('SubscriptionsDelivery', () => {
     expect(plain).toContain('javascript:alert(1)')
     const none = await render('SubscriptionsDelivery.vue', { subscription: foundingSubscription })
     expect(none).not.toContain('subscriptions.delivery.workspace')
+  })
+})
+
+describe('SubscriptionsForm', () => {
+  // A `maxlength` cuts a pasted value silently; the schemas refuse it and say why.
+  it('lets a long address or login reach the check instead of cutting it', () => {
+    const source = readFileSync(resolve(import.meta.dirname, '../SubscriptionsForm.vue'), 'utf8')
+    for (const id of ['subscriptions-workspace-slug', 'subscriptions-admin-login']) {
+      const input = source.match(new RegExp(`<UInput [^>]*data-testid="${id}"[^>]*>`))?.[0]
+      expect(input, id).toBeDefined()
+      expect(input, id).not.toContain('maxlength')
+    }
   })
 })
 

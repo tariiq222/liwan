@@ -125,16 +125,18 @@ supplies the https address, and the contract allows null until then.
 
 - **The address** (`workspace_slug`): optional. Empty means the control plane generates one, and the snapshot then leaves the key out.
   It is trimmed, lowercased and judged by its shape alone (422 `invalid` on `workspace_slug`); whether a name is reserved or taken
-  comes back as `delivery_reason` (`workspace_slug_unavailable`, `workspace_slug_invalid`). Whoever holds `subscriptions.manage` sets it,
-  until the workspace is delivered. Liwan is not told when the control plane reserves the workspace: `delivery_state` is still
-  `pending` then, so an address changed in between is accepted here and has no effect there.
+  comes back as `delivery_reason` (`workspace_slug_unavailable`, `workspace_slug_invalid`). Whoever holds `subscriptions.manage` sets it
+  while `delivery_state` is not `delivered`. It is what the seller asked for, not where the workspace is: the control plane freezes the
+  address when it reserves the workspace, and Liwan still reads `pending` then. A later change is accepted here and moves nothing
+  there; the control plane only opens its issue `founding_changed`. The real address is `workspace_url`, once a delivery reported it.
 - **The administrator's login** is an email of at most 100 characters. An older login that is no email stays, and an edit that sends
   it back unchanged passes.
 - **The logo** is the customer's image when it is a PNG or a JPEG. `logo_url` is the address of
   `GET /api/v1/integration/subscriptions/<id>/logo` under `web.base.url`, else null. The snapshot judges the type by the smallest
   stored size and decodes nothing, so a damaged file still has an address, and the route answers it with the 404. A change of
   `web.base.url` raises no revision, so the address has to be right before a receiver is connected.
-- The `19.0.1.5.0` migration raises once the revision of every subscription whose customer has an image.
+- The `19.0.1.5.0` migration raises once the revision of every subscription whose customer has an image. It emits no event: the
+  feature counts as closed while its module is being upgraded. The `updated_since` pull brings the raised snapshots to a receiver.
 
 Registered with the integrations service: the event types `subscription.created`, `subscription.updated` and `subscription.ended`
 (owner `liwan_subscriptions`, feature `subscriptions.enabled`) and the key scopes `subscriptions.read`,
@@ -171,7 +173,7 @@ All four are methods of `liwan.subscription` (`models/subscription_integration.p
 | `_liwan_apply_delivery(state, reported_at, reason=None, workspace_url=None)` | `{'applied': True, 'revision': n}` or `{'applied': False}` |
 | `_liwan_apply_usage(lines, reported_at)` | the same shape |
 | `_liwan_pull_snapshots(updated_since, after_id, limit)` | `(subscriptions, total)` |
-| `_liwan_logo()` | `(content type, bytes)`, written again and at most 512 KiB, or None |
+| `_liwan_logo()` | `(content type, bytes)`, written again without its metadata and at most 512 KiB, or None |
 
 - `reported_at` is a timezone-aware UTC datetime and counts to the second. The row is locked first. A report older than **or
   equal to** the stored one (`delivery_reported_at`, `usage_reported_at`; the two are independent) is ignored: nothing changes,
