@@ -250,6 +250,8 @@ class TestFinanceInvoiceSend(InvoiceSendMixin, LiwanFinanceWriteCase):
         with patch.object(type(self.partner), '_liwan_redirect_waiting_mail') as redirect:
             self.partner.phone = '+966500000000'
             self.partner.write({'name': 'Renamed', 'email': ADDRESS})
+            for same in (ADDRESS.upper(), f' {ADDRESS} ', ADDRESS):
+                self.partner.email = same
             redirect.assert_not_called()
             self.partner.email = NEW_ADDRESS
             redirect.assert_called_once()

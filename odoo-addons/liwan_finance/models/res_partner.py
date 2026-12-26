@@ -4,6 +4,7 @@ from odoo.fields import Domain
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.serializers.zatca import ZATCA_FORMAT_CODE
+from odoo.addons.liwan_notify.models.mail_send import same_mail_address
 
 # The partner routes write a party's accounting fields under this marker, after liwan.customers.service wrote its
 # identity: the liwan_core write guard lets a protected actor (a system administrator holding finance.partners.manage)
@@ -51,7 +52,9 @@ class ResPartner(models.Model):
         )
 
     def write(self, vals):
-        changed = self.filtered(lambda partner: (partner.email or '') != (vals['email'] or '')) if 'email' in vals else self.browse()
+        changed = self.browse()
+        if 'email' in vals:
+            changed = self.filtered(lambda partner: not same_mail_address(partner.email, vals['email']))
         result = super().write(vals)
         if changed:
             changed._liwan_redirect_waiting_mail()

@@ -20,7 +20,10 @@ from odoo.tools import format_amount
 
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 from odoo.addons.liwan_notify.models.mail_mail import MAX_ENCODED_BYTES
-from odoo.addons.liwan_notify.models.mail_send import document_mail_address
+from odoo.addons.liwan_notify.models.mail_send import (
+    document_mail_address,
+    same_mail_address,
+)
 from odoo.addons.liwan_payments.models.account_move import MailOutcome
 
 _logger = logging.getLogger(__name__)
@@ -125,7 +128,8 @@ class AccountMove(models.Model):
         super()._liwan_redirect_customer_mail()
         delivery = self._liwan_mail_delivery()
         astray = self.filtered(
-            lambda move: delivery[move.id]['status'] == 'waiting' and delivery[move.id]['to'] != move._liwan_mail_address(),
+            lambda move: delivery[move.id]['status'] == 'waiting'
+            and not same_mail_address(delivery[move.id]['to'], move._liwan_mail_address()),
         )
         if astray:
             astray._liwan_take_back_mail()

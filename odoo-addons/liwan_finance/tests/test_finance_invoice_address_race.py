@@ -2,11 +2,8 @@
 """An address correction with an older snapshot must see mail queued beside it."""
 from unittest.mock import MagicMock
 
-from psycopg2.errors import SerializationFailure
-
 from odoo import SUPERUSER_ID, api
-from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
-from odoo.tests import tagged
+from odoo.tests import RecordCapturer, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.liwan_payments.tests.test_saved_cards import CommittedChargeCase
@@ -42,6 +39,9 @@ class TestFinanceInvoiceAddressRace(CommittedChargeCase):
             mails.attachment_ids.unlink()
             mails.unlink()
         super().discard(world)
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, world.context)
+            env['res.partner'].search([('name', '=', world.label)]).unlink()
 
     @staticmethod
     def mails(env, world):
@@ -54,35 +54,33 @@ class TestFinanceInvoiceAddressRace(CommittedChargeCase):
         try:
             with self.registry.cursor() as sender, self.registry.cursor() as correction:
                 sending = api.Environment(sender, SUPERUSER_ID, world.context)
-                sending['res.partner'].browse(world.partner_id).email = OLD_ADDRESS
-                sender.commit()
+                partner = sending['res.partner'].browse(world.partner_id)
+                partner.email = OLD_ADDRESS
                 move = sending['account.move'].browse(world.move_id)
                 if resend:
                     self.assertEqual(move._liwan_mail_to_customer()[move.id].code, 'queued')
                     self.mails(sending, world).state = 'sent'
-                    sender.commit()
+                else:
+                    # A contact without an address of its own: the correction of its customer writes no field of the
+                    # invoice, so the database refuses nothing and the correction misses the first mail.
+                    move.with_context(skip_readonly_check=True, skip_invoice_sync=True).partner_id = partner.create({
+                        'name': world.label, 'parent_id': partner.id,
+                    })
+                sender.commit()
 
                 correcting = api.Environment(correction, SUPERUSER_ID, world.context)
                 partner = correcting['res.partner'].browse(world.partner_id)
                 self.assertEqual(partner.email, OLD_ADDRESS)  # establishes the correction's snapshot before the send
                 self.assertEqual(move._liwan_mail_to_customer(resend=resend)[move.id].code, 'queued')
                 sender.commit()  # the old snapshot still cannot see this delivery row
-                try:
-                    partner.email = NEW_ADDRESS
-                    correction.commit()
-                except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY:
-                    # The request service retries a transaction whose address changed beside the send.
-                    correction.rollback()
-                    correcting = api.Environment(correction, SUPERUSER_ID, world.context)
-                    correcting['res.partner'].browse(world.partner_id).email = NEW_ADDRESS
-                    correction.commit()
+                partner.email = NEW_ADDRESS
+                correction.commit()
 
-                correction.rollback()
-                correcting.invalidate_all()
-                if resend:
-                    # A missed resend is still outgoing here. The real send path must reject it before SMTP.
-                    self.mails(correcting, world).filtered(lambda row: row.state == 'outgoing').send()
-                    self.assertEqual(self.delivered, [])
+                stale = self.mails(correcting, world)[-1]
+                self.assertEqual((stale.email_to, stale.state), (OLD_ADDRESS, 'outgoing'))
+                # The real send path must reject the missed mail before SMTP.
+                stale.send()
+                self.assertEqual(self.delivered, [])
                 rows = [(mail.email_to, mail.state) for mail in self.mails(correcting, world)]
                 expected = [(OLD_ADDRESS, 'sent')] if resend else []
                 self.assertEqual(rows, [*expected, (OLD_ADDRESS, 'cancel')])
@@ -97,11 +95,9 @@ class TestFinanceInvoiceAddressRace(CommittedChargeCase):
         finally:
             self.discard(world)
 
-    @mute_logger('odoo.sql_db')
     def test_an_address_correction_with_an_older_snapshot_cancels_the_first_mail(self):
         self.correct_beside_send(resend=False)
 
-    @mute_logger('odoo.sql_db')
     def test_an_address_correction_with_an_older_snapshot_cancels_the_resend(self):
         self.correct_beside_send(resend=True)
 
@@ -124,15 +120,39 @@ class TestFinanceInvoiceAddressRace(CommittedChargeCase):
                 self.assertEqual(waiting.email_to, OLD_ADDRESS)  # the worker's snapshot predates the correction
                 correcting['res.partner'].browse(world.partner_id).email = NEW_ADDRESS
                 correction.commit()
-                with self.assertRaises(SerializationFailure):
-                    waiting.send()
-                self.assertEqual(self.delivered, [])
-                worker.rollback()
-                sending.invalidate_all()
+                queue = [('cron_id', '=', sending.ref('mail.ir_cron_mail_scheduler_action').id)]
+                with RecordCapturer(sending['ir.cron.trigger'], queue) as woken:
+                    waiting.send()  # the partner lock fails: the mail is busy, and neither the caller nor the batch is
+                self.assertEqual((self.delivered, waiting.state, len(woken.records)), ([], 'outgoing', 1))
+                worker.commit()
                 self.mails(sending, world).filtered(lambda row: row.state == 'outgoing').send()
                 self.assertEqual(self.delivered, [])
                 self.assertEqual(self.mails(sending, world).mapped('state'), ['sent', 'cancel'])
                 worker.commit()
+        finally:
+            self.discard(world)
+
+    def test_a_delivery_neither_waits_for_the_company_zatca_holds_nor_holds_it(self):
+        world = self.committed_world()
+        try:
+            with self.registry.cursor() as cursor, self.registry.cursor() as zatca:
+                env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                env['res.partner'].browse(world.partner_id).email = OLD_ADDRESS
+                move = env['account.move'].browse(world.move_id)
+                env['account.edi.document'].create({
+                    'move_id': move.id, 'edi_format_id': env.ref('l10n_sa_edi.edi_sa_zatca').id, 'state': 'sent',
+                    'liwan_zatca_environment': move.company_id.l10n_sa_api_mode,
+                })
+                self.assertEqual(move._liwan_mail_to_customer()[move.id].code, 'queued')
+                cursor.commit()
+                company = api.Environment(zatca, SUPERUSER_ID, world.context)['res.company'].browse(move.company_id.id)
+                self.assertTrue(company._liwan_try_lock_zatca())  # a submission waits for the authority
+                self.mails(env, world).send()
+                self.assertEqual(self.delivered, [OLD_ADDRESS])
+                zatca.rollback()
+                # The transaction of the delivery is still open: a submission may start beside it.
+                self.assertTrue(company._liwan_try_lock_zatca())
+                cursor.commit()
         finally:
             self.discard(world)
 

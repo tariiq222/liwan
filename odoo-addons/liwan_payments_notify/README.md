@@ -13,7 +13,8 @@ It fills the mail hooks `liwan_payments` declares in `models/account_move.py`, w
   of `liwan.mail.send`, so the caller must have checked its right to the documents.
 - `account.move._liwan_redirect_customer_mail()` is called by the owner of a rule that gives documents another partner
   or another address: Finance, when a contact leaves its customer and when the email of a partner changes. A mail that has not left and would go to an address the document no longer
-  has is cancelled, and the document counts as not sent again. The cron is woken and mails the invoice of an online
+  has is cancelled, and the document counts as not sent again. Letter case, a display name and surrounding spaces do not
+  make another address (`same_mail_address` of `liwan_notify`). The cron is woken and mails the invoice of an online
   payment to the new address, inside the two-day window below; another document is sent again by whoever sent it.
 
 Every caller shares one kind of mail, `payments.invoice`. A resend is refused while a mail waits, and queues one more row
@@ -59,6 +60,26 @@ otherwise; the sent flag stays. A mail that failed for good keeps the flag too, 
   next posting. When the mail had left, the invoice stays sent.
 - Stock's cron looks only at payments whose last change is within two days. The hourly cron of `liwan_payments` offers what is
   still not mailed for 30 days (its README, "An invoice that could not be mailed at once").
+
+## The check at delivery
+
+A correction, a reset or a switch of the ZATCA environment that ran beside the queuing may not have seen the queued mail, and
+a mail a ceiling deferred waits long after its checks. So `mail.mail.send` (`models/mail_mail.py`) checks each mail of this
+kind again just before the transport, with the document, its contact and the customer it is booked on locked until the
+delivery ends:
+
+- **It leaves** when the document is still posted and `_is_ready_to_be_sent()`, and its address is still the document's. The
+  company is read, not locked: a ZATCA submission holds that row through its call to the authority, so a lock would delay
+  the mail of every accepted invoice and refuse the submissions during an SMTP session. A switch that commits between the
+  check and the transport does not stop that one mail.
+- **It is cancelled** otherwise, with the reason in `failure_reason` (`document_not_ready` or `recipient_changed`) and one log
+  line of record ids. The document counts as not sent again unless another mail of it was sent or may still leave, the rule
+  a mail taken back follows too (`liwan.mail.send._liwan_none_left`). The cron is woken.
+- **It stays queued** when another transaction holds one of these records or changed it after the snapshot of the sender. The
+  mail queue is woken a minute later, since its own run is hourly.
+
+Each mail has a connection of its own, and the mail cron commits after each. When the mail server does not answer, the run
+stops there: that mail follows the retries of `liwan_notify`, and the ones not tried yet stay queued for the next run.
 
 ## One run
 

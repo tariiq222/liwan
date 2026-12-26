@@ -3025,7 +3025,7 @@
     {
       "addon": "liwan_payments_notify",
       "file": "odoo-addons/liwan_payments_notify/models/invoice_mail.py",
-      "line": 45,
+      "line": 48,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_send_invoice",

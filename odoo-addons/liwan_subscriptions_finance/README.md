@@ -67,6 +67,9 @@ a warning in the log and no charge, so the grace clock does not start; the same 
 Once every subscription had its turn, and while the call has time left, the run mails the invoices that were paid to their
 customers (`_liwan_mail_paid_invoices`, through `account.move._liwan_mail_to_customer` of `liwan_payments`). The first report of
 a payment asks for the run, so the mail follows within minutes; no PDF is made in the payment or under a subscription's lock.
+When the billing used all the time of the call and a paid invoice still waits to be mailed, the run keeps one turn for the
+mail (`_liwan_tail_has_time` of `liwan_subscriptions`): Odoo's cron calls again at once and the mail runs before the next pass
+of the billing. A call that made no progress hands that turn over once and then leaves the mail to the next hourly run.
 
 - **Which.** A posted invoice of a subscription that real money settled (a saved card, a pay link, a transfer, a cheque once
   collected), whose charge was settled in the last 30 days and is not refunded (`_liwan_charges_to_mail` of `liwan_subscriptions` decides). Each is mailed once: one that was

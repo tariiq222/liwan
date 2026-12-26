@@ -80,6 +80,7 @@ export const FinanceInvoiceZatcaSchema = z.object({
  * How the mail of a document to its customer stands. `at` is when it left or was last tried, or while it waits the time
  * planned for it (null while a failed mail waits for a retry). `with_document` is false when it went as a link, without the
  * PDF. The last three are null when no mail is on record: a document never sent, or sent longer ago than mail is kept.
+ * `to` is also null for a reader who holds neither `finance.invoices.post` nor `customers.read`.
  */
 export const FinanceInvoiceDeliverySchema = z.object({
   status: z.enum(['not_sent', 'waiting', 'sent', 'failed']),
