@@ -13,6 +13,9 @@ function holdChecks(): string[][] {
 
 describe('the holds of a subscription', () => {
   it('are the same in the contract, from which evaluate.ts takes its type, and in the newest CHECK of the migrations', () => {
-    expect([...holdChecks().at(-1) ?? []].sort()).toEqual([...PLATFORM_SUBSCRIPTION_HOLDS].sort())
+    const newest = holdChecks().at(-1) ?? []
+    // The list of schema_108 is broken over two lines: a pattern that reads only a part of it, or none, fails here.
+    expect(newest).toHaveLength(12)
+    expect([...newest].sort()).toEqual([...PLATFORM_SUBSCRIPTION_HOLDS].sort())
   })
 })

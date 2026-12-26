@@ -19,7 +19,7 @@ export const ID = {
   outboxRefund: uuid(90), outboxIntervention: uuid(91), outboxOther: uuid(92), outboxToken: uuid(93),
   auditStep: uuid(100), auditSettings: uuid(101), auditOther: uuid(102), auditMetadata: uuid(103),
   auditGrant: uuid(104), auditAdopted: uuid(105), auditSuspended: uuid(106), auditActivated: uuid(107),
-  sourceTenant: uuid(4), sourceRelease: uuid(301), sourceRevision: uuid(302), sourceSwitch: uuid(303), activationAutomatic: uuid(304), activationManual: uuid(305), sourceIssue: uuid(306), sourceIssueResolved: uuid(307), sourceIssueModule: uuid(308),
+  sourceTenant: uuid(4), sourceRelease: uuid(301), sourceRevision: uuid(302), sourceSwitch: uuid(303), activationAutomatic: uuid(304), activationManual: uuid(305), sourceIssue: uuid(306), sourceIssueResolved: uuid(307), sourceIssueModule: uuid(308), sourceIssueChanged: uuid(309),
 }
 /** Values that must never appear in any data file of an archive. */
 export const SECRETS = {
@@ -40,11 +40,14 @@ export const SECRETS = {
   sourceStreet: 'Fixture Contact Street',
   sourceLogo: 'https://logo.example.test/FIXTURE_LOGO',
   workspaceHost: 'fixture-workspace-host.example',
+  foundingTeamLogin: 'fixture-founding-team@secret.example',
+  foundingPhone: '+966522222222',
+  foundingSha256: 'fd'.repeat(32),
 }
 /** Excluded column names an archive's data files must not carry (the manifest and schema.json name them on purpose). */
 /** The provider's intent id of the live form attempt: archived on purpose (it pays nothing without the vendor's keys). */
 export const INTENT_REF = 'pi_FIXTURE_INTENT_REF'
-export const WITHHELD_NAMES = ['callback_secret', 'redirect_url', 'provider_token', 'token_fingerprint', 'exp_month', 'exp_year', 'admin_login', 'admin_name', 'code_hash', 'evidence', 'customer_portal_url', 'workspace_url']
+export const WITHHELD_NAMES = ['callback_secret', 'redirect_url', 'provider_token', 'token_fingerprint', 'exp_month', 'exp_year', 'admin_login', 'admin_name', 'code_hash', 'evidence', 'customer_portal_url', 'workspace_url', 'founding_sha256']
 export const RECEIPT_BYTES = Buffer.from('%PDF-1.4 fixture receipt')
 export const TOKEN_BOX = Buffer.concat([Buffer.from([5]), Buffer.from('ring1', 'latin1'), Buffer.alloc(12, 7), Buffer.alloc(16, 9), Buffer.from('FIXTURE_SEALED_TOKEN_BODY')])
 export const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
@@ -188,11 +191,15 @@ async function seedBillingSource(client: Client) {
     company_profile: { name: 'Fixture Source Co', legal_name: 'Fixture Source LLC', tax_number: '300000000000003', commercial_registration: '1010000001',
       address: contact ? { street: SECRETS.sourceStreet, city: 'Riyadh', postal_code: '11111', country_code: 'SA' } : null, phone: contact ? SECRETS.sourcePhone : null, email: contact ? SECRETS.sourceEmail : null, logo_url: contact ? SECRETS.sourceLogo : null },
     admin: { name: SECRETS.sourceAdminName, login: SECRETS.sourceAdminLogin }, lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null, options: ['crm.import'] }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
-    cycle: 'yearly', status, founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered',
+    cycle: 'yearly', status, founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered', ...(contact ? { workspace_slug: 'fixture-source' } : {}),
     customer_portal_url: contact ? `https://billing.example.test/my/statement?access_token=${SECRETS.portalToken}` : null, updated_at: '2026-12-22T09:00:00.000Z' })
   // two- and one-digit ids: the archive orders them as numbers
   await q("INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,pull_seen_revision,control_tenant_id,bound_at,evaluated_at,delivery_attempts,delivery_attempts_key) VALUES(41,3,$1,'event',3,$2,'2026-12-22T09:00:00Z',now(),1,'3:fixture:digest')", [JSON.stringify(snapshot(41, 'active', true)), ID.sourceTenant])
   await q("INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,hold,held_since) VALUES(5,3,$1,'pull','unbound','2026-12-22T09:00:00Z')", [JSON.stringify(snapshot(5, 'founding', false))])
+  // a founding on its way: the payload holds the customer's and the team's values, and neither it nor its digest is archived
+  await q("INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,stage,founding,founding_sha256) VALUES($1,$2,'issuer',1,$3,$4,$5,'source.example','fixture-source','db_fixture_source','queued',$6,$7)",
+    [randomUUID(), ID.sourceTenant, 'f'.repeat(64), SECRETS.sourceAdminName, SECRETS.sourceAdminLogin,
+      JSON.stringify({ supportAccount: { name: 'Team', login: SECRETS.foundingTeamLogin }, profile: { phone: SECRETS.foundingPhone } }), SECRETS.foundingSha256])
   await q("INSERT INTO billing_source_activations(id,subscription_id,kind,actor,reason,revision) VALUES($1,41,'automatic','billing_source','source_status_active',3)", [ID.activationAutomatic])
   await q("INSERT INTO billing_source_activations(id,subscription_id,kind,actor,reason,valid_until,ended_at,end_cause,ended_by) VALUES($1,41,'manual','cli:fixture','customer paid by transfer','2026-12-31','2026-12-23T00:00:00Z','superseded','billing_source')", [ID.activationManual])
   await q(`INSERT INTO billing_source_pack_credits(invoice_id,line_no,customer_ref,product_code,quantity,state,cause,kind,amount,control_tenant_id,credited_at) VALUES
@@ -204,6 +211,7 @@ async function seedBillingSource(client: Client) {
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail,resolved_at) VALUES($1,'event_gap','sequence:206-208',$2,now())", [ID.sourceIssueResolved, JSON.stringify({ from: '206', to: '208' })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'subscription_held','subscription:5',$2)",
     [ID.sourceIssueModule, JSON.stringify({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })])
+  await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'founding_changed','subscription:41',$2)", [ID.sourceIssueChanged, JSON.stringify({ fields: ['admin.login'] })])
   const audit = (id: string, action: string, subject: string, metadata: unknown) => q("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'cli:fixture',$2,$3,'fixture',$4)", [id, action, subject, JSON.stringify(metadata)])
   await audit(ID.auditGrant, 'entitlement.manual_granted', ID.sourceTenant, { apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })
   await audit(ID.auditAdopted, 'tenant.billing_source_adopted', ID.sourceTenant, { subscription_id: '41', from_source: 'manual' })

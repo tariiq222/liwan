@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from odoo import fields, models
 
-from .account_move import TIMERS_CRON, awaited_until
+from .account_move import awaited_until
 from .subscription import FINANCE_FEATURE
 from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.models.gated import GatedMixin
@@ -21,6 +21,7 @@ from odoo.addons.liwan_subscriptions.models.subscription_timers import (
     START_GRACE,
 )
 
+TIMERS_CRON = 'liwan_subscriptions.ir_cron_liwan_subscriptions_timers'
 DAY = timedelta(days=1)
 
 
@@ -81,6 +82,12 @@ class LiwanSubscription(models.Model):
         next period does not fall due during a wait."""
         return min(cheque_day, charge.period_end)
 
+    def _liwan_ask_timers(self):
+        """Ask the timers to run now, this subscription first, also when it had its turn in the pass that goes on. The caller
+        holds its lock; the user needs no right on it, only the bookkeeping of the run is touched."""
+        self._liwan_visit_first('timers_visited_at')
+        self.env.ref(TIMERS_CRON)._trigger()
+
     def _liwan_refresh_clock(self):
         """Move the deadline by the days the pause gained or lost since the last look: a new cheque adds the days up to the
         one after its date (or the cap of the grace), and a cheque that is gone takes back the days that have not passed yet. A
@@ -92,7 +99,7 @@ class LiwanSubscription(models.Model):
             return
         cheques = self._liwan_charge_invoice(charge)._liwan_covering_cheques()
         if cheques is None:
-            self.env.ref(TIMERS_CRON)._trigger()
+            self._liwan_ask_timers()
             return
         today = self._liwan_today(self.company_id)
         if cheques and charge.autocharge_state == DUE:

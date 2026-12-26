@@ -396,9 +396,29 @@ with the wait added (one whose days already ran out ends with the wait). The not
 
 `_liwan_settle_timers()` performs one step per subscription (so a state's own clock starts on the real day it is reached). The
 hourly cron (`ir.cron`, run as `base.user_root`) locks each live subscription (skipping one another transaction holds), settles
-it and sends its due notices inside a savepoint, and commits in batches. It does the same for two kinds of ended subscriptions: one
-whose delivery clock runs, and one with a refund due. While the feature is off it only holds
+it and sends its due notices inside a savepoint, and commits before the next. It does the same for two kinds of ended subscriptions: one
+whose delivery clock runs, and one with a refund due. An ended one of the last three days and one that late money reached are looked
+at without the lock (the held-back `ended` mail, the mark that comes back, and then only stamped with their turn). While the feature is off it only holds
 the delivery clocks. The seller actions call `_liwan_settle_timers()` under the row lock at their start. A subscription that fails is logged and the rest go on.
+
+### The turns of an hourly run
+
+Odoo gives a cron about 10 seconds, calls it again while it reports rows `remaining`, and each call starts afresh. So that every
+subscription is reached, `_liwan_visit_in_turn(stamp, queues)` walks them for this run and for the hourly run of the billing bridge:
+
+- Each run keeps one stamp on the subscription, the moment of its last turn (`timers_visited_at` here, `billing_visited_at` in the
+  bridge). The one that waited longest comes first, a new one before all. The ended ones that still need something go before the
+  live ones.
+- A **pass** starts with the first call after one that left nothing (`_liwan_pass_start()`, read from Odoo's `ir.cron.progress`) and
+  goes on over as many calls and jobs as it takes. A subscription stamped since then had its turn. When none is left the run reports
+  `remaining` 0 and waits for the next hour or trigger, which starts a new pass over all.
+- A subscription that fails is logged and stamped. One that another transaction holds cannot be stamped: it is passed over, takes no time
+  from the others and stays first in line for the next call; when only such rows are left the pass ends without them.
+- `_liwan_visit_first(stamp)` clears the stamp, so a row that had its turn already is taken again by the pass that goes on now. The
+  start of a failure clock uses it for the timers and the end of a subscription for the bridge. Code that wakes a run for one
+  subscription calls it too: the wake alone does not bring a visited row back before the next pass.
+- The stamp is bookkeeping: plain SQL on that column, no revision, log, notice or `write_date`, and no user or export can read it. The
+  live rows are found through a partial index on it; the ended ones are searched again in each call.
 
 ## Notices
 

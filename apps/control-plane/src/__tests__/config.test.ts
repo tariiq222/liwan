@@ -49,6 +49,7 @@ const CONFIG_KEYS: readonly string[] = [
   'INTERNAL_EFFECT_PORT',
   'INTERNAL_EFFECT_TLS_KEY',
   'INTERNAL_EFFECT_TLS_CERT',
+  'LIWAN_FOUNDING_ENABLED',
 ]
 
 const REQUIRED_KEYS: readonly string[] = [
@@ -115,6 +116,17 @@ describe('payment token credentials', () => {
   ])('rejects missing, malformed, or reused credentials', (overrides, message) => {
     applyEnv(overrides)
     expect(() => getConfig()).toThrow(message)
+  })
+})
+
+describe('founding from a subscription', () => {
+  it('stops a process whose flag is on without what founding needs, and leaves no trace while it is off', () => {
+    applyEnv({ LIWAN_FOUNDING_ENABLED: 'true' })
+    expect(() => getConfig()).toThrow(/^LIWAN_BILLING_SOURCE_MAPPING is required when LIWAN_FOUNDING_ENABLED is true$/)
+    for (const LIWAN_FOUNDING_ENABLED of [undefined, 'false']) {
+      applyEnv({ LIWAN_FOUNDING_ENABLED })
+      expect(getConfig()).not.toHaveProperty('founding')
+    }
   })
 })
 

@@ -9,7 +9,7 @@
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
 /** The newest migration this registry was written against. A database on another version aborts the run. */
-export const SCHEMA_VERSION = 107
+export const SCHEMA_VERSION = 108
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -111,10 +111,10 @@ const SOURCE_SNAPSHOT: Tree = {
   id: true, revision: true, external_ref: true, customer: { id: true, external_ref: true },
   company_profile: { name: true, legal_name: true, tax_number: true, commercial_registration: true },
   lines: { product_code: true, quantity: true, free_until: true, options: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
-  delivery_state: true, updated_at: true,
+  delivery_state: true, workspace_slug: true, updated_at: true,
 }
-/** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
-const ISSUE_DETAIL: Tree = Object.fromEntries(['app', 'attempts', 'cause', 'code', 'count', 'error', 'failures', 'feature', 'from', 'hold', 'needs', 'product_code', 'pulled', 'releases', 'revision',
+/** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates, names of changed fields and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
+const ISSUE_DETAIL: Tree = Object.fromEntries(['app', 'attempts', 'cause', 'code', 'count', 'error', 'failures', 'feature', 'fields', 'from', 'hold', 'needs', 'product_code', 'pulled', 'releases', 'revision',
   'since', 'stored', 'subscription', 'to', 'valid_until', 'writeback'].map(key => [key, true]))
 const BILLING_SETTINGS_VIEW = ['refund_window_days', 'onboarding_fee_minor', 'onboarding_currency', 'onboarding_exponent', 'bank_account_name', 'bank_account_number',
   'bank_iban', 'bank_instructions_ar', 'bank_instructions_en', 'seller_legal_name_ar', 'seller_legal_name_en', 'seller_commercial_registration', 'seller_address',
@@ -165,9 +165,9 @@ export const BILLING_ACTIONS = [
   'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected', 'payment.saved_card_charge_refused', 'payment.saved_card_declined',
   'payment.saved_card_needs_customer_action', 'payment.saved_card_unusable', 'payment.token_orphan_deleted', 'payment.webhook_verification',
   'payment_method.removed', 'payment_method.saved', 'payment_token.delete_adapter_unavailable',
-  'receipt.uploaded', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed',
+  'receipt.uploaded', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.billing_source_founding_mode_changed', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed',
   'subscription.resumed', 'subscription.suspended',
-  'tenant.billing_source_adopted', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
+  'tenant.billing_source_adopted', 'tenant.billing_source_founding_reserved', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
   'transfer.approved', 'transfer.recorded', 'transfer.rejected',
   'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
 ]
@@ -356,7 +356,7 @@ export const TABLES: TableSpec[] = [
     withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }] },
   { name: 'billing_source_subscriptions', tier: 'B', key: ['subscription_id'],
     columns: [...cols('subscription_id:bigint revision:int'), { name: 'snapshot', type: 'json', json: { tree: SOURCE_SNAPSHOT }, sql: stripped('snapshot', SOURCE_SNAPSHOT_WITHHELD) },
-      ...cols('origin:text stored_at:ts pull_seen_revision:int external_ref:text customer_ref:text status:text control_tenant_id:uuid bound_at:ts hold:text held_since:ts')],
+      ...cols('origin:text stored_at:ts pull_seen_revision:int external_ref:text customer_ref:text status:text control_tenant_id:uuid bound_at:ts hold:text held_since:ts founding_mode:text erased_at:ts')],
     withheld: [...SOURCE_SNAPSHOT_WITHHELD, ...withheld(OPERATIONAL, 'evaluated_at', 'delivery_attempts', 'delivery_attempts_key')],
     refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }],
     note: 'The latest snapshot of each subscription of the Liwan instance, which bills these customers. Its ids are that instance\'s, not subscriptions.id.' },
@@ -394,7 +394,8 @@ export const TABLES: TableSpec[] = [
   { name: 'workspace_slugs', tier: 'B', key: ['slug'], columns: cols('slug:text customer_id:uuid state:text retired_at:ts created_at:ts'), withheld: [],
     refs: [{ column: 'customer_id', to: ['customers.id'] }] },
   { name: 'shared_onboardings', tier: 'B', key: ['request_id'], columns: cols('request_id:uuid control_tenant_id:uuid tenant_slug:text stage:text created_at:ts'),
-    withheld: [...withheld(PERSONAL, 'admin_name', 'admin_login'), ...withheld(INFRA, 'issuer', 'actor_uid', 'request_digest', 'host', 'database_name', 'job_id', 'job_digest', 'error_code', 'recheck_failures', 'recheck_after')],
+    withheld: [...withheld(PERSONAL, 'admin_name', 'admin_login'),
+      ...withheld('the customer\'s company and contact data on its way into the new workspace, and the digest of it: personal', 'founding', 'founding_sha256'), ...withheld(INFRA, 'issuer', 'actor_uid', 'request_digest', 'host', 'database_name', 'job_id', 'job_digest', 'error_code', 'recheck_failures', 'recheck_after')],
     refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }] },
   { name: 'tenant_deletion_requests', tier: 'B', key: ['id'],
     columns: cols('id:uuid customer_id:uuid state:text requested_at:ts confirmed_at:ts due_at:ts deleted_at:ts withdrawn_at:ts plan_digest:text'),

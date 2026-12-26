@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { billingSourceConfig, liwanEventsConfig } from '../../config.js'
+import { mailAdapterFromEnv } from '../../commercial/mail-adapter.js'
+import { billingSourceConfig, foundingConfig, liwanEventsConfig } from '../../config.js'
 import type { BillingSourceMapping } from '../mapping.js'
 
 const loadMapping = vi.hoisted(() => vi.fn())
@@ -86,5 +87,63 @@ describe('liwanEventsConfig beside the billing source key', () => {
   it('still keeps the events link when both of its keys are set', () => {
     const secret = `whsec_${'s'.repeat(43)}`
     expect(liwanEventsConfig({ LIWAN_EVENTS_SECRET: secret, LIWAN_SOURCE_URL: SOURCE, LIWAN_BILLING_SOURCE_KEY: KEY })).toEqual({ secret, sourceUrl: SOURCE })
+  })
+})
+
+describe('foundingConfig', () => {
+  const FOUNDING = {
+    LIWAN_FOUNDING_ENABLED: 'true', LIWAN_SUPPORT_ACCOUNT_NAME: 'فريق ليوان', LIWAN_SUPPORT_ACCOUNT_LOGIN: 'team@liwan.example.com',
+    ...ON, LIWAN_BILLING_SOURCE_KEY: KEY, LIWAN_TENANCY_MODE: 'shared', LIWAN_SHARED_RUNTIME_CONFIG: '/srv/shared-runtime.json', LIWAN_TENANT_REGISTRY_PATH: '/srv/registry.json',
+    LIWAN_MAIL_SMTP_HOST: 'smtp.example.com', LIWAN_MAIL_SMTP_PORT: '587', LIWAN_MAIL_FROM: 'no-reply@example.com', LIWAN_PAYMENT_RETURN_ORIGINS: 'https://*.example.com',
+  }
+  /** The refusal names exactly the variable at fault and carries no value of the environment. */
+  const refuses = (over: Record<string, string | undefined>, name: string) => {
+    let message = ''
+    try { foundingConfig({ ...FOUNDING, ...over }) } catch (error) { message = (error as Error).message }
+    expect(message).toMatch(new RegExp(`^${name} `))
+    for (const value of Object.values({ ...FOUNDING, ...over })) if (value && !['true', 'false', 'shared', 'smtp'].includes(value)) expect(message).not.toContain(value)
+  }
+
+  it('is off when the flag is unset or false, and then reads no other variable', () => {
+    expect(foundingConfig({})).toBeUndefined()
+    for (const LIWAN_FOUNDING_ENABLED of [undefined, 'false']) expect(foundingConfig({ LIWAN_FOUNDING_ENABLED, LIWAN_SUPPORT_ACCOUNT_LOGIN: 'NOT A LOGIN' })).toBeUndefined()
+  })
+  it('gives the team account when everything a founded workspace needs is there', () => {
+    expect(foundingConfig(FOUNDING)).toEqual({ supportAccount: { name: 'فريق ليوان', login: 'team@liwan.example.com' } })
+  })
+  it('refuses any other value of the flag', () => {
+    for (const LIWAN_FOUNDING_ENABLED of ['', '1', 'yes', 'TRUE', 'true\t']) refuses({ LIWAN_FOUNDING_ENABLED }, 'LIWAN_FOUNDING_ENABLED')
+  })
+  it.each(['LIWAN_BILLING_SOURCE_MAPPING', 'LIWAN_BILLING_SOURCE_KEY', 'LIWAN_SHARED_RUNTIME_CONFIG', 'LIWAN_TENANT_REGISTRY_PATH', 'LIWAN_TENANCY_MODE',
+    'LIWAN_MAIL_SMTP_HOST', 'LIWAN_MAIL_SMTP_PORT', 'LIWAN_MAIL_FROM', 'LIWAN_PAYMENT_RETURN_ORIGINS', 'LIWAN_SUPPORT_ACCOUNT_NAME', 'LIWAN_SUPPORT_ACCOUNT_LOGIN'])('refuses a missing or empty %s', name => {
+    for (const value of [undefined, '']) refuses({ [name]: value }, name)
+  })
+  it('refuses a tenancy other than shared', () => { refuses({ LIWAN_TENANCY_MODE: 'dedicated' }, 'LIWAN_TENANCY_MODE') })
+  it('refuses a team name that is blank, over 120 characters or holds a control character', () => {
+    for (const LIWAN_SUPPORT_ACCOUNT_NAME of ['   ', 'ن'.repeat(121), 'Liwan\nteam', 'Liwan\u007f']) refuses({ LIWAN_SUPPORT_ACCOUNT_NAME }, 'LIWAN_SUPPORT_ACCOUNT_NAME')
+    expect(foundingConfig({ ...FOUNDING, LIWAN_SUPPORT_ACCOUNT_NAME: 'ن'.repeat(120) })).toBeDefined()
+  })
+  it('refuses a team login that is not a lower-case email of at most 100 characters', () => {
+    const LONG = `${'a'.repeat(89)}@example.com`
+    for (const LIWAN_SUPPORT_ACCOUNT_LOGIN of ['team', 'Team@example.com', 'team@example', ' team@example.com', 'team@example.com\n', 'a b@example.com', LONG]) refuses({ LIWAN_SUPPORT_ACCOUNT_LOGIN }, 'LIWAN_SUPPORT_ACCOUNT_LOGIN')
+    expect(foundingConfig({ ...FOUNDING, LIWAN_SUPPORT_ACCOUNT_LOGIN: LONG.slice(1) })).toBeDefined()
+  })
+  it('refuses return origins that hold no origin, and a disabled mail', () => {
+    refuses({ LIWAN_PAYMENT_RETURN_ORIGINS: ' , ' }, 'LIWAN_PAYMENT_RETURN_ORIGINS')
+    refuses({ LIWAN_MAIL_MODE: 'disabled' }, 'LIWAN_MAIL_MODE')
+  })
+  it('refuses every mail setting the mail adapter refuses', () => {
+    const cases: [Record<string, string | undefined>, string][] = [
+      [{ LIWAN_MAIL_MODE: 'sendmail' }, 'LIWAN_MAIL_MODE'], [{ LIWAN_MAIL_MODE: '' }, 'LIWAN_MAIL_MODE'], [{ LIWAN_MAIL_SMTP_HOST: undefined }, 'LIWAN_MAIL_SMTP_HOST'], [{ LIWAN_MAIL_FROM: '' }, 'LIWAN_MAIL_FROM'],
+      [{ LIWAN_MAIL_SMTP_PORT: '0' }, 'LIWAN_MAIL_SMTP_PORT'], [{ LIWAN_MAIL_SMTP_PORT: '65536' }, 'LIWAN_MAIL_SMTP_PORT'], [{ LIWAN_MAIL_SMTP_PORT: 'smtps' }, 'LIWAN_MAIL_SMTP_PORT'],
+      [{ LIWAN_MAIL_SMTP_USER: 'mailer' }, 'LIWAN_MAIL_SMTP_USER'], [{ LIWAN_MAIL_SMTP_PASSWORD: 'synthetic-password' }, 'LIWAN_MAIL_SMTP_USER'],
+    ]
+    for (const [over, name] of cases) {
+      expect(() => mailAdapterFromEnv({ ...FOUNDING, ...over })).toThrow('mail_not_configured')
+      refuses(over, name)
+    }
+    const complete = { ...FOUNDING, LIWAN_MAIL_MODE: 'smtp', LIWAN_MAIL_SMTP_USER: 'mailer', LIWAN_MAIL_SMTP_PASSWORD: 'synthetic-password' }
+    expect(() => mailAdapterFromEnv(complete)).not.toThrow()
+    expect(foundingConfig(complete)).toBeDefined()
   })
 })

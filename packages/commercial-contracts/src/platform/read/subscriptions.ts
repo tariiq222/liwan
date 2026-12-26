@@ -11,7 +11,7 @@ export const platformEntitlementSourceSchema = z.enum(['billing', 'billing_sourc
 
 /** Why the control plane is not in step with the subscription. */
 export const PLATFORM_SUBSCRIPTION_HOLDS = ['unbound', 'other_source', 'unmapped_code', 'compile_refused', 'awaiting_pull', 'awaiting_status_push',
-  'delivery_in_flight', 'delivery_failed', 'tenant_unavailable'] as const
+  'delivery_in_flight', 'delivery_failed', 'tenant_unavailable', 'founding', 'founding_held', 'founding_failed'] as const
 
 export const platformUsageMetricKeySchema = z.string().regex(/^[a-z][a-z0-9_.]*$/)
 
