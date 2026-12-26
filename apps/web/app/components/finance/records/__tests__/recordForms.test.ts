@@ -232,6 +232,13 @@ describe('the refusals of a journal save', () => {
     expect(journalFieldRefusal(refused('invalid', undefined))).toBeNull()
   })
 
+  it('words a refused code on the code field, with the free code the server offers', () => {
+    expect(journalFieldRefusal({ ...refused('journal_code_taken', 'code'), details: { free_code: 'INV3' } }))
+      .toEqual({ field: 'code', key: key('codeTaken'), params: { code: 'INV3' } })
+    expect(journalFieldRefusal(refused('journal_code_in_use', 'code'))).toEqual({ field: 'code', key: key('codeInUse') })
+    expect(journalFieldRefusal(refused('journal_code_in_use', 'currency'))).toBeNull()
+  })
+
   it('ignores a refusal that is not a 422 of these codes', () => {
     expect(journalFieldRefusal(refused('cheques_unsettled', 'currency', 0))).toBeNull()
     expect(journalFieldRefusal(refused('forbidden', 'currency', 403))).toBeNull()

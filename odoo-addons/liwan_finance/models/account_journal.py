@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, models
+from odoo import api, fields, models
 
 from . import approval_control as control
 from .account_payment_cheque import cheque_method, transit_account
@@ -9,17 +9,112 @@ from .res_company import (
     OUTSTANDING_RECEIPTS,
     PRODUCTION_API_MODE,
 )
+from .sale_codes import CODE_SIZE, clashes, next_free_code
 from .zatca_runtime import test_documents_allowed
 
 
 class AccountJournal(models.Model):
     _inherit = 'account.journal'
 
+    # The root company of the journal's company: the taxpayer whose sales documents never share a number.
+    liwan_establishment_id = fields.Many2one('res.company', compute='_compute_liwan_establishment_id', store=True, precompute=True)
+
+    _liwan_sale_code_uniq = models.UniqueIndex(
+        "(liwan_establishment_id, code) WHERE type = 'sale'",
+        'The code of a sales journal must be unique in the company and all its branches.',
+    )
+
+    @api.depends('company_id')
+    def _compute_liwan_establishment_id(self):
+        for journal in self:
+            journal.liwan_establishment_id = journal.company_id.root_id
+
+    @api.constrains('code', 'type', 'company_id')
+    def _check_liwan_sale_code(self):
+        for journal in self.filtered(lambda journal: journal.type == 'sale'):
+            journal._liwan_require_free_sale_code(journal.company_id, journal.code)
+
     @api.model_create_multi
     def create(self, vals_list):
+        sales = [vals for vals in vals_list if vals.get('type') == 'sale' and vals.get('code')]
+        if sales:
+            # Before the insert, where the index would refuse a code of the establishment with no free one to offer.
+            self.check_access('create')
+            for vals in sales:
+                company = self.env['res.company'].browse(vals.get('company_id')) or self.env.company
+                self.browse()._liwan_require_free_sale_code(company, vals['code'])
         journals = super().create(vals_list)
         journals.filtered(lambda journal: journal.type == 'bank')._liwan_fill_check_accounts()
         return journals
+
+    def write(self, vals):
+        if vals.get('code'):
+            self.check_access('write')
+            code = vals['code'][:CODE_SIZE]
+            for journal in self.filtered(lambda journal: journal.type == 'sale' and journal.code != code):
+                if journal._liwan_has_numbered_documents():
+                    raise PostingRefused(
+                        self.env._('The code of this journal cannot change: its documents already carry numbers made from it.'),
+                        'journal_code_in_use', 'code',
+                    )
+                journal._liwan_require_free_sale_code(journal.company_id, code)
+        return super().write(vals)
+
+    def copy_data(self, default=None):
+        """Stock looks for a free code in the company of the copy only."""
+        vals_list = super().copy_data(default)
+        taken = []
+        for vals in vals_list:
+            if vals['type'] == 'sale':
+                company = self.env['res.company'].browse(vals['company_id'])
+                vals['code'] = self.browse()._liwan_free_sale_code(company, vals['code'], taken)
+                taken.append(vals['code'])
+        return vals_list
+
+    @api.model
+    def _get_next_journal_default_code(self, journal_type, company, cache=None, protected_codes=False):
+        """Stock looks for a free code among the journals the user reads in the company and its parents."""
+        code = super()._get_next_journal_default_code(journal_type, company, cache, protected_codes)
+        if journal_type != 'sale' or not code:
+            return code
+        return self.browse()._liwan_free_sale_code(company, code, [*(cache or []), *(protected_codes or [])])
+
+    def _liwan_elevated(self):
+        """The one elevated entry of this model, archived journals included. A session on a branch reads neither the journals of
+        its sister branches nor, with the journals capability alone, any document, so only codes and booleans may leave the callers."""
+        return self.sudo().with_context(active_test=False)
+
+    def _liwan_has_numbered_documents(self):
+        """Whether one of these journals has given a document its number, whatever the state of that document is now."""
+        numbered = [('journal_id', 'in', self.ids), ('name', 'not in', (False, '', '/'))]
+        return bool(self._liwan_elevated().env['account.move'].search_count(numbered, limit=1))
+
+    def _liwan_free_sale_code(self, company, code, taken=()):
+        """``code`` when a sales journal of ``company`` may carry it (``sale_codes``), else the next free one. ``self`` is the
+        journal that takes the code, empty for a new one; ``taken`` are codes about to be used."""
+        others = self._liwan_elevated().search([
+            ('id', 'not in', self.ids),
+            '|', ('company_id', '=', company.id),
+            '&', ('type', '=', 'sale'), ('liwan_establishment_id', '=', company.root_id.id),
+        ])
+        sale_codes = {*others.filtered(lambda journal: journal.type == 'sale').mapped('code'), *taken}
+        company_codes = set(others.filtered(lambda journal: journal.company_id == company).mapped('code'))
+        code = code[:CODE_SIZE]
+        if code in company_codes or clashes(code, sale_codes):
+            return next_free_code(code, sale_codes, company_codes)
+        return code
+
+    def _liwan_require_free_sale_code(self, company, code, taken=()):
+        """Refuse a sales code that is not free, offering one that is. Who uses it is not said: the user may not read that branch."""
+        free_code = self._liwan_free_sale_code(company, code, taken)
+        if free_code != code[:CODE_SIZE]:
+            raise PostingRefused(
+                self.env._(
+                    'The code %(code)s is used in this company or in another branch, or its documents could take the numbers of '
+                    'a journal there. %(free_code)s is free.', code=code, free_code=free_code,
+                ),
+                'journal_code_taken', 'code', {'free_code': free_code},
+            )
 
     def _liwan_fill_check_accounts(self):
         for journal in self:

@@ -160,6 +160,11 @@
       "kind": "required",
       "reason": "liwan_finance depreciation lock checks: (1) `self.sudo().search_count(...)` in `AccountAssetLine._liwan_unposted_depreciation_count`, returning only the number of unposted depreciation lines of the company and its branches, and (2) `self.sudo().search(...)` in `AccountAsset._liwan_locked_draft_count`, returning only the count of draft ordinary assets up to the lock date in companies whose `locked_depreciation` setting is `refuse`; both are blocked by the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py) and `account_asset_multi_company_rule` (`[('company_id', 'in', company_ids)]`), which hide a branch's assets from a parent-company manager who holds no capability in that branch, while a lock date set on the parent binds every branch; loosening the fence would expose branch assets across companies, which is the larger exposure."
     },
+    "odoo-addons/liwan_finance/models/account_journal.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "sales journal codes of an establishment: `self.sudo().with_context(active_test=False)` in `AccountJournal._liwan_elevated`, the one elevated entry of the file, for two callers. (1) `_liwan_free_sale_code` reads the codes of the sales journals of the root company and all its branches (and of every journal of the target company) and returns one code, free or not; blocked by `journal_comp_rule` and the per-company capability fence `liwan.access.service._liwan_model_company_ids`, which hide the journals of the root and of sister branches from a session on one branch, while no two sales documents of one taxpayer may carry the same number. (2) `_liwan_has_numbered_documents` returns a boolean: whether the journal being changed has numbered a document; blocked by the `account.move` read ACL, which a holder of `finance.journals.manage` alone does not have, and by `account_move_comp_rule`. No journal, company or document leaves either method. Reached after the create or write check on `account.journal`, and from company creation, which Odoo has already authorised. Loosening the fence would show a branch the journals of its sisters, which is the larger exposure."
+    },
     "odoo-addons/liwan_finance/models/approval_control.py": {
       "count": 2,
       "kind": "required",

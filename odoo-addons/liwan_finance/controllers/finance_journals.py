@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from psycopg2.errors import UniqueViolation
+
 from odoo import http
 from odoo.exceptions import MissingError
 from odoo.http import request
@@ -37,12 +39,26 @@ def _find_journal(journal_id):
 
 
 def _require_free_code(code, company, journal=None):
-    """Odoo enforces the code with a SQL constraint, which would abort the request transaction: check it up front."""
+    """Odoo enforces the code with a SQL constraint, which would abort the request transaction: check it up front. The model
+    itself checks the code of a sales journal, over the whole establishment."""
     taken = request.env['account.journal'].with_context(active_test=False).search_count([
         ('company_id', '=', company.id), ('code', '=', code), ('id', '!=', journal.id if journal else 0),
     ], limit=1)
     if taken:
         raise ApiError(422, 'invalid', 'code is already used by another journal', field='code')
+
+
+def _save(action, journal, code=None):
+    """Run ``action``, which gives ``journal`` (empty for a new one) the sales ``code``, if any. A code that another request took
+    after the check reaches the unique index and is answered as any taken code."""
+    try:
+        with request.env.cr.savepoint():
+            return attempt(action)
+    except UniqueViolation as error:
+        if not code or error.diag.table_name != journal._table:
+            raise
+    company = journal.company_id or request.env.company
+    return attempt(lambda: journal._liwan_require_free_sale_code(company, code, taken=[code]))
 
 
 def _values(parsed, company):
@@ -161,8 +177,11 @@ class FinanceJournalController(http.Controller):
         require_capability('finance.journals.manage')
         parsed = parse_journal_create(payload, _journal_types())
         values = _values(parsed, request.env.company)
-        _require_free_code(values['code'], request.env.company)
-        journal = attempt(lambda: request.env['account.journal'].create({**values, 'company_id': request.env.company.id}))
+        company, journals = request.env.company, request.env['account.journal']
+        sale = values['type'] == 'sale'
+        if not sale:
+            _require_free_code(values['code'], company)
+        journal = _save(lambda: journals.create({**values, 'company_id': company.id}), journals, values['code'] if sale else None)
         attempt(lambda: _apply_bank_fields(journal, parsed))
         request.env['liwan.finance.audit.event']._liwan_log('journal_created', journal, fields_written=parsed)
         return request.make_json_response(dump_journal(journal), status=201)
@@ -175,13 +194,14 @@ class FinanceJournalController(http.Controller):
         journal = _find_journal(journal_id)
         parsed = parse_journal_patch(payload, _journal_types())
         values = _values(parsed, journal.company_id)
-        if 'code' in values:
+        sale = journal.type == 'sale'
+        if 'code' in values and not sale:
             _require_free_code(values['code'], journal.company_id, journal)
         company_currency = journal.company_id.currency_id
         if 'currency' in parsed and (journal.currency_id or company_currency).name != (parsed['currency'] or company_currency.name):
             _require_no_cheque_dependents(journal, 'currency')
         if values:
-            attempt(lambda: journal.write(values))
+            _save(lambda: journal.write(values), journal, values.get('code') if sale else None)
         attempt(lambda: _apply_bank_fields(journal, parsed))
         request.env['liwan.finance.audit.event']._liwan_log('journal_changed', journal, fields_written=parsed)
         return dump_journal(journal)

@@ -113,6 +113,32 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
   من جديد. وعلى قاعدة الاستيج أضف `LIWAN_ZATCA_TEST_DOCUMENTS=1` إلى ملف البيئة المشترك قبل الإصدار
   ([التفصيل](finance/zatca-production-readiness.md#test-documents)).
 
+- `liwan_finance` 19.0.1.32.0: رمز يومية المبيعات فريد في المنشأة كلها (الشركة الأم وفروعها، والمؤرشف منها محسوب)، لأن Odoo يرقّم المستندات به.
+  ويتعارض الرمز أيضًا مع `R` أو `D` قبله، فهما أرقام الإشعارات الدائنة والمدينة. يعطي `pre-sale-journal-codes.py` يومية الفرع التي لم ترقّم
+  أي مستند الرمز الحر التالي (`INV1` ثم `INV2`)، وتبقى يومية الشركة الأم على رمزها. ويوقف الترقية عند يومية رقّمت مستندات ورمزها متعارض، ويسمّيها
+  بالشركة واليومية والرمز. الاستعلام التالي يعرض ما سيوقفها، ولا صفوف يعني أن الترحيل يمر. إن ظهر فرعان لا يتعارضان مع الشركة الأم فيكفي علاج أحدهما.
+
+  ```sql
+  WITH sale AS (
+    SELECT j.id, j.code, j.active, j.name ->> 'en_US' AS journal, c.name AS company, c.parent_id IS NULL AS is_root,
+           split_part(c.parent_path, '/', 1)::int AS root_id,
+           EXISTS (SELECT 1 FROM account_move m WHERE m.journal_id = j.id AND COALESCE(m.name, '') NOT IN ('', '/')) AS numbered
+      FROM account_journal j
+      JOIN res_company c ON c.id = j.company_id
+     WHERE j.type = 'sale'
+  )
+  SELECT a.company, a.id, a.journal, a.code, a.active, b.company AS other_company, b.id AS other_id, b.code AS other_code
+    FROM sale a
+    JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
+     AND (b.code = a.code OR b.code IN ('R' || a.code, 'D' || a.code) OR a.code IN ('R' || b.code, 'D' || b.code))
+   WHERE a.numbered AND ((b.is_root AND NOT a.is_root) OR (b.is_root = a.is_root AND b.numbered))
+   ORDER BY a.root_id, a.company, a.id;
+  ```
+
+  العلاج قبل الترقية بالإصدار الحالي، من يوميات إعدادات المالية: أعطِ اليومية رمزًا لا تستخدمه أي يومية مبيعات في المنشأة، ثم أرشفها وأنشئ للفرع
+  يومية مبيعات أخرى برمز آخر غير مستخدم. تغيير الرمز وحده لا يكفي: Odoo يكمل الترقيم القديم في اليومية التي رقّمت من قبل. واليومية الجديدة تُربط
+  بزاتكا من جديد إن كانت القديمة مربوطة. الأرقام الصادرة لا يغيّرها الترحيل. إن توقفت الترقية عندها فاستعد نسخة ما قبلها، وعالجها بذلك الإصدار، ثم أعد الترقية.
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).
