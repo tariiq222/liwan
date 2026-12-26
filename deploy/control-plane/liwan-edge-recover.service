@@ -40,6 +40,6 @@ RestrictSUIDSGID=true
 RestrictRealtime=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-# Docker commands time out at 30s each and alert channels at 30s each; this ceiling lets a restart plus two alert
-# channels complete cleanly while killing a wedged run.
+# Docker restart times out at 45s (RESTART_TIMEOUT_SECONDS; ps/inspect at 30s each) and alert channels at 30s each;
+# this ceiling lets a restart plus two alert channels (105s) complete cleanly with room for ps/inspect while killing a wedged run.
 TimeoutStartSec=120
