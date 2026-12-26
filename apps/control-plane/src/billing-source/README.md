@@ -49,10 +49,10 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    naming the application, the module and how many subscriptions lack it. A subscription blocks when it has not ended, its
    lines of the application carry `options`, and the union of those options leaves the key out; an application none of whose
    lines carries `options` is granted whole and never blocks. A line whose code the mapping does not name is not judged; with
-   no mapping at all, stored options make the release fail with an error that names `LIWAN_BILLING_SOURCE_MAPPING`. The
-   version of a refused `catalog-sync` stays published without a release, so nothing is compiled from it, and a rerun tries
-   the release again. A key that moves to another application or leaves the catalog is another rule, which this gate does not
-   check.
+   no mapping at all, stored options make the release answer 409 `billing_source_mapping_missing` (`catalog-sync` prints a
+   message that names `LIWAN_BILLING_SOURCE_MAPPING`). The version of a refused `catalog-sync` stays published without a
+   release, so nothing is compiled from it, and a rerun tries the release again. A key that moves to another application or
+   leaves the catalog is another rule, which this gate does not check.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -703,7 +703,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | One paid pack credits once | the invoice fixture under two envelope ids, then `resolveHeldCredits` again: one `credited` row, `grantedUnits` rises once, one AI push that is delivered, not superseded |
 | Paid event before its subscription | `held/customer_unknown`, credited after binding |
 | Unmapped code | a line outside the mapping: no release, a hold and one issue; after the mapping names it: a release, the issue resolved |
-| Module declared too early | with stored `options` that lack the key, the release route answers 422 `module_declaration_blocked` and creates no release, and `catalog-sync` fails with the version published and no release; once the options list the key both create it. Without a mapping it fails closed (`publication-gate.live.test.ts`) |
+| Module declared too early | with stored `options` that lack the key, the release route answers 422 `module_declaration_blocked` and creates no release, and `catalog-sync` fails with the version published and no release; once the options list the key both create it. Without a mapping it answers 409 `billing_source_mapping_missing`. An ended subscription never blocks, and publishing the version is never refused by this rule (`publication-gate.live.test.ts`) |
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
 | Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |

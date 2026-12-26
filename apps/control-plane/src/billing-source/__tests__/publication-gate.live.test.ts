@@ -61,7 +61,7 @@ suite('a catalog release and the modules stored lines have not listed', () => {
     const solution = JSON.parse(sourceBytes.toString('utf8'))
     delete solution.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.leave']
     const version = `leave-in-base-${randomUUID()}`
-    await publishEntry(version, Buffer.from(JSON.stringify(solution)))
+    await addEntry(version, 'published', Buffer.from(JSON.stringify(solution)))
     await createRelease(pool, { issuer: 'module-gate-test', actorUid: 7 }, { catalog_version: version, reason: 'module gate tests' }, NO_PRODUCTS)
     await store(['hr.shifts'])
   })
@@ -72,24 +72,27 @@ suite('a catalog release and the modules stored lines have not listed', () => {
     if (created) await onAdmin(`DROP DATABASE ${dbName}`)
   })
 
-  async function publishEntry(version: string, bytes = sourceBytes) {
-    await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,$2,'published',$3,$4,now())",
-      [randomUUID(), version, JSON.parse(bytes.toString('utf8')), createHash('sha256').update(bytes).digest('hex')])
+  async function addEntry(version: string, status: 'validated' | 'published', bytes = sourceBytes): Promise<string> {
+    const id = randomUUID()
+    await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,$2,$3,$4,$5,CASE WHEN $3='published' THEN now() END)",
+      [id, version, status, JSON.parse(bytes.toString('utf8')), createHash('sha256').update(bytes).digest('hex')])
+    return id
   }
-  async function store(options: string[]) {
+  async function store(options: string[], status: 'active' | 'suspended' | 'ended' = 'active') {
     await pool.query('DELETE FROM billing_source_subscriptions WHERE subscription_id=$1', [SUBSCRIPTION])
-    await seedSubscription(pool, { id: SUBSCRIPTION, lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options }] })
+    await seedSubscription(pool, { id: SUBSCRIPTION, status, lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options }] })
   }
   const releasesOf = async (version: string) => (await pool.query('SELECT 1 FROM catalog_releases WHERE catalog_version=$1', [version])).rowCount
-  async function release(base: string, version: string) {
-    const path = '/v1/commercial/catalog/releases', body = JSON.stringify({ catalog_version: version, reason: 'Module gate test' })
+  async function post(base: string, path: string, input: Record<string, string>) {
+    const body = JSON.stringify({ ...input, reason: 'Module gate test' })
     const response = await fetch(base + path, { method: 'POST', body, headers: { ...headers('POST', path, body), 'content-type': 'application/json' } })
     return { status: response.status, body: await response.json() }
   }
+  const release = (base: string, version: string) => post(base, '/v1/commercial/catalog/releases', { catalog_version: version })
 
   it('the release route refuses until the line lists the module', async () => {
     const version = `http-${randomUUID()}`
-    await publishEntry(version)
+    await addEntry(version, 'published')
     const releaseAudits = async () => (await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE action='catalog_release.created'")).rows[0].count as number
     const before = await releaseAudits()
     expect(await release(origin, version)).toEqual({ status: 422, body: REFUSED })
@@ -102,11 +105,27 @@ suite('a catalog release and the modules stored lines have not listed', () => {
     expect(await releaseAudits()).toBe(before + 1)
   }, 60_000)
 
-  it('the release route fails closed where stored options cannot be read for want of a mapping', async () => {
+  it('the release route names the missing mapping where stored options cannot be read', async () => {
     const version = `unmapped-${randomUUID()}`
-    await publishEntry(version)
-    expect(await release(unmappedOrigin, version)).toMatchObject({ status: 503, body: { code: 'service_unavailable' } })
+    await addEntry(version, 'published')
+    expect(await release(unmappedOrigin, version)).toEqual({ status: 409, body: { code: 'billing_source_mapping_missing', message: 'billing_source_mapping_missing' } })
     expect(await releasesOf(version)).toBe(0)
+  }, 60_000)
+
+  it.each([['with a mapping', () => origin, 422], ['without a mapping', () => unmappedOrigin, 409]])('a suspended subscription still counts and an ended one does not, %s', async (_case, base, refusal) => {
+    const version = `ended-${randomUUID()}`
+    await addEntry(version, 'published')
+    await store(['hr.shifts'], 'suspended')
+    expect((await release(base(), version)).status).toBe(refusal)
+    await store(['hr.shifts'], 'ended')
+    expect((await release(base(), version)).status).toBe(201)
+  }, 60_000)
+
+  it('publishing the version is not refused by this rule, only its release is', async () => {
+    const version = `publish-${randomUUID()}`
+    const id = await addEntry(version, 'validated')
+    expect(await post(origin, `/v1/catalog/${id}/publish`, {})).toMatchObject({ status: 200, body: { status: 'published' } })
+    expect(await release(origin, version)).toEqual({ status: 422, body: REFUSED })
   }, 60_000)
 
   it('catalog-sync leaves a refused version published without a release, and a rerun creates it once the line lists the module', async () => {
@@ -123,7 +142,7 @@ suite('a catalog release and the modules stored lines have not listed', () => {
     expect(published).toEqual([{ id: expect.any(String), status: 'published', published_at: expect.any(Date) }])
     expect(await releasesOf(version)).toBe(0)
     expect((await pool.query("SELECT metadata FROM audit_events WHERE action='catalog.sync_failed' AND subject=$1", [version])).rows)
-      .toEqual([{ metadata: { code: 'module_declaration_blocked', affected_count: 1 } }])
+      .toEqual([{ metadata: { code: 'module_declaration_blocked', affected_count: 1, issues: REFUSED.issues } }])
 
     await store(['hr.shifts', 'hr.leave'])
     const synced = await sync()

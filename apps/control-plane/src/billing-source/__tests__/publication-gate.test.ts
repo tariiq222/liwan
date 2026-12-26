@@ -18,7 +18,7 @@ const catalog = (modules: Record<string, { parent: string }>, keys: { people?: s
 
 type Line = { product_code: string; quantity: number; free_until: null; options?: string[] }
 const line = (options?: string[], product_code = 'APP-PEOPLE'): Line => ({ product_code, quantity: 1, free_until: null, ...(options ? { options } : {}) })
-const subscription = (subscriptionId: string, lines: Line[], status = 'active'): StoredChoices => ({ subscriptionId, status, choices: mapLines(MAPPING, lines).mapped.choices })
+const subscription = (subscriptionId: string, lines: Line[]): StoredChoices => ({ subscriptionId, choices: mapLines(MAPPING, lines).mapped.choices })
 
 const base = catalog({})
 const declared = catalog(LEAVE)
@@ -27,10 +27,6 @@ describe('blockedModules', () => {
   it('names a base boolean that becomes a module and every subscription whose options leave it out', () => {
     expect(blockedModules(base, declared, [subscription('41', [line(['hr.shifts'])]), subscription('42', [line([])]), subscription('43', [line(['hr.leave'])])]))
       .toEqual([{ app: 'people', feature: 'hr.leave', subscriptions: ['41', '42'] }])
-  })
-
-  it.each(['founding', 'active', 'suspended'])('counts a %s subscription', status => {
-    expect(blockedModules(base, declared, [subscription('41', [line([])], status)])).toHaveLength(1)
   })
 
   it('names every module the candidate declares too early', () => {
@@ -54,12 +50,12 @@ describe('blockedModules', () => {
     ['a line that lists the key', base, declared, subscription('41', [line(['hr.leave'])])],
     ['two lines of which one lists the key', base, declared, subscription('41', [line(['hr.leave']), line(['hr.shifts'])])],
     ['a line without options beside one that lists the key', base, declared, subscription('41', [line(), line(['hr.leave'])])],
-    ['an ended subscription', base, declared, subscription('41', [line([])], 'ended')],
     ['a line of another application', base, declared, subscription('41', [line([], 'APP-CRM')])],
     ['a code the mapping does not name', base, declared, subscription('41', [line([], 'APP-UNKNOWN')])],
     ['a key the published release does not have', catalog({}, { people: ['hr.enabled', 'hr.shifts'] }), declared, subscription('41', [line([])])],
     ['a key that already is a module', declared, declared, subscription('41', [line([])])],
     ['a key that stays a base boolean', base, base, subscription('41', [line([])])],
+    ['an application the candidate no longer has', base, declared.filter(({ id }) => id !== 'people'), subscription('41', [line([])])],
     ['a key that becomes a module of another application', base, catalog(LEAVE, { people: ['hr.enabled', 'hr.shifts'], crm: ['crm.enabled', 'hr.leave'] }), subscription('41', [line([])])],
   ])('is not blocked by %s', (_case, published, candidate, stored) => {
     expect(blockedModules(published, candidate, [stored])).toEqual([])
@@ -69,7 +65,7 @@ describe('blockedModules', () => {
 describe('assertModulesListed', () => {
   /** Answers the one read of the gate, the stored subscriptions, and counts it. */
   const clientOf = (...lines: Line[]) => {
-    const query = vi.fn(async () => ({ rows: [{ id: '41', status: 'active', lines }] }))
+    const query = vi.fn(async () => ({ rows: [{ id: '41', lines }] }))
     return { query, client: { query } as unknown as Queryable }
   }
 
@@ -90,9 +86,10 @@ describe('assertModulesListed', () => {
   })
 
   it('names the missing mapping when stored lines carry options, and passes when none does', async () => {
-    const unmapped = assertModulesListed(clientOf(line(), line(['hr.leave'])).client, base, declared, undefined)
-    await expect(unmapped).rejects.toThrow('LIWAN_BILLING_SOURCE_MAPPING is not configured')
-    await expect(unmapped).rejects.not.toBeInstanceOf(ModuleDeclarationError)
+    await expect(assertModulesListed(clientOf(line(), line(['hr.leave'])).client, base, declared, undefined)).rejects.toMatchObject({
+      code: 'billing_source_mapping_missing', status: 409,
+      message: 'LIWAN_BILLING_SOURCE_MAPPING is not configured: the module options of the stored subscriptions cannot be checked',
+    })
     await expect(assertModulesListed(clientOf(line()).client, base, declared, undefined)).resolves.toBeUndefined()
   })
 })

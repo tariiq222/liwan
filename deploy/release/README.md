@@ -233,7 +233,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    (`compose --profile admin run --rm --pull never -T control-admin catalog-sync <version> <reason>`; the version is
    `release-` plus the tag with `/` replaced by `-`, or `commit-` plus the first 12 characters of the commit when there is no
    tag; a non-zero exit is `catalog_sync_failed` and rolls the release back; running it last ensures a failed AI control
-   initialization never leaves a newly published catalog behind).
+   initialization never leaves a newly published catalog behind). A release whose catalog turns a base feature into a module
+   is refused here unless the stored subscriptions' options already list that module, so send those choices before the release
+   starts; the rule is item 6 of the [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
    order; the console waits for the API's health). The console's health gates the customer release: a console that fails
@@ -369,7 +371,7 @@ Where a failure leaves the host:
 | Failure point | Reason | Host left in |
 | --- | --- | --- |
 | key, ring, allowlist, previous env check | `canary_required`, `canary_unknown`, `canary_disabled`, `secret_ring_invalid`, `platform_allowlist_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
-| canary upgrade, log guard or smoke, control migration, AI control tables, catalog sync | `upgrade_failed`, `upgrade_log_rejected`, `upgrade_smoke_failed`, `control_migrate_failed`, `ai_control_initialization_failed`, `catalog_sync_failed` | rolled back; the other tenants were never upgraded |
+| canary upgrade, log guard or smoke, control migration, AI control tables, catalog sync | `upgrade_failed`, `upgrade_log_rejected`, `upgrade_smoke_failed`, `control_migrate_failed`, `ai_control_initialization_failed`, `catalog_sync_failed` (a module the stored subscriptions have not listed included, step 7) | rolled back; the other tenants were never upgraded |
 | private start of the candidate | `health_check_failed` | rolled back; the other tenants were never upgraded |
 | probe | `canary_probe_failed` | rolled back; the other tenants were never upgraded |
 | remaining tenants, after the probe passed | the failing step's reason | rolled back, every database swapped back |

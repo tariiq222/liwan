@@ -59,6 +59,10 @@ describe('commercial error codes', () => {
     expect(commercialErrorKey({ status: 422, data: refusal })).toBe('vendor.pricing.errors.module_declaration_blocked')
   })
 
+  it('names the mapping a release cannot be checked without', () => {
+    expect(commercialErrorKey({ status: 409, data: { code: 'billing_source_mapping_missing' } })).toBe('vendor.pricing.errors.billing_source_mapping_missing')
+  })
+
   it('has a non-empty message for each mapped key in both languages, with identical key sets', async () => {
     const en = (await import('../../../i18n/locales/en/vendor.json')).default as VendorLocales
     const ar = (await import('../../../i18n/locales/ar/vendor.json')).default as VendorLocales

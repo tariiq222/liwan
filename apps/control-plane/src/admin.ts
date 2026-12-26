@@ -35,12 +35,12 @@ async function recordCatalogSyncFailed(version: string, error: unknown): Promise
     : typeof (error as { code?: unknown } | null)?.code === 'string'
       ? String((error as { code: string }).code)
       : (error instanceof Error ? error.message : 'catalog_sync_failed').slice(0, 200)
-  const affectedCount = error instanceof CatalogGateError ? error.affected_count
-    : error instanceof CommercialHttpError ? error.issues[0]?.affected_count ?? 0 : 0
+  const issues = error instanceof CommercialHttpError ? error.issues : []
+  const affectedCount = error instanceof CatalogGateError ? error.affected_count : issues[0]?.affected_count ?? 0
   const safeCode = code || 'catalog_sync_failed'
   await pool.query(
     'INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-    [randomUUID(), 'operator', 'catalog.sync_failed', version, safeCode, JSON.stringify({ code: safeCode, affected_count: affectedCount })],
+    [randomUUID(), 'operator', 'catalog.sync_failed', version, safeCode, JSON.stringify({ code: safeCode, affected_count: affectedCount, ...(issues.length ? { issues } : {}) })],
   )
 }
 try {
