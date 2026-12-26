@@ -4,6 +4,7 @@ import base64
 
 from odoo.exceptions import AccessError
 
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_helpdesk.tests.common import FEATURE, LiwanHelpdeskCase
 
@@ -23,7 +24,7 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
         cls._assign(cls.agent, agent_role, editor)
         cls._assign(cls.agent2, agent_role, editor)
         cls._assign(cls.manager, cls.env.ref('liwan_helpdesk.role_helpdesk_manager'), editor)
-        cls._assign(cls.requester, cls.env.ref('liwan_core.role_employee'), viewer, library)
+        cls._assign(cls.requester, cls.env.ref('liwan_core.role_employee'), editor)
         cls.reader = cls._member('ticket_doc_reader', 'liwan_core.role_employee')
         cls._assign(cls.reader, library)
         cls.librarian = cls._member('ticket_doc_librarian', 'liwan_core.role_employee')
@@ -33,7 +34,8 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
         cls.viewer = cls._member('ticket_doc_viewer', 'liwan_core.role_employee')
         cls._assign(cls.viewer, viewer, editor)
         cls.team.write({'user_ids': [(4, cls.viewer.id)]})
-        cls._team(cls.company, 'Another desk').write({'user_ids': [(4, cls.stranger.id)]})
+        cls.other_desk = cls._team(cls.company, 'Another desk')
+        cls.other_desk.write({'user_ids': [(4, cls.stranger.id)]})
 
     @classmethod
     def _role(cls, key, permissions):
@@ -43,18 +45,22 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
         })
 
     @classmethod
-    def _assign(cls, user, *roles):
+    def _assign(cls, user, *roles, other=()):
+        """``roles`` in the main company, ``other`` in the second one."""
         cls.env['liwan.access.service']._liwan_replace_assignments(user, [
-            {'role_id': role.id, 'company_id': cls.company.id} for role in roles
+            {'role_id': role.id, 'company_id': company.id}
+            for company, held in ((cls.company, roles), (cls.other_company, other)) for role in held
         ])
+
+    def ticket_of(self, team, **values):
+        return self.env['helpdesk.ticket'].with_company(team.company_id).create({
+            'name': 'Printer is down', 'description': '<p>d</p>', 'company_id': team.company_id.id,
+            'team_id': team.id, 'stage_id': team._get_applicable_stages()[:1].id, **values,
+        })
 
     def setUp(self):
         super().setUp()
-        self.ticket = self.env['helpdesk.ticket'].create({
-            'name': 'Printer is down', 'description': '<p>d</p>', 'company_id': self.company.id,
-            'team_id': self.team.id, 'stage_id': self.team._get_applicable_stages()[:1].id,
-            'user_id': self.agent.id, 'liwan_requester_user_id': self.requester.id,
-        })
+        self.ticket = self.ticket_of(self.team, user_id=self.agent.id, liwan_requester_user_id=self.requester.id)
         self.document = self.env['liwan.document'].create({
             'name': 'Ticket invoice', 'company_id': self.company.id, 'visibility': 'company',
             'helpdesk_ticket_id': self.ticket.id,
@@ -118,19 +124,108 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
 
     def test_changing_it_follows_the_ticket_write_right(self):
         self.assertTrue(self.documents(self.agent).browse(self.document.id)._liwan_can('write'))
-        self.assertReads(self.viewer)
-        self.assertFalse(self.documents(self.viewer).browse(self.document.id)._liwan_can('write'))
-        self.assertTrue(self.documents(self.viewer).browse(self.plain.id)._liwan_can('write'))
-        refused = self.api('PATCH', f'/api/v1/documents/{self.document.id}', {
-            'expected_revision': self.document.revision, 'name': 'Renamed',
+        for user in (self.viewer, self.requester):
+            self.assertReads(user)
+            self.assertFalse(self.documents(user).browse(self.document.id)._liwan_can('write'), user.login)
+            self.assertTrue(self.documents(user).browse(self.plain.id)._liwan_can('write'), user.login)
+            refused = self.api('PATCH', f'/api/v1/documents/{self.document.id}', {
+                'expected_revision': self.document.revision, 'name': 'Renamed',
+            })
+            self.assertEqual(refused.status_code, 403, refused.text)
+
+    def test_a_requester_reaches_only_their_own_tickets(self):
+        self.ticket.liwan_requester_user_id = self.reader
+        self.assertHidden(self.requester)
+        self.assertReads(self.reader)
+
+    def test_a_restricted_document_opens_by_grant_only_to_who_reaches_the_ticket(self):
+        self.document.visibility = 'restricted'
+        self.assertHidden(self.requester)
+        for user in (self.requester, self.stranger):
+            self.env['liwan.document.grant'].create({
+                'document_id': self.document.id, 'user_id': user.id, 'access': 'reader',
+            })
+        self.assertReads(self.requester)
+        self.assertHidden(self.stranger)
+        self.assertHidden(self.agent2)
+
+    def test_it_does_not_move_from_or_to_a_ticket_out_of_reach(self):
+        elsewhere = self.ticket_of(self.other_desk, user_id=self.stranger.id)
+        for user in (self.agent, self.stranger):
+            self.as_user(user)
+            refused = self.api('PATCH', f'/api/v1/documents/{self.document.id}', {
+                'expected_revision': self.document.revision, 'context': {'kind': 'helpdesk.ticket', 'id': elsewhere.id},
+            })
+            self.assertEqual(refused.status_code, 404, f'{user.login} {refused.text}')
+            self.assertEqual(self.document.helpdesk_ticket_id, self.ticket, user.login)
+
+    def test_nothing_is_filed_against_a_ticket_out_of_reach(self):
+        context = {'kind': 'helpdesk.ticket', 'id': self.ticket.id}
+        with self.assertRaises(ApiError) as caught:
+            self.documents(self.stranger).create({'name': 'Planted', 'helpdesk_ticket_id': self.ticket.id})
+        self.assertEqual(caught.exception.status, 404)
+        self.as_user(self.stranger)
+        refused = self.api('POST', '/api/v1/documents', {'name': 'Planted', 'context': context})
+        self.assertEqual(refused.status_code, 404, refused.text)
+        self.assertFalse(self.env['liwan.document'].search([('name', '=', 'Planted')]))
+
+    def test_an_archived_ticket_keeps_the_same_readers(self):
+        self.ticket.active = False
+        self.assertReads(self.agent)
+        self.assertHidden(self.stranger)
+
+    def test_a_second_active_company_needs_the_desk_right_there(self):
+        user = self._member('ticket_doc_two_companies', 'liwan_core.role_employee')
+        user.company_ids = [(4, self.other_company.id)]
+        agent_role = self.env.ref('liwan_helpdesk.role_helpdesk_agent')
+        editor = self.env['liwan.access.role'].search([('key', '=', 'ticket_library_editor')])
+        self.other_team.write({'user_ids': [(4, user.id)]})
+        ticket = self.ticket_of(self.other_team)
+        document = self.env['liwan.document'].with_company(self.other_company).create({
+            'name': 'Branch invoice', 'company_id': self.other_company.id, 'visibility': 'company',
+            'helpdesk_ticket_id': ticket.id,
         })
-        self.assertEqual(refused.status_code, 403, refused.text)
+
+        def found(current, second):
+            model = self.documents(user).with_context(allowed_company_ids=[current.id, second.id])
+            return model.search([('id', 'in', [self.document.id, document.id])])
+
+        self._assign(user, agent_role, editor, other=[editor])
+        self.assertFalse(found(self.other_company, self.company))
+        self._assign(user, agent_role, editor, other=[agent_role, editor])
+        self.assertEqual(found(self.other_company, self.company).ids, [document.id])
+        # The library lists the current company only; the second one adds no ticket document to it.
+        self.assertNotIn(document, found(self.company, self.other_company))
 
     def test_a_closed_desk_hides_it_and_leaves_other_documents(self):
         set_probe_feature(self, key=FEATURE, enabled=False)
         self.assertHidden(self.agent)
+        self.assertHidden(self.requester)
 
     def test_a_retained_desk_reads_it_and_refuses_changes(self):
         set_probe_feature(self, key=FEATURE, enabled=False, retained=True)
         self.assertReads(self.agent)
+        self.assertReads(self.requester)
         self.assertFalse(self.documents(self.agent).browse(self.document.id)._liwan_can('write'))
+
+    def files_seen(self, user):
+        """The file through the DMS record rule, whose domain Odoo caches per user."""
+        return self.env['dms.file'].with_user(user).search([('id', '=', self.file.id)])
+
+    def test_joining_and_leaving_a_team_reaches_the_cached_file_rule(self):
+        self.assertFalse(self.files_seen(self.stranger))
+        self.team.write({'user_ids': [(4, self.stranger.id)]})
+        self.assertTrue(self.files_seen(self.stranger))
+        self.team.write({'user_ids': [(3, self.stranger.id)]})
+        self.assertFalse(self.files_seen(self.stranger))
+        self.stranger.write({'helpdesk_team_ids': [(4, self.team.id)]})
+        self.assertTrue(self.files_seen(self.stranger))
+        self.team.active = False
+        self.assertFalse(self.files_seen(self.stranger))
+
+    def test_a_visibility_change_reaches_the_cached_file_rule(self):
+        self.assertFalse(self.files_seen(self.stranger))
+        self.settings.visibility = 'all'
+        self.assertTrue(self.files_seen(self.stranger))
+        self.settings.visibility = 'team'
+        self.assertFalse(self.files_seen(self.stranger))
