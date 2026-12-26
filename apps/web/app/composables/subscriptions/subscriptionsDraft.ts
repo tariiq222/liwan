@@ -1,5 +1,7 @@
 import {
+  AdminLoginSchema,
   SUBSCRIPTION_LIMITS,
+  WorkspaceSlugSchema,
   type Subscription,
   type SubscriptionCreate,
   type SubscriptionCycle,
@@ -29,6 +31,8 @@ export interface SubscriptionDraft {
   lines: SubscriptionLineDraft[]
   adminName: string
   adminLogin: string
+  /** Blank while the seller has not chosen: the address is generated. */
+  workspaceSlug: string
   /** Null while the seller has not chosen: the tenant's default cycle applies. */
   cycle: SubscriptionCycle | null
   /** Null while the seller has not chosen: the tenant's default founding days apply. */
@@ -44,6 +48,7 @@ export interface SubscriptionDraftErrors {
   noLines: boolean
   adminName: boolean
   adminLogin: boolean
+  workspaceSlug: boolean
   lines: SubscriptionLineErrors
 }
 
@@ -54,7 +59,7 @@ export function newSubscriptionLine(): SubscriptionLineDraft {
 }
 
 export function emptySubscriptionDraft(): SubscriptionDraft {
-  return { customerId: null, customerName: '', lines: [newSubscriptionLine()], adminName: '', adminLogin: '', cycle: null, foundingEndsOn: null, sellerId: null }
+  return { customerId: null, customerName: '', lines: [newSubscriptionLine()], adminName: '', adminLogin: '', workspaceSlug: '', cycle: null, foundingEndsOn: null, sellerId: null }
 }
 
 /** The editor lines of a saved subscription: its agreed price stays explicit, so saving the lines never re-prices them. */
@@ -103,21 +108,19 @@ export function subscriptionLineErrors(lines: readonly SubscriptionLineDraft[]):
 
 export const hasLineErrors = (errors: SubscriptionLineErrors) => errors.some(problems => Object.keys(problems).length > 0)
 
-/** A login is one word: the server also checks the email shape when it has an `@`. */
-const validLogin = (value: string) => value.trim().length > 0 && !/\s/.test(value.trim())
-
 export function validateSubscriptionDraft(draft: SubscriptionDraft): SubscriptionDraftErrors {
   return {
     customer: draft.customerId === null,
     noLines: draft.lines.length === 0,
     adminName: blank(draft.adminName) || draft.adminName.trim().length > SUBSCRIPTION_ADMIN_NAME_MAX,
-    adminLogin: !validLogin(draft.adminLogin),
+    adminLogin: !AdminLoginSchema.safeParse(draft.adminLogin).success,
+    workspaceSlug: !blank(draft.workspaceSlug) && !WorkspaceSlugSchema.safeParse(draft.workspaceSlug).success,
     lines: subscriptionLineErrors(draft.lines),
   }
 }
 
 export function hasSubscriptionDraftErrors(errors: SubscriptionDraftErrors): boolean {
-  return errors.customer || errors.noLines || errors.adminName || errors.adminLogin || hasLineErrors(errors.lines)
+  return errors.customer || errors.noLines || errors.adminName || errors.adminLogin || errors.workspaceSlug || hasLineErrors(errors.lines)
 }
 
 /** The lines of a write: a blank price is left out (the server prices the line), a blank trial end too. */
@@ -137,6 +140,7 @@ export function subscriptionCreateBody(draft: SubscriptionDraft): SubscriptionCr
     lines: subscriptionLinesBody(draft.lines),
     admin_name: draft.adminName.trim(),
     admin_login: draft.adminLogin.trim(),
+    ...(blank(draft.workspaceSlug) ? {} : { workspace_slug: WorkspaceSlugSchema.parse(draft.workspaceSlug) }),
     ...(draft.cycle ? { cycle: draft.cycle } : {}),
     ...(draft.foundingEndsOn ? { founding_ends_on: draft.foundingEndsOn } : {}),
     ...(draft.sellerId !== null ? { user_id: draft.sellerId } : {}),

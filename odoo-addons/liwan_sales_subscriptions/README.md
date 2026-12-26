@@ -9,7 +9,8 @@ application names the other. This document describes what the code does today.
 
 A quotation with a `liwan_subscription_cycle` opens a subscription. Its neighbours on `sale.order` are
 `liwan_founding_ends_on` (the first billing day; the founding period is the free days before it), the workspace
-administrator's name and login, and `liwan_subscription_id` once opened (one contract per subscription, by a unique index).
+administrator's name and login, `liwan_subscription_workspace_slug` (the address the seller chose for the workspace, optional), and
+`liwan_subscription_id` once opened (one contract per subscription, by a unique index).
 None is copied by a duplicate. **Every product line of such a quotation is billed every cycle**: a one-time fee belongs on
 another quotation. Sections, notes and lines of quantity 0 are not taken.
 
@@ -35,7 +36,7 @@ One check answers, writes nothing, and refuses with 422 `invalid` and `details.r
 | --- | --- |
 | `subscriptions_closed` | Subscriptions cannot be written in this plan |
 | `currency` | the quotation is not in the company's currency |
-| `administrator_missing` | the quotation was cancelled, which dropped the administrator, and reopened: save the four terms again |
+| `administrator_missing` | the quotation was cancelled, which dropped the administrator, and reopened, or it still has an older login that is no email: save the terms again |
 | `seller_not_allowed` | the person it would open in the name of does not hold `subscriptions.manage` in the company, or the salesperson cannot own a subscription |
 | `customer_unavailable` | the customer's company is not a customer that person can pick |
 | `customer_has_live_subscription` | the settings allow one live subscription per customer and there is one |
@@ -62,7 +63,7 @@ it was sent under. This applies to Liwan's own workspace too.
 | Accepted or signed, `acceptance_confirms` off | the answer and the signature are recorded and the order stays `sent` with its terms and administrator; nothing opens until staff confirm it |
 | Asks to be paid | the payment confirms and opens under both settings, before or after the acceptance or the signature, as Sales confirms today |
 | Confirmed by staff | opens too, from a draft as well |
-| Declined, cancelled | nothing opens, and the administrator's name and login are dropped from the order |
+| Declined, cancelled | nothing opens, and the administrator's name and login and the chosen address are dropped from the order |
 | Expired | nothing opens. When the validity date passes between the acceptance and the staff confirm, Sales refuses the confirm (422 `quotation_expired`): staff reopen the quotation, which clears the answer and the signature and keeps the terms, extend its validity date and send it to be answered again |
 | Answered, notified or confirmed again | nothing more opens: an order has at most one subscription |
 | Raced | the order row is locked first: the second one gets 409 `conflict` (`details.reason` `being_confirmed`), or fails serialization and is run again |
@@ -73,7 +74,7 @@ it was sent under. This applies to Liwan's own workspace too.
 
 The subscription is created by the person who confirms when they hold `subscriptions.manage`, else by the order's
 salesperson, whose deal it is and whose capability is checked again then, with no elevation left on. The system user counts
-as nobody. The administrator's name and login move to the subscription and are cleared on the order; the cycle and the
+as nobody. The administrator's name and login and the chosen address move to the subscription and are cleared on the order; the cycle and the
 agreed day stay as what the customer signed.
 
 Sales invoices nothing of an order with terms, which the bridge marks `liwan_billed_elsewhere` (the hook of Sales): its quantity, amount and room to invoice are 0, so neither a settled
@@ -173,7 +174,7 @@ Every route needs both features (`sales.enabled`, `subscriptions.enabled`) and a
 | Route | Capabilities | Answer |
 | --- | --- | --- |
 | `GET /api/v1/sales/orders/<id>/subscription` | `sales.read`, `subscriptions.read` | `{terms, problem, subscription}` |
-| `PUT` the same | `sales.quotations.manage`, `subscriptions.manage` | the same shape; the body is exactly `{cycle, founding_ends_on, admin_name, admin_login}`, on the caller's own editable draft |
+| `PUT` the same | `sales.quotations.manage`, `subscriptions.manage` | the same shape; the body is exactly `{cycle, founding_ends_on, admin_name, admin_login}` and optionally `workspace_slug` (left out or null: none), on the caller's own editable draft |
 | `DELETE` the same | as `PUT` | the same shape, without terms |
 | `GET /api/v1/subscriptions/<id>/contract` | `subscriptions.read`, `sales.read` | the quotation, what it received and how it was signed; 404 when the caller cannot read it in Sales |
 | `GET /api/v1/subscriptions/<id>/contract/pdf` | as above | the signed quotation |

@@ -43,7 +43,7 @@ function chooseCycle(value: string) {
 const cycleItems = computed(() => SubscriptionCycleSchema.options.map(value => ({ value, label: t(`subscriptions.cycle.${value}`) })))
 
 const checked = ref<SubscriptionDraftErrors | null>(null)
-const errors = computed<SubscriptionDraftErrors>(() => checked.value ? validateSubscriptionDraft(draft.value) : { customer: false, noLines: false, adminName: false, adminLogin: false, lines: [] })
+const errors = computed<SubscriptionDraftErrors>(() => checked.value ? validateSubscriptionDraft(draft.value) : { customer: false, noLines: false, adminName: false, adminLogin: false, workspaceSlug: false, lines: [] })
 const formError = ref<unknown>(null)
 const formHost = ref<HTMLElement | null>(null)
 const summaryRef = ref<{ focus: () => void } | null>(null)
@@ -65,6 +65,7 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (errors.value.customer) list.push({ field: 'subscriptions-customer', message: t('subscriptions.form.customerRequired') })
   if (errors.value.adminName) list.push({ field: 'subscriptions-admin-name', message: t('subscriptions.form.adminNameRequired') })
   if (errors.value.adminLogin) list.push({ field: 'subscriptions-admin-login', message: t('subscriptions.form.adminLoginRequired') })
+  if (errors.value.workspaceSlug) list.push({ field: 'subscriptions-workspace-slug', message: t('subscriptions.form.workspaceSlugInvalid') })
   if (errors.value.noLines) list.push({ field: 'subscriptions-lines', message: t('subscriptions.lines.errors.none') })
   errors.value.lines.forEach((problems, index) => {
     if (problems.product || problems.duplicate) list.push({ field: `subscriptions-line-product-${index}`, message: t(problems.duplicate ? 'subscriptions.lines.errors.duplicate' : 'subscriptions.lines.errors.product') })
@@ -133,7 +134,10 @@ async function submit() {
             <UInput v-model="draft.adminName" class="w-full" :maxlength="SUBSCRIPTION_ADMIN_NAME_MAX" :disabled="off" data-testid="subscriptions-admin-name" />
           </UFormField>
           <UFormField data-field="subscriptions-admin-login" :label="t('subscriptions.form.adminLogin')" name="subscriptions-admin-login" required :help="t('subscriptions.form.adminLoginHint')" :error="errors.adminLogin ? t('subscriptions.form.adminLoginRequired') : fieldError('admin_login')">
-            <UInput v-model="draft.adminLogin" dir="ltr" class="w-full" :disabled="off" data-testid="subscriptions-admin-login" />
+            <UInput v-model="draft.adminLogin" type="email" dir="ltr" class="w-full" :disabled="off" data-testid="subscriptions-admin-login" />
+          </UFormField>
+          <UFormField class="liwan-span-full" data-field="subscriptions-workspace-slug" :label="t('subscriptions.form.workspaceSlug')" name="subscriptions-workspace-slug" :help="t('subscriptions.form.workspaceSlugHint')" :error="errors.workspaceSlug ? t('subscriptions.form.workspaceSlugInvalid') : fieldError('workspace_slug')">
+            <UInput v-model="draft.workspaceSlug" dir="ltr" class="w-full" autocapitalize="off" spellcheck="false" :disabled="off" data-testid="subscriptions-workspace-slug" />
           </UFormField>
         </div>
       </SharedFormSection>
