@@ -353,7 +353,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   (`/api/v1/purchase/orders/<id>/pdf`), `purchase.enabled` (shipped inside the Finance tier in
   `deploy/catalog/solutions/platform_v5.json` with no separate price of its own), the five `purchase.*` capabilities
   and three built-in roles (`purchase_buyer`, `purchase_receiver`, `purchase_manager`; the manager also holds
-  `customers.read` and `customers.manage` to add and edit vendors), per-company record rules in
+  `customers.read` and `customers.manage` to add, edit and archive vendors and customers), per-company record rules in
   `security/purchase_rules.xml`, and tenant settings (`order_approval`, `order_threshold`, `receipt_mode`) with sector
   presets. Pages live under `/purchase`, settings at `/settings/apps/purchase`, contracts in
   `packages/contracts/src/purchase`. It has no `sudo()`.
