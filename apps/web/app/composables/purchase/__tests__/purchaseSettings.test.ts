@@ -14,7 +14,7 @@ vi.mock('../usePurchaseSettings', () => ({ useSavePurchaseSettings: () => ({ mut
 const { usePurchaseSettingsCard } = await import('../usePurchaseSettingsCard')
 const settings: PurchaseSettings = {
   order_approval: 'off', order_threshold: 0, currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, receipt_mode: 'manual', receipt_mode_effective: 'manual',
-  approval: { process: null, ready: false }, revision: 1, can_manage: true,
+  approval: { process: null, ready: false, blocked_companies: [] }, revision: 1, can_manage: true,
 }
 
 beforeEach(() => saveSettings.mockReset())
@@ -29,9 +29,9 @@ describe('purchase settings card', () => {
 
   it('names what a 422 refused and clears it on the next save', async () => {
     const card = usePurchaseSettingsCard(['order_approval'] as const, { settings: () => settings, reload: async () => settings })
-    saveSettings.mockRejectedValueOnce(new ApiError(422, 'approval_process_missing', 'no process', 'order_approval'))
+    saveSettings.mockRejectedValueOnce(new ApiError(422, 'approval_process_missing', 'no process', 'order_approval', { companies: [{ id: 4, name: 'Jeddah' }] }))
     await expect(formOptions.save({ order_approval: 'always' }, { revision: 1 })).rejects.toBeInstanceOf(ApiError)
-    expect(card.refusal.value).toEqual({ field: 'order_approval', code: 'approval_process_missing' })
+    expect(card.refusal.value).toEqual({ field: 'order_approval', code: 'approval_process_missing', details: { companies: [{ id: 4, name: 'Jeddah' }] } })
     saveSettings.mockResolvedValueOnce(settings)
     await formOptions.save({ order_approval: 'off' }, { revision: 1 })
     expect(card.refusal.value).toBeNull()

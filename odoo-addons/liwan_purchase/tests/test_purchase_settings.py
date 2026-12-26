@@ -27,7 +27,7 @@ class TestPurchaseSettings(LiwanPurchaseCase):
             'order_approval': 'off', 'order_threshold': 0.0,
             'currency': {'id': currency.id, 'name': currency.name, 'symbol': currency.symbol},
             'receipt_mode': 'manual', 'receipt_mode_effective': 'manual',
-            'approval': {'process': None, 'ready': False}, 'can_manage': False, 'revision': 1,
+            'approval': {'process': None, 'ready': False, 'blocked_companies': None}, 'can_manage': False, 'revision': 1,
         }
         reader = self.api_as(self.reader, 'GET', SETTINGS)
         self.assertEqual(reader.status_code, 200, reader.text)
@@ -38,6 +38,7 @@ class TestPurchaseSettings(LiwanPurchaseCase):
 
     def test_a_write_changes_the_values_and_advances_the_revision(self):
         self.seed_approval_process()
+        self.manage_every_branch(self.manager)
         response = self.patch_settings(self.manager, revision=1, order_approval='above_threshold', order_threshold=5000)
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -85,6 +86,7 @@ class TestPurchaseSettings(LiwanPurchaseCase):
 
     def test_a_stale_revision_is_a_409_and_changes_nothing(self):
         self.seed_approval_process()
+        self.manage_every_branch(self.manager)
         self.assertEqual(self.patch_settings(self.manager, revision=1, order_approval='always').status_code, 200)
         stale = self.patch_settings(self.manager, revision=1, order_approval='off')
         self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'))

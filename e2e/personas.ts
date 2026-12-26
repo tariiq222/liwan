@@ -1,7 +1,7 @@
 /**
  * The demo-company personas of the scratch stack, in the order tools/e2e_seed.py
  * creates them (PERSONAS, ROLE_PERSONAS, BRANCH_PERSONAS). The login is
- * `e2e_<key>`; e2e.config.ts declares each one's credentials from this list so a
+ * `personaLogin(<key>)`; e2e.config.ts declares each one's credentials from this list so a
  * test asks for `credentials.user('<key>')` and the persona's session in
  * `e2e/tests/personas.setup.e2e.ts` carries the name.
  *
@@ -24,6 +24,14 @@ export const PERSONA_KEYS = [
   'inbox_crm_admin',
   // Books and pays expense claims and issues custody (hr-expenses journey); seeded after the CRM personas.
   'expense_officer',
+  // Manages the purchase settings in the root and in every branch, which it joins in the purchase journey; seeded last.
+  'purchase_lead',
 ] as const;
 
 export type PersonaKey = typeof PERSONA_KEYS[number];
+
+/** Personas that sign in with their email address: the membership routes add an account to a branch by its email only. */
+const EMAIL_LOGINS: Partial<Record<PersonaKey, string>> = { purchase_lead: 'purchase_lead@nukhba.example.test' };
+
+/** The login tools/e2e_seed.py gives KEY: `e2e_<key>`, or the email address of a persona in EMAIL_LOGINS. */
+export const personaLogin = (key: PersonaKey): string => EMAIL_LOGINS[key] ?? `e2e_${key}`;

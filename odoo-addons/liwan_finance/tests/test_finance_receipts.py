@@ -8,6 +8,7 @@ from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
+from .common import zatca_test_documents
 from .paid_event_common import PaidEventMixin
 from .zatca_common import LiwanZatcaCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
@@ -99,6 +100,39 @@ class TestFinanceReceipts(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
     @mute_logger(LOGGER)
     def test_a_full_payment_of_a_company_not_linked_to_zatca_is_invoiced_once_it_is(self):
         self.assert_invoiced_once_linked(1.0, 115.0)
+
+    @mute_logger(LOGGER)
+    def test_a_receipt_under_a_disallowed_sandbox_link_is_invoiced_once_test_documents_are_allowed(self):
+        self.onboarded_journal()
+        calls = list(self.zatca.calls)
+        with self.zatca.patched():
+            with zatca_test_documents(''):
+                self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
+                self.assertTrue(self.sale_journal._l10n_sa_ready_to_submit_einvoices())
+                self.assertIs(self.sale_journal._liwan_zatca_linked(), False)
+                self.assertIs(self.sale_journal._liwan_zatca_test_link(), True)
+                order = self.online_order()
+                tx = self.visitor_pays(order, 115.0)
+                self.assert_waiting(order, tx, 115.0)
+                payment = tx.payment_id
+                self.assertEqual(payment.move_id.state, 'posted')
+                self.finish_due()
+                self.assert_waiting(order, tx, 115.0)
+                self.assertEqual(self.zatca.calls, calls)
+
+            # The class fixture allows test documents again, without changing the journal or its certificate.
+            self.assertIs(self.sale_journal._liwan_zatca_linked(), True)
+            self.finish_due()
+            invoice = self.assert_one_matched_invoice(order, tx, 115.0)
+            self.assertEqual(invoice.edi_document_ids.mapped('state'), ['to_send'])
+            self.finish_due()
+            tx._liwan_post_process_now()
+            tx._process('paymob', {})
+            self.assertEqual(self.assert_one_matched_invoice(order, tx, 115.0), invoice)
+            self.assert_recorded(tx, 115.0)
+            self.assertEqual(tx.payment_id, payment)
+            self.assertEqual((invoice.edi_document_ids.mapped('state'), self.mailed), (['to_send'], []))
+            self.assertEqual(self.zatca.calls, calls)
 
     @mute_logger(LOGGER)
     def test_a_receipt_in_a_locked_sales_period_waits_until_it_opens(self):

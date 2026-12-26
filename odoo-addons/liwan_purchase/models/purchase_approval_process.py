@@ -76,8 +76,11 @@ class PurchaseOperationsProcess(models.Model):
     def _purchase_ready(self):
         """Whether every stage names someone who may decide it now, so an order sent to it is not stuck."""
         self.ensure_one()
-        service = self.env['liwan.access.service']
-        approvers = service._liwan_users_with_capability(self.company_id, ORDERS_APPROVE)
+        return self._purchase_decided_by(self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, ORDERS_APPROVE))
+
+    def _purchase_decided_by(self, approvers):
+        """Whether every stage names one of ``approvers``, the users who may approve the company's orders."""
+        self.ensure_one()
         return bool(self.step_ids) and all(
             (approvers if step.reviewer_resolver else step.reviewer_ids & approvers) for step in self.step_ids
         )

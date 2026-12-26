@@ -290,12 +290,16 @@
       "no": "لا",
       "stepsTitle": "خطوات الإعداد",
       "stepsEmpty": "لا خطوات",
+      "warnings": {
+        "zatca_test_documents_allowed": "المستندات التجريبية مسموحة في هذا النظام: الربط ببيئة تجريبية يُحسب ربطًا، وما يصدر به لا تستلمه زاتكا كفواتير فعلية."
+      },
       "steps": {
         "vat_15_tax_missing": "ضريبة القيمة المضافة 15%",
         "company_vat_missing": "الرقم الضريبي للشركة",
         "company_registry_missing": "السجل التجاري للشركة",
         "company_address_incomplete": "عنوان الشركة",
-        "zatca_not_onboarded": "ربط هيئة الزكاة والضريبة والجمارك"
+        "zatca_not_onboarded": "ربط هيئة الزكاة والضريبة والجمارك",
+        "zatca_test_environment": "ربط زاتكا في بيئة الإنتاج (الربط الحالي ببيئة تجريبية لا يُحسب)"
       },
       "company": {
         "title": "هوية الشركة الضريبية",
@@ -392,6 +396,7 @@
         "states": {
           "not_started": "لم يبدأ",
           "compliance_checked": "فُحص الامتثال",
+          "test_link": "مربوط ببيئة تجريبية فقط",
           "onboarded": "مرتبط"
         }
       }

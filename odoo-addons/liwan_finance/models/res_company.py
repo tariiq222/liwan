@@ -2,6 +2,8 @@
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+
 PRODUCTION_API_MODE = 'prod'
 # The environments in the only order a company moves through them: sandbox, simulation, production.
 ZATCA_MODE_LADDER = ('sandbox', 'preprod', PRODUCTION_API_MODE)
@@ -9,6 +11,12 @@ ZATCA_MODE_FIELD = 'l10n_sa_api_mode'
 DEFAULT_API_MODE = ZATCA_MODE_LADDER[0]
 ZATCA_MODE_CHANGE_CONTEXT = 'liwan_zatca_mode_change'
 ZATCA_ENVIRONMENT_PERMISSION = 'finance.zatca.environment'
+# The refusal a branch meets for the ZATCA environment, which belongs to its root.
+ZATCA_ENVIRONMENT_ROOT_ONLY = 'zatca_environment_is_set_on_the_root'
+# Set around the copy of the root's environment to its branches: stock then clears the certificates on the journals of the branch
+# and notes it there, which the fence of a read-only branch would refuse (``liwan.entitlement.service._liwan_read_only_allowances``).
+ZATCA_ROOT_COPY_CONTEXT = 'liwan_finance.zatca_root_copy'
+ZATCA_ROOT_COPY_TOKEN = object()
 SAUDI_COUNTRY_CODE = 'SA'
 GLOBAL_TAX_ROUNDING = 'round_globally'
 # A branch shares the chart of accounts of its root and owns its journals: one of each of these kinds, like the root's first.
@@ -36,12 +44,21 @@ class ResCompany(models.Model):
             children = company.all_child_ids
             company.liwan_descendant_company_count = len(children) + sum(children.mapped('liwan_descendant_company_count'))
 
+    def _get_company_root_delegated_field_names(self):
+        """The establishment is one taxpayer, so every branch is in its root's ZATCA environment."""
+        return [*super()._get_company_root_delegated_field_names(), ZATCA_MODE_FIELD]
+
     @api.model_create_multi
     def create(self, vals_list):
         # A value left out is filled from the context default (``default_l10n_sa_api_mode``), so that counts too.
         absent_mode = self.default_get([ZATCA_MODE_FIELD]).get(ZATCA_MODE_FIELD, DEFAULT_API_MODE)
         for vals in vals_list:
-            if vals.get(ZATCA_MODE_FIELD, absent_mode) != DEFAULT_API_MODE and not self.env.context.get(ZATCA_MODE_CHANGE_CONTEXT):
+            parent = self._liwan_parent_of_vals(vals)
+            if parent:
+                # Base gives a new branch its root's environment, production included.
+                if vals.get(ZATCA_MODE_FIELD, parent.l10n_sa_api_mode) != parent.l10n_sa_api_mode:
+                    self._liwan_refuse_branch_environment()
+            elif vals.get(ZATCA_MODE_FIELD, absent_mode) != DEFAULT_API_MODE and not self.env.context.get(ZATCA_MODE_CHANGE_CONTEXT):
                 raise ValidationError(self.env._('Changing the ZATCA environment requires the dedicated ZATCA environment flow.'))
             if 'tax_calculation_rounding_method' in vals:
                 continue
@@ -131,17 +148,26 @@ class ResCompany(models.Model):
                 ))
 
     def write(self, vals):
+        if vals.get('active') is True:
+            # Before the branch is active: another addon that takes a value of the root afterwards has stock compare them all.
+            self.filtered(lambda company: company.l10n_sa_api_mode != company.root_id.l10n_sa_api_mode)._liwan_take_root_values()
         if ZATCA_MODE_FIELD not in vals:
             return super().write(vals)
         self.check_access('write')
         mode = vals[ZATCA_MODE_FIELD]
         changed = self.filtered(lambda company: company.l10n_sa_api_mode != mode)
-        if changed and not self.env.context.get(ZATCA_MODE_CHANGE_CONTEXT):
+        branches = changed.filtered('parent_id')
+        if branches.filtered(lambda branch: branch.root_id.l10n_sa_api_mode != mode):
+            self._liwan_refuse_branch_environment()
+        # A branch only ever takes the environment its root has, so its write needs no flow of its own.
+        if changed - branches and not self.env.context.get(ZATCA_MODE_CHANGE_CONTEXT):
             raise ValidationError(self.env._('Changing the ZATCA environment requires the dedicated ZATCA environment flow.'))
         if changed:
             changed._liwan_forbid_transition_from_production()
         unchanged = self - changed
         remaining = {key: value for key, value in vals.items() if key != ZATCA_MODE_FIELD}
+        if changed == branches and set(vals) <= set(self._get_company_root_delegated_field_names()):
+            changed = changed.with_context(**{ZATCA_ROOT_COPY_CONTEXT: ZATCA_ROOT_COPY_TOKEN})
         result = True
         if changed:
             result = super(ResCompany, changed).write(vals)
@@ -150,6 +176,27 @@ class ResCompany(models.Model):
         if unchanged and remaining:
             result = super(ResCompany, unchanged).write(remaining) and result
         return result
+
+    @api.model
+    def _liwan_refuse_branch_environment(self):
+        raise LiwanAccessRule(
+            ZATCA_ENVIRONMENT_ROOT_ONLY,
+            self.env._('The ZATCA environment is one for the establishment, set on its root company.'), status=403,
+        )
+
+    def _liwan_take_root_values(self):
+        """Give each branch of ``self`` every root-delegated value it does not share yet.
+
+        Base copies a delegated value to the active branches only, so an archived branch keeps what its root had when it was
+        archived. All in one write: stock compares every delegated field on each write of one of them. A branch that takes
+        another ZATCA environment loses the certificates of its own, as in any switch.
+        """
+        names = self._get_company_root_delegated_field_names()
+        # Parents first: stock compares a branch with its parent, which holds the values of the root by then.
+        for branch in self.filtered('parent_id').sorted('parent_path'):
+            parent = branch.parent_id
+            if differing := {name: parent[name] for name in names if branch[name] != parent[name]}:
+                branch.write(parent._convert_to_write(differing))
 
     def _liwan_forbid_transition_from_production(self):
         """Production is final: stock clears the CSID and hash on any change of the mode, so a production company never moves."""

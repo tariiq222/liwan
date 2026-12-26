@@ -4,7 +4,12 @@ from odoo import api, models
 from . import approval_control as control
 from .account_payment_cheque import cheque_method, transit_account
 from .posting_gate import PostingRefused
-from .res_company import OUTSTANDING_PAYMENTS, OUTSTANDING_RECEIPTS
+from .res_company import (
+    OUTSTANDING_PAYMENTS,
+    OUTSTANDING_RECEIPTS,
+    PRODUCTION_API_MODE,
+)
+from .zatca_runtime import test_documents_allowed
 
 
 class AccountJournal(models.Model):
@@ -61,6 +66,22 @@ class AccountJournal(models.Model):
         audit._liwan_log('account_created', account, company=company)
         audit._liwan_log('journal_created', journal)
         return journal
+
+    def _liwan_zatca_linked(self):
+        """Whether the journal is linked to ZATCA, so that its documents are real ones: it has a certificate, and of the
+        production environment. A certificate of a test environment counts only where the operator allows test documents
+        (``test_documents_allowed``). An expired certificate is still a link.
+
+        A real boolean: the stock helper answers with the certificate secret itself.
+        """
+        self.ensure_one()
+        return bool(self._l10n_sa_ready_to_submit_einvoices()) and (
+            self.company_id._liwan_zatca_runtime_mode() == PRODUCTION_API_MODE or test_documents_allowed()
+        )
+
+    def _liwan_zatca_test_link(self):
+        """Whether the journal has a certificate, but one of a test environment that does not count here."""
+        return bool(self._l10n_sa_ready_to_submit_einvoices()) and not self._liwan_zatca_linked()
 
     @api.depends('company_id.liwan_establishment_vat_registered')
     def _compute_compatible_edi_ids(self):

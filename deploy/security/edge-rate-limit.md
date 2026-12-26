@@ -142,16 +142,29 @@ session, so without it one session could take the whole 3,000 of its office. A r
 a save.
 
 Before that, the web server charges each session check (a question to Odoo whether a session is signed in) to the client address the
-edge set: 60 checks at once, refilled at 3 a second. Through `/api/v1`, one address cannot start more checks than that, whatever
-cookies, tenants or paths it presents, and the calls a page makes while the web server renders it count too. An IPv6 address counts by its `/64`. A session verified in the last 45 seconds is not checked again and pays
+edge set: 60 checks at once, refilled at 3 a second. The paths that pass this check are `/api/v1` (except the paths listed below),
+`/api/commercial/v1/*`, the quote request inside a demo (`/api/commercial/demo/quote`), `/api/feedback`, `/api/ai/*` and
+`/api/me/profile`. Over all of them together, one address cannot start more checks than that, whatever cookies, tenants or paths it
+presents, and the calls a page makes while the web server renders it count too. They share the budget, the queue of checks and the
+45-second memory (`apiSessionAdmission.ts`), and each still sends its own calls to Odoo after the check, so a right that was removed is refused at
+once. An IPv6 address counts by its `/64`. A session verified in the last 45 seconds is not checked again and pays
 nothing, so about 135 active sessions fit behind one address (3 a second for 45 seconds). A refused client gets the same answer as
 above, 429 `rate_limited` with `Retry-After: 1`, and the call never reaches Odoo.
 
-Outside that bound are the web server's own routes that ask Odoo who is signed in without this budget, the queue of checks or the
-45-second memory: `/api/commercial/*` (`customer-commercial.ts`), `/api/feedback` (`feedback-intake.ts`) and `/api/ai/*`
-(`ai/session.ts`). The 600 a minute of `liwan_web` bounds them for each address, and the 30 of `liwan_demo` the demo calls. One
-address at 10 requests a second made 119 such checks in 12 seconds, against the 96 the budget would allow. No other address was
-refused, because these checks never take a place in the queue.
+Outside that bound are these paths of the web server, which reach Odoo without the check. The edge zones bound them for each address:
+
+- The sign-in steps, under `/api/auth/*` and at `/api/v1/auth/{channels,code,verify,device}`: their caller has not finished signing
+  in, so a check would refuse everyone. They draw from the 20 a minute of `liwan_auth`.
+- Sign-out (`POST /api/auth/logout`) and the removal of remembered browsers (`DELETE /api/auth/device`). Odoo answers both for a
+  signed-in user only, but the web server does not check the session first, so one address can add these questions to the checks
+  above, up to the same 20 a minute.
+- Demo entry (`POST /api/commercial/demo/enter`), which signs the visitor in with two calls to Odoo and forwards no cookie of the
+  browser. Only a valid one-time link gets that far, and the 30 a minute of `liwan_demo` bounds the attempts.
+- The payment gateway callbacks (`/payment/<code>/webhook` and `/payment/<code>/return`), forwarded without a cookie to Odoo's
+  `/api/v1/public/payments/hooks/*`. The edge sees the `/payment/*` path, so they draw from the 600 a minute of `liwan_web`.
+- The other paths forwarded without a cookie, which ask Odoo about no session: `/api/v1/public/*` and `/api/v1/branding` (the 300 of
+  `liwan_api`, the 20 of `liwan_account` or the 60 of `liwan_public_appointments_ip`), `/api/v1/inbox/hooks/*` (the 1200 of
+  `liwan_provider_hook`) and `/api/v1/integration/*` (the 600 of `liwan_integration`).
 
 Known limits of the check budget:
 

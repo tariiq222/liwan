@@ -145,6 +145,7 @@ class LiwanFinanceAuditEvent(models.Model):
         ('zatca_submitted', 'ZATCA submission'),
         ('zatca_production_enabled', 'ZATCA production enabled'),
         ('zatca_test_documents_acknowledged', 'ZATCA test documents acknowledged'),
+        ('zatca_test_document_issued', 'ZATCA test document issued'),
         ('finance_settings_changed', 'Finance settings changed'),
         ('approval_submitted', 'Approval submitted'),
         ('approval_approved', 'Review completed'),

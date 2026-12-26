@@ -1200,6 +1200,11 @@ msgid "ZATCA production certificate about to expire"
 msgstr "شهادة زاتكا الإنتاجية على وشك الانتهاء"
 
 #. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__zatca_test_document_issued
+msgid "ZATCA test document issued"
+msgstr "أُصدر مستند زاتكا تجريبي"
+
+#. module: liwan_finance
 #: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__zatca_production_enabled
 msgid "ZATCA production enabled"
 msgstr "فُعّلت بيئة زاتكا الإنتاجية"
@@ -1372,6 +1377,33 @@ msgid ""
 msgstr ""
 "أُنشئ المستند في بيئة زاتكا أخرى ولن يُرسل إلى هذه البيئة. أعد الفاتورة إلى "
 "مسودة ورحّلها من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid ""
+"- The Journal (%s) is linked to a ZATCA test environment. Link it in the "
+"production environment and try again."
+msgstr ""
+"- دفتر اليومية (%s) مربوط ببيئة زاتكا التجريبية. اربطه في بيئة الإنتاج ثم أعد "
+"المحاولة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid ""
+"The journal is linked to a ZATCA test environment, so nothing is sent. Reset "
+"the invoice to draft, link the journal in the production environment and post "
+"it again."
+msgstr ""
+"دفتر اليومية مربوط ببيئة زاتكا التجريبية، فلا يُرسل شيء. أعد الفاتورة إلى "
+"مسودة، ثم اربط الدفتر في بيئة الإنتاج ورحّلها من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/res_company.py:0
+msgid "The ZATCA environment is one for the establishment, set on its root company."
+msgstr "بيئة زاتكا واحدة للمنشأة، وتُضبط في الشركة الرئيسية."
 
 #. module: liwan_finance
 #. odoo-python

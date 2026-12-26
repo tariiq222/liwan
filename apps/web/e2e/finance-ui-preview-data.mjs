@@ -69,6 +69,7 @@ const setup = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [{ journal: SALES_JOURNAL, onboarded: false, state: 'not_started', expires_at: null, expiry_warning_days: null, renewable: false }], onboarded: false },
   ready: false,
   blockers: ['company_registry_missing', 'zatca_not_onboarded'],
+  warnings: [],
 }
 
 // One account with two partners; the buckets add up to `total` (the figure the overview reads), receivables aged and payables current.

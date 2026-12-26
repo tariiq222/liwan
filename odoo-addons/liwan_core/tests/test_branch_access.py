@@ -155,12 +155,13 @@ class TestBranchAccess(TransactionCase):
         self.assertEqual(result['mode'], 'inherited')
 
     def test_a_right_in_every_branch_is_judged_company_by_company(self):
-        def held(service):
+        def held(service, **options):
             return service._liwan_holds_in_every_branch(
-                lambda access, company: access._liwan_has_capability(access.env.user, 'probe.items.manage', company=company),
+                lambda access, company: access._liwan_has_capability(access.env.user, 'probe.items.manage', company=company), **options,
             )
         in_branch = self.service.with_context(allowed_company_ids=[self.branch.id])
         self.assertFalse(held(self.service), 'the right is missing in the branch')
+        self.assertTrue(held(self.service, leave_out=self.branch), 'a branch left out asks for no right')
         self.parent.liwan_branch_access_mode = 'inherited'
         rule = self.env['liwan.access.branch.rule'].create({
             'company_id': self.parent.id, 'branch_id': self.branch.id, 'inherit': True, 'role_ids': [Command.set(self.writer.ids)],
@@ -180,6 +181,7 @@ class TestBranchAccess(TransactionCase):
         # Last: with Accounting installed, stock refuses the next flush once a company made in this transaction is archived.
         unjoined = self.env['res.company'].create({'name': 'Unjoined branch', 'parent_id': self.parent.id})
         self.assertFalse(held(self.service), 'a branch the caller is no member of refuses')
+        self.assertTrue(held(self.service, leave_out=unjoined), 'a branch left out asks for no membership')
         unjoined.active = False
         self.assertTrue(held(self.service), 'an archived branch does not count')
 

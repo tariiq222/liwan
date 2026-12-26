@@ -65,6 +65,7 @@
     "sale_count": 3,
     "vat_15_present": true
   },
+  "warnings": [],
   "zatca": {
     "api_mode": "sandbox",
     "journals": [

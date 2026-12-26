@@ -50,12 +50,16 @@ export const FinanceZatcaBacklogSchema = z.object({
 
 /**
  * GET /finance/zatca/status: the onboarding readiness, the submission backlog, the overdue reporting count and
- * `test_documents`, the documents a test environment (sandbox or simulation) accepted.
+ * `test_documents`, the documents a test environment (sandbox or simulation) accepted in the company and its branches.
+ * `environment_editable` is false on a branch: the environment is its root company's. `test_documents_allowed` is true only on
+ * a test installation, where a link to a test environment counts and its documents never reach ZATCA as real ones.
  */
 export const FinanceZatcaStatusSchema = FinanceZatcaReadinessSchema.extend({
   backlog: FinanceZatcaBacklogSchema,
   overdue_reporting: z.number().int().nonnegative(),
   test_documents: z.number().int().nonnegative(),
+  environment_editable: z.boolean(),
+  test_documents_allowed: z.boolean(),
 }).strict()
 
 /**
@@ -102,7 +106,7 @@ export const FinanceZatcaWaitingDocumentListSchema = list(FinanceZatcaWaitingDoc
 
 export const FinanceZatcaErrorCodeSchema = z.enum([
   'zatca_unavailable', 'zatca_rejected', 'zatca_local_error', 'zatca_unauthorized', 'zatca_mode_not_allowed',
-  'zatca_environment_busy', 'zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_test_documents_not_acknowledged',
+  'zatca_environment_is_set_on_the_root', 'zatca_environment_busy', 'zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_test_documents_not_acknowledged',
   'zatca_certificate_still_valid',
   'zatca_not_onboarded', 'zatca_not_applicable', 'zatca_test_document', 'company_profile_incomplete', 'retry_too_soon',
 ])

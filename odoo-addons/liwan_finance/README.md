@@ -263,7 +263,7 @@ from the code.
   the date; the original text is in `details.detail`; a payment date in a closed period is
   refused up front because Odoo would silently move it) and `zatca_not_onboarded` (posting a
   Saudi sale document is refused while its sales journal, which carries the ZATCA e-invoicing format, is not
-  ZATCA-onboarded; Odoo lists every configuration error in one refusal, so other errors may be
+  linked to ZATCA; `details.reason` is `test_link` when it is linked to a test environment only; Odoo lists every configuration error in one refusal, so other errors may be
   named next to the onboarding one in `details.detail`). Posting makes no network call; onboarding and
   submission are the explicit ZATCA routes below.
 
@@ -824,7 +824,9 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
   (`POST /api/v1/me/company`), the same reader reads the branch setup (`tests/test_finance_setup.py`).
   Chart, company tax identity (read-only here; written by the company profile, `PATCH /api/v1/admin/company`), fiscal settings, journal and tax counts,
   ZATCA readiness, `ready` and stable `blockers` codes (`vat_15_tax_missing`,
-  `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`).
+  `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`, or
+  `zatca_test_environment` in its place while a sales journal is linked to a ZATCA test environment that does not count).
+  `warnings` (`zatca_test_documents_allowed`) never hold `ready` back.
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
   `account` installs, so stock loads the `sa` chart and its VAT taxes, and stock loads the root's chart
   into every new branch. This module's install hook rounds the taxes of the Saudi companies globally.
@@ -1046,6 +1048,7 @@ Log event, then the audit `action` it writes (company, journal and so on in pare
 - `finance.zatca.onboarded`: `zatca_onboarded` (journal)
 - `finance.zatca.onboard_failed` (WARNING; the request rolls back, so only the log survives): none
 - `finance.zatca.submitted` (WARNING unless `accepted`): `zatca_submitted` (invoice, outcome = state)
+- none: `zatca_test_document_issued` (invoice, outcome = the environment), one row per document posted under a link to a ZATCA test environment
 - `finance.zatca.mode_changed` (carries `test_documents`): `company_written` or `zatca_production_enabled` (company, outcome = `<old>><new>`), plus
   `zatca_test_documents_acknowledged` (company, outcome = the acknowledged count) when the count is above zero
 
@@ -1136,10 +1139,31 @@ Every forward switch needs complete company data (422 `company_profile_incomplet
 now, or returned to draft and posted after the switch, so none of them is sent to the later environment. The answer is
 `{api_mode, changed, test_documents}`.
 
+**One environment per establishment.** `l10n_sa_api_mode` is delegated from the root company to its branches
+(`_get_company_root_delegated_field_names`): the switch is a decision of a session on the root, and a session on a branch gets
+403 `zatca_environment_is_set_on_the_root`, as does any write of another environment on a branch. The switch takes every branch
+along, nested, archived and read-only ones included, and stock clears the certificates of their journals, so each branch journal
+is linked again with its own OTP. Its checks (company data, waiting documents, the forward ladder, the lock) and the count of
+test documents cover the branches first, then the root; a refusal about a branch names it in `details.branch` `{id, name}`. The
+audit row is one, on the root. A new branch is created in the environment of its root, production included. An archived branch that
+missed a change takes the root's values when it is restored. The 19.0.1.31.0 upgrade copies the root's environment to every branch and
+stops, naming it, at a branch in production under a root that is not.
+
+**What counts as a link.** `account.journal._liwan_zatca_linked()` is true for a journal with a certificate of the production
+environment, an expired one included. Stock's `_l10n_sa_ready_to_submit_einvoices` asks only whether there is a certificate, so
+it also answers for a sandbox one. A test link counts only while the Odoo process runs with `LIWAN_ZATCA_TEST_DOCUMENTS=1`
+(exactly `1`; an operator variable of test installations, never a database setting; the bring-up refuses it for production). Without
+it the journal state is `test_link`, its invoices do not post (`account.edi.format._check_move_configuration`, 422
+`zatca_not_onboarded` with `details.reason` `test_link`), a document that already waits is refused at `guarded_post` and by the
+manual routes and loses its chain index (there or on the reset to draft, even if ZATCA never answered it), so it can return to draft, and `GET /setup` lists the blocker `zatca_test_environment`. Linking a journal in the sandbox or the simulation
+still works, to try the certificate. With the variable, `GET /zatca/status` says `test_documents_allowed: true`, `GET /setup`
+warns, and each posted document leaves a `zatca_test_document_issued` audit row. It is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
+
 **Test documents.** Each ZATCA EDI document records the environment it was created in
 (`account.edi.document.liwan_zatca_environment`: `sandbox`, `preprod` or `prod`, stamped once by `create`) and is
 never sent to another one. After the switch the documents a sandbox or simulation accepted stay accepted and are test
-documents: `test_documents` counts them (also in `GET /zatca/status`), and they are not "reported to ZATCA" (that is a
+documents: `test_documents` counts them over the current company and its branches (also in `GET /zatca/status`), and they are not "reported to ZATCA" (that is a
 document in state `sent` whose environment is `prod`). A switch that finds `test_documents > 0` needs
 `acknowledge_test_documents: true` with `test_documents` equal to the count the user saw (a stale count asks again):
 otherwise 422 `zatca_test_documents_not_acknowledged` (field `acknowledge_test_documents`,
@@ -1167,14 +1191,15 @@ expiry (Odoo limit): onboarding a production journal whose certificate is still 
 `zatca_certificate_still_valid` (`details.valid_until`) unless ZATCA refused the certificate (a document of the journal
 is `unauthorized`), and finance managers get a bell notification (`finance.zatca_certificate_expiring`) 30, 7, 1 and 0 days
 before it. Switching to production makes stock clear the journal certificates: every sales journal must be onboarded
-again with a production OTP. A move backwards, and so leaving production, answers 422 `zatca_mode_not_allowed`. A company is created only in the default environment. The switch to production is
+again with a production OTP. A move backwards, and so leaving production, answers 422 `zatca_mode_not_allowed`. A root company is created only in the default environment. The switch to production is
 logged as the audit action `zatca_production_enabled`. See the
 [release policy](../../docs/superpowers/specs/2026-10-20-zatca-production-policy.md) and
 [recovery runbook](../../docs/operations/zatca-recovery.md).
 
-- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting, test_documents}`.
+- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting, test_documents, environment_editable, test_documents_allowed}`.
+  `environment_editable` is false on a branch.
   The embedded finance setup readiness is unchanged.
-  `state` is `not_started`, `compliance_checked` or `onboarded`. `backlog` counts the posted ZATCA documents of the
+  `state` is `not_started`, `compliance_checked`, `test_link` or `onboarded`. `backlog` counts the posted ZATCA documents of the
   current company still waiting (read in the caller's environment, no `sudo()`): `to_send` (no attempt blocked yet),
   `retry` (blocked with a warning or info level: no verdict, the cron tries again), `rejected` (error with ZATCA validation codes) and
   `blocked` (error before any verdict, including signing, certificate or chain-head failure). `overdue_reporting`
@@ -1212,13 +1237,13 @@ logged as the audit action `zatca_production_enabled`. See the
   the cap). An earlier retry is 422 `retry_too_soon` with `details.next_retry_at` and nothing is sent or counted. `retry` honours
   `Idempotency-Key`; the web client sends `zatca-retry-<invoice id>-<retry_count>`.
   An accepted document, or one being sent by another process, is 422 `invalid_state`; a draft or non-ZATCA document 422 `zatca_not_applicable`; a journal
-  that lost its onboarding 422 `zatca_not_onboarded`. Answer: the submission block. Otherwise the answer is an error
+  that is not linked 422 `zatca_not_onboarded` (with `details.reason` `test_link` as on posting). Answer: the submission block. Otherwise the answer is an error
   carrying `details.submission`, committed (stock keeps the rejected XML and the chain index of a document ZATCA may
   have received): 422 `zatca_rejected`, 502 `zatca_unavailable` (state `retry`), 422 `zatca_local_error` (`blocked`),
   422 `zatca_unauthorized` (`unauthorized`).
 
 Error codes: `zatca_unavailable` 502, `zatca_rejected` 422, `zatca_local_error` 422, `zatca_unauthorized` 422,
-`zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_test_documents_not_acknowledged` 422, `zatca_responsibility_not_acknowledged` 422,
+`zatca_environment_is_set_on_the_root` 403, `zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_test_documents_not_acknowledged` 422, `zatca_responsibility_not_acknowledged` 422,
 `company_profile_incomplete` 422, `zatca_not_onboarded` 422,
 `zatca_not_applicable` 422, `invalid_state` 422, plus the usual 403 `forbidden`, 404 `not_found` and 422 `invalid`
 (`otp`: exactly six digits, no other key).

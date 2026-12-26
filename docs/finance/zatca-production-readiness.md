@@ -19,17 +19,38 @@ production is impossible. This page states the requirement and the local impleme
 | Keys, CSR, CSIDs and raw responses never leave the service | `secret_keys` assertions on every response and on the logs | `tests/test_finance_zatca*.py` |
 | Connection status per company | `liwan_finance` registers `zatca` as an external provider of `liwan_integrations_sa` | derived from the sales journals at read time, nothing stored |
 
-The embedded finance setup readiness and the `api_mode` enum are unchanged.
-
 Secrets are per company already: the private key and the CSIDs live on the company and its journals in stock models, one
 database per tenant. Stock simulation support and its access stay: the gateway host is already on the Odoo egress
 allow-list for all three phases.
+
+## One environment per establishment
+
+The environment is the root company's and every branch follows it, archived ones included. Only a session on the root
+switches it; the checks before a switch cover every branch and name the one that stops it. A journal is linked by itself: after the
+switch each branch journal needs its own one-time password.
+
+## Test documents
+
+A sales journal counts as linked only with a certificate of the **production** environment. With a sandbox or simulation
+certificate alone, a VAT-registered company posts no sales invoice: 422 `zatca_not_onboarded` with `details.reason`
+`test_link`, and the setup page lists `zatca_test_environment`. Otherwise a customer could issue tax invoices that ZATCA
+never receives.
+
+A test installation sets `LIWAN_ZATCA_TEST_DOCUMENTS=1` in the environment of the Odoo process: exactly `1`, any other value is no.
+It is never a database setting, so no tenant and no user can turn it on.
+
+| Installation | Value | Checked by |
+| --- | --- | --- |
+| Staging | `1` in the shared env file, before the release that carries this rule; recreate the `odoo` containers, then read `test_documents_allowed: true` in `GET /api/v1/finance/zatca/status` | [A4.24](../operations/environment-bringup.md) |
+| Every other environment, `production` and `production-liwan` included | empty | `deploy/release/bringup.py` decides by the environment name and refuses any value from the shared env file, the release config or the process environment (`shared-required-values`) |
+
+While it is set, the ZATCA page and the setup page say so, and each document posted leaves an audit row `zatca_test_document_issued`.
 
 ## What production needs
 
 1. **Responsibility acknowledgement (P9, D5)**: the switch to production requires the customer's explicit
    acknowledgement in the product; the owner updates the external SaaS terms.
-2. **Re-onboarding** of every sales journal through the production portal after the switch. Production is one-way.
+2. **Re-onboarding** of every sales journal, of every branch too, through the production portal after the switch. Production is one-way.
 3. **Certificate expiry**: certificates cannot be renewed before expiry (Odoo limit, D3). Finance managers are notified
    30, 7, 1 and 0 days before expiry; plan the renewal for the day it expires. The onboarding route refuses a production
    journal whose certificate is still valid (422 `zatca_certificate_still_valid`).

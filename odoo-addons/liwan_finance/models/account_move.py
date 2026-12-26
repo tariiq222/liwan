@@ -23,8 +23,11 @@ from odoo.addons.liwan_finance.models.posting_gate import (
     is_period_locked,
 )
 from odoo.addons.liwan_finance.serializers.zatca import (
+    TEST_ENVIRONMENTS,
     ZATCA_FORMAT_CODE,
+    is_dead_test_document,
     is_other_environment_invoice,
+    zatca_document,
 )
 
 MOVE_TYPE_KINDS = {
@@ -186,7 +189,17 @@ class AccountMove(models.Model):
 
     def button_draft(self):
         self._liwan_guard_cheque_move_lifecycle()
+        self._liwan_free_zatca_test_document()
         return super().button_draft()
+
+    def _liwan_free_zatca_test_document(self):
+        """Take the chain index of each of these documents that waits under a test link which does not count here.
+
+        Stock keeps the index of a document without an answer (a timeout, a 401 or 403), because ZATCA may have it, and then
+        its content, its journal and the environment stay as they are until the answer. A test environment never holds a real
+        invoice and nothing is sent to it any more, so that answer never comes.
+        """
+        self.filtered(is_dead_test_document).write({'l10n_sa_chain_index': False})
 
     def button_cancel(self):
         self._liwan_guard_cheque_move_lifecycle()
@@ -389,9 +402,16 @@ class AccountMove(models.Model):
             for move in (posted & ready).filtered('liwan_approval_request_id'):
                 control.consume(move)
             for move in posted:
+                move._liwan_log_zatca_test_document()
                 if move.id in warned:
                     commit_collected_invoice_post_warning(move)
             return posted
+
+    def _liwan_log_zatca_test_document(self):
+        """Record each document posted under a link to a ZATCA test environment: ZATCA never receives it as a real invoice."""
+        environment = zatca_document(self).liwan_zatca_environment
+        if environment in TEST_ENVIRONMENTS:
+            self.env['liwan.finance.audit.event']._liwan_log('zatca_test_document_issued', self, outcome=environment)
 
     def _liwan_is_asset_linked_entry(self):
         """True when this journal entry is a fixed-asset depreciation/disposal move or its reversal.
