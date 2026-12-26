@@ -29,6 +29,8 @@ STATUS_MARKER = re.compile(r'\[(\d{3})\]')
 ZATCA_FORMAT_CODE = 'sa_zatca'
 # The environments whose accepted documents are test data: ZATCA never received them as real invoices.
 TEST_ENVIRONMENTS = ('sandbox', 'preprod')
+# The state of a journal whose certificate is of a test environment that does not count as a link here.
+TEST_LINK = 'test_link'
 EXPIRY_WARNING_DAYS = (1, 7, 30)
 REPORTING_WARNING_HOURS = 12
 # Stock logs one alert box per submission in the chatter; its warning lines read "<b>CODE</b> : message".
@@ -54,9 +56,10 @@ def _coded_message(line):
 
 
 def _journal_state(journal):
-    # The stock readiness helper is the authority: a reset clears the CSID but keeps the certificate link.
-    if journal._l10n_sa_ready_to_submit_einvoices():
+    if journal._liwan_zatca_linked():
         return 'onboarded'
+    if journal._liwan_zatca_test_link():
+        return TEST_LINK
     return 'compliance_checked' if journal.l10n_sa_compliance_checks_passed else 'not_started'
 
 
@@ -135,13 +138,13 @@ def count_zatca_chain_holders(company):
     return company.env['account.edi.document'].search_count([*waiting_domain(company), ('move_id.l10n_sa_chain_index', '!=', 0)])
 
 
-def count_test_documents(company):
-    """The ZATCA documents of ``company`` that a test environment (sandbox or simulation) accepted.
+def count_test_documents(companies):
+    """The ZATCA documents of ``companies`` that a test environment (sandbox or simulation) accepted.
 
     They stay accepted and are never sent to a later environment, so a forward switch asks the user to acknowledge them.
     """
-    return company.env['account.edi.document'].search_count([
-        ('move_id.company_id', '=', company.id), ('edi_format_id.code', '=', ZATCA_FORMAT_CODE),
+    return companies.env['account.edi.document'].search_count([
+        ('move_id.company_id', 'in', companies.ids), ('edi_format_id.code', '=', ZATCA_FORMAT_CODE),
         ('state', '=', 'sent'), ('liwan_zatca_environment', 'in', TEST_ENVIRONMENTS),
     ])
 
@@ -189,6 +192,12 @@ def retry_allowed_at(document):
     return last + timedelta(seconds=spacing)
 
 
+def is_dead_test_document(move):
+    """Whether ``move`` waits for an answer that never comes: it took a chain index in a test environment whose link no longer
+    counts here (``account.journal._liwan_zatca_test_link``), so it is not sent again."""
+    return bool(move.l10n_sa_chain_index) and zatca_document(move).state == 'to_send' and move.journal_id._liwan_zatca_test_link()
+
+
 def zatca_content_final(move):
     """Whether a ZATCA document makes the content of ``move`` final: it carries a document **and** a chain index.
 
@@ -196,9 +205,9 @@ def zatca_content_final(move):
     timed out or was never answered, where the document waits in ``to_send`` (``l10n_sa_edi/models/account_edi_format.py``);
     a definite answer that is not an acceptance clears it. A document still waiting after a timeout may therefore have
     reached ZATCA under that index, so its content cannot change: stock hides its own reset button for exactly that
-    case (``l10n_sa_edi/models/account_move.py:175``), in every api mode.
+    case (``l10n_sa_edi/models/account_move.py:175``), in every api mode. The one exception is ``is_dead_test_document``.
     """
-    return bool(move.l10n_sa_chain_index) and bool(zatca_document(move))
+    return bool(move.l10n_sa_chain_index) and bool(zatca_document(move)) and not is_dead_test_document(move)
 
 
 def _local_message(lines):

@@ -31990,6 +31990,7 @@
           "zatca_onboarded",
           "zatca_production_enabled",
           "zatca_test_documents_acknowledged",
+          "zatca_test_document_issued",
           "zatca_submitted",
           "approval_submitted",
           "approval_approved",
@@ -32130,6 +32131,7 @@
                     "zatca_onboarded",
                     "zatca_production_enabled",
                     "zatca_test_documents_acknowledged",
+                    "zatca_test_document_issued",
                     "zatca_submitted",
                     "approval_submitted",
                     "approval_approved",
@@ -32341,6 +32343,7 @@
               "zatca_onboarded",
               "zatca_production_enabled",
               "zatca_test_documents_acknowledged",
+              "zatca_test_document_issued",
               "zatca_submitted",
               "approval_submitted",
               "approval_approved",
@@ -57439,7 +57442,8 @@
           "company_vat_missing",
           "company_registry_missing",
           "company_address_incomplete",
-          "zatca_not_onboarded"
+          "zatca_not_onboarded",
+          "zatca_test_environment"
         ],
         "type": "string"
       },
@@ -57568,7 +57572,8 @@
                 "company_vat_missing",
                 "company_registry_missing",
                 "company_address_incomplete",
-                "zatca_not_onboarded"
+                "zatca_not_onboarded",
+                "zatca_test_environment"
               ],
               "type": "string"
             },
@@ -57942,6 +57947,15 @@
             ],
             "type": "object"
           },
+          "warnings": {
+            "items": {
+              "enum": [
+                "zatca_test_documents_allowed"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
           "zatca": {
             "additionalProperties": false,
             "properties": {
@@ -58013,6 +58027,7 @@
                       "enum": [
                         "not_started",
                         "compliance_checked",
+                        "test_link",
                         "onboarded"
                       ],
                       "type": "string"
@@ -58054,9 +58069,17 @@
           "taxes",
           "zatca",
           "ready",
-          "blockers"
+          "blockers",
+          "warnings"
         ],
         "type": "object"
+      },
+      "FinanceSetupWarningSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "zatca_test_documents_allowed"
+        ],
+        "type": "string"
       },
       "FinanceSourceOrderSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -60301,6 +60324,7 @@
           "zatca_local_error",
           "zatca_unauthorized",
           "zatca_mode_not_allowed",
+          "zatca_environment_is_set_on_the_root",
           "zatca_environment_busy",
           "zatca_backlog_pending",
           "zatca_responsibility_not_acknowledged",
@@ -60374,6 +60398,7 @@
             "enum": [
               "not_started",
               "compliance_checked",
+              "test_link",
               "onboarded"
             ],
             "type": "string"
@@ -60394,6 +60419,7 @@
         "enum": [
           "not_started",
           "compliance_checked",
+          "test_link",
           "onboarded"
         ],
         "type": "string"
@@ -60574,6 +60600,7 @@
                   "enum": [
                     "not_started",
                     "compliance_checked",
+                    "test_link",
                     "onboarded"
                   ],
                   "type": "string"
@@ -60650,6 +60677,9 @@
             ],
             "type": "object"
           },
+          "environment_editable": {
+            "type": "boolean"
+          },
           "journals": {
             "items": {
               "additionalProperties": false,
@@ -60710,6 +60740,7 @@
                   "enum": [
                     "not_started",
                     "compliance_checked",
+                    "test_link",
                     "onboarded"
                   ],
                   "type": "string"
@@ -60742,6 +60773,9 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "test_documents_allowed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -60751,7 +60785,9 @@
           "onboarded",
           "backlog",
           "overdue_reporting",
-          "test_documents"
+          "test_documents",
+          "environment_editable",
+          "test_documents_allowed"
         ],
         "type": "object"
       },

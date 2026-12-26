@@ -120,7 +120,7 @@ class LiwanFinanceActions(models.AbstractModel):
 
     @api.model
     def _liwan_zatca_posting_block(self, invoice):
-        """``zatca_not_onboarded`` when Odoo will refuse to post: the journal sends ZATCA e-invoices and is not onboarded."""
+        """``zatca_not_onboarded`` when Odoo will refuse to post: the journal sends ZATCA e-invoices and is not linked."""
         return 'zatca_not_onboarded' if zatca_blocks_posting(invoice) else None
 
     @api.model
@@ -139,7 +139,7 @@ class LiwanFinanceActions(models.AbstractModel):
             state = dump_zatca_submission(invoice)['state']
             action = 'zatca_submit' if state in FIRST_SEND_STATES else 'zatca_retry' if state in RESEND_STATES else None
             if action and zatca_document(invoice):
-                onboarding = 'zatca_not_onboarded' if not invoice.journal_id._l10n_sa_ready_to_submit_einvoices() else None
+                onboarding = 'zatca_not_onboarded' if not invoice.journal_id._liwan_zatca_linked() else None
                 offers.append((action, 'finance.zatca.submit', onboarding))
         return offers
 

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -15,6 +16,9 @@ from odoo.addons.liwan_finance.serializers.zatca import (
     zatca_document,
 )
 
+# Set to exactly ``1`` in the environment of the Odoo process by the operator of a test installation (staging), and only there.
+# The bring-up refuses it outside staging (deploy/release/bringup.py). Never a database setting.
+TEST_DOCUMENTS_VARIABLE = 'LIWAN_ZATCA_TEST_DOCUMENTS'
 STOCK_JOURNAL_LOGGER = 'odoo.addons.l10n_sa_edi.models.account_journal'
 # Both customer names of a refusal and its advice fit the text the API returns (``serializers/zatca.py``, ``MAX_LOCAL_TEXT``).
 MAX_BUYER_NAME = 36
@@ -44,6 +48,11 @@ class _GatewayPayloadFilter(logging.Filter):
 
 
 logging.getLogger(STOCK_JOURNAL_LOGGER).addFilter(_GatewayPayloadFilter())
+
+
+def test_documents_allowed():
+    """Whether this installation issues documents through a link to a ZATCA test environment (sandbox or simulation)."""
+    return os.environ.get(TEST_DOCUMENTS_VARIABLE) == '1'
 
 
 def _buyer_name(partner):
@@ -134,12 +143,34 @@ class AccountEdiFormat(models.Model):
                 else:
                     error = self.env._('The document belongs to another ZATCA environment and is never sent to this one.')
                 return {invoice: {'error': error, 'blocking_level': 'error'}}
+            if invoice.journal_id._liwan_zatca_test_link():
+                # Posted while test documents were allowed here, and they no longer are.
+                invoice._liwan_free_zatca_test_document()
+                error = self.env._(
+                    'The journal is linked to a ZATCA test environment, so nothing is sent. '
+                    'Reset the invoice to draft, link the journal in the production environment and post it again.',
+                )
+                return {invoice: {'error': error, 'blocking_level': 'error'}}
             if buyer_error := self._liwan_buyer_error(invoice):
                 return {invoice: {'error': buyer_error, 'blocking_level': 'error'}}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 
         return {**callbacks, 'post': guarded_post}
+
+    # Local workaround over Odoo: a test link is no link (docs/odoo-update-assessment.md, section 9, entry 10).
+    # Works around: ``_l10n_sa_ready_to_submit_einvoices`` in l10n_sa_edi/models/account_journal.py, which only asks whether
+    # the journal has a certificate, whichever ZATCA environment issued it.
+    # Removal rule: when stock tells a test link from a production one, remove this override and follow Odoo.
+    def _check_move_configuration(self, move):
+        """Refuse to post a document whose journal is linked to a test environment that does not count here."""
+        errors = super()._check_move_configuration(move)
+        if self.code == ZATCA_FORMAT_CODE and move.journal_id._liwan_zatca_test_link():
+            errors.append(self.env._(
+                '- The Journal (%s) is linked to a ZATCA test environment. Link it in the production environment and try again.',
+                move.journal_id.name,
+            ))
+        return errors
 
     # Local workaround over Odoo: the ZATCA buyer gate (listed in docs/odoo-update-assessment.md).
     # Works around: ``_add_invoice_config_vals`` in account_edi_ubl_cii/models/account_edi_xml_ubl_20.py, which names the

@@ -93,6 +93,23 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
 
   - `locked_settings`: قرار محاسبي قبل الترقية، لأن قيود الفرع سُجلت بإعداد غير إعداد المنشأة. لا يحلّه أمر جاهز.
 
+- `liwan_finance` 19.0.1.30.0: كل فرع يأخذ بيئة زاتكا من شركته الأم، مؤرشفًا كان أو نشطًا. يوقف `post-one-zatca-environment.py` الترقية
+  عند فرع في الإنتاج وشركته الأم ليست فيه، لأن الإنتاج نهائي. لا صفوف يعني أن الترحيل يمر.
+
+  ```sql
+  SELECT b.id, bp.name AS branch, rp.name AS root, r.l10n_sa_api_mode AS root_environment, b.active
+    FROM res_company b
+    JOIN res_partner bp ON bp.id = b.partner_id
+    JOIN res_company r ON r.id = split_part(b.parent_path, '/', 1)::int
+    JOIN res_partner rp ON rp.id = r.partner_id
+   WHERE b.parent_id IS NOT NULL AND b.l10n_sa_api_mode = 'prod' AND r.l10n_sa_api_mode <> 'prod';
+  ```
+
+  العلاج قبل الترقية: نقل الشركة الأم إلى الإنتاج من إعدادات المالية بالإصدار الحالي. إن توقفت الترقية عندها فاستعد نسخة ما قبلها، وانقل الشركة الأم
+  بذلك الإصدار، ثم أعد الترقية. النسخ نفسه في `end-one-zatca-environment.py`، فيشمل الفرع الذي لا دولة له حتى لو أعيدت الترقية يدويًا. الفرع الذي تتغير بيئته يفقد شهادات يومياته ويُربط
+  من جديد. وعلى قاعدة الاستيج أضف `LIWAN_ZATCA_TEST_DOCUMENTS=1` إلى ملف البيئة المشترك قبل الإصدار
+  ([التفصيل](finance/zatca-production-readiness.md#test-documents)).
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).
