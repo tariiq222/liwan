@@ -65,8 +65,8 @@ function page(config: typeof AREAS[number], locale: 'ar' | 'en', options: { hydr
   const state = component.setup({}, { expose: () => {}, emit: () => {} })
   const captured: Record<string, Record<string, any>> = {}
   async function html() {
-    const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => state, render }))
-    for (const name of ['SharedListPage', 'SharedListCard', 'FilterBar', 'PlanTable', 'SharedKpiStrip', 'SharedListFooter']) app.component(name, Stub)
+    const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...state }), render }))
+    for (const name of ['SharedListPage', 'SharedListCard', 'FilterBar', 'PlanTable', 'SharedKpiStrip', 'SharedListFooter', 'SharedForbiddenState', 'SharedPageState']) app.component(name, Stub)
     for (const name of ['SharedInlineConfirm', 'USelect']) app.component(name, Vue.defineComponent({
       inheritAttrs: false,
       setup(_, { attrs }) { return () => { captured[name] = { ...attrs }; return Vue.h('div') } },
