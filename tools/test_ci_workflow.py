@@ -226,7 +226,7 @@ class StaticStageTest(unittest.TestCase):
         'deploy-restore-upgrade': ('unittest "${DEPLOY_RESTORE_UPGRADE_TESTS[@]}"',),
         'deploy-slow': ('unittest "${DEPLOY_SLOW_TESTS[@]}"',),
         'tests': ('npm -w apps/web run postinstall', 'npm -w apps/vendor-admin run postinstall',
-                  'npx playwright install chromium', 'npm test'),
+                  'npx playwright install chromium', 'npm -w packages/contracts run build', 'npm test'),
     }
 
     def parts(self):

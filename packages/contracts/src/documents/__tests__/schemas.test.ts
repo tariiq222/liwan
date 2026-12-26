@@ -37,7 +37,7 @@ describe('document contracts', () => {
   })
   it('accepts the personal download URL and refuses look-alikes', () => {
     const personal = '/api/v1/documents/employee/me/3/files/7/download'
-    expect(schema('DocumentFileSchema').parse({ ...file, download_url: personal }).download_url).toBe(personal)
+    expect(schema('DocumentFileSchema').parse({ ...file, download_url: personal })).toMatchObject({ download_url: personal })
     for (const url of ['/api/v1/documents/employee/3/files/7/download', '/api/v1/documents/employee/me/0/files/7/download', '/api/v1/documents/employee/me/3/files/7/download?x=1', '/api/v1/documents/employee/me/employee/me/3/files/7/download']) {
       expect(schema('DocumentFileSchema').safeParse({ ...file, download_url: url }).success).toBe(false)
     }
@@ -47,7 +47,7 @@ describe('document contracts', () => {
     const payload = { items: [contextFile], total: 1, revision: 2 }
     expect(schema('DocumentFileListSchema').parse(payload)).toEqual(payload)
     const department = { ...file, download_url: '/api/v1/document-contexts/department/12/8/files/7/download' }
-    expect(schema('DocumentFileSchema').parse(department).download_url).toBe(department.download_url)
+    expect(schema('DocumentFileSchema').parse(department)).toMatchObject({ download_url: department.download_url })
     for (const url of [
       '/api/v1/document-contexts/project/3/files/7/download',
       '/api/v1/document-contexts/project/3/8/files/0/download',
