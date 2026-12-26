@@ -114,7 +114,10 @@ process.stdin.on('end', async () => {
             if (/;\s*max-age=0(?:;|$)/i.test(cookie)) jar.delete(name);
             else if (name === '__Host-session_id' || name === '__Host-liwan_device') jar.set(name, first);
           }
-          resolve({status:res.statusCode, secureCookie:cookies.some(c => /;\s*secure\b/i.test(c)),
+          // Only whether each session cookie of the reply issues or clears one: an envelope stays out of the evidence.
+          const sessionCookies = cookies.filter(c => c.startsWith('__Host-session_id='))
+            .map(c => c.startsWith('__Host-session_id=;') || /;\s*max-age=0(?:;|$)/i.test(c) ? 'cleared' : 'issued');
+          resolve({status:res.statusCode, sessionCookies, secureCookie:cookies.some(c => /;\s*secure\b/i.test(c)),
             secureDevice:cookies.some(c => c.startsWith('__Host-liwan_device=') && /;\s*secure\b/i.test(c) && /;\s*httponly\b/i.test(c)),
             mfa:data.includes('"mfa":"code"'), mailboxVerified});
         });
@@ -299,6 +302,19 @@ def main():
         codes = [r['status'] for r in request('budget', [{'path': path} for path in ['/login', '/web/health', '/web/session/get_session_info']])]
         check('noncredential_probes_not_auth_limited', 429 not in codes[:2], codes)
 
+        # Odoo opens a session for anonymous callers too; none of it reaches them, and a look-alike name is no session.
+        logo, channels, *look_alikes = request('a', [
+            {'path': '/web/binary/company_logo?company=1&v=000000000000'},
+            {'path': '/api/auth/channels'},
+            {'path': '/api/v1/me', 'headers': {'Cookie': 'session_id =x'}},
+            {'path': '/api/v1/me', 'headers': {'Cookie': 'session_id\u00a0=x'}},
+        ])
+        check('anonymous_logo_issues_no_session', logo['status'] == 200 and not logo['sessionCookies'], logo)
+        check('anonymous_auth_call_issues_no_session',
+              channels['status'] == 401 and not channels['sessionCookies'], channels)
+        check('look_alike_session_cookie_is_no_session',
+              all(row['status'] == 401 and not row['sessionCookies'] for row in look_alikes), look_alikes)
+
         # The edge routes a forged session cookie to the signed-in budget, and that is all it wins: the guard refuses every
         # admitted request (one audit line each, written instead of forwarding it) and the edge refuses the rest.
         def refused_by_guard():
@@ -329,11 +345,15 @@ def main():
             {**login, 'session': True},
             {'path': '/api/auth/device', 'session': True, 'body': {}},
             {'path': '/api/v1/me', 'session': True},
+            {'path': '/api/auth/logout', 'session': True, 'body': {}},
         ])
+        *rows, sign_out = rows
         check('provisioned_admin_email_code_and_remembered_device',
               [row['status'] for row in rows] == [200, 401, 200, 401, 200, 200, 200, 200, 200]
               and rows[0]['mfa'] and rows[3]['mailboxVerified'] and rows[4]['mailboxVerified']
               and rows[4]['secureDevice'] and rows[6]['mfa'], rows)
+        check('sign_out_answers_only_a_cleared_session',
+              sign_out['status'] == 204 and set(sign_out['sessionCookies']) == {'cleared'}, sign_out)
         logs = compose('logs', '--no-color', 'odoo')
         result['odoo_worker_start_count'] = len(re.findall(r'Worker WorkerHTTP .* alive', logs))
         check('two_http_workers_started', result['odoo_worker_start_count'] >= 2, result['odoo_worker_start_count'])
