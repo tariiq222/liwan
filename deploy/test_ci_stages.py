@@ -89,7 +89,7 @@ if 'deploy/classification.py' in args:
         self.fake('dropdb', '')
         self.fake('docker', '''
 joined = ' '.join(args)
-if args[:1] == ['inspect']: print('true')
+if args[:1] == ['inspect']: print('healthy' if 'Health' in joined else 'true')
 if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
 if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
 if args[:1] == ['exec'] and 'wget' in joined: print('wget: server returned error: HTTP/1.1 502 Bad Gateway')  # the proxy answers; its upstreams are absent
@@ -687,7 +687,7 @@ if 'deploy.backup' in args and 'verify' in args:
         # A check that cannot run must fail this stage, not the release that syncs a catalog months later.
         self.fake('docker', """
 joined = ' '.join(args)
-if args[:1] == ['inspect']: print('true')
+if args[:1] == ['inspect']: print('healthy' if 'Health' in joined else 'true')
 if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
 if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
 if args[:1] == ['exec'] and 'wget' in joined: print('wget: server returned error: HTTP/1.1 502 Bad Gateway')
@@ -820,7 +820,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
     def test_image_gate_fails_when_the_scanner_report_is_unreadable(self):
         self.fake('docker', """
 joined = ' '.join(args)
-if args[:1] == ['inspect']: print('true')
+if args[:1] == ['inspect']: print('healthy' if 'Health' in joined else 'true')
 if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
 if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
 if args[:1] == ['exec'] and 'wget' in joined: print('HTTP/1.1 502 Bad Gateway')
@@ -830,6 +830,38 @@ if args[:1] == ['start'] and args[-1] == 'liwan-ci-123-trivy': print('not json')
         process = self.execute('image')
         self.assertNotEqual(process.returncode, 0)
         self.assertIn('scan failed: unreadable trivy report', process.stderr)
+
+    def test_image_gate_waits_for_hardened_proxy_healthcheck_and_fails_when_not_healthy(self):
+        process = self.execute('image')
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        proxy_run = next(
+            x for x in calls
+            if x[:3] == ['docker', 'run', '-d'] and x[x.index('--name') + 1] == 'liwan-ci-123-proxy-hardened'
+        )
+        self.assertEqual(
+            proxy_run[proxy_run.index('--health-cmd') + 1],
+            'wget -q -T 3 -O /dev/null http://127.0.0.1:2019/reverse_proxy/upstreams',
+        )
+        health_inspects = [
+            x for x in calls
+            if x[:2] == ['docker', 'inspect'] and x[-1] == 'liwan-ci-123-proxy-hardened' and 'Health' in ' '.join(x)
+        ]
+        self.assertTrue(health_inspects)
+
+        self.fake('sleep', '')
+        for status in ('unhealthy', 'starting', 'none'):
+            with self.subTest(status=status):
+                self.fake('docker', f"""
+joined = ' '.join(args)
+if args[:1] == ['inspect']: print({status!r} if 'Health' in joined else 'true')
+if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
+if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
+if args[:1] == ['exec'] and 'wget' in joined: print('HTTP/1.1 502 Bad Gateway')
+""")
+                failed = self.execute('image')
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(f'hardened proxy is not healthy (status: {status})', failed.stderr)
 
 
 class TestE2EOdooStage(unittest.TestCase):

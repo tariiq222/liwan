@@ -46,10 +46,13 @@ PLACEHOLDER = re.compile(r'\{\{([A-Z0-9_]+)\}\}')
 BOOLEANS = {'true': True, 'false': False}
 SIZING_FILE = 'sizing.env'
 CAPACITY_KEY_PREFIX = 'NUXT_ODOO_POOL_'
-CAPACITY_KEYS = frozenset({'NUXT_ODOO_MAX_CONCURRENCY', odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY})
+CAPACITY_KEYS = frozenset({
+    'NUXT_ODOO_MAX_CONCURRENCY',
+    odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY,
+    odoo_sizing.PROXY_GOMEMLIMIT_KEY,
+})
 CAPACITY_KEY_MENTION = re.compile(
-    rf'(?<![A-Za-z0-9_])({CAPACITY_KEY_PREFIX}[A-Za-z0-9_]*|NUXT_ODOO_MAX_CONCURRENCY|'
-    rf'{odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY})(?![A-Za-z0-9_])'
+    rf'(?<![A-Za-z0-9_])({CAPACITY_KEY_PREFIX}[A-Za-z0-9_]*|{"|".join(sorted(CAPACITY_KEYS))})(?![A-Za-z0-9_])'
 )
 FEEDBACK_INTAKE_URL = 'NUXT_FEEDBACK_INTAKE_URL'
 PLATFORM_CENTER_CONTROL_URL = 'NUXT_PLATFORM_CENTER_CONTROL_URL'
@@ -213,7 +216,7 @@ def check_platform_site(env: dict[str, str]) -> None:
 
 
 def is_capacity_key(name: str) -> bool:
-    """Whether ``name`` is a web/guard capacity key owned by the sizing plan (refused in environment env files)."""
+    """Whether ``name`` is a capacity key owned by the sizing plan (refused in environment env files)."""
     return name.startswith(CAPACITY_KEY_PREFIX) or name in CAPACITY_KEYS
 
 
