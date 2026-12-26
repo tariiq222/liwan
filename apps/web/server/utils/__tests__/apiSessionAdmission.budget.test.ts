@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineEventHandler, toNodeListener, toWebHandler } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
-import { hopCookies } from '../../../../../deploy/shared/guard.mjs'
+import { hopCookies, sessionCodec } from '../../../../../deploy/shared/guard.mjs'
 import { createSessionBudget } from '../apiSessionBudget'
 
 const CAPACITY = 300
@@ -111,14 +111,26 @@ const sessionReadBy = {
   },
 }
 
+const TARGETS = ['a', 'b'].map(id => ({ host: `${id}.example.test`, tenantId: id, database: `db_${id}`, filestore: `db_${id}`, registryRevision: 1, enabled: true }))
+const SEAL_KEYS = { test: 'synthetic-session-budget-seal-key-'.repeat(2) }
+/** The guard's own envelope of one session id, sealed the given number of seconds ago. */
+const seal = (sid: string, secondsAgo = 0): string => sessionCodec(SEAL_KEYS, 'test', () => Math.floor(Date.now() / 1000) - secondsAgo).seal(sid, TARGETS[0])
+/** An envelope the upstream vouches for whatever its payload says, as a guard with another envelope layout would. */
+const vouched = (payload: string) => `${Buffer.from(payload).toString('base64url')}.vouched`
+/** Whether the upstream knows a session: by Odoo's id, or by an envelope the guard's codec opens. */
+function isKnownSession(value = ''): boolean {
+  if (value.endsWith('.vouched')) return true
+  if (!value.includes('.')) return value.startsWith('verified')
+  try { return sessionCodec(SEAL_KEYS, 'test').open(value, TARGETS[0]).startsWith('verified') } catch { return false }
+}
+
 /** The real route over HTTP, with the clock frozen and every charge recorded: two tenants of one shared deployment, or one
  * dedicated deployment behind its release boundary. */
 async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
   vi.resetModules()
   vi.useFakeTimers({ toFake: ['Date'] })
   const root = mkdtempSync(join(tmpdir(), 'liwan-session-budget-'))
-  const targets = ['a', 'b'].map(id => ({ host: `${id}.example.test`, tenantId: id, database: `db_${id}`, filestore: `db_${id}`, registryRevision: 1, enabled: true }))
-  writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets }))
+  writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: TARGETS }))
   vi.stubEnv('LIWAN_TENANCY_MODE', mode)
   if (mode === 'dedicated') {
     vi.stubEnv('LIWAN_RELEASE_ROUTES_DIR', root)
@@ -151,7 +163,7 @@ async function fixture(mode: 'shared' | 'dedicated' = 'shared') {
     if (req.url !== '/api/v1/me') { res.end('{}'); return }
     probes++
     const respond = () => {
-      if (!sessionReadBy[mode](req.headers.cookie)?.startsWith('verified')) res.statusCode = 401
+      if (!isKnownSession(sessionReadBy[mode](req.headers.cookie))) res.statusCode = 401
       res.end(JSON.stringify({ id: 7, company: { id: 1 } }))
     }
     if (hold) held.push(respond); else respond()
@@ -278,10 +290,11 @@ describe('session budget on the API route', () => {
     it('admits a real id and a sealed envelope among other cookies', async () => {
       const wire = await fixture(mode)
       try {
-        for (const value of [SID, `${SID}.${'b'.repeat(43)}`]) {
+        for (const value of [SID, seal(SID)]) {
           for (const path of ['/api/v1/me', TASKS]) expect((await wire.call('', { cookie: `liwan-locale=ar;  session_id=${value} ; __Host-session_id=other`, path })).status).toBe(200)
         }
-        expect([wire.probes, wire.charged.length, wire.sessions]).toEqual([2, 4, 2])
+        // Each is verified on its own text, and both name one session.
+        expect([wire.probes, wire.charged.length, wire.sessions]).toEqual([2, 4, 1])
       } finally { await wire.close() }
     })
   })
@@ -292,6 +305,73 @@ describe('session budget on the API route', () => {
       for (const value of ['', 'verified id', 'verified/id', 'verified.', 'verified.a.b', `verified${'a'.repeat(249)}`, `verified.${'a'.repeat(1_016)}`]) expect((await wire.call(value)).status).toBe(401)
       expect(wire.probes).toBe(0)
     } finally { await wire.close() }
+  })
+
+  describe('sealed envelopes', () => {
+    // The guard seals a new envelope whenever Odoo sets the session cookie again. Sealing with its real codec makes a new
+    // envelope layout fail here instead of handing every envelope its own budget.
+    it('charges two envelopes of one session to one budget, and another session to its own', async () => {
+      const wire = await fixture()
+      try {
+        const [older, newer] = [seal(SID, 1), seal(SID)]
+        expect(older).not.toBe(newer)
+        await wire.spend(older, CAPACITY / 2)
+        await wire.spend(newer, CAPACITY / 2)
+        expect([wire.probes, wire.sessions]).toEqual([2, 1])
+        for (const envelope of [older, newer]) expect(await wire.call(envelope)).toEqual(refusal)
+        expect((await wire.call(seal(`${SID}2`))).status).toBe(200)
+        expect(wire.sessions).toBe(2)
+      } finally { await wire.close() }
+    })
+
+    it('keys a raw id by its value, so its envelope names the same budget', async () => {
+      const wire = await fixture()
+      try {
+        await wire.call(SID)
+        await wire.call(seal(SID))
+        await wire.call(`${SID}2`)
+        expect([new Set(wire.charged).size, wire.sessions]).toEqual([2, 2])
+        expect(wire.charged[0]).toBe(wire.charged[1])
+      } finally { await wire.close() }
+    })
+
+    it.each([
+      ['a missing field', JSON.stringify([1, 'test', 'a', 1, 2_000])],
+      ['an extra field', JSON.stringify([1, 'test', 'a', 1, 2_000, SID, 'more'])],
+      ['another version', JSON.stringify([2, 'test', 'a', 1, 2_000, SID])],
+      ['a numeric id', JSON.stringify([1, 'test', 'a', 1, 2_000, 12345])],
+      ['an id in a list', JSON.stringify([1, 'test', 'a', 1, 2_000, [SID]])],
+      ['an id outside the alphabet', JSON.stringify([1, 'test', 'a', 1, 2_000, 'verified id'])],
+      ['an object', JSON.stringify({ 0: 1, 5: SID, length: 6 })],
+      ['null', 'null'],
+      ['broken JSON', `[1,"test","a",1,2000,"${SID}"`],
+    ])('refuses a verified envelope with %s and never keys it on its text', async (_layout, payload) => {
+      const wire = await fixture()
+      try {
+        const reply = await wire.call(vouched(payload))
+        expect([reply.status, reply.data]).toEqual([401, { code: 'session_required', message: 'A valid session is required.' }])
+        expect([wire.probes, wire.charged, wire.sessions]).toEqual([1, [], 0])
+      } finally { await wire.close() }
+    })
+
+    it('refuses a verified envelope whose payload is not base64 of anything readable', async () => {
+      const wire = await fixture()
+      try {
+        expect((await wire.call('A.vouched')).status).toBe(401)
+        expect([wire.probes, wire.charged, wire.sessions]).toEqual([1, [], 0])
+      } finally { await wire.close() }
+    })
+
+    it('charges nothing for a forged envelope that names the id of another session', async () => {
+      const wire = await fixture()
+      try {
+        await wire.call(seal(SID))
+        const charges = wire.charged.length
+        const forged = `${seal(SID, 1).split('.')[0]}.${'A'.repeat(43)}`
+        for (let attempt = 0; attempt < 2; attempt++) expect((await wire.call(forged)).status).toBe(401)
+        expect([wire.charged.length, wire.sessions]).toEqual([charges, 1])
+      } finally { await wire.close() }
+    })
   })
 
   it('verifies a call made inside the server without charging it, even when the bucket is empty', async () => {

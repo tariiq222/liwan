@@ -104,7 +104,10 @@ function readRefusal(response: http.IncomingMessage): Promise<NamedRefusal | fal
 // The two values this cookie holds: an Odoo session id, or on a shared deployment the envelope the guard sealed around one.
 // Odoo's ids are 84 characters of URL-safe base64 (`_base64_urlsafe_re` in odoo/http.py); `sessionCodec` in
 // deploy/shared/guard.mjs seals up to 256 of that alphabet and opens only `payload.signature` of it.
-const SESSION_VALUE = /^(?:[\w-]{1,256}|[\w-]+\.[\w-]+)$/
+const SESSION_ID = /^[\w-]{1,256}$/
+const SEALED_SESSION = /^[\w-]+\.[\w-]+$/
+const ENVELOPE_VERSION = 1
+const ENVELOPE_FIELDS = 6
 const MAX_SESSION_LENGTH = 1024
 
 /** The request's session, only when every parser behind this one reads the same: a single pair, spelled plainly. The raw
@@ -114,7 +117,22 @@ function readSession(event: H3Event): string | undefined {
   const pairs = (getHeader(event, 'cookie') ?? '').split(';').map(pair => pair.trim())
     .filter(pair => pair.split('=')[0]!.replace(/[^\w-]/g, '') === 'session_id')
   const value = pairs.length === 1 && pairs[0]!.startsWith('session_id=') ? pairs[0]!.slice('session_id='.length) : ''
-  return value.length <= MAX_SESSION_LENGTH && SESSION_VALUE.test(value) ? value : undefined
+  return value.length <= MAX_SESSION_LENGTH && (SESSION_ID.test(value) || SEALED_SESSION.test(value)) ? value : undefined
+}
+
+/** The Odoo session id a verified cookie value names, or undefined for an envelope of an unknown layout. The guard seals a
+ * new envelope whenever Odoo sets the cookie again, so the envelope's text does not identify the session.
+ * Call it only after verification. The signature is not checked here because the probe already passed the guard's internal
+ * hop, which checks the signature, tenant and expiry of this exact text: a forged envelope naming another session never
+ * verifies, so it can neither charge nor drain that session. */
+function sessionId(session: string): string | undefined {
+  if (!SEALED_SESSION.test(session)) return session
+  try {
+    const fields: unknown = JSON.parse(Buffer.from(session.split('.')[0]!, 'base64url').toString())
+    if (!Array.isArray(fields) || fields.length !== ENVELOPE_FIELDS || fields[0] !== ENVELOPE_VERSION) return undefined
+    const id: unknown = fields[5]
+    return typeof id === 'string' && SESSION_ID.test(id) ? id : undefined
+  } catch { return undefined }
 }
 
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -127,9 +145,11 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
   if (!session) throw required()
   const identityBinding = Object.fromEntries(Object.entries(binding).filter(([name]) => name !== 'x-liwan-release-admission'))
   const identity = await verifySession(digest([upstream, identityBinding, session]), session, upstream, binding, identityHeaders)
+  const id = sessionId(session)
+  if (!id) throw required()
   // The tenant host is the only binding field here: the client address, the tenant revision and the release may change
   // while the session stays the same, and must not hand it a fresh budget; neither may another spelling of the host.
-  if (hasObservableOutput(event.node.res) && !budget.charge(digest([upstream, binding.host?.toLowerCase() ?? '', session]))) {
+  if (hasObservableOutput(event.node.res) && !budget.charge(digest([upstream, binding.host?.toLowerCase() ?? '', id]))) {
     setResponseHeader(event, 'retry-after', BUDGET_RETRY_SECONDS)
     throw overBudget()
   }
