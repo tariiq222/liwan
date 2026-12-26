@@ -35,6 +35,10 @@ class RefundConflict(UserError):
     """The refund cannot be recorded now (another refund or a payment of the order is being recorded) or was already."""
 
 
+class OtherCurrency(UserError):
+    """The refund would credit an invoice in another currency than its own. It is named in the log only."""
+
+
 class LiwanPaymentsService(models.AbstractModel):
     """What a selling application does with online orders, and the pay link of a payable document.
 
@@ -217,17 +221,25 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_finish_one_refund(self, orders, refund):
-        """Finish one gateway refund of ``orders``, all its parts together: the credit note first, then the money no note takes."""
+        """Finish one gateway refund of ``orders``, all its parts together: the credit note first, then the money no note takes.
+
+        No note is made beside a draft one of an invoice to credit, which is someone's work in progress and may be it."""
         part = refund[:1]
+        refund._liwan_forget_cancelled_notes()
         _matched, error = part._liwan_attempt(lambda: self._liwan_match_credit_notes(orders, refund))
         if error:
             refund._liwan_wait(self._liwan_invoice_cause_of(error))
             return
         due = self._liwan_refund_to_credit(orders, refund)
-        notes, refused = part._liwan_attempt(lambda: self._liwan_credit_refund(orders, refund, due))
-        _returned, error = part._liwan_attempt(lambda: self._liwan_return_payments(orders, refund, due if refused else 0.0))
+        notes, refused = None, None
+        drafted = due and orders._liwan_draft_credit_notes()
+        if not drafted:
+            notes, refused = part._liwan_attempt(lambda: self._liwan_credit_refund(orders, refund, due))
+        _returned, error = part._liwan_attempt(lambda: self._liwan_return_payments(orders, refund, due if drafted or refused else 0.0))
         if refused or error:
             refund._liwan_wait(self._liwan_invoice_cause_of(refused or error))
+        elif drafted or self._liwan_refund_unsettled(orders, refund):
+            refund._liwan_wait('other')
         else:
             refund._liwan_stop_waiting()
         credited = sum(notes.mapped('amount_total')) if notes else 0.0
@@ -247,14 +259,36 @@ class LiwanPaymentsService(models.AbstractModel):
         return refund.currency_id.round(sum(lines.mapped('amount_residual_currency')) - sum(unseen.mapped('amount')))
 
     @api.model
+    def _liwan_refund_unsettled(self, orders, refund):
+        """Whether ``refund`` of a cancelled order still waits once its steps are done: the ledger holds some of it open, since its
+        credit note was matched with something else, or its credit note was reset to a draft."""
+        if 'cancel' not in orders.mapped('state'):
+            return False
+        still_open = sum(refund.payment_id._liwan_open_receivables().mapped('amount_residual_currency'))
+        return refund.currency_id.compare_amounts(still_open, 0.0) > 0 or bool(refund._liwan_credit_notes_in('draft'))
+
+    @api.model
+    def _liwan_uncredited_refund(self, orders, refund):
+        """What of ``refund`` nothing took and none of its posted credit notes credits. A note counts whole, whatever the ledger
+        matched it with, less what other refunds took of it. One that misses the refund by a rounding is its note all the same."""
+        still_open = self._liwan_open_refund(refund)
+        notes = refund._liwan_credit_notes_in('posted')
+        if not notes:
+            return still_open
+        currency = refund.currency_id
+        others = (notes.transaction_ids - refund).payment_id.move_id
+        shared = notes.line_ids.matched_debit_ids.filtered(lambda partial: partial.debit_move_id.move_id in others)
+        credited = sum(orders[:1]._liwan_converted(note, note.amount_total, currency) for note in notes)
+        missing = currency.round(-sum(refund.mapped('amount')) - credited + sum(shared.mapped('debit_amount_currency')))
+        return min(still_open, missing) if currency.compare_amounts(missing, currency.rounding) > 0 else 0.0
+
+    @api.model
     def _liwan_refund_to_credit(self, orders, refund):
-        """What of ``refund`` a credit note is still to be made for: its open money, up to what the cancelled orders invoiced above
-        what they keep, less what earlier refunds of them wait to credit, the oldest first. One that has its credit note is due none."""
-        if refund.invoice_ids.filtered(lambda move: move.state == 'posted' and move.move_type == 'out_refund'):
-            return 0.0
+        """What of ``refund`` a credit note is still to be made for: what nothing took or credits of it, up to what the cancelled
+        orders invoiced above what they keep, less what earlier refunds of them wait to credit, the oldest first."""
         left = sum(order._liwan_creditable() for order in orders)
         for earlier in orders._liwan_recorded_refunds():
-            due = min(self._liwan_open_refund(earlier), left)
+            due = min(self._liwan_uncredited_refund(orders, earlier), left)
             if earlier == refund:
                 return refund.currency_id.round(due)
             if any(earlier.mapped('liwan_invoice_cause')):
@@ -264,7 +298,8 @@ class LiwanPaymentsService(models.AbstractModel):
     @api.model
     def _liwan_match_credit_notes(self, orders, refund):
         """Match the open credit notes staff posted for ``orders`` with the refunds that wait for one, the oldest first, up to
-        ``refund``: no second note is made for that money."""
+        ``refund``: no second note is made for that money. Each is linked to the refund it was matched with, as a note made here is:
+        that is how a run finds the refund again when the note is reset, cancelled or deleted."""
         for waiting in orders._liwan_recorded_refunds():
             if waiting == refund or any(waiting.mapped('liwan_invoice_cause')):
                 for note in orders._liwan_open_credit_notes(waiting):
@@ -272,13 +307,17 @@ class LiwanPaymentsService(models.AbstractModel):
                     for line in lines.filtered(lambda line, note=note: line.account_id in note.line_ids.account_id):
                         if note.amount_residual:
                             note.js_assign_outstanding_line(line.id)
+                            waiting.invoice_ids |= note
             if waiting == refund:
                 return
 
     @api.model
     def _liwan_credit_refund(self, orders, refund, amount):
         """Make and post the credit notes of ``orders`` for ``amount`` of ``refund``; stock matches each with the refunds it is
-        linked to as it posts."""
+        linked to as it posts.
+
+        They are posted one at a time, the newest invoice first: the note of a deposit invoice may be refused while the final
+        invoice that deducts it is not credited."""
         notes = orders.env['account.move']
         for order in orders:
             part = min(amount, order._liwan_creditable())
@@ -288,7 +327,8 @@ class LiwanPaymentsService(models.AbstractModel):
             drafts.transaction_ids = refund
             # What the ledger cannot match is named on the payment, as stock does: the note then reads as paid.
             refund.filtered(lambda tx: tx._liwan_lacks_entry()).payment_id.invoice_ids |= drafts
-            self._liwan_post_order_documents(order, drafts)
+            for note in drafts:
+                self._liwan_post_order_documents(order, note)
             notes |= drafts
             amount -= part
         return notes

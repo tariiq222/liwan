@@ -72,10 +72,10 @@ class PaymentTransaction(models.Model):
 
     def _liwan_check_refund(self):
         """Refuse to record a refund that names a document of another company. The gateway has given the money back already, so
-        a draft or a cancelled invoice of its payment is no obstacle."""
+        no invoice of its payment is an obstacle, whatever its state or company: stock matches a refund with the documents the
+        refund itself names, never with those."""
         for tx in self:
-            linked = tx.invoice_ids | tx.source_transaction_id.invoice_ids
-            tx._liwan_refuse_documents(linked.filtered(lambda move, tx=tx: move.company_id != tx.company_id))
+            tx._liwan_refuse_documents(tx.invoice_ids.filtered(lambda move, tx=tx: move.company_id != tx.company_id))
 
     def _liwan_refuse_documents(self, documents):
         if documents:

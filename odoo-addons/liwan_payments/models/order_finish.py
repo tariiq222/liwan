@@ -22,6 +22,23 @@ RETRY_AFTER = timedelta(minutes=55)
 FINISH_ORDER = 'liwan_invoice_tried_at asc nulls first, id'
 # A captured payment or a refund without its entry, or a recorded one that waits.
 TO_FINISH = Domain('state', '=', 'done') & (Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False))
+# A finished refund of a cancelled order that may need a run again: its credit note is no longer posted, the ledger holds some of it
+# open, or it stands without a journal entry and without a note although its order has an invoice. ``is_reconciled`` is stored, so
+# no journal item is read.
+LOST_REFUND = (
+    Domain('operation', '=', 'refund') & Domain('state', '=', 'done') & Domain('is_post_processed', '=', True)
+    & Domain('liwan_invoice_cause', '=', False)
+    & Domain('source_transaction_id.sale_order_ids', 'any', [('state', '=', 'cancel')])
+    & Domain('payment_id.state', 'in', ('in_process', 'paid')) & (
+        Domain('invoice_ids', 'any', [('move_type', '=', 'out_refund'), ('state', '!=', 'posted')])
+        | Domain('payment_id', 'any', [('is_reconciled', '=', False), ('move_id', '!=', False)])
+        | (
+            Domain('payment_id.move_id', '=', False) & Domain('invoice_ids', '=', False) & Domain(
+                'source_transaction_id.sale_order_ids.invoice_ids', 'any', [('move_type', '=', 'out_invoice'), ('state', '=', 'posted')],
+            )
+        )
+    )
+)
 # How long after the payment, or the last try of its receipt, an issued invoice is still mailed: what held it back (no sender, no
 # address, a tenant that was not active, ZATCA) may end late, and nobody expects a mail about an older one.
 MAIL_WINDOW = timedelta(days=30)
@@ -155,7 +172,12 @@ class LiwanPaymentsService(models.AbstractModel):
         own that starts by stamping it, so one that never succeeds holds nothing back. There is no age limit. Odoo calls again
         at once while some remain: one tried less than ``RETRY_AFTER`` ago is none of them, so a backlog that only fails lets
         the run end.
+
+        Before that, the finished refunds whose credit note was reset, cancelled or deleted since join the line.
         """
+        for refund in self._liwan_lost_refunds():
+            if refund._liwan_stamp_try():
+                refund.write({'liwan_invoice_cause': 'pending', 'liwan_invoice_tried_at': False})
         Transaction = self.env['payment.transaction']
         Cron = self.env['ir.cron']
         rested = Domain('liwan_invoice_tried_at', '=', False) | Domain('liwan_invoice_tried_at', '<', fields.Datetime.now() - RETRY_AFTER)
@@ -172,6 +194,19 @@ class LiwanPaymentsService(models.AbstractModel):
                 if not time_left:
                     break
         self._liwan_mail_late_invoices(time_left)
+
+    @api.model
+    def _liwan_lost_refunds(self):
+        """The refunds that were finished and need a run again (``LOST_REFUND``). The ledger says nothing about one without a journal
+        entry: it is among them only while a credit note is due for it."""
+        def is_lost(part):
+            if not part._liwan_lacks_entry() or part._liwan_credit_notes_in('draft') or part._liwan_credit_notes_in('cancel'):
+                return True
+            orders = part.source_transaction_id.sale_order_ids
+            orders = orders.with_company(orders.company_id[:1])
+            refund = next(refund for refund in orders._liwan_recorded_refunds() if part in refund)
+            return refund.currency_id.compare_amounts(self._liwan_refund_to_credit(orders, refund), 0.0) > 0
+        return self.env['payment.transaction'].search(LOST_REFUND).filtered(is_lost)
 
     @api.model
     def _liwan_finish_receipt(self, tx):

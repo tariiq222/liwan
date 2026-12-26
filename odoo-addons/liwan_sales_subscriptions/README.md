@@ -86,10 +86,11 @@ invoice does not count it.
 `account.payment.liwan_subscription_id` is the subscription a payment prepays. The payments of the order's own done
 transactions are handed over once each, when the subscription opens and after each later payment is recorded. The
 subscription is locked before they are written, so an invoice being posted and a payment being handed over never miss each
-other. A refund recorded in Sales is reconciled with the payment it gives back (`_liwan_reconcile_own_refunds()` of
-`liwan_payments`, which the bridge extends to the other money the subscription holds), at the hand-over when it came before the
-confirmation and as it is recorded afterwards, so only the money kept prepays. A hand-over that is refused after the payment is
-recorded never undoes the payment: it is tried again every hour, also once the order is cancelled, while the money is open
+other. A refund recorded in Sales is finished by `liwan_payments` ("Refunds"). An order that was invoiced, cancelled and reopened
+with terms has an invoice of its own: its credit note comes first, and only the rest is matched with the payment it gives back,
+then with the other money of the order. While that note is refused, what it needs of the refund stays open. The hand-over matches
+the refunds that came before it by the same rule, so only the money kept prepays. A hand-over that is refused after the payment
+is recorded never undoes the payment: it is tried again every hour, also once the order is cancelled, while the money is open
 (`liwan_payments`, "A receipt is always recorded").
 
 When an invoice of the subscription is reported created (inside its posting), the open lines of the handed payments are
@@ -119,7 +120,8 @@ The mark only announces; a person gives the money back:
   outbound payment to the customer that the accountant allocates to it.
 
 A refund recorded in Sales, or the refund of a charge, that leaves nothing clears the mark, and the clock of an ended
-subscription with it.
+subscription with it. A refund whose credit note waits clears nothing: the mark goes when the hourly run posts that note
+(`_liwan_finish_one_refund`).
 
 ### Money that arrives after the end
 

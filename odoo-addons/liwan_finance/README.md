@@ -1004,8 +1004,9 @@ A captured gateway payment is always recorded, whatever became of the invoice it
 back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that
 invoice was booked on (`_liwan_payment_customer`), for staff to allocate or refund, and settles the draft when staff post it. Starting a payment of such an invoice is
 still refused. A refund the gateway made is recorded the same way beside a draft or cancelled document, on the customer its
-payment is booked on; recording one requires `payments.refund` in the order's company. A document of another company than the
-refund's still refuses it (`not_posted`).
+payment is booked on; recording one requires `payments.refund` in the order's company. A document of another company that
+the refund itself names refuses it (`not_posted`). One that only its payment is linked to is no obstacle in any state: the
+refund is never matched with it.
 
 `payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
 `draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended

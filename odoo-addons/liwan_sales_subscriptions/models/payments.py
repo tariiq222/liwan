@@ -30,21 +30,18 @@ class PaymentTransaction(models.Model):
         for order in self.sale_order_ids:
             order._liwan_prepay_subscription()
 
-    def _post_process(self):
-        """Settle a refund with the prepayment it gives back."""
-        super()._post_process()
-        for prepayment in self.filtered(lambda tx: tx.state == 'done').source_transaction_id.filtered('payment_id.liwan_subscription_id'):
-            # Locked first, so an hourly run never marks a refund as due while it is recorded.
-            subscription = prepayment.payment_id.liwan_subscription_id._liwan_lock()
-            prepayment._liwan_reconcile_own_refunds()
-            subscription._liwan_payment_given_back()
 
-    def _liwan_reconcile_own_refunds(self):
-        """Then with the other money the subscription holds: Sales records a refund on the newest payment, whose money an
-        invoice may have taken. So only the money kept prepays."""
-        super()._liwan_reconcile_own_refunds()
-        for tx in self.filtered('sale_order_ids.liwan_subscription_id'):
-            refunds = tx._liwan_done_refunds().payment_id
-            if refunds._liwan_open_receivables():
-                others = tx.payment_id.liwan_subscription_id._liwan_with_fresh_prepayment().liwan_prepayment_line_ids.payment_id
-                (others | refunds)._liwan_open_receivables().reconcile()
+class LiwanPaymentsService(models.AbstractModel):
+    _inherit = 'liwan.payments.service'
+
+    def _liwan_finish_one_refund(self, orders, refund):
+        """Then drop the refund mark of the subscription of ``orders`` when nothing is left to give back; not while a refund of
+        them still waits. It is locked first, so an hourly run never marks a refund as due while it is finished."""
+        subscriptions = orders.liwan_subscription_id._liwan_lock()
+        super()._liwan_finish_one_refund(orders, refund)
+        if orders.transaction_ids._liwan_done_refunds().filtered('liwan_invoice_cause'):
+            return
+        for subscription in subscriptions:
+            _cleared, error = refund[:1]._liwan_attempt(subscription._liwan_payment_given_back)
+            if error:
+                refund._liwan_wait(self._liwan_invoice_cause_of(error))

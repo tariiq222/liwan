@@ -662,17 +662,31 @@ nothing that follows undoes it.
 of an order that another path records, stock's own cron included, gets the cause `pending`, and the finishing cron does the rest.
 The parts that one refund took from several payments are one refund.
 
-1. An open credit note that staff posted for the order is matched with the refund that waits, the oldest first. No second
-   one is made for that money.
+1. An open credit note that staff posted for the order in the currency of the refund is matched with the refund that waits,
+   the oldest first, and linked to it. No second one is made for that money, and what it leaves goes to the next refund.
 2. On a cancelled order, what the refund still has open is credited: a full reversal, or proportional lines for a part. It
    is never more than what the order invoiced above what the merchant keeps, less what earlier refunds of it still wait to
    credit. The notes are made, linked to the refund, posted through `_liwan_post_order_documents` and matched with
-   the outbound payment in one savepoint. A refusal leaves no draft and stores its cause in `liwan_invoice_cause` of every
-   part of the refund; the next call computes the amount again. A conflict with another transaction is no refusal: it is
-   raised, and the recording runs again.
+   the outbound payment in one savepoint. They are posted one at a time, the newest invoice first: the note of a deposit
+   invoice is refused while the final invoice that deducts it is not credited. A refusal leaves no note at all and stores its
+   cause in `liwan_invoice_cause` of every part of the refund; the next call computes the amount again. A conflict with another
+   transaction is no refusal: it is raised, and the recording runs again.
+   An invoice in another currency than the refund (staff changed its draft) is never credited here: a refund that reaches one
+   makes no note and waits with the cause `other`, until staff credit that invoice by hand.
+   Nothing is made beside a draft credit note of an invoice that is not credited whole: it is someone's work in progress and may
+   be the note of this refund. The refund waits (`other`) until the draft is posted, cancelled or deleted.
 3. What no credit note takes is matched with the payment it gives back, then with the other open payments of the order, also
    while the note waits. Stock matches no less than all that is open, so a payment that would take money the waiting note
    needs is left until the note is posted.
+
+A refund of a cancelled order is finished once the ledger holds nothing of it open and its credit note is posted; until then it
+keeps the cause `other` and `needs_attention` shows the order. A note that the ledger matched with something else, such as what
+its invoice still asked, is the note of the refund all the same: no further one is made, and a person settles the rest. The same
+holds for a note that misses the refund by a rounding cent. A refund without a journal entry counts by its note alone.
+
+A posted credit note may be reset to a draft, cancelled or deleted after its refund was finished. Each hourly run first looks for
+such refunds (`_liwan_lost_refunds`) and puts them back in line: while the note is a draft the refund waits, and once it is
+cancelled or gone a new note is made for what is not credited.
 
 A refund before any invoice, or of money received twice, has only the last step. No credit note is emailed to the customer.
 Under the Saudi localization each carries the ZATCA reason "cancellation". A partial credit note that misses the amount by a

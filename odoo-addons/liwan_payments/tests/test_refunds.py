@@ -554,6 +554,47 @@ class TestRefundAlwaysRecorded(ReceiptMoves, LiwanRefundCase):
         self.assertEqual((self.credit_notes(order), first.liwan_invoice_cause), (by_hand | second.invoice_ids, False))
         self.assertEqual(self.still_open(order), [])
 
+    def test_the_credit_notes_of_a_refund_are_posted_one_at_a_time_from_the_newest_invoice(self):
+        """A note may be allowed only once the note of a newer invoice is posted."""
+        order = self.online_order()
+        order.action_confirm()
+        deposit = self.captured(order, 50.0).invoice_ids
+        self.captured(order, 65.0)
+        final = order.invoice_ids - deposit
+        self.cancel_by_customer(order)
+        posted = []
+        Service = type(self.service_api)
+        post = Service._liwan_post_order_documents
+
+        def posting(service, orders, moves):
+            posted.append((moves.reversed_entry_id, set(self.credit_notes(order).mapped('state')) - {'draft'}))
+            return post(service, orders, moves)
+        self.patch(Service, '_liwan_post_order_documents', posting)
+        self.refund(order, 115.0, 'ONE-BY-ONE')
+        self.assertEqual(posted, [(final, set()), (deposit, {'posted'})])
+        self.assertEqual(self.still_open(order), [])
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_refund_credits_no_invoice_in_another_currency_than_its_own(self):
+        """Staff changed the currency of the draft invoice of the order before they posted it."""
+        order = self.online_order()
+        order.action_confirm()
+        order._force_lines_to_invoice_policy_order()
+        invoice = order._create_invoices(final=True)
+        invoice.currency_id = self.env['res.currency'].create({
+            'name': 'LWT', 'symbol': 'T', 'rate_ids': [Command.create({'name': '2026-01-01', 'rate': 0.5})],
+        })
+        invoice.transaction_ids = False
+        invoice.action_post()
+        self.captured(order, 115.0)
+        self.assertEqual((order.invoice_ids, invoice.amount_residual), (invoice, invoice.amount_total))
+        self.cancel_by_customer(order)
+        refund = self.refund(order, 115.0, 'CURRENCY-1')
+        for _run in range(2):
+            self.assert_waits(order, refund, 115.0)
+            self.assertEqual(order.liwan_refund_due_amount, 0.0)
+            self.finish(refund)
+
     def test_a_refund_is_booked_on_the_account_of_its_payment(self):
         order = self.cancelled(115.0)
         booked = order.transaction_ids.payment_id.destination_account_id

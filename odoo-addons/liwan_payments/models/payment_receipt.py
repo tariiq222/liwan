@@ -214,6 +214,17 @@ class PaymentTransaction(models.Model):
         """The done refunds of this payment: negative child transactions."""
         return self.child_transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation == 'refund')
 
+    def _liwan_credit_notes_in(self, state):
+        """The credit notes in ``state`` that are linked to these refunds."""
+        return self.invoice_ids.filtered(lambda move: move.move_type == 'out_refund' and move.state == state)
+
+    def _liwan_forget_cancelled_notes(self):
+        """Unlink the cancelled credit notes from these refunds: they credit nothing, and each refund needs another."""
+        cancelled = self._liwan_credit_notes_in('cancel')
+        if cancelled:
+            self.invoice_ids -= cancelled
+            self.payment_id.invoice_ids -= cancelled
+
     def _liwan_lacks_entry(self):
         """Whether this payment is recorded without a journal entry: the ledger can match it with nothing."""
         self.ensure_one()

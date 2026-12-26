@@ -317,15 +317,33 @@ class TestFinanceReceipts(FinanceReceiptCase):
         for state in ('posted', 'draft', 'cancel'):
             with self.subTest(state=state):
                 _invoice, tx = self.recorded_receipt()
-                foreign = self.make_move(company=self.other_company, post=state == 'posted')
-                if state == 'cancel':
-                    foreign.button_cancel()
-                tx.invoice_ids |= foreign
                 refund = self.gateway_refund(tx, tx.amount, recorded=False)
+                refund.invoice_ids = self.foreign_document(state)
                 with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
                     refund._post_process()
                 self.assertEqual(caught.exception.code, 'not_posted')
                 self.assertFalse(refund.payment_id)
+
+    def foreign_document(self, state):
+        """An invoice of another company in ``state``."""
+        foreign = self.make_move(company=self.other_company, post=state == 'posted')
+        if state == 'cancel':
+            foreign.button_cancel()
+        return foreign
+
+    def test_a_refund_is_recorded_whatever_document_of_another_company_its_payment_is_linked_to(self):
+        for state in ('posted', 'draft', 'cancel'):
+            with self.subTest(state=state):
+                invoice, tx = self.recorded_receipt()
+                foreign = self.foreign_document(state)
+                before = (foreign.state, foreign.amount_residual, foreign.payment_state, foreign.company_id)
+                tx.invoice_ids |= foreign
+                refund = self.gateway_refund(tx, tx.amount)
+                self.assert_recorded(refund, tx.amount)
+                self.assertEqual((refund.payment_id.payment_type, refund.invoice_ids.ids), ('outbound', []))
+                self.assertEqual((foreign.state, foreign.amount_residual, foreign.payment_state, foreign.company_id), before)
+                self.assertEqual((tx.invoice_ids, self.left_open(refund)), (invoice | foreign, -tx.amount))
+                self.assertFalse(foreign.line_ids.matched_debit_ids | foreign.line_ids.matched_credit_ids)
 
 
 @tagged('post_install', '-at_install', 'liwan')

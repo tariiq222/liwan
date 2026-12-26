@@ -102,6 +102,140 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         self.finish_due()
         self.assert_credited_once(order, refund, 115.0)
 
+    # ---- a credit note that staff draft, reset or take away ----
+
+    def books(self, order, refunds):
+        """What the ledger holds of ``order`` and what waits: notes, open items, causes, and what staff see."""
+        self.env.invalidate_all()
+        self.age(refunds, hours=2)
+        return (
+            sorted((note.state, note.amount_total) for note in self.credit_notes(order)), self.still_open(order),
+            order.liwan_refund_due_amount, set(refunds.mapped('liwan_invoice_cause')),
+            self.service_api._liwan_summary(order)['needs_attention'],
+        )
+
+    def assert_settles(self, order, refunds, notes, still_open=(), cause=False):
+        """The next run leaves ``order`` with ``notes`` and ``refunds`` with ``cause``; two more change nothing."""
+        for _run in range(3):
+            self.finish_due()
+            self.assertEqual(self.books(order, refunds), (sorted(notes), list(still_open), 0.0, {cause}, bool(cause)))
+        # A finished refund is not searched for again.
+        self.assertFalse(refunds & self.service_api._liwan_lost_refunds())
+
+    def credited(self, by_staff, reference):
+        """``(order, refund, note)`` of a whole refund whose one note the flow made, or staff while the refund waited."""
+        order = self.cancelled(115.0)
+        refusal = self.refuse_notes()
+        refusal['on'] = by_staff
+        refund = self.refund(order, 115.0, reference)
+        refusal['on'] = False
+        if by_staff:
+            self.staff_note(order.invoice_ids, 115.0)
+        self.assert_settles(order, refund, [('posted', 115.0)])
+        note = self.credit_notes(order)
+        self.assertEqual(refund.invoice_ids, note)
+        return order, refund, note
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_refund_waits_again_while_its_note_is_a_draft_and_gets_one_new_note_once_it_is_gone(self):
+        for by_staff in (False, True):
+            for end in ('action_post', 'button_cancel', 'unlink'):
+                with self.subTest(by_staff=by_staff, end=end):
+                    order, refund, note = self.credited(by_staff, f'RESET-{by_staff}-{end}')
+                    note.button_draft()
+                    self.assert_settles(order, refund, [('draft', 115.0)], cause='other')
+                    getattr(note, end)()
+                    cancelled = [('cancel', 115.0)] if end == 'button_cancel' else []
+                    self.assert_settles(order, refund, [*cancelled, ('posted', 115.0)])
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_note_taken_away_between_two_runs_is_made_again_by_the_next(self):
+        for end in ('button_cancel', 'unlink'):
+            with self.subTest(end=end):
+                order, refund, note = self.credited(False, f'GONE-{end}')
+                note.button_draft()
+                getattr(note, end)()
+                cancelled = [('cancel', 115.0)] if end == 'button_cancel' else []
+                self.assertEqual(self.books(order, refund), (sorted([*cancelled]), [115.0], 0.0, {False}, False))
+                self.assert_settles(order, refund, [*cancelled, ('posted', 115.0)])
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_reset_note_that_staff_lower_is_completed(self):
+        order, refund, note = self.credited(False, 'LOWER-1')
+        note.button_draft()
+        note.invoice_line_ids.filtered(lambda line: line.display_type == 'product').price_unit = 100.0
+        note.action_post()
+        self.assert_settles(order, refund, [('posted', 15.0), ('posted', 100.0)])
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_nothing_is_posted_beside_a_draft_note_of_staff(self):
+        for end in ('action_post', 'unlink'):
+            with self.subTest(end=end):
+                order = self.cancelled(115.0)
+                invoice = order.invoice_ids
+                draft = invoice._reverse_moves([invoice._liwan_reversal_values()])
+                refund = self.refund(order, 115.0, f'DRAFT-{end}')
+                self.assert_settles(order, refund, [('draft', 115.0)], [115.0], cause='other')
+                self.assertFalse(draft.transaction_ids)
+                getattr(draft, end)()
+                self.assert_settles(order, refund, [('posted', 115.0)])
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_later_refund_waits_beside_the_reset_note_of_an_earlier_one(self):
+        order = self.cancelled(115.0)
+        first = self.refund(order, 50.0, 'FIRST-1')
+        note = self.credit_notes(order)
+        note.button_draft()
+        second = self.refund(order, 65.0, 'SECOND-1')
+        self.assert_settles(order, first | second, [('draft', 50.0)], [65.0], cause='other')
+        note.action_post()
+        self.assert_settles(order, first | second, [('posted', 50.0), ('posted', 65.0)])
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_note_of_staff_for_less_or_more_than_the_refund_is_completed_or_shared(self):
+        order = self.cancelled(115.0)
+        refusal = self.refuse_notes()
+        refund = self.refund(order, 115.0, 'LESS-1')
+        refusal['on'] = False
+        by_hand = self.staff_note(order.invoice_ids, 50.0)
+        self.assert_settles(order, refund, [('posted', 50.0), ('posted', 65.0)])
+        self.assertIn(by_hand, refund.invoice_ids)
+        by_hand.button_draft()
+        by_hand.unlink()
+        self.assert_settles(order, refund, [('posted', 50.0), ('posted', 65.0)])
+
+        order = self.cancelled(115.0)
+        refusal['on'] = True
+        first = self.refund(order, 50.0, 'MORE-1')
+        refusal['on'] = False
+        by_hand = self.staff_note(order.invoice_ids, 115.0)
+        self.finish_due()
+        second = self.refund(order, 65.0, 'MORE-2')
+        self.assert_settles(order, first | second, [('posted', 115.0)])
+        self.assertEqual(by_hand.transaction_ids, first | second)
+
+    def test_a_note_of_a_refund_without_a_journal_entry_is_made_again_once_it_is_gone(self):
+        self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
+        for end in ('button_cancel', 'unlink'):
+            with self.subTest(end=end):
+                order = self.cancelled(115.0)
+                self.paymob.sudo().journal_id.inbound_payment_method_line_ids.payment_account_id = False
+                refund = self.refund(order, 115.0, f'NO-ENTRY-{end}')
+                self.assertFalse(refund.payment_id.move_id)
+                note = self.credit_notes(order)
+                self.assert_settles(order, refund, [('posted', 115.0)], [-115.0])
+                note.button_draft()
+                self.assert_settles(order, refund, [('draft', 115.0)], cause='other')
+                getattr(note, end)()
+                self.finish_due()
+                made = self.credit_notes(order).filtered(lambda move: move.state == 'posted')
+                self.assertEqual((made.amount_total, refund.invoice_ids, refund.liwan_invoice_cause), (115.0, made, False))
+                self.finish_due()
+                self.assertEqual((refund.invoice_ids, refund & self.service_api._liwan_lost_refunds()), (made, refund.browse()))
+                self.paymob.sudo().journal_id.inbound_payment_method_line_ids.payment_account_id = (
+                    self.env['account.payment']._get_outstanding_account('inbound')
+                )
+
     # ---- a refund that another path records ----
 
     def record_by_stock(self):
