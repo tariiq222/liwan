@@ -9,7 +9,8 @@ record page shows exactly the moves the server returns in `actions`. Personas an
 
 Persona note: the seed has no Purchasing roles yet. The journey grants the built-in roles through the access API: «موظف
 المشتريات» (`purchase_buyer`: read and manage orders), «أمين الاستلام» (`purchase_receiver`: read and receive) and «مدير
-المشتريات» (`purchase_manager`: every purchase capability) on `staff1`, `cfo`, `ceo` and `staff2` as the journey says.
+المشتريات» (`purchase_manager`: every purchase capability, plus `customers.read` and
+`customers.manage`) on `staff1`, `cfo`, `ceo` and `staff2` as the journey says.
 `purchase_lead` is a seeded purchase manager of the root; the journey adds it to every branch with the same role.
 Vendors are picked through `GET /api/v1/customers/pick`, products through `GET /api/v1/products/pick`.
 

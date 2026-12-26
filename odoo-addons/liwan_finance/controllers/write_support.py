@@ -33,3 +33,9 @@ def currency_id_of(code):
 def require_state(record, state, code):
     if record.state != state:
         raise ApiError(422, code, f'the record must be in the {state} state, it is {record.state}')
+
+
+def require_active_accounts(*settings):
+    """Settings brought back from the archive post to their accounts again, so none of these may be archived."""
+    if any(request.env['account.account']._liwan_archived_in(records) for records in settings):
+        raise ApiError(422, 'account_archived', 'an account used here is archived: restore the account or choose another one')

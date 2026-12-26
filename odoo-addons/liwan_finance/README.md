@@ -329,12 +329,20 @@ endpoints, which would otherwise let the broader stock groups act directly.
 ## Accounts
 
 `finance.accounts.manage` (needs `accounts.read`) creates, edits and archives the accounts of the current company; there
-is no delete. No `sudo()`: `security/ir.model.access.csv` gives the capability group create and write (not unlink) on
+is no delete. The writes use no `sudo()`: `security/ir.model.access.csv` gives the capability group create and write (not unlink) on
 `account.account`, as for cost centers and budgets, and every audit write is in the caller's environment. A body is
 `{code, name, account_type, reconcile?, currency?}` (`currency` is a code or `null`); `PATCH` takes any of them. Odoo's own
 constraints stay in force (unique code, receivable/payable must reconcile, currency and reconcile switches on used
 accounts). On top of them: an account that has journal items keeps its type (422 `account_in_use`), and an account cannot
-be archived while it has a posted balance, is the default account of a journal or sits on a tax (422 `account_in_use`).
+be archived while it has a posted balance in any company or a setting names it for future postings (422 `account_in_use`,
+the kind of use in `details.reason`). `ACCOUNT_USES` in `models/account_account.py` lists those settings; a bridge adds the
+ones of its own models in `_liwan_account_uses`. The check is elevated (documented R7 case), so a use the caller cannot read,
+such as the payroll settings or a branch's journal, blocks too and is named by its kind only. The only active retained
+earnings account of a company blocks as well: the year-end closing and the ledger find it by type. The type rule reads the items of every company, also of a branch the caller cannot read, and the only
+active retained earnings account keeps its type as well (`details.reason` `account_company`). A scheduled entry blocks;
+an ordinary draft entry or invoice does not, because a person edits it and posting refuses the archived account.
+An archived journal, asset profile or bank rule does not hold its accounts (a profile does while an asset of it is not yet
+disposed of), so restoring one whose account is archived is 422 `account_archived`.
 A branch books to its own accounts and to the chart it shares with its parent: `_liwan_usable_by(company)` decides it for a
 record, and `_check_company_domain(company)` is the same rule as a search domain.
 Each write leaves an audit event (`account_created`, `account_changed`, `account_archived`, `account_unarchived`) with
@@ -343,10 +351,23 @@ field names only. The list hides archived accounts unless `archived=true`.
 ## Journals
 
 `finance.journals.manage` (needs `journals.read`) creates, edits and archives the journals of the current company, with
-create/write ACL rows on `account.journal` and no `sudo()`. `POST {name, code, type, currency?, default_account_id?}`:
+create/write ACL rows on `account.journal`. `POST {name, code, type, currency?, default_account_id?}`:
 a `bank` or `cash` journal must name its `default_account_id` (an account of the company, made through the accounts
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
+
+The code of a sales journal is unique in the whole establishment, the root company and all its branches, archived journals
+included, because Odoo numbers the documents after it and one taxpayer never issues a number twice. `R` and `D` before
+another sales code are refused too: they are the numbers of its credit and debit notes (`models/sale_codes.py`). So is a code
+that differs from another only in a final year (`S2025`, `S2026`), which Odoo rewrites every year. Odoo goes on with the last
+number of a journal whatever its code is, so the codes of the series a journal has issued are taken as well as its own. A new
+branch gets the next free code (`INV1`, `INV2`), and so does a copy or a journal created without a code. A taken code is
+422 `journal_code_taken` on `code`, with a free one in `details.free_code`; it never says which branch uses it. Once the
+journal has numbered a document its code is final, also when that document went back to draft: 422 `journal_code_in_use`.
+An archived journal issues nothing and keeps its codes reserved. Restoring it is 422 `journal_code_taken`, without a field or a
+free code, while an active sales journal of the establishment uses one of them, or while any other one, archived or not, holds a
+higher last number in a series that the restored journal continues or would start: create another sales journal instead.
+Reading the codes of the other branches is the one elevated entry of `models/account_journal.py`.
 
 A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
 active account of the journal's company that is a current asset or current liability (or the journal's own default

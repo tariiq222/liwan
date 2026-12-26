@@ -87,6 +87,7 @@ class ResCompany(models.Model):
         branch's own finance staff cannot read, so a branch-only user could not invoice or pay. The sale and purchase
         journals keep the root's default account; bank and cash journals get a liquidity account of their own, as
         stock makes for any new bank journal, and their payment method lines point at the root's outstanding accounts.
+        Each keeps its root's code, but a sales journal takes the next free one of the establishment (``sale_codes``).
         The general journal also becomes the branch's exchange journal so stock chart loading does not link the parent's.
         """
         Journal = self.env['account.journal']
@@ -96,11 +97,16 @@ class ResCompany(models.Model):
                 continue
             receipts = self.env.ref(f'account.{root.id}_{OUTSTANDING_RECEIPTS}', raise_if_not_found=False)
             payments = self.env.ref(f'account.{root.id}_{OUTSTANDING_PAYMENTS}', raise_if_not_found=False)
-            for journal_type in BRANCH_JOURNAL_TYPES:
-                source = Journal.search([('company_id', '=', root.id), ('type', '=', journal_type)], order='sequence, id', limit=1)
-                if not source:
-                    continue
-                values = {'name': source.name, 'code': source.code, 'type': journal_type, 'company_id': branch.id}
+            sources = {
+                journal_type: Journal.search([('company_id', '=', root.id), ('type', '=', journal_type)], order='sequence, id', limit=1)
+                for journal_type in BRANCH_JOURNAL_TYPES
+            }
+            codes = {journal_type: source.code for journal_type, source in sources.items() if source}
+            if 'sale' in codes:
+                codes['sale'] = Journal._liwan_free_sale_code(branch, codes['sale'], codes.values())
+            for journal_type, code in codes.items():
+                source = sources[journal_type]
+                values = {'name': source.name, 'code': code, 'type': journal_type, 'company_id': branch.id}
                 if journal_type in ('sale', 'purchase'):
                     values['default_account_id'] = source.default_account_id.id
                 journal = Journal.with_company(branch).create(values)
