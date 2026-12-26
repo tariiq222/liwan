@@ -43,7 +43,12 @@ loads/min = 60 loads/min. Per load: 1 probe + ~2 logo/favicon + ~10 avatars (ass
 unmeasured) -> odoo 60 (<600), image 60x12=720 (<1200). Auth unchanged.
 Reject inbound `X-Liwan-Proxy-Token` and `X-Liwan-Tenant-Revision` at edge;
 do not merely forward it. Strip forwarding headers, do not trust client proxy IPs.
-Guard itself rejects DB/session/forwarding selection headers. TLS is terminated at
+Guard itself rejects DB/session/forwarding selection headers. The edge writes the visitor
+address, `X-Liwan-Client-Ip`, on every request and refuses a client's copy. The guard refuses
+(403) any value that is not one plain IP address and any `X_Liwan_*` spelling, and passes the
+address to Nuxt on every tenant route. Odoo gets it on `/api/v1/integration/*` alone. The common
+host keeps it on its lookup, contact, demo and payment-return calls and drops it elsewhere. A
+request without it is served, except on those calls and on the integration namespace. TLS is terminated at
 edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
 
 Odoo MUST have `proxy_mode=False`, `dbfilter=^%h$`, `list_db=False`. Guard sets Odoo
@@ -708,7 +713,7 @@ web container to a named operator-provisioned private network
 (`LIWAN_COMMERCIAL_CONTROL_NETWORK`) that also carries the control-plane HTTPS
 ingress. Set `NUXT_CUSTOMER_COMMERCIAL_CONTROL_URL` to that ingress with a
 certificate trusted by the web container. Keep the guard and Nuxt listeners
-private. Caddy overwrites the visitor address on the routes that carry one and the guard strips browser
+private. Caddy sets the visitor address on every request and the guard strips browser
 identity headers before forwarding.
 
 The edge (`proxy`) reaches the same ingress, for the payment webhook and the Liwan instance's calls only, on a network of its own
