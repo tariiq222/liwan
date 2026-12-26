@@ -10,7 +10,7 @@ import { recordPaidInvoice } from '../credits.js'
 import { bindSubscription, handOver } from '../handover.js'
 import type { BillingSourceContext } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
-import { MAPPING, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 const entitlement = { modules: ['liwan_core'], features: { 'tasks.enabled': true }, digest: '2'.repeat(64), compiler_version: 1 }
@@ -23,7 +23,7 @@ suite('billing source: handing a workspace over', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source handover tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source handover tests' }, NO_PRODUCTS)
   })
   afterAll(async () => { await pool.end() })
 

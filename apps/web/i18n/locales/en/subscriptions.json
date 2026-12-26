@@ -99,6 +99,28 @@
       "externalRef": "External reference",
       "createdAt": "Created"
     },
+    "contract": {
+      "title": "Contract",
+      "pdf": "Download PDF",
+      "quotation": "Quotation",
+      "cycle": "Billing cycle (as signed)",
+      "firstBillingDay": "First billing day (as signed)",
+      "total": "Total",
+      "prepaid": "Prepaid amount",
+      "answer": "Customer answer",
+      "answeredAt": "Answered on",
+      "signedBy": "Signed by",
+      "signatureMethod": "Signature",
+      "answers": {
+        "accepted": "Accepted",
+        "declined": "Declined",
+        "none": "No answer"
+      },
+      "signatureMethods": {
+        "drawn": "Signed by drawing",
+        "typed": "Signed by typing the name"
+      }
+    },
     "charges": {
       "empty": "No charges yet. A charge appears when the period's invoice is reported or when it is settled by hand.",
       "standing": {

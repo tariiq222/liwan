@@ -446,26 +446,67 @@ test('the UI language header passes only on the trusted hop with ar or en and re
   for (const value of ['fr', 'ar_001', '', 'AR']) assert.throws(() => requestPlan(req(0, { ...trusted, 'x-liwan-ui-locale': value }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-ui-locale': 'ar' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
-test('the visitor address header passes on the invitation check and accept routes and the payment return, on no sibling route, and only as an IP address', () => {
-  for (const path of ['/api/invitations/accept', '/api/invitations/check', '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x']) {
-    const plan = requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
-    assert.equal(plan.odoo, false)
-    assert.equal(plan.headers['x-liwan-client-ip'], '203.0.113.7')
-    assert.equal(requestPlan(req(0, {}, path), registry, token, codec).headers['x-liwan-client-ip'], undefined)
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
+test('the visitor address the edge sets reaches the web server on every route, unchanged', () => {
+  const cookie = `__Host-session_id=${codec.seal('sid_a', targets[0])}`
+  const signedIn = ['/api/v1/me', '/api/v1/leads?q=x', '/api/v1/integrations/x', '/dashboard', '/']
+  const open = ['/login', '/api/auth/login', '/api/v1/public/account/x', '/api/invitations/check', '/api/invitations/accept', '/api/commercial/payment-callback?attempt=x', '/api/commercial/v1/deletion/request']
+  for (const [paths, headers] of [[signedIn, { cookie }], [open, {}]]) for (const path of paths) {
+    for (const address of ['203.0.113.7', '2001:db8::7', '::ffff:203.0.113.7']) {
+      const plan = requestPlan(req(0, { ...headers, 'x-liwan-client-ip': address }, path), registry, token, codec)
+      assert.deepEqual([plan.odoo, plan.headers['x-liwan-client-ip']], [false, address], path)
+    }
+    const without = requestPlan(req(0, headers, path), registry, token, codec)
+    assert.deepEqual([without.odoo, 'x-liwan-client-ip' in without.headers], [false, false], path)
   }
-  for (const sibling of ['/api/invitations/find-workspace', '/api/invitations/check/x', '/api/commercial/payment-callbacks'])
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, sibling), registry, token, codec), /forbidden_header/)
-  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
-test('the visitor address header also passes on the three workspace-deletion steps, and on no other commercial route', () => {
-  for (const step of ['request', 'confirm', 'withdraw']) {
-    const path = `/api/commercial/v1/deletion/${step}`
-    assert.equal(requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec).headers['x-liwan-client-ip'], '203.0.113.7')
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
+test('no hop to Odoo carries the visitor address, the integration namespace excepted', () => {
+  const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  const sealed = `session_id=${codec.seal('sid_a', targets[0])}`
+  const browser = { cookie: `__Host-${sealed}` }
+  const hops = [
+    ['/api/v1/me', { ...trusted, cookie: sealed }], ['/api/v1/public/account/x', trusted], ['/api/v1/integrations/x', trusted], ['/web/session/authenticate', trusted],
+    ['/api/v1/admin/tenant-export/7/download', browser], ['/web/binary/company_logo?company=1&v=0123456789ab', browser],
+    ['/web/image/res.company/1/logo/32x32?v=0123456789ab', browser], ['/web/image/hr.employee/1/avatar_128', browser],
+    ['/websocket', { ...browser, upgrade: 'websocket', origin: `https://${targets[0].host}` }],
+  ]
+  for (const [path, headers] of hops) {
+    const plan = requestPlan(req(0, { ...headers, 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
+    assert.deepEqual([plan.odoo, 'x-liwan-client-ip' in plan.headers], [true, false], path)
   }
-  for (const path of ['/api/commercial/v1/deletion', '/api/commercial/v1/deletion/shorten', '/api/commercial/v1/subscription/cancel'])
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec), /forbidden_header/)
+  const integration = requestPlan(req(0, { ...trusted, 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/integration/crm/leads'), registry, token, codec)
+  assert.deepEqual([integration.odoo, integration.headers['x-liwan-client-ip']], [true, '203.0.113.7'])
+})
+test('a visitor address that is not one plain address is refused on the wire, in every spelling of the header, and reaches no hop', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-address-'))
+  const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  const seen = []
+  const backend = http.createServer((request, res) => { seen.push(request.headers); res.end('ok') })
+  const backendUrl = await listen(backend)
+  const guard = createGuard({ registryPath: path, proxyToken: token, prospectHost: 'app.liwan.test', keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close(); rmSync(root, { recursive: true }) })
+  const address = '203.0.113.7'
+  const refused = [
+    ...['', 'not-an-ip', `${address}:443`, '[2001:db8::7]', `${address}, 127.0.0.1`, `${address} 127.0.0.1`, '203.0.113.07', '203.0.113.0/24', 'fe80::1%eth0', `fe80::1%${'a'.repeat(4096)}`, '1'.repeat(4096)]
+      .map(value => ({ 'X-Liwan-Client-Ip': value })),
+    { 'X-Liwan-Client-Ip': [address, address] }, { 'X-LIWAN-CLIENT-IP': [address, '127.0.0.1'] },
+    ...['X_Liwan_Client_Ip', 'x-liwan_client-ip', 'X_LIWAN-CLIENT-IP', 'X-Liwan-Client-Ip-2', 'X-Liwan-Client'].map(name => ({ 'X-Liwan-Client-Ip': address, [name]: '127.0.0.1' })),
+  ]
+  for (const headers of refused) for (const target of ['/api/v1/me', '/dashboard', '/web/image/hr.employee/1/avatar_128']) {
+    const response = await call(url, target, { host: targets[0].host, ...headers })
+    assert.deepEqual([response.status, response.text], [403, 'tenant_boundary_rejected'], `${target} ${JSON.stringify(headers).slice(0, 120)}`)
+  }
+  assert.equal(seen.length, 0)
+  // Any casing of the one real header is the same header.
+  assert.equal((await call(url, '/api/v1/me', { host: targets[0].host, 'X-LIWAN-CLIENT-IP': address })).status, 200)
+  assert.equal(seen.pop()['x-liwan-client-ip'], address)
+  // The common host: a page takes no address, so it answers without one; a lookalike name is refused there as well.
+  for (const value of [address, 'not-an-ip', [address, address]]) {
+    assert.equal((await call(url, '/find-workspace', { host: 'app.liwan.test', 'X-Liwan-Client-Ip': value })).status, 200)
+    assert.equal('x-liwan-client-ip' in seen.pop(), false)
+  }
+  assert.equal((await call(url, '/find-workspace', { host: 'app.liwan.test', X_Liwan_Client_Ip: address })).status, 403)
+  assert.equal(seen.length, 0)
 })
 test('the expected user and company headers pass as plain bounded ids and reach Odoo only on /api/v1/', () => {
   const expected = { 'x-liwan-expected-user-id': '7', 'x-liwan-expected-company-id': '9007199254740991' }
@@ -642,9 +683,11 @@ test('the public host drops client forwarding headers and refuses the other forg
       assert.throws(() => prospectPlan(prospect(url, { ...edge, ...forged }, method), 'app.liwan.test', token), /forbidden_header/, `${url} ${Object.keys(forged)}`)
     }
   }
-  // Each edge address header belongs to its own routes: on any other it is forged.
-  assert.throws(() => prospectPlan(prospect('/payment-done', { 'x-liwan-client-ip': '192.0.2.9' }), 'app.liwan.test', token), /forbidden_header/)
-  assert.throws(() => prospectPlan(prospect('/api/commercial/public/human-check', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
+  // The edge sets the visitor address on every request: a route that takes none drops it and still answers.
+  for (const [url, method] of [['/payment-done', 'GET'], ['/login', 'GET'], ['/_nuxt/entry.abc.js', 'GET'], ['/api/commercial/public/human-check', 'POST']]) {
+    const plan = prospectPlan(prospect(url, { 'x-liwan-client-ip': '192.0.2.9' }, method), 'app.liwan.test', token)
+    assert.deepEqual([plan.path, 'x-liwan-client-ip' in plan.headers], [url, false])
+  }
   // The retired sign-up client header is a forgery everywhere, on the routes that took it before and on the ones that never did.
   for (const [url, method, edge] of [['/api/invitations/find-workspace', 'POST', { 'x-liwan-client-ip': '192.0.2.9' }], ['/api/commercial/public/human-check', 'POST', {}], ['/payment-done', 'GET', {}]]) {
     assert.throws(() => prospectPlan(prospect(url, { ...edge, 'x-liwan-signup-client': '192.0.2.77' }, method), 'app.liwan.test', token), /forbidden_header/, url)
@@ -847,7 +890,7 @@ test('the common host serves the marketing site contact form with the address th
   const form = prospectPlan(prospect(contact, { 'x-liwan-client-ip': '192.0.2.9', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
   assert.equal(form.headers['x-liwan-client-ip'], '192.0.2.9')
   assert.equal(form.headers.cookie, undefined)
-  // The browser's preflight carries no body and needs no address: the edge sets none, and one that arrives anyway is dropped, not refused.
+  // The browser's preflight carries no body and needs no address: the one the edge sets is dropped.
   for (const edge of [{}, { 'x-liwan-client-ip': '192.0.2.9' }]) {
     const preflight = prospectPlan(prospect(contact, { origin: 'https://site.example', ...edge }, 'OPTIONS'), 'app.liwan.test', token)
     assert.equal(preflight.path, contact)
@@ -1052,9 +1095,6 @@ test('the integration key is stripped on every other path and hop shape', () => 
       }
     }
   }
-  // The visitor address stays off every other API path, whatever the hop.
-  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.9' }, '/api/v1/integrations/x'), registry, token, codec), /forbidden_header/)
-  assert.throws(() => requestPlan(req(0, { ...hopTrust, 'x-liwan-client-ip': '203.0.113.9' }, '/api/v1/leads'), registry, token, codec), /forbidden_header/)
 })
 test('a lookalike of the integration namespace is refused and never forwards a key', () => {
   for (const target of ['/api/v1/integration/../auth/x', '/api/v1/integration//x', '/api/v1/integration/%2e%2e/x', '/api/v1/integration/%2F', '/api/v1/integration/x%00', '/api/v1/integration/.', '/api/v1/integration/x\\y',

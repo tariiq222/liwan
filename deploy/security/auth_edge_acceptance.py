@@ -20,6 +20,7 @@ DATABASE = 'liwan_auth_edge_scratch'
 HOST = 'auth-edge.accept.liwan.localhost'  # a `.localhost` name is never public: Caddy signs it from its internal CA
 TENANT_ID = 'auth-edge'
 VENDOR_EMAIL = 'vendor@auth-edge.example.test'
+SESSION_API_BUDGET = 750  # `liwan_api_session` of deploy/stack/Caddyfile, per 15 seconds
 SMTP_SINK = r'''
 import email
 import email.policy
@@ -220,7 +221,7 @@ def main():
                                   'LIWAN_TIKTOK_RELAY_HOST': 'tiktok.' + HOST},
                   'volumes': [str(ROOT / 'deploy/stack/Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:/data']},
     }, 'volumes': {'db': {}, 'odoo': {}, 'caddy': {}}}
-    for peer in ('a', 'b', 'budget', 'mfa'):
+    for peer in ('a', 'b', 'budget', 'forged', 'mfa'):
         stack['services'][peer] = {'image': 'node:22-alpine', 'command': ['node', '-e', 'setInterval(()=>{},1000)'],
                                    'volumes': [str(output) + ':/evidence:ro']}
     compose_file.write_text(json.dumps(stack))
@@ -265,10 +266,10 @@ def main():
         result['tls_ready_attempts'] = wait_for(('exec', '-T', 'proxy', 'test', '-f', '/data/caddy/pki/authorities/local/root.crt'))
         compose('cp', 'proxy:/data/caddy/pki/authorities/local/root.crt', str(output / 'root.crt'))
         peers = {}
-        for peer in ('a', 'b', 'budget', 'mfa', 'guard'):
+        for peer in ('a', 'b', 'budget', 'forged', 'mfa', 'guard'):
             info = json.loads(run(['docker', 'inspect', compose('ps', '-q', peer).strip()]))[0]
             peers[peer] = next(iter(info['NetworkSettings']['Networks'].values()))['IPAddress']
-        if len({peers[peer] for peer in ('a', 'b', 'budget', 'mfa')}) != 4:
+        if len({peers[peer] for peer in ('a', 'b', 'budget', 'forged', 'mfa')}) != 5:
             raise RuntimeError('independent peers were not allocated')
 
         # Forwarding headers a client sends never reach the guard, web or Odoo: Odoo logs the guard's address, never a claimed one.
@@ -297,6 +298,23 @@ def main():
         check('aggregate_twenty_and_spoofed_aliases', 429 not in codes[:20] and codes[20:] == [429] * len(aliases), codes)
         codes = [r['status'] for r in request('budget', [{'path': path} for path in ['/login', '/web/health', '/web/session/get_session_info']])]
         check('noncredential_probes_not_auth_limited', 429 not in codes[:2], codes)
+
+        # The edge routes a forged session cookie to the signed-in budget, and that is all it wins: the guard refuses every
+        # admitted request (one audit line each, written instead of forwarding it) and the edge refuses the rest.
+        def refused_by_guard():
+            return len(re.findall(r'"event":"tenant_boundary_rejected".*"path":"/api/v1/me"', compose('logs', '--no-color', 'guard')))
+
+        def odoo_api_calls():
+            return len(re.findall(r'"[A-Z]+ /api/v1/', compose('logs', '--no-color', 'odoo')))
+
+        audited, served = refused_by_guard(), odoo_api_calls()
+        flood = [{'path': '/api/v1/me', 'headers': {'Cookie': '__Host-session_id=forged.forged'}}] * (SESSION_API_BUDGET + 1)
+        codes = [r['status'] for r in request('forged', [*flood, {'path': '/api/v1/me'}])]
+        evidence = {'first': codes[0], 'over_budget': codes[-2], 'without_cookie': codes[-1],
+                    'guard_refusals': refused_by_guard() - audited, 'odoo_api_calls': odoo_api_calls() - served}
+        check('forged_session_cookie_dies_at_the_guard',
+              codes == [403] * SESSION_API_BUDGET + [429, 401]
+              and evidence['guard_refusals'] == SESSION_API_BUDGET and evidence['odoo_api_calls'] == 0, evidence)
 
         result['mail_ready_attempts'] = wait_for(('exec', '-T', 'mfa', 'node', '-e',
             "fetch('http://mail:8025/').then(()=>process.exit(0),()=>process.exit(1))"))

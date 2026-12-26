@@ -7,10 +7,10 @@
 // keeps the conversation reads and gets exactly one area capability, never channel administration.
 // `mock_caps=ops_desk` ADDS the staff reads of Operations, the Support Desk and Appointments to whichever identity the
 // request already has (an opt-in grant for the audit's three staff screens, never a default change).
+// `mock_caps=sales_subscriptions` ADDS the Subscriptions rights and feature a quotation's subscription terms need.
 const WRITE = /\.(manage|archive|grant)$/
 const PAYROLL = /^hr\.payroll\./
 const INBOX_AGENT = /^inbox\.conversations\.(read|reply)$/
-const OPS_DESK_COOKIE = /(?:^|;\s*)mock_caps=ops_desk(?:;|$)/
 // What those three screens read: the request, monitoring and process lists; the ticket queue and its merge;
 // the staff bookings and the types their filter offers.
 const OPS_DESK_CAPABILITIES = [
@@ -20,14 +20,18 @@ const OPS_DESK_CAPABILITIES = [
 ]
 // Their plan features; Operations is a base application and carries none.
 const OPS_DESK_FEATURES = ['helpdesk.enabled', 'appointments.enabled']
+const OPT_IN_GRANTS = {
+  ops_desk: { capabilities: OPS_DESK_CAPABILITIES, features: OPS_DESK_FEATURES, modules: ['liwan_operations', 'liwan_helpdesk', 'liwan_appointments'] },
+  sales_subscriptions: { capabilities: ['subscriptions.read', 'subscriptions.manage'], features: ['subscriptions.enabled'], modules: ['liwan_subscriptions'] },
+}
 
 /**
- * The opt-in staff grant: `mock_caps=ops_desk` adds the capabilities and plan features of the three staff screens.
+ * The opt-in grant `mock_caps=<name>` asks for: capabilities, plan features and modules added to the identity.
  * Null for every other request, so the default identity, its navigation and the permission specs stay as they are.
  */
-export function opsDeskForRequest(cookieHeader) {
-  if (!OPS_DESK_COOKIE.test(cookieHeader ?? '')) return null
-  return { capabilities: OPS_DESK_CAPABILITIES, features: OPS_DESK_FEATURES }
+export function optInGrantForRequest(cookieHeader) {
+  const name = /(?:^|;\s*)mock_caps=(ops_desk|sales_subscriptions)(?:;|$)/.exec(cookieHeader ?? '')?.[1]
+  return name ? OPT_IN_GRANTS[name] : null
 }
 
 export function capabilitiesForRequest(cookieHeader, all) {
@@ -49,9 +53,9 @@ export function capabilitiesForRequest(cookieHeader, all) {
   if (inboxAutomation) {
     kept = kept.filter(capability => !capability.startsWith('inbox.') || INBOX_AGENT.test(capability) || capability === 'inbox.automation.manage')
   }
-  // The staff grant is added last, so it holds whether or not the request also carries a drop.
-  const opsDesk = opsDeskForRequest(cookie)
-  if (opsDesk) kept = [...new Set([...kept, ...opsDesk.capabilities])]
+  // The opt-in grant is added last, so it holds whether or not the request also carries a drop.
+  const grant = optInGrantForRequest(cookie)
+  if (grant) kept = [...new Set([...kept, ...grant.capabilities])]
   return reader ? kept.filter(capability => !WRITE.test(capability)) : kept
 }
 

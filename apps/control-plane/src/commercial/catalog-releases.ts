@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { catalogApplicationsFromSolution, catalogDigest } from '@liwan/commercial-contracts/server'
 import { catalogReleaseViewSchema, type CatalogRelease, type CatalogReleaseView } from '@liwan/commercial-contracts'
+import type { BillingSourceMapping } from '../billing-source/mapping.js'
+import { assertModulesListed } from '../billing-source/publication-gate.js'
 import { transaction } from '../db.js'
 import { audit, CommercialHttpError, iso, type CommercialActor } from './lifecycle.js'
 
@@ -26,7 +28,11 @@ export async function latestPublishedRelease(pool: Pool | { query: Pool['query']
   return r.rows[0] ? view(r.rows[0]) as unknown as CatalogRelease : null
 }
 const ZERO = '00000000-0000-4000-8000-000000000000'
-export async function createRelease(pool: Pool, actor: CommercialActor, input: { catalog_version: string; reason: string }) {
+/**
+ * Creates the release of a published catalog version, or returns the one it has. The tenants of the billing source are compiled
+ * against the newest release, so one that closes a capability they run with is refused here (`assertModulesListed`).
+ */
+export async function createRelease(pool: Pool, actor: CommercialActor, input: { catalog_version: string; reason: string }, mapping: BillingSourceMapping | undefined) {
   return transaction(pool, async client => {
     const existing = await client.query('SELECT * FROM catalog_releases WHERE catalog_version=$1', [input.catalog_version])
     if (existing.rowCount) return { created: false, release: view(existing.rows[0]) }
@@ -34,6 +40,7 @@ export async function createRelease(pool: Pool, actor: CommercialActor, input: {
     if (!src.rowCount) throw new CommercialHttpError('published_catalog_missing', 422, 'catalog_version')
     const { source_sha256, solution } = src.rows[0]
     const applications = catalogApplicationsFromSolution(solution, input.catalog_version)
+    await assertModulesListed(client, (await latestPublishedRelease(client))?.applications ?? [], applications, mapping)
     const base_modules = [...new Set<string>(solution.base_modules ?? [])].sort()
     // Deterministic artifact digest over normalized content, independent of the row id.
     const artifact = catalogDigest({ id: ZERO, version: input.catalog_version, source_digest: source_sha256, artifact_digest: source_sha256, base_modules, applications })

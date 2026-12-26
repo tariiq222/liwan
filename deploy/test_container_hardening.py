@@ -185,6 +185,17 @@ class TestProxyAdmissionSettings(unittest.TestCase):
             f'NUXT_ODOO_POOL_{pool.upper()}_{limit}' for pool in pools for limit in ('ACTIVE', 'QUEUED')})
 
 
+class TestSessionBudgetKey(unittest.TestCase):
+    def test_no_compose_file_names_the_per_session_request_budget_key(self):
+        for path in COMPOSE_FILES:
+            with self.subTest(compose=str(path.relative_to(ROOT))):
+                self.assertNotIn(
+                    stack_render.SESSION_BUDGET_KEY, path.read_text(encoding='utf-8'),
+                    'the deployed per-session request budget is fixed: only test stacks without an edge raise it, '
+                    'so no compose file may pass the key to a container',
+                )
+
+
 class TestBoundedLogs(unittest.TestCase):
     def test_every_service_of_the_stack_rotates_its_json_file_logs(self):
         for shape in STACK_SHAPES:

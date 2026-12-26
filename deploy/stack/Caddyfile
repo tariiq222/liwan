@@ -1,7 +1,7 @@
 # Shared opt-in; requires deploy/proxy/Dockerfile with pinned caddy-ratelimit.
 # Only this proxy publishes ports (compose binds them from LIWAN_EDGE_BIND and the two port variables).
 #
-# Real client address. `{client_ip}` keys every rate-limit zone and feeds the invitation, payment-return, contact and demo headers below.
+# Real client address. `{client_ip}` keys every rate-limit zone and is the `X-Liwan-Client-Ip` header of every request to the guard.
 # By default no proxy is trusted, so it is the socket peer and no header can change it. When an outer edge terminates
 # TLS in front of this proxy (the Openship edge on the staging host), `LIWAN_TRUSTED_PROXIES` names that edge as seen
 # from inside the container (the `edge` network gateway, see deploy/stack/compose.yml) and the client is read
@@ -86,25 +86,16 @@
 	respond @nominatedRouting 403
 }
 
+# "This request carries the browser's session cookie": at least one character of value under the prefixed name the guard reads
+# (HOST_PREFIX in deploy/shared/guard.mjs), on any `Cookie` line. It chooses the `/api/v1` budget and proves nothing: the edge has no
+# key to verify the sealed value, the guard does that. One snippet for both zones, so a request has the cookie for both or for neither.
+(session_cookie) {
+	header_regexp Cookie "(^|;)\s*__Host-session_id=[^;\s]"
+}
+
 # The edge every guarded host gets: tenant hosts and restore hosts alike, so a restored copy is throttled,
 # checked and forwarded exactly like a tenant and gains no route of its own (the guard decides the rest).
 (guarded_site) {
-	@invitationCheck path /api/invitations/check
-	@invitationAccept path /api/invitations/accept
-	@paymentReturn path /api/commercial/payment-callback
-	@workspaceLookup path /api/invitations/find-workspace
-	# The form's POST alone carries the address; its CORS preflight carries none.
-	@publicContact {
-		path /api/commercial/public/contact
-		method POST
-	}
-	@tenantDeletion path /api/commercial/v1/deletion/request /api/commercial/v1/deletion/confirm /api/commercial/v1/deletion/withdraw
-	# The integration API (singular; `/api/v1/integrations/` is the session settings API): servers and browsers on other origins send an
-	# integration key as `Authorization: Bearer` and no cookie. The edge strips neither the key nor `Origin`; it only adds the address.
-	@integrationApi path /api/v1/integration/*
-	# The site's demo form on the common host, and the entry and quote request inside a demo workspace (the guard decides which host serves
-	# which, and drops the address from a CORS preflight).
-	@demoApi path /api/commercial/demo/*
 	route {
 		import refuse_forged_routing
 		# The signed release proof of every commit this environment served (deploy/release/proof.py): static files under a
@@ -141,7 +132,7 @@
 				ipv6_prefix 64
 			}
 			# A provider webhook arrives in bursts from a few addresses after an outage, and a 429 would
-			# delay or lose deliveries Meta and TikTok retry: its own budget, kept out of the UI's 300.
+			# delay or lose deliveries Meta and TikTok retry: its own budget, kept out of the UI's.
 			# The shared edge reaches Odoo directly (no TikTok relay route here), so a relayed delivery
 			# lands on /api/v1/inbox/hooks/tiktok like any other hook and gets this zone too.
 			zone liwan_provider_hook {
@@ -166,7 +157,7 @@
 			}
 			# The integration API: anonymous browser submissions and servers behind one address. The per-key limit lives in Odoo
 			# (5 a minute for a publishable key, up to 600 for a server key); this is the coarse outer bound, above the largest
-			# per-key limit, and a separate zone keeps that traffic out of the signed-in staff's 300 behind the same NAT.
+			# per-key limit, and a separate zone keeps that traffic out of the budgets of the staff behind the same NAT.
 			zone liwan_integration {
 				match {
 					path /api/v1/integration/*
@@ -176,14 +167,37 @@
 				window 1m
 				ipv6_prefix 64
 			}
+			# Calls without the session cookie, and with or without it the paths that never pass the web server's session check: the public
+			# and branding paths, where nothing reads a session, and the export file, which the guard sends straight to Odoo. The cookie must
+			# not buy them the larger budget below.
 			zone liwan_api {
 				match {
 					path /api/v1/*
 					not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/inbox/hooks/* /api/v1/integration/*
+					not {
+						import session_cookie
+					}
+				}
+				match {
+					path /api/v1/public/* /api/v1/branding /api/v1/branding/ /api/v1/admin/tenant-export/*
+					not path /api/v1/public/account/* /api/v1/public/appointments/*
 				}
 				key {client_ip}
 				events 300
 				window 1m
+				ipv6_prefix 64
+			}
+			# Signed-in browsers: an office shares one address, so this is 50 agents at 60 calls a minute each. The short window
+			# keeps the module's memory per address small (it stores one timestamp per event). See deploy/security/edge-rate-limit.md.
+			zone liwan_api_session {
+				match {
+					path /api/v1/*
+					not path /api/v1/auth/* /api/v1/public/* /api/v1/inbox/hooks/* /api/v1/integration/* /api/v1/branding /api/v1/branding/ /api/v1/admin/tenant-export/*
+					import session_cookie
+				}
+				key {client_ip}
+				events 750
+				window 15s
 				ipv6_prefix 64
 			}
 			# An invited requester's token routes have no session to throttle: their own budget.
@@ -266,14 +280,9 @@
 		# compresses what the guard returns; by default it only touches compressible content types, so images and responses
 		# that are already encoded pass through, and an upgraded connection such as `/websocket` is not affected.
 		encode zstd gzip
-		request_header @invitationCheck X-Liwan-Client-Ip {client_ip}
-		request_header @invitationAccept X-Liwan-Client-Ip {client_ip}
-		request_header @paymentReturn X-Liwan-Client-Ip {client_ip}
-		request_header @workspaceLookup X-Liwan-Client-Ip {client_ip}
-		request_header @publicContact X-Liwan-Client-Ip {client_ip}
-		request_header @tenantDeletion X-Liwan-Client-Ip {client_ip}
-		request_header @integrationApi X-Liwan-Client-Ip {client_ip}
-		request_header @demoApi X-Liwan-Client-Ip {client_ip}
+		# The guard gets the visitor address on every request and passes it to the web server, which keys its session-check budget on it.
+		# A client's own copy was refused above; this write is the only source of the header.
+		request_header X-Liwan-Client-Ip {client_ip}
 		reverse_proxy guard:8080 {
 			header_up -X-Forwarded-For
 			header_up -X-Forwarded-Host

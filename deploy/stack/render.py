@@ -51,8 +51,10 @@ CAPACITY_KEYS = frozenset({
     odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY,
     odoo_sizing.PROXY_GOMEMLIMIT_KEY,
 })
-CAPACITY_KEY_MENTION = re.compile(
-    rf'(?<![A-Za-z0-9_])({CAPACITY_KEY_PREFIX}[A-Za-z0-9_]*|{"|".join(sorted(CAPACITY_KEYS))})(?![A-Za-z0-9_])'
+# The web server's own default is what a deployment runs with; only test stacks without an edge raise it.
+SESSION_BUDGET_KEY = 'NUXT_SESSION_BUDGET_PER_MINUTE'
+REFUSED_KEY_MENTION = re.compile(
+    rf'(?<![A-Za-z0-9_])({CAPACITY_KEY_PREFIX}[A-Za-z0-9_]*|{"|".join(sorted(CAPACITY_KEYS | {SESSION_BUDGET_KEY}))})(?![A-Za-z0-9_])'
 )
 FEEDBACK_INTAKE_URL = 'NUXT_FEEDBACK_INTAKE_URL'
 PLATFORM_CENTER_CONTROL_URL = 'NUXT_PLATFORM_CENTER_CONTROL_URL'
@@ -220,49 +222,55 @@ def is_capacity_key(name: str) -> bool:
     return name.startswith(CAPACITY_KEY_PREFIX) or name in CAPACITY_KEYS
 
 
-def check_capacity_keys(env: dict[str, str]) -> None:
-    """Refuse any capacity key set in an environment env file: capacity keys come from ``deploy/odoo_sizing.py`` only,
-    and the release passes the shared env file after ``sizing.env`` so a hand-set value would silently win."""
-    forbidden = sorted(name for name in env if is_capacity_key(name))
-    if forbidden:
-        raise StackError(
-            f'capacity keys come from deploy/odoo_sizing.py and must not be set in an env file: '
-            f'{", ".join(forbidden)}'
-        )
+def refusals(names) -> list[tuple[str, str]]:
+    """Why each refused key among ``names`` may not be set: ``(reason, its keys)`` for every reason that applies."""
+    reasons = (
+        ('capacity keys come from deploy/odoo_sizing.py', sorted(name for name in names if is_capacity_key(name))),
+        ('the per-session request budget is fixed in the web server', sorted(name for name in names if name == SESSION_BUDGET_KEY)),
+    )
+    return [(reason, ', '.join(keys)) for reason, keys in reasons if keys]
 
 
-def check_raw_capacity_keys(text: str) -> None:
-    """Refuse a capacity key named outside a plain comment line (including forms Compose reads and ``parse_env_text``
+def check_refused_keys(env: dict[str, str]) -> None:
+    """Refuse any capacity key and the session budget key set in an environment env file: capacity keys come from
+    ``deploy/odoo_sizing.py`` only, and the release passes the shared env file after ``sizing.env`` so a hand-set value
+    would silently win."""
+    refused = refusals(env)
+    if refused:
+        raise StackError('; '.join(f'{reason} and must not be set in an env file: {keys}' for reason, keys in refused))
+
+
+def check_raw_refused_keys(text: str) -> None:
+    """Refuse such a key named outside a plain comment line (including forms Compose reads and ``parse_env_text``
     does not: ``export``, a colon, a BOM, a comment line with a quote before the key that could close a value above,
     or an inline comment after a value). Plain comment lines without a quote before the key may mention a key."""
     found: set[str] = set()
     for line in text.split('\n'):
-        matches = CAPACITY_KEY_MENTION.findall(line)
+        matches = REFUSED_KEY_MENTION.findall(line)
         if not matches:
             continue
         if len(line.splitlines()) == 1 and re.match(r'[ \t]*#', line):
-            first = CAPACITY_KEY_MENTION.search(line)
+            first = REFUSED_KEY_MENTION.search(line)
             if first and not re.search(r'["\']', line[:first.start()]):
                 continue
         found.update(matches)
-    if found:
-        raise StackError(
-            f'capacity keys come from deploy/odoo_sizing.py and may be named in an env file only on a plain comment line: '
-            f'{", ".join(sorted(found))}'
-        )
+    refused = refusals(found)
+    if refused:
+        raise StackError('; '.join(f'{reason} and may be named in an env file only on a plain comment line: {keys}'
+                                   for reason, keys in refused))
 
 
 def _read_environment_env(*paths: Path) -> dict[str, str]:
-    """Read environment env files and refuse capacity keys in both raw Compose syntax and parsed keys."""
+    """Read environment env files and refuse the keys they may not set, in both raw Compose syntax and parsed keys."""
     for path in paths:
-        check_raw_capacity_keys(Path(path).read_bytes().decode('utf-8'))
+        check_raw_refused_keys(Path(path).read_bytes().decode('utf-8'))
     env = read_env(*paths)
-    check_capacity_keys(env)
+    check_refused_keys(env)
     return env
 
 
 def render_stack(env: dict[str, str]) -> str:
-    check_capacity_keys(env)
+    check_refused_keys(env)
     web_egress_hosts(env)
     check_platform_site(env)
     return render_template((STACK / 'compose.yml').read_text(encoding='utf-8'), toggles_of(env))
@@ -273,7 +281,7 @@ def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
     from ``LIWAN_TENANT_CAPACITY``; ``LIWAN_SIZING_SERVICES`` names the optional containers the plan reserves (tiktok, tenant-storage, restore);
     without any key the plan's own default applies. A box that cannot serve that many
     tenants is refused here by name: a plan that quietly serves fewer than the declared capacity is a lie to the customer."""
-    check_capacity_keys(env)
+    check_refused_keys(env)
     try:
         tenants = pools.capacity(env)
         plan = odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants,
