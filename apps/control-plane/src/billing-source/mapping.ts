@@ -64,6 +64,13 @@ export type LineChoice = { app: string | null; options: readonly string[] | unde
 export type MappedLines = { apps: string[]; choices: LineChoice[]; users: number; storageMb: number; extraBranches: number }
 export type LineMapping = { mapped: MappedLines; unmapped: string[] }
 
+/** The union of the options of each application's lines. An application none of whose lines carries options has no entry: it is granted whole. */
+export function optionsByApp(lines: readonly LineChoice[]): Map<string, string[]> {
+  const chosen = new Map<string, string[]>()
+  for (const { app, options } of lines) if (app !== null && options) chosen.set(app, [...chosen.get(app) ?? [], ...options])
+  return chosen
+}
+
 type Line = SubscriptionSnapshot['lines'][number]
 
 /**

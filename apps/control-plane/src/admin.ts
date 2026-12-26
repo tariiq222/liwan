@@ -35,7 +35,8 @@ async function recordCatalogSyncFailed(version: string, error: unknown): Promise
     : typeof (error as { code?: unknown } | null)?.code === 'string'
       ? String((error as { code: string }).code)
       : (error instanceof Error ? error.message : 'catalog_sync_failed').slice(0, 200)
-  const affectedCount = error instanceof CatalogGateError ? error.affected_count : 0
+  const affectedCount = error instanceof CatalogGateError ? error.affected_count
+    : error instanceof CommercialHttpError ? error.issues[0]?.affected_count ?? 0 : 0
   const safeCode = code || 'catalog_sync_failed'
   await pool.query(
     'INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
@@ -172,7 +173,7 @@ try {
               await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), 'operator', 'catalog.publish', rowId, whyReason])
             }
           })
-          const r = await createRelease(pool, { issuer: 'operator', actorUid: 0 }, { catalog_version: version, reason: whyReason })
+          const r = await createRelease(pool, { issuer: 'operator', actorUid: 0 }, { catalog_version: version, reason: whyReason }, config.billingSource?.mapping)
           const push = await pushCatalogEntitlement(pool, r.release)
           process.stdout.write(`${JSON.stringify({ status: 'synced', version, release_id: r.release.id, pushed: push.pushed, failed: push.failed })}\n`)
         }

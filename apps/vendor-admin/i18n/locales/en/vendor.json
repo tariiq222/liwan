@@ -1392,6 +1392,7 @@
         "catalog_feature_removed": "This applications release removes a feature still selected by a published add-on or granted on an active subscription. Restore the feature in the release before publishing.",
         "catalog_limit_removed": "This applications release removes a limit key still referenced by a published plan, a published add-on, or an active subscription. Keep the limit key in the release before publishing.",
         "catalog_limit_below_usage": "This applications release lowers a limit ceiling below a tenant's current usage, or fresh usage data is unavailable for an affected tenant. Refresh usage or raise the ceiling before publishing.",
+        "module_declaration_blocked": "The release was refused: it turns a feature some subscriptions already use into a module their choice does not list, so they would lose it. Send those subscriptions' choice with the module first, then create the release.",
         "receipt_in_use": "This receipt file already supports another transfer. Attach the receipt of this transfer.",
         "receipt_content_mismatch": "The file does not match its type. Choose the original PDF, JPEG or PNG receipt.",
         "receipt_type_unsupported": "Only PDF, JPEG and PNG receipts are accepted.",

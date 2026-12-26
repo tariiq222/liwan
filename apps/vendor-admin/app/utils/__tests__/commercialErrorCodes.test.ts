@@ -54,6 +54,11 @@ describe('commercial error codes', () => {
     for (const code of ['tenant_retiring', 'invitation_accepted', 'tenant_hosted_elsewhere', 'not_ready']) expect(commercialErrorKey({ data: { code } }), code).toBe(`vendor.pricing.errors.${code}`)
   })
 
+  it('names the refusal of a release that declares a module some subscriptions have not listed', () => {
+    const refusal = { code: 'module_declaration_blocked', affected_count: 2, detail: { app: 'people', feature: 'hr.leave', subscriptions: '2' } }
+    expect(commercialErrorKey({ status: 422, data: refusal })).toBe('vendor.pricing.errors.module_declaration_blocked')
+  })
+
   it('has a non-empty message for each mapped key in both languages, with identical key sets', async () => {
     const en = (await import('../../../i18n/locales/en/vendor.json')).default as VendorLocales
     const ar = (await import('../../../i18n/locales/ar/vendor.json')).default as VendorLocales
