@@ -593,7 +593,7 @@ class IntakeSharedCustomerTest(IntakeCase):
         })
         manager = new_test_user(self.env, login='scoped_key_manager', password='scoped_key_manager_pass_123', groups='liwan_core.group_employee')
         self.env['liwan.access.service']._liwan_replace_assignments(manager, [{'role_id': role.id, 'company_id': self.company.id}])
-        self.login(manager)
+        self.as_user(manager)
         route = '/api/v1/integrations/key-scopes/helpdesk.tickets.create/customer-options'
         response = self.api('GET', route + '?q=Picker')
         self.assertEqual(response.status_code, 200, response.text)
@@ -602,8 +602,8 @@ class IntakeSharedCustomerTest(IntakeCase):
         self.assertEqual(self.api('GET', '/api/v1/customers/pick').status_code, 403)
         payload = {'name': 'Shared API key', 'kind': 'secret', 'scopes': [SCOPE],
                    'bound_record': {'model': INTAKE_MODEL, 'id': self.intake.id}, 'customer_id': shared.id}
-        self.assertEqual(self.api('POST', '/api/v1/integrations/keys', payload).status_code, 201)
+        self.assertEqual(self.api('POST', '/api/v1/integrations/keys', json=payload).status_code, 201)
         for customer in (private, archived, foreign):
-            self.assertEqual(self.api('POST', '/api/v1/integrations/keys', {**payload, 'customer_id': customer.id}).status_code, 422)
+            self.assertEqual(self.api('POST', '/api/v1/integrations/keys', json={**payload, 'customer_id': customer.id}).status_code, 422)
         set_feature(self, 'helpdesk.enabled', False)
         self.assertEqual(self.api('GET', route).status_code, 404)
