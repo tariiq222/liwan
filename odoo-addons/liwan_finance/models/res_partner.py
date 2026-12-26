@@ -98,6 +98,7 @@ class ResPartner(models.Model):
                     booked.with_context(**HEADER_ONLY_CONTEXT).write(vals)
             if 'partner_id' in addresses:
                 group._liwan_redirect_payment_reminders()
+                group._liwan_redirect_customer_mail()
 
     @api.model
     def _liwan_booked_customer(self, move):

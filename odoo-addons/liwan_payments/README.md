@@ -568,6 +568,12 @@ localization each carries the ZATCA reason "cancellation". A partial credit note
 rounding cent says so in the order's chatter. Release gate: an accountant reviews partial credit notes before
 the first release (spec 6.4).
 
+## Mail of a document
+
+`models/account_move.py` declares the hooks through which an application mails an invoice or a credit note to its customer
+and reads how that mail stands: `_liwan_mail_to_customer`, `_liwan_mail_delivery` and `_liwan_redirect_customer_mail`. Their
+docstrings are the contract. This addon sends nothing; `liwan_payments_notify` fills them. `_liwan_pdf_filename` names the PDF.
+
 ## Install footprint
 
 `sale` brings the stock modules that auto-install with it and the applications already present:
