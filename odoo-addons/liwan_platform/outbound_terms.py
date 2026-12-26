@@ -13,7 +13,7 @@ holds the cases both are tested against. How a term is found:
 * An Arabic word takes the prefixes, the number, case and verb endings and the pronoun suffixes. A final ة, ى or ء changes
   before a suffix as Arabic writes it. An English word takes a plural s or es; any other form is listed.
 * Between the words of a term may stand spaces, punctuation and line breaks, never the end of a sentence. Between those of an
-  Arabic term may also stand up to two other words, since Arabic names the person there: «حالة أحمد الصحية».
+  Arabic term may also stand up to three other words, since Arabic names the person there: «ملف الموظف أحمد العتيبي الطبي».
 * An invisible character (zero-width space or joiner, direction mark) may stand inside a word or in place of the space between
   two: the text is read both ways, and a term found in either reading counts.
 * A term that lies whole inside an ordinary phrase of the list, with only spaces between the words of the phrase, is no term.
@@ -31,6 +31,7 @@ from pathlib import Path
 from .outbound_scan import _replace_spans, withhold_text
 
 MARKER = '[sensitive text withheld]'
+_MARKER_WORDS = MARKER.strip('[]')
 _TERMS_FILE = Path(__file__).parent / 'data' / 'sensitive_terms.json'
 
 _LETTER = r'[^\W\d_]'
@@ -69,7 +70,7 @@ _SIGN = f'[{_SPACED}{_APART}{_STOPPED}]'
 # What may stand between two words of an ordinary phrase, of an English term and of an Arabic term.
 _BETWEEN_ORDINARY = f'{_SPACED}+'
 _BETWEEN_ENGLISH = f'[{_SPACED}{_APART}]+'
-_BETWEEN_ARABIC = f'{_BETWEEN_ENGLISH}(?:[^{_SPACED}{_APART}{_STOPPED}]+{_BETWEEN_ENGLISH}){{0,2}}'
+_BETWEEN_ARABIC = f'{_BETWEEN_ENGLISH}(?:[^{_SPACED}{_APART}{_STOPPED}]+{_BETWEEN_ENGLISH}){{0,3}}'
 
 _PREFIX = '(?:[وف]?(?:لل|[بكل]?(?:ال)?))'
 _PRONOUN = '(?:هما|كما|ها|هم|هن|كم|كن|نا|ي|ك|ه)'
@@ -145,7 +146,8 @@ def _term_spans(text, word_shape):
         parts.append(part)
         length += len(part)
         previous = word.end()
-    line = ''.join(parts)
+    # No term reaches across a sentence already withheld: its marker may hold fewer words than the sentence did.
+    line = ''.join(parts).replace(_MARKER_WORDS, _STOPPED.ljust(len(_MARKER_WORDS), '0'))
     ordinary = [(match.start(), match.end(1)) for match in _ORDINARY.finditer(line)]
     spans = []
     passed = ordinary_end = 0

@@ -43,7 +43,8 @@ const SIGN = `[${SPACED}${APART}${STOPPED}]`
 // What may stand between two words of an ordinary phrase, of an English term and of an Arabic term.
 const BETWEEN_ORDINARY = `${SPACED}+`
 const BETWEEN_ENGLISH = `[${SPACED}${APART}]+`
-const BETWEEN_ARABIC = `${BETWEEN_ENGLISH}(?:[^${SPACED}${APART}${STOPPED}]+${BETWEEN_ENGLISH}){0,2}`
+const BETWEEN_ARABIC = `${BETWEEN_ENGLISH}(?:[^${SPACED}${APART}${STOPPED}]+${BETWEEN_ENGLISH}){0,3}`
+const MARKER_WORDS = SENTENCE_WITHHELD.slice(1, -1)
 // What an issued token reads as, whatever its payload: one word that no term holds.
 const ISSUED_WORD = '0'
 
@@ -133,7 +134,8 @@ function termSpans(text: string, issued: Span[], wordShape: RegExp): Span[] {
     length += part.length
     previous = end
   }
-  const line = parts.join('')
+  // No term reaches across a sentence already withheld: its marker may hold fewer words than the sentence did.
+  const line = parts.join('').replaceAll(MARKER_WORDS, STOPPED.padEnd(MARKER_WORDS.length, '0'))
   const ordinary = phraseSpans(line, ORDINARY)
   let passed = 0
   let ordinaryEnd = 0
