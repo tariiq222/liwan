@@ -5,6 +5,7 @@ import { attentionSchema } from '@liwan/commercial-contracts'
 import { routesB } from '../commercial/routes-b.js'
 import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
+import { foundedWorkspace } from './helpers/founded-workspace.js'
 
 const BILLING = ['vendor.read', 'vendor.billing.manage'] as any[]
 const suite = url ? describe : describe.skip
@@ -328,6 +329,19 @@ suite('vendor attention list on PostgreSQL', () => {
       expect(reviewKinds((await get(BILLING)).items)).toEqual(expect.arrayContaining(['attempt_needs_review', 'card_charge_refused: invalid_request', 'amount_mismatch']))
       expect(reviewKinds((await get(['vendor.read'])).items)).toEqual([])
     })
+  })
+
+  it('lists a founded customer whose first invitation could not be issued, until one is issued, and never as setup required', async () => {
+    const before = (await get(BILLING)).counts.setup_required
+    const failed = await foundedWorkspace(pool, `${tag} founded`, { delivered: true })
+    const calm = await foundedWorkspace(pool, `${tag} founded calm`, { delivered: true })
+    for (const dedupe of ['first-activation', 'again']) await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'invitation.issue',$2,$3,$4,'failed',now())",
+      [randomUUID(), failed.tenant, dedupe, JSON.stringify({ tenant_id: failed.tenant, error: 'not_ready' })])
+    expect((await get(BILLING, failed.customer)).items).toEqual([expect.objectContaining({ kind: 'invitation_failed', customer_id: failed.customer, tenant_id: failed.tenant, name: `${tag} founded`, detail: null })])
+    expect((await get(BILLING, calm.customer)).items).toEqual([])
+    expect((await get(BILLING)).counts.setup_required).toBe(before)
+    await invitation(failed.customer, failed.tenant, 'queued', 0, false, failed.login)
+    expect((await get(BILLING, failed.customer)).items).toEqual([])
   })
 
   describe('a quarantined onboarding', () => {

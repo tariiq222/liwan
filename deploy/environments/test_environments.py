@@ -433,6 +433,25 @@ class EnvironmentTemplates(unittest.TestCase):
                 self.assertNotIn('LIWAN_TENANT_CAPACITY', values)
                 self.assertRegex(template.read_text(encoding='utf-8'), r'(?m)^# LIWAN_TENANT_CAPACITY=$')
 
+    def test_capacity_keys_are_absent_from_templates_and_refusal_is_documented(self):
+        readme = (ENVIRONMENTS / 'README.md').read_text(encoding='utf-8')
+        self.assertNotIn('concurrency pools', readme)
+        for phrase in ('NUXT_ODOO_POOL_*', 'NUXT_ODOO_MAX_CONCURRENCY', 'NUXT_SESSION_CHECK_CONCURRENCY',
+                       'deploy/stack/render.py', 'refuses'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, readme)
+        for template in sorted(ENVIRONMENTS.glob('*.env.example')):
+            values = parse_env(template)
+            with self.subTest(template=template.name):
+                self.assertEqual([], [key for key in values if stack_render.is_capacity_key(key)])
+        for name in ('staging', 'production'):
+            sizing = stack_render.sizing_variables(self.values[name])
+            with self.subTest(environment=name):
+                self.assertEqual(sizing[odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY], '7')
+                self.assertEqual(sizing[odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY], '112')
+                self.assertEqual(sizing[odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY], '4')
+                self.assertEqual(sizing['LIWAN_GUARD_MEM_LIMIT'], '384m')
+
 
 if __name__ == '__main__':
     unittest.main()

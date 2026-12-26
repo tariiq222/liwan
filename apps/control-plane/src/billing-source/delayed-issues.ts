@@ -10,9 +10,9 @@ import { PULL_ISSUE_SUBJECT, type PullFeed } from './pull.js'
 type Detail = Record<string, string | number>
 type Fact = { subject: string; due: boolean; detail: Detail }
 
-/** These holds never open `subscription_held` here: `other_source` is the design, `unmapped_code` and `delivery_failed` have an issue of their
- * own and `compile_refused` opens its issue (with the compiler's code) at once, in evaluate.ts. */
-const HOLDS_WITHOUT_ALERT = ['other_source', 'unmapped_code', 'delivery_failed', 'compile_refused']
+/** These holds never open `subscription_held` here: `other_source` is the design, `unmapped_code`, `delivery_failed`, `founding_held` and
+ * `founding_failed` have an issue of their own and `compile_refused` opens its issue (with the compiler's code) at once, in evaluate.ts. */
+const HOLDS_WITHOUT_ALERT = ['other_source', 'unmapped_code', 'delivery_failed', 'compile_refused', 'founding_held', 'founding_failed']
 
 async function sync(pool: Pool, kind: IssueKind, facts: Fact[]): Promise<void> {
   for (const fact of facts) if (fact.due) await openIssue(pool, { kind, subject: fact.subject, detail: fact.detail })

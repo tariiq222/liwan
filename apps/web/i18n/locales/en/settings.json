@@ -833,9 +833,7 @@
       "hr": {
         "title": "Human Resources",
         "description": "Leave, shifts, payroll, insurance, and employee policies.",
-        "descriptionLeaveOnly": "Leave, payroll, insurance, and employee policies.",
-        "descriptionShiftsOnly": "Shifts, payroll, insurance, and employee policies.",
-        "descriptionWithoutTime": "Payroll, insurance, and employee policies.",
+        "descriptionNeutral": "Employee settings and policies.",
         "tabs": {
           "leave": "Leave & Shifts",
           "leaveOnly": "Leave",
