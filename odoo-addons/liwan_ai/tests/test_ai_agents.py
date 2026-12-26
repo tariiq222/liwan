@@ -92,8 +92,10 @@ class TestAiAgentRegistry(AiProbe, LiwanApiCase):
             with self.subTest(field=field):
                 self._rejected((PROBE_AGENT,), ({**PROBE_TOOLS[0], 'result_summary': [f'items[].{field}']},), f'sensitive field {field}')
 
-    def test_a_description_stays_allowed(self):
-        self.assertNotIn('description', SENSITIVE_FIELDS)
+    def test_a_tool_returning_a_description_loads(self):
+        tool = {**PROBE_TOOLS[0], 'result_summary': ['items[].description']}
+        self.patch(type(self.env['liwan.ai.tool.registry']), '_liwan_ai_tool_definitions', lambda model: (tool,))
+        self.assertEqual(list(self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()), [tool['name']])
 
     def test_a_tool_behind_a_sensitive_capability_is_refused(self):
         for declared in (READ_CAP, 'probe.things'):

@@ -34,6 +34,10 @@ class TestAiKnowledgeRegistry(AiProbe, TransactionCase):
         self._declare(PROBE_SOURCE)
         self.assertEqual(list(self.knowledge_registry._liwan_ai_knowledge_map()), ['res.partner'])
 
+    def test_a_source_indexing_a_description_loads(self):
+        self._declare({**PROBE_SOURCE, 'model': 'liwan.access.role', 'title_field': 'name_ar', 'fields': ['description']})
+        self.assertEqual(list(self.knowledge_registry._liwan_ai_knowledge_map()), ['liwan.access.role'])
+
     def test_a_sensitive_field_is_refused(self):
         for name in ('phone', 'email'):
             with self.subTest(name):
