@@ -5,6 +5,11 @@ import { ACCEPTANCE_ORIGIN, signIn } from './support/realOdooSession'
 test.skip(process.env.E2E_REAL_ODOO !== '1', 'Explicit isolated real Odoo acceptance only')
 test.beforeEach(async ({}, info) => { expect(new URL(String(info.project.use.baseURL)).origin).toBe(ACCEPTANCE_ORIGIN) })
 
+// A new socket replays the last seconds of the bus, so the creation event can already have used the immediate read.
+// The rename is then read one refetch interval later (busRefetchThrottle.ts: 15 s for a list, 5 s for a record).
+const LIST_REFRESH_TIMEOUT_MS = 20_000
+const RECORD_REFRESH_TIMEOUT_MS = 10_000
+
 async function createTask(page, name: string) {
   const projects = await (await page.request.get('/api/v1/projects?minimal=1')).json()
   const res = await page.request.post('/api/v1/tasks', { data: { name, project_id: projects[0].id } })
@@ -40,6 +45,7 @@ function observeTaskRenames(page: Page) {
 // simulating a second user's change arriving over the bus while A's page
 // sits idle.
 test('a task rename from another session arrives over the bus, live, without a reload', async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(60_000)
   const contextA = await browser.newContext()
   const contextB = await browser.newContext()
   const pageA = await contextA.newPage()
@@ -67,7 +73,7 @@ test('a task rename from another session arrives over the bus, live, without a r
   await waitForRename(id, firstTask.updated_at)
 
   // The real bus frame must update the already-mounted list without a reload.
-  await expect(pageA.getByRole('row', { name: new RegExp(renamed1) })).toBeVisible({ timeout: 5000 })
+  await expect(pageA.getByRole('row', { name: new RegExp(renamed1) })).toBeVisible({ timeout: LIST_REFRESH_TIMEOUT_MS })
 
   // Now A opens the task detail (SSR-independent client route) so the open
   // detail query (taskKeys.detail) is live-mounted, and B renames again.
@@ -87,7 +93,7 @@ test('a task rename from another session arrives over the bus, live, without a r
   expect(secondTask.name).toBe(renamed2)
   await waitForRename(id, secondTask.updated_at)
 
-  await expect(title).toHaveText(renamed2, { timeout: 5000 })
+  await expect(title).toHaveText(renamed2, { timeout: RECORD_REFRESH_TIMEOUT_MS })
 
   await contextA.close()
   await contextB.close()
@@ -117,7 +123,7 @@ test('a comment posted from another session arrives in the activity column, live
   const res = await pageB.request.post(`/api/v1/tasks/${id}/comments`, { data: { body: commentBody } })
   expect(res.ok()).toBe(true)
 
-  await expect(pageA.getByText(commentBody)).toBeVisible({ timeout: 10_000 })
+  await expect(pageA.getByText(commentBody)).toBeVisible({ timeout: RECORD_REFRESH_TIMEOUT_MS })
 
   await contextA.close()
   await contextB.close()

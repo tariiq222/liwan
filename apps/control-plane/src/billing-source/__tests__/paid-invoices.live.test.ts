@@ -21,7 +21,7 @@ import { runInvoicesPullPass } from '../paid-invoices.js'
 import { lastPullSuccessStartedAt, PULL_PAGE_SIZE, runPullPass } from '../pull.js'
 import { applySnapshot } from '../snapshot-store.js'
 import { seedSubscription, stubClient } from './source-support.js'
-import { MAPPING, PULL_INTERVAL_MS, seedTenant, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, PULL_INTERVAL_MS, seedTenant, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 const CUTOFF = '2026-12-20T00:00:00Z'
@@ -39,7 +39,7 @@ suite('billing source: paid invoices by event and by pull', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source paid invoices tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source paid invoices tests' }, NO_PRODUCTS)
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE received_events, billing_source_issues, billing_source_pack_credits, billing_source_subscriptions CASCADE')

@@ -1,10 +1,11 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import { useQueryClient } from '@tanstack/vue-query'
+import { useQueryClient, type QueryFilters } from '@tanstack/vue-query'
 import { CHAT_TYPING_MS } from '../utils/chatState'
 import { clearTaskWriteAcknowledgements, reconcileTaskWriteEvent, taskKeys } from './useTasks'
 import type { Task } from '@liwan/contracts'
 import { isTaskDependentProjectKey } from './projectKeys'
-import { inboxEventAffectsQuery } from './inbox/inboxEventQueries'
+import { inboxEventAffectsQuery, isInboxRecordQuery } from './inbox/inboxEventQueries'
+import { BUS_COLLECTION_REFETCH_MS, BUS_RECORD_REFETCH_MS, clearBusRefetches, invalidateFromBus } from './busRefetchThrottle'
 
 export interface BusNotification {
   id: number
@@ -151,6 +152,7 @@ export function setBusQueryClient(client: ReturnType<typeof useQueryClient>): vo
   if (import.meta.server) {
     throw new Error('setBusQueryClient must only be called on the client (see plugins/bus.client.ts)')
   }
+  clearBusRefetches()
   queryClient = client
 }
 
@@ -214,13 +216,17 @@ async function resolveWorkerVersion(crossOrigin: boolean): Promise<string> {
   return FALLBACK_WEBSOCKET_WORKER_VERSION
 }
 
+function invalidateTaskQueries(client: ReturnType<typeof useQueryClient>, filters: QueryFilters, intervalMs: number) {
+  invalidateFromBus(client, filters, () => ({ intervalMs, mayRead: () => true }))
+}
+
 function invalidateTaskIds(client: ReturnType<typeof useQueryClient>, ids: number[], associationUnknown: boolean) {
   for (const id of ids) {
-    client.invalidateQueries({ queryKey: taskKeys.detail(id) })
+    invalidateTaskQueries(client, { queryKey: taskKeys.detail(id) }, BUS_RECORD_REFETCH_MS)
   }
-  client.invalidateQueries({ queryKey: ['tasks', 'list'] })
-  client.invalidateQueries({ queryKey: ['tasks', 'summary'] })
-  client.invalidateQueries({ queryKey: ['tasks', 'attention'] })
+  invalidateTaskQueries(client, { queryKey: ['tasks', 'list'] }, BUS_COLLECTION_REFETCH_MS)
+  invalidateTaskQueries(client, { queryKey: ['tasks', 'summary'] }, BUS_COLLECTION_REFETCH_MS)
+  invalidateTaskQueries(client, { queryKey: ['tasks', 'attention'] }, BUS_COLLECTION_REFETCH_MS)
   const projectIds = new Set<number>()
   let unknownProject = associationUnknown
   for (const id of ids) {
@@ -231,13 +237,13 @@ function invalidateTaskIds(client: ReturnType<typeof useQueryClient>, ids: numbe
   }
   // A task event cannot change followers, project settings, or project updates.
   // Unknown/new tasks still refresh all aggregates so counts remain accurate.
-  client.invalidateQueries({ queryKey: ['projects'], predicate: q => isTaskDependentProjectKey(q.queryKey, unknownProject ? undefined : projectIds) })
+  invalidateTaskQueries(client, { queryKey: ['projects'], predicate: q => isTaskDependentProjectKey(q.queryKey, unknownProject ? undefined : projectIds) }, BUS_COLLECTION_REFETCH_MS)
 }
 
 async function invalidateTaskEvents(client: ReturnType<typeof useQueryClient>, notifications: BusNotification[], ownGeneration: number) {
   const taskEvents = notifications.filter(n => n.message?.type === 'liwan/task' && typeof n.message.payload?.id === 'number')
   if (!taskEvents.length) return
-  for (const id of collectTaskIds(taskEvents)) void client.invalidateQueries({ queryKey: taskKeys.timeline(id) })
+  for (const id of collectTaskIds(taskEvents)) invalidateTaskQueries(client, { queryKey: taskKeys.timeline(id) }, BUS_RECORD_REFETCH_MS)
   // Duplicate identical notifications in one frame consume a local acknowledgement once.
   const unique = [...new Map(taskEvents.map(n => [JSON.stringify(n.message.payload), n])).values()]
   // An operator can move tasks or their parent between projects. Mixed/unknown
@@ -265,6 +271,15 @@ async function invalidateTaskEvents(client: ReturnType<typeof useQueryClient>, n
   }))
 }
 
+function isTabVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden'
+}
+
+function messagingRefetchInterval(key: readonly unknown[]): number {
+  const isRecord = key[0] === 'chat' ? key[2] !== 'list' : isInboxRecordQuery(key)
+  return isRecord ? BUS_RECORD_REFETCH_MS : BUS_COLLECTION_REFETCH_MS
+}
+
 function invalidateForFrame(notifications: BusNotification[]) {
   if (!queryClient) return
   void invalidateTaskEvents(queryClient, notifications, generation)
@@ -276,10 +291,9 @@ function invalidateForFrame(notifications: BusNotification[]) {
   if (!chatIds.size && !inboxIds.size && !templateIds.size) return
   const messageIds = new Set(collectChatIds(durableChat.filter(n => !['read_updated', 'conversation_updated'].includes(n.message.payload?.event))))
   const memberIds = new Set(collectChatIds(durableChat.filter(n => ['members_updated', 'conversation_left'].includes(n.message.payload?.event))))
-  const client = queryClient
-  const ownGeneration = generation
-  const filters = {
-    predicate: ({ queryKey: key, state }: { queryKey: readonly unknown[]; state: { data: unknown } }) => {
+  // Hidden tabs retain staleness and reconcile on return without doing background reads.
+  invalidateFromBus(queryClient, {
+    predicate: ({ queryKey: key, state }) => {
       if (key[0] === 'chat' && chatIds.size) {
         if (key[2] === 'list') return true
         if (!chatIds.has(key[3] as number)) return false
@@ -289,26 +303,9 @@ function invalidateForFrame(notifications: BusNotification[]) {
       }
       return inboxEventAffectsQuery(key, state.data, inboxIds, templateIds)
     },
-    // Hidden tabs retain staleness and reconcile on return without doing background reads.
-    refetchType: typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 'none' as const : 'active' as const,
-  }
-  // An event can land after an ongoing read took its snapshot. Share that read,
-  // then reconcile once instead of cancelling/restarting it for every frame.
-  // A hidden invalidation resolves immediately; wait for the snapshot itself so
-  // its success cannot clear the staleness needed when the tab becomes visible.
-  const inFlight = client.getQueryCache().findAll(filters).filter(q => q.state.fetchStatus === 'fetching' && !trailingReconciliations.has(q.queryHash))
-  const pendingReads = inFlight.map(query => query.promise)
-  inFlight.forEach(q => trailingReconciliations.add(q.queryHash))
-  void Promise.allSettled([client.invalidateQueries(filters, { cancelRefetch: false }), ...pendingReads]).then(() => {
-    for (const query of inFlight) {
-      trailingReconciliations.delete(query.queryHash)
-      if (ownGeneration !== generation || client !== queryClient) continue
-      void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 'none' : 'active' }, { cancelRefetch: false })
-    }
-  })
+  }, key => ({ intervalMs: messagingRefetchInterval(key), mayRead: isTabVisible }))
 }
 
-const trailingReconciliations = new Set<string>()
 let pendingNotifications: BusNotification[] = []
 let invalidationQueued = false
 function enqueueInvalidation(notifications: BusNotification[]) {
@@ -326,7 +323,7 @@ function enqueueInvalidation(notifications: BusNotification[]) {
 }
 
 function reconcileVisibleQueries() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  if (!isTabVisible()) return
   void queryClient?.refetchQueries({ stale: true, type: 'active', predicate: q => q.queryKey[0] === 'chat' || q.queryKey[0] === 'inbox' }, { cancelRefetch: false })
 }
 
@@ -430,7 +427,7 @@ function disconnect() {
   pendingNotifications = []
   invalidationQueued = false
   clearChatPresence()
-  trailingReconciliations.clear()
+  clearBusRefetches()
   if (queryClient) clearTaskWriteAcknowledgements(queryClient)
   generation++
   clearReconnectTimer()

@@ -30,7 +30,7 @@ class ResCompany(models.Model):
         establishment-wide default is LiwanOS policy. An explicit value in ``vals`` always wins.
         """
         for vals in vals_list:
-            if not vals.get('parent_id'):
+            if not self._liwan_parent_of_vals(vals):
                 vals.setdefault('account_price_include', DEFAULT_PRICE_MODE)
         return super().create(vals_list)
 
