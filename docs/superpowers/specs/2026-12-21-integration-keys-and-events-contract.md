@@ -221,7 +221,8 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 ## 7. `SubscriptionSnapshot`
 
 Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC with
-`Z`. Every key is always present; "or null" means present with `null`, never absent. The one exception is `workspace_slug`.
+`Z`. Every key is always present, except `options` of a line while its bridge lasts and the snapshot's `workspace_slug`,
+absent when no address was chosen; "or null" means present with `null`, never absent.
 
 | Key | Type |
 | --- | --- |
@@ -232,8 +233,9 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 | `company_profile` | `{ name: string, legal_name, tax_number, commercial_registration, address, phone, email, logo_url }`; every member except `name` is string or null, except `address`. `logo_url` is null when the customer has no PNG or JPEG image, else exactly the logo route of section 10 for this subscription under the instance's public base URL, with no query |
 | `company_profile.address` | object or null: `{ street, city, postal_code, country_code }`, each string or null; `country_code` is ISO 3166-1 alpha-2 |
 | `admin` | `{ name: string, login: string }`; a login set since the address was added is an email of at most 100 characters |
-| `workspace_slug` | string; the workspace address the seller chose: 3 to 30 of `a-z`, `0-9` and single hyphens between them, not digits alone. The key is absent when none was chosen (the control plane generates one), and null only in an event redacted after an erasure. The control plane answers a reserved or taken name with a delivery reason (`workspace_slug_unavailable`, `workspace_slug_invalid`) |
+| `workspace_slug` | string; the workspace address the seller chose: 3 to 30 of `a-z`, `0-9` and single hyphens between them, not digits alone. The key is absent when none was chosen (the control plane generates one), and null only in an event redacted after an erasure. The control plane answers a reserved or taken name with a delivery reason (`workspace_slug_unavailable`, `workspace_slug_invalid`) and holds the founding until it changes. A change after the workspace is reserved is not applied: the team is told |
 | `lines` | `[{ product_code: string, quantity: integer >= 1, free_until: date or null }]`; `free_until` is always present, null when the line has no trial |
+| `lines[].options` | `[string]`, never null: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. Optional during the bridge: a line without the key buys the application whole, and a sender that sent the key keeps sending it (a delivered choice whose key disappears is held, never widened). The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
 | `cycle` | `monthly`, `quarterly`, `yearly` |
 | `status` | `founding`, `active`, `suspended`, `ended` |
 | `founding_ends_on` | date or null |

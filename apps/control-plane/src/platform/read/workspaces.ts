@@ -11,23 +11,23 @@ import type { PlatformRoute } from '../routes.js'
 import { instantOf, instantOrNull, listAnswer, pageOffset, recordAnswer, uuidPath } from './common.js'
 import { operationItem } from './operations.js'
 
-const WORKSPACE_FIELDS = `t.id,t.name,t.commercial_mode,t.hosting_model,t.inventory_target,t.catalog_version,t.catalog_tier,t.status,t.desired_policy,t.observed_policy,
+export const WORKSPACE_FIELDS = `t.id,t.name,t.commercial_mode,t.hosting_model,t.inventory_target,t.catalog_version,t.catalog_tier,t.status,t.desired_policy,t.observed_policy,
   t.policy_revision,t.health_checked_at,t.operations_enabled,t.created_at,c.id AS customer_id`
-const WORKSPACE_FROM = 'tenants t LEFT JOIN customers c ON c.tenant_id=t.id'
+export const WORKSPACE_FROM = 'tenants t LEFT JOIN customers c ON c.tenant_id=t.id'
 
-type WorkspaceRow = {
+export type WorkspaceRow = {
   id: string; name: string; commercial_mode: 'saas' | 'non_saas'; hosting_model: string; inventory_target: string; catalog_version: string | null; catalog_tier: string | null; status: string
   desired_policy: Record<string, unknown> | null; observed_policy: Record<string, unknown> | null; policy_revision: number | null
   health_checked_at: Date | null; operations_enabled: boolean; created_at: Date; customer_id: string | null
 }
 
 /** The entries of a stored policy that are a feature key with a flag, a limit or null: the instance reports the observed one, so a stray entry is dropped, never returned. */
-function policyOf(policy: Record<string, unknown> | null) {
+export function policyOf(policy: Record<string, unknown> | null) {
   if (!policy) return null
   return Object.fromEntries(Object.entries(policy).filter(([key, value]) => platformPolicyKeySchema.safeParse(key).success && platformPolicyValueSchema.safeParse(value).success))
 }
 
-function workspaceItem(row: WorkspaceRow) {
+export function workspaceItem(row: WorkspaceRow) {
   return {
     id: row.id, name: row.name, commercial_mode: row.commercial_mode, hosting_model: row.hosting_model, inventory_target: row.inventory_target,
     catalog_version: row.catalog_version, catalog_tier: row.catalog_tier, status: row.status, desired_policy: policyOf(row.desired_policy), observed_policy: policyOf(row.observed_policy),
