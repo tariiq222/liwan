@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from deploy import alerts
+from deploy import alerts, odoo_sizing
 from deploy.backup import lock as backup_lock
 from deploy.backup.errors import BackupHeldError
 from deploy.release import databases, demo_state, demo_template, pools, proof, release, tenant_upgrade
@@ -118,7 +118,10 @@ if {require!r} and {require!r} not in text:
 
 STACK_FILES = ('deploy/__init__.py', 'deploy/odoo_sizing.py', 'deploy/release/__init__.py', 'deploy/release/common.py',
                'deploy/release/pools.py', 'deploy/stack/__init__.py', 'deploy/stack/render.py', 'deploy/stack/compose.yml',
-               'deploy/stack/odoo.conf.template', 'deploy/stack/Caddyfile', 'deploy/control-plane/compose.production.yml')
+               'deploy/stack/odoo.conf.template', 'deploy/stack/Caddyfile', 'deploy/control-plane/compose.production.yml',
+               # The snippets the proxy mounts: the sizing plan reads their rate zones, so the render needs them.
+               *(path.relative_to(REPOSITORY).as_posix()
+                 for path in odoo_sizing.compose_commercial_caddy_snippets(REPOSITORY / 'deploy/stack/compose.yml')))
 
 
 def write_smoke(checkout):
