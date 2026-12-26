@@ -28,7 +28,7 @@ const findWorkspaceHref = useState<string | null>('liwan:find-workspace-url', ()
   if (!flagEnabled(config.customerCommercialEnabled)) return null
   return findWorkspaceUrlFromOrigin(typeof config.customerCommercialPublicOrigin === 'string' ? config.customerCommercialPublicOrigin : '')
 })
-const { me, refresh } = useMe()
+const { me, refresh, customerCommercialEnabled } = useMe()
 const demoHost = useDemoHost()
 const demoSite = useDemoSiteUrls()
 
@@ -114,7 +114,7 @@ async function finish() {
 async function finishWith(identity: unknown) {
   const answer = LoginVerifyResultSchema.parse(identity)
   await refresh()
-  await navigateTo(postLoginPath(answer, route.query.next))
+  await navigateTo(postLoginPath({ ...answer, customerCommercialEnabled }, route.query.next))
 }
 
 function backToPassword(message: string | null = null) {

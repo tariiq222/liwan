@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { canUse, featureForCapability } from '../../modules/registry'
 import { canReach, isCustomerCommercialEnabled, type AccessIdentity } from '../../utils/accessPolicy'
@@ -36,18 +36,14 @@ const SharedSettingsNavRow = Vue.defineComponent({
   }, props.label),
 })
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 function renderMessaging(options: {
   identity: AccessIdentity
   saas?: boolean
   query?: Record<string, string>
   hash?: string
 }) {
-  vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: options.saas ? 'true' : 'false' } }))
-  const visible = visibleSettingsPages(options.identity).find(({ page }) => page.id === 'messaging')
+  const identity = options.identity ? { ...options.identity, customerCommercialEnabled: options.saas === true } : options.identity
+  const visible = visibleSettingsPages(identity).find(({ page }) => page.id === 'messaging')
   const parts = visible?.parts ?? []
   const buildTabs = (defs: Array<{ id: string; labelKey: string; to: unknown; visible: boolean; active: boolean }>) => {
     const shown = defs.filter(def => def.visible)
@@ -77,8 +73,8 @@ function renderMessaging(options: {
     globals: {
       useRoute: () => ({ path: '/settings/messaging', query: options.query ?? {}, hash: options.hash ?? '' }),
       useHydrated: () => Vue.ref(true),
-      useMe: () => ({ me: Vue.ref(options.identity) }),
-      useAccess: () => ({ can: (cap: string) => canReach(options.identity, cap) }),
+      useMe: () => ({ me: Vue.ref(identity) }),
+      useAccess: () => ({ can: (cap: string) => canReach(identity, cap) }),
       useSettingsPage: () => ({
         parts: Vue.computed(() => parts),
         shows: (id: string) => parts.some(part => part.id === id),
