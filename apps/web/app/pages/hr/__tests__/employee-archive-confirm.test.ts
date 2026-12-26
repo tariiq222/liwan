@@ -20,6 +20,7 @@ function archiveConfirmKey(mayDecide: boolean): string {
     vue: Vue,
     '@/composables/useHrEmployees': { useHrEmployee: query, useArchiveHrEmployee: mutation, useUnarchiveHrEmployee: mutation },
     '@/composables/useHrPayrollCompensation': { useHrCompensation: query },
+    '@/composables/useEmployeeAccounts': { useEmployeeAccountBridge: () => ({ available: Vue.ref(true) }) },
   }
   const globals: Record<string, unknown> = {
     ref: Vue.ref, computed: Vue.computed,
