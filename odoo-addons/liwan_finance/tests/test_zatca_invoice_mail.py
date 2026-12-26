@@ -3,8 +3,8 @@
 import io
 from unittest.mock import patch
 
-from odoo import Command
-from odoo.tests import tagged
+from odoo import Command, fields
+from odoo.tests import RecordCapturer, tagged
 from odoo.tools import file_open
 from odoo.tools.pdf import OdooPdfFileReader
 
@@ -34,14 +34,14 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
             'partner_id': move.partner_id.id, 'invoice_ids': [Command.set(move.ids)], 'sale_order_ids': [Command.set(order.ids)],
         })
 
-    def send(self, transaction):
-        """One run of the mail; only the wkhtmltopdf process is replaced, by a PDF of one page."""
+    def send(self, transaction, method='_send_invoice'):
+        """One run of the mail, or of stock's cron; only the wkhtmltopdf process is replaced, by a PDF of one page."""
         with file_open('base/tests/minimal.pdf', 'rb') as page:
             content = page.read()
         reports = type(self.env['ir.actions.report'])
         with patch.object(reports, 'get_wkhtmltopdf_state', lambda _reports: 'ok'), \
                 patch.object(reports, '_run_wkhtmltopdf', lambda *_args, **_kwargs: content):
-            transaction._send_invoice()
+            getattr(transaction, method)()
 
     def mails(self, move):
         return self.env['mail.mail'].search([
@@ -79,3 +79,42 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
         self.assertEqual(list(embedded), [document.sudo().attachment_id.name])
         self.assertEqual(embedded[document.sudo().attachment_id.name], document.sudo().attachment_id.raw)
         self.assertNotIn('factur-x.xml', embedded)
+
+    def accepted_invoice(self):
+        """An invoice paid online that the sandbox accepted, not mailed yet, with its transaction."""
+        invoice = self.sale_invoice()
+        self.assertEqual(self.submit(invoice).json()['state'], 'accepted')
+        move = self.env['account.move'].browse(invoice['id'])
+        transaction = self.paid_online(move)
+        # What stock's cron looks for: a recent payment that was post-processed.
+        self.env['ir.config_parameter'].set_param('sale.automatic_invoice', 'True')
+        transaction.write({'state': 'done', 'is_post_processed': True, 'last_state_change': fields.Datetime.now()})
+        return move, transaction
+
+    def test_a_test_document_is_never_mailed_after_the_switch_to_production(self):
+        self.onboarded_journal()
+        move, transaction = self.accepted_invoice()
+        self.force_api_mode('prod')
+        for resend in (False, True):
+            self.assertEqual(move._liwan_mail_to_customer(resend=resend), {move.id: ('not_ready', None)})
+        self.send(transaction)
+        self.send(transaction, '_cron_send_invoice')
+        self.assertEqual((self.mails(move).ids, move.is_move_sent), ([], False))
+        # The same pass mails it in the environment that accepted it.
+        self.force_api_mode('sandbox')
+        self.send(transaction, '_cron_send_invoice')
+        self.assertEqual((len(self.mails(move)), move.is_move_sent), (1, True))
+
+    def test_a_corrected_address_gets_the_mail_that_still_waits(self):
+        self.onboarded_journal()
+        move, transaction = self.accepted_invoice()
+        self.send(transaction)
+        old = self.mails(move)
+        self.assertEqual((old.state, old.email_to), ('outgoing', 'buyer@example.test'))
+        with RecordCapturer(self.env['ir.cron.trigger'], [('cron_id', '=', self.env.ref('sale.send_invoice_cron').id)]) as woken:
+            self.b2b_buyer.email = 'corrected@example.test'
+        self.assertTrue(woken.records)
+        self.assertEqual((old.state, move.is_move_sent), ('cancel', False))
+        self.send(transaction, '_cron_send_invoice')
+        new = self.mails(move) - old
+        self.assertEqual((len(new), new.state, new.email_to, move.is_move_sent), (1, 'outgoing', 'corrected@example.test', True))

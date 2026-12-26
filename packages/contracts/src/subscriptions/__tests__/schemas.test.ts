@@ -234,8 +234,8 @@ describe('the session record', () => {
     expect(Object.keys(SubscriptionSummarySchema.shape)).not.toContain('settle_period')
   })
 
-  it('names the twenty events a seller\'s bell can carry', () => {
-    expect(SubscriptionNoticeEventSchema.options).toHaveLength(20)
+  it('names the twenty-one events a seller\'s bell can carry', () => {
+    expect(SubscriptionNoticeEventSchema.options).toHaveLength(21)
   })
 
   it('parses a delivery log row', () => {

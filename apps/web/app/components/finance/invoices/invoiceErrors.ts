@@ -51,6 +51,18 @@ const CODE_KEYS = {
   withholding_mixed: 'withholdingMixed',
   withholding_tax_invalid: 'withholdingTaxInvalid',
   withholding_not_service: 'withholdingNotService',
+  not_customer_document: 'notCustomerDocument',
+  zatca_pending: 'zatcaPending',
+  customer_email_missing: 'customerEmailMissing',
+  mail_waiting: 'mailWaiting',
+  already_sent: 'alreadySent',
+  document_too_large: 'documentTooLarge',
+  mail_unavailable: 'mailUnavailable',
+  // The `details.reason` of `mail_unavailable`.
+  no_sender: 'mailNoSender',
+  mail_domain_unverified: 'mailDomainUnverified',
+  mail_paused: 'mailPaused',
+  tenant_inactive: 'mailTenantInactive',
 } as const
 
 export function financeErrorKey(code: string): string | null {

@@ -13865,6 +13865,20 @@
       "handler": "reset_invoice_to_draft",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/invoices/{invoice_id}/send": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "send_invoice",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/invoices/{invoice_id}/zatca/retry": {
       "addon": "liwan_finance",
       "auth": "user",

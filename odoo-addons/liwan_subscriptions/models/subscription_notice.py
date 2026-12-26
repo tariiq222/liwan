@@ -4,13 +4,17 @@
 ``liwan.subscription.notice`` is the sent log; its unique key (subscription, kind, reference day, step, audience) is what
 makes a notice idempotent, whoever runs the timers twice. The customer is mailed only while the tenant may act outward,
 the setting is on and the customer has a deliverable address.
+
+The same setting covers the paid invoice, which a billing bridge mails: this module says for which charges
+(``_liwan_charges_to_mail``) and tells the seller of one that did not reach the customer (``_liwan_tell_not_mailed``).
 """
 import logging
+from datetime import timedelta
 
 from markupsafe import Markup, escape
 from psycopg2 import IntegrityError
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools import split_every
 
@@ -90,8 +94,12 @@ TEAM_SUBJECTS = {
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
     *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
-    'refund_ignored', 'refund_old_period', 'charge_failed', 'owed_invoice_paid',
+    'refund_ignored', 'refund_old_period', 'charge_failed', 'owed_invoice_paid', 'invoice_not_mailed',
 )
+# How many days after its settlement a paid invoice may still be mailed to the customer.
+PAID_INVOICE_MAIL_DAYS = 30
+# What the seller hears of a payment that needs a person: whether the customer gets its invoice is then left to them.
+LEFT_TO_STAFF = ('double_payment', 'period_mismatch', 'owed_invoice_paid')
 
 
 class LiwanSubscriptionNotice(GatedMixin, models.Model):
@@ -132,10 +140,39 @@ class LiwanSubscriptionNotices(models.Model):
     def _liwan_alert(self, kind, reference_date, step=0, detail=None):
         """Tell the seller about something wrong that the system found (never the customer), and write it once in the
         log: a payment that cannot be placed, an automatic charge that failed, a void after a settlement, a refund of an
-        unpaid invoice, an invoice that is not coming."""
+        unpaid invoice, an invoice that is not coming, a paid one that did not reach the customer."""
         self.ensure_one()
         if self._liwan_notify(kind, reference_date, step, customer=False):
             self._liwan_log('alert', 'system', detail=detail or kind)
+
+    @api.model
+    def _liwan_charges_to_mail(self):
+        """The charges whose own invoice the customer is to get by mail now that it is paid: paid in the last
+        ``PAID_INVOICE_MAIL_DAYS`` days, not on an ended subscription, not refunded, and not one of ``LEFT_TO_STAFF`` (their
+        notice carries the charge as its step). None while the customer notices are off."""
+        Charge = self.env['liwan.subscription.charge']
+        if not self.env['liwan.subscriptions.settings']._liwan_current().customer_notices_enabled:
+            return Charge
+        charges = Charge.search([
+            ('settlement', '=', 'paid'), ('settled_on', '>=', self._liwan_today() - timedelta(days=PAID_INVOICE_MAIL_DAYS)),
+            ('invoice_id', '!=', False), ('paid_on_ended', '=', False), ('refunded_on', '=', False),
+        ])
+        told = self.env['liwan.subscription.notice'].search([
+            ('kind', 'in', LEFT_TO_STAFF), ('step', 'in', charges.ids), ('audience', '=', 'seller'),
+        ])
+        return charges - charges.browse(told.mapped('step'))
+
+    def _liwan_tell_not_mailed(self, charge):
+        """Tell the seller, once, that the paid invoice of ``charge`` did not reach the customer. A failure here is logged and
+        undone alone: the mails queued in the same transaction stay."""
+        self.ensure_one()
+        try:
+            with self.env.cr.savepoint():
+                self._liwan_alert(
+                    'invoice_not_mailed', charge.due_on, charge.id, f'invoice {charge.invoice_id} did not reach the customer by mail',
+                )
+        except Exception:
+            _logger.exception('subscription %s: the seller was not told of an invoice that was not mailed', self.id)
 
     def _liwan_team(self):
         """Who is told when a delivery fails, money is to be given back or a charge has no known outcome: the seller and every

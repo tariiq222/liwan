@@ -32,18 +32,25 @@ const Button = defineComponent({
   setup: props => () => h('a', { href: props.to }, props.label),
 })
 
-function render(reminderEmailMissing: boolean) {
+const Confirm = defineComponent({
+  props: { title: { type: String, default: '' }, confirmLabel: { type: String, default: '' } },
+  setup: props => () => h('div', { 'data-testid': 'inline-confirm' }, [props.title, props.confirmLabel]),
+})
+
+function render(reminderEmailMissing: boolean, { reasons = [] as string[], confirming = null as string | null, mailed = false } = {}) {
   const record = {
     invoice: {
       id: 9, move_type: 'out_invoice', state: 'posted', partner: { id: 42, name: 'AlphaCo' }, lines: [], approval: {},
       reminder_email_missing: reminderEmailMissing,
     },
-    actions: { reasons: [], can: () => false, offers: () => false, blockedReason: () => null },
+    actions: { reasons, can: () => false, offers: () => false, blockedReason: () => null },
     editing: false,
-    confirming: null,
+    confirming,
+    mailed,
+    title: 'INV/9',
   } as unknown as InvoiceRecordState
   const app = createSSRApp(InvoiceRecordBody, { record, moveType: 'out_invoice' })
-  app.component('UAlert', Alert).component('UButton', Button).component('SharedInlineConfirm', { render: () => null })
+  app.component('UAlert', Alert).component('UButton', Button).component('SharedInlineConfirm', Confirm)
   return renderToString(app)
 }
 
@@ -73,5 +80,28 @@ describe('InvoiceRecordBody', () => {
       expect(record.reminderEmailMissingBody).toBeTruthy()
       expect(record.openCustomer).toBeTruthy()
     }
+  })
+})
+
+describe('InvoiceRecordBody, the mail to the customer', () => {
+  it('confirms a send inline, with no overlay', async () => {
+    const html = await render(false, { confirming: 'send' })
+    expect(html).toContain('data-testid="inline-confirm"')
+    expect(html).toContain('financeDocuments.confirm.send {&quot;name&quot;:&quot;INV/9&quot;}')
+    expect(html).toContain('financeDocuments.actions.send')
+    expect(html).not.toContain('role="dialog"')
+  })
+
+  it('names a second send a resend', async () => {
+    const html = await render(false, { confirming: 'send', mailed: true })
+    expect(html).toContain('financeDocuments.confirm.resend {&quot;name&quot;:&quot;INV/9&quot;}')
+    expect(html).toContain('financeDocuments.actions.resend')
+  })
+
+  it('explains a missing address with the way to the customer', async () => {
+    const html = await render(false, { reasons: ['customer_email_missing'] })
+    expect(html).toContain('data-testid="finance-invoice-send-email-missing"')
+    expect(html).toContain('finance.actionBlocked.customer_email_missing')
+    expect(html).toContain('href="/customers/42"')
   })
 })

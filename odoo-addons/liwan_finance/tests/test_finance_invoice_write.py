@@ -11,7 +11,7 @@ DETAIL_KEYS = {
     'approval', 'schedule',
     'id', 'name', 'move_type', 'state', 'payment_state', 'partner', 'journal', 'date', 'invoice_date',
     'invoice_date_due', 'payment_term', 'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'amount_residual',
-    'zatca_environment', 'ref', 'fiscal_position', 'debit_origin', 'credit_origin', 'zatca', 'reminder_email_missing', 'lines', 'allowed_actions', 'blocked_actions',
+    'zatca_environment', 'ref', 'fiscal_position', 'debit_origin', 'credit_origin', 'zatca', 'reminder_email_missing', 'delivery', 'lines', 'allowed_actions', 'blocked_actions',
 }
 
 

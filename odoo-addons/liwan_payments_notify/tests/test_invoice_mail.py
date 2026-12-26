@@ -661,3 +661,31 @@ class TestInvoiceMailOnRealCursors(CommittedChargeCase):
                 self.assertEqual(self.outcome(second, world), (1, True))
         finally:
             self.discard(world)
+
+    @mute_logger('odoo.sql_db')
+    def test_two_resends_at_once_mail_the_invoice_once_more(self):
+        self.patch(type(self.env['mail.mail']), 'send_after_commit', lambda _mails: None)
+        self.patch(type(self.env['liwan.mail.send']), '_liwan_sender', lambda _service: SENDER)
+        self.patch(type(self.env['ir.actions.report']), '_render_qweb_pdf', lambda *_args, **_kwargs: (PDF, 'pdf'))
+
+        def resend(cursor, world):
+            move = api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse(world.move_id)
+            return move._liwan_mail_to_customer(resend=True)[move.id].code
+        world = self.paid_world()
+        try:
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                self.assertEqual(resend(first, world), 'queued')
+                api.Environment(first, SUPERUSER_ID, world.context)['mail.mail'].search([
+                    ('model', '=', 'account.move'), ('res_id', '=', world.move_id),
+                ]).state = 'sent'
+                first.commit()
+                self.assertEqual(self.outcome(second, world), (1, True))  # the snapshot of the second resend
+                self.assertEqual(resend(first, world), 'queued')
+                self.assertEqual(resend(second, world), 'busy', 'the invoice is locked by the first resend')
+                first.commit()
+                self.assertEqual(resend(second, world), 'busy', 'its row changed after the snapshot')
+                second.rollback()
+                self.assertEqual(resend(second, world), 'waiting')
+                self.assertEqual(self.outcome(second, world), (2, True))
+        finally:
+            self.discard(world)
