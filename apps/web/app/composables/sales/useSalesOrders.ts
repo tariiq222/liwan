@@ -5,6 +5,7 @@ import { SalesOrderConfirmSchema, SalesOrderInvoiceBodySchema, SalesOrderListSch
 import { createInvoiceAttempts } from '../../utils/salesInvoicing'
 import { salesKeys } from './salesKeys'
 import { salesApiQuery, type SalesListState } from './salesListParams'
+import { salesSubscriptionTermsKey } from './useSalesSubscriptionTerms'
 
 // `send` mails the quotation to the customer; like the others it answers the document as saved.
 export const SALES_TRANSITIONS = ['confirm', 'cancel', 'reopen', 'lock', 'unlock', 'send'] as const
@@ -29,7 +30,7 @@ export function useSalesOrder(id: MaybeRefOrGetter<number | null>) {
 }
 
 /**
- * Every write answers the document as saved: it replaces the record's cache entry, and the lists refetch. The mutation
+ * Every write answers the document as saved: it replaces the record's cache entry, and the lists and its subscription terms refetch. The mutation
  * stays pending until the server answers, so a transition button cannot be pressed twice. A refused write on an existing
  * document refetches it, so its actions show what the server now allows.
  */
@@ -51,6 +52,7 @@ function useSalesWrite<Args, Answer extends SalesWriteAnswer = SalesOrder>(send:
       const saved = withoutWarnings(answer)
       qc.setQueryData(salesKeys.detail(saved.id), saved)
       await qc.invalidateQueries({ queryKey: salesKeys.all, predicate: query => query.queryKey[1] === 'list' })
+      await qc.invalidateQueries({ queryKey: salesSubscriptionTermsKey(saved.id) })
       for (const queryKey of alsoRefetch) await qc.invalidateQueries({ queryKey })
     },
     onError: async (_failure, args) => {
