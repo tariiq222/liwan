@@ -158747,6 +158747,11 @@
           "q": {
             "type": "string"
           },
+          "seller_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "status": {
             "enum": [
               "founding",
@@ -158925,7 +158930,8 @@
           "refund",
           "invoice",
           "alert",
-          "refund_due"
+          "refund_due",
+          "delivery"
         ],
         "type": "string"
       },
@@ -158987,7 +158993,8 @@
                     "refund",
                     "invoice",
                     "alert",
-                    "refund_due"
+                    "refund_due",
+                    "delivery"
                   ],
                   "type": "string"
                 },
@@ -159159,7 +159166,8 @@
               "refund",
               "invoice",
               "alert",
-              "refund_due"
+              "refund_due",
+              "delivery"
             ],
             "type": "string"
           },
