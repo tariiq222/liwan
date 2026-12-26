@@ -32,7 +32,8 @@ import {
   type AudienceListRoute, type CampaignListRoute, type MemberRoute, type RecipientRoute,
 } from '../../utils/inboxCampaignRoute'
 
-// Every key starts with 'inbox', so the bus handler's invalidation of ['inbox'] refreshes the campaign screens too.
+// Live inbox events refresh the campaign and audience screens through inboxEventAffectsQuery, except the `sidebar`
+// totals, which no live event changes: the campaign and audience save/delete mutations refresh those themselves.
 export const inboxCampaignKeys = {
   campaigns: ['inbox', 'campaigns'] as const,
   sidebar: ['inbox', 'campaigns', 'sidebar'] as const,

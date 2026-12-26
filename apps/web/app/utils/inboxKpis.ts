@@ -75,7 +75,7 @@ export const inboxConversationCountsKey = (query: Query) =>
   ['inbox', 'conversations', 'counts', query] as const
 
 /** Cached conversation counts keyed by the sidebar's row-id convention. */
-export type InboxConversationSidebarCounts = Record<'inbox-open' | 'inbox-pending' | 'inbox-unassigned' | 'inbox-mine', number>
+type InboxConversationSidebarCounts = Record<'inbox-open' | 'inbox-pending' | 'inbox-unassigned' | 'inbox-mine', number>
 
 /**
  * Loads the four conversation counts in one request and returns them keyed by the sidebar's row-id convention so the
