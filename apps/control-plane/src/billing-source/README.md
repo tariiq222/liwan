@@ -33,8 +33,9 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    (`invalid_data`, answered 2xx, never retried) and every pulled item unparsable. The pull then records no success, so
    nothing restrictive applies (section 8). For the coordinator: a new snapshot key needs this schema changed first.
    `lines[].options` was added that way: accepted here before Liwan sends it. Liwan must raise a subscription's `revision`
-   when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`) and the stored snapshot,
-   which grants the application whole, stays. The same holds after Liwan is rolled back and forward again: each subscription
+   when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`). A bound row keeps the
+   stored snapshot, which grants the application whole; an unbound row takes the pulled body (section 16).
+   The same holds after Liwan is rolled back and forward again: each subscription
    edited in between needs another `revision` bump, because the key that returns at an unchanged revision is a
    `revision_conflict` and the `module_choice_withdrawn` hold stays. The catalog that declares the modules (`parent`) must be
    published before any `options` are sent, not only `[]`: against one without `parent` keys an application has no modules,
