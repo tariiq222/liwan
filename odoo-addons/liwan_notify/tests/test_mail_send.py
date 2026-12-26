@@ -21,7 +21,10 @@ from odoo.addons.liwan_notify.models.mail_mail import (
     RETENTION,
     RETRY_DELAYS,
 )
-from odoo.addons.liwan_notify.models.mail_send import deliverable_email
+from odoo.addons.liwan_notify.models.mail_send import (
+    deliverable_email,
+    document_mail_address,
+)
 
 SENDER = 'no-reply@liwanos.example'
 NOON = datetime(2026, 11, 16, 12, 30, 15)
@@ -509,11 +512,21 @@ class TestMailSend(TransactionCase):
             'res.partner', other.id, 'test.kind', ['a@example.com'], 'S', '<p>B</p>',
         ).sudo()
         user = new_test_user(self.env, login='mail_cancel_user', name='Plain', groups='base.group_user')
-        self.send_service.with_user(user)._liwan_cancel_queued('res.partner', [self.partner.id], 'test.kind')
+        unsent = self.send_service.with_user(user)._liwan_cancel_queued('res.partner', [self.partner.id], 'test.kind')
+        self.assertEqual(unsent, set(), 'one of its rows left')
         self.assertEqual(
             [mail.state for mail in (waiting, held, retrying, final, sent, other_kind, other_record)],
             ['cancel', 'cancel', 'cancel', 'exception', 'sent', 'outgoing', 'outgoing'],
         )
+
+    def test_cancel_queued_names_the_records_none_of_whose_rows_left(self):
+        others = self.env['res.partner'].create([{'name': f'Mail source {name}'} for name in ('failed', 'unknown')])
+        failed, unknown = others
+        self._send()
+        mail = self.send_service._liwan_send('res.partner', failed.id, 'test.kind', ['a@example.com'], 'S', '<p>B</p>').sudo()
+        self._fail(mail, 'mail_email_invalid', 1)
+        ids = [self.partner.id, failed.id, unknown.id]
+        self.assertEqual(self.send_service._liwan_cancel_queued('res.partner', ids, 'test.kind'), {self.partner.id, failed.id})
 
     def test_cancel_queued_without_records_changes_nothing(self):
         mail = self._send()
@@ -525,3 +538,15 @@ class TestMailSend(TransactionCase):
             self.assertTrue(deliverable_email(text), text)
         for text in (None, False, '', 'ali@', '@example.com', 'ali', 'a@b@c', 'a@example.com, b@example.com'):
             self.assertFalse(deliverable_email(text), text)
+
+    def test_the_mail_of_a_document_goes_to_its_contact_else_to_its_booked_customer(self):
+        booked, present = self.env['res.partner'].create([
+            {'name': 'Booked customer', 'is_company': True, 'email': 'booked@example.com'},
+            {'name': 'Present company', 'is_company': True, 'email': 'present@example.com'},
+        ])
+        contact = self.env['res.partner'].create({'name': 'Mail contact', 'parent_id': present.id, 'email': 'ali@example.com'})
+        self.assertEqual(document_mail_address(contact, booked), 'ali@example.com')
+        contact.email = False
+        self.assertEqual(document_mail_address(contact, booked), 'booked@example.com')
+        booked.email = 'not an address'
+        self.assertIsNone(document_mail_address(contact, booked))
