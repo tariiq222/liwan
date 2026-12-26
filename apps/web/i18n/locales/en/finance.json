@@ -39,7 +39,10 @@
       "withholding_duplicate": "A line carries more than one withholding tax. Keep one.",
       "withholding_mixed": "A line carries both a deducted and a company-borne withholding tax. Keep one.",
       "withholding_tax_invalid": "The selected tax is not a valid withholding tax of this company. Choose one of the offered categories.",
-      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents."
+      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents.",
+      "customer_email_missing": "The customer has no deliverable email address.",
+      "zatca_pending": "ZATCA has not accepted the document yet.",
+      "mail_waiting": "The previous email of this document has not left yet."
     },
     "nav": {
       "overview": "Overview",

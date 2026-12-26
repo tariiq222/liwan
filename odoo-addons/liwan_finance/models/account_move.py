@@ -26,6 +26,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
     TEST_ENVIRONMENTS,
     ZATCA_FORMAT_CODE,
     is_dead_test_document,
+    is_other_environment_invoice,
     zatca_document,
 )
 
@@ -203,6 +204,16 @@ class AccountMove(models.Model):
     def button_cancel(self):
         self._liwan_guard_cheque_move_lifecycle()
         return super().button_cancel()
+
+    def _is_ready_to_be_sent(self):
+        """A document of another ZATCA environment never goes to its customer: ZATCA never received it as a real one.
+
+        Odoo's hook for exactly this (account/models/account_move.py:7339), which account_edi extends the same way: stock
+        holds a document back only while its EDI document waits, and one that the sandbox or the simulation accepted waits
+        no more. Everything that mails a document asks here, so no caller checks the environment by itself; False makes
+        stock and LiwanOS skip the mail and nothing else.
+        """
+        return super()._is_ready_to_be_sent() and not is_other_environment_invoice(self)
 
     def _liwan_guard_cheque_move_lifecycle(self):
         for move in self:
