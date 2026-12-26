@@ -4,7 +4,7 @@
 The document service owns the library and its access policy; it offers "contexts" (a project, a department, an
 employee) that a document is filed against, and each context decides which documents it may reach. This bridge
 adds the ticket as one more context, scoped by the desk's own visibility: a document filed against a ticket is
-readable by whoever reads that ticket, and no wider.
+reachable only by someone who holds the desk's read right and reads that ticket, whatever the library allows.
 """
 from odoo import api, fields, models
 from odoo.tools import SQL
@@ -13,6 +13,7 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 
 TICKET_FEATURE = 'helpdesk.enabled'
 TICKET_READ = 'helpdesk.tickets.read'
+TICKET_WRITE = 'helpdesk.tickets.write'
 
 
 class Document(models.Model):
@@ -28,48 +29,28 @@ class Document(models.Model):
 
     @api.model
     def _liwan_ticket_documents(self, *, write):
-        """The tickets a document may be filed against, and the domain of that choice.
+        """The tickets whose documents this user may reach, and the domain of that choice.
 
-        Reading the library needs the desk feature and its read capability; filing a document against a ticket is
-        the desk's own write right, so a viewer of the library only gets the tickets they may read back.
+        The desk's own visibility, narrowed by the desk feature and its read capability; filing or changing a
+        ticket's document is also the desk's own write right.
         """
         entitlement = self.env['liwan.entitlement.service']
         feature = entitlement._liwan_feature_write if write else entitlement._liwan_feature_read
         tickets = self.env['helpdesk.ticket'].with_context(active_test=False)
-        domain = [('company_id', '=', self.env.company.id)]
+        domain = [('company_id', '=', self.env.company.id), *self.env['liwan.helpdesk.visibility']._liwan_domain()]
         access = self.env['liwan.access.service']
-        capabilities = {TICKET_READ}
-        if write:
-            capabilities = {'helpdesk.tickets.write'}
-        if not feature(TICKET_FEATURE) or not any(
+        capabilities = [TICKET_READ, TICKET_WRITE] if write else [TICKET_READ]
+        if not feature(TICKET_FEATURE) or not all(
                 access._liwan_has_capability(self.env.user, key) for key in capabilities):
             domain.append(('id', '=', False))
         return tickets, domain
-
-    @api.model
-    def _liwan_ticket_document_ids(self, operation='read'):
-        """The tickets whose documents this user may reach, as the desk's own visibility sees them.
-
-        Empty for a user who cannot read tickets at all: the library may still open a document to them by its own
-        policy (a company-wide one or a grant), and this bridge adds no ticket of its own on top of nothing.
-        """
-        tickets = self.env['helpdesk.ticket'].with_context(active_test=False)
-        access = self.env['liwan.access.service']
-        if not access._liwan_has_capability(self.env.user, TICKET_READ):
-            return tickets.browse()
-        feature = self.env['liwan.entitlement.service']
-        reader = feature._liwan_feature_write if operation != 'read' else feature._liwan_feature_read
-        if not reader(TICKET_FEATURE):
-            return tickets.browse()
-        return tickets.search([*self.env['liwan.helpdesk.visibility']._liwan_domain()])
 
     @api.model
     def _liwan_ticket_document_scope(self, operation):
         tickets, domain = self._liwan_ticket_documents(write=operation != 'read')
         if not tickets.has_access('read'):
             return None
-        allowed = self._liwan_ticket_document_ids(operation)
-        return SQL('d.helpdesk_ticket_id IN (%s)', allowed._search([*domain]).select())
+        return SQL('d.helpdesk_ticket_id IN (%s)', tickets._search(domain).select())
 
     @api.model
     def _liwan_scope_predicate(self, operation):
@@ -80,6 +61,12 @@ class Document(models.Model):
         if ticket_scope is None:
             return scope
         return SQL('(%s) OR (%s)', scope, ticket_scope)
+
+    @api.model
+    def _liwan_context_restriction(self, operation):
+        restriction = super()._liwan_context_restriction(operation)
+        ticket_scope = self._liwan_ticket_document_scope(operation)
+        return SQL('(%s) AND (d.helpdesk_ticket_id IS NULL OR (%s))', restriction, ticket_scope or SQL('FALSE'))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -112,7 +99,6 @@ class DocumentLinks(models.AbstractModel):
         tickets, domain = self.env['liwan.document']._liwan_ticket_documents(write=True)
         if not tickets.has_access('read'):
             return {'items': [], 'total': 0}
-        domain = [*domain, *self.env['liwan.helpdesk.visibility']._liwan_domain()]
         if q:
             domain += ['|', ('number', 'ilike', q[:200]), ('name', 'ilike', q[:200])]
         if record_id is not None:
@@ -132,11 +118,9 @@ class DocumentLinks(models.AbstractModel):
         if kind != 'helpdesk':
             return super()._liwan_managed_context(kind, subject_id, write=write)
         self._liwan_require_context_feature(TICKET_FEATURE, write=write)
-        self.env['liwan.access.service']._liwan_require_capability('helpdesk.tickets.write')
+        self.env['liwan.access.service']._liwan_require_capability(TICKET_WRITE)
         tickets, domain = self.env['liwan.document']._liwan_ticket_documents(write=write)
-        ticket = tickets.search([
-            *domain, *self.env['liwan.helpdesk.visibility']._liwan_domain(), ('id', '=', subject_id),
-        ], limit=1)
+        ticket = tickets.search([*domain, ('id', '=', subject_id)], limit=1)
         if not ticket:
             raise ApiError(404, 'not_found', 'Document context not found.')
         return 'helpdesk.ticket', [('helpdesk_ticket_id', '=', ticket.id)]
