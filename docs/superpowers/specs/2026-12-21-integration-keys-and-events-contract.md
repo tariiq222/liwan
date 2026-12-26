@@ -221,7 +221,8 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 ## 7. `SubscriptionSnapshot`
 
 Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC with
-`Z`. Every key is always present; "or null" means present with `null`, never absent.
+`Z`. Every key is always present, except `options` of a line while its bridge lasts and the snapshot's `workspace_slug`,
+absent until the sender sends it; "or null" means present with `null`, never absent.
 
 | Key | Type |
 | --- | --- |
@@ -233,12 +234,14 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 | `company_profile.address` | object or null: `{ street, city, postal_code, country_code }`, each string or null; `country_code` is ISO 3166-1 alpha-2 |
 | `admin` | `{ name: string, login: string }` |
 | `lines` | `[{ product_code: string, quantity: integer >= 1, free_until: date or null }]`; `free_until` is always present, null when the line has no trial |
+| `lines[].options` | `[string]`, never null: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. Optional during the bridge: a line without the key buys the application whole, and a sender that sent the key keeps sending it (a delivered choice whose key disappears is held, never widened). The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
 | `cycle` | `monthly`, `quarterly`, `yearly` |
 | `status` | `founding`, `active`, `suspended`, `ended` |
 | `founding_ends_on` | date or null |
 | `renewal_date` | date or null |
 | `covered_until` | date or null |
 | `delivery_state` | `pending`, `delivered`, `failed` |
+| `workspace_slug` | string or null: the address chosen for the workspace founded from the subscription; null or absent means a generated one. Optional: absent until the sender sends it. An invalid or unavailable address holds the founding, and a change after the workspace is reserved is not applied: the team is told |
 | `customer_portal_url` | string or null; when present, an `https` URL that carries the customer's portal token (risk in plan section 11). Null means there is no portal yet |
 | `updated_at` | UTC timestamp |
 
