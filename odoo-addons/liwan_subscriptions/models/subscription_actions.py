@@ -16,11 +16,12 @@ from .integration_registry import EVENT_CREATED
 from .periods import CYCLE_MONTHS, CYCLES, next_period
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
 from .subscription_timers import SETTLE_FREE
+from .subscription_workspace import clean_workspace_slug
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
-# What the administrator's name and login say about a person: kept out of the append-only log.
-PERSONAL_FIELDS = ('admin_name', 'admin_login')
+# What may name a person or the customer (an address often is the company's name): kept out of the append-only log.
+PERSONAL_FIELDS = ('admin_name', 'admin_login', 'workspace_slug')
 
 
 def _shown(value):
@@ -94,7 +95,7 @@ class LiwanSubscriptionActions(models.Model):
     def _liwan_create_subscription(self, values):
         """A new founding subscription. ``values``: ``customer_id``, ``lines`` (``product_id`` of the product service,
         ``quantity``, optional ``unit_price`` and ``free_until``), ``admin_name``, ``admin_login``, and optionally
-        ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
+        ``workspace_slug``, ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
         can pick; the first billing day is not before today; with the setting on, a customer has one live subscription."""
         customers = self.env['liwan.customers.service']
         customers._liwan_require_pick()
@@ -127,9 +128,7 @@ class LiwanSubscriptionActions(models.Model):
         seller = self._liwan_seller(values.get('user_id'), company)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
-            'user_id': seller.id, 'external_ref': external_ref,
-            'admin_name': clean_text(values.get('admin_name'), 'admin_name', NAME_MAX, required=True),
-            'admin_login': clean_login(values.get('admin_login')),
+            'user_id': seller.id, 'external_ref': external_ref, **self._liwan_clean_workspace_terms(values),
             'cycle': cycle, 'founding_ends_on': founding_ends_on,
         })
         with gate.opened('liwan.subscription.line'):
@@ -271,7 +270,8 @@ class LiwanSubscriptionActions(models.Model):
     # ---- the content ----
 
     def _liwan_edit(self, values, reason):
-        """Change the administrator, the external reference or the salesperson. Never the customer."""
+        """Change the administrator, the chosen address, the external reference or the salesperson. Never the customer. A login
+        sent back as it is stored is no change, so one from before the email rule does not stop the others."""
         reason = clean_reason(reason)
         self._liwan_begin()
         if self.status == 'ended':
@@ -281,8 +281,10 @@ class LiwanSubscriptionActions(models.Model):
         vals = {}
         if 'admin_name' in values:
             vals['admin_name'] = clean_text(values['admin_name'], 'admin_name', NAME_MAX, required=True)
-        if 'admin_login' in values:
+        if 'admin_login' in values and (values['admin_login'] or '').strip() != self.admin_login:
             vals['admin_login'] = clean_login(values['admin_login'])
+        if 'workspace_slug' in values:
+            vals['workspace_slug'] = clean_workspace_slug(values['workspace_slug'])
         if 'external_ref' in values:
             vals['external_ref'] = clean_text(values['external_ref'], 'external_ref', REF_MAX)
             self._liwan_check_external_ref(vals['external_ref'], self.company_id, exclude=self)

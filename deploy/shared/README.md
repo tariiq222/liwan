@@ -21,12 +21,14 @@ Guard and Odoo/web listener networks must be unreachable from customers. An inte
 header secret is defense in depth, NOT a replacement for this network boundary.
 `Caddyfile` uses the pinned rate-limit module in
 `deploy/proxy/Dockerfile` (not the unmodified official Caddy image). Limits are per
-edge socket client IP. Auth is 20/min, API 300/min, public site 30/min, and Odoo/web 600/min. WS remains exempt
-from HTTP rate counting. Immutable static assets (`/_nuxt/*`, `/_i18n/*`,
+client address: the edge socket peer unless `LIWAN_TRUSTED_PROXIES` names an outer edge. Auth is 20/min, `/api/v1`
+without the session cookie 300/min, `/api/v1` with it 750 per 15 seconds, public site 30/min, Odoo/web 600/min and
+`/websocket` 120/min in a zone of its own. The other zones and their paths are listed in
+[edge-rate-limit.md](../security/edge-rate-limit.md). Immutable static assets (`/_nuxt/*`, `/_i18n/*`,
 `/fonts/*`, `/favicon.ico`, `/robots.txt`) are exempt from the `liwan_web` zone so client
 asset requests do not exhaust the interactive web budget or cause 429 white-screens for
-tenants behind a shared client IP. No trusted proxy headers are enabled. Module execution
-and real rate-limit behavior under load are NOT RUN; `caddy adapt` structure is tested.
+tenants behind a shared client IP. `deploy/test_edge_rate_limit.py` runs the real module in
+a container; rate-limit behavior under load is not measured by it.
 
 F5 rate budget (per client IP/min). Odoo's own `/web/assets/*` and `/web/static/*` are
 not served through this edge (guard admits no such route), so nothing is exempted for
@@ -41,7 +43,12 @@ loads/min = 60 loads/min. Per load: 1 probe + ~2 logo/favicon + ~10 avatars (ass
 unmeasured) -> odoo 60 (<600), image 60x12=720 (<1200). Auth unchanged.
 Reject inbound `X-Liwan-Proxy-Token` and `X-Liwan-Tenant-Revision` at edge;
 do not merely forward it. Strip forwarding headers, do not trust client proxy IPs.
-Guard itself rejects DB/session/forwarding selection headers. TLS is terminated at
+Guard itself rejects DB/session/forwarding selection headers. The edge writes the visitor
+address, `X-Liwan-Client-Ip`, on every request and refuses a client's copy. The guard refuses
+(403) any value that is not one plain IP address and any `X_Liwan_*` spelling, and passes the
+address to Nuxt on every tenant route. Odoo gets it on `/api/v1/integration/*` alone. The common
+host keeps it on its lookup, contact, demo and payment-return calls and drops it elsewhere. A
+request without it is served, except on those calls and on the integration namespace. TLS is terminated at
 edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
 
 Odoo MUST have `proxy_mode=False`, `dbfilter=^%h$`, `list_db=False`. Guard sets Odoo
@@ -461,7 +468,8 @@ What differs from a tenant host:
 
 The demo calls (`start`, `resend`, `verify` and `status` on the common host, `enter` and `quote` on a demo host) hold a body credit of
 their own guard queue until their relay ends, so slow ones never delay a tenant's sign-in. The queue has the size of the tenants' one
-(`NUXT_ODOO_POOL_SESSION_ACTIVE` and `_QUEUED`; 4 and 64 by default). A call that finds it full, or waits 15 seconds, gets the 502
+(`NUXT_ODOO_POOL_SESSION_ACTIVE` and `_QUEUED`, computed from the box profile by `deploy/odoo_sizing.py` into `sizing.env`, giving 7 and 112 on
+`e5_6ocpu_48g`, and 4 and 64 on the two small profiles and as the code default when unset). A call that finds it full, or waits 15 seconds, gets the 502
 `tenant_upstream_unavailable`.
 
 An open bus socket of a demo ends at the first recheck (30 seconds) after its target leaves the registry.
@@ -705,7 +713,7 @@ web container to a named operator-provisioned private network
 (`LIWAN_COMMERCIAL_CONTROL_NETWORK`) that also carries the control-plane HTTPS
 ingress. Set `NUXT_CUSTOMER_COMMERCIAL_CONTROL_URL` to that ingress with a
 certificate trusted by the web container. Keep the guard and Nuxt listeners
-private. Caddy overwrites the visitor address on the routes that carry one and the guard strips browser
+private. Caddy sets the visitor address on every request and the guard strips browser
 identity headers before forwarding.
 
 The edge (`proxy`) reaches the same ingress, for the payment webhook and the Liwan instance's calls only, on a network of its own

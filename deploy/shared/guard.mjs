@@ -12,16 +12,15 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
-// The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
-// read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
+// The visitor's address. It is trusted because the edge derives it from the connection and writes it on every request (deploy/stack/Caddyfile):
+// a client's own copy is refused there, and here anything but one plain address is. The web server gets it on every hop, to key its budgets
+// and to sign it for the control plane; Odoo gets it on the integration namespace alone, and the common host on the routes that take one.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation, the
-// workspace-deletion steps and a demo workspace's entry and quote request (the web server signs the address for the control plane), and the
-// payment return (the web server keys its own budget on it).
+/** One plain IP address. Node joins repeated header lines with a comma, so two copies never pass; an IPv6 zone is free text of any length. */
+const isVisitorAddress = value => typeof value === 'string' && isIP(value) !== 0 && !value.includes('%')
 const paymentCallbackApi = '/api/commercial/payment-callback'
 const demoEnterApi = '/api/commercial/demo/enter'
 const demoQuoteApi = '/api/commercial/demo/quote'
-const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw', demoEnterApi, demoQuoteApi])
 // The integration namespace (singular; `/api/v1/integrations/` is the session settings API). Its callers are servers and browsers on
 // other origins holding a publishable key: they send `Authorization: Bearer <key>` and no cookie, and the edge sets the visitor address.
 const INTEGRATION_PREFIX = '/api/v1/integration/'
@@ -54,11 +53,11 @@ const resemblesExportDownload = rawUrl => resolvedPaths(rawUrl).some(path => /^\
 /** One `Authorization` header (a repeated one is dropped, as its joined value never matches) of the bearer shape an integration key has. */
 export const isIntegrationBearer = req => typeof req.headers.authorization === 'string' && integrationBearer.test(req.headers.authorization) &&
   (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'authorization').length <= 1
-const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0]) || isIntegrationApiRequest(url)
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
 export const ODOO_SESSION_ROUTES = ['/web/session/authenticate', '/web/session/destroy']
-const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
+// `X_Liwan_...` too: a CGI-style reader folds `_` into `-` and would take it for the real header.
+const forbidden = /^(x-odoo-|x-openerp-|x[-_]liwan[-_]|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
 const browserHeaders = new Set(['x-liwan-csrf'])
 // The UI language the web proxy forwards on its trusted hop; any other value, or any other sender, is refused.
@@ -142,7 +141,7 @@ export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() 
 }
 /**
  * The prospect origin belongs to no tenant. Only the listed public flows and built assets reach Nuxt.
- * Caddy sets the visitor address on the routes that need it, from the socket peer. The guard is on the private network.
+ * Of the visitor address the edge sets on every request, only the routes that take one see it. The guard is on the private network.
  */
 // "Find my workspace" (the page, the common host's /login that leads to it, its relay, which needs the visitor address, and the
 // widget settings the page reads, which need none).
@@ -174,23 +173,22 @@ export function prospectPlan(req, prospectHost, token) {
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   const demo = publicDemoApi.test(url.pathname)
-  const siteForm = demo || url.pathname === publicContactApi
-  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (siteForm && method === 'POST')
+  // A site form's preflight takes no address, its POST does.
+  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || ((demo || url.pathname === publicContactApi) && method === 'POST')
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) {
     if (!forbidden.test(key)) continue
     // Forwarding headers are dropped silently (owner decision 2026-12-08: TLS-inspection proxies add them).
     if (forwardingHeader.test(key)) { delete headers[key]; continue }
-    // Any other routing header the edge did not set for this route is a forgery: refused.
-    // A site form's preflight needs no address: one that arrives with it is dropped with the rest.
-    if (!browserHeaders.has(key) && !((addressed || siteForm) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    // The visitor address is dropped here and set again below on the routes that take one. Any other routing header is a forgery: refused.
+    if (!browserHeaders.has(key) && key !== CLIENT_ADDRESS_HEADER) throw Error('forbidden_header')
     delete headers[key]
   }
   if ((demo || url.pathname === humanCheckApi) && url.search) throw Error('forbidden_route')
   if (addressed) {
     const ip = req.headers[CLIENT_ADDRESS_HEADER]
     // The payment return names its attempt in the query; the other addressed routes take none.
-    if ((url.search && url.pathname !== paymentCallbackApi) || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
+    if ((url.search && url.pathname !== paymentCallbackApi) || !isVisitorAddress(ip)) throw Error('forbidden_route')
     headers[CLIENT_ADDRESS_HEADER] = ip
   }
   delete headers.authorization
@@ -396,14 +394,14 @@ export function requestPlan(req, registry, token, codec) {
   for (const name of Object.keys(req.headers)) {
     // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
     if (forwardingHeader.test(name)) continue
-    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && clientAddressRoute(req.url) && isIP(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
+    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && isVisitorAddress(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
   }
   if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
   if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
   const integration = isIntegrationApiRequest(req.url)
   if (!integration && resemblesIntegrationApi(req.url)) throw Error('invalid_path')
   // The edge always sets the visitor address on this namespace; a request without one lost it to a Connection-header nomination, so it is refused. The trusted hop's is optional.
-  if (integration && !internal && !isIP(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
+  if (integration && !internal && !isVisitorAddress(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
   const url = new URL(req.url, 'http://boundary.invalid')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   if (url.pathname === '/websocket') {
@@ -470,7 +468,8 @@ export function requestPlan(req, registry, token, codec) {
   }
   if (integration) delete headers.cookie
   headers.host = odoo ? tenant.database : host
-  if ((!odoo || integration) && clientAddressRoute(req.url) && isIP(req.headers[CLIENT_ADDRESS_HEADER])) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
+  // Validated above. Of the hops to Odoo only the integration namespace reads it, for its per-client limit.
+  if ((!odoo || integration) && req.headers[CLIENT_ADDRESS_HEADER] !== undefined) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
   if (!odoo) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
