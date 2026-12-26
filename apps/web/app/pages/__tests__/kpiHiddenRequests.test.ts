@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
 // mounted under `v-if`, and a page that owns its tile queries passes `shown` as their `enabled`.
 describe('hidden KPIs ask nothing', () => {
   it.each([
-    ['pages/tasks.vue', '<TaskKpiStrip v-if="hydrated && kpisShown"'],
+    ['components/pmo/tasks/TaskVisibleKpiStrip.vue', '<TaskKpiStrip v-if="shown"'],
     ['pages/projects/index.vue', '<ProjectKpiStrip v-if="hydrated && kpisShown && !archived"'],
     ['pages/projects/[id]/tasks.vue', '<TaskKpiStrip v-if="hydrated && kpisShown && !isArchived"'],
     ['pages/operations/index.vue', '<RequestKpiStrip v-if="hydrated && kpisShown" scope="mine"'],
