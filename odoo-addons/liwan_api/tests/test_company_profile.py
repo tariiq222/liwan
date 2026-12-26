@@ -350,6 +350,26 @@ class TestCompanyProfile(LiwanApiCase):
         self.env.invalidate_all()
         self.assertEqual((self.company.city, self.company.vat), ('Before', False))
 
+    def test_a_saved_number_the_check_refuses_is_resent_but_never_registered(self):
+        skip_unless_vat_checked(self)
+        self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE res_partner SET vat = %s WHERE id IN %s', [
+            '12345', tuple((self.company | self.branch).partner_id.ids),
+        ])
+        self.env.invalidate_all()
+        for login in (SYSTEM_ADMIN, BRANCH_ADMIN):
+            with self.subTest(login=login):
+                self.authenticate(login, PASSWORD)
+                response = self._patch({'city': login, 'vat': '12345'})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual((response.json()['address']['city'], response.json()['vat']), (login, '12345'))
+        self.authenticate(SYSTEM_ADMIN, PASSWORD)
+        response = self._patch({'vat': '12345', 'vat_registered': True})
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid_vat'), response.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.company.liwan_vat_registered)
+
     def test_registering_where_no_number_check_exists_is_refused_rather_than_accepting_any_text(self):
         self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
         self.authenticate(ADMIN, PASSWORD)

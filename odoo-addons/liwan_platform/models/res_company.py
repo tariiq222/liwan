@@ -17,7 +17,7 @@ class LiwanPlatformResCompany(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not self.env.su and any(vals.get('parent_id') for vals in vals_list):
+        if not self.env.su and any(self._liwan_parent_of_vals(vals) for vals in vals_list):
             msg = 'branch_requires_subscription'
             raise AccessError(msg)
         return super().create(vals_list)

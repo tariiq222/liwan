@@ -18,7 +18,9 @@ places base does not cover:
 
 Changing the root's number needs `settings.company.vat.manage`, as changing its registration does; `settings.company.manage`
 alone is refused with `403 forbidden`. Both are checked in `_liwan_write_company_profile`, the one writer of the company
-profile. Sending the present number is no change, also in another spelling that stock stores as the same number.
+profile. Sending the present number is no change and is not checked
+again, also in another spelling within the formats of the company's own country; a number of another country (an EU prefix
+on a Saudi company) in another spelling counts as a change and needs the right.
 
 The partner of a company takes no parent contact and is never merged into another contact: stock would change its country
 or its number past these checks. A read-only branch still takes the values of its root (`_root_delegated_write` in

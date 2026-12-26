@@ -189,11 +189,12 @@ def parse_company_profile_vals(payload, company):
     state = company.env['res.country.state'].browse(vals.get('state_id') or [])
     if state and state.country_id != company.country_id:
         raise ApiError(422, 'invalid', 'state_id does not belong to the company country', field='state_id')
-    if 'vat' in vals:
-        # Before the number is checked: a branch, or a caller without the VAT right, may only resend the present one.
-        company._liwan_require_vat_number_right(vals['vat'])
-        check_vat(company.country_id, vals['vat'], vals.get('name', company.name))
-    check_vat_registration(company, vals)
+    # Before the number is checked: a branch, or a caller without the VAT right, may only resend the present one, and
+    # that one is not checked again.
+    changes = company._liwan_vat_number_change(vals)
+    if 'vat' in changes:
+        check_vat(company.country_id, changes['vat'], vals.get('name', company.name))
+    check_vat_registration(company, changes)
     return {ORM_FIELDS.get(field, field): value for field, value in vals.items()}
 
 

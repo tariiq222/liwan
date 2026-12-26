@@ -174,6 +174,27 @@ class TestBranchIdentity(BranchIdentityCase):
             with self.subTest(company=company.name, value='no prefix'), self.assertRaises(AccessError), self.cr.savepoint():
                 company._liwan_write_company_profile({'vat': '0477472701'})
 
+    def test_a_present_number_the_check_refuses_is_resent_but_never_registered(self):
+        skip_unless_vat_checked(self)
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE res_partner SET vat = %s WHERE id IN %s', [
+            UNVERIFIABLE_VAT, tuple((self.root | self.active).partner_id.ids),
+        ])
+        self.env.invalidate_all()
+        admin = self.member('identity_branch_admin', self.active, 'role_system_admin')
+        _support, manager = self.company_editors()
+        for company, user in ((self.root, manager), (self.active, admin)):
+            company.with_user(user).with_company(company)._liwan_write_company_profile(
+                {'city': user.login, 'vat': UNVERIFIABLE_VAT},
+            )
+            self.assertEqual(company.city, user.login)
+        root_admin = self.member('identity_root_admin', self.root, 'role_system_admin')
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.root.with_user(root_admin).with_company(self.root)._liwan_write_company_profile(
+                {'vat': UNVERIFIABLE_VAT, 'liwan_vat_registered': True},
+            )
+        self.assert_identity(self.root | self.active, vat=UNVERIFIABLE_VAT)
+
     def test_no_number_and_an_empty_one_are_the_same(self):
         self.root.write({'vat': False})
         _support, manager = self.company_editors()
