@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { branchNameSchema } from '../shared/provisioning.js'
 
 export const branchKindSchema = z.enum(['hq', 'extra'])
 export const branchBillingSchema = z.enum(['included', 'free_extra', 'paid'])
@@ -16,7 +17,7 @@ export const branchSummarySchema = z.strictObject({
 })
 export const branchQuoteRequestSchema = z.strictObject({
   subscription_id: z.string().min(1), expected_subscription_revision: z.number().int().min(0),
-  add: z.array(z.strictObject({ name: z.string().trim().min(1).max(200) })).max(100),
+  add: z.array(z.strictObject({ name: branchNameSchema })).max(100),
   archive: z.array(z.uuid()).max(100),
   restore: z.array(z.uuid()).max(100).default([]),
 }).refine(r => r.add.length + r.archive.length + r.restore.length > 0, { path: ['add'], message: 'Nothing requested' })
