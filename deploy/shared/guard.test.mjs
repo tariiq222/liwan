@@ -367,6 +367,14 @@ test('without a session only the trusted hop\'s POST of the exact sign-in route 
     assert.equal(requestPlan({ ...req(0, trustedJson, alias), method: 'POST' }, registry, token, codec).sealSession, false, alias)
   }
 })
+test('an encoded alias of the sign-in route is refused or goes to the web server, never a session starter', () => {
+  const trusted = { host: targets[0].host, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  for (const alias of ['/web/session%2fauthenticate', '/web/session%2Fauthenticate', '/web/session/%61uthenticate', '/web%2fsession/authenticate', '/WEB/session/authenticate', '/web/session/authenticate%3F', '/web/session/authenticate;x', '/web/session/authenticate%00']) {
+    let admitted
+    try { admitted = requestPlan({ ...req(0, trusted, alias), method: 'POST' }, registry, token, codec) } catch (error) { assert.equal(error.message, 'forbidden_route', alias); continue }
+    assert.equal(admitted.sealSession, false, alias)
+  }
+})
 test('sign-out answers only the cleared cookie, and one with a rejected envelope never reaches Odoo', async t => {
   const { url, seen } = await serveIssuing(t, [issuedSession, 'other=value'])
   const signOut = '/web/session/destroy'
