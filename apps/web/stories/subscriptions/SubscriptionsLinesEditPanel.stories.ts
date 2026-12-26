@@ -10,7 +10,7 @@ const pickProducts = http.get('/api/v1/products/pick', () => HttpResponse.json(s
 const meta = {
   title: 'Subscriptions/SubscriptionsLinesEditPanel',
   component: SubscriptionsLinesEditPanel,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:91', 'تعديل بنود الاشتراك مع السبب، لاشتراك في فترة التأسيس أو نشط.'), msw: { handlers: { api: [session, pickProducts, http.put('/api/v1/subscriptions/1/lines', () => HttpResponse.json(foundingSubscription))] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:92', 'تعديل بنود الاشتراك مع السبب، لاشتراك في فترة التأسيس أو نشط.'), msw: { handlers: { api: [session, pickProducts, http.put('/api/v1/subscriptions/1/lines', () => HttpResponse.json(foundingSubscription))] } } },
   args: { subscription: foundingSubscription },
 } satisfies Meta<typeof SubscriptionsLinesEditPanel>
 export default meta

@@ -92,6 +92,11 @@ describe('sales writes', () => {
     expect(predicate({ queryKey: ['sales', 'settings', {}] })).toBe(false)
   })
 
+  it('marks the subscription terms of the saved order stale, so an edit of its lines is read again', async () => {
+    await as(useUpdateSalesOrder()).onSuccess({ id: 7 })
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['sales', 'order', 7, 'subscription'] })
+  })
+
   it('strips confirmation warnings before caching the order, and removes them from a stored record', async () => {
     const answer = { id: 7, number: 'S00007', state: 'confirmed', warnings: ['credit_limit_exceeded'] }
     const result = await as(useSalesTransition()).onSuccess(answer)

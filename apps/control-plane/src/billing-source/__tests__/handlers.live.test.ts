@@ -8,7 +8,7 @@ import { createApp } from '../../http.js'
 import { LIWAN_EVENTS_PATH } from '../../events/receiver.js'
 import { fixture, FIXTURE_SECRET, signatureHeader, type EventFixture } from '../../events/__tests__/fixtures.js'
 import { billingSourceHandlers } from '../handlers.js'
-import { MAPPING, seedTenant } from './support.js'
+import { MAPPING, NO_PRODUCTS, seedTenant } from './support.js'
 
 const suite = url ? describe : describe.skip
 const FIXTURE_SUBSCRIPTION = 41
@@ -23,7 +23,7 @@ suite('billing source: event handlers', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' }, NO_PRODUCTS)
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE received_events')

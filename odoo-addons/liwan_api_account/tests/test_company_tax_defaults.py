@@ -32,6 +32,18 @@ class TestCompanyTaxDefaults(CompanyTaxCase):
         branch = self.env['res.company'].create({'name': 'Excluded branch', 'parent_id': excluded.id})
         self.assertEqual(branch.account_price_include, 'tax_excluded')
 
+    def test_a_branch_of_a_context_default_parent_starts_excluded_too(self):
+        excluded = self.env['res.company'].create({'name': 'Excluded root', 'account_price_include': 'tax_excluded'})
+        under = self.env['res.company'].with_context(default_parent_id=excluded.id)
+        single = under.create({'name': 'Default single'})
+        nested = under.with_context(default_parent_id=single.id).create({'name': 'Default nested'})
+        batch = under.create([{'name': 'Default batch'}, {'name': 'Named parent', 'parent_id': self.root.id}, {'name': 'No parent', 'parent_id': False}])
+        self.assertEqual((single | nested | batch).mapped('parent_id'), excluded | single | self.root)
+        self.assertEqual(
+            [company.account_price_include for company in (single, nested, *batch)],
+            ['tax_excluded', 'tax_excluded', 'tax_excluded', 'tax_included', 'tax_included'],
+        )
+
     def test_an_explicit_value_wins_over_the_default(self):
         company = self.env['res.company'].create({
             'name': 'Explicit root', 'account_price_include': 'tax_excluded',

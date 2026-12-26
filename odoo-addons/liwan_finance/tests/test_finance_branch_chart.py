@@ -137,6 +137,21 @@ class TestFinanceBranchChart(LiwanFinanceWriteCase):
         })
         self.assertEqual(result.status_code, 201, result.text)
 
+    def test_a_branch_may_book_to_the_shared_chart_and_not_to_a_sibling_or_a_foreign_account(self):
+        sibling = self.env['res.company'].create({'name': 'Sibling Branch', 'parent_id': self.company.id})
+        Account = self.env['account.account']
+        own, shared, sibling_only, foreign = (
+            Account.search([('company_ids', 'in', company.ids)], limit=1) or Account.with_company(company).create({
+                'code': '600978', 'name': company.name, 'account_type': 'expense', 'company_ids': [Command.set(company.ids)],
+            })
+            for company in (self.branch, self.company, sibling, self.other_company)
+        )
+        for account, usable in ((own, True), (shared, True), (own | shared, True), (Account, True),
+                                (sibling_only, False), (foreign, False), (shared | foreign, False)):
+            for env in (self.env, self.branch_manager.with_company(self.branch).with_user(self.branch_manager).env):
+                self.assertEqual(account.with_env(env)._liwan_usable_by(self.branch), usable, account)
+        self.assertFalse(own._liwan_usable_by(self.company))
+
     def test_an_account_made_in_the_branch_belongs_to_the_branch_only(self):
         created = self.api('POST', ACCOUNTS, json={'code': '600977', 'name': 'Branch only', 'account_type': 'expense'})
         self.assertEqual(created.status_code, 201, created.text)

@@ -26,9 +26,8 @@ class LiwanHrExpenseSettings(models.Model):
             journal = settings.journal_id
             if journal and (journal.company_id != company or (journal.currency_id and journal.currency_id != company.currency_id)):
                 raise ValidationError(self.env._('The expense journal must belong to the company and use its currency.'))
-            for account in settings.employee_payable_account_id | settings.custody_account_id:
-                if company not in account.company_ids:
-                    raise ValidationError(self.env._('Every account must belong to the company.'))
+            if not (settings.employee_payable_account_id | settings.custody_account_id)._liwan_usable_by(company):
+                raise ValidationError(self.env._('Every account must belong to the company.'))
             if settings.employee_payable_account_id and not settings.employee_payable_account_id.reconcile:
                 raise ValidationError(self.env._('The employee payable account must allow reconciliation.'))
 

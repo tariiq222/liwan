@@ -45,7 +45,7 @@ def _values(payload):
         elif name == 'journal_id':
             values[name] = company_records('account.journal', [record_id], name, [('company_id', '=', company.id), ('type', '=', 'general')]).id
         else:
-            values[name] = company_records('account.account', [record_id], name, [('company_ids', 'in', [company.id])]).id
+            values[name] = company_records('account.account', [record_id], name, request.env['account.account']._check_company_domain(company)).id
     return values, revision
 
 
