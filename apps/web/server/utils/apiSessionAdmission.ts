@@ -147,8 +147,9 @@ const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(
  * The address counts only when a trusted hop attests it: the guard, whose token the binding proves, or a dedicated edge the
  * operator declared; otherwise a caller could name a new one each time. Without an attested address nothing tells the clients
  * of a tenant apart, and one shared budget would let any of them lock out the rest: the check is then unbudgeted and shares
- * the lane as its tenant. A caller of a shared deployment cannot bring that about, because the edge writes the address on
- * every request; it happens only behind an edge that does not yet, whose own request limit still holds. */
+ * the lane as its tenant. That is the case behind an edge that does not send the address yet, and in a dedicated deployment
+ * without a release boundary, where page rendering sends its own calls with the cookie alone. A caller of a shared deployment
+ * cannot bring it about, because the edge writes the address on every request. */
 function checkClient(event: H3Event, binding: Record<string, string>): { laneKey: string, pay: () => boolean } {
   const attested = 'x-liwan-proxy-token' in binding || useRuntimeConfig(event).authProxyClientIpHeader === CLIENT_ADDRESS_HEADER
   const address = attested ? clientAddressKey(getHeader(event, CLIENT_ADDRESS_HEADER)) : undefined

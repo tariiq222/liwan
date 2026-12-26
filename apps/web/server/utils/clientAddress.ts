@@ -1,6 +1,7 @@
 import { isIP } from 'node:net'
 
-/** The field the trusted hop in front of this server sets from the visitor's socket address. */
+/** The field the edge sets from the visitor's socket address and the guard passes to this server on every tenant route, so its
+ * presence says nothing about the route. The control plane reads the same name, signed with the call that carries it. */
 export const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
 const HEXTETS = 8
 const NETWORK_HEXTETS = 4
@@ -26,10 +27,13 @@ function ipv6Key(address: string): string {
   return `ip:${hextets.slice(6).flatMap(hextet => [hextet >> 8, hextet & 0xff]).join('.')}`
 }
 
+/** A plain IP address: no padding, no zone id. */
+export function isPlainIp(value: string | undefined): value is string {
+  return !!value && value === value.trim() && !value.includes('%') && isIP(value) !== 0
+}
+
 /** One key per client, however its address is written. A value that is not a plain IP address names no client. */
 export function clientAddressKey(address: string | undefined): string | undefined {
-  const family = address && !address.includes('%') ? isIP(address) : 0
-  if (family === 4) return `ip:${address}`
-  if (family === 6) return ipv6Key(address!)
-  return undefined
+  if (!isPlainIp(address)) return undefined
+  return isIP(address) === 4 ? `ip:${address}` : ipv6Key(address)
 }

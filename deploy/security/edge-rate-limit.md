@@ -126,10 +126,23 @@ session, so without it one session could take the whole 3,000 of its office. A r
 a save.
 
 Before that, the web server charges each session check (a question to Odoo whether a session is signed in) to the client address the
-edge set: 60 checks at once, refilled at 3 a second. One address cannot start more checks than that, whatever cookies, tenants or
-paths it presents. An IPv6 address counts by its `/64`. A session verified in the last 45 seconds is not checked again and pays
+edge set: 60 checks at once, refilled at 3 a second. Through `/api/v1`, one address cannot start more checks than that, whatever
+cookies, tenants or paths it presents, and the calls a page makes while the web server renders it count too. An IPv6 address counts by its `/64`. A session verified in the last 45 seconds is not checked again and pays
 nothing, so about 135 active sessions fit behind one address (3 a second for 45 seconds). A refused client gets the same answer as
 above, 429 `rate_limited` with `Retry-After: 1`, and the call never reaches Odoo.
+
+Outside that bound are the web server's own routes that ask Odoo who is signed in without this budget, the queue of checks or the
+45-second memory: `/api/commercial/*` (`customer-commercial.ts`), `/api/feedback` (`feedback-intake.ts`) and `/api/ai/*`
+(`ai/session.ts`). The 600 a minute of `liwan_web` bounds them for each address, and the 30 of `liwan_demo` the demo calls. One
+address at 10 requests a second made 119 such checks in 12 seconds, against the 96 the budget would allow. No other address was
+refused, because these checks never take a place in the queue.
+
+Known limits of the check budget:
+
+- Many addresses together can still fill the queue on a server that runs one check at a time. Ten addresses at 5 requests a second
+  each, with a check of 200 ms, refused 19 of 31 cold sessions of another address in the wire test, and none with four checks at a time.
+- A check is not charged when no trusted hop sent the address: a new guard behind an edge that does not send it yet, or page
+  rendering in a dedicated deployment without a release boundary. Tenants still take turns in the queue.
 
 `NUXT_SESSION_BUDGET_PER_MINUTE` can only raise the budget of a session (default and minimum 300, maximum 60000). It exists for test
 stacks that run without an edge. A deployed stack cannot receive it: `deploy/stack/compose.yml` does not pass it to any
