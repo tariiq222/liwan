@@ -38,8 +38,8 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
         cls.other_desk.write({'user_ids': [(4, cls.stranger.id)]})
 
     @classmethod
-    def _role(cls, key, permissions):
-        return cls.env['liwan.access.role'].create({
+    def _role(cls, key, permissions, company=None):
+        return cls.env['liwan.access.role'].with_company(company or cls.env.company).create({
             'key': key, 'name_ar': key, 'name_en': key, 'type': 'custom', 'assignable': True,
             'permission_ids': [(6, 0, cls.env['liwan.access.permission'].search([('key', 'in', permissions)]).ids)],
         })
@@ -184,6 +184,9 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
         user.company_ids = [(4, self.other_company.id)]
         agent_role = self.env.ref('liwan_helpdesk.role_helpdesk_agent')
         editor = self.env['liwan.access.role'].search([('key', '=', 'ticket_library_editor')])
+        # A custom role belongs to one company.
+        other_editor = self._role('ticket_library_editor_two', ['documents.items.read', 'documents.items.manage'],
+                                  company=self.other_company)
         self.other_team.write({'user_ids': [(4, user.id)]})
         ticket = self.ticket_of(self.other_team)
         document = self.env['liwan.document'].with_company(self.other_company).create({
@@ -195,9 +198,9 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
             model = self.documents(user).with_context(allowed_company_ids=[current.id, second.id])
             return model.search([('id', 'in', [self.document.id, document.id])])
 
-        self._assign(user, agent_role, editor, other=[editor])
+        self._assign(user, agent_role, editor, other=[other_editor])
         self.assertFalse(found(self.other_company, self.company))
-        self._assign(user, agent_role, editor, other=[agent_role, editor])
+        self._assign(user, agent_role, editor, other=[agent_role, other_editor])
         self.assertEqual(found(self.other_company, self.company).ids, [document.id])
         # The library lists the current company only; the second one adds no ticket document to it.
         self.assertNotIn(document, found(self.company, self.other_company))
