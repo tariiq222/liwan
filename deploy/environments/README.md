@@ -62,7 +62,7 @@ Two other env files stay separate, because the services read them directly: the 
 - Every long-running container carries a memory limit and the sizing plan reserves each one
   ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production and staging x86 server (`e5_6ocpu_48g`, 6 OCPU / 48 GB,
   no swap) Odoo is limited to 10 GB and reserved 7.5 GB (nine workers, the most one instance runs), PostgreSQL gets 17 GB, the edge
-  proxy gets 896 MiB (`GOMEMLIMIT=784MiB`, sized from the Caddyfile rate zones for 4,000 addresses), and the
+  proxy gets 960 MiB (`GOMEMLIMIT=840MiB`, sized from the Caddyfile rate zones for 4,000 addresses), and the
   reservations leave 13.8 GB free (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md)). PostgreSQL and
   the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); live Odoo is `500`, and `restore-db`,
   `restore-odoo`, `tenant-storage` and `tenant-storage-egress` (retryable work, `800`) are killed before it.
@@ -188,6 +188,7 @@ Capacity keys owned by the sizing plan (`NUXT_ODOO_POOL_*`, `NUXT_ODOO_MAX_CONCU
 `deploy/odoo_sizing.py` computes the `session` pool, `NUXT_SESSION_CHECK_CONCURRENCY` and `LIWAN_PROXY_GOMEMLIMIT`
 from `LIWAN_BOX_PROFILE` into `sizing.env`, while the other five pools and `NUXT_ODOO_MAX_CONCURRENCY` keep their code
 defaults. `deploy/stack/render.py` refuses any env file that sets one of these keys, naming it, because the release
-passes the shared env file after `sizing.env`. Capacity key names may appear in an env file only on a plain comment line
+passes the shared env file after `sizing.env`. It refuses `NUXT_SESSION_BUDGET_PER_MINUTE` the same way: the
+per-session request budget is fixed in the web server and only test stacks without an edge raise it. Capacity key names may appear in an env file only on a plain comment line
 with no quote or apostrophe before the key name; inline comments after a value and comment lines with an earlier quote
 fail closed.

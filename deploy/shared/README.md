@@ -21,12 +21,14 @@ Guard and Odoo/web listener networks must be unreachable from customers. An inte
 header secret is defense in depth, NOT a replacement for this network boundary.
 `Caddyfile` uses the pinned rate-limit module in
 `deploy/proxy/Dockerfile` (not the unmodified official Caddy image). Limits are per
-edge socket client IP. Auth is 20/min, API 300/min, public site 30/min, and Odoo/web 600/min. WS remains exempt
-from HTTP rate counting. Immutable static assets (`/_nuxt/*`, `/_i18n/*`,
+client address: the edge socket peer unless `LIWAN_TRUSTED_PROXIES` names an outer edge. Auth is 20/min, `/api/v1`
+without the session cookie 300/min, `/api/v1` with it 750 per 15 seconds, public site 30/min, Odoo/web 600/min and
+`/websocket` 120/min in a zone of its own. The other zones and their paths are listed in
+[edge-rate-limit.md](../security/edge-rate-limit.md). Immutable static assets (`/_nuxt/*`, `/_i18n/*`,
 `/fonts/*`, `/favicon.ico`, `/robots.txt`) are exempt from the `liwan_web` zone so client
 asset requests do not exhaust the interactive web budget or cause 429 white-screens for
-tenants behind a shared client IP. No trusted proxy headers are enabled. Module execution
-and real rate-limit behavior under load are NOT RUN; `caddy adapt` structure is tested.
+tenants behind a shared client IP. `deploy/test_edge_rate_limit.py` runs the real module in
+a container; rate-limit behavior under load is not measured by it.
 
 F5 rate budget (per client IP/min). Odoo's own `/web/assets/*` and `/web/static/*` are
 not served through this edge (guard admits no such route), so nothing is exempted for

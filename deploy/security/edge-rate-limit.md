@@ -105,6 +105,21 @@ address: a page's reads are asked once more by the app, a save is not repeated a
 again as the window slides. A larger office needs a larger `events` in `liwan_api_session` (`events` = agents x 15), which also
 raises the ceiling and the memory above. First sign-ins are bounded separately by the 20 of `liwan_auth`.
 
+The web server adds a budget for each session behind the edge: a token bucket of 300 calls at once, refilled at 5 a
+second, for every verified session. It is charged in the web server, after the session has been verified, and only for a
+request that arrived on a real socket: a call the web server makes to itself while rendering a page is not charged, and a
+forged cookie never passes verification, so it creates no bucket. It exists because the edge counts an address, not a
+session, so without it one session could take the whole 3,000 of its office. A refused client gets 429 with the code
+`rate_limited` and `Retry-After: 1`; the app shows its "too many requests" text, asks a read once more and does not repeat
+a save.
+
+`NUXT_SESSION_BUDGET_PER_MINUTE` can only raise this budget (default and minimum 300, maximum 60000). It exists for test
+stacks that run without an edge. A deployed stack cannot receive it: `deploy/stack/compose.yml` does not pass it to any
+container, and `deploy/stack/render.py` refuses an env file that names it.
+
+Known limit: the budget belongs to a session, not to a person, so a user who signs in several times holds several
+budgets. The edge's 3,000 for the address still bounds them together.
+
 ### Vendor console host
 
 The vendor console has its own host (`ADMIN_DOMAIN`), its own edge block (`deploy/vendor-admin/Caddyfile.snippet`)
