@@ -1,3 +1,4 @@
+import { useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } from '@tanstack/vue-query'
@@ -152,7 +153,8 @@ export function useFinanceInvoiceTaxPreview(
 
 export function useCreateFinanceInvoice() {
   const { $api } = useApi()
-  return useInvoiceWrite((body: FinanceInvoiceCreate) => $api('/api/v1/finance/invoices', { method: 'POST', body, schema: FinanceInvoiceDetailSchema }))
+  return useInvoiceWrite(useFinanceCreateRequest((body: FinanceInvoiceCreate, key) =>
+    $api('/api/v1/finance/invoices', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceInvoiceDetailSchema })))
 }
 
 export function usePatchFinanceInvoice() {

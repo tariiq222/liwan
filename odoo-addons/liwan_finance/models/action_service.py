@@ -106,10 +106,18 @@ class LiwanFinanceActions(models.AbstractModel):
             tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
-            offers.append(('edit', 'finance.invoices.manage', transition))
+            capitalised = invoice.invoice_line_ids.filtered('asset_profile_id')
+            can_manage_assets = not capitalised or self.env['liwan.access.service']._liwan_has_capability(
+                self.env.user, 'finance.assets.manage', company=invoice.company_id,
+            )
+            # The full editor replaces the lines; the PATCH route requires assets.manage to retain their profiles.
+            if can_manage_assets:
+                offers.append(('edit', 'finance.invoices.manage', transition))
             if not invoice._liwan_has_recurring_copies():
                 offers.append(('delete', 'finance.invoices.manage', transition))
-            offers.append(('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding))
+            # Posting a profiled line without an asset creates it, under the same extra capability as the route.
+            if can_manage_assets or not capitalised.filtered(lambda line: not line.asset_id):
+                offers.append(('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding))
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
         if invoice.state != 'cancel' and not final:

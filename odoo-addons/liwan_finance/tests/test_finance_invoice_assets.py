@@ -68,3 +68,16 @@ class TestFinanceInvoiceAssets(LiwanFinanceOcaCase):
         self.authenticate('bill_no_assets', 'finance_write_pass_123')
         result = self.api('PATCH', f'{INVOICES}/{draft["id"]}', json={'lines': [{'name': 'Table', 'price_unit': 1}]})
         self.assertRefused(result, 403, 'forbidden')
+
+    def test_capitalised_bill_actions_require_the_same_asset_capability_as_the_editor_and_post(self):
+        draft = self.create_invoice(self.capital_bill())
+        self.assertLessEqual({'edit', 'post'}, set(draft['allowed_actions']))
+        self.authenticate('bill_no_assets', 'finance_write_pass_123')
+        result = self.api('GET', f'{INVOICES}/{draft["id"]}')
+        self.assertEqual(result.status_code, 200, result.text)
+        body = result.json()
+        self.assertFalse({'edit', 'post'} & set(body['allowed_actions']))
+        self.assertFalse({'edit', 'post'} & {item['action'] for item in body['blocked_actions']})
+        # Header-only updates remain authorized even though today's full line editor is not offered.
+        result = self.api('PATCH', f'{INVOICES}/{draft["id"]}', json={'ref': 'Header only'})
+        self.assertEqual(result.status_code, 200, result.text)
