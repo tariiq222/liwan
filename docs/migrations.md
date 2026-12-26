@@ -137,7 +137,8 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
     وكانت يومية أخرى قد أصدرت أرقامًا بذلك الرمز.
   - اليومية المؤرشفة لا تصدر أرقامًا فلا توقف الترقية. يتغير رمزها إن كان رمز يومية أخرى، وتبقى أرقامها الصادرة كما هي.
 
-  الاستعلام التالي يعرض ما سيوقف الترقية، ولا صفوف يعني أن الترحيل يمر. `clashing_codes` هي رموز اليومية المتعارضة، وفيها `~` مكان السنة.
+  الاستعلام التالي يعرض ما سيوقف الترقية، ولا صفوف يعني أن الترحيل يمر. `clashing_codes` هي رموز اليومية والسلاسل المتعارضة كما هي مخزنة.
+  يقارن الاستعلام السنة النهائية ذات الأربعة أرقام منفصلةً عن باقي الرمز؛ الرموز المنتهية برقمين (`S25` و`S26`) تبقى مختلفة، وكذلك `S~` و`S2025`.
   لا تظهر فيه يومية مؤرشفة، ويبيّن `company_active` هل الشركة نفسها مؤرشفة. إن ظهر فرعان لا يتعارضان مع الشركة الأم فيكفي علاج أحدهما.
 
   ```sql
@@ -155,15 +156,17 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
       FROM account_move m
      WHERE COALESCE(m.name, '') NOT IN ('', '/')
   ), known AS (
-    SELECT id, regexp_replace(COALESCE(code, ''), '(?<!\d)(19|20|21)\d\d$', '~') AS code
-      FROM (SELECT id, code FROM sale UNION SELECT id, code FROM issued) codes
+    SELECT id, code, regexp_replace(code, '(?<!\d)(19|20|21)\d\d$', '') AS stem,
+           code ~ '(?<!\d)(19|20|21)\d\d$' AS ends_in_year
+      FROM (SELECT id, COALESCE(code, '') AS code FROM sale UNION SELECT id, COALESCE(code, '') AS code FROM issued) codes
   )
   SELECT a.company, a.company_active, a.id, a.journal, a.code, string_agg(DISTINCT x.code, ', ') AS clashing_codes,
          b.company AS other_company, b.company_active AS other_company_active, b.id AS other_id, b.code AS other_code
     FROM sale a
     JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
     JOIN known x ON x.id = a.id
-    JOIN known y ON y.id = b.id AND (y.code IN (x.code, 'R' || x.code, 'D' || x.code) OR x.code IN ('R' || y.code, 'D' || y.code))
+    JOIN known y ON y.id = b.id AND y.ends_in_year = x.ends_in_year
+               AND (y.stem IN (x.stem, 'R' || x.stem, 'D' || x.stem) OR x.stem IN ('R' || y.stem, 'D' || y.stem))
    WHERE a.id IN (SELECT id FROM issued)
      AND ((b.is_root AND NOT a.is_root) OR (b.is_root = a.is_root AND b.id IN (SELECT id FROM issued)))
    GROUP BY a.root_id, a.company, a.company_active, a.id, a.journal, a.code, b.company, b.company_active, b.id, b.code

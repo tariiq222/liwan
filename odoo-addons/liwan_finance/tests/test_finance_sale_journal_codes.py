@@ -138,7 +138,10 @@ class TestSaleJournalCodes(SaleJournalCodeCase):
             with self.subTest(code=code, other=other):
                 self.assertTrue(clashes(code, {other}))
                 self.assertTrue(clashes(other, {code}))
-        for code, other in (('S2025', 'S'), ('S2025', 'T2026'), ('S1825', 'S1826'), ('12025', '12026'), ('S25', 'S26')):
+        for code, other in (
+            ('S2025', 'S'), ('S2025', 'T2026'), ('S1825', 'S1826'), ('12025', '12026'),
+            ('S25', 'S26'), ('S25', 'S2025'), ('S26', 'S2026'), ('S~', 'S2025'),
+        ):
             with self.subTest(code=code, other=other):
                 self.assertFalse(clashes(code, {other}))
         for first, second in (('S2025', 'S2026'), ('T2026', 'T2025')):
@@ -208,6 +211,15 @@ class TestSaleJournalCodes(SaleJournalCodeCase):
         """Why two codes that differ in a final year are one."""
         journal = self._new_journal(self.north, code='S2025')
         self.assertEqual(self._document(self.north, journal_id=journal.id).name, 'S2026/2026/00001')
+
+    def test_canary_stock_keeps_two_digit_code_suffixes_literal(self):
+        """A two-digit year cannot start the range whose ending year has four digits (stock sequence_mixin.py)."""
+        for code, expected in (
+            ('S25', 'S25/2026/00001'), ('S26', 'S26/2026/00001'), ('S2025', 'S2026/2026/00001'),
+        ):
+            with self.subTest(code=code):
+                journal = self._new_journal(self.north, code=code)
+                self.assertEqual(self._document(self.north, journal_id=journal.id).name, expected)
 
     def test_the_code_of_a_number_written_by_hand(self):
         journal = self._journal(self.north, 'sale')
@@ -496,6 +508,20 @@ class TestSaleJournalCodeMigration(SaleJournalCodeCase):
         self._force('INV', 'NTH', 'S2027')
         self.assertStopped(self.south, 'T')
         self.assertEqual(len(self._reported()), 2)
+
+    def test_two_and_four_digit_code_suffixes_are_distinct_in_migration_and_preflight(self):
+        self._force('INV', 'S25', 'S2025')
+        self.assertEqual(self._document(self.north).name, 'S25/2026/00001')
+        self.assertEqual(self._document(self.south).name, 'S2026/2026/00001')
+        self.assertEqual(self._reported(), set())
+        self.assertEqual(self._migrate(), ['INV', 'S25', 'S2025'])
+
+    def test_a_literal_tilde_is_not_a_year_in_the_preflight_query(self):
+        self._force('INV', 'S2025', 'S~')
+        self.assertEqual(self._document(self.north).name, 'S2026/2026/00001')
+        self.assertEqual(self._document(self.south).name, 'S~/2026/00001')
+        self.assertEqual(self._reported(), set())
+        self.assertEqual(self._migrate(), ['INV', 'S2025', 'S~'])
 
     def test_an_archived_branch_is_reported_as_one(self):
         journal = self._use_the_code_of_the_root(self.north)
