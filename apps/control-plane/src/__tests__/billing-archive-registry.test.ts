@@ -44,6 +44,7 @@ describe('billing archive registry', () => {
     expect(withheld('payment_methods').map(w => w.column)).toEqual(expect.arrayContaining(['provider_token', 'token_fingerprint', 'exp_month', 'exp_year']))
     expect(withheld('customers').map(w => w.column)).toEqual(expect.arrayContaining(['admin_name', 'admin_login']))
     expect(withheld('tenant_deletion_requests').map(w => w.column)).toEqual(expect.arrayContaining(['code_hash', 'plan', 'requested_from', 'confirmed_from', 'withdrawn_from']))
+    expect(withheld('shared_onboardings').map(w => w.column)).toEqual(expect.arrayContaining(['admin_name', 'admin_login', 'founding', 'founding_sha256']))
     for (const table of TABLES) for (const w of table.withheld) expect(w.reason.length, `${table.name}.${w.column}`).toBeGreaterThan(10)
   })
 
@@ -88,7 +89,8 @@ describe('billing archive registry', () => {
   it('archives plan and bundle audit actions and keeps the payment ids of the audit metadata', () => {
     expect(BILLING_ACTION_PREFIXES).toEqual(expect.arrayContaining(['plan.', 'bundle.']))
     expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['plan.publish', 'bundle.withdraw']))
-    expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['entitlement.manual_granted', 'tenant.billing_source_adopted', 'tenant.vendor_suspended', 'tenant.vendor_resumed', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated']))
+    expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['entitlement.manual_granted', 'tenant.billing_source_adopted', 'tenant.vendor_suspended', 'tenant.vendor_resumed', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated',
+      'tenant.billing_source_founding_reserved', 'subscription.billing_source_founding_mode_changed']))
     expect(AUDIT_METADATA_KEYS).toEqual(expect.arrayContaining(['payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id']))
   })
 
@@ -101,7 +103,7 @@ describe('billing archive registry', () => {
     expect(sql).toMatch(/GRANT SELECT \([^)]*"provider_intent_ref"[^)]*\) ON "payment_attempts"/)
     expect(sql).toMatch(/GRANT SELECT \([^)]*"version"[^)]*\) ON "schema_migrations"/)
     // withheld and derived names are not database columns the role may read
-    for (const name of ['provider_token', 'callback_secret', 'redirect_url', 'token_fingerprint', 'admin_login', 'code_hash', 'token_present', 'seller_resolved', 'seller_source', 'evaluated_at', '"file"']) expect(sql, name).not.toContain(name.startsWith('"') ? name : `"${name}"`)
+    for (const name of ['provider_token', 'callback_secret', 'redirect_url', 'token_fingerprint', 'admin_login', 'code_hash', 'founding', 'founding_sha256', 'token_present', 'seller_resolved', 'seller_source', 'evaluated_at', '"file"']) expect(sql, name).not.toContain(name.startsWith('"') ? name : `"${name}"`)
     for (const bad of ['', 'Reader', '1reader', 'a-b', 'a b', 'x;DROP', 'a"b']) expect(() => grantStatements(bad), bad).toThrow(ArchiveAbort)
   })
 

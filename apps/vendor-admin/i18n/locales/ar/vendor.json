@@ -890,6 +890,7 @@
         "subscription": {
           "billing_source_activated": "تفعيل يدوي لاشتراك ليوان",
           "billing_source_deactivated": "إلغاء تفعيل يدوي",
+          "billing_source_founding_mode_changed": "تغيير طريقة إنشاء المساحة لاشتراك ليوان",
           "cancel_requested": "طلب إيقاف تجديد الاشتراك",
           "cancel_withdrawn": "سحب طلب إيقاف التجديد",
           "cancellation_effective": "سريان إلغاء الاشتراك",
@@ -900,6 +901,7 @@
         "tenant": {
           "adopted": "استلام مساحة من خادم آخر",
           "billing_source_adopted": "ربط مساحة بمصدر الفوترة (ليوان)",
+          "billing_source_founding_reserved": "حجز مساحة لاشتراك ليوان",
           "hosting_changed": "تغيير مكان استضافة المساحة",
           "operations": {
             "disabled": "تعطيل عمليات النسخة",

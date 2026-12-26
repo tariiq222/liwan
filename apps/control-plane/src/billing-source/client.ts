@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isLoopbackHost } from '../config.js'
+import { LOGO_MAX_BYTES } from '../shared/founding-payload.js'
 
 // The only reader of the integration key (`LIWAN_BILLING_SOURCE_KEY`): the calls of contract sections 10 and 17 against the Liwan
 // instance. Every failure becomes a fixed class; no response body, header or request option is ever logged, stored or put in an error.
@@ -10,7 +11,7 @@ const API = '/api/v1/integration/subscriptions'
 const PAID_INVOICES_API = '/api/v1/integration/finance/paid-invoices'
 const SUBSCRIPTION_ID = /^[1-9][0-9]{0,17}$/
 
-/** `http_<status>`, `timeout`, `tls`, `connect`, `dns` or `invalid_body`; the same text as `message`, so no error of this client can carry a secret. */
+/** `http_<status>`, `timeout`, `tls`, `connect`, `dns`, `invalid_body` or `foreign_address`; the same text as `message`, so no error of this client can carry a secret. */
 export class SourceError extends Error {
   readonly code: string
   constructor(code: string) {
@@ -33,6 +34,9 @@ export type SourceClient = {
   /** `true` when the instance applied the report, `false` when it already holds a newer `reported_at`. */
   putDelivery(subscriptionId: string, body: DeliveryBody, reportedAt: string): Promise<boolean>
   putUsage(subscriptionId: string, body: UsageBody, reportedAt: string): Promise<boolean>
+  /** The customer's logo as the instance sent it. `address` is the snapshot's `logo_url`: data, so it is only compared with the
+   *  logo route of this subscription, and the key never goes anywhere it names. */
+  getLogo(subscriptionId: string, address: string): Promise<{ contentType: string | null; bytes: Buffer }>
 }
 
 export type SourceClientOptions = { sourceUrl: string; key: string; signal?: AbortSignal; fetch?: typeof fetch }
@@ -56,23 +60,23 @@ export function classifyTransportError(error: unknown): string {
   return 'connect'
 }
 
-/** The body as text, read as a stream: past the cap the stream is cancelled and the read fails, so an oversized body is never held whole. */
-async function readCapped(response: Response): Promise<string> {
+/** The body, read as a stream: past the cap the stream is cancelled and the read fails, so an oversized body is never held whole. */
+async function readCapped(response: Response, maxBytes: number): Promise<Buffer> {
   const reader = response.body?.getReader()
-  if (!reader) return ''
+  if (!reader) return Buffer.alloc(0)
   const chunks: Uint8Array[] = []
   let received = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
     received += value.byteLength
-    if (received > MAX_BODY_BYTES) {
+    if (received > maxBytes) {
       await reader.cancel().catch(() => {})
       throw new SourceError('invalid_body')
     }
     chunks.push(value)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
 
 /** The instance base URL without a trailing slash; https, or http on this machine only. */
@@ -87,25 +91,31 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
   const send = options.fetch ?? fetch
   const { key } = options
 
-  async function request(method: 'GET' | 'PUT', path: string, body?: unknown): Promise<unknown> {
+  async function transfer(method: 'GET' | 'PUT', path: string, { accept, maxBytes, body }: { accept: string; maxBytes: number; body?: unknown }): Promise<{ response: Response; bytes: Buffer }> {
     const signal = options.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), options.signal]) : AbortSignal.timeout(TIMEOUT_MS)
-    let text: string
     try {
       const response = await send(`${base}${path}`, {
         method, signal, redirect: 'manual',
-        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        headers: { Authorization: `Bearer ${key}`, Accept: accept, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
       if (response.status < 200 || response.status > 299) {
         await response.body?.cancel().catch(() => {})
         throw new SourceError(`http_${response.status}`)
       }
-      if (Number(response.headers.get('content-length')) > MAX_BODY_BYTES) throw new SourceError('invalid_body')
-      text = await readCapped(response)
+      if (Number(response.headers.get('content-length')) > maxBytes) {
+        await response.body?.cancel().catch(() => {})
+        throw new SourceError('invalid_body')
+      }
+      return { response, bytes: await readCapped(response, maxBytes) }
     } catch (error) {
       throw error instanceof SourceError ? error : new SourceError(classifyTransportError(error))
     }
-    try { return JSON.parse(text) } catch { throw new SourceError('invalid_body') }
+  }
+
+  async function request(method: 'GET' | 'PUT', path: string, body?: unknown): Promise<unknown> {
+    const { bytes } = await transfer(method, path, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, body })
+    try { return JSON.parse(bytes.toString('utf8')) } catch { throw new SourceError('invalid_body') }
   }
 
   const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
@@ -113,9 +123,12 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     if (!parsed.success) throw new SourceError('invalid_body')
     return parsed.data
   }
-  const write = async (kind: 'delivery' | 'usage', subscriptionId: string, body: DeliveryBody | UsageBody, reportedAt: string): Promise<boolean> => {
+  const subscriptionPath = (subscriptionId: string, resource: 'delivery' | 'usage' | 'logo'): string => {
     if (!SUBSCRIPTION_ID.test(subscriptionId)) throw new Error('billing_source_subscription_id_invalid')
-    return parse(appliedSchema, await request('PUT', `${API}/${subscriptionId}/${kind}`, { ...body, reported_at: reportedAt })).applied
+    return `${API}/${subscriptionId}/${resource}`
+  }
+  const write = async (kind: 'delivery' | 'usage', subscriptionId: string, body: DeliveryBody | UsageBody, reportedAt: string): Promise<boolean> => {
+    return parse(appliedSchema, await request('PUT', subscriptionPath(subscriptionId, kind), { ...body, reported_at: reportedAt })).applied
   }
 
   const pull = async (path: string, { updatedSince, afterId, limit }: PullQuery): Promise<SourcePage> => {
@@ -123,10 +136,19 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     return parse(pageSchema, await request('GET', `${path}?${query}`))
   }
 
+  const getLogo: SourceClient['getLogo'] = async (subscriptionId, address) => {
+    const path = subscriptionPath(subscriptionId, 'logo')
+    if (!URL.canParse(address) || new URL(address).href !== `${base}${path}`) throw new SourceError('foreign_address')
+    const { response, bytes } = await transfer('GET', path, { accept: 'image/png, image/jpeg', maxBytes: LOGO_MAX_BYTES })
+    if (response.status !== 200) throw new SourceError(`http_${response.status}`)
+    return { contentType: response.headers.get('content-type'), bytes }
+  }
+
   return {
     pullPage: query => pull(API, query),
     pullPaidInvoices: query => pull(PAID_INVOICES_API, query),
     putDelivery: (subscriptionId, body, reportedAt) => write('delivery', subscriptionId, body, reportedAt),
     putUsage: (subscriptionId, body, reportedAt) => write('usage', subscriptionId, body, reportedAt),
+    getLogo,
   }
 }

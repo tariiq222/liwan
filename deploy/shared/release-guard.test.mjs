@@ -26,7 +26,7 @@ test('actual release routing keeps an old BFF request pinned across online cutov
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools }))
   const initial = { schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify(initial))
-  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl, releaseRoutesDir: root })
   const base = await listen(guard)
   t.after(() => { for (const server of [guard, blue, green]) { server.closeAllConnections(); server.close() } })
   const sealed = `session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
@@ -55,7 +55,7 @@ test('a tenant in maintenance answers exactly like an unknown and a disabled hos
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'r1', odooUrl: upUrl, webUrl: upUrl, wsUrl: upUrl } } }))
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }))
   writeFileSync(join(root, 'tenant_a.maintenance'), '{}')
-  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: upUrl, webUrl: upUrl, releaseRoutesDir: root })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: upUrl, webUrl: upUrl, wsUrl: upUrl, releaseRoutesDir: root })
   const base = await listen(guard)
   t.after(() => { for (const server of [guard, up]) { server.closeAllConnections(); server.close() } })
   const seen = async host => { const r = await call(base, '/api/v1/me', { host }); const { date, ...headers } = r.headers; return { status: r.status, body: r.body, headers } }
@@ -80,7 +80,7 @@ test('a malformed release route is a silent 403 to the caller and one internal r
   const upUrl = await listen(up)
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: {} }))
   writeFileSync(join(root, 'tenant_a.json'), '{}')
-  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: upUrl, webUrl: upUrl, releaseRoutesDir: root })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: upUrl, webUrl: upUrl, wsUrl: upUrl, releaseRoutesDir: root })
   const base = await listen(guard)
   const lines = []
   const error = mock.method(console, 'error', line => lines.push(line))
@@ -122,7 +122,7 @@ test('a shielded old write finishes through its child lease after the browser di
   const webUrl=await listen(web)
   const pools={blue:{poolId:'blue',releaseId:'r1',odooUrl,webUrl,wsUrl:odooUrl},green:{poolId:'green',releaseId:'r2',odooUrl,webUrl,wsUrl:odooUrl}}
   writeFileSync(join(root,'pools.json'),JSON.stringify({schemaVersion:1,pools}))
-  const guard=createGuard({registryPath:join(root,'registry.json'),proxyToken:token,keys,activeKid:'first',odooUrl,webUrl,releaseRoutesDir:root})
+  const guard=createGuard({registryPath:join(root,'registry.json'),proxyToken:token,keys,activeKid:'first',odooUrl,webUrl,wsUrl:odooUrl,releaseRoutesDir:root})
   base=await listen(guard)
   t.after(()=>{for(const server of [guard,odoo,web]){server.closeAllConnections();server.close()}})
   const browser=http.get(new URL('/slow',base),{headers:{host:tenant.host}})
@@ -159,7 +159,7 @@ test('an open socket holds its lease while its route generation serves and gives
   const initial = { schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify(initial))
   const recheck = 40
-  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root, socketRecheckMs: recheck })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl, releaseRoutesDir: root, socketRecheckMs: recheck })
   const base = await listen(guard)
   t.after(() => { for (const server of [guard, blue]) { server.closeAllConnections(); server.close() } })
   const cookie = `__Host-session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
@@ -192,7 +192,7 @@ test('a finished response leaves no lease in the maintenance status, a running o
   const blueUrl = await listen(blue)
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'r1', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl } } }))
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }))
-  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl, releaseRoutesDir: root })
   const base = await listen(guard)
   t.after(() => { for (const server of [guard, blue]) { server.closeAllConnections(); server.close() } })
   // A caller can see a Content-Length response complete before the guard has released its lease and ended that

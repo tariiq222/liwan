@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TenantExportPanel from '@/components/settings/TenantExportPanel.vue'
 import { useTenantExport } from '@/composables/useTenantExport'
-import { exportErrorKey, isBranchIdentity } from '@/utils/tenantExport'
+import { exportDownloadErrorKey, exportErrorKey, isBranchIdentity } from '@/utils/tenantExport'
 
 // The tenant data export (system administrator, root company). A user without the capability sees the forbidden state and
 // a branch session sees "belongs to the main company"; neither sends a request. It stays open while the tenant is
@@ -14,15 +14,14 @@ const inBranch = computed(() => isBranchIdentity(me.value))
 const { list, request, download } = useTenantExport(() => !!me.value && allowed.value && !inBranch.value)
 const failure = ref<string>('')
 const downloadingId = ref<number | null>(null)
-const explain = (error: unknown) => t(`settings.tenantExport.errors.${exportErrorKey(error)}`)
 async function requestExport() {
   failure.value = ''
-  try { await request.mutateAsync() } catch (error) { failure.value = explain(error) }
+  try { await request.mutateAsync() } catch (error) { failure.value = t(`settings.tenantExport.errors.${exportErrorKey(error)}`) }
 }
 async function downloadExport(id: number) {
   failure.value = ''
   downloadingId.value = id
-  try { await download.mutateAsync(id) } catch (error) { failure.value = t('settings.tenantExport.errors.download', { reason: explain(error) }) } finally { downloadingId.value = null }
+  try { await download.mutateAsync(id) } catch (error) { failure.value = t('settings.tenantExport.errors.download', { reason: t(`settings.tenantExport.errors.${exportDownloadErrorKey(error)}`) }) } finally { downloadingId.value = null }
 }
 </script>
 

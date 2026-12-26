@@ -43,6 +43,15 @@ it('persists the flat feature map used by tenant HTTP/UI policy fields',async()=
   expect(write.params[1]).toEqual(job.operation==='provision'?job.policy.features:null)
   expect(write.params[1]).not.toHaveProperty('modules')
 })
+it('clears the founding payload in the update that activates and in no earlier one, and never loads it',async()=>{
+  const f=fixture(true)
+  const read=vi.spyOn(f.pool,'query')
+  await reconcileOdooOnboardings(f.pool,{tenantRegistryPath:'/nonexistent/shared-test-registry.json'} as any,f.adapter,vi.fn())
+  expect(f.writes.filter(({sql})=>sql.includes('founding')).map(({sql})=>sql)).toEqual([expect.stringContaining("SET stage='active',error_code=NULL,founding=NULL")])
+  const candidates=String(read.mock.calls[0]![0])
+  expect(candidates).toContain('FROM shared_onboardings')
+  expect(candidates).not.toMatch(/founding|\*/)
+})
 
 it('quarantines a full failed batch so the healthy eleventh tenant activates next tick',async()=>{
   const rows=Array.from({length:11},(_,index)=>{

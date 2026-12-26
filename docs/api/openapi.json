@@ -172561,7 +172561,7 @@
   "info": {
     "description": "Generated surface of every /api/v1 route across the liwan Odoo addons, with contract schemas harvested from @liwan/contracts. Regenerate with `python3 tools/api_surface.py`; never edit by hand.",
     "title": "liwan /api/v1",
-    "version": "19.0.1.11.0"
+    "version": "19.0.1.11.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -174578,7 +174578,56 @@
             "sessionCookie": []
           }
         ],
-        "summary": "download_export",
+        "summary": "The zip, whole or a range of it. HEAD answers the same headers, sends nothing and is not logged.",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "access",
+          "controller": "TenantExportController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "download_export",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "head": {
+        "operationId": "liwan_api.TenantExportController.download_export.head",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The zip, whole or a range of it. HEAD answers the same headers, sends nothing and is not logged.",
         "tags": [
           "liwan_api"
         ],
