@@ -10,6 +10,7 @@ from odoo import api, fields, models
 from odoo.tools import html2plaintext
 
 from odoo.addons.liwan_ai.models.access_service import AI_SETTINGS_MANAGE
+from odoo.addons.liwan_ai.models.ai_audit import HELP_TRAIL_CONTEXT, HELP_TRAIL_TOKEN
 from odoo.addons.liwan_ai.models.ai_balance import RUN_RESERVE
 from odoo.addons.liwan_ai.models.tool_registry import ASSIST_KINDS
 from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
@@ -49,7 +50,8 @@ class LiwanAiLimitTypes(models.AbstractModel):
     @api.model
     def _liwan_notify_visible_domain(self):
         domains = super()._liwan_notify_visible_domain()
-        if self.env['liwan.access.service']._liwan_has_capability(self.env.user, AI_SETTINGS_MANAGE):
+        root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
+        if self.env['liwan.access.service']._liwan_has_capability(self.env.user, AI_SETTINGS_MANAGE, company=root):
             domains.append([
                 ('mail_message_id.liwan_notification_kind', '=', KIND),
                 ('mail_message_id.model', '=', SETTINGS_MODEL),
@@ -79,7 +81,10 @@ class LiwanAiLimitAudit(models.Model):
         if any(row.kind == 'message' for row in rows):
             self._liwan_warn_near_limits(('messages',))
         if any(row.kind in ASSIST_KINDS for row in rows):
-            self._liwan_warn_near_limits(('assist',))
+            # Parent create has already admitted these help rows through the read-only fence. Lend its
+            # unforgeable pass only to this derived bell delivery; neither self nor returned rows keep it.
+            warning = self.with_context(**{HELP_TRAIL_CONTEXT: HELP_TRAIL_TOKEN}) if self._liwan_ai_read_only() else self
+            warning._liwan_warn_near_limits(('assist',))
         return rows
 
     @api.model
@@ -104,9 +109,10 @@ class LiwanAiLimitAudit(models.Model):
         """One bell row per manager of the tenant (never vendor support) for each of ``reached``, once per ``period``
         (default: this month) and manager."""
         access = self.env['liwan.access.service']
+        root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
         managers = self.env.ref('liwan_ai.group_cap_ai_settings_manage').user_ids.filtered(
             lambda user: user.active and not access._liwan_is_vendor_support(user)
-            and access._liwan_has_capability(user, AI_SETTINGS_MANAGE),
+            and access._liwan_has_capability(user, AI_SETTINGS_MANAGE, company=root),
         )
         period = period or self._liwan_ai_month_label()
         settings = self.env[SETTINGS_MODEL]._liwan_current()

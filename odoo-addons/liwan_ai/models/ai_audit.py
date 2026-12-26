@@ -471,16 +471,21 @@ class LiwanAiAudit(models.Model):
             if row['kind'] not in MESSAGE_KINDS:
                 continue
             others = [kind for kind in MESSAGE_KINDS if kind != row['kind']]
-            self.env.cr.execute(
-                'SELECT 1 FROM liwan_ai_audit WHERE conversation_id = %s AND kind = ANY(%s) LIMIT 1', [row['conversation_id'], others],
-            )
-            if self.env.cr.fetchone():
+            if self.search_count([
+                ('conversation_id', '=', row['conversation_id']),
+                ('company_id', '=', self.env.company.id),
+                ('user_id', '=', self.env.uid),
+                ('kind', 'in', others),
+            ], limit=1):
                 raise_invalid(self.env, 'kind', 'this conversation belongs to the other mode', code='mode_mismatch')
 
     @api.model
     def _liwan_ai_conversation_mode(self, conversation_id):
         """``setup``, ``help``, ``assistant`` or None for a conversation of the caller, from their own message rows."""
-        rows = self.search([('conversation_id', '=', conversation_id), ('user_id', '=', self.env.uid), ('kind', 'in', MESSAGE_KINDS)], limit=1)
+        rows = self.search([
+            ('conversation_id', '=', conversation_id), ('company_id', '=', self.env.company.id),
+            ('user_id', '=', self.env.uid), ('kind', 'in', MESSAGE_KINDS),
+        ], limit=1)
         return None if not rows else (rows.kind if rows.kind in ASSIST_KINDS else 'assistant')
 
     @api.model

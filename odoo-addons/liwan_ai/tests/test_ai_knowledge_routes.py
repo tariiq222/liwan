@@ -7,6 +7,7 @@ from odoo.addons.liwan_ai.models.knowledge_indexer import KNOWLEDGE_FEATURE
 from odoo.addons.liwan_ai.models.knowledge_tool import KNOWLEDGE_TOOL
 from odoo.addons.liwan_ai.tests.common import PROBE_SOURCE, PROBE_TOOLS, AiProbe
 from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 RESOLVE = '/api/v1/ai/knowledge/resolve'
 REBUILD = '/api/v1/ai/knowledge/rebuild'
@@ -247,3 +248,28 @@ class TestAiKnowledgeRebuild(AiProbe, LiwanApiCase):
         self.assertIs(saved.json()['knowledge_enabled'], False)
         bad = self.api('PATCH', '/api/v1/ai/settings', {'revision': saved.json()['revision'], 'knowledge_enabled': 'yes'})
         self.assertEqual(bad.status_code, 422)
+
+    def test_enabling_knowledge_requires_its_feature_and_changes_nothing_when_refused(self):
+        self.authenticate('ai_kb_admin', 'ai_kb_admin_pass_123')
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        settings.knowledge_enabled = False
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**profile.features, KNOWLEDGE_FEATURE: False},
+        })
+        revision = settings.revision
+        refused = self.api('PATCH', '/api/v1/ai/settings', {'revision': revision, 'knowledge_enabled': True})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'feature_not_included'), refused.text)
+        settings.invalidate_recordset()
+        self.assertFalse(settings.knowledge_enabled)
+        self.assertEqual(settings.revision, revision)
+        settings.knowledge_enabled = True
+        disabled = self.api('PATCH', '/api/v1/ai/settings', {'revision': revision, 'knowledge_enabled': False})
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertFalse(disabled.json()['knowledge_enabled'])
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**profile.features, KNOWLEDGE_FEATURE: True},
+        })
+        enabled = self.api('PATCH', '/api/v1/ai/settings', {'revision': disabled.json()['revision'], 'knowledge_enabled': True})
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        self.assertTrue(enabled.json()['knowledge_enabled'])

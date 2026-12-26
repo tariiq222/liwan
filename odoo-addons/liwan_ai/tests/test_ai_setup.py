@@ -269,6 +269,19 @@ class TestAiSetupAgent(AiProbe, LiwanApiCase):
         self._as('ai_setup_admin')
         self.assertEqual(self.api('GET', '/api/v1/ai/conversations/r_setup_01/mode').json(), {'mode': 'setup'})
 
+    def test_conversation_mode_is_scoped_to_the_current_company_and_user(self):
+        self._grant_ai_use(self.manager)
+        Audit = self.env['liwan.ai.audit'].with_user(self.manager)
+        Audit.create(MESSAGE)
+        other = self.env['res.company'].create({'name': 'AI second company'})
+        self.manager.write({'company_ids': [(4, other.id)]})
+        other_audit = Audit.with_company(other)
+        self.assertIsNone(other_audit._liwan_ai_conversation_mode(MESSAGE['conversation_id']))
+        # A different company's same-id conversation can keep its own mode.
+        other_audit._liwan_ai_check_mode([{'kind': 'help', 'conversation_id': MESSAGE['conversation_id']}])
+        self.assertIsNone(Audit.with_user(self.employee)._liwan_ai_conversation_mode(MESSAGE['conversation_id']))
+        Audit.with_user(self.employee)._liwan_ai_check_mode([{'kind': 'help', 'conversation_id': MESSAGE['conversation_id']}])
+
     def _no_record_checks(self):
         self.patch(type(self.env['liwan.ai.readiness']), '_liwan_ai_record_checks', lambda model: ())
 

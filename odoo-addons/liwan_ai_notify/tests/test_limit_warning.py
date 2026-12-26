@@ -3,9 +3,13 @@ from datetime import datetime, timedelta, timezone
 
 from odoo.tests import new_test_user, tagged
 
-from odoo.addons.liwan_ai.tests.common import AiProbe
+from odoo.addons.liwan_ai.models.ai_audit import HELP_TRAIL_CONTEXT
+from odoo.addons.liwan_ai.models.help_agent import HELP_AGENT, HELP_TOOLS
+from odoo.addons.liwan_ai.tests.common import PROBE_AGENT, PROBE_TOOLS, AiProbe
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+from odoo.addons.liwan_platform.models.read_only_guard import write_refusal
 
 MESSAGE = {
     'conversation_id': 'r_warn_01', 'kind': 'message', 'tool_name': None, 'input': None,
@@ -88,6 +92,47 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
         self.api('POST', '/api/v1/ai/audit', MESSAGE)
         self.assertEqual(self._bell(self.employee), [])
         self.assertEqual(len(self._bell(self.manager)), 1)
+
+    def test_help_threshold_warning_survives_a_read_only_tenant(self):
+        self._assert_read_only_help_warning('tenant')
+
+    def test_help_threshold_warning_survives_a_read_only_seat(self):
+        self._assert_read_only_help_warning('seat')
+
+    def _assert_read_only_help_warning(self, state):
+        self.patch(type(self.env['liwan.ai.tool.registry']), '_liwan_ai_tool_definitions', lambda model: (*PROBE_TOOLS, *HELP_TOOLS))
+        self.patch(type(self.env['liwan.ai.agent.registry']), '_liwan_ai_agent_definitions', lambda model: (PROBE_AGENT, HELP_AGENT))
+        self._set_feature('ai.assist.monthly', 5)
+        Audit = self.env['liwan.ai.audit'].with_user(self.employee)
+        for index in range(3):
+            Audit.create({**MESSAGE, 'kind': 'help', 'expected_billing': 'setup', 'conversation_id': f'r_ro_{state}_{index}'})
+        if state == 'tenant':
+            self.env.ref('liwan_platform.tenant_profile').sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+                'status': 'suspended', 'suspension_reason': 'non_payment',
+            })
+        else:
+            self.env['liwan.entitlement.service'].sudo()._liwan_apply_flags(self.employee, {'liwan_read_only': True})
+        row = Audit.create({**MESSAGE, 'kind': 'help', 'expected_billing': 'setup', 'conversation_id': f'r_ro_{state}_4'})
+        self.assertNotIn(HELP_TRAIL_CONTEXT, row.env.context)
+        self.assertEqual(write_refusal(row, 'write', vals={'result': 'failed'}), f'{"tenant" if state == "tenant" else "user"}_read_only')
+        self.assertEqual(len(self._bell(self.manager)), 1)
+        Audit._liwan_warn_near_limits(('assist',))
+        self.assertEqual(len(self._bell(self.manager)), 1)
+        with self.assertRaises(LiwanAccessRule):
+            Audit.create({**MESSAGE, 'conversation_id': f'r_ro_{state}_paid'})
+
+    def test_tenant_warnings_use_root_company_grants_even_from_a_branch(self):
+        branch = self.env['res.company'].create({'name': 'AI warning branch', 'parent_id': self.env.company.id})
+        self.manager.write({'company_ids': [(4, branch.id)]})
+        branch_manager = new_test_user(self.env, login='ai_warn_branch', name='Branch manager', groups='liwan_core.group_employee')
+        self._grant_ai_settings(branch_manager)
+        self.branch_settings_managers |= branch_manager
+        self._set_feature('ai.messages.monthly', 1)
+        Audit = self.env['liwan.ai.audit'].with_company(branch)
+        Audit._liwan_deliver_warnings(['messages'])
+        self.assertEqual(len(self._bell(self.manager)), 1)
+        self.assertEqual(self._bell(branch_manager), [])
+        self.assertEqual(len(self.env['liwan.notify.service'].with_user(self.manager).with_company(branch)._liwan_list(50)['items']), 1)
 
     def _record(self, charge, billing='platform', **values):
         """One usage row as the recorder account writes it (only the recorder carries a cost and a charge)."""
