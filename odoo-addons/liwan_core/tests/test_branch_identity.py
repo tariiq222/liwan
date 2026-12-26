@@ -363,7 +363,8 @@ class TestBranchIdentityMigration(BranchIdentityCase):
     def test_a_branch_archived_before_the_root_changed_another_delegated_field_upgrades(self):
         """Stock compares every delegated field with the root's: the write of the country brings the others along."""
         before = self.root.currency_id
-        other = self.env['res.currency'].search([('id', '!=', before.id)], limit=1)
+        other = self.env['res.currency'].with_context(active_test=False).search([('id', '!=', before.id)], limit=1)
+        other.active = True  # A database of ``base`` alone has one active currency.
         self.root.write({'currency_id': other.id})
         for country, currency in ((self.saudi, before), (None, other)):
             with self.subTest(country=country):

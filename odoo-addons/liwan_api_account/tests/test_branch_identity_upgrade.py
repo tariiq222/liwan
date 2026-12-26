@@ -29,7 +29,9 @@ class TestBranchIdentityUpgrade(CompanyTaxCase):
         self.assertEqual(self.branch.account_price_include, 'tax_included')
 
     def clear(self, *columns, branch=None):
-        self.env.flush_all()
+        # ``account`` queues a chart load for a new branch until the next savepoint, which would give an emptied branch the
+        # country of the chart. A commit runs it long before an upgrade.
+        self.env.cr.flush()
         for column in columns:
             self.env.cr.execute(f'UPDATE res_partner SET {column} = NULL WHERE id = %s', [(branch or self.branch).partner_id.id])
         self.env.invalidate_all()
