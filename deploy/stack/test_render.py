@@ -425,9 +425,9 @@ class RenderedStack(unittest.TestCase):
 
     def test_web_admission_variables_come_from_the_box_profile_and_land_in_sizing_env(self):
         cases = (
-            ({}, '4', '64', '1', '256m', '224MiB'),  # default jeddah_a1: 3 workers
+            ({}, '4', '64', '1', '320m', '280MiB'),  # default jeddah_a1: 3 workers
             ({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10'}, '4', '64', '1', '256m', '224MiB'),  # 2 workers
-            ({odoo_sizing.BOX_PROFILE_KEY: 'e5_6ocpu_48g'}, '7', '112', '4', '960m', '840MiB'),  # 9 workers
+            ({odoo_sizing.BOX_PROFILE_KEY: 'e5_6ocpu_48g'}, '7', '112', '4', '1216m', '1064MiB'),  # 9 workers
         )
         for env, active, queued, checks, proxy_mem, proxy_gomem in cases:
             with self.subTest(env=env):
@@ -449,8 +449,8 @@ class RenderedStack(unittest.TestCase):
             self.assertEqual(sizing[odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY], '112')
             self.assertEqual(sizing[odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY], '4')
             self.assertEqual(sizing['LIWAN_GUARD_MEM_LIMIT'], '384m')
-            self.assertEqual(sizing[odoo_sizing.PROXY_MEM_LIMIT_KEY], '960m')
-            self.assertEqual(sizing[odoo_sizing.PROXY_GOMEMLIMIT_KEY], '840MiB')
+            self.assertEqual(sizing[odoo_sizing.PROXY_MEM_LIMIT_KEY], '1216m')
+            self.assertEqual(sizing[odoo_sizing.PROXY_GOMEMLIMIT_KEY], '1064MiB')
 
     def test_capacity_keys_in_an_env_file_are_refused_by_name(self):
         forbidden = (

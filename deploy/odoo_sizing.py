@@ -151,11 +151,14 @@ PROXY_BASE_MIB = 16
 PROXY_GOMEMLIMIT_SHARE = Fraction(7, 8)
 # Chosen: proxy container memory limit rounding step in MiB.
 PROXY_LIMIT_STEP_MIB = 64
-# Client-address budgets across all Caddyfile rate zones per box profile.
+# Client-address budgets across all Caddyfile and mounted commercial-snippet rate zones per box profile.
 DEFAULT_PROXY_ADDRESS_BUDGET = 1000
 E5_PROXY_ADDRESS_BUDGET = 4000
+STAGING_PROXY_ADDRESS_BUDGET = 750
 PROXY_MEM_LIMIT_KEY = 'LIWAN_PROXY_MEM_LIMIT'
 PROXY_GOMEMLIMIT_KEY = 'LIWAN_PROXY_GOMEMLIMIT'
+COMMERCIAL_CADDY_DIR = '/etc/caddy/commercial'
+COMMERCIAL_CADDY_MOUNT_PREFIX = COMMERCIAL_CADDY_DIR + '/'
 # Long-running containers whose `mem_limit` is a literal in a compose file: the reservation reads that number, so the
 # limit and the reservation are one fact. `control-worker` is not here: it is off in shared mode (dedicated mode only).
 STEADY_COMPOSE_LIMITED = (
@@ -215,7 +218,15 @@ OPTIONAL_SERVICES = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage
 OPTIONAL_SERVICE_OOM_SCORE_ADJ = 800
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
-_RATE_LIMIT_OPEN = re.compile(r'^rate_limit\s*\{$')
+_VOLUMES_LINE = re.compile(r'^    volumes:\s*(?:#.*)?$')
+_INLINE_VOLUMES_LINE = re.compile(r'^    volumes:\s*[^\s#]')
+_SERVICE_PROPERTY_LINE = re.compile(r'^    [A-Za-z0-9_-]+:')
+_SHORT_COMMERCIAL_VOLUME = re.compile(
+    r'^      -\s+["\']?(.+?):(/etc/caddy/commercial/[^:\s"\']+)(?::[^\s"\']+)?["\']?\s*$'
+)
+_LONG_VOLUME_START = re.compile(r'^      -\s+([a-z_]+):\s+(.+?)(?:\s+#.*)?\s*$')
+_LONG_VOLUME_FIELD = re.compile(r'^        ([a-z_]+):\s+(.+?)(?:\s+#.*)?\s*$')
+_RATE_LIMIT_OPEN = re.compile(r'^rate_limit(?:\s+[^\s{]+)?\s*\{$')
 _RATE_ZONE_OPEN = re.compile(r'^zone\s+(\S+)\s*\{$')
 _BLOCK_OPEN = re.compile(r'(?:^|\s)\{$')
 
@@ -229,11 +240,27 @@ class SizingError(Exception):
 
 @dataclass(frozen=True)
 class RateZone:
-    """One ``caddy-ratelimit`` zone parsed from ``deploy/stack/Caddyfile``."""
+    """One ``caddy-ratelimit`` zone parsed from ``deploy/stack/Caddyfile`` or a mounted commercial snippet."""
 
     name: str
     events: int
     window: str
+
+
+def _merge_rate_zones(zones: Sequence[RateZone]) -> tuple[RateZone, ...]:
+    """Deduplicate identical zone declarations and refuse conflicting declarations for the same zone name."""
+    seen: dict[str, RateZone] = {}
+    for zone in zones:
+        existing = seen.get(zone.name)
+        if existing is None:
+            seen[zone.name] = zone
+        elif existing != zone:
+            raise SizingError(
+                f'rate_limit zone {zone.name!r} declared with conflicting settings: '
+                f'events={existing.events} window={existing.window} vs '
+                f'events={zone.events} window={zone.window}'
+            )
+    return tuple(seen.values())
 
 
 def _strip_caddy_comment(line: str) -> str:
@@ -253,7 +280,7 @@ def _strip_caddy_comment(line: str) -> str:
     return line
 
 
-def parse_rate_zones(text: str) -> tuple[RateZone, ...]:
+def parse_rate_zones(text: str, *, require_zones: bool = True) -> tuple[RateZone, ...]:
     """Parse every ``rate_limit`` ``zone`` block (name, ``events``, ``window``) from Caddyfile text."""
     zones: list[RateZone] = []
     rate_limit_depth = 0
@@ -315,14 +342,135 @@ def parse_rate_zones(text: str) -> tuple[RateZone, ...]:
                 zone_window = parts[1]
     if rate_limit_depth != 0 or zone_name is not None:
         raise SizingError('unclosed rate_limit block in Caddyfile')
-    if not zones:
+    if require_zones and not zones:
         raise SizingError('no rate_limit zone found in Caddyfile')
-    return tuple(zones)
+    return _merge_rate_zones(zones)
 
 
-def caddyfile_rate_zones(path: Path = STACK_CADDYFILE) -> tuple[RateZone, ...]:
-    """Read the rate-limit zones declared in ``deploy/stack/Caddyfile``."""
-    return parse_rate_zones(path.read_text(encoding='utf-8'))
+def _unquote_yaml_scalar(value: str) -> str:
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        return text[1:-1]
+    return text
+
+
+def _refuse_uncountable_mount(volume: str) -> None:
+    raise SizingError(
+        f'proxy volume {volume!r} mounts {COMMERCIAL_CADDY_DIR} in a form whose rate_limit zones cannot be counted: '
+        f'mount each snippet file under {COMMERCIAL_CADDY_MOUNT_PREFIX} by its own path'
+    )
+
+
+def _collect_commercial_mount(entry: dict[str, str], sources: list[str]) -> None:
+    target = _unquote_yaml_scalar(entry.get('target', ''))
+    if target.rstrip('/') == COMMERCIAL_CADDY_DIR:
+        _refuse_uncountable_mount(target)
+    if not target.startswith(COMMERCIAL_CADDY_MOUNT_PREFIX):
+        return
+    source = _unquote_yaml_scalar(entry.get('source', ''))
+    if not source:
+        raise SizingError(f'commercial Caddy mount for {target!r} has no source path')
+    sources.append(source)
+
+
+def compose_commercial_caddy_snippets(
+    compose_path: Path = STACK_COMPOSE,
+    *,
+    base_dir: Path | None = None,
+) -> tuple[Path, ...]:
+    """Host paths of every snippet file mounted under ``/etc/caddy/commercial/`` on ``proxy`` in ``compose_path``."""
+    sources: list[str] = []
+    in_services = False
+    service: str | None = None
+    in_volumes = False
+    current_entry: dict[str, str] | None = None
+
+    def flush_entry() -> None:
+        nonlocal current_entry
+        if current_entry is not None:
+            _collect_commercial_mount(current_entry, sources)
+            current_entry = None
+
+    for line in compose_path.read_text(encoding='utf-8').splitlines():
+        if line.startswith('services:'):
+            flush_entry()
+            in_services, service, in_volumes = True, None, False
+            continue
+        if line and not line[0].isspace() and not line.startswith('#'):
+            flush_entry()
+            in_services, service, in_volumes = False, None, False
+            continue
+        if not in_services:
+            continue
+        named = _SERVICE_LINE.match(line)
+        if named:
+            flush_entry()
+            service = named.group(1)
+            in_volumes = False
+            continue
+        if service != 'proxy':
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        if _INLINE_VOLUMES_LINE.match(line):
+            raise SizingError(
+                f'proxy sets its volumes inline ({stripped!r}), so the rate_limit zones they mount cannot be counted: '
+                'write one volume per line'
+            )
+        if _VOLUMES_LINE.match(line):
+            flush_entry()
+            in_volumes = True
+            continue
+        if in_volumes and _SERVICE_PROPERTY_LINE.match(line):
+            flush_entry()
+            in_volumes = False
+            continue
+        if not in_volumes:
+            continue
+        short_match = _SHORT_COMMERCIAL_VOLUME.match(line)
+        if short_match:
+            flush_entry()
+            sources.append(short_match.group(1))
+            continue
+        long_start = _LONG_VOLUME_START.match(line)
+        if long_start:
+            flush_entry()
+            current_entry = {long_start.group(1): long_start.group(2)}
+            continue
+        if line.startswith('      -'):
+            if COMMERCIAL_CADDY_DIR in line:
+                _refuse_uncountable_mount(stripped)
+            flush_entry()
+            continue
+        long_field = _LONG_VOLUME_FIELD.match(line)
+        if long_field and current_entry is not None:
+            current_entry[long_field.group(1)] = long_field.group(2)
+    flush_entry()
+
+    root = compose_path.resolve().parent.parent if base_dir is None else base_dir
+    paths: list[Path] = []
+    for source in sources:
+        if '${' in source:
+            raise SizingError(f'commercial Caddy snippet mount uses an unresolved variable: {source!r}')
+        resolved = (root / source).resolve()
+        if not resolved.is_file():
+            raise SizingError(f'mounted commercial Caddy snippet does not exist: {resolved}')
+        paths.append(resolved)
+    return tuple(paths)
+
+
+def caddyfile_rate_zones(
+    path: Path = STACK_CADDYFILE,
+    compose_path: Path | None = STACK_COMPOSE,
+) -> tuple[RateZone, ...]:
+    """Read the rate-limit zones declared in ``deploy/stack/Caddyfile`` and every snippet mounted under
+    ``/etc/caddy/commercial/`` in ``deploy/stack/compose.yml``."""
+    zones = list(parse_rate_zones(path.read_text(encoding='utf-8')))
+    if compose_path is not None:
+        for snippet in compose_commercial_caddy_snippets(compose_path):
+            zones.extend(parse_rate_zones(snippet.read_text(encoding='utf-8'), require_zones=False))
+    return _merge_rate_zones(zones)
 
 
 def proxy_bytes_per_address(zones: Sequence[RateZone]) -> int:
@@ -447,8 +595,9 @@ class Assumptions:
     web_rss_mib: int = 1024
     guard_mib: int = 384
     ai_mib: int = 512
-    # Edge proxy (`proxy`) client-address budget across every rate zone in `deploy/stack/Caddyfile`; its container
-    # limit and Go heap target (`GOMEMLIMIT`) are computed from these by `compute_proxy_memory`.
+    # Edge proxy (`proxy`) client-address budget across every rate zone in `deploy/stack/Caddyfile` and the mounted
+    # commercial snippets in `deploy/stack/compose.yml`; its container limit and Go heap target (`GOMEMLIMIT`) are
+    # computed from these by `compute_proxy_memory`.
     proxy_address_budget: int = DEFAULT_PROXY_ADDRESS_BUDGET
     proxy_rate_zones: tuple[RateZone, ...] = field(default_factory=caddyfile_rate_zones)
     # `pgbouncer` and the egress proxies (`odoo-egress`, `web-egress`, and `ai-egress` beside the AI service): small
@@ -519,7 +668,7 @@ BOX_PROFILES: dict[str, BoxProfile] = {
             postgres_shared_buffers_mib=1024,
             web_rss_mib=512,
             guard_mib=256,
-            proxy_address_budget=DEFAULT_PROXY_ADDRESS_BUDGET,
+            proxy_address_budget=STAGING_PROXY_ADDRESS_BUDGET,
             os_headroom_mib=2048,
             fixed_workers=MIN_HTTP_WORKERS,
             customer_facing=False,

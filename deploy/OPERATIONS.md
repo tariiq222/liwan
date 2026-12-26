@@ -1449,14 +1449,20 @@ stack's `proxy` container (Caddy) by its Compose labels (`com.docker.compose.pro
   exits non-zero). The first restart attempt of an incident sends one `container_unhealthy` alert through `deploy/alerts.py` stating
   that the edge proxy was restarted (or that the automatic restart failed or timed out). Repeated runs during the same incident try
   within the bound without sending a second alert. Once the bound is reached, automatic restarts stop and one alert states that the
-  edge needs a person. A `healthy` run clears the incident so the next incident alerts again, while the 30-minute restart history still
-  bounds a container that flaps healthy between hangs.
+  edge needs a person. A `healthy` run always ends the incident, so the next incident restarts and alerts normally, while the 30-minute
+  restart history still bounds a container that flaps healthy between hangs.
+- **Undelivered alerts:** an alert that no channel delivered (delivery failure or a killed run) stays owed after the incident ends. Each
+  `healthy` run sends it late until a channel delivers it. If a new incident starts first, its own alert carries the owed one and names
+  the time it was due, so the owner gets one message. A run killed between delivering an alert and recording it repeats that alert once.
+  While the state file cannot be written, no alert is sent and every run that owes one exits non-zero.
 - **Docker failures:** a failed or timed-out `docker ps` or `docker inspect` command exits non-zero, writes a line to the journal,
   changes no state and restarts nothing; it is never read as `healthy` or `unhealthy`. A failed or timed-out `docker restart` keeps
   its recorded attempt toward the bound, still sends the incident alert once if this incident has not alerted yet, writes a line to the
   journal and exits non-zero.
 - **Impact of a restart:** restarting `proxy` resets every per-address rate budget held in memory by Caddy and drops all open sockets
-  (in-flight HTTP requests, SSE streams and WebSocket connections must reconnect).
+  (in-flight HTTP requests, SSE streams and WebSocket connections must reconnect). During a release `proxy` is stopped on purpose; if
+  the watcher restarts it in that window, the release's maintenance marker still answers 503 before any upstream. An operator who wants
+  no interference stops `liwan-edge-recover.timer` for the release and starts it again after.
 
 Install and enable on the host (as root, adjusting `/opt/liwan/current` if needed):
 
