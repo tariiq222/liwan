@@ -56,6 +56,13 @@ LINK_FIELDS = {'customer_id', 'create_new'}
 PATCH_FIELDS = {'revision', 'state', 'priority', 'tag_ids', 'assignee_id', 'department_id'}
 REPLY_FIELDS = {'state', 'priority', 'tag_ids'}
 ASSIGN_FIELDS = {'assignee_id', 'department_id'}
+COUNT_SCOPE_FIELDS = ('q', 'priority', 'channel_kind', 'channel_id', 'department_id', 'csat', 'unread')
+COUNT_DIMENSIONS = {
+    'open': {'state': 'open'},
+    'pending': {'state': 'pending'},
+    'unassigned': {'state': 'open', 'assignee': 'unassigned'},
+    'mine': {'state': 'open', 'assignee': 'me'},
+}
 
 
 def conversation_domain(args):
@@ -99,6 +106,14 @@ def conversation_domain(args):
             ('last_message_preview', 'ilike', args['q']), ('message_ids.body', 'ilike', args['q']),
         ]
     return domain
+
+
+def count_scope(args):
+    """The scope filters of the counts query string; `state` and `assignee` belong to each count's own dimension."""
+    for field in dict.fromkeys(key for dimension in COUNT_DIMENSIONS.values() for key in dimension):
+        if field in args:
+            reject(f'{field} is not accepted on counts', field)
+    return {key: args[key] for key in COUNT_SCOPE_FIELDS if args.get(key)}
 
 
 def conversation_order(args):
@@ -187,6 +202,18 @@ class ConversationController(http.Controller):
         return {
             'items': [dump_conversation(c) for c in Conversation._liwan_search_visible(domain, limit=limit, offset=offset, order=order)],
             'total': Conversation._liwan_count_visible(domain),
+        }
+
+    @http.route('/api/v1/inbox/conversations/counts', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature('inbox.enabled', operation='read')
+    @requires_capability(READ)
+    def conversation_counts(self, **_):
+        scope = count_scope(request.httprequest.args)
+        Conversation = request.env['liwan.inbox.conversation']
+        return {
+            name: Conversation._liwan_count_visible(conversation_domain({**scope, **dimension}))
+            for name, dimension in COUNT_DIMENSIONS.items()
         }
 
     @http.route('/api/v1/inbox/conversations/<int:conversation_id>', type='json2', auth='user', methods=['GET'], readonly=True)
