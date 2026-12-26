@@ -17,7 +17,7 @@ class LiwanHrExpenseCategory(models.Model):
     def _check_finance_records(self):
         for category in self:
             company = category.company_id
-            if category.account_id and company not in category.account_id.company_ids:
+            if not category.account_id._liwan_usable_by(company):
                 raise ValidationError(self.env._('The expense account must belong to the company.'))
             if category.analytic_account_id.company_id and category.analytic_account_id.company_id != company:
                 raise ValidationError(self.env._('The cost center must belong to the company.'))

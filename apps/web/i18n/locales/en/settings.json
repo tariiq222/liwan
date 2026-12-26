@@ -78,7 +78,7 @@
       "logoChoose": "Choose a logo",
       "logoSaved": "Logo saved",
       "name": "Company name",
-      "nameHint": "Write it as it appears on the VAT registration certificate.",
+      "nameHint": "Write it as it appears on the VAT registration certificate. This is the name that appears on your invoices.",
       "tagline": "Tagline",
       "taglineHint": "A short line shown with the company name on documents.",
       "registry": "Commercial registration number",

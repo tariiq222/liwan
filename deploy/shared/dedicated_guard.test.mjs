@@ -82,7 +82,7 @@ test('dedicated edge routes the explicit Odoo paths, hands Odoo its own cookie n
   for (const path of odooImagePaths) {
     const response = await call(f.url, path, { cookie: '__Host-session_id=existing-raw-cookie; preference=x' })
     assert.equal(response.status, 200); assert.equal(response.body, 'odoo')
-    assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie; preference=x')
+    assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie')
     assert.equal(response.headers['set-cookie'][0], '__Host-session_id=raw-odoo-session; Path=/; HttpOnly; Secure; SameSite=Lax')
   }
   assert.equal((await call(f.url, '/projects')).body, 'web')
@@ -101,6 +101,96 @@ test('dedicated edge routes the explicit Odoo paths, hands Odoo its own cookie n
   assert.equal(trusted.headers['set-cookie'][0], 'session_id=raw-odoo-session; Path=/; HttpOnly')
   assert.equal(trusted.body, 'odoo')
   assert.equal(f.observed.at(-1).headers['x-liwan-proxy-token'], undefined)
+})
+
+const leaseFiles = f => { const directory = join(f.root, 'leases', 'tenant_a'); return existsSync(directory) ? readdirSync(directory) : [] }
+const synthetic = 'liwan_device=synthetic-device-token-0123456789'
+
+test('a request with more than one session pair is refused on both hops, before any upstream call or lease', async t => {
+  const f = await fixture(t)
+  const refused = async (path, headers, body) => {
+    const reply = await call(f.url, path, headers, body)
+    assert.deepEqual([reply.status, reply.body], [403, 'dedicated_boundary_rejected'], `${path} ${headers.cookie}`)
+    // A lease is on disk before its request reaches an upstream, so an immediate look also catches one that is released later.
+    assert.deepEqual(leaseFiles(f), [], path)
+  }
+  for (const pairs of [['a', 'b'], ['a', 'a'], ['a', ''], ['', 'b']]) {
+    const browser = pairs.map(value => `__Host-session_id=${value}`).join('; preference=x; ')
+    for (const path of ['/projects', '/login', '/api/v1/me', odooImagePaths[0], '/api/v1/admin/tenant-export/7/download']) await refused(path, { cookie: browser })
+    await refused('/api/auth/login', { cookie: browser, 'content-type': 'application/json' }, '{}')
+    const trusted = pairs.map(value => `session_id=${value}`).join('; ')
+    for (const path of ['/api/v1/me', '/projects']) await refused(path, { ...internal, cookie: trusted })
+    await refused('/web/session/destroy', { ...internal, cookie: trusted, 'content-type': 'application/json' }, '{}')
+  }
+  assert.equal(f.observed.length, 0)
+  assert.equal(existsSync(join(f.root, 'leases', 'tenant_a')), false, 'no lease was ever taken')
+  // The integration namespace takes no cookie, so a doubled session there is ignored like any other.
+  for (const [headers, kind] of [[{ cookie: '__Host-session_id=a; __Host-session_id=b' }, 'web'], [{ ...internal, cookie: 'session_id=a; session_id=b' }, 'odoo']]) {
+    assert.equal((await call(f.url, '/api/v1/integration/crm/leads', headers)).status, 200)
+    assert.deepEqual([f.observed.at(-1).kind, f.observed.at(-1).headers.cookie], [kind, undefined])
+  }
+})
+
+test('a private header spelled with underscores is refused from a browser and from the trusted hop', async t => {
+  const f = await fixture(t)
+  const spellings = { X_Liwan_Proxy_Token: token, 'X-Liwan_Proxy-Token': token, X_Liwan_Client_Ip: '192.0.2.5', x_liwan_client_host: binding.host, x_liwan_tenant_revision: '4', 'x_liwan-release-pool': 'blue', x_liwan_csrf: 'c', x_liwan_ui_locale: 'ar', x_liwan_expected_user_id: '7', x_liwan_anything: '1' }
+  for (const [name, value] of Object.entries(spellings)) {
+    for (const [path, headers] of [['/projects', {}], [odooImagePaths[0], {}], ['/api/v1/me', internal], ['/projects', internal]]) {
+      assert.equal((await call(f.url, path, { ...headers, [name]: value })).status, 403, `${name} ${path}`)
+    }
+  }
+  assert.equal(f.observed.length, 0)
+  assert.deepEqual(leaseFiles(f), [])
+})
+
+// Every spelling of a guarded name but the exact `__Host-` one. `\u00a0` leaves as one latin1 byte, `\u00c2\u00a0` as its two UTF-8 bytes.
+const lookalikes = name => [`${name} `, `${name}\t`, `${name}\u00a0`, `${name}\u00c2\u00a0`, `\u00a0${name}`, `"${name}"`,
+  `__Host-${name} `, `__Host-${name}\t`, `\u00a0__Host-${name}`, `\u00c2\u00a0__Host-${name}`, `"__Host-${name}"`]
+const plantedPairs = [...lookalikes('session_id').map(name => `${name}=planted`), 'session_id', '__Host-session_id',
+  ...lookalikes('liwan_device').map(name => `${name}=planted-device-token-0123456789`), 'liwan_device', '__Host-liwan_device']
+test('a look-alike spelling of the session or device cookie reaches neither dedicated hop and never counts as a second session', async t => {
+  const f = await fixture(t)
+  const seen = async (path, headers) => { assert.equal((await call(f.url, path, headers)).status, 200, `${path} ${JSON.stringify(headers.cookie)}`); return f.observed.at(-1).headers.cookie }
+  const exact = `__Host-session_id=raw; __Host-${synthetic}`
+  for (const pair of [...plantedPairs, 'session_id=planted', 'liwan_device=planted-device-token-0123456789']) {
+    const label = JSON.stringify(pair)
+    assert.equal(await seen('/projects', { cookie: `${pair}; locale=ar` }), 'locale=ar', label)
+    assert.equal(await seen(odooImagePaths[0], { cookie: pair }), undefined, label)
+    for (const cookie of [`${pair}; ${exact}`, `${exact}; ${pair}`]) {
+      assert.equal(await seen('/projects', { cookie }), `session_id=raw; ${synthetic}`, label)
+      assert.equal(await seen(odooImagePaths[0], { cookie }), `session_id=raw; ${synthetic}`, label)
+    }
+  }
+  // The trusted hop's cookies are not renamed, but only the exact names go on to Odoo.
+  for (const pair of plantedPairs) {
+    const label = JSON.stringify(pair)
+    assert.equal(await seen('/api/v1/me', { ...internal, cookie: pair }), undefined, label)
+    for (const cookie of [`${pair}; session_id=raw; ${synthetic}`, `session_id=raw; ${synthetic}; ${pair}`]) assert.equal(await seen('/api/v1/me', { ...internal, cookie }), `session_id=raw; ${synthetic}`, label)
+  }
+})
+
+test('Odoo gets the session and device pairs alone, so a quoted value around them cannot hide the session', async t => {
+  const f = await fixture(t)
+  // werkzeug reads `a="x; session_id=raw; b="` as one cookie `a`: a sibling domain could plant that pair of halves and sign the user out.
+  for (const [open, close] of [['a="x', 'b="'], ['a="x', 'b=y"'], ['preference=x', 'liwan-locale=ar']]) {
+    await call(f.url, odooImagePaths[0], { cookie: `${open}; __Host-session_id=raw; ${close}` })
+    assert.equal(f.observed.at(-1).headers.cookie, 'session_id=raw')
+    await call(f.url, '/api/v1/me', { ...internal, cookie: `${open}; ${synthetic}; session_id=raw; ${close}` })
+    assert.deepEqual([f.observed.at(-1).kind, f.observed.at(-1).headers.cookie], ['odoo', `session_id=raw; ${synthetic}`])
+    await call(f.url, '/api/v1/me', { ...internal, cookie: `${open}; ${close}` })
+    assert.equal(f.observed.at(-1).headers.cookie, undefined)
+    // The Nuxt hop keeps the browser's other cookies: the app reads its language and CSRF ones there.
+    await call(f.url, '/projects', { cookie: `${open}; __Host-session_id=raw; ${close}` })
+    assert.deepEqual([f.observed.at(-1).kind, f.observed.at(-1).headers.cookie], ['web', `${open}; session_id=raw; ${close}`])
+  }
+  // The bus upgrade takes the same rebuilt header.
+  assert.match(await upgradeAttempt(f.url, { headers: ['Cookie: a="x; __Host-session_id=raw-ws; b="'] }), /^HTTP\/1\.1 101 /)
+  assert.deepEqual([f.observed.at(-1).kind, f.observed.at(-1).headers.cookie], ['ws', 'session_id=raw-ws'])
+  // A malformed or repeated device pair names no device; the session beside it stays.
+  for (const devices of ['liwan_device="planted', 'liwan_device=short', `${synthetic}; ${synthetic}`]) {
+    await call(f.url, '/api/v1/me', { ...internal, cookie: `${devices}; session_id=raw` })
+    assert.equal(f.observed.at(-1).headers.cookie, 'session_id=raw', devices)
+  }
 })
 
 test('dedicated edge takes the UI language header only from the trusted hop, as ar or en', async t => {

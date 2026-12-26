@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { allNavItems, contextLinksForModule, featureForRailModule, hidePinnedNewProject, shellModuleList, visibleSettingsDomains, visibleSettingsPages, visibleShellModules, useNav } from '../shellModules'
 import { activeManifests, appManifests, withManifests } from '../../../modules/manifests'
 import type { AppManifest } from '../../../modules/types'
@@ -13,6 +13,20 @@ const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
+  it('keeps opposing commercial flags and capabilities isolated in interleaved navigation', async () => {
+    const saas = { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage', 'mail.domain.manage'], customerCommercialEnabled: true }
+    const dedicated = { ...saas, customerCommercialEnabled: false }
+    const employee = { ...saas, capabilities: ['pmo.tasks.read'] }
+    const check = async (identity: typeof saas, commercial: boolean) => {
+      await Promise.resolve()
+      const paths = useNav(identity).map(item => item.to)
+      expect(paths.includes('/subscription')).toBe(commercial)
+      expect(paths.includes('/settings/messaging?tab=channels#mail')).toBe(commercial)
+      expect(paths).not.toContain('/settings/team/users')
+      expect(contextLinksForModule('settings', identity).some(link => link.id === 'settings-billing')).toBe(commercial)
+    }
+    await Promise.all([check(saas, true), check(dedicated, false), check(employee, false), check(saas, true)])
+  })
   it('hides the leave grant action from a vendor support account that holds the capability', () => {
     const capabilities = ['hr.leave.read', 'hr.leave.manage']
     const ids = (role: string) => contextLinksForModule('hr', { role, capabilities }, '/hr/leave').map(link => link.id)
@@ -92,16 +106,13 @@ describe('capability-based navigation', () => {
     expect(new Set(nonSaasNav.map(item => item.to)).size).toBe(nonSaasNav.length)
     expect(nonSaasNav.map(item => item.to)).not.toContain('/settings/messaging?tab=channels#mail')
     expect(nonSaasNav.map(item => item.to)).not.toContain('/subscription')
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const saasNav = useNav({ role: 'admin', is_root_company: true, capabilities: allCaps })
-      expect(new Set(saasNav.map(item => item.to)).size).toBe(saasNav.length)
-      expect(saasNav.map(item => item.to)).toContain('/settings/messaging?tab=channels#mail')
-      expect(saasNav.map(item => item.to)).toContain('/subscription')
-      expect(saasNav.find(item => item.to === '/settings/system?tab=settings#maintenance')?.shortcut).toBe('u')
-      expect(saasNav.find(item => item.to === '/settings/integrations#connections')?.shortcut).toBe('w')
-      expect(saasNav.find(item => item.to === '/subscription')?.shortcut).toBe('b')
-    } finally { vi.unstubAllGlobals() }
+    const saasNav = useNav({ role: 'admin', is_root_company: true, capabilities: allCaps, customerCommercialEnabled: true })
+    expect(new Set(saasNav.map(item => item.to)).size).toBe(saasNav.length)
+    expect(saasNav.map(item => item.to)).toContain('/settings/messaging?tab=channels#mail')
+    expect(saasNav.map(item => item.to)).toContain('/subscription')
+    expect(saasNav.find(item => item.to === '/settings/system?tab=settings#maintenance')?.shortcut).toBe('u')
+    expect(saasNav.find(item => item.to === '/settings/integrations#connections')?.shortcut).toBe('w')
+    expect(saasNav.find(item => item.to === '/subscription')?.shortcut).toBe('b')
   })
 })
 
@@ -109,36 +120,27 @@ describe('subscription navigation', () => {
   const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage', 'access.users.read'] }
   it('is shown to settings readers only when the customer commercial flag is on', () => {
     expect(useNav(settingsAdmin).map(i => i.to)).not.toContain('/subscription')
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const nav = useNav(settingsAdmin)
-      expect(nav.find(i => i.to === '/subscription')).toMatchObject({ group: 'settings', module: 'settings', labelKey: 'settings.sections.billing.package' })
-      expect(useNav({ role: 'employee', capabilities: ['pmo.tasks.read'] }).map(i => i.to)).not.toContain('/subscription')
-      expect(nav.map(i => i.to)).not.toContain('/settings/billing')
-      const shortcuts = nav.map(i => i.shortcut).filter(Boolean)
-      expect(new Set(shortcuts).size).toBe(shortcuts.length)
-      expect(activeShellModule('/subscription/invoices/1')).toBe('settings')
-    } finally { vi.unstubAllGlobals() }
+    const nav = useNav({ ...settingsAdmin, customerCommercialEnabled: true })
+    expect(nav.find(i => i.to === '/subscription')).toMatchObject({ group: 'settings', module: 'settings', labelKey: 'settings.sections.billing.package' })
+    expect(useNav({ role: 'employee', capabilities: ['pmo.tasks.read'], customerCommercialEnabled: true }).map(i => i.to)).not.toContain('/subscription')
+    expect(nav.map(i => i.to)).not.toContain('/settings/billing')
+    const shortcuts = nav.map(i => i.shortcut).filter(Boolean)
+    expect(new Set(shortcuts).size).toBe(shortcuts.length)
+    expect(activeShellModule('/subscription/invoices/1')).toBe('settings')
   })
   it('keeps the reads in a branch session and drops every purchase step', () => {
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const branch = { ...settingsAdmin, is_root_company: false }
-      const root = useNav({ ...settingsAdmin, is_root_company: true }).map(i => i.to)
-      const paths = useNav(branch).map(i => i.to)
-      // The root company buys; the branch reads the plan, its invoices and its branches, and quotes branch changes.
-      expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/change', '/subscription/branches']))
-      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches']))
-      expect(paths).not.toContain('/subscription/change')
-    } finally { vi.unstubAllGlobals() }
+    const branch = { ...settingsAdmin, is_root_company: false, customerCommercialEnabled: true }
+    const root = useNav({ ...settingsAdmin, customerCommercialEnabled: true, is_root_company: true }).map(i => i.to)
+    const paths = useNav(branch).map(i => i.to)
+    // The root company buys; the branch reads the plan, its invoices and its branches, and quotes branch changes.
+    expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/change', '/subscription/branches']))
+    expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches']))
+    expect(paths).not.toContain('/subscription/change')
   })
   it('gives vendor support the reads and no purchase step, in the root company too', () => {
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const paths = useNav({ ...settingsAdmin, role: 'vendor', is_root_company: true }).map(i => i.to)
-      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices']))
-      expect(paths).not.toContain('/subscription/change')
-    } finally { vi.unstubAllGlobals() }
+    const paths = useNav({ ...settingsAdmin, customerCommercialEnabled: true, role: 'vendor', is_root_company: true }).map(i => i.to)
+    expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices']))
+    expect(paths).not.toContain('/subscription/change')
   })
 })
 
@@ -275,30 +277,27 @@ describe('contextual module links', () => {
     expect(visibleSettingsPages(fullSettings).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).not.toContain('mail')
     expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'] })).toEqual([])
 
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const saasLinks = contextLinksForModule('settings', fullSettings, '/settings/apps/projects')
-      expect(saasLinks.map(link => link.id)).toEqual([
-        'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
-        'settings-hr', 'settings-work-projects',
-      ])
-      expect(saasLinks.filter(link => link.group === 'settings.domains.groups.platform').map(link => link.id)).toEqual([
-        'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
-      ])
-      expect(saasLinks.filter(link => link.group === 'settings.domains.groups.apps').map(link => link.id)).toEqual([
-        'settings-hr', 'settings-work-projects',
-      ])
-      expect(visibleSettingsPages(fullSettings).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).toContain('mail')
-      expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'] }).map(d => d.domain.id)).toEqual(['messaging'])
+    const saasLinks = contextLinksForModule('settings', { ...fullSettings, customerCommercialEnabled: true }, '/settings/apps/projects')
+    expect(saasLinks.map(link => link.id)).toEqual([
+      'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
+      'settings-hr', 'settings-work-projects',
+    ])
+    expect(saasLinks.filter(link => link.group === 'settings.domains.groups.platform').map(link => link.id)).toEqual([
+      'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
+    ])
+    expect(saasLinks.filter(link => link.group === 'settings.domains.groups.apps').map(link => link.id)).toEqual([
+      'settings-hr', 'settings-work-projects',
+    ])
+    expect(visibleSettingsPages({ ...fullSettings, customerCommercialEnabled: true }).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).toContain('mail')
+    expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'], customerCommercialEnabled: true }).map(d => d.domain.id)).toEqual(['messaging'])
 
-      // Communications lights messaging, never integrations.
-      const messagingLink = saasLinks.find(link => link.id === 'settings-messaging')!
-      const integrationsLink = saasLinks.find(link => link.id === 'settings-integrations')!
-      expect(isContextLinkActive('/settings/integrations/communications', messagingLink)).toBe(true)
-      expect(isContextLinkActive('/settings/integrations/communications', integrationsLink)).toBe(false)
-      expect(isContextLinkActive('/settings/integrations', integrationsLink)).toBe(true)
-      expect(isContextLinkActive('/settings/integrations', messagingLink)).toBe(false)
-    } finally { vi.unstubAllGlobals() }
+    // Communications lights messaging, never integrations.
+    const messagingLink = saasLinks.find(link => link.id === 'settings-messaging')!
+    const integrationsLink = saasLinks.find(link => link.id === 'settings-integrations')!
+    expect(isContextLinkActive('/settings/integrations/communications', messagingLink)).toBe(true)
+    expect(isContextLinkActive('/settings/integrations/communications', integrationsLink)).toBe(false)
+    expect(isContextLinkActive('/settings/integrations', integrationsLink)).toBe(true)
+    expect(isContextLinkActive('/settings/integrations', messagingLink)).toBe(false)
   })
 
   it('lists system settings with the server icon and keeps its visible parts in page order (storage, maintenance, export)', () => {
@@ -396,14 +395,11 @@ describe('contextual module links', () => {
   it('lists the billing domain in the settings sidebar only where the commercial flag is on', () => {
     const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }
     expect(contextLinksForModule('settings', settingsAdmin, '/subscription').map(link => link.id)).not.toContain('settings-billing')
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const links = contextLinksForModule('settings', settingsAdmin, '/subscription/status')
-      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing'])
-      expect(links.find(link => link.id === 'settings-billing')).toMatchObject({ to: '/subscription', tint: 'sky', group: 'settings.domains.groups.platform' })
-      expect(isContextLinkActive('/subscription/status', links.find(link => link.id === 'settings-billing')!)).toBe(true)
-      expect(activeShellModule('/subscription/invoices')).toBe('settings')
-    } finally { vi.unstubAllGlobals() }
+    const links = contextLinksForModule('settings', { ...settingsAdmin, customerCommercialEnabled: true }, '/subscription/status')
+    expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing'])
+    expect(links.find(link => link.id === 'settings-billing')).toMatchObject({ to: '/subscription', tint: 'sky', group: 'settings.domains.groups.platform' })
+    expect(isContextLinkActive('/subscription/status', links.find(link => link.id === 'settings-billing')!)).toBe(true)
+    expect(activeShellModule('/subscription/invoices')).toBe('settings')
   })
 })
 

@@ -4,6 +4,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
+import { BRANCH_NAME_MAX_LENGTH, branchNameSchema } from '@liwan/commercial-contracts'
 import * as subscription from '../../utils/subscription'
 
 const scopes: Vue.EffectScope[] = []
@@ -21,7 +22,7 @@ async function page(path: string, answer?: Promise<unknown>) {
   const source = compileScript(descriptor, { id: path }).content.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const sub = { id: 's1', revision: 7 }
   const api = { subscription: vi.fn(async () => sub), branches: vi.fn(async () => ({ items: [] })), branchQuote: vi.fn(async () => answer ? await answer : branchQuote()), accept: vi.fn(async (_action: string, _body: { quote_id: string; expected_subscription_revision: number }) => ({ order: { id: 'o1', payment_state: 'paid' } })), done: vi.fn() }
-  const bindings = { ...subscription, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}], ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onBeforeUnmount: () => {}, definePageMeta: () => {}, useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true, vendorSupport: Vue.ref(false) }), navigateTo: vi.fn(), payPath: (id: string) => `/subscription/pay/${id}`, useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => ({ data: Vue.ref(await fn()), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }) }
+  const bindings = { ...subscription, BRANCH_NAME_MAX_LENGTH, branchNameSchema, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}], ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onBeforeUnmount: () => {}, definePageMeta: () => {}, useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true, vendorSupport: Vue.ref(false) }), navigateTo: vi.fn(), payPath: (id: string) => `/subscription/pay/${id}`, useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => ({ data: Vue.ref(await fn()), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }) }
   const component = new Function(...Object.keys(bindings), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText)(...Object.values(bindings))
   const scope = Vue.effectScope(); scopes.push(scope)
   return { state: await scope.run(() => component.setup({}, { expose: () => {} })), api, sub }
@@ -31,6 +32,18 @@ it('quotes added branches using only branch operations and accepts the quoted re
   state.names.value = [' Riyadh ']; await Vue.nextTick(); await state.review()
   expect(api.branchQuote).toHaveBeenCalledWith({ add: [{ name: 'Riyadh' }], archive: [], restore: [] })
   sub.revision = 8
+  await state.accept()
+  expect(api.accept).toHaveBeenCalledWith(expect.any(String), { quote_id: 'q1', expected_subscription_revision: 7 })
+})
+it('blocks an overlong branch name and quotes a name at the exact maximum length', async () => {
+  const { state, api } = await page('branches/new.vue')
+  const name = 'ب'.repeat(BRANCH_NAME_MAX_LENGTH)
+  state.names.value = [`${name}ب`]; await Vue.nextTick(); await state.review()
+  expect(api.branchQuote).not.toHaveBeenCalled()
+  expect(state.quote.value).toBeNull()
+  state.names.value = [name]; await Vue.nextTick(); await state.review()
+  expect(api.branchQuote).toHaveBeenCalledTimes(1)
+  expect(api.branchQuote).toHaveBeenCalledWith({ add: [{ name }], archive: [], restore: [] })
   await state.accept()
   expect(api.accept).toHaveBeenCalledWith(expect.any(String), { quote_id: 'q1', expected_subscription_revision: 7 })
 })

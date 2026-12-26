@@ -53,10 +53,9 @@ class LiwanHrPayrollFinanceSettings(models.Model):
             analytic = settings.default_analytic_account_id
             if analytic and analytic.company_id != company:
                 raise ValidationError(self.env._('The default cost center must belong to the company.'))
-            for key in ACCOUNT_KEYS:
-                account = settings[account_field(key)]
-                if account and company not in account.company_ids:
-                    raise ValidationError(self.env._('Every account must belong to the company.'))
+            accounts = self.env['account.account'].union(*(settings[account_field(key)] for key in ACCOUNT_KEYS))
+            if not accounts._liwan_usable_by(company):
+                raise ValidationError(self.env._('Every account must belong to the company.'))
             for key in RECONCILING_KEYS:
                 account = settings[account_field(key)]
                 if account and not account.reconcile:

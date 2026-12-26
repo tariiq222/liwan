@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { BRANCH_NAME_MAX_LENGTH, branchNameSchema, type Quote } from '@liwan/commercial-contracts'
 import { payPath } from '@/utils/cardPayment'
-import type { Quote } from '@liwan/commercial-contracts'
 import { latestOnly, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
@@ -13,12 +13,13 @@ const failureCode = computed(() => refusalCode(failure.value))
 const trialBlock = computed(() => failureCode.value === 'lock_pending' || failureCode.value === 'trial_ending')
 const dirty = computed(() => !placed.value && names.value.some(n => n.trim()))
 const clean = computed(() => names.value.map(n => n.trim()).filter(Boolean))
+const valid = computed(() => clean.value.length > 0 && clean.value.every(n => branchNameSchema.safeParse(n).success))
 const action = computed(() => safeIdemAction('branch', quote.value?.subscription_id ?? '', quote.value?.expected_subscription_revision ?? 0, quote.value?.id ?? ''))
 const quoteTickets = latestOnly()
 watch(clean, () => { quoteTickets.cancel(); quote.value = null }, { flush: 'sync' })
 onBeforeUnmount(() => quoteTickets.cancel())
 async function review() {
-  if (!hydrated.value || !allowed.value || busy.value || !clean.value.length || !sub.value) return
+  if (!hydrated.value || !allowed.value || busy.value || !valid.value || !sub.value) return
   const ticket = quoteTickets.next(); const subscriptionId = sub.value.id
   quoting.value = true; quote.value = null; failure.value = null
   try {
@@ -51,7 +52,7 @@ definePageMeta({ middleware: 'customer-commercial' })
       <form class="liwan-form" @submit.prevent="review">
         <UAlert v-if="!canPurchase" color="warning" variant="subtle" role="status" :title="t('subscription.change.rootCompanyRequired')" />
         <div v-for="(_, i) in names" :key="i" class="flex items-end gap-2">
-          <UFormField :label="t('subscription.branches.name')" class="flex-1"><UInput v-model="names[i]" maxlength="200" :disabled="!hydrated || busy" /></UFormField>
+          <UFormField :label="t('subscription.branches.name')" class="flex-1"><UInput v-model="names[i]" :maxlength="BRANCH_NAME_MAX_LENGTH" :disabled="!hydrated || busy" /></UFormField>
           <UButton v-if="names.length > 1" type="button" color="neutral" variant="ghost" icon="i-lucide-x" :disabled="!hydrated || busy" :aria-label="t('subscription.branches.remove')" @click="names.splice(i, 1)" />
         </div>
         <UButton type="button" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated || busy" @click="names.push('')">{{ t('subscription.branches.addName') }}</UButton>
@@ -60,7 +61,7 @@ definePageMeta({ middleware: 'customer-commercial' })
         </UAlert>
         <SharedCommercePriceBreakdown v-if="quote || quoting" :quote="quote" :pending="quoting" />
         <SharedFormActions>
-          <UButton type="submit" :color="quote ? 'neutral' : 'primary'" :variant="quote ? 'outline' : 'solid'" :disabled="!hydrated || busy || !clean.length" :loading="quoting">{{ t('subscription.branches.review') }}</UButton>
+          <UButton type="submit" :color="quote ? 'neutral' : 'primary'" :variant="quote ? 'outline' : 'solid'" :disabled="!hydrated || busy || !valid" :loading="quoting">{{ t('subscription.branches.review') }}</UButton>
           <UButton v-if="quote && canPurchase" type="button" :disabled="!hydrated || busy" :loading="accepting" @click="accept">{{ t('subscription.branches.accept') }}</UButton>
         </SharedFormActions>
       </form>

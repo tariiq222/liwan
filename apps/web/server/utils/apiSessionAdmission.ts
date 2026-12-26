@@ -35,9 +35,9 @@ const DEFAULT_BUDGET_PER_MINUTE = 300
 const BUDGET_PER_MINUTE = readBoundedInteger(process.env, { name: 'NUXT_SESSION_BUDGET_PER_MINUTE', fallback: DEFAULT_BUDGET_PER_MINUTE, min: DEFAULT_BUDGET_PER_MINUTE, max: 60_000 })
 if (BUDGET_PER_MINUTE !== DEFAULT_BUDGET_PER_MINUTE) console.warn(`[session-admission] per-session request budget raised to ${BUDGET_PER_MINUTE} a minute (default ${DEFAULT_BUDGET_PER_MINUTE})`)
 const budget = createKeyedBudget({ capacity: BUDGET_PER_MINUTE, refillPerSecond: BUDGET_PER_MINUTE / 60, maxKeys: MAX_VERIFIED })
-// A probe costs Odoo a request before anything proves the caller signed in, and session cookies can be collected without
-// an account. So the probes are charged to the client address, whatever cookies, tenants or paths it presents. An office
-// behind one address re-checks each session once per TTL: the refill carries about 135 sessions, the burst a web restart.
+// A probe costs Odoo a request before anything proves the caller signed in: a sealed cookie passes the guard for up to an
+// hour (24 on a demo) after its session ended, and the dedicated edge passes any value. So probes are charged to the client
+// address, whatever cookies, tenants or paths it presents. An office behind one address re-checks each session once per TTL: the refill carries about 135 sessions, the burst a web restart.
 const checkBudget = createKeyedBudget({ capacity: 60, refillPerSecond: 3, maxKeys: 4_096 })
 const BUDGET_RETRY_SECONDS = 1
 const TTL_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TTL_MS', fallback: 45_000, min: 1_000, max: 60_000 })

@@ -234,7 +234,33 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('DELETE', 'subscription')).toBeNull()
     expect(customerRoute('GET', 'admin')).toBeNull()
   })
-  it('rate-limits mutations per session', () => {
+  describe('write budget of a signed-in user', () => {
+    // Every write carries its own session cookie and CSRF token: the budget follows the verified identity, not the cookies.
+    const write = async (n: number, who: { id?: number; tenant?: string } = {}) => {
+      const token = String(n).padStart(40, 'c')
+      setup({
+        method: 'POST', url: 'https://acme.example/api/commercial/v1/quotes', body: '{}',
+        headers: { cookie: `session_id=s${n}`, 'x-liwan-csrf': token }, cookies: { session_id: `s${n}`, '__Host-liwan_csrf': token },
+        cfg: who.tenant ? { customerCommercialTenantId: who.tenant } : {},
+      })
+      vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), id: who.id ?? 7 })
+      return forwardCustomerRequest({} as never)
+    }
+    const spend = async () => { for (let n = 0; n < 20; n++) await write(n) }
+    it('refuses write 21 inside a minute although every request carries new cookies', async () => {
+      await spend()
+      await expect(write(20)).rejects.toMatchObject({ statusCode: 429, data: { code: 'rate_limited' } })
+    })
+    it('leaves another user of the same tenant unaffected', async () => {
+      await spend()
+      expect(await write(20, { id: 8 })).toEqual({ ok: true })
+    })
+    it('leaves the same actor id on another tenant unaffected', async () => {
+      await spend()
+      expect(await write(20, { tenant: 'tenant-other' })).toEqual({ ok: true })
+    })
+  })
+  it('rate-limits mutations per key inside a one-minute window', () => {
     for (let i = 0; i < 20; i++) expect(rateLimitMutation('s', 1000)).toBe(true)
     expect(rateLimitMutation('s', 1001)).toBe(false)
     expect(rateLimitMutation('other', 1001)).toBe(true)
@@ -515,7 +541,7 @@ describe('payment return relay', () => {
   })
   it('limits a client that sends a fresh attempt id every time, without touching the signed-in buckets', async () => {
     const { raw } = returnSetup({ attempt: '00000000-0000-4000-8000-000000000000' })
-    for (let i = 0; i < 10; i++) rateLimitMutation('signed-in-user') // an unrelated signed-in session
+    for (let i = 0; i < 10; i++) rateLimitMutation('signed-in-user') // an unrelated signed-in user
     const ids = Array.from({ length: PAYMENT_RETURN_LIMITS.perClient + 20 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
     for (const id of ids) {
       setup({ method: 'GET', url: `https://acme.example/api/commercial/payment-callback?attempt=${id}`, headers: { cookie: '', 'x-liwan-client-ip': '203.0.113.9' } })
@@ -524,7 +550,7 @@ describe('payment return relay', () => {
       await relayPaymentReturn({} as never)
     }
     expect(raw).toHaveBeenCalledTimes(PAYMENT_RETURN_LIMITS.perClient)
-    // The shared mutation store still holds the session with its own count: 10 used, 10 left of 20.
+    // The shared mutation store still holds the user with its own count: 10 used, 10 left of 20.
     for (let i = 0; i < 10; i++) expect(rateLimitMutation('signed-in-user')).toBe(true)
     expect(rateLimitMutation('signed-in-user')).toBe(false)
   })

@@ -7,4 +7,32 @@
             <attribute name="t-att-src">o._liwan_zatca_qr_data_uri()</attribute>
         </xpath>
     </template>
+
+    <!-- The seller of a sales document as its XML and QR code name it. Stock prints an identifier the company filled in,
+         never the commercial registration that stands in for it. This block runs before "o" takes the language of the
+         document, so the label asks for it. -->
+    <template id="report_invoice_document_zatca_seller" inherit_id="l10n_sa.l10n_sa_report_invoice_document">
+        <xpath expr="//t[@t-set='additional_address_sa']" position="after">
+            <t t-if="o.company_id.country_id.code == 'SA' and o.is_sale_document()">
+                <t t-set="zatca_seller_name" t-value="o.company_id._liwan_seller_name()"/>
+                <t t-set="zatca_seller_identifier" t-value="o.company_id._liwan_seller_identifier()"/>
+                <t t-set="zatca_seller_schemes" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.with_context(lang=lang).env))"/>
+                <t t-set="additional_address_sa">
+                    <li t-if="all(zatca_seller_identifier)">
+                        <span t-out="zatca_seller_schemes[zatca_seller_identifier[0]]"/>:
+                        <span t-out="zatca_seller_identifier[1]"/>
+                    </li>
+                </t>
+            </t>
+        </xpath>
+    </template>
+    <!-- The one layout LiwanOS prints with (no company names another): the seller name replaces the company's own. -->
+    <template id="external_layout_standard_zatca_seller" inherit_id="web.external_layout_standard">
+        <xpath expr="//ul[@name='company_address_list']/li[1]" position="before">
+            <li t-if="zatca_seller_name" t-out="zatca_seller_name"/>
+        </xpath>
+        <xpath expr="//ul[@name='company_address_list']//span[@t-field='company.partner_id']" position="attributes">
+            <attribute name="t-options">{"widget": "contact", "fields": ["address"] if zatca_seller_name else ["address", "name"], "no_marker": True}</attribute>
+        </xpath>
+    </template>
 </odoo>
