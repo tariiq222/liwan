@@ -490,7 +490,8 @@ class TestUpgrade(UpgradeCase):
         self.assertEqual(render, (
             'services:\n  odoo:\n    networks: !override [database]\n    environment:\n      HTTP_PROXY: ""\n      HTTPS_PROXY: ""\n      http_proxy: ""\n'
             '      https_proxy: ""\n      NO_PROXY: "*"\n      no_proxy: "*"\n      ODOO_SMTP_SERVER: "smtp.invalid"\n      LIWAN_SENTRY_DSN: ""\n'
-            '      LIWAN_TIKTOK_RELAY_URL: ""\n      LIWAN_AUTHENTICA_API_KEY: ""\n'))
+            '      LIWAN_TIKTOK_RELAY_URL: ""\n      LIWAN_AUTHENTICA_API_KEY: ""\n'
+            '      LIWAN_TWILIO_VERIFY_SERVICE_SID: ""\n      LIWAN_TWILIO_VERIFY_API_KEY_SID: ""\n      LIWAN_TWILIO_VERIFY_API_KEY_SECRET: ""\n'))
         copy = self.names.database
         compose = ['docker', 'compose', '--project-name', PROJECT, '--env-file', str(self.root / 'env'), '--file', str(self.root / 'compose.yml'), '--file']
         for argv, stage, arguments in (

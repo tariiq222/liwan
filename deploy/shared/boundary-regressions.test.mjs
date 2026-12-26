@@ -10,7 +10,9 @@ const plan = (url, headers = {}, extra = {}) => requestPlan({ url, method: 'GET'
 const logo = '/web/binary/company_logo?company=1&v=abcdef123456'
 test('logo narrowly allows GET/HEAD with anonymous/signed tenant binding, not generic binary', () => {
   for (const method of ['GET', 'HEAD']) for (const cookie of ['', `__Host-session_id=${codec.seal('sid', a)}`]) {
-    assert.equal(plan(logo, { cookie }, { method }).headers.host, 'db_a')
+    const admitted = plan(logo, { cookie }, { method })
+    // Odoo's reply may renew the session the request held, never start one.
+    assert.deepEqual([admitted.headers.host, admitted.sealSession], ['db_a', cookie !== ''])
   }
   // A foreign numeric company id remains inside db_a; it cannot select db_b.
   assert.equal(plan(logo.replace('company=1', 'company=999')).headers.host, 'db_a')

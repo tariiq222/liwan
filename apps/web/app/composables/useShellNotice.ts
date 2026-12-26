@@ -2,7 +2,7 @@ import { computed, ref, watch, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useIntervalFn } from '@vueuse/core'
 import { featureForCapability, featureForPath, hasFeature } from '../modules/registry'
-import { INTERNAL_LIWAN_ACCESS, requiredCapabilityForPath } from '../utils/accessPolicy'
+import { INTERNAL_LIWAN_ACCESS, isCustomerCommercialEnabled, requiredCapabilityForPath } from '../utils/accessPolicy'
 import { isVendorSupportSession, sessionCustomerCapabilities } from '../utils/customerCapabilities'
 import { invoiceUnderReview } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
@@ -93,7 +93,7 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
   function applicationFeature(path: string): string | null {
     const claimed = featureForPath(path)
     if (claimed) return claimed
-    const capability = requiredCapabilityForPath(path)
+    const capability = requiredCapabilityForPath(path, isCustomerCommercialEnabled(me.value))
     return capability && capability !== INTERNAL_LIWAN_ACCESS ? featureForCapability(capability) : null
   }
   // An application a demo only shows: its pages are readable and nothing on them can be changed.

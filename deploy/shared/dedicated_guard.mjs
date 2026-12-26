@@ -7,13 +7,12 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
-import { ODOO_SESSION_ROUTES, admitOdooRoute, carriesBody, createExportDownloads, hopCookies, hostPrefixedCookie, isExportDownloadRequest, isIntegrationApiRequest, isIntegrationBearer, pipeReplyReleasingLease, resemblesIntegrationApi } from './guard.mjs'
+import { ODOO_SESSION_ROUTES, admitOdooRoute, carriesBody, createExportDownloads, devicePair, forbidden as privateHeader, hopCookies, hostPrefixedCookie, isExportDownloadRequest, isIntegrationApiRequest, isIntegrationBearer, odooCookieHeader, pipeReplyReleasingLease, resemblesIntegrationApi, sessionCookieName, sessionPairs } from './guard.mjs'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
 // Client forwarding headers are dropped by cleanHeaders, not refused (owner decision 2026-12-08).
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
-const privateHeader = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 const selectors = /^(db|database|session_id|sid)$/i
 // Match the BFF's fixed public auth budgets before this edge buffers JSON.
 // Separate hop pools avoid a public BFF request deadlocking its internal continuation.
@@ -47,9 +46,6 @@ export function readLocalBinding(path) {
   return Object.freeze(value)
 }
 
-/** Whether the request carries exactly one non-empty session cookie (a browser's under its `__Host-` name; an unprefixed pair from a browser is planted and dropped by hopCookies).
- * It refuses a socket with no session cookie. It does not validate the value: the dedicated edge has no session codec, Odoo authenticates the session. */
-const hasSession = (cookie, internal) => { const sessions = hopCookies(cookie, internal).filter(value => value.startsWith('session_id=')); return sessions.length === 1 && sessions[0].length > 'session_id='.length }
 function cleanHeaders(headers) {
   const result = { ...headers }
   const nominated = String(result.connection ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean)
@@ -140,6 +136,12 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     // The integration namespace (as on the shared edge): a well-formed target keeps a bearer key and no cookie; a lookalike is refused.
     const integration = isIntegrationApiRequest(req.url)
     if (!integration && resemblesIntegrationApi(req.url)) throw fail()
+    // The hops behind this edge take Odoo's cookie names. Which of two sessions they would read is their parser's choice, so a second one is refused.
+    const cookies = integration ? [] : hopCookies(req.headers.cookie, internal)
+    const [session = '', ...otherSessions] = sessionPairs(cookies)
+    if (otherSessions.length) throw fail()
+    // Presence only: this edge has no session codec, Odoo authenticates the value.
+    const signedIn = session.length > sessionCookieName.length
     for (const key of url.searchParams.keys()) if (selectors.test(key)) throw fail()
     const method = req.method ?? 'GET'
     if (['GET', 'HEAD'].includes(method) && carriesBody(req)) throw fail()
@@ -155,15 +157,15 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const websocket = url.pathname === '/websocket'
     if (websocket && req.headers.origin !== `https://${binding.host}`) throw fail()
     // The bus is a signed-in browser's GET upgrade and nothing else (as on the shared edge): no plain request, no other method, no anonymous socket.
-    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !hasSession(req.headers.cookie, internal))) throw fail()
+    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !signedIn)) throw fail()
     // The shared edge's explicit list; any other Odoo prefix is refused before a lease is taken.
     const odoo = admitOdooRoute(req, url, internal)
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
     const headers = cleanHeaders(req.headers)
     const download = isExportDownloadRequest(req.url)
-    // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names. A download takes the session alone.
-    headers.cookie = hopCookies(req.headers.cookie, internal).filter(value => !download || value.startsWith('session_id=')).join('; ')
-    if (!headers.cookie || integration) delete headers.cookie
+    // A download takes the session alone.
+    headers.cookie = odoo ? odooCookieHeader(session, download ? null : devicePair(cookies)) : cookies.join('; ')
+    if (!headers.cookie) delete headers.cookie
     // A credential passes only as an integration key, or as the AI usage report's derived bearer on the trusted hop to Odoo (as on the shared edge).
     const serviceBearer = req.headers.authorization
     const usageReport = internal && odoo && isServiceAuthorizedRequest(req.method, req.url) && typeof serviceBearer === 'string' && BEARER_KEY.test(serviceBearer)
@@ -188,7 +190,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       headers['x-liwan-release-fence'] = String(lease.context.fence)
       headers['x-liwan-release-admission'] = lease.context.admissionId
     } else if (integration) headers['x-liwan-client-ip'] = headers['x-forwarded-for']
-    return { internal, odoo, websocket, download, path, headers, lease }
+    return { internal, odoo, websocket, download, signedIn, path, headers, lease }
   }
   const server = http.createServer(async (req, res) => {
     let p
@@ -212,7 +214,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     }
     if (p.download) {
       serveExportDownload(req, res, {
-        tenantId: binding.tenantId, signedIn: hasSession(req.headers.cookie, p.internal), headers: p.headers, closeLease: p.lease.release,
+        tenantId: binding.tenantId, signedIn: p.signedIn, headers: p.headers, closeLease: p.lease.release,
         target: new URL(p.lease.context.wsUrl), replyHeaders: headers => browserReplyHeaders(headers, p.internal), stillServed: () => downloadStillServed(p.lease.context),
       })
       return
