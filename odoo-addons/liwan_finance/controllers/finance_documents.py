@@ -23,8 +23,9 @@ PDF_BROKEN_STATES = ('install', 'broken')
 
 
 def _filename(invoice):
-    """The stock report file name, safe for a header: Arabic is kept, quotes, slashes and control characters go."""
-    base = UNSAFE_FILENAME_CHARS.sub('_', invoice._get_report_base_filename()).strip(' ._')
+    """The file name the customer's mail gives the document, safe for a header: Arabic is kept, quotes, slashes and control characters go."""
+    name = invoice._liwan_pdf_filename(invoice.env.ref(INVOICE_REPORT))
+    base = UNSAFE_FILENAME_CHARS.sub('_', name.removesuffix('.pdf')).strip(' ._')
     return f'{base or "invoice"}.pdf'
 
 

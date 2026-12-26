@@ -102,6 +102,17 @@ def dump_invoice_zatca(move):
     }
 
 
+def dump_invoice_delivery(move):
+    """How the mail of the document to its customer stands (``account.move._liwan_mail_delivery``)."""
+    delivery = move._liwan_mail_delivery()[move.id]
+    return {
+        'status': delivery['status'],
+        'at': iso(delivery['at']),
+        'to': delivery['to'],
+        'with_document': delivery['with_document'],
+    }
+
+
 def dump_invoice_detail(move):
     shares = distribution_shares(move.invoice_line_ids)
     kinds = tax_kinds(move.invoice_line_ids.tax_ids)
@@ -113,6 +124,7 @@ def dump_invoice_detail(move):
         'credit_origin': dump_ref(move.reversed_entry_id),
         'zatca': dump_invoice_zatca(move),
         'reminder_email_missing': move._liwan_reminder_email_missing(),
+        'delivery': dump_invoice_delivery(move),
         'lines': [dump_invoice_line(line, shares, kinds) for line in move.invoice_line_ids],
         **move.env['liwan.finance.actions']._liwan_invoice_actions(move),
         **move._liwan_detail_extras(),

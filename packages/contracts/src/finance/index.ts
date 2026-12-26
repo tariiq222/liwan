@@ -20,7 +20,7 @@ export const FinancePaymentStateSchema = z.enum([
 
 export const FinanceInvoiceActionSchema = z.enum([
   'schedule', 'unschedule',
-  'edit', 'delete', 'post', 'reset_to_draft', 'cancel', 'debit_note', 'credit_note', 'register_payment', 'pdf', 'zatca_submit', 'zatca_retry',
+  'edit', 'delete', 'post', 'reset_to_draft', 'cancel', 'debit_note', 'credit_note', 'register_payment', 'pdf', 'send', 'zatca_submit', 'zatca_retry',
 ])
 
 export const FinanceInvoiceSchema = z.object({
@@ -76,6 +76,24 @@ export const FinanceInvoiceZatcaSchema = z.object({
   submission: FinanceZatcaSubmissionSchema,
 }).strict()
 
+/**
+ * How the mail of a document to its customer stands. `at` is when it left or was last tried, or while it waits the time
+ * planned for it (null while a failed mail waits for a retry). `with_document` is false when it went as a link, without the
+ * PDF. The last three are null when no mail is on record: a document never sent, or sent longer ago than mail is kept.
+ */
+export const FinanceInvoiceDeliverySchema = z.object({
+  status: z.enum(['not_sent', 'waiting', 'sent', 'failed']),
+  at: z.string().datetime().nullable(),
+  to: z.string().min(1).nullable(),
+  with_document: z.boolean().nullable(),
+}).strict()
+
+/**
+ * `POST /finance/invoices/{id}/send` (`finance.invoices.post`): mails a posted customer invoice, debit note or credit note
+ * and answers its detail. A document whose `delivery` is `sent` or `failed` is mailed again only with `resend`.
+ */
+export const FinanceInvoiceSendSchema = z.object({ resend: z.boolean().optional() }).strict()
+
 /** The sales order an invoice was made from, named only to a caller who reads that order in Sales (the finance bridge). */
 export const FinanceSourceOrderSchema = z.object({ id, number: z.string().min(1) }).strict()
 
@@ -92,6 +110,7 @@ export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   zatca: FinanceInvoiceZatcaSchema.nullable(),
   /** The payment reminders are on and this posted, not fully paid customer invoice has no deliverable address to remind. */
   reminder_email_missing: z.boolean(),
+  delivery: FinanceInvoiceDeliverySchema,
   lines: z.array(FinanceInvoiceLineSchema),
   ...financeActions(FinanceInvoiceActionSchema),
 }).strict()
@@ -188,6 +207,8 @@ export type FinanceInvoice = z.infer<typeof FinanceInvoiceSchema>
 export type FinanceInvoiceLine = z.infer<typeof FinanceInvoiceLineSchema>
 export type FinanceInvoiceZatca = z.infer<typeof FinanceInvoiceZatcaSchema>
 export type FinanceInvoiceDetail = z.infer<typeof FinanceInvoiceDetailSchema>
+export type FinanceInvoiceDelivery = z.infer<typeof FinanceInvoiceDeliverySchema>
+export type FinanceInvoiceSend = z.infer<typeof FinanceInvoiceSendSchema>
 export type FinanceAccount = z.infer<typeof FinanceAccountSchema>
 export type FinanceJournal = z.infer<typeof FinanceJournalSchema>
 export type FinanceTax = z.infer<typeof FinanceTaxSchema>
