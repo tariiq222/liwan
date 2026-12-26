@@ -81,18 +81,24 @@ describe('appointment KPI tiles and state tones', () => {
 
 describe('appointmentAttendanceOptions & record actions', () => {
   it('matches backend ATTENDANCE_TRANSITIONS including no_show -> arrived late-arrival recovery', () => {
-    expect(appointmentAttendanceOptions('confirmed', null)).toEqual(['arrived', 'no_show'])
-    expect(appointmentAttendanceOptions('confirmed', 'arrived')).toEqual(['in_service', 'done'])
-    expect(appointmentAttendanceOptions('confirmed', 'in_service')).toEqual(['done'])
-    expect(appointmentAttendanceOptions('confirmed', 'no_show')).toEqual(['arrived'])
-    expect(appointmentAttendanceOptions('confirmed', 'done')).toEqual([])
-    expect(appointmentAttendanceOptions('scheduled', null)).toEqual([])
-    expect(appointmentAttendanceOptions('canceled', null)).toEqual([])
+    expect(appointmentAttendanceOptions('confirmed', null, { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual(['arrived', 'no_show'])
+    expect(appointmentAttendanceOptions('confirmed', 'arrived', { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual(['in_service', 'done'])
+    expect(appointmentAttendanceOptions('confirmed', 'in_service', { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual(['done'])
+    expect(appointmentAttendanceOptions('confirmed', 'no_show', { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual(['arrived'])
+    expect(appointmentAttendanceOptions('confirmed', 'done', { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual([])
+    expect(appointmentAttendanceOptions('scheduled', null, { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual(['arrived', 'no_show'])
+    expect(appointmentAttendanceOptions('canceled', null, { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual([])
+  })
+
+  it('allows scheduled attendance, respects tracking and hides no-show until start', () => {
+    expect(appointmentAttendanceOptions('scheduled', null, { tracking: true, start: '2020-01-01T10:00:00Z' })).toEqual(['arrived', 'no_show'])
+    expect(appointmentAttendanceOptions('confirmed', null, { tracking: false, start: '2020-01-01T10:00:00Z' })).toEqual([])
+    expect(appointmentAttendanceOptions('confirmed', null, { tracking: true, start: '2099-01-01T10:00:00Z' })).toEqual(['arrived'])
   })
 
   const pageFile = resolve(import.meta.dirname, '../../pages/appointments/[id].vue')
   type Read = { data?: unknown; isError?: boolean }
-  const answeredSettings: Read = { data: { cancel_reason_required: false } }
+  const answeredSettings: Read = { data: { cancel_reason_required: false, attendance_tracking: true } }
   const answeredReasons: Read = { data: { items: [], total: 0 } }
   const query = ({ data, isError = false }: Read) => () => ({
     data: Vue.ref(data), isError: Vue.ref(isError), error: Vue.ref(null), refetch: () => {},

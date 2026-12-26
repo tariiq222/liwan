@@ -210,7 +210,9 @@
       "dayRequired": "Choose the appointment day.",
       "timeRequired": "Choose the appointment time.",
       "walkIn": "Walk-in",
-      "walkInHint": "Records an appointment for someone who arrived without booking."
+      "walkInHint": "Records an appointment for someone who arrived without booking.",
+      "fieldRequired": "This field is required",
+      "visitReason": "Visit reason"
     },
     "record": {
       "notFound": "The appointment does not exist or you cannot read it.",
@@ -300,7 +302,9 @@
         "ownDeadlineInvalid": "Enter a whole number between 0 and 720 hours.",
         "location": "Location",
         "videocall": "Video call link",
-        "create": "Create appointment type"
+        "create": "Create appointment type",
+        "combinations": "Resource combinations",
+        "combinationsHelp": "Choose an available resource combination to enable booking for this type."
       },
       "actions": {
         "archive": "Archive",
