@@ -4,6 +4,7 @@
 The payment entry is posted first and nothing here undoes it. A step that is refused leaves its cause on the receipt
 (``payment.transaction.liwan_invoice_cause``) and the hourly cron tries it again, for as long as it takes."""
 import logging
+import random
 from datetime import timedelta
 
 from odoo import api, fields, models
@@ -24,9 +25,13 @@ TO_FINISH = Domain('state', '=', 'done') & (
     | Domain('liwan_invoice_cause', '=', FOLLOW_UP)
     | Domain('liwan_invoice_cause', '!=', False) & Domain('sale_order_ids', 'any', [('state', '!=', 'cancel')])
 )
-# How long after its last try a finished receipt's invoice is still offered to the mail: ZATCA may clear it later, and
-# stock mails an invoice only within two days of the payment.
-LATE_INVOICE_MAIL = timedelta(days=2)
+# How long after the payment, or the last try of its receipt, an issued invoice is still mailed: what held it back (no sender, no
+# address, a tenant that was not active, ZATCA) may end late, and nobody expects a mail about an older one.
+MAIL_WINDOW = timedelta(days=30)
+# How many receipts one call of ``_send_invoice`` is offered: few, so that it leaves none out and the time is looked at often.
+MAIL_BATCH = 10
+UNMAILED = Domain('move_type', '=', 'out_invoice') & Domain('state', '=', 'posted') & Domain('is_move_sent', '=', False)
+HAS_UNMAILED = Domain('invoice_ids', 'any', UNMAILED)
 
 
 class LiwanPaymentsService(models.AbstractModel):
@@ -150,7 +155,7 @@ class LiwanPaymentsService(models.AbstractModel):
                 time_left = Cron._commit_progress(1)
                 if not time_left:
                     break
-        self._liwan_mail_late_invoices()
+        self._liwan_mail_late_invoices(time_left)
 
     @api.model
     def _liwan_finish_receipt(self, tx):
@@ -165,18 +170,62 @@ class LiwanPaymentsService(models.AbstractModel):
             # The class only: a message can name the customer.
             _logger.warning('Payment transaction %s was not finished (%s); the next run tries it again', tx.reference, type(error).__name__)
 
+    # ---- the invoices that were not mailed ----
+
     @api.model
-    def _liwan_mail_late_invoices(self):
-        """Mail the invoices this cron issued, once they may be sent: stock's own run looks only at recent payments."""
-        for tx in self.env['payment.transaction'].search([
-            ('state', '=', 'done'), ('liwan_invoice_cause', 'in', (False, FOLLOW_UP)),
-            ('liwan_invoice_tried_at', '>=', fields.Datetime.now() - LATE_INVOICE_MAIL),
-            ('invoice_ids', 'any', [('state', '=', 'posted'), ('is_move_sent', '=', False)]),
-            ('sale_order_ids', 'any', [('state', '=', 'sale')]),
-        ]):
-            try:
-                with self.env.cr.savepoint():
-                    tx._send_invoice()
-            except Exception as error:  # noqa: BLE001 - one invoice that cannot be rendered must not hold the others back
-                _logger.warning('The invoice of payment transaction %s was not mailed (%s)', tx.reference, type(error).__name__)
-            self.env['ir.cron']._commit_progress()
+    def _liwan_mail_late_invoices(self, time_left):
+        """Mail the issued invoices of paid orders that were not mailed yet, in what the receipts left of the time of the run.
+
+        They are offered in batches, each committed. What may be left of a batch that mailed something is offered again; one
+        that mailed nothing is over for this run, so invoices that cannot be mailed neither repeat nor hold the others back.
+
+        A run whose time is over asks Odoo for another at once only if it mailed something, or had no time to try: each such
+        run leaves fewer invoices, and a backlog that only fails waits for the next hour, which takes it in another order.
+        """
+        Cron = self.env['ir.cron']
+        waiting = self._liwan_receipts_to_mail()
+        mailed = None  # nothing was offered yet
+        while time_left and waiting:
+            batch, waiting = self.env['payment.transaction'].browse(waiting[:MAIL_BATCH]), waiting[MAIL_BATCH:]
+            sent = self._liwan_offer_invoices(batch)
+            if sent:
+                waiting += batch.filtered_domain(HAS_UNMAILED).ids
+            mailed = (mailed or 0) + sent
+            time_left = Cron._commit_progress(sent)
+        if waiting and mailed != 0:
+            Cron._commit_progress(remaining=len(waiting))
+
+    @api.model
+    def _liwan_receipts_to_mail(self):
+        """The ids of the recorded payments of confirmed orders that have an invoice to mail, in random order; none while the
+        tenant invoices by hand (stock's own run mails nothing then either) or may not act outward.
+
+        ``MAIL_WINDOW`` counts from the payment (``last_state_change``, as in stock) or from the last try of the receipt. A try
+        may only match an old payment with an old invoice, so it counts for no receipt that has an older invoice to mail.
+        """
+        if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
+            return []
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return []
+        since = fields.Datetime.now() - MAIL_WINDOW
+        older = UNMAILED & Domain('invoice_date', '<', since.date())
+        paid = Domain('last_state_change', '>=', since)
+        tried = Domain('liwan_invoice_tried_at', '>=', since) & Domain('invoice_ids', 'not any', older)
+        receipts = self.env['payment.transaction'].search(
+            Domain('state', '=', 'done') & Domain('is_post_processed', '=', True)
+            & Domain('sale_order_ids', 'any', [('state', '=', 'sale')]) & HAS_UNMAILED & (paid | tried),
+        )
+        return random.sample(receipts.ids, len(receipts))
+
+    @api.model
+    def _liwan_offer_invoices(self, receipts):
+        """Offer the invoices of ``receipts`` to the mail; how many were mailed. If the call fails, each receipt is offered alone."""
+        unmailed = receipts.invoice_ids.filtered_domain(UNMAILED)
+        try:
+            with self.env.cr.savepoint():
+                receipts._send_invoice()
+        except Exception as error:  # noqa: BLE001 - one invoice that cannot be rendered must not hold the others back
+            if len(receipts) > 1:
+                return sum(self._liwan_offer_invoices(tx) for tx in receipts)
+            _logger.warning('The invoice of payment transaction %s was not mailed (%s)', receipts.reference, type(error).__name__)
+        return len(unmailed.filtered('is_move_sent'))

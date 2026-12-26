@@ -101,8 +101,22 @@ recorded and stays open, the order is confirmed, and nothing waits or is tried a
 room of its own billing plan, which asks the same question before it makes an invoice.
 
 Every recording and every finish changes the order's row first (`liwan_finish_revision`), so of two at once the second
-waits, fails serialization and runs again on what the first one left. The invoices a finish issued are mailed by the same cron
-once they may be sent, because stock mails an invoice only within two days of the payment.
+waits, fails serialization and runs again on what the first one left.
+
+#### An invoice that could not be mailed at once
+
+Stock mails an invoice only within two days of the payment. What holds one back may end later: no mail sender, a customer without an
+address, a tenant that was not active, a ZATCA answer. So the same cron, once its receipts are done, offers the issued invoices that
+were not mailed to `payment.transaction._send_invoice` (stock's, or that of `liwan_payments_notify`):
+
+- It takes the recorded payments of confirmed orders of the last 30 days (`MAIL_WINDOW`), counted from the payment or from the last
+  try of its receipt, whichever is later. A try can match an old payment with an old invoice, so it counts only while the receipt has
+  no unmailed invoice dated before those 30 days. An older invoice is never mailed by itself.
+- It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward.
+- It offers `MAIL_BATCH` receipts a call, in random order, and commits after each. A batch that mailed something is offered again for
+  what the call left; one that mailed nothing is over for this run. If a call fails, each of its receipts is offered alone.
+- The receipts take the time of the run first. When the time is over, Odoo is asked to call again at once only if something was mailed
+  or there was no time to try, so a backlog that can never be mailed lets the run end and waits for the next hour.
 
 While the confirmation is held (`_liwan_confirmation_held`) no run tries it; the first run after it is released does. An order that
 received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared; `order_held` and `follow_up` stay until nothing is due back. The
