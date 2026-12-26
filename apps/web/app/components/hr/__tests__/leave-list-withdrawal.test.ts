@@ -28,6 +28,7 @@ function list() {
   const hydrated = Vue.ref(true)
   const { state } = component('../LeaveList.vue', {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, h: Vue.h,
+    RecordNumber: {}, recordNumberHeader: vi.fn(), hrLeaveBadge: vi.fn(), returnToQuery: vi.fn(),
     useRoute: () => ({ path: '/hr/leave', query: {}, hash: '' }), useRouter: () => ({ replace: vi.fn() }),
     useI18n: () => ({ t: String, n: String }), useHrLeaveFormat: () => ({ period: String, days: String }),
     useHydrated: () => hydrated, useKpiVisibility: () => ({ shown: Vue.ref(false) }),
@@ -104,10 +105,11 @@ describe('leave approval editor return', () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const root = render(Vue.proxyRefs({ ...state, navigateTo: navigate }), [])
-      const children = root.children.default()
-      expect(children[0].props.backTo).toBe(target)
-      const form = children[1].children.default()[1]
-      expect(form.props.backTo).toBe(target)
+      const children = Array.isArray(root.children) ? root.children : root.children.default()
+      expect(children[0].props['back-to']).toBe(target)
+      const content = children[1].children
+      const form = (Array.isArray(content) ? content : content.default())[1]
+      expect(form.props['back-to']).toBe(target)
       form.props.onSaved()
       expect(navigate).toHaveBeenCalledWith(target)
     } finally { warning.mockRestore() }
