@@ -357,7 +357,8 @@ branch gets the next free code (`INV1`, `INV2`), and so does a copy or a journal
 422 `journal_code_taken` on `code`, with a free one in `details.free_code`; it never says which branch uses it. Once the
 journal has numbered a document its code is final, also when that document went back to draft: 422 `journal_code_in_use`.
 An archived journal issues nothing and keeps its codes reserved. Restoring it is 422 `journal_code_taken`, without a field or a
-free code, while an active sales journal of the establishment uses one of them: create another sales journal instead.
+free code, while an active sales journal of the establishment uses one of them, or while any other one, archived or not, holds a
+higher last number in a series that the restored journal continues or would start: create another sales journal instead.
 Reading the codes of the other branches is the one elevated entry of `models/account_journal.py`.
 
 A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an

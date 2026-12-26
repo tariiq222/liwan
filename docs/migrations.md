@@ -135,32 +135,47 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
     ويسمّيها بالشركة واليومية والرمز والسلاسل.
   - اليومية التي لم ترقّم أي مستند تأخذ الرمز الحر التالي (`INV1` ثم `INV2`) إن تعارضت. تبقى يومية الشركة الأم على رمزها، إلا إن لم ترقّم شيئًا
     وكانت يومية أخرى قد أصدرت أرقامًا بذلك الرمز.
-  - اليومية المؤرشفة لا تصدر أرقامًا فلا توقف الترقية. يتغير رمزها إن كان رمز يومية أخرى، وتبقى أرقامها الصادرة كما هي.
+  - لا يتكرر رقم في المنشأة: كل سلسلة (`sequence_prefix`) أصدرتها أي يومية في المنشأة، والمؤرشفة منها محسوبة، إما أن تملك آخر أرقامها اليومية
+    النشطة التي تنتجها رموزها، أو لا تنتجها أي يومية نشطة. ورموز اليومية هي رمزها الحالي ورموز ما أصدرته، ومع كل منها `R` و`D`. والسلسلة التي لم
+    تبدأها اليومية النشطة تُحسب صفرًا، ويشمل ذلك السنوات الماضية والقادمة. اليومية النشطة المرقّمة التي تخالف هذا توقف الترقية.
+  - اليومية المؤرشفة لا تصدر أرقامًا فلا تُطلب معالجتها هي. يتغير رمزها إن كان رمز يومية أخرى، وتبقى أرقامها الصادرة كما هي.
 
-  الاستعلام التالي يعرض ما سيوقف الترقية، ولا صفوف يعني أن الترحيل يمر. `clashing_codes` هي رموز اليومية والسلاسل المتعارضة كما هي مخزنة.
+  الاستعلام التالي يعرض ما سيوقف الترقية، ولا صفوف يعني أن الترحيل يمر. `clashing_codes` هي رموز اليومية والسلاسل المتعارضة كما هي مخزنة،
+  و`last_numbers` و`other_last_numbers` آخر رقم في كل سلسلة لليوميتين، و`other_active` هل اليومية الأخرى نشطة. الرمز الذي فيه `/` يُقرأ كاملًا
+  (`N/1` في `N/1/2026/`).
   يقارن الاستعلام السنة النهائية ذات الأربعة أرقام منفصلةً عن باقي الرمز؛ الرموز المنتهية برقمين (`S25` و`S26`) تبقى مختلفة، وكذلك `S~` و`S2025`.
   عند تعدد يوميات الشركة الأم، يحسب أولًا أيها يحتفظ برمزه بترتيب الترحيل (المرقّمة ثم الأقدم)، ويستبعد من المقارنة مع الفروع اليومية غير المرقّمة
   التي سيغيّر الترحيل رمزها لتعارضها مع يومية سابقة احتُفظ بها.
-  لا تظهر فيه يومية مؤرشفة، ويبيّن `company_active` هل الشركة نفسها مؤرشفة. إن ظهر فرعان لا يتعارضان مع الشركة الأم فيكفي علاج أحدهما.
+  المؤرشفة لا تظهر إلا في أعمدة `other_`، ويبيّن `company_active` هل الشركة نفسها مؤرشفة. إن ظهر فرعان لا يتعارضان مع الشركة الأم فيكفي علاج أحدهما.
 
   ```sql
-  WITH RECURSIVE sale AS (
-    SELECT j.id, j.code, j.name ->> 'en_US' AS journal, c.name AS company, c.active AS company_active, c.parent_id IS NULL AS is_root,
-           split_part(c.parent_path, '/', 1)::int AS root_id
+  WITH RECURSIVE every_sale AS (
+    SELECT j.id, j.code, j.active, j.name ->> 'en_US' AS journal, c.name AS company, c.active AS company_active,
+           c.parent_id IS NULL AS is_root, split_part(c.parent_path, '/', 1)::int AS root_id
       FROM account_journal j
       JOIN res_company c ON c.id = j.company_id
-     WHERE j.type = 'sale' AND j.active
-  ), issued AS (
-    SELECT DISTINCT m.journal_id AS id,
-           CASE WHEN m.move_type IN ('out_refund', 'in_refund') THEN regexp_replace(split_part(m.sequence_prefix, '/', 1), '^R', '')
-                WHEN m.debit_origin_id IS NOT NULL THEN regexp_replace(split_part(m.sequence_prefix, '/', 1), '^D', '')
-                ELSE split_part(m.sequence_prefix, '/', 1) END AS code
+     WHERE j.type = 'sale'
+  ), sale AS (
+    SELECT * FROM every_sale WHERE active
+  ), numbered AS (
+    SELECT m.journal_id AS id, COALESCE(m.sequence_prefix, '') AS prefix, COALESCE(m.sequence_number, 0) AS number,
+           COALESCE(substring(m.sequence_prefix FROM '^(.*)/(?:(?:19|20|21)[0-9]{2}|[0-9]{2}-[0-9]{2})/$'),
+                    split_part(m.sequence_prefix, '/', 1), '') AS code,
+           m.move_type IN ('out_refund', 'in_refund') AS is_credit, m.debit_origin_id IS NOT NULL AS is_debit
       FROM account_move m
      WHERE COALESCE(m.name, '') NOT IN ('', '/')
+  ), issued AS (
+    SELECT DISTINCT id, CASE WHEN is_credit THEN regexp_replace(code, '^R', '')
+                             WHEN is_debit THEN regexp_replace(code, '^D', '') ELSE code END AS code
+      FROM numbered
+  ), series AS (
+    SELECT id, prefix, max(number) AS last_number, regexp_replace(code, '(?<!\d)(19|20|21)\d\d$', '') AS stem,
+           code ~ '(?<!\d)(19|20|21)\d\d$' AS ends_in_year
+      FROM numbered GROUP BY id, prefix, code
   ), known AS (
     SELECT id, code, regexp_replace(code, '(?<!\d)(19|20|21)\d\d$', '') AS stem,
            code ~ '(?<!\d)(19|20|21)\d\d$' AS ends_in_year
-      FROM (SELECT id, COALESCE(code, '') AS code FROM sale UNION SELECT id, COALESCE(code, '') AS code FROM issued) codes
+      FROM (SELECT id, COALESCE(code, '') AS code FROM sale UNION SELECT id, code FROM issued) codes
   ), collisions AS (
     SELECT DISTINCT a.id, b.id AS other_id, x.code
       FROM sale a
@@ -182,23 +197,42 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
       JOIN root_ordered candidate ON candidate.root_id = previous.root_id AND candidate.position = previous.position + 1
   ), kept_roots AS (
     SELECT DISTINCT unnest(kept_ids) AS id FROM root_walk
+  ), stopping AS (
+    SELECT a.id, b.id AS other_id, x.code
+      FROM sale a
+      JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
+      JOIN collisions x ON x.id = a.id AND x.other_id = b.id
+     WHERE (b.is_root AND NOT a.is_root AND b.id IN (SELECT id FROM kept_roots))
+        OR (b.is_root = a.is_root AND b.id IN (SELECT id FROM issued))
+    UNION
+    SELECT a.id, b.id, x.code
+      FROM sale a
+      JOIN every_sale b ON b.root_id = a.root_id AND NOT b.active
+      JOIN series other ON other.id = b.id
+      JOIN known x ON x.id = a.id AND x.ends_in_year = other.ends_in_year AND other.stem IN (x.stem, 'R' || x.stem, 'D' || x.stem)
+      LEFT JOIN series own ON own.id = a.id AND own.prefix = other.prefix
+     WHERE other.last_number > COALESCE(own.last_number, 0)
+  ), last_numbers AS (
+    SELECT id, string_agg(prefix || ' ' || last_number, ', ' ORDER BY prefix) AS last_numbers FROM series GROUP BY id
   )
-  SELECT a.company, a.company_active, a.id, a.journal, a.code, string_agg(DISTINCT x.code, ', ') AS clashing_codes,
-         b.company AS other_company, b.company_active AS other_company_active, b.id AS other_id, b.code AS other_code
-    FROM sale a
-    JOIN sale b ON b.root_id = a.root_id AND b.id <> a.id
-    JOIN collisions x ON x.id = a.id AND x.other_id = b.id
-   WHERE a.id IN (SELECT id FROM issued)
-     AND ((b.is_root AND NOT a.is_root AND b.id IN (SELECT id FROM kept_roots))
-          OR (b.is_root = a.is_root AND b.id IN (SELECT id FROM issued)))
-   GROUP BY a.root_id, a.company, a.company_active, a.id, a.journal, a.code, b.company, b.company_active, b.id, b.code
+  SELECT a.company, a.company_active, a.id, a.journal, a.code, string_agg(DISTINCT x.code, ', ') AS clashing_codes, mine.last_numbers,
+         b.company AS other_company, b.company_active AS other_company_active, b.id AS other_id, b.active AS other_active,
+         b.code AS other_code, theirs.last_numbers AS other_last_numbers
+    FROM stopping x
+    JOIN sale a ON a.id = x.id
+    JOIN every_sale b ON b.id = x.other_id
+    JOIN last_numbers mine ON mine.id = a.id
+    LEFT JOIN last_numbers theirs ON theirs.id = b.id
+   GROUP BY a.root_id, a.company, a.company_active, a.id, a.journal, a.code, mine.last_numbers,
+            b.company, b.company_active, b.id, b.active, b.code, theirs.last_numbers
    ORDER BY a.root_id, a.company, a.id, b.id;
   ```
 
-  العلاج قبل الترقية بالإصدار الحالي، من يوميات إعدادات المالية: رحّل مسودات اليومية أو احذفها، ثم أرشفها وأنشئ للفرع يومية مبيعات أخرى، واربطها
-  بزاتكا إن كانت القديمة مربوطة. لا حاجة إلى تغيير رمز القديمة، وتغييره وحده لا يكفي. وبعد الترقية لا تُستعاد المؤرشفة ما دامت يومية نشطة تصدر
-  أرقام سلسلتها. وإن كانت يومية الشركة الأم التي يتعارض معها الفرع لم ترقّم أي مستند، فيكفي إعطاؤها رمزًا آخر قبل الترقية. الأرقام الصادرة لا
-  يغيّرها الترحيل. إن توقفت الترقية فاستعد نسخة ما قبلها، وعالجها بذلك الإصدار، ثم أعد الترقية.
+  العلاج قبل الترقية بالإصدار الحالي، من يوميات إعدادات المالية: أرشف من اليوميتين صاحبة آخر رقم **أقل**، بعد ترحيل مسوداتها أو حذفها، وأنشئ لشركتها
+  يومية مبيعات أخرى، واربطها بزاتكا إن كانت القديمة مربوطة. لو أرشفت صاحبة الرقم الأعلى لأعادت الباقية أرقامها. وإن لم تملك إحداهما آخر رقم في
+  كل السلاسل (الفواتير والإشعارات الدائنة والمدينة، في كل سنة)، فأرشف الاثنتين وأنشئ يوميتين جديدتين. أعد الاستعلام بعد كل علاج حتى لا يبقى صف.
+  تغيير رمز يومية رقّمت مستندات لا يكفي، ويكفي إعطاء رمز آخر ليومية لم ترقّم أي مستند. وبعد الترقية لا تُستعاد المؤرشفة إن كانت ستكرر رقمًا
+  أصدرته يومية أخرى أو قد تصدره يومية نشطة. الأرقام الصادرة لا يغيّرها الترحيل. إن توقفت الترقية فاستعد نسخة ما قبلها، وعالجها بذلك الإصدار، ثم أعد الترقية.
 
   الفرع المؤرشف (`company_active` خطأ) لا جلسة له، فأرشف يوميته في `odoo shell` بالإصدار الحالي. إن استُعيد الفرع لاحقًا فأنشئ له يومية مبيعات.
 

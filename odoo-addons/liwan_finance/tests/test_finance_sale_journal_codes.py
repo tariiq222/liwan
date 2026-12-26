@@ -80,6 +80,21 @@ class SaleJournalCodeCase(LiwanFinanceWriteCase):
         self._unlink_zatca(company)
         return journal
 
+    def _issued(self):
+        """Every number the sales journals of the establishment have given, the archived ones included."""
+        journals = self.env['account.journal'].with_context(active_test=False).search(
+            [('type', '=', 'sale'), ('company_id', 'in', self.establishment.ids)],
+        )
+        return self.env['account.move'].search([('journal_id', 'in', journals.ids), ('name', 'not in', (False, '/'))]).mapped('name')
+
+    def assertNeverIssued(self, *companies):  # noqa: N802
+        """The next invoice and the next credit note of each of ``companies`` take numbers that no journal of the establishment has
+        given."""
+        for company in companies:
+            for move_type in ('out_invoice', 'out_refund'):
+                issued = self._issued()
+                self.assertNotIn(self._document(company, move_type=move_type).name, issued)
+
     def assertTaken(self, result, *hidden):  # noqa: N802
         """``journal_code_taken`` with a free code, returned, and none of ``hidden`` in the answer."""
         self.assertRefused(result, 422, 'journal_code_taken', 'code')
@@ -229,6 +244,7 @@ class TestSaleJournalCodes(SaleJournalCodeCase):
         for name, prefix, code in (
             ('OLD/2026/17', 'OLD/2026/', 'OLD'), ('OLD17', 'OLD', 'OLD'), ('OLD-26-17', 'OLD-26-', 'OLD-26-'),
             ('RST/2026/17', 'RST/2026/', 'RST'), ('00017', '', ''), ('OPENING', '', ''),
+            ('N/1/2026/17', 'N/1/2026/', 'N/1'), ('N/1/17', 'N/1/', 'N'),
         ):
             with self.subTest(name=name):
                 move = self.env['account.move'].with_company(self.north).create({
@@ -237,6 +253,17 @@ class TestSaleJournalCodes(SaleJournalCodeCase):
                 })
                 self.assertEqual((move.name, move.sequence_prefix), (name, prefix))
                 self.assertEqual(issued_code(move.sequence_prefix, move.move_type, bool(move.debit_origin_id)), code)
+
+    def test_a_code_with_a_slash_is_read_whole(self):
+        """Stock puts the year between slashes after the code, as two years when the fiscal year ends in another month."""
+        journal, other = self._journal(self.north, 'sale'), self._journal(self.south, 'sale')
+        self._force_code(journal, 'A/B')
+        self.assertEqual(self._document(self.north).name, 'A/B/2026/00001')
+        self.assertEqual(journal._liwan_sale_codes(), {'A/B'})
+        self._force_code(other, 'N/1')
+        self.company.write({'fiscalyear_last_month': '3', 'fiscalyear_last_day': 31})
+        self.assertEqual(self._document(self.south, move_type='out_refund').name, 'RN/1/26-27/0001')
+        self.assertEqual(other._liwan_sale_codes(), {'N/1'})
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -373,6 +400,40 @@ class TestSaleJournalCodeRoutes(SaleJournalCodeCase):
         sister = self._journal(self.south, 'sale')
         sister.write({'code': 'INV1', 'name': 'Southern sales'})
         self.assertEqual((sister.code, sister.name), ('INV1', 'Southern sales'))
+
+    def _archived_under_one_code(self, **values):
+        """The journals of the root and of the northern branch, archived after both issued under ``INV`` before the upgrade: the root
+        its invoice 1, the branch two documents of ``values``."""
+        root_journal, journal = self._journal(self.company, 'sale'), self._journal(self.north, 'sale')
+        self._force_code(root_journal, 'HQ')
+        self._force_code(journal, 'INV')
+        names = [self._document(self.north, **values).name for _ in range(2)]
+        self.assertEqual(self.invoice.name, 'INV/2026/00001')
+        (root_journal | journal).action_archive()
+        return root_journal, journal, names
+
+    def _restore(self, journal, login, password):
+        self.authenticate(login, password)
+        return self.api('POST', f'{JOURNALS}/{journal.id}/unarchive')
+
+    def assertNotRestored(self, result):  # noqa: N802
+        self.assertRefused(result, 422, 'journal_code_taken')
+        for text in ('free_code', 'Northern', 'Finance Company'):
+            self.assertNotIn(text, result.text)
+
+    def test_of_two_archived_journals_only_the_one_with_the_last_number_is_restored(self):
+        root_journal, journal, names = self._archived_under_one_code()
+        self.assertEqual(names, ['INV/2026/00001', 'INV/2026/00002'])
+        self.assertNotRestored(self._restore(root_journal, MANAGER_LOGIN, MANAGER_PASSWORD))
+        restored = self._restore(journal, BRANCH_LOGIN, PASSWORD)
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertNeverIssued(self.north)
+
+    def test_an_archived_journal_that_would_start_a_series_of_another_archived_one_is_not_restored(self):
+        root_journal, journal, names = self._archived_under_one_code(move_type='out_refund')
+        self.assertEqual(names, ['RINV/2026/00001', 'RINV/2026/00002'])
+        self.assertNotRestored(self._restore(root_journal, MANAGER_LOGIN, MANAGER_PASSWORD))
+        self.assertNotRestored(self._restore(journal, BRANCH_LOGIN, PASSWORD))
 
     def test_a_code_taken_between_the_check_and_the_save_is_answered_the_same(self):
         """The index refuses it: this transaction does not see the journal of the other request, before the save or after."""
@@ -585,6 +646,117 @@ class TestSaleJournalCodeMigration(SaleJournalCodeCase):
         self.assertEqual((new_journal.code, self._document(self.north).name), ('INV3', 'INV3/2026/00001'))
         self.authenticate(BRANCH_LOGIN, PASSWORD)
         self.assertRefused(self.api('POST', f'{JOURNALS}/{journal.id}/unarchive'), 422, 'journal_code_taken')
+
+    def _set_active(self, journal, active):
+        """Archive or restore ``journal`` behind the ORM, as the old version let anyone do."""
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE account_journal SET active = %s WHERE id = %s', [active, journal.id])
+        self.env.invalidate_all()
+
+    def assertStoppedBeside(self, company, archived, issued):  # noqa: N802
+        """With the sales journal of ``archived`` archived, the upgrade and the query stop at the one of ``company`` alone."""
+        archived_journal = self._journal(archived, 'sale')
+        self._set_active(archived_journal, False)
+        self.assertStopped(company, issued)
+        self.assertEqual(self._reported(), {(self._journal(company, 'sale').id, True)})
+        self._set_active(archived_journal, True)
+
+    def assertSettledByArchiving(self, *companies):  # noqa: N802
+        """Archiving the sales journals of ``companies`` and creating others settles the upgrade, and no number repeats after it."""
+        for company, code in zip(companies, ('NEXT', 'OTHER')):
+            self._set_active(self._journal(company, 'sale'), False)
+            self._new_journal(company, code=code)
+        self.assertEqual(self._reported(), set())
+        self._migrate()
+        self.env.cr.execute(self.index)
+        self.assertNeverIssued(*self.establishment)
+
+    def test_beside_the_root_the_journal_with_the_last_number_stays_active(self):
+        self._force('INV', 'INV', 'SOU')
+        for _ in range(2):
+            self._document(self.north)
+        self.assertEqual(self.invoice.name, 'INV/2026/00001')
+        self.assertStoppedBeside(self.company, self.north, 'INV')
+        self.assertSettledByArchiving(self.company)
+
+    def test_beside_a_sister_branch_the_journal_with_the_last_number_stays_active(self):
+        self._force('INV', 'SLS', 'SLS')
+        for company in (self.north, self.south, self.south):
+            self._document(company)
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self.assertSettledByArchiving(self.north)
+
+    def test_when_invoices_and_notes_have_different_leaders_both_journals_are_archived(self):
+        self._force('INV', 'SLS', 'SLS')
+        for company, invoices, credits in ((self.north, 2, 1), (self.south, 1, 2)):
+            for move_type in ['out_invoice'] * invoices + ['out_refund'] * credits:
+                self._document(company, move_type=move_type)
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self.assertStoppedBeside(self.south, self.north, 'SLS')
+        self.assertSettledByArchiving(self.north, self.south)
+
+    def test_the_last_number_counts_in_the_series_of_a_past_year_too(self):
+        """A back-dated document goes on with it."""
+        self._force('INV', 'SLS', 'SLS')
+        for company, past, present in ((self.north, 1, 2), (self.south, 2, 1)):
+            for day in ['2025-10-18'] * past + ['2026-10-18'] * present:
+                self._document(company, invoice_date=day)
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self._set_active(self._journal(self.south, 'sale'), False)
+        self.assertEqual(self._document(self.north, invoice_date='2025-10-18').name, 'SLS/2025/00002')
+
+    def test_a_year_that_only_the_archived_journal_has_numbered_stops_the_upgrade(self):
+        self._force('INV', 'SLS', 'SLS')
+        self._document(self.north, invoice_date='2025-10-18')
+        issued = self._document(self.south).name
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self.assertStoppedBeside(self.south, self.north, 'SLS')
+        self._set_active(self._journal(self.south, 'sale'), False)
+        self.assertEqual(self._document(self.north).name, issued)
+
+    def test_notes_that_only_the_archived_journal_has_numbered_stop_the_upgrade(self):
+        self._force('INV', 'SLS', 'SLS')
+        for company in (self.north, self.north, self.south):
+            self._document(company)
+        issued = self._document(self.south, move_type='out_refund').name
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self._set_active(self._journal(self.south, 'sale'), False)
+        self.assertEqual(self._document(self.north, move_type='out_refund').name, issued)
+
+    def test_debit_notes_that_only_the_archived_journal_has_numbered_stop_the_upgrade(self):
+        self._force('INV', 'SLS', 'SLS')
+        invoices = [self._document(company) for company in (self.north, self.north, self.south)]
+        issued = self._document(self.south, debit_origin_id=invoices[2].id).name
+        self.assertEqual(issued, 'DSLS/2026/00001')
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self._set_active(self._journal(self.south, 'sale'), False)
+        self.assertEqual(self._document(self.north, debit_origin_id=invoices[0].id).name, issued)
+
+    def test_a_renamed_journal_opens_the_new_year_in_the_series_of_the_archived_one(self):
+        """Stock goes on with the last series of a journal into the new year, whatever its code is by then."""
+        self._force('INV', 'SLS', 'SLS')
+        self._document(self.north, invoice_date='2025-10-18')
+        issued = [self._document(self.south).name for _ in range(2)]
+        self._force('INV', 'NTH', 'SLS')
+        self.assertStoppedBeside(self.north, self.south, 'SLS')
+        self._set_active(self._journal(self.south, 'sale'), False)
+        self.assertEqual(self._document(self.north).name, issued[0])
+
+    def test_codes_that_differ_after_a_slash_do_not_stop_the_upgrade(self):
+        self._force('INV', 'N/1', 'N/2')
+        self.assertEqual([self._document(company).name for company in (self.north, self.south)], ['N/1/2026/00001', 'N/2/2026/00001'])
+        self.assertEqual(self._reported(), set())
+        self.assertEqual(self._migrate(), ['INV', 'N/1', 'N/2'])
+
+    def test_a_renamed_journal_is_known_by_the_whole_code_with_a_slash_it_issued_under(self):
+        self._force('INV', 'A/B', 'SOU')
+        self.assertEqual(self._document(self.north).name, 'A/B/2026/00001')
+        self._force('INV', 'NTH', 'A/B')
+        self.assertEqual(self._migrate(), ['INV', 'NTH', 'A/B1'])
+        self._force('INV', 'NTH', 'A/B')
+        self._document(self.south)
+        self.assertStopped(self.south, 'A/B')
+        self.assertEqual(self._reported(), {(self._journal(company, 'sale').id, True) for company in (self.north, self.south)})
 
     def test_the_journal_of_a_root_without_numbers_leaves_the_code_an_archived_one_has_issued(self):
         """Its first invoice would repeat an issued number otherwise."""

@@ -9,7 +9,7 @@ from .res_company import (
     OUTSTANDING_RECEIPTS,
     PRODUCTION_API_MODE,
 )
-from .sale_codes import CODE_SIZE, clashes, issued_code, next_free_code
+from .sale_codes import CODE_SIZE, clashes, issued_code, next_free_code, repeats
 from .zatca_runtime import test_documents_allowed
 
 
@@ -36,10 +36,10 @@ class AccountJournal(models.Model):
 
     @api.constrains('active')
     def _check_liwan_active_sale_codes(self):
-        """Refuse to restore a sales journal that would go on with the numbers of an active one. No free code is offered: a new
-        code would not change the numbers it goes on with."""
+        """Refuse to restore a sales journal that would give a number another one has given or may give. No free code is offered: a
+        new code would not change the numbers it goes on with."""
         for journal in self.filtered(lambda journal: journal.type == 'sale' and journal.active):
-            if journal._liwan_meets_active_sale_journal():
+            if journal._liwan_would_repeat_numbers():
                 raise PostingRefused(
                     self.env._(
                         'This journal cannot be restored: its documents would take the numbers of another sales journal of this '
@@ -122,15 +122,26 @@ class AccountJournal(models.Model):
             codes.update(issued_code(prefix, move_type, is_debit_note) for prefix, move_type in series)
         return codes
 
-    def _liwan_meets_active_sale_journal(self):
-        """Whether this sales journal could issue a number that another active one of the establishment issues."""
+    def _liwan_last_numbers(self):
+        """The last number these sales journals have given in each series, by its ``sequence_prefix``."""
+        return {
+            prefix or '': last_number for prefix, last_number in self._liwan_elevated().env['account.move']._read_group(
+                self._liwan_numbered_documents_domain(), ['sequence_prefix'], ['sequence_number:max'],
+            )
+        }
+
+    def _liwan_would_repeat_numbers(self):
+        """Whether this sales journal, if active, could give a number that an active one of the establishment may give, or that any
+        other one, archived or not, has given."""
         self.ensure_one()
         others = self._liwan_elevated().search([
-            ('id', '!=', self.id), ('type', '=', 'sale'), ('active', '=', True),
-            ('liwan_establishment_id', '=', self.company_id.root_id.id),
+            ('id', '!=', self.id), ('type', '=', 'sale'), ('liwan_establishment_id', '=', self.company_id.root_id.id),
         ])
-        other_codes = others._liwan_sale_codes()
-        return any(clashes(code, other_codes) for code in self._liwan_sale_codes())
+        codes, active_codes = self._liwan_sale_codes(), others.filtered('active')._liwan_sale_codes()
+        return (
+            any(clashes(code, active_codes) for code in codes)
+            or repeats(codes, self._liwan_last_numbers(), others._liwan_last_numbers())
+        )
 
     def _liwan_free_sale_code(self, company, code, taken=()):
         """``code`` when a sales journal of ``company`` may carry it (``sale_codes``), else the next free one. ``self`` is the
