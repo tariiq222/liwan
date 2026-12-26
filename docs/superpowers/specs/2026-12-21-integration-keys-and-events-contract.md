@@ -221,8 +221,8 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 ## 7. `SubscriptionSnapshot`
 
 Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC with
-`Z`. Every key is always present, except `options` of a line while its bridge lasts; "or null" means present with `null`,
-never absent.
+`Z`. Every key is always present, except `options` of a line while its bridge lasts and the snapshot's `workspace_slug`,
+absent until the sender sends it; "or null" means present with `null`, never absent.
 
 | Key | Type |
 | --- | --- |
@@ -241,6 +241,7 @@ never absent.
 | `renewal_date` | date or null |
 | `covered_until` | date or null |
 | `delivery_state` | `pending`, `delivered`, `failed` |
+| `workspace_slug` | string or null: the address chosen for the workspace founded from the subscription; null or absent means a generated one. Optional: absent until the sender sends it. An invalid or unavailable address holds the founding, and a change after the workspace is reserved is not applied: the team is told |
 | `customer_portal_url` | string or null; when present, an `https` URL that carries the customer's portal token (risk in plan section 11). Null means there is no portal yet |
 | `updated_at` | UTC timestamp |
 

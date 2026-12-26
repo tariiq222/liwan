@@ -56,7 +56,8 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 ## 1. Model
 
 - One row per Liwan subscription (`billing_source_subscriptions`, key `snapshot.id`) holds the latest full snapshot and
-  its `revision`. A higher revision replaces it; an older or equal one changes nothing.
+  its `revision`. A higher revision replaces it; an older or equal one changes nothing,
+  except that a pulled body at an equal revision replaces that of an unbound row (section 16).
 - One function, `evaluateSubscription`, turns the stored snapshot into seam writes. Events, the pull, a pack credit, a
   handover, a manual activation and the periodic pass all end in that call; a second run changes nothing.
 - Permissive changes (activate, extend, add) apply at once. Restrictive changes (suspend, end) wait for a
