@@ -147997,6 +147997,33 @@
         ],
         "type": "string"
       },
+      "PurchaseBlockedCompanySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_process",
+              "no_approver"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
       "PurchaseCurrencySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -148032,6 +148059,7 @@
           "approval_stale",
           "approval_frozen",
           "approval_process_missing",
+          "approval_branches_unverified",
           "process_in_use",
           "invalid_state",
           "over_receipt",
@@ -148057,6 +148085,7 @@
               "approval_stale",
               "approval_frozen",
               "approval_process_missing",
+              "approval_branches_unverified",
               "process_in_use",
               "invalid_state",
               "over_receipt",
@@ -149226,6 +149255,38 @@
         ],
         "type": "string"
       },
+      "PurchaseProcessMissingDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "companies": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "companies"
+        ],
+        "type": "object"
+      },
       "PurchaseReceiptModeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -149353,6 +149414,42 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "blocked_companies": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "no_process",
+                        "no_approver"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "process": {
             "anyOf": [
               {
@@ -149384,7 +149481,8 @@
         },
         "required": [
           "process",
-          "ready"
+          "ready",
+          "blocked_companies"
         ],
         "type": "object"
       },
@@ -149518,6 +149616,42 @@
           "approval": {
             "additionalProperties": false,
             "properties": {
+              "blocked_companies": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "enum": [
+                            "no_process",
+                            "no_approver"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "reason"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "process": {
                 "anyOf": [
                   {
@@ -149549,7 +149683,8 @@
             },
             "required": [
               "process",
-              "ready"
+              "ready",
+              "blocked_companies"
             ],
             "type": "object"
           },

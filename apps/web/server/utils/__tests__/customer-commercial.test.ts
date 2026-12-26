@@ -3,10 +3,13 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { assertCustomerMutationOrigin, assertNoForgedFields, csrfMatches, customerPrincipal, customerCommercialEnabled, customerRoute, allowPaymentReturn, forwardCustomerRequest, forwardHumanCheck, issueCsrfCookie, resetHumanCheckCacheForTests, PAYMENT_RETURN_LIMITS, paymentReturnStoreSize, rateLimitMutation, prospectLanding, relayPaymentReturn, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
 import { deriveCustomerCapabilities } from '../../../app/utils/customerCapabilities'
 
+// These events are bare objects, so the session's admission is answered here; the apiSessionAdmission suites run the real one on this route.
+vi.mock('../apiSessionAdmission', () => ({ requireRequestSession: vi.fn(async () => undefined) }))
 vi.mock('../tenantRequest', async (orig) => {
   const actual = await orig<typeof import('../tenantRequest')>()
   return { ...actual, tenantRequest: vi.fn(actual.tenantRequest) }
 })
+import { requireRequestSession } from '../apiSessionAdmission'
 import { tenantRequest } from '../tenantRequest'
 // Business-contract unit tests use a parsed-body fixture; the wire suite exercises
 // incremental budgets, stalled sockets and admission using the real reader.
@@ -94,6 +97,15 @@ describe('customer commercial BFF', () => {
     setup()
     vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: refusal } }))
     await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode, data: { code } })
+  })
+  it('throws a refused admission as it is, before the tenant binding and before /api/v1/me', async () => {
+    const raw = setup()
+    const refusal = Object.assign(new Error('refused'), { statusCode: 429, data: { code: 'rate_limited' } })
+    vi.mocked(requireRequestSession).mockRejectedValueOnce(refusal)
+    await expect(customerPrincipal({} as never, { ...config, customerCommercialTenantId: undefined })).rejects.toBe(refusal)
+    expect($fetch).not.toHaveBeenCalled()
+    expect(raw).not.toHaveBeenCalled()
+    await expect(customerPrincipal({} as never, { ...config, customerCommercialTenantId: undefined })).rejects.toMatchObject({ statusCode: 503, data: { code: 'commercial_unavailable' } })
   })
   it('is 404 when disabled and never calls upstream', async () => {
     const raw = setup({ cfg: { customerCommercialEnabled: false } })

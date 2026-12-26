@@ -30,7 +30,7 @@ export const PurchaseApprovalDecisionSchema = z.enum(['approved', 'rejected'])
 /** The `code` of a 4xx or 503 answer of these routes. */
 export const PURCHASE_ERROR_CODES = [
   'forbidden', 'not_found', 'conflict', 'invalid',
-  'approval_required', 'approval_stale', 'approval_frozen', 'approval_process_missing', 'process_in_use',
+  'approval_required', 'approval_stale', 'approval_frozen', 'approval_process_missing', 'approval_branches_unverified', 'process_in_use',
   'invalid_state', 'over_receipt', 'already_received', 'has_bills',
   'product_not_purchasable', 'vendor_unavailable', 'pdf_unavailable',
 ] as const

@@ -10,6 +10,7 @@ import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { CLIENT_ADDRESS_HEADER } from './clientAddress'
 import { tenantRequest } from './tenantRequest'
 import { isDemoTarget } from './tenantHostResolver'
+import { requireRequestSession } from './apiSessionAdmission'
 import { readSessionMe } from './sessionMe'
 import { boundedTenantBody, tenantTransport, withTenantBody } from './tenantTransport'
 import { FIND_WORKSPACE_API, HUMAN_CHECK_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API } from './prospectHost'
@@ -226,8 +227,8 @@ const ROOT_COMPANY_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new
 
 export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability } = {}): Promise<CustomerPrincipal> {
   const { write = false, needs } = options
-  const cookie = getHeader(event, 'cookie')
-  if (!cookie) fail(401, 'unauthorized', 'A signed-in company session is required')
+  // Before the tenant id is looked up: a request without a session answers 401 whether or not one is configured.
+  await requireRequestSession(event)
   const tenant = tenantRequest(event)
   const tenantId = boundTenantId(tenant, config)
   if (!tenantId) fail(503, 'commercial_unavailable', 'Tenant binding is not configured')
