@@ -304,7 +304,6 @@
     "verify": "Verify",
     "verifyHint": "The code is valid for 5 minutes.",
     "deviceInvalid": "This device is no longer remembered. Enter a new code.",
-    "dataInKingdom": "Your data stays in the Kingdom",
     "codeNotSent": "We could not send the code right now. Try again shortly or contact support.",
     "smsCodeNotSent": "Text messages are unavailable right now. Use email instead.",
     "welcomeBack": "Welcome back",

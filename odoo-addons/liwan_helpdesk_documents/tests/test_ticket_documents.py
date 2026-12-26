@@ -94,3 +94,9 @@ class TicketDocumentContextTest(LiwanHelpdeskCase):
         with self.assertRaises(ApiError) as caught:
             links._liwan_managed_context('helpdesk', 999999999)
         self.assertEqual((caught.exception.status, caught.exception.code), (404, 'not_found'))
+
+    def test_library_patch_clears_a_ticket_context_atomically(self):
+        _ticket, document = self.ticket_with_document()
+        document._liwan_update_document({'context': None}, document.revision)
+        self.assertFalse(document.helpdesk_ticket_id)
+        self.assertIsNone(self.env['liwan.document.links']._liwan_dump_context(document))

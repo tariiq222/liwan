@@ -55,6 +55,9 @@
     "unsavedCount": "Unsaved changes: {n}",
     "viewOnly": "View only"
   },
+  "auth": {
+    "dataInKingdom": "Your data stays in the Kingdom"
+  },
   "brand": {
     "name": "LiwanOS"
   },

@@ -103,3 +103,25 @@ it('answers a non-numeric document id with the not-found state instead of an emp
   expect(state!.props.error).toMatchObject({ status: 404 })
   view.stop()
 })
+
+it('does not share an employee document without access-management capability', async () => {
+  const share = vi.fn()
+  const view = await load('app/components/documents/DocumentCreateForm.vue', { initialContext: { kind: 'hr.employee', id: 4 }, backTo: '/documents' }, true, { bindings: {
+    useAccess: () => ({ can: (key: string) => key !== 'documents.access.manage' }),
+    useShareDocumentWithEmployee: () => ({ mutateAsync: share, isPending: Vue.ref(false) }),
+  } })
+  view.state.name.value = 'Contract'; view.state.shareWithEmployee.value = true
+  await view.state.submit()
+  expect(view.mutation).toHaveBeenCalledOnce(); expect(share).not.toHaveBeenCalled(); view.stop()
+})
+
+it('restricts library access choices for an employee-linked document', async () => {
+  const access = { data: Vue.ref({ visibility: 'restricted', revision: 3, grants: [] }), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() }
+  const view = await load('app/pages/documents/[documentId]/access.vue', {}, true, { bindings: {
+    useDocumentAccess: () => access, useUpdateDocumentAccess: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }), DocumentAccessForm: {},
+  } })
+  view.data.value = { ...view.data.value, context: { kind: 'hr.employee', id: 4 } } as any
+  await Vue.nextTick()
+  expect((await view.rendered()).find(node => node.name === 'DocumentAccessForm')?.props['restrict-visibility']).toBe(true)
+  view.stop()
+})
