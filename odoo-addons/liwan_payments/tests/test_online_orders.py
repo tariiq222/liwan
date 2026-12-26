@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from odoo import Command, fields
 from odoo.exceptions import LockError, UserError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import (
@@ -68,6 +68,21 @@ class TestOnlineOrders(LiwanOrderCase):
         self.assertTrue(self.env['ir.config_parameter'].sudo().get_param('sale.async_emails'))
         staff_order = self.env['sale.order'].create({'partner_id': self.customer.id})
         self.assertEqual(staff_order.access_url, f'/my/orders/{staff_order.id}')
+
+    def test_an_online_order_is_nobodys_even_when_its_customer_has_an_owner(self):
+        owner = new_test_user(self.env, login='orders_owner', groups='liwan_core.group_employee')
+        house = self.env['res.partner'].create({'name': 'Owned house', 'is_company': True, 'user_id': owner.id})
+        contact = self.env['res.partner'].create({'name': 'Its contact', 'parent_id': house.id})
+        contact.user_id = False
+        self.customer.user_id = owner
+        for partner in (self.customer, house, contact):
+            with self.subTest(partner=partner.name):
+                order = self.env['liwan.payments.service']._liwan_new_order(self.env.company, partner)
+                self.assertFalse(order.user_id)
+        paid = self.online_order()
+        self.pay(paid, 115.0)
+        self.assertTrue(paid.invoice_ids)
+        self.assertFalse(paid.user_id | paid.invoice_ids.invoice_user_id)
 
     def test_the_payer_sees_and_starts_an_online_order_like_an_invoice(self):
         order = self.online_order()
