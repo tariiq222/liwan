@@ -226,6 +226,15 @@ def credit_verdict(document, *, operation: Literal['confirm', 'post', 'deliver']
     return _evaluate_checked(checked, operation=operation)
 
 
+def confirmation_blocked(order):
+    """Whether confirming ``order`` would be refused now: over the limit in block mode, or judged by a missing exchange rate.
+    It takes no lock, so it only decides what is offered; the confirmation judges again."""
+    try:
+        return credit_verdict(order, operation='confirm') == 'block'
+    except LiwanAccessRule:
+        return True
+
+
 def is_credit_limit_blocking(company):
     """Whether ``company`` currently enforces ``block`` mode for sales-order confirmation."""
     checked_company = _scoped_elevated(company)

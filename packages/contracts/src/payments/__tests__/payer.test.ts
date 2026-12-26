@@ -64,11 +64,20 @@ describe('PayableInvoiceSchema', () => {
 describe('PayableOrderSchema', () => {
   it('names when an unpaid order expires instead of a due date', () => {
     const { due_date: _due, ...rest } = INVOICE
-    const order = { ...rest, number: 'S00012', expires_at: '2026-10-28T11:00:00Z' }
+    const order = { ...rest, number: 'S00012', expires_at: '2026-10-28T11:00:00Z', invoice: null }
     expect(PayableOrderSchema.parse(order)).toEqual(order)
     expect(PayableOrderSchema.parse({ ...order, expires_at: null }).expires_at).toBeNull()
     expect(() => PayableOrderSchema.parse({ ...order, due_date: '2026-11-27' })).toThrow()
     expect(() => PayableOrderSchema.parse({ ...order, expires_at: '2026-10-28' })).toThrow()
+  })
+
+  it('says when a received payment is under review and whether the invoice of a paid order waits', () => {
+    const { due_date: _due, ...rest } = INVOICE
+    const order = { ...rest, expires_at: null, invoice: null }
+    expect(PayableOrderSchema.parse({ ...order, status: 'under_review' }).status).toBe('under_review')
+    for (const invoice of ['issued', 'preparing'] as const) expect(PayableOrderSchema.parse({ ...order, status: 'paid', invoice }).invoice).toBe(invoice)
+    expect(() => PayableOrderSchema.parse({ ...order, status: 'paid', invoice: 'order_held' })).toThrow()
+    expect(() => PayableInvoiceSchema.parse({ ...INVOICE, status: 'under_review' })).toThrow()
   })
 })
 

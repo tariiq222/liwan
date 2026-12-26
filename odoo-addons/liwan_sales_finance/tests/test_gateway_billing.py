@@ -181,7 +181,7 @@ class TestGatewayBilling(GatewayBillingCase):
     def test_a_receipt_of_100_does_not_link_to_a_staff_draft_final_of_100(self):
         """Deliberate: the draft final claims the whole 100, so the matching receipt links nothing and reconciles nothing.
 
-        The money stays an unapplied payment credit until finance posts the draft final; linking the receipt to a draft
+        The money waits, open, until finance posts the draft final, and is matched with it then; linking the receipt to a draft
         would let a settlement act on an amount the ledger does not hold yet. A change that links it must change this test.
         """
         order = self.staff_order(percent=1.0)

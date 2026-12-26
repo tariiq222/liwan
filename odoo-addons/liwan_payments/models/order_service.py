@@ -3,7 +3,7 @@ from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError, LockError, UserError
 
 from .access_service import ORDERS_READ, REFUND, SYSTEM_ADMIN
-from .payer_service import STUCK_AFTER, payment_stuck
+from .payer_service import needs_a_person
 from odoo.addons.liwan_core.models.protected_write import marked
 
 OPEN_STATES = ('draft', 'sent')
@@ -20,6 +20,10 @@ class NoGateway(UserError):
 
 class NotInvoiceable(UserError):
     """A payment of the document could not be recorded: it is not invoiceable as the tenant set it up."""
+
+
+class OrderHeld(UserError):
+    """The order could not be confirmed once it is paid what it asks, so no payment of it is offered."""
 
 
 class RefundRefused(UserError):
@@ -44,13 +48,18 @@ class LiwanPaymentsService(models.AbstractModel):
     _description = 'LiwanOS payments service'
 
     @api.model
+    def _liwan_elevated(self, records):
+        """``records`` elevated: the one place of this service that is, for a caller whose right was checked on its own record."""
+        return records.sudo()
+
+    @api.model
     def _liwan_new_order(self, company, partner, prepayment_percent=1.0):
         """A new online order of ``company`` for ``partner``, cancelled if it is still unpaid after the company's expiry.
 
         It is confirmed by stock once paid online: all of it, or ``prepayment_percent`` of it as a
         deposit. It asks for no signature.
         """
-        elevated = self.sudo().env
+        elevated = self._liwan_elevated(self).env
         expiry = elevated['liwan.payments.settings']._liwan_expiry(company)
         order = elevated['sale.order'].with_company(company).create({
             'company_id': company.id,
@@ -70,7 +79,7 @@ class LiwanPaymentsService(models.AbstractModel):
         company's own tax mode (``res.company.account_price_include``). A line of an establishment that is not
         registered for VAT is left untaxed by ``liwan_orders`` on the stock tax compute.
         """
-        order = order.sudo()
+        order = self._liwan_elevated(order)
         if not order.liwan_payment_deadline or order.state not in OPEN_STATES:
             raise UserError(self.env._("Only an open online order takes new lines."))
         line = order.env['sale.order.line'].with_company(order.company_id).create({
@@ -83,7 +92,7 @@ class LiwanPaymentsService(models.AbstractModel):
     @api.model
     def _liwan_orders_of(self, lines):
         """The orders of ``lines`` (the links an application keeps to the lines it added), unelevated."""
-        return self.env['sale.order'].browse(lines.sudo().order_id.ids)
+        return self.env['sale.order'].browse(self._liwan_elevated(lines).order_id.ids)
 
     @api.model
     def _liwan_request_cancel(self, orders, requested_by_customer=False, service_start=False):
@@ -93,7 +102,7 @@ class LiwanPaymentsService(models.AbstractModel):
         customer asked for the cancellation, when the refund rules of the products keep their share
         (``service_start`` is when the sold service begins, for the notice tiers).
         """
-        orders = orders.sudo().filtered(lambda order: order.state != 'cancel')
+        orders = self._liwan_elevated(orders).filtered(lambda order: order.state != 'cancel')
         if requested_by_customer:
             now = fields.Datetime.now()
             for order in orders:
@@ -117,7 +126,7 @@ class LiwanPaymentsService(models.AbstractModel):
             recorded yet, or a refund with the same ``reference`` and the same ``amount`` is recorded
             already (an exact replay of one gateway refund).
         """
-        order = order.sudo()
+        order = self._liwan_elevated(order)
         self._liwan_require_capability_in(REFUND, order.company_id)
         try:
             order.lock_for_update(allow_referencing=True)
@@ -154,6 +163,7 @@ class LiwanPaymentsService(models.AbstractModel):
         links = {(tx.id, note.id) for tx in refunds for note in credit_notes}
         with marked(self.env, {'liwan.payments.refund_credits': links}):
             refunds._post_process()
+        order._liwan_drop_causes()
         # Who recorded which gateway refund: the order is elevated, so its author is the caller, named here.
         order.message_post(author_id=self.env.user.partner_id.id, body=self.env._(
             "Refund of %(amount)s recorded under the gateway reference %(reference)s.", amount=amount, reference=reference,
@@ -211,14 +221,10 @@ class LiwanPaymentsService(models.AbstractModel):
         if refund_due is not None:
             domain.append(('liwan_refund_due_amount', '>' if refund_due else '=', 0))
         if needs_attention is not None:
-            stuck = ('transaction_ids', 'any', [
-                ('state', '=', 'done'), ('is_post_processed', '=', False),
-                ('last_state_change', '<', fields.Datetime.now() - STUCK_AFTER),
-            ])
-            domain.append(stuck if needs_attention else ('transaction_ids', 'not any', stuck[2]))
+            domain.append(('transaction_ids', 'any' if needs_attention else 'not any', needs_a_person(fields.Datetime.now())))
         if states:
             domain.append(('state', 'in', states))
-        Order = self.env['sale.order'].sudo()
+        Order = self._liwan_elevated(self.env['sale.order'])
         orders = Order.search(domain, order='date_order desc, id desc', limit=limit, offset=offset)
         return self.env['sale.order'].browse(orders.ids), Order.search_count(domain)
 
@@ -226,13 +232,13 @@ class LiwanPaymentsService(models.AbstractModel):
     def _liwan_company_order(self, company, order_id):
         """The online order ``order_id`` of ``company``, unelevated, or an empty recordset."""
         self._liwan_require_capability_in(ORDERS_READ, company)
-        order = self.env['sale.order'].sudo().search([('id', '=', order_id), ('company_id', '=', company.id), ONLINE_ORDER])
+        order = self._liwan_elevated(self.env['sale.order']).search([('id', '=', order_id), ('company_id', '=', company.id), ONLINE_ORDER])
         return self.env['sale.order'].browse(order.ids)
 
     @api.model
     def _liwan_order_row(self, order):
         """The order's number, customer and date with its payment summary, for payments staff."""
-        elevated = order.sudo()
+        elevated = self._liwan_elevated(order)
         return {
             'number': elevated.name,
             'customer': elevated.partner_id.name or '',
@@ -243,7 +249,7 @@ class LiwanPaymentsService(models.AbstractModel):
     @api.model
     def _liwan_order_details(self, order):
         """What payments staff see of one online order beyond its summary: customer, lines, money moves, rules."""
-        order = order.sudo()
+        order = self._liwan_elevated(order)
         moves = order.transaction_ids.filtered(lambda tx: tx.operation != 'refund')
         moves |= moves.child_transaction_ids.filtered(lambda tx: tx.operation == 'refund')
         return {
@@ -263,14 +269,14 @@ class LiwanPaymentsService(models.AbstractModel):
 
         ``status`` is the payer's status, or ``cancelled``; ``expires_at`` is the payment deadline;
         ``amount_received`` is what it received less its refunds, ``amount_to_refund`` what it must give back.
-        ``needs_attention``: money was received but has not been recorded on the order for an hour
-        (its post-processing keeps failing), so a person must look at it.
+        ``needs_attention``: money was received more than an hour ago and is not recorded on the order yet, or still
+        waits for the order's confirmation, its invoice or what follows it (``needs_a_person``).
         """
-        order = order.sudo()
+        order = self._liwan_elevated(order)
         cancelled = order.state == 'cancel'
         return {
             'status': 'cancelled' if cancelled else self.env['liwan.payments.payer']._liwan_status(order),
-            'needs_attention': payment_stuck(order.transaction_ids, fields.Datetime.now()),
+            'needs_attention': bool(order.transaction_ids.filtered_domain(needs_a_person(fields.Datetime.now()))),
             'currency': order.currency_id.name,
             'amount_total': order.amount_total,
             'amount_due': 0.0 if cancelled else order._liwan_pay_amount(),
@@ -292,7 +298,7 @@ class LiwanPaymentsService(models.AbstractModel):
         # The capability first: the settings row is readable by settings managers only, and any other caller is refused here.
         if not access._liwan_has_capability(self.env.user, SYSTEM_ADMIN):
             return None
-        invoice = self.env['account.move'].sudo().search([
+        invoice = self._liwan_elevated(self.env['account.move']).search([
             ('id', '=', invoice_id), ('company_id', 'in', self.env.companies.ids),
         ], limit=1)
         # The invoice's own company decides, not the company the session happens to be in.
@@ -312,13 +318,16 @@ class LiwanPaymentsService(models.AbstractModel):
         which the server cannot always tell behind the edge.
 
         :raise NotInvoiceable: when a payment of the document could not be recorded.
+        :raise OrderHeld: when the payment would not confirm the order.
         :raise NotPayable: when nothing is to be paid now.
         :raise NoGateway: when no live gateway can take the payment.
         """
-        document = document.sudo()
+        document = self._liwan_elevated(document)
         if not document._liwan_payment_recordable():
             raise NotInvoiceable(self.env._("Set up the sales journal in Finance before customers pay online orders."))
         if document._liwan_pay_state() != 'payable':
+            if document._name == 'sale.order' and document._liwan_may_be_paid() and document._liwan_confirmation_held():
+                raise OrderHeld(self.env._("This order cannot be confirmed now, so no payment of it is taken."))
             raise NotPayable(self.env._("Nothing needs to be paid now."))
         if not self.env['liwan.payments.payer']._liwan_options(document):
             raise NoGateway(self.env._("Switch a payment gateway to live first."))

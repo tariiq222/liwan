@@ -30,13 +30,19 @@ def dump_payable_invoice(invoice, status, options):
 
 
 def dump_payable_order(order, status, options):
-    """What the token holder of an online order sees; ``expires_at`` is when an unpaid order is cancelled."""
-    return {**_dump_document(order, status, options), 'expires_at': iso(order.liwan_payment_deadline)}
+    """What the token holder of an online order sees; ``expires_at`` is when an unpaid order is cancelled and ``invoice`` whether
+    the invoice of a paid one is ``issued`` or still ``preparing``, never why."""
+    return {
+        **_dump_document(order, status, options),
+        'expires_at': iso(order.liwan_payment_deadline),
+        'invoice': order._liwan_invoice_state(),
+    }
 
 
 def _dump_receipt(document, status):
-    """The latest settled payment receipt of a paid document, or None when unpaid or settled outside online payments."""
-    return dump_receipt(document.transaction_ids) if status == 'paid' else None
+    """The latest settled payment receipt of a paid document or of an order under review, or None when unpaid or settled
+    outside online payments."""
+    return dump_receipt(document.transaction_ids) if status in ('paid', 'under_review') else None
 
 
 def dump_receipt(transactions):

@@ -183,7 +183,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   under `/sales` in `apps/web`, its settings at `/settings/apps/sales`; its AI agent and tool are registered
   inside `liwan_sales` itself. It also owns the billing plan `liwan.sales.billing` of a confirmed staff order (the
   invoiceable quantity, the room for a down payment and the open receivables, read under the order's row lock), which serves
-  the finance bridge's invoice route and stock's gateway settlement hook `payment.transaction._invoice_sale_orders`. It also
+  the finance bridge's invoice route and the settlement hook of `liwan_payments` `payment.transaction._liwan_make_order_invoices`. It also
   owns whether a staff quotation asks to be paid before it becomes an order: the
   tenant's default (`payment_to_confirm`, `prepayment_percent` on `liwan.sales.settings`), the per-quotation choice kept
   in stock's `require_payment` and `prepayment_percent`, the `payment` of the staff and public wire shapes, the pay note

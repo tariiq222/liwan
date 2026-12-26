@@ -8,6 +8,7 @@ import requests
 from odoo import fields
 from odoo.exceptions import AccessError, LockError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .catalog_common import BASE_URL, CATALOG_ID, LiwanCatalogCase
 from odoo.addons.liwan_inbox.models.order import OrderLocked
@@ -17,6 +18,7 @@ from odoo.addons.liwan_inbox.tests import whatsapp_payloads as wa
 from odoo.addons.liwan_inbox.tests.test_outbox import response as provider_response
 from odoo.addons.liwan_payments.models.order_service import NotPayable
 from odoo.addons.liwan_payments.tests.common import TAX_INCLUDED
+from odoo.addons.liwan_payments.tests.receipt_common import RECEIPT_LOGGER, ReceiptMoves
 
 
 def cart_line(retailer_id, quantity=1, price=1.0, currency='SAR'):
@@ -444,7 +446,7 @@ class TestCheckoutCustomer(OrderCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestOrderStatus(OrderCase):
+class TestOrderStatus(ReceiptMoves, OrderCase):
 
     def ordered(self):
         order = self.deliver_cart([cart_line('SHIRT-1')])
@@ -482,6 +484,40 @@ class TestOrderStatus(OrderCase):
         self.pay(other._liwan_sale_orders(), 200.0)
         self.assertFalse(closed.message_ids.filtered(lambda m: m.automated and m.direction == 'out'))
         self.assertTrue(closed.message_ids.filtered(lambda m: m.direction == 'note' and other.reference in m.body))
+
+    def test_a_notice_that_fails_leaves_the_payment_recorded_and_the_order_confirmed(self):
+        order = self.ordered()
+        sale_order = order._liwan_sale_orders().sudo()
+
+        def failing(_order):
+            message = 'the conversation is closed'
+            raise ValueError(message)
+        self.patch(type(order), '_liwan_on_paid', failing)
+        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+            self.pay(sale_order, 200.0)
+        tx = sale_order.transaction_ids
+        self.assertEqual((sale_order.state, tx.is_post_processed, tx.payment_id.amount), ('sale', True, 200.0))
+        self.assertIn(sale_order.invoice_ids.payment_state, ('paid', 'in_payment'))
+
+    def test_a_notice_whose_first_try_failed_is_sent_once_by_a_later_run(self):
+        order = self.ordered()
+        sale_order = order._liwan_sale_orders().sudo()
+        refusal = self.refuse('liwan.inbox.order', '_liwan_on_paid')
+        with mute_logger(RECEIPT_LOGGER):
+            self.pay(sale_order, 200.0)
+        self.assertEqual((sale_order.transaction_ids.liwan_invoice_cause, sale_order.invoice_ids.payment_state in ('paid', 'in_payment')), ('follow_up', True))
+        refusal['on'] = False
+        self.finish_due()
+        self.finish_due()
+        self.assertFalse(sale_order.transaction_ids.liwan_invoice_cause)
+        self.assertEqual(self.notes().count(f'تم دفع الطلب {order.reference}'), 1)
+        self.assertEqual(len(self.conversation.message_ids.filtered(lambda m: m.automated and m.direction == 'out')), 1)
+
+    def test_a_second_payment_of_a_paid_order_says_nothing_again(self):
+        order = self.ordered()
+        for _payment in range(2):
+            self.pay(order._liwan_sale_orders(), 200.0)
+        self.assertEqual(self.notes().count(f'تم دفع الطلب {order.reference}'), 1)
 
     def test_the_expiry_cancels_the_order_with_a_note(self):
         order = self.ordered()

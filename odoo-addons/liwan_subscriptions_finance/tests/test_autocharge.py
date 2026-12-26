@@ -5,7 +5,6 @@ from datetime import timedelta
 
 from odoo import fields
 from odoo.tests import tagged
-from odoo.tools import mute_logger
 
 from .common import SubscriptionsFinanceCase
 from .test_cheque_pause import PauseCase
@@ -108,25 +107,23 @@ class TestAutomaticRenewal(RenewalCase):
             self.run_billing()
         self.assertEqual((charge.autocharge_state, self.seller_notices(subscription, 'double_payment')), ('paid', 1))
 
-    def test_a_capture_on_a_cancelled_invoice_is_refused_by_finance_and_told(self):
-        """Finance records no payment on an invoice that is not posted: the money stays unrecorded, and people are told."""
+    def test_a_capture_on_a_cancelled_invoice_is_recorded_and_told_and_nothing_is_charged_again(self):
+        """The money is recorded on the customer, open; the invoice that replaced the cancelled one is not charged, and the
+        seller is told once."""
         subscription, charge = self.pending()
         first = self.env['account.move'].browse(charge.invoice_id)
         first.button_cancel()
         self.run_billing()
         self.assertNotIn(charge.invoice_id, (0, first.id))
-        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
-            self.capture(charge)
+        self.capture(charge)
         attempt = charge.autocharge_tx_id
-        self.assertEqual((attempt.state, attempt.is_post_processed), ('done', False))
+        self.assertEqual((attempt.state, attempt.is_post_processed, attempt.invoice_ids), ('done', True, first))
+        self.assertEqual((attempt.payment_id.partner_id, first.state), (first.commercial_partner_id, 'cancel'))
         self.moment += timedelta(hours=2)
         for _run in range(2):
             self.run_autocharges()
-        self.assertEqual((charge.autocharge_state, charge.settlement, len(self.gateway.posts())), ('pending', False, 1))
+        self.assertEqual((charge.autocharge_state, charge.settlement, len(self.gateway.posts())), ('paid', False, 1))
         self.assertEqual(self.seller_notices(subscription, 'unknown_payment'), 1)
-        self.assertEqual(self.env['liwan.subscription.notice'].search_count([
-            ('subscription_id', '=', subscription.id), ('kind', '=', 'charge_unknown'), ('audience', '=', 'team'),
-        ]), 1)
 
     def test_the_charge_pays_the_renewal_and_the_coverage_moves_once(self):
         subscription, charge = self.renewal()
@@ -179,18 +176,18 @@ class TestAutomaticRenewal(RenewalCase):
         self.assertEqual((charge.autocharge_state, charge.settlement, charge.paid_on_ended), ('paid', 'paid', True))
         self.assert_late_money_told(subscription)
 
-    def test_a_charge_captured_after_the_run_cancelled_the_invoice_of_the_end_is_told_and_not_recorded(self):
+    def test_a_charge_captured_after_the_run_cancelled_the_invoice_of_the_end_is_recorded_and_told(self):
         subscription, charge = self.pending()
         invoice = self.env['account.move'].browse(charge.invoice_id)
         subscription._liwan_end('over')
         self.run_billing()
         self.assertEqual((invoice.state, charge.invoice_id), ('cancel', 0))
-        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
-            self.capture(charge)
-        self.assertEqual((charge.autocharge_tx_id.state, charge.autocharge_tx_id.payment_id.state), ('done', False))
-        self.moment += timedelta(hours=2)
+        self.capture(charge)
+        attempt = charge.autocharge_tx_id
+        self.assertEqual((attempt.state, attempt.is_post_processed, attempt.payment_id.partner_id), ('done', True, invoice.commercial_partner_id))
         for _run in range(2):
             self.run_autocharges()
+        self.assertEqual((charge.autocharge_state, invoice.state), ('paid', 'cancel'))
         self.assertFalse(charge.settlement or subscription.refund_due_at)
         self.assertEqual(self.team_notices(subscription, 'charge_unknown'), 1)
         self.assertEqual(self.seller_notices(subscription, 'unknown_payment'), 1)

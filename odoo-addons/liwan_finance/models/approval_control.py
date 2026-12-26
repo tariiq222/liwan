@@ -352,15 +352,20 @@ def post_block(doc):
 
 
 def check_post_right(doc, family):
-    """Apply the same live posting grant to booking and undoing a booking."""
+    """Apply the same live posting grant to booking and undoing a booking.
+
+    A document the gateway settlement generated needs neither the Finance feature nor a grant: a tenant with online payments
+    and no Finance still owes its customer the invoice, whoever brings the payment. The entry of a gateway payment is a system
+    posting kind and never comes here.
+    """
     env = doc.env
     if _is_root(env.uid):
         return
-    env['liwan.entitlement.service'].require('finance.enabled')
     access = env['liwan.access.service']
-    automated = generated_invoice(doc) or generated_credit(doc)
-    if not automated and not access._liwan_has_capability(env.user, f'finance.{family}.post', company=doc.company_id):
-        raise AccessError(env._('Posting this document requires its posting permission.'))
+    if not (generated_invoice(doc) or generated_credit(doc)):
+        env['liwan.entitlement.service'].require('finance.enabled')
+        if not access._liwan_has_capability(env.user, f'finance.{family}.post', company=doc.company_id):
+            raise AccessError(env._('Posting this document requires its posting permission.'))
     if family == 'invoices' and any(line.asset_profile_id and not line.asset_id for line in doc.invoice_line_ids):
         if not access._liwan_has_capability(env.user, 'finance.assets.manage', company=doc.company_id):
             raise AccessError(env._('Creating an asset requires asset management rights.'))
