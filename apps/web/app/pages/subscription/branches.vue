@@ -34,7 +34,7 @@ async function openChange(kind: BranchChange['kind'], branch: Branch) {
   try {
     const sub = await api.subscription()
     if (!quoteTickets.isCurrent(ticket)) return
-    const answer = await api.branchQuote({ subscription_id: sub.id, expected_subscription_revision: sub.revision, add: [], archive: kind === 'archive' ? [branch.id] : [], restore: kind === 'restore' ? [branch.id] : [] })
+    const answer = await api.branchQuote({ add: [], archive: kind === 'archive' ? [branch.id] : [], restore: kind === 'restore' ? [branch.id] : [] })
     if (!quoteTickets.isCurrent(ticket)) return
     quoteSubscription.value = sub.id; quoteRevision.value = sub.revision; quote.value = answer
   } catch (cause) { if (quoteTickets.isCurrent(ticket)) archiveFailed.value = failureKey(cause) } finally { if (quoteTickets.isCurrent(ticket)) archiveBusy.value = false }

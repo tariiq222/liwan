@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { payPath } from '@/utils/cardPayment'
-import { QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction } from '@/utils/subscription'
+import { latestOnly, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('branches.manage'))
@@ -12,19 +12,27 @@ const failureCode = computed(() => refusalCode(failure.value))
 const trialBlock = computed(() => failureCode.value === 'lock_pending' || failureCode.value === 'trial_ending')
 const dirty = computed(() => !placed.value && names.value.some(n => n.trim()))
 const clean = computed(() => names.value.map(n => n.trim()).filter(Boolean))
-const action = computed(() => safeIdemAction('branch', sub.value?.id ?? '', sub.value?.revision ?? 0, clean.value.join('|')))
-watch(clean, () => { quote.value = null })
+const quoteRevision = ref(0); const quoteSubscription = ref(''); const quoteNames = ref('')
+const action = computed(() => safeIdemAction('branch', quoteSubscription.value, quoteRevision.value, quoteNames.value))
+const quoteTickets = latestOnly()
+watch(clean, () => { quoteTickets.cancel(); quote.value = null }, { flush: 'sync' })
+onBeforeUnmount(() => quoteTickets.cancel())
 async function review() {
   if (!hydrated.value || !allowed.value || busy.value || !clean.value.length || !sub.value) return
-  quoting.value = true; failure.value = null
-  try { quote.value = await api.branchQuote({ subscription_id: sub.value.id, expected_subscription_revision: sub.value.revision, add: clean.value.map(name => ({ name })), archive: [] }) } catch (c) { failure.value = c } finally { quoting.value = false }
+  const ticket = quoteTickets.next(); const revision = sub.value.revision; const subscriptionId = sub.value.id; const namesKey = clean.value.join('|')
+  quoting.value = true; quote.value = null; failure.value = null
+  try {
+    const answer = await api.branchQuote({ add: clean.value.map(name => ({ name })), archive: [], restore: [] })
+    if (!quoteTickets.isCurrent(ticket)) return
+    quoteRevision.value = revision; quoteSubscription.value = subscriptionId; quoteNames.value = namesKey; quote.value = answer
+  } catch (c) { if (quoteTickets.isCurrent(ticket)) failure.value = c } finally { quoting.value = false }
 }
 async function accept() {
   if (!hydrated.value || !allowed.value || !canPurchase.value || busy.value || !quote.value || !sub.value) return
   if (QUOTE_IS_EXPIRED(quote.value)) { quote.value = null; return }
   accepting.value = true; failure.value = null
   try {
-    const { order } = await api.accept(action.value, { quote_id: quote.value.id, expected_subscription_revision: sub.value.revision })
+    const { order } = await api.accept(action.value, { quote_id: quote.value.id, expected_subscription_revision: quoteRevision.value })
     placed.value = true
     api.done(action.value)
     // An unpaid order is paid on its own page, which opens the card form; a paid or free one goes straight to its status.
