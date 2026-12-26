@@ -13,7 +13,6 @@ from odoo.exceptions import AccessError, UserError
 SUBSCRIPTION_MOVE = 'out_invoice'
 PAID_STATES = ('in_process', 'paid')
 SETTLED_STATES = ('paid', 'in_payment')
-TIMERS_CRON = 'liwan_subscriptions.ir_cron_liwan_subscriptions_timers'
 # A line of the invoice is compared to a billed line at this many digits.
 DIGITS = 6
 
@@ -203,7 +202,7 @@ class AccountMove(models.Model):
             if move.payment_state not in SETTLED_STATES:
                 continue
             if not move._liwan_settlement_readable():
-                self.env.ref(TIMERS_CRON)._trigger()
+                move.liwan_subscription_id._liwan_ask_timers()
             elif move._liwan_paid_by_money():
                 move._liwan_report_settled()
             else:
@@ -216,7 +215,7 @@ class AccountMove(models.Model):
         self.ensure_one()
         subscription = self.liwan_subscription_id._filtered_access('write')
         if not subscription:
-            self.env.ref(TIMERS_CRON)._trigger()
+            self.liwan_subscription_id._liwan_ask_timers()
         elif subscription._liwan_unsettled_charge().invoice_id == self.id:
             subscription._liwan_refresh_clock()
 

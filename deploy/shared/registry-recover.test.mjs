@@ -167,6 +167,7 @@ test('a boot with a publication barrier names it and the recovery command, then 
         LIWAN_TENANT_REGISTRY_PATH: path,
         LIWAN_GUARD_ODOO_URL: 'http://127.0.0.1:1',
         LIWAN_GUARD_WEB_URL: 'http://127.0.0.1:2',
+        LIWAN_GUARD_WS_URL: 'http://127.0.0.1:3',
         LIWAN_SESSION_KEYS: '{}',
         LIWAN_SESSION_ACTIVE_KID: 'test',
       },
@@ -179,6 +180,23 @@ test('a boot with a publication barrier names it and the recovery command, then 
     assert.ok(start.stderr.includes(`deploy/shared/registry-recover.mjs --registry ${path} --confirm`), start.stderr)
     assert.doesNotMatch(start.stderr, /\n\s+at /)
     assert.equal(start.stdout, '')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a boot without the evented port names the missing variable and exits non-zero', () => {
+  const { root, path } = fixture({ barrier: null, lock: false })
+  try {
+    const start = spawnSync(process.execPath, [new URL('start.mjs', import.meta.url).pathname], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        LIWAN_TENANCY_MODE: 'shared', LIWAN_SHARED_PROXY_TOKEN: 'synthetic-boot-token-'.repeat(3), LIWAN_TENANT_REGISTRY_PATH: path,
+        LIWAN_GUARD_ODOO_URL: 'http://127.0.0.1:1', LIWAN_GUARD_WEB_URL: 'http://127.0.0.1:2', LIWAN_GUARD_WS_URL: '',
+        LIWAN_SESSION_KEYS: JSON.stringify({ test: 'synthetic-boot-key-'.repeat(3) }), LIWAN_SESSION_ACTIVE_KID: 'test',
+      },
+    })
+    assert.equal(start.status, 1)
+    assert.match(start.stderr, /evented_upstream_required: set LIWAN_GUARD_WS_URL to Odoo's evented port/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

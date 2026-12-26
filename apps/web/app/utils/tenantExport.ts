@@ -8,6 +8,18 @@ export const EXPORT_POLL_MS = 20_000
 
 export const TENANT_EXPORT_PATH = '/api/v1/admin/tenant-export'
 
+export const exportDownloadPath = (id: number): string => `${TENANT_EXPORT_PATH}/${id}/download`
+
+/** Starts the browser's own download of a finished export; the server names the file. */
+export function startExportDownload(id: number) {
+  const link = document.createElement('a')
+  link.href = exportDownloadPath(id)
+  link.download = ''
+  document.body.append(link)
+  link.click()
+  link.remove()
+}
+
 /** The route a tenant uses to take a copy of its data; the bell row and the workspace-deletion panel point here. */
 export const TENANT_EXPORT_PAGE = '/settings/system/export'
 
@@ -53,7 +65,7 @@ type FailureKey = (typeof FAILURES)[keyof typeof FAILURES] | 'generic'
 export const exportFailureKey = (failure: { code?: string } | null | undefined): FailureKey =>
   (FAILURES as Record<string, FailureKey>)[failure?.code ?? ''] ?? 'generic'
 
-/** The settings locale key (under `settings.tenantExport.errors`) that tells the user why a request or a download was refused. */
+/** The settings locale key (under `settings.tenantExport.errors`) that tells the user why a request was refused. */
 export function exportErrorKey(error: unknown): 'inProgress' | 'cooldown' | 'forbidden' | 'failed' {
   const { status, code } = (error ?? {}) as { status?: number; code?: string }
   if (code === 'export_in_progress') return 'inProgress'
@@ -61,3 +73,8 @@ export function exportErrorKey(error: unknown): 'inProgress' | 'cooldown' | 'for
   if (status === 403) return 'forbidden'
   return 'failed'
 }
+
+const DOWNLOAD_REFUSALS = { 401: 'signedOut', 403: 'forbidden', 404: 'fileGone', 429: 'tooManyDownloads' } as const
+/** The same for a refused download. Its check is a HEAD, so the status is all there is. */
+export const exportDownloadErrorKey = (error: unknown): (typeof DOWNLOAD_REFUSALS)[keyof typeof DOWNLOAD_REFUSALS] | 'failed' =>
+  DOWNLOAD_REFUSALS[(error as { status?: number } | null)?.status as keyof typeof DOWNLOAD_REFUSALS] ?? 'failed'

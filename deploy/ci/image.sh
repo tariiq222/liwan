@@ -157,7 +157,7 @@ SMOKE_TAG="$(files_tag_of guard)" smoke_started guard \
   -e LIWAN_TENANCY_MODE=shared -e LIWAN_TENANT_REGISTRY_PATH=/etc/liwan/registry.json \
   -e "LIWAN_SHARED_PROXY_TOKEN=$PROXY_TOKEN" \
   -e "LIWAN_SESSION_KEYS={\"k1\":\"$SESSION_KEY\"}" -e LIWAN_SESSION_ACTIVE_KID=k1 \
-  -e LIWAN_GUARD_ODOO_URL=http://127.0.0.1:1 -e LIWAN_GUARD_WEB_URL=http://127.0.0.1:1
+  -e LIWAN_GUARD_ODOO_URL=http://127.0.0.1:1 -e LIWAN_GUARD_WEB_URL=http://127.0.0.1:1 -e LIWAN_GUARD_WS_URL=http://127.0.0.1:1
 # The guard denies an unknown host with 403 (a 5xx or no answer would be a broken guard).
 [ "$(docker exec "$(container_of guard)" node -e "fetch('http://127.0.0.1:8080/',{headers:{host:'unknown.invalid'}}).then(r => console.log(r.status))")" = 403 ]
 # odoo-mail: no start check (it needs an SMTP relay account); it is built, scanned and recorded like every other image.

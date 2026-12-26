@@ -1,5 +1,7 @@
 import { actorHoldsSql } from '../admin-auth/grants.js'
 import type { Pool } from 'pg'
+import { isConcurrencyAbort } from '../db.js'
+import { logCode } from '../log-text.js'
 import { commercialProvisionAuthoritySql } from './commercial-enrollment-authority.js'
 import { recoverCommercialSystemJobs } from './commercial-recovery.js'
 import { releaseSinks } from '../entitlements/providers.js'
@@ -50,6 +52,17 @@ const NEXT_OTHER_JOB_SQL = nextSharedJobSql(false)
  * on-demand backup: it is claimed here and then runs in `captures`, beside the jobs that follow. */
 export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapter, captures?: CaptureSlot) {
   if (!adapter) throw new Error('shared_adapter_unavailable')
+  try { return await dispatchNext(pool, adapter, captures) }
+  catch (error) {
+    // PostgreSQL undid this transaction for a concurrent one, for example a claim that met a pack credit. It must not end the worker of
+    // every tenant. A job it caught before its claim is still queued and is picked again. One it caught later already carries its failure
+    // (closed or quarantined, as after any other error), or its lease expires into one: this answer hides neither.
+    if (!isConcurrencyAbort(error)) throw error
+    console.warn('[shared-worker] dispatch gave way to a concurrent transaction: %s', logCode(error))
+    return { state: 'contended' }
+  }
+}
+async function dispatchNext(pool: Pool, adapter: SharedFencedAdapter, captures?: CaptureSlot) {
   await expireSharedLeases(pool)
   if (adapter.subscriptionRunner) {
     await recoverCommercialSystemJobs(pool)
