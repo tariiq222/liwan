@@ -335,6 +335,8 @@ is no delete. No `sudo()`: `security/ir.model.access.csv` gives the capability g
 constraints stay in force (unique code, receivable/payable must reconcile, currency and reconcile switches on used
 accounts). On top of them: an account that has journal items keeps its type (422 `account_in_use`), and an account cannot
 be archived while it has a posted balance, is the default account of a journal or sits on a tax (422 `account_in_use`).
+A branch books to its own accounts and to the chart it shares with its parent: `_liwan_usable_by(company)` decides it for a
+record, and `_check_company_domain(company)` is the same rule as a search domain.
 Each write leaves an audit event (`account_created`, `account_changed`, `account_archived`, `account_unarchived`) with
 field names only. The list hides archived accounts unless `archived=true`.
 
