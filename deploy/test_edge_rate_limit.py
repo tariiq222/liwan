@@ -26,8 +26,13 @@ DOCKERFILE = ROOT / 'deploy' / 'proxy' / 'Dockerfile'
 STACK_COMPOSE = ROOT / 'deploy' / 'stack' / 'compose.yml'
 LOCAL_ENV = ROOT / 'deploy' / 'environments' / 'local.env.example'
 
-ZONES = ('liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_integration', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image',
-         'liwan_odoo', 'liwan_public_site', 'liwan_demo', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
+# Every zone of the stack Caddyfile: (events, window in seconds). A budget changes here and in deploy/security/edge-rate-limit.md together.
+ZONE_BUDGETS = {
+    'liwan_auth': (20, 60), 'liwan_provider_hook': (1200, 60), 'liwan_account': (20, 60), 'liwan_integration': (600, 60),
+    'liwan_api': (300, 60), 'liwan_api_session': (750, 15), 'liwan_public_appointments_ip': (60, 60),
+    'liwan_odoo_image': (1200, 60), 'liwan_odoo': (600, 60), 'liwan_public_site': (30, 60), 'liwan_demo': (30, 60),
+    'liwan_websocket': (120, 60), 'liwan_web': (600, 60), 'liwan_tiktok': (1200, 60),
+}
 SHARED_CADDYFILE = ROOT / 'deploy' / 'stack' / 'Caddyfile'
 RESERVED_PROXY = '192.0.2.1/32'  # TEST-NET-1: the default trusted list trusts no real peer
 CADDY_IMAGE_REPOSITORY = 'liwan-caddy-test'
@@ -70,6 +75,48 @@ SHARED_ZONE_CASES = (
     ('/WebSocket', {'liwan_websocket'}),
     ('/websocket?version=1', {'liwan_websocket'}),
     ('/', {'liwan_web'}),
+)
+
+SESSION_COOKIE = '__Host-session_id=payload.signature'
+# Which `Cookie` lines carry the session cookie, as the zones read them on an ordinary API call.
+COOKIE_ZONE_CASES = (
+    ('no Cookie header', (), 'liwan_api'),
+    ('the session cookie alone', (SESSION_COOKIE,), 'liwan_api_session'),
+    ('among other cookies', (f'a=1; {SESSION_COOKIE}; b=2',), 'liwan_api_session'),
+    ('after a separator with no space', (f'a=1;{SESSION_COOKIE}',), 'liwan_api_session'),
+    ('on the second Cookie line', ('a=1', SESSION_COOKIE), 'liwan_api_session'),
+    ('on the first Cookie line', (SESSION_COOKIE, 'a=1'), 'liwan_api_session'),
+    ('an empty value', ('__Host-session_id=',), 'liwan_api'),
+    ('an empty value before another cookie', ('__Host-session_id=; a=1',), 'liwan_api'),
+    ('an unprefixed name', ('session_id=payload.signature',), 'liwan_api'),
+    ('a name that ends with it', ('x__Host-session_id=payload.signature',), 'liwan_api'),
+    ('a name that contains it', ('x__Host-session_id_y=payload.signature',), 'liwan_api'),
+    ('a name that starts with it', ('__Host-session_id_y=payload.signature',), 'liwan_api'),
+    ('the name in another case', ('__host-session_id=payload.signature',), 'liwan_api'),
+    ('the name inside a value', ('a=__Host-session_id=payload.signature',), 'liwan_api'),
+)
+# The zone of each path for a request that carries the session cookie: only the signed-in API leaves its zone.
+SESSION_PATH_CASES = (
+    ('/api/v1/me', 'liwan_api_session'),
+    ('/API/V1/me', 'liwan_api_session'),
+    ('//api/v1/me', 'liwan_api_session'),
+    ('/api/v1/public/../me', 'liwan_api_session'),
+    ('/api/v1/integrations/x', 'liwan_api_session'),
+    ('/api/v1/branding/x', 'liwan_api_session'),
+    ('/api/v1/public/quotations/7', 'liwan_api'),
+    ('/api/v1/%70ublic/quotations/7', 'liwan_api'),
+    ('/api/v1/x/../public/quotations/7', 'liwan_api'),
+    ('/api/v1/branding', 'liwan_api'),
+    ('/api/v1/branding/', 'liwan_api'),
+    ('/api/v1/branding?x=1', 'liwan_api'),
+    ('/api/v1/public/account/password/forgot', 'liwan_account'),
+    ('/api/v1/public/appointments/bookings/7/slots', 'liwan_public_appointments_ip'),
+    ('/api/v1/auth/verify', 'liwan_auth'),
+    ('/api/v1/inbox/hooks/whatsapp', 'liwan_provider_hook'),
+    ('/api/v1/integration/crm/leads', 'liwan_integration'),
+    ('/api/auth/login', 'liwan_auth'),
+    ('/websocket', 'liwan_websocket'),
+    ('/', 'liwan_web'),
 )
 
 
@@ -197,16 +244,21 @@ def _probe_config(adapted: dict, host: str | None) -> dict:
     return {'admin': {'disabled': True}, 'apps': {'http': {'servers': {'probe': probe}}}}
 
 
-def _probe_requests(config: dict, requests: list[tuple[str, dict[str, str]]]) -> list[tuple[int, str]]:
-    """Run the real Caddy on container loopback and send each request from 127.0.0.1; return (status, body)."""
-    script = (
+def _serve_script(config: dict, port: int = PROBE_PORT) -> str:
+    """The shell lines that run `config` in the real Caddy on container loopback and wait until it answers."""
+    return (
         "set -eu\ncat > /tmp/probe.json <<'LIWAN_PROBE'\n" + json.dumps(config)
         + "\nLIWAN_PROBE\ncaddy run --config /tmp/probe.json >/tmp/caddy.log 2>&1 &\n"
         + "pid=$!\ntrap 'kill \"$pid\" 2>/dev/null || true' EXIT\n"
         + "ready=0\nfor attempt in $(seq 1 50); do\n"
-        + f"  if curl -s --max-time 1 --noproxy '*' -o /dev/null http://127.0.0.1:{PROBE_PORT}/; then ready=1; break; fi\n"
+        + f"  if curl -s --max-time 1 --noproxy '*' -o /dev/null http://127.0.0.1:{port}/; then ready=1; break; fi\n"
         + "  sleep 0.1\ndone\n[ \"$ready\" = 1 ] || { cat /tmp/caddy.log >&2; exit 1; }\n"
     )
+
+
+def _probe_requests(config: dict, requests: list[tuple[str, dict[str, str]]]) -> list[tuple[int, str]]:
+    """Run the real Caddy on container loopback and send each request from 127.0.0.1; return (status, body)."""
+    script = _serve_script(config)
     for index, (host, headers) in enumerate(requests):
         script += f"printf 'LIWAN_PROBE_CASE {index}\\n'\n"
         script += ('curl --silent --max-time 5 --noproxy "*" --write-out "\\n%{http_code}\\n" '
@@ -221,6 +273,33 @@ def _probe_requests(config: dict, requests: list[tuple[str, dict[str, str]]]) ->
         results.append((int(lines[-1]), '\n'.join(lines[1:-1])))
     if len(results) != len(requests):
         raise AssertionError(f'expected {len(requests)} probe responses, got {len(results)}')
+    return results
+
+
+def _probe_bursts(config: dict, host: str, bursts: list[tuple[int, str, str, str | None]]) -> list[list[tuple[int, int | None]]]:
+    """Send each burst (count, client address, path, Cookie) in turn to one running Caddy; return (status, Retry-After).
+
+    The peer is 127.0.0.1, which `config` must trust, so `X-Forwarded-For` names the client. One curl keeps one
+    connection for a whole burst, which puts hundreds of requests well inside a 15 s window.
+    """
+    script = _serve_script(config)
+    for index, (count, client, path, cookie) in enumerate(bursts):
+        script += (f"printf 'LIWAN_PROBE_BURST {index}\\n'\n"
+                   'curl --silent --show-error --max-time 10 --noproxy "*" --output /dev/null '
+                   '--write-out "%{http_code} %header{retry-after}\\n" '
+                   + (f'--header {shlex.quote("Cookie: " + cookie)} ' if cookie else '')
+                   + f'--header {shlex.quote("X-Forwarded-For: " + client)} --header {shlex.quote("Host: " + host)} '
+                   + shlex.quote(f'http://127.0.0.1:{PROBE_PORT}{path}?n=[1-{count}]') + '\n')
+    records = _caddy_container(script).stdout.split('LIWAN_PROBE_BURST ')[1:]
+    results = []
+    for index, record in enumerate(records):
+        lines = record.splitlines()
+        if lines[0] != str(index) or len(lines) != bursts[index][0] + 1:
+            raise AssertionError(f'invalid burst response: {record[:600]}')
+        answers = [line.partition(' ') for line in lines[1:]]
+        results.append([(int(status), int(retry) if retry else None) for status, _, retry in answers])
+    if len(results) != len(bursts):
+        raise AssertionError(f'expected {len(bursts)} bursts, got {len(results)}')
     return results
 
 
@@ -265,14 +344,7 @@ def _probe_downloads(config: dict, cases: list[tuple[str, dict[str, str], str]],
     `mounts` are host directories bound read-only into the probe container, so a route that serves files reads the
     fixture the test wrote and the root the adapted configuration names, not a copy of it.
     """
-    script = (
-        "set -eu\ncat > /tmp/probe.json <<'LIWAN_PROBE'\n" + json.dumps(config)
-        + "\nLIWAN_PROBE\ncaddy run --config /tmp/probe.json >/tmp/caddy.log 2>&1 &\n"
-        + "pid=$!\ntrap 'kill \"$pid\" 2>/dev/null || true' EXIT\n"
-        + "ready=0\nfor attempt in $(seq 1 50); do\n"
-        + f"  if curl -s --max-time 1 --noproxy '*' -o /dev/null http://127.0.0.1:{PROBE_PORT}/; then ready=1; break; fi\n"
-        + "  sleep 0.1\ndone\n[ \"$ready\" = 1 ] || { cat /tmp/caddy.log >&2; exit 1; }\n"
-    )
+    script = _serve_script(config)
     for index, (host, headers, path) in enumerate(cases):
         script += f"printf 'LIWAN_PROBE_CASE {index}\\n'\n"
         script += ('curl --silent --max-time 5 --noproxy "*" --path-as-is --dump-header /tmp/headers '
@@ -303,14 +375,7 @@ def _probe_log(config: dict, host: str, targets: list[str], headers: dict[str, s
                port: int = PROBE_PORT) -> tuple[list[int], str]:
     """Send raw request targets to the real Caddy and return the statuses and stderr log."""
     url = f'http://127.0.0.1:{port}/'
-    script = (
-        "set -eu\ncat > /tmp/probe.json <<'LIWAN_PROBE'\n" + json.dumps(config)
-        + "\nLIWAN_PROBE\ncaddy run --config /tmp/probe.json >/tmp/caddy.log 2>&1 &\n"
-        + "pid=$!\ntrap 'kill \"$pid\" 2>/dev/null || true' EXIT\n"
-        + "ready=0\nfor attempt in $(seq 1 50); do\n"
-        + f"  if curl -s --max-time 1 --noproxy '*' -o /dev/null {url}; then ready=1; break; fi\n"
-        + "  sleep 0.1\ndone\n[ \"$ready\" = 1 ] || { cat /tmp/caddy.log >&2; exit 1; }\n"
-    )
+    script = _serve_script(config, port)
     for target in targets:
         script += ('curl --silent --show-error --max-time 5 --noproxy "*" --path-as-is '
                    '--output /dev/null --write-out "%{http_code}\\n" '
@@ -414,7 +479,9 @@ def _proxy_handlers(obj: object, dial: str, inherited: tuple[str, ...] = ()) -> 
     return found
 
 
-def _probe_shared_zones(text: str, paths: list[str]) -> list[set[str]]:
+def _probe_shared_zones(text: str, paths: list[str], cookies: list[tuple[str, ...]] | None = None) -> list[set[str]]:
+    """The zones the real Caddy matches for each request target, sent with its own `Cookie` header lines (none by default)."""
+    cookie_lines = cookies or [()] * len(paths)
     adapted = _adapt_shared_caddyfile(text)
     zones = _tenant_rate_limits(adapted)
     # Each adapted matcher set (including OR and NOT) is transplanted unchanged
@@ -439,11 +506,12 @@ def _probe_shared_zones(text: str, paths: list[str]) -> list[set[str]]:
         + '  sleep 0.1\ndone\n'
         + 'if [ "$ready" != 1 ]; then cat /tmp/caddy.log >&2; exit 1; fi\n'
     )
-    for index, path in enumerate(paths):
+    for index, (path, lines) in enumerate(zip(paths, cookie_lines)):
         script += f"printf 'LIWAN_PROBE {index}\\n'\n"
         # request-target prevents the HTTP client from cleaning ../ or // aliases.
         script += ('curl --silent --show-error --fail --max-time 2 --noproxy "*" '
                    '--path-as-is --request-target ' + shlex.quote(path)
+                   + ''.join(f' --header {shlex.quote("Cookie: " + line)}' for line in lines)
                    + ' --dump-header - --output /dev/null http://127.0.0.1:8080/\n')
     output = _caddy_container(script).stdout
     records = output.split('LIWAN_PROBE ')[1:]
@@ -483,10 +551,19 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
     def test_shared_caddyfile_declares_exactly_the_declared_zones(self) -> None:
         text = SHARED_CADDYFILE.read_text(encoding='utf-8')
         declared = re.findall(r'^\s*zone\s+(\S+)\s*\{', text, re.MULTILINE)
-        self.assertEqual(len(declared), len(ZONES))
-        for zone in ZONES:
-            with self.subTest(zone=zone):
-                self.assertEqual(declared.count(zone), 1)
+        self.assertEqual(sorted(declared), sorted(ZONE_BUDGETS))
+
+    def test_every_zone_keeps_its_budget_and_its_key(self) -> None:
+        """Every zone of every site, by events and window: an edit of any budget fails here."""
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))
+        seen = set()
+        for handler in _find_handlers(adapted, 'rate_limit'):
+            for name, zone in handler['rate_limits'].items():
+                with self.subTest(zone=name):
+                    seen.add(name)
+                    self.assertEqual((zone['max_events'], zone['window'] / 1_000_000_000), ZONE_BUDGETS[name])
+                    self.assertEqual(zone['key'], '{http.vars.client_ip}')
+        self.assertEqual(seen, set(ZONE_BUDGETS))
 
     def test_image_builds_the_rate_limit_module(self) -> None:
         text = DOCKERFILE.read_text(encoding='utf-8')
@@ -568,19 +645,28 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         self.assertEqual(zones['liwan_auth']['max_events'], 20)
         self.assertEqual(zones['liwan_auth']['match'][0]['path'], ['/api/auth/*', '/api/v1/auth/*', '/web/session/*', '/web/login'])
 
-        self.assertEqual(zones['liwan_api']['max_events'], 300)
-        self.assertEqual(zones['liwan_api']['match'][0]['path'], ['/api/v1/*'])
-        self.assertEqual(zones['liwan_api']['match'][0]['not'][0]['path'], ['/api/v1/auth/*', '/api/v1/public/account/*',
-                                                                          '/api/v1/public/appointments/*', '/api/v1/inbox/hooks/*',
-                                                                          '/api/v1/integration/*'])
+        # The two `/api/v1` budgets split on one cookie matcher, negated in the first: a request is in exactly one of them.
+        api = zones['liwan_api']['match']
+        self.assertEqual(len(api), 2)
+        self.assertEqual(api[0]['path'], ['/api/v1/*'])
+        excluded, session_cookie = api[0]['not']
+        self.assertEqual(excluded['path'], ['/api/v1/auth/*', '/api/v1/public/account/*', '/api/v1/public/appointments/*',
+                                            '/api/v1/inbox/hooks/*', '/api/v1/integration/*'])
+        self.assertEqual(set(session_cookie['header_regexp']), {'Cookie'})
+        self.assertEqual(api[1], {'path': ['/api/v1/public/*', '/api/v1/branding', '/api/v1/branding/'],
+                                  'not': [{'path': ['/api/v1/public/account/*', '/api/v1/public/appointments/*']}]})
+        self.assertEqual(zones['liwan_api_session']['match'], [{
+            'path': ['/api/v1/*'], **session_cookie,
+            'not': [{'path': ['/api/v1/auth/*', '/api/v1/public/*', '/api/v1/inbox/hooks/*', '/api/v1/integration/*',
+                              '/api/v1/branding', '/api/v1/branding/']}]}])
 
-        # The integration API has its own coarse budget above the largest per-key limit (600 a minute), kept out of the staff's 300.
+        # The integration API has its own coarse budget above the largest per-key limit (600 a minute), kept out of the staff's budgets.
         integration = zones['liwan_integration']
         self.assertEqual(integration['max_events'], 600)
         self.assertEqual(integration['window'], 60000000000)
         self.assertEqual(integration['match'], [{'path': ['/api/v1/integration/*']}])
 
-        # A9-F12: a provider webhook has its own budget, kept out of the UI's 300 a minute.
+        # A9-F12: a provider webhook has its own budget, kept out of the UI's.
         hook = zones['liwan_provider_hook']
         self.assertEqual(hook['max_events'], 1200)
         self.assertEqual(hook['match'][0]['path'], ['/api/v1/inbox/hooks/*'])
@@ -637,11 +723,57 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
             self.assertFalse(p.startswith('*'), f'broad extension glob {p} is forbidden')
 
     def test_shared_zone_matchers_for_reviewed_path_variants(self) -> None:
-        paths = [path for path, _ in SHARED_ZONE_CASES]
-        actual = _probe_shared_zones(SHARED_CADDYFILE.read_text(encoding='utf-8'), paths)
+        actual = _probe_shared_zones(SHARED_CADDYFILE.read_text(encoding='utf-8'), [path for path, _ in SHARED_ZONE_CASES])
         for (path, expected), matched in zip(SHARED_ZONE_CASES, actual):
             with self.subTest(path=path):
                 self.assertEqual(matched, expected)
+
+    def test_the_session_cookie_chooses_one_api_zone(self) -> None:
+        """Behavioral: every way of sending (or almost sending) the cookie lands in exactly one of the two API zones."""
+        actual = _probe_shared_zones(SHARED_CADDYFILE.read_text(encoding='utf-8'),
+                                     ['/api/v1/me'] * len(COOKIE_ZONE_CASES), [lines for _, lines, _ in COOKIE_ZONE_CASES])
+        for (case, _, expected), matched in zip(COOKIE_ZONE_CASES, actual):
+            with self.subTest(cookie=case):
+                self.assertEqual(matched, {expected})
+
+    def test_the_session_cookie_moves_only_the_signed_in_api(self) -> None:
+        """Behavioral: with the cookie, public and branding calls stay in `liwan_api` and every other zone keeps its paths."""
+        actual = _probe_shared_zones(SHARED_CADDYFILE.read_text(encoding='utf-8'),
+                                     [path for path, _ in SESSION_PATH_CASES], [(SESSION_COOKIE,)] * len(SESSION_PATH_CASES))
+        for (path, expected), matched in zip(SESSION_PATH_CASES, actual):
+            with self.subTest(path=path):
+                self.assertEqual(matched, {expected})
+
+    def test_the_two_api_budgets_are_spent_separately(self) -> None:
+        """Behavioral: the real limiter refuses the first request over each budget and neither budget spends the other."""
+        host = 'a.example.test'
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'), domain=host,
+                                          env={'LIWAN_TRUSTED_PROXIES': '127.0.0.1/32'})
+        anonymous, window = ZONE_BUDGETS['liwan_api']
+        session, session_window = ZONE_BUDGETS['liwan_api_session']
+        bursts = [
+            (anonymous + 1, '203.0.113.1', '/api/v1/me', None),
+            # Signed-in calls to the limit and past it leave the whole cookie-less budget of the same address.
+            (session + 1, '203.0.113.2', '/api/v1/me', SESSION_COOKIE),
+            (anonymous + 1, '203.0.113.2', '/api/v1/me', None),
+            # Public and branding calls with the cookie spend the cookie-less budget and leave the whole signed-in one.
+            (anonymous - 100, '203.0.113.3', '/api/v1/public/quotations/7', SESSION_COOKIE),
+            (100, '203.0.113.3', '/api/v1/branding', SESSION_COOKIE),
+            (1, '203.0.113.3', '/api/v1/branding', SESSION_COOKIE),
+            (1, '203.0.113.3', '/api/v1/me', None),
+            (session + 1, '203.0.113.3', '/api/v1/me', SESSION_COOKIE),
+        ]
+        results = _probe_bursts(_echo_upstreams(_probe_config(adapted, host)), host, bursts)
+        statuses = [[status for status, _ in burst] for burst in results]
+        self.assertEqual(statuses[0], [200] * anonymous + [429])
+        self.assertEqual(statuses[1], [200] * session + [429])
+        self.assertEqual(statuses[2], [200] * anonymous + [429])
+        self.assertEqual(statuses[3] + statuses[4], [200] * anonymous)
+        self.assertEqual(statuses[5] + statuses[6], [429, 429])
+        self.assertEqual(statuses[7], [200] * session + [429])
+        # A refused signed-in call may retry within its own short window, a cookie-less one within the minute.
+        self.assertTrue(0 < results[1][-1][1] <= session_window, results[1][-1])
+        self.assertTrue(session_window < results[0][-1][1] <= window, results[0][-1])
 
     def test_shared_zone_probe_detects_removed_auth_exemption(self) -> None:
         # Mutation is an in-memory COPY only; never write the shared Caddyfile.
@@ -649,8 +781,7 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         exemption = '\t\t\t\t\tnot path /web/session/get_session_info\n'
         self.assertEqual(text.count(exemption), 1)
         mutated = text.replace(exemption, '', 1)
-        paths = [path for path, _ in SHARED_ZONE_CASES]
-        actual = _probe_shared_zones(mutated, paths)
+        actual = _probe_shared_zones(mutated, [path for path, _ in SHARED_ZONE_CASES])
         self.assertEqual(actual[0], {'liwan_auth', 'liwan_odoo'})
         # The SAME full-matrix assertion must fail, not just a string assertion.
         with self.assertRaises(AssertionError):
@@ -889,7 +1020,7 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
     def test_auth_zone_is_tighter_than_the_api_zone(self) -> None:
         text = SHARED_CADDYFILE.read_text(encoding='utf-8')
         auth = text.split('zone liwan_auth {', 1)[1].split('zone liwan_provider_hook {', 1)[0]
-        api = text.split('zone liwan_api {', 1)[1].split('zone liwan_public_appointments_ip {', 1)[0]
+        api = text.split('zone liwan_api {', 1)[1].split('zone liwan_api_session {', 1)[0]
         hook = text.split('zone liwan_provider_hook {', 1)[1].split('zone liwan_api {', 1)[0]
         self.assertIn('events 20', auth)
         self.assertIn('events 300', api)
@@ -904,7 +1035,7 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
     def test_the_edge_keeps_hooks_out_of_the_api_budget(self) -> None:
         text = SHARED_CADDYFILE.read_text(encoding='utf-8')
         hook = text.split('zone liwan_provider_hook {', 1)[1].split('zone liwan_api {', 1)[0]
-        api = text.split('zone liwan_api {', 1)[1].split('zone liwan_public_appointments_ip {', 1)[0]
+        api = text.split('zone liwan_api {', 1)[1].split('zone liwan_api_session {', 1)[0]
         self.assertIn('path /api/v1/inbox/hooks/*', hook)
         self.assertIn('/api/v1/inbox/hooks/*', api.split('not path', 1)[1].split('}', 1)[0])
 
