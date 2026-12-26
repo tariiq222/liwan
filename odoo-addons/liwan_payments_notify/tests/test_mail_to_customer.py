@@ -102,6 +102,12 @@ class TestMailToCustomer(InvoiceMailCase):
             })
             self.assert_refused(self.invoice, 'not_ready')
             document.state = 'sent'
+            if 'liwan_zatca_environment' in document._fields:  # Finance knows the environments
+                document.liwan_zatca_environment = 'preprod'
+                self.assertEqual(self.invoice.company_id.l10n_sa_api_mode, 'sandbox')
+                for resend in (False, True):
+                    self.assert_refused(self.invoice, 'not_ready', resend=resend)
+                document.liwan_zatca_environment = 'sandbox'
         self.assertEqual(self.outcome(self.invoice), QUEUED)
 
     def test_a_customer_without_an_address_is_told_to_the_caller_only(self):

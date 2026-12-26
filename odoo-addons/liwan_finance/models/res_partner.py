@@ -50,6 +50,31 @@ class ResPartner(models.Model):
             ) or env['account.payment'].search_count(own & Domain('state', 'not in', ('canceled', 'rejected')), limit=1),
         )
 
+    def write(self, vals):
+        changed = self.filtered(lambda partner: (partner.email or '') != (vals['email'] or '')) if 'email' in vals else self.browse()
+        result = super().write(vals)
+        if changed:
+            changed._liwan_redirect_waiting_mail()
+        return result
+
+    def _liwan_redirect_waiting_mail(self):
+        """The email of these partners changed: a mail of a customer document that has not left must not reach the old one.
+
+        ``email`` is all the address of such a mail is made of (``document_mail_address`` of ``liwan_notify``): the contact's,
+        else that of the customer the document is booked on. A mail that waits belongs to a document marked as sent."""
+        moves = self._liwan_every_move()
+        moves.search([
+            ('move_type', 'in', moves.get_sale_types()), ('state', '=', 'posted'), ('is_move_sent', '=', True),
+            '|', ('partner_id', 'in', self.ids), ('commercial_partner_id', 'in', self.ids),
+        ])._liwan_redirect_customer_mail()
+
+    @api.model
+    def _liwan_every_move(self):
+        """The journal entries of every company, elevated on purpose (one documented case in tools/arch_documented_sudo.json):
+        whoever moves a contact or corrects its email may hold no invoice right, and the contact may have documents in
+        companies the caller does not work in."""
+        return self.env['account.move'].sudo()
+
     @api.model
     def _liwan_contacts_left(self, former):
         """The invoices, bills, credit notes and receipts of a contact stay with the customer they were booked on.
@@ -68,13 +93,12 @@ class ResPartner(models.Model):
         customer: ``test_canary_stock_still_names_the_present_company`` fails then. The PDF and the payment reminders
         read ``partner_id`` too: check them before removing it.
 
-        Elevated on purpose (one documented case in tools/arch_documented_sudo.json): whoever moves the contact may hold no
-        invoice right, and the contact may have documents in companies the caller does not work in. ``former`` may hold
-        contacts the caller cannot read: only their ids are used here.
+        Elevated on purpose (``_liwan_every_move``). ``former`` may hold contacts the caller cannot read: only their ids are
+        used here.
         """
         super()._liwan_contacts_left(former)
         contact_ids = [contact.id for contact in former]
-        moves = self.env['account.move'].sudo()
+        moves = self._liwan_every_move()
         groups = moves.search([
             ('move_type', 'in', moves.get_invoice_types(include_receipts=True)),
             '|', ('partner_id', 'in', contact_ids), ('partner_shipping_id', 'in', contact_ids),

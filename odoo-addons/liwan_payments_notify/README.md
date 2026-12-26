@@ -11,8 +11,8 @@ It fills the mail hooks `liwan_payments` declares in `models/account_move.py`, w
 - `account.move._liwan_mail_to_customer(resend=False)` returns one `MailOutcome(code, reason)` per document.
 - `account.move._liwan_mail_delivery()` tells how the mail of each document stands. It reads the mail rows through the outbox
   of `liwan.mail.send`, so the caller must have checked its right to the documents.
-- `account.move._liwan_redirect_customer_mail()` is called by the owner of a rule that gives documents another partner:
-  Finance, when a contact leaves its customer. A mail that has not left and would go to an address the document no longer
+- `account.move._liwan_redirect_customer_mail()` is called by the owner of a rule that gives documents another partner
+  or another address: Finance, when a contact leaves its customer and when the email of a partner changes. A mail that has not left and would go to an address the document no longer
   has is cancelled, and the document counts as not sent again. The cron is woken and mails the invoice of an online
   payment to the new address, inside the two-day window below; another document is sent again by whoever sent it.
 
@@ -31,7 +31,8 @@ otherwise; the sent flag stays. A mail that failed for good keeps the flag too, 
 - A document is mailed when it is a posted customer invoice or credit note, was not mailed and `_is_ready_to_be_sent()`
   says so. That is false while an electronic document waits, so a ZATCA invoice leaves only once ZATCA accepted it. That
   acceptance does not wake the cron: stock (`account.edi.document._process_job`) looks whether the invoice became ready before it
-  writes the document as sent. The invoice leaves with the next run, woken by another payment or daily.
+  writes the document as sent. The invoice leaves with the next run, woken by another payment or daily. It is false for good
+  for an invoice of another ZATCA environment than the company's (Finance), so no switch to production mails a test document.
 - One row of `liwan.mail.send` (kind `payments.invoice`) per invoice, to the invoice contact's address, else that
   of the customer it is booked on (`document_mail_address` of `liwan_notify`, which the payment reminders use too). It
   carries the stock report `account.account_invoices` with the ZATCA XML embedded, and an Arabic then English body.

@@ -140,7 +140,7 @@ class AccountMove(models.Model):
         """The outcome that keeps this document from being mailed now, or None when it may leave.
 
         Stock says a document is not ready while an electronic document of it still waits: a ZATCA invoice pending, blocked
-        or rejected.
+        or rejected. Finance says it of one that another ZATCA environment than the company's took.
         """
         self.ensure_one()
         if self.move_type not in MAIL_SUBJECTS or self.state != 'posted' or not self._is_ready_to_be_sent():

@@ -1273,7 +1273,11 @@ the capability, the company and the document first. Each mail queued writes one 
 
 - **State.** The invoice detail carries `delivery`: `{status, at, to, with_document}`, where `status` is `not_sent`, `waiting`,
   `sent` or `failed`, `at` is ISO-8601 UTC and `with_document` is `false` for an invoice that went as its pay link because the
-  PDF is too large. `at`, `to` and `with_document` are `null` when no mail is on record. A sent or failed document is mailed again only with `resend: true`.
+  PDF is too large. `at`, `to` and `with_document` are `null` when no mail is on record. `to` is also `null` for a reader who
+  holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
+- **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
+  the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment leaves by itself.
 - **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
   route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
   has not left yet).

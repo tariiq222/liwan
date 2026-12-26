@@ -21,6 +21,8 @@ NOT_SENT = {'status': 'not_sent', 'at': None, 'to': None, 'with_document': None}
 # What a role needs before it may hold ``finance.invoices.post``.
 MANAGE = ('finance.invoices.read', 'finance.invoices.manage')
 MAIL_LOGGER = 'odoo.addons.liwan_payments_notify.models.invoice_mail'
+CUSTOMERS = '/api/v1/customers'
+NEW_ADDRESS = 'corrected@example.test'
 
 
 class InvoiceSendMixin:
@@ -182,6 +184,75 @@ class TestFinanceInvoiceSend(InvoiceSendMixin, LiwanFinanceWriteCase):
             with self.subTest(field=field):
                 self.assertRefused(self.send(invoice, **body), 422, 'invalid', field)
         self.assertFalse(self.mails(invoice))
+
+    def test_only_who_mails_documents_or_reads_customers_sees_the_address(self):
+        invoice = self.posted_invoice()
+        self.sent(invoice)
+        delivery = self.detail(invoice)['delivery']
+        self.assertEqual(delivery['to'], ADDRESS)
+        for login, keys, address in (
+            ('address_reader', MANAGE[:1], None), ('address_manager', MANAGE, None),
+            ('address_poster', [*MANAGE, 'finance.invoices.post'], ADDRESS),
+            ('address_customers', [MANAGE[0], 'customers.read'], ADDRESS),
+        ):
+            with self.subTest(login=login):
+                self.user_with(login, keys)
+                self.authenticate(login, PASSWORD)
+                self.assertEqual(self.detail(invoice)['delivery'], {**delivery, 'to': address})
+
+    # --- a corrected address ---------------------------------------------------------------------------
+
+    def correct(self, partner, address):
+        """The email of ``partner`` is corrected by a person who holds no finance right."""
+        if not self.env['res.users'].search_count([('login', '=', 'address_corrector')]):
+            self.user_with('address_corrector', ['customers.read', 'customers.manage'])
+        self.authenticate('address_corrector', PASSWORD)
+        result = self.api('PATCH', f'{CUSTOMERS}/{partner.id}', json={'email': address})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.env.invalidate_all()
+
+    def test_a_waiting_mail_is_taken_back_when_the_address_is_corrected(self):
+        invoice, note = self.posted_invoice(), self.posted_invoice(self.invoice_body(move_type='out_refund'))
+        for document in (invoice, note):
+            self.sent(document)
+        self.correct(self.partner, NEW_ADDRESS)
+        for document in (invoice, note):
+            with self.subTest(move_type=document['move_type']):
+                old = self.mails(document)
+                self.assertEqual((len(old), old.state, old.email_to), (1, 'cancel', ADDRESS))
+                self.assertEqual((self.detail(document)['delivery'], self.offer(document)), (NOT_SENT, 'allowed'))
+                self.assertEqual(self.sent(document)['delivery']['to'], NEW_ADDRESS)
+                self.assertEqual((self.mails(document) - old).mapped('state'), ['outgoing'])
+        self.correct(self.partner, None)
+        self.assertEqual(set(self.mails(invoice).mapped('state')), {'cancel'})
+        self.assertEqual(self.offer(invoice), 'customer_email_missing')
+
+    def test_a_mail_that_left_and_a_mail_to_another_address_are_left_alone(self):
+        invoice = self.posted_invoice()
+        self.sent(invoice)
+        self.mails(invoice).state = 'sent'
+        contact = self.env['res.partner'].create({
+            'name': 'Contact', 'parent_id': self.partner.id, 'liwan_party': True, 'email': 'contact@example.test',
+        })
+        to_contact = self.posted_invoice(self.invoice_body(partner_id=contact.id))
+        self.sent(to_contact)
+        self.correct(self.partner, NEW_ADDRESS)
+        self.assertEqual((self.mails(invoice).mapped('state'), self.detail(invoice)['delivery']['status']), (['sent'], 'sent'))
+        self.assertEqual(self.mails(to_contact).mapped('state'), ['outgoing'])
+        # Without an address of its own the contact is mailed at its customer's, so both corrections count.
+        self.correct(contact, None)
+        self.assertEqual(self.sent(to_contact)['delivery']['to'], NEW_ADDRESS)
+        self.correct(self.partner, ADDRESS)
+        self.assertEqual(self.mails(to_contact).mapped('state'), ['cancel', 'cancel'])
+
+    def test_a_write_that_changes_no_address_looks_for_no_document(self):
+        with patch.object(type(self.partner), '_liwan_redirect_waiting_mail') as redirect:
+            self.partner.phone = '+966500000000'
+            self.partner.write({'name': 'Renamed', 'email': ADDRESS})
+            redirect.assert_not_called()
+            self.partner.email = NEW_ADDRESS
+            redirect.assert_called_once()
 
     # --- the refusals ----------------------------------------------------------------------------------
 

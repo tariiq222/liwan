@@ -18,6 +18,7 @@ from .withholding import dump_line_taxes, tax_kinds
 from .zatca import dump_zatca_submission, zatca_document
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 from odoo.addons.liwan_finance.models.purchase_tax import PURCHASE_NATURES
 
 WRITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice', 'out_refund', 'in_refund')
@@ -102,13 +103,22 @@ def dump_invoice_zatca(move):
     }
 
 
+def _can_read_customer_address(move):
+    """Whether the caller sees the address a document was mailed to: whoever mails documents, or reads the customers."""
+    access = move.env['liwan.access.service']
+    return any(
+        access._liwan_has_capability(move.env.user, key, company=move.company_id)
+        for key in ('finance.invoices.post', CUSTOMERS_READ)
+    )
+
+
 def dump_invoice_delivery(move):
     """How the mail of the document to its customer stands (``account.move._liwan_mail_delivery``)."""
     delivery = move._liwan_mail_delivery()[move.id]
     return {
         'status': delivery['status'],
         'at': iso(delivery['at']),
-        'to': delivery['to'],
+        'to': delivery['to'] if _can_read_customer_address(move) else None,
         'with_document': delivery['with_document'],
     }
 

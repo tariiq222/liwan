@@ -64,6 +64,9 @@
   و`odoo-addons/liwan_document_service/models/ir_binary.py`؛ الأولى استثناء R9 موثّق في
   [قواعد Odoo](agents/odoo-rules.md) (توسيع token حقول محدودة).
 - `discuss.channel._get_or_create_chat` — في `liwan_chat/models/discuss_channel.py`.
+- `account.move._is_ready_to_be_sent` — في `liwan_finance/models/account_move.py`: خطاف Odoo الذي يقرر هل يُرسل المستند إلى
+  العميل، ونضيف إليه أن مستندًا من بيئة ZATCA أخرى لا يُرسل أبدًا. راجع بعد كل تحديث أن `sale` و`sale_loyalty` و`account_edi`
+  ما زالت تعدّ `False` تأجيلًا للإرسال فقط؛ الاختبار `test_a_document_of_another_environment_is_never_ready_to_be_mailed`.
 - `project.task._message_post_after_hook` و`_notify_get_recipients` — في `liwan_pmo` و`liwan_tasks`.
 - `ir.attachment.read/copy_data/export_data` — في `odoo-addons/liwan_document_service/models/ir_attachment.py`؛
   واجهة ORM عامة لكن حساسة لأنها تحمل قواعد الوصول إلى المستندات.

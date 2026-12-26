@@ -155,7 +155,8 @@ class AccountMove(models.Model):
 
         - ``queued``: one mail was queued and ``is_move_sent`` set with it.
         - ``already_sent``: it was sent before, and ``resend`` was not asked. A mail that failed for good counts as sent.
-        - ``not_ready``: not a posted customer invoice or credit note, or its electronic document still waits.
+        - ``not_ready``: not a posted customer invoice or credit note, or ``_is_ready_to_be_sent`` holds it back: its
+          electronic document still waits, or belongs to another ZATCA environment.
         - ``waiting``: a resend was asked while its mail has not left yet.
         - ``no_address``: neither its contact nor its customer has a deliverable address.
         - ``unavailable``: nothing can be mailed now, because of ``no_sender``, ``mail_domain_unverified``, ``mail_paused``
@@ -183,7 +184,8 @@ class AccountMove(models.Model):
         }
 
     def _liwan_redirect_customer_mail(self):
-        """These documents are addressed to another partner now: a mail that has not left must not reach the old address."""
+        """These documents are addressed to another partner now, or the email of their partner changed: a mail that has not
+        left must not reach the old address."""
 
     def _liwan_pdf_filename(self, report):
         """The file name of this document's PDF made with ``report``: stock's, which ZATCA defines for a Saudi document from
