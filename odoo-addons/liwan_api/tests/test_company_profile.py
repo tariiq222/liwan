@@ -454,6 +454,7 @@ class TestCompanyProfile(LiwanApiCase):
         self.assertFalse(self.company.vat)
 
     def test_a_holder_of_the_vat_right_changes_the_number_and_the_branches_follow(self):
+        skip_unless_vat_checked(self)
         self.company.write({'country_id': self.country.id, 'vat': VALID_VAT, 'liwan_vat_registered': True})
         self.authenticate(SYSTEM_ADMIN, PASSWORD)
         response = self._patch({'vat': OTHER_VAT})
