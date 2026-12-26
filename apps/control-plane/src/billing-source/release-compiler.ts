@@ -3,20 +3,15 @@ import { CommercialError, compileEntitlements, isModuleFeature, ModuleChoiceErro
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import type { ReleaseEntitlement } from '../entitlements/store.js'
 import { storageCreditMb } from './credits.js'
-import type { BillingSourceMapping, LineChoice, MappedLines, Queryable } from './mapping.js'
+import { optionsByApp, type BillingSourceMapping, type LineChoice, type MappedLines, type Queryable } from './mapping.js'
 
 /**
- * The modules chosen per application: the union of its lines' options. An application none of whose lines carries options has no
- * entry and is granted whole. Lines of one application that disagree on carrying them are refused, because the whole
+ * The modules chosen per application (`optionsByApp`). Lines of one application that disagree on carrying them are refused, because the whole
  * application and a part of it cannot both be what was sold; so is a choice on a line that buys no application.
  */
 function chosenModules(lines: readonly LineChoice[]): Map<string, string[]> {
-  const chosen = new Map<string, string[]>()
-  for (const { app, options } of lines) {
-    if (app === null) {
-      if (options?.length) throw new ModuleChoiceError('module_choice_without_app', { feature: options[0] })
-    } else if (options) chosen.set(app, [...chosen.get(app) ?? [], ...options])
-  }
+  for (const { app, options } of lines) if (app === null && options?.length) throw new ModuleChoiceError('module_choice_without_app', { feature: options[0] })
+  const chosen = optionsByApp(lines)
   for (const { app, options } of lines) if (app !== null && !options && chosen.has(app)) throw new ModuleChoiceError('module_choice_mixed', { app })
   return chosen
 }

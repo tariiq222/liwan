@@ -70,9 +70,11 @@ describe('SharedSettingsSaveBar', () => {
     expect(byTestId(host, 'settings-save-bar')).toBeTruthy()
   })
 
-  it('does not claim saved status before hydration, without cards, during a failure, or while defaults are pending', () => {
+  it('does not claim saved or defaults-pending status before hydration, without cards, during a failure, or while defaults are pending', () => {
     expect(byTestId(mountBar([]), 'settings-saved-bar')).toBeUndefined()
     expect(byTestId(mountBar([entry({ dirty: false })], false), 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(mountBar([entry({ dirty: false, defaultPending: true })], false), 'settings-defaults-bar')).toBeUndefined()
+    expect(byTestId(mountBar([entry({ dirty: false, defaultPending: true })], false), 'settings-save-bar-confirm-default')).toBeUndefined()
     expect(byTestId(mountBar([entry({ dirty: false, failed: true })]), 'settings-saved-bar')).toBeUndefined()
     expect(byTestId(mountBar([entry({ dirty: false, defaultPending: true })]), 'settings-saved-bar')).toBeUndefined()
   })
@@ -111,14 +113,16 @@ describe('SharedSettingsSaveBar', () => {
     expect(byTestId(host, 'settings-saved-bar')).toBeTruthy()
   })
 
-  it('switches from default-confirmation bar to sticky save bar on edit or failure, and disables confirm before hydration', async () => {
+  it('switches from default-confirmation bar to sticky save bar on edit or failure, and waits for hydration before showing defaults', async () => {
     const early = mountBar([entry({ dirty: false, defaultPending: true })], false)
     expect(byTestId(early, 'settings-saved-bar')).toBeUndefined()
-    expect(byTestId(early, 'settings-save-bar-confirm-default')!.props.disabled).toBe(true)
+    expect(byTestId(early, 'settings-defaults-bar')).toBeUndefined()
+    expect(byTestId(early, 'settings-save-bar-confirm-default')).toBeUndefined()
 
     const card = entry({ dirty: false, defaultPending: true })
     const host = mountBar([card])
     expect(byTestId(host, 'settings-defaults-bar')).toBeTruthy()
+    expect(byTestId(host, 'settings-save-bar-confirm-default')!.props.disabled).toBe(false)
 
     card.dirty = true
     await nextTick()

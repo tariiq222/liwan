@@ -5,6 +5,7 @@
 //   signed-in  GET /api/v1/me and /api/v1/notifications (picked at random)
 //   mixed      signed-in stepped concurrency alongside a steady anonymous probe lane
 //
+// The signed-in load is spread over a pool of SESSIONS sessions signed in by setup() for the one drill user.
 // TENANT_HOST and the DRILL_* sign-in inputs come from the environment with no default.
 import http from 'k6/http';
 import exec from 'k6/execution';
@@ -65,11 +66,21 @@ const ANON_PROBE_VUS = 2;
 const DRILL_LOGIN = NEEDS_AUTH ? requiredEnv('DRILL_LOGIN') : '';
 const DRILL_PASSWORD = NEEDS_AUTH ? requiredEnv('DRILL_PASSWORD') : '';
 const DRILL_DEVICE_TOKEN = NEEDS_AUTH ? requiredEnv('DRILL_DEVICE_TOKEN') : '';
+// The web server gives each verified session its own budget: 300 calls at once, then 5 a second. The load rotates over
+// this many sessions, so at the ~100 calls a second measured on 2026-12-25 (highest default step, 100 virtual users)
+// each session makes about 1.6 a second, and it stays under 5 until the whole box serves 320 a second.
+const DEFAULT_SESSIONS = 64;
+const SESSIONS = parsePositiveInt('SESSIONS', __ENV.SESSIONS || String(DEFAULT_SESSIONS));
 
 // Fixed 128-address X-Forwarded-For pool. Never generate a random or fresh address per
 // request: the edge's Caddy rate limiter keeps a buffer per distinct client address, and
 // a run with a new address per request exhausted the edge container's memory on 2026-12-25.
 const CLIENT_IPS = Array.from({ length: 128 }, (_, i) => `10.20.0.${i + 1}`);
+// A sign-in is two credential calls and the edge allows 20 a minute for each address: one address of the pool for each
+// session keeps every address far below that.
+if (SESSIONS > CLIENT_IPS.length) {
+  throw new Error(`capacity drill: SESSIONS must be at most ${CLIENT_IPS.length}, got ${SESSIONS}`);
+}
 
 // Browser-facing cookie names enforced by the shared edge guard (deploy/shared/guard.mjs).
 const SESSION_COOKIE = '__Host-session_id';
@@ -97,6 +108,7 @@ function registerStep(id, execFn, vus, startTimeS) {
     reqs: new Counter(`step_${id}_reqs`),
     s200: new Counter(`step_${id}_s200`),
     s429: new Counter(`step_${id}_s429`),
+    rateLimited: new Counter(`step_${id}_rate_limited`),
     s502: new Counter(`step_${id}_s502`),
     s5xx: new Counter(`step_${id}_s5xx`),
     sother: new Counter(`step_${id}_sother`),
@@ -118,11 +130,14 @@ STEPS.forEach((vus, index) => {
 // No thresholds: every step runs to completion so the table captures saturation and errors.
 export const options = {
   scenarios,
+  // setup() signs the sessions in one after another.
+  setupTimeout: '5m',
   summaryTrendStats: ['med', 'p(95)', 'max'],
 };
 
-function vuClientIp() {
-  return CLIENT_IPS[(__VU - 1 + __ITER) % CLIENT_IPS.length];
+// Rotates over a pool by virtual user number and iteration, so even a one-user step spreads its calls over all of it.
+function rotate(pool) {
+  return pool[(__VU - 1 + __ITER) % pool.length];
 }
 
 function responseCookie(res, name) {
@@ -130,43 +145,49 @@ function responseCookie(res, name) {
   return entries && entries.length > 0 ? entries[entries.length - 1].value : null;
 }
 
-export function setup() {
-  if (!NEEDS_AUTH) return { sessionCookie: null };
+// The edge's own refusals carry no JSON body.
+function jsonBody(res) {
+  try {
+    return res.json();
+  } catch (_) {
+    return null;
+  }
+}
 
+// One full sign-in of the drill user: password, then the remembered device. Any failure aborts the run.
+function signIn(index) {
+  const fail = (reason) => {
+    throw new Error(`capacity drill: sign-in ${index + 1} of ${SESSIONS} failed: ${reason}`);
+  };
   const headers = {
     Host: TENANT_HOST,
     Origin: `https://${TENANT_HOST}`,
     'Content-Type': 'application/json',
     'X-Forwarded-Proto': 'https',
-    'X-Forwarded-For': CLIENT_IPS[0],
+    'X-Forwarded-For': CLIENT_IPS[index],
   };
 
   // Step 1: password step opens a pending pre-session (`__Host-session_id`).
-  // A fresh CookieJar per setup call keeps k6 from sending duplicate session cookies.
+  // A fresh CookieJar per call keeps k6 from sending duplicate session cookies.
   const loginRes = http.post(
     `${BASE}/api/auth/login`,
     JSON.stringify({ login: DRILL_LOGIN, password: DRILL_PASSWORD }),
     { headers, jar: new http.CookieJar(), timeout: '30s' },
   );
   if (loginRes.status !== 200) {
-    throw new Error(`capacity drill: POST /api/auth/login failed with status ${loginRes.status}`);
+    fail(`POST /api/auth/login answered ${loginRes.status}`);
   }
   const preSession = responseCookie(loginRes, SESSION_COOKIE);
   if (!preSession) {
-    throw new Error(`capacity drill: POST /api/auth/login did not set ${SESSION_COOKIE}`);
+    fail(`POST /api/auth/login did not set ${SESSION_COOKIE}`);
   }
-
-  let loginBody = null;
-  try {
-    loginBody = loginRes.json();
-  } catch (_) {
-    loginBody = null;
-  }
+  const loginBody = jsonBody(loginRes);
   if (loginBody && loginBody.ok === true) {
-    return { sessionCookie: preSession };
+    return preSession;
   }
 
-  // Step 2: finish the second step with the remembered-device cookie instead of an OTP code.
+  // Step 2: finish the second step with the remembered-device cookie instead of an OTP code. The token is not rotated
+  // by its use, so the same one finishes every sign-in.
   const deviceRes = http.post(
     `${BASE}/api/auth/device`,
     JSON.stringify({}),
@@ -180,14 +201,19 @@ export function setup() {
     },
   );
   if (deviceRes.status !== 200) {
-    throw new Error(`capacity drill: POST /api/auth/device failed with status ${deviceRes.status}`);
+    fail(`POST /api/auth/device answered ${deviceRes.status}`);
   }
   // Finishing the second step rotates the session, so the pre-session cookie is not a signed-in one.
   const session = responseCookie(deviceRes, SESSION_COOKIE);
   if (!session) {
-    throw new Error(`capacity drill: POST /api/auth/device did not set ${SESSION_COOKIE}`);
+    fail(`POST /api/auth/device did not set ${SESSION_COOKIE}`);
   }
-  return { sessionCookie: session };
+  return session;
+}
+
+export function setup() {
+  if (!NEEDS_AUTH) return { sessionCookies: [] };
+  return { sessionCookies: Array.from({ length: SESSIONS }, (_, index) => signIn(index)) };
 }
 
 function record(res) {
@@ -199,7 +225,13 @@ function record(res) {
   if (code === 200) {
     step.s200.add(1);
   } else if (code === 429) {
-    step.s429.add(1);
+    // The web server's per-session budget names itself; every other 429 (edge, admission) is counted apart.
+    const body = jsonBody(res);
+    if (body && body.data && body.data.code === 'rate_limited') {
+      step.rateLimited.add(1);
+    } else {
+      step.s429.add(1);
+    }
   } else if (code === 502) {
     step.s502.add(1);
   } else if (code >= 500 && code < 600) {
@@ -214,7 +246,7 @@ export function runAnon() {
     headers: {
       Host: TENANT_HOST,
       'X-Forwarded-Proto': 'https',
-      'X-Forwarded-For': vuClientIp(),
+      'X-Forwarded-For': rotate(CLIENT_IPS),
     },
     tags: { step: exec.scenario.name },
     timeout: '30s',
@@ -228,9 +260,9 @@ export function runSignedIn(data) {
     headers: {
       Host: TENANT_HOST,
       'X-Forwarded-Proto': 'https',
-      'X-Forwarded-For': vuClientIp(),
-      // k6 does not persist cookies across iterations, so pass the captured session explicitly.
-      Cookie: `${SESSION_COOKIE}=${data.sessionCookie}`,
+      'X-Forwarded-For': rotate(CLIENT_IPS),
+      // k6 does not persist cookies across iterations, so pass a captured session explicitly.
+      Cookie: `${SESSION_COOKIE}=${rotate(data.sessionCookies)}`,
     },
     tags: { step: exec.scenario.name },
     timeout: '30s',
@@ -253,11 +285,12 @@ function fmtNum(value, decimals) {
 }
 
 export function handleSummary(data) {
-  const headers = ['step', 'reqs', 'ok/s', 'med_ms', 'p95_ms', 'max_ms', '200', '429', '502', '5xx', 'other'];
+  const headers = ['step', 'reqs', 'ok/s', 'med_ms', 'p95_ms', 'max_ms', '200', '429', 'rate_limited', '502', '5xx', 'other'];
   const rows = STEP_ORDER.map((id) => {
     const reqs = metricCount(data, `step_${id}_reqs`);
     const s200 = metricCount(data, `step_${id}_s200`);
     const s429 = metricCount(data, `step_${id}_s429`);
+    const rateLimited = metricCount(data, `step_${id}_rate_limited`);
     const s502 = metricCount(data, `step_${id}_s502`);
     const s5xx = metricCount(data, `step_${id}_s5xx`);
     const sother = metricCount(data, `step_${id}_sother`);
@@ -271,6 +304,7 @@ export function handleSummary(data) {
       fmtNum(dur.max, 1),
       String(s200),
       String(s429),
+      String(rateLimited),
       String(s502),
       String(s5xx),
       String(sother),
@@ -284,7 +318,7 @@ export function handleSummary(data) {
     cols.map((val, col) => (col === 0 ? val.padEnd(widths[col]) : val.padStart(widths[col]))).join('  ');
 
   const lines = [
-    `capacity drill | mode=${MODE} base=${BASE} host=${TENANT_HOST} step_s=${STEP_S} steps=${STEPS.join(',')}${MODE === 'mixed' ? ` anon_vus=${ANON_PROBE_VUS}` : ''}`,
+    `capacity drill | mode=${MODE} base=${BASE} host=${TENANT_HOST} step_s=${STEP_S} steps=${STEPS.join(',')}${NEEDS_AUTH ? ` sessions=${SESSIONS}` : ''}${MODE === 'mixed' ? ` anon_vus=${ANON_PROBE_VUS}` : ''}`,
     formatRow(headers),
     widths.map((w) => '-'.repeat(w)).join('  '),
     ...rows.map(formatRow),

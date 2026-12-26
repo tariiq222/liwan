@@ -54,8 +54,9 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
 ترحيل يرفض حالة غامضة يوقف الإصدار في نافذة الصيانة. شغّل فحصه على كل قاعدة عميل قبل الإصدار الذي يحمله، وعالج كل صف قبل البدء.
 
 - `liwan_core` 19.0.1.26.0: الفرع يحمل الرقم الضريبي والدولة من شركته الأم، مؤرشفًا كان أو نشطًا. يوقف `pre-branch-identity.py`
-  الترقية عند فرع يحمل غيرهما، وعند فرع بلا دولة تختلف عملته أو طريقة تسعيره عن الأم بعد تسجيل قيود، لأن Odoo لا يقبل كتابة دولته
-  ولا تعديل هذين الإعدادين. لا صفوف يعني أن الترحيل يمر.
+  الترقية عند فرع يحمل غيرهما، وعند فرع بلا دولة تختلف عملته أو طريقة تسعيره عن الشركة التي يتبعها مباشرة بعد تسجيل قيود، لأن Odoo
+  لا يقبل كتابة دولته ولا تعديل هذين الإعدادين. لا صفوف يعني أن الترحيل يمر. القاعدة التي لا محاسبة فيها ليس فيها
+  `account_move_line` ولا `account_price_include`، فاحذف منها تعبير `locked_settings` وشرطه في السطر الأخير، كما يفعل الترحيل نفسه.
 
   ```sql
   SELECT * FROM (
@@ -63,15 +64,16 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
            COALESCE(bp.vat, '') <> '' AND bp.vat IS DISTINCT FROM rp.vat AS other_vat,
            bp.country_id IS NOT NULL AND bp.country_id IS DISTINCT FROM rp.country_id AS other_country,
            bp.country_id IS NULL AND rp.country_id IS NOT NULL AND (
-             b.currency_id <> r.currency_id AND EXISTS (
+             b.currency_id <> p.currency_id AND EXISTS (
                SELECT 1 FROM account_move_line l JOIN res_company c ON c.id = l.company_id
                 WHERE c.parent_path LIKE r.parent_path || '%')
-             OR b.account_price_include IS DISTINCT FROM r.account_price_include AND EXISTS (
+             OR b.account_price_include IS DISTINCT FROM p.account_price_include AND EXISTS (
                SELECT 1 FROM account_move_line l JOIN res_company c ON c.id = l.company_id
                 WHERE c.parent_path LIKE b.parent_path || '%')
            ) AS locked_settings
       FROM res_company b
       JOIN res_partner bp ON bp.id = b.partner_id
+      JOIN res_company p ON p.id = b.parent_id
       JOIN res_company r ON r.id = split_part(b.parent_path, '/', 1)::int
       JOIN res_partner rp ON rp.id = r.partner_id
      WHERE b.parent_id IS NOT NULL
@@ -91,7 +93,8 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
     env.cr.commit()
     ```
 
-  - `locked_settings`: قرار محاسبي قبل الترقية، لأن قيود الفرع سُجلت بإعداد غير إعداد المنشأة. لا يحلّه أمر جاهز.
+  - `locked_settings`: قرار محاسبي قبل الترقية، لأن قيود الفرع سُجلت بإعداد غير إعداد المنشأة. لا يحلّه أمر جاهز: الإصدار الحالي يرفض
+    كتابة الدولة على الفرع وعلى جهة اتصاله أيضًا، لأنها تعيد حساب دولته الضريبية فيقارن Odoo إعداداته بإعدادات الشركة الأعلى.
 
 - `liwan_finance` 19.0.1.30.0: كل فرع يأخذ بيئة زاتكا من شركته الأم، مؤرشفًا كان أو نشطًا. يوقف `post-one-zatca-environment.py` الترقية
   عند فرع في الإنتاج وشركته الأم ليست فيه، لأن الإنتاج نهائي. لا صفوف يعني أن الترحيل يمر.

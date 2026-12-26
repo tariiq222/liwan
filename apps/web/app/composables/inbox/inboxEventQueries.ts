@@ -40,3 +40,10 @@ export function inboxEventAffectsQuery(
   // Reports also retain the old opportunistic refresh, without claiming every message rebuilds daily aggregates.
   return true
 }
+
+const RECORD_FAMILIES = new Set(['conversation', 'messages', 'template', 'order'])
+
+/** Whether a query an event affects reads the one record that event names; every other affected query is a collection. */
+export function isInboxRecordQuery(key: readonly unknown[]): boolean {
+  return RECORD_FAMILIES.has(key[1] as string) || ((key[1] === 'orders' || key[1] === 'flows') && key[2] === 'conversation')
+}

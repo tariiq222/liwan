@@ -214,6 +214,8 @@ bootstrap() {
 
 start_nuxt() {
   local nodebin=/opt/homebrew/opt/node@22/bin
+  # No edge in front of this fixture, so nothing is measured against the deployed per-session budget: raise it.
+  NUXT_SESSION_BUDGET_PER_MINUTE=60000 \
   PATH="$nodebin:$PATH" NUXT_ODOO_URL="http://127.0.0.1:$ODOO_PORT" NUXT_FIXTURE_DB="$DB" \
   NUXT_ODOO_DB="$DB" NUXT_PUBLIC_WS_URL="ws://127.0.0.1:$ODOO_PORT/websocket" \
   npm -w apps/web run dev -- --host 127.0.0.1 --port "$WEB_PORT" \

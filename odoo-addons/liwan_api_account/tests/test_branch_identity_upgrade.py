@@ -28,10 +28,12 @@ class TestBranchIdentityUpgrade(CompanyTaxCase):
         self.clean_root.write({'account_price_include': 'tax_excluded'})
         self.assertEqual(self.branch.account_price_include, 'tax_included')
 
-    def clear(self, *columns):
-        self.env.flush_all()
+    def clear(self, *columns, branch=None):
+        # ``account`` queues a chart load for a new branch until the next savepoint, which would give an emptied branch the
+        # country of the chart. A commit runs it long before an upgrade.
+        self.env.cr.flush()
         for column in columns:
-            self.env.cr.execute(f'UPDATE res_partner SET {column} = NULL WHERE id = %s', [self.branch.partner_id.id])
+            self.env.cr.execute(f'UPDATE res_partner SET {column} = NULL WHERE id = %s', [(branch or self.branch).partner_id.id])
         self.env.invalidate_all()
 
     def upgrade(self):
@@ -62,3 +64,35 @@ class TestBranchIdentityUpgrade(CompanyTaxCase):
             migrate(self.env.cr, 'pre')
         self.assertIn(self.branch.name, str(raised.exception))
         self.assertNotIn(self.clean_branch.name, str(raised.exception))
+
+    def nested(self):
+        """A branch of the archived branch, in the price mode of its parent, which is not the one of the root."""
+        nested = self.saudi_branch(self.branch, 'Clean nested branch')
+        self.assertEqual(nested.account_price_include, 'tax_included')
+        return nested
+
+    def test_a_nested_branch_keeps_the_mode_of_a_parent_that_keeps_its_own(self):
+        """Stock compares a branch with its parent. The parent lacks no country, so its mode stays, booked items or not."""
+        nested = self.nested()
+        self.invoice(nested, self.env['account.tax'])
+        self.clear('vat', 'country_id', branch=nested)
+        self.upgrade()
+        self.assertEqual((nested.vat, nested.country_id), (self.clean_root.vat, self.clean_root.country_id))
+        self.assertEqual((self.branch | nested).mapped('account_price_include'), ['tax_included', 'tax_included'])
+
+    def test_a_nested_branch_follows_a_parent_that_takes_the_mode_of_the_root(self):
+        nested = self.nested()
+        for branch in (self.branch, nested):
+            self.clear('vat', 'country_id', branch=branch)
+        self.upgrade()
+        self.assertEqual((nested.vat, nested.country_id), (self.clean_root.vat, self.clean_root.country_id))
+        self.assertEqual((self.branch | nested).mapped('account_price_include'), ['tax_excluded', 'tax_excluded'])
+
+    def test_journal_items_of_a_nested_branch_stop_the_parent_that_would_change_its_mode(self):
+        nested = self.nested()
+        self.invoice(nested, self.env['account.tax'])
+        for branch in (self.branch, nested):
+            self.clear('vat', 'country_id', branch=branch)
+        with self.assertRaises(ValidationError) as raised:
+            migrate(self.env.cr, 'pre')
+        self.assertIn(self.branch.name, str(raised.exception))

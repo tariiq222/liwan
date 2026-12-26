@@ -97,6 +97,14 @@ class TestPartyGuard(TransactionCase):
             self.env.company.partner_id.liwan_party = True
         with self.assertRaises(ValidationError):
             new_test_user(self.env, login='party_on_party', groups='base.group_user', partner_id=self.party.id)
+        branch = self.env['res.company'].create({'name': 'Party branch', 'parent_id': self.env.company.id})
+        # The identity of the root, so only the party rule is left to refuse it.
+        self.party.write({'vat': self.env.company.vat, 'country_id': self.env.company.country_id.id})
+        for values in ({}, {'parent_id': self.env.company.id}):
+            with self.subTest(values=values), self.assertRaisesRegex(ValidationError, 'liwan_party_account'), self.cr.savepoint():
+                self.env['res.company'].create({'name': 'Company on a party', 'partner_id': self.party.id, **values})
+        with self.assertRaisesRegex(ValidationError, 'liwan_party_account'), self.cr.savepoint():
+            branch.partner_id = self.party
 
     def test_adopt_marks_normalises_and_skips_accounts_and_companies(self):
         archived = new_test_user(self.env, login='party_archived', groups='base.group_user')

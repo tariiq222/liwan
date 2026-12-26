@@ -427,7 +427,7 @@ class RenderedStack(unittest.TestCase):
         cases = (
             ({}, '4', '64', '1', '320m', '280MiB'),  # default jeddah_a1: 3 workers
             ({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10'}, '4', '64', '1', '256m', '224MiB'),  # 2 workers
-            ({odoo_sizing.BOX_PROFILE_KEY: 'e5_6ocpu_48g'}, '7', '112', '4', '1152m', '1008MiB'),  # 9 workers
+            ({odoo_sizing.BOX_PROFILE_KEY: 'e5_6ocpu_48g'}, '7', '112', '4', '1216m', '1064MiB'),  # 9 workers
         )
         for env, active, queued, checks, proxy_mem, proxy_gomem in cases:
             with self.subTest(env=env):
@@ -449,8 +449,8 @@ class RenderedStack(unittest.TestCase):
             self.assertEqual(sizing[odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY], '112')
             self.assertEqual(sizing[odoo_sizing.WEB_SESSION_CHECK_CONCURRENCY_KEY], '4')
             self.assertEqual(sizing['LIWAN_GUARD_MEM_LIMIT'], '384m')
-            self.assertEqual(sizing[odoo_sizing.PROXY_MEM_LIMIT_KEY], '1152m')
-            self.assertEqual(sizing[odoo_sizing.PROXY_GOMEMLIMIT_KEY], '1008MiB')
+            self.assertEqual(sizing[odoo_sizing.PROXY_MEM_LIMIT_KEY], '1216m')
+            self.assertEqual(sizing[odoo_sizing.PROXY_GOMEMLIMIT_KEY], '1064MiB')
 
     def test_capacity_keys_in_an_env_file_are_refused_by_name(self):
         forbidden = (
@@ -503,6 +503,27 @@ class RenderedStack(unittest.TestCase):
                           + 'NUXT_SESSION_CHECK_TIMEOUT_MS=5000\n'
                           + 'NUXT_SESSION_CHECK_TTL_MS=30000\n', encoding='utf-8')
             self.assertEqual(0, render.main(['bundle', '--env-file', str(ok), '--out', str(out)]))
+
+    def test_the_session_budget_key_in_an_env_file_is_refused_without_blaming_sizing(self):
+        key, reason = 'NUXT_SESSION_BUDGET_PER_MINUTE', 'the per-session request budget is fixed in the web server'
+        for check in (lambda: render.render_stack({**ENV_ON, key: '60000'}), lambda: render.sizing_plan({key: '60000'})):
+            with self.assertRaisesRegex(render.StackError, f'{reason} and must not be set in an env file: {key}') as raised:
+                check()
+            self.assertNotIn('odoo_sizing', str(raised.exception))
+            self.assertNotIn('60000', str(raised.exception))
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'out'
+            out.mkdir(mode=0o700)
+            out.chmod(0o700)
+            for line in (f'{key}=60000\n', f'export {key}=60000\n', f'{key}: 60000\n', f'FOO=1 # {key} note\n'):
+                bad = Path(directory) / 'bad.env'
+                bad.write_text(Bundle.ENV.read_text() + line, encoding='utf-8')
+                with self.subTest(line=line), mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:
+                    self.assertEqual(1, render.main(['bundle', '--env-file', str(bad), '--out', str(out)]))
+                    self.assertIn(f'{reason} and may be named in an env file only on a plain comment line: {key}',
+                                  stderr.getvalue())
+                    self.assertNotIn('odoo_sizing', stderr.getvalue())
+                    self.assertEqual([], list(out.iterdir()))
 
     def test_the_optional_containers_are_reserved_from_the_sizing_key_of_the_env_file(self):
         key = odoo_sizing.SIZING_SERVICES_KEY

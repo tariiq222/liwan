@@ -8,7 +8,7 @@ const session = http.get('/api/v1/me', () => HttpResponse.json(subscriptionsMeWi
 const meta = {
   title: 'Subscriptions/SubscriptionsCyclePanel',
   component: SubscriptionsCyclePanel,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:90', 'تغيير دورة الفوترة في فترة التأسيس مع السعر الجديد لكل بند.'), msw: { handlers: { api: [session, http.post('/api/v1/subscriptions/1/cycle', () => HttpResponse.json({ ...foundingSubscription, cycle: 'yearly' }))] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:91', 'تغيير دورة الفوترة في فترة التأسيس مع السعر الجديد لكل بند.'), msw: { handlers: { api: [session, http.post('/api/v1/subscriptions/1/cycle', () => HttpResponse.json({ ...foundingSubscription, cycle: 'yearly' }))] } } },
   args: { subscription: foundingSubscription },
 } satisfies Meta<typeof SubscriptionsCyclePanel>
 export default meta

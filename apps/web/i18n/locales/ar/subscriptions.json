@@ -99,6 +99,28 @@
       "externalRef": "المرجع الخارجي",
       "createdAt": "أُنشئ في"
     },
+    "contract": {
+      "title": "العقد",
+      "pdf": "تنزيل PDF",
+      "quotation": "عرض السعر",
+      "cycle": "دورة الفوترة عند التوقيع",
+      "firstBillingDay": "أول يوم فوترة عند التوقيع",
+      "total": "الإجمالي",
+      "prepaid": "المدفوع مقدمًا",
+      "answer": "رد العميل",
+      "answeredAt": "تاريخ الرد",
+      "signedBy": "وقّع باسم",
+      "signatureMethod": "طريقة التوقيع",
+      "answers": {
+        "accepted": "قبل العرض",
+        "declined": "رفض العرض",
+        "none": "بلا رد"
+      },
+      "signatureMethods": {
+        "drawn": "وقّع بالرسم",
+        "typed": "وقّع بكتابة الاسم"
+      }
+    },
     "charges": {
       "empty": "لا رسوم بعد. تظهر الرسوم عند صدور فاتورة الفترة أو عند تسويتها يدويًا.",
       "standing": {
