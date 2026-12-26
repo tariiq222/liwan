@@ -91,6 +91,8 @@
         "checkNextNumber": "Next cheque number",
         "checkNextNumberHelp": "Digits only. Leave empty to keep the current sequence.",
         "errors": {
+          "codeTaken": "This code is used in the company or in another branch, or would repeat the document numbers of another journal. {code} is free.",
+          "codeInUse": "The code cannot change once documents of this journal have taken their numbers from it.",
           "bankAccountRequired": "Enter the bank account number before naming the bank.",
           "checkNextNumber": "Use digits only, from 1 to 18.",
           "bankAccountUnsettled": "A bank account cannot be added to this journal while it has unsettled incoming cheques or draft deposits. Settle or delete them first.",
