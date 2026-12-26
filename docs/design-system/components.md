@@ -813,7 +813,7 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 
 ## مكونات المخزون
 
-تطبيق المخزون صفحات قوائم وسجل وإنشاء وإعدادات محلية للتطبيق (`components/inventory`)؛ يتشارك قوائمه `InventoryListCard`، وتأتي بنوده من `SharedProductPicker`. لا قصص لها لأنها ليست في `STORYBOOK_COMPONENTS` (لا تعاد في تطبيق آخر).
+تطبيق المخزون صفحات قوائم وسجل وإنشاء وإعدادات محلية للتطبيق (`components/inventory`)؛ يتشارك قوائمه `InventoryListCard`، وتأتي بنوده من `InventoryProductPicker`. لا قصص لها لأنها ليست في `STORYBOOK_COMPONENTS` (لا تعاد في تطبيق آخر).
 
 | المكوّن | الوظيفة | القصة | مكونات الأساس |
 |---|---|---|---|
@@ -825,10 +825,11 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/web/app/components/inventory/InventoryScrapList.vue` | قائمة الإتلاف المنفّذ بالكمية والسبب | — | SharedForbiddenState |
 | `apps/web/app/components/inventory/InventoryWarehouseList.vue` | قائمة المستودعات للعرض فقط | — | SharedForbiddenState, SharedListCard, SharedPageState, SharedEmptyState, SharedDataTable |
 | `apps/web/app/components/inventory/InventoryLocationList.vue` | قائمة المواقع بتصفية الاستخدام والأرشيف وخلفية لوحة الموقع الجديد | — | SharedForbiddenState, SharedFilterField, USelect, UCheckbox, SharedStatusBadge |
-| `apps/web/app/components/inventory/InventoryLinesEditor.vue` | بنود تحويل أو جرد: يُضاف المنتج من منتقي المنتجات ثم تُكتب الكمية أو العدد ويُحذف البند | — | UFormField, UInputNumber, UButton, SharedProductPicker |
+| `apps/web/app/components/inventory/InventoryProductPicker.vue` | منتقي متغيرات المنتجات المتتبعة في المخزون فوق `/api/v1/inventory/products/pick`، بمعرّفات `product.product` والاسم فقط دون أسعار؛ يستبعد بنود النموذج ويتيح إنشاء منتج لمن يملك الصلاحية | — | SharedPickList |
+| `apps/web/app/components/inventory/InventoryLinesEditor.vue` | بنود تحويل أو جرد: يُضاف المنتج من منتقي المنتجات ثم تُكتب الكمية أو العدد ويُحذف البند | — | UFormField, UInputNumber, UButton, InventoryProductPicker |
 | `apps/web/app/components/inventory/InventoryTransferForm.vue` | لوحة إنشاء تحويل داخلي: الموقعان والموعد والملاحظة والبنود، ويُحفظ مسودة | — | SharedUnsavedChanges, UForm, SharedFormSection, USelect, SharedDateField, UTextarea, SharedFormActions |
 | `apps/web/app/components/inventory/InventoryCountForm.vue` | لوحة تطبيق جرد: الموقع والمنتجات المعدودة، ويُرفض إن تغيّر المخزون أثناء العد | — | SharedUnsavedChanges, UForm, SharedFormSection, USelect, UTextarea, SharedFormActions |
-| `apps/web/app/components/inventory/InventoryScrapForm.vue` | لوحة إتلاف مخزون: المنتج والموقع والكمية والسبب، وتُنفَّذ عند الحفظ | — | SharedUnsavedChanges, UForm, SharedFormSection, SharedProductPicker, USelect, UInputNumber, SharedFormActions |
+| `apps/web/app/components/inventory/InventoryScrapForm.vue` | لوحة إتلاف مخزون: المنتج والموقع والكمية والسبب، وتُنفَّذ عند الحفظ | — | SharedUnsavedChanges, UForm, SharedFormSection, InventoryProductPicker, USelect, UInputNumber, SharedFormActions |
 | `apps/web/app/components/inventory/InventoryLocationForm.vue` | إنشاء موقع داخلي أو تعديله: الاسم والموقع الأعلى | — | SharedUnsavedChanges, UForm, SharedFormSection, UInput, USelect, SharedFormActions |
 | `apps/web/app/components/inventory/InventoryPickingActions.vue` | إجراءات رأس مستند المخزون: تأكيد وحجز واعتماد وإلغاء، وما يعرضه الخادم فقط | — | UButton |
 | `apps/web/app/components/inventory/InventoryPickingBody.vue` | جسم مستند المخزون: رفض آخر إجراء وتأكيد الإلغاء والاعتماد بالكميات المنجزة والتفاصيل والبنود | — | SharedInlineConfirm, SharedRecordSection, SharedPropertyRow, SharedDataTable, UInputNumber |
