@@ -22,6 +22,7 @@ from odoo.addons.liwan_api.controllers.common import (
 from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_helpdesk.models.access_service import READ as TICKETS_READ
 from odoo.addons.liwan_helpdesk.models.access_service import WRITE as TICKETS_WRITE
+from odoo.addons.liwan_helpdesk.serializers.ticket import parse_create
 from odoo.addons.liwan_inbox.controllers.helpers import visible_conversation
 from odoo.addons.liwan_inbox.models.access_service import READ as CONVERSATIONS_READ
 
@@ -110,5 +111,5 @@ class ConversationTicketsController(http.Controller):
         # The service whitelists its values, so the conversation travels in the context and the bridge's ``create``
         # writes the link in the same insert, with no later write that depends on the caller's rights on the ticket.
         service = request.env['liwan.helpdesk.service'].with_context(liwan_conversation_id=conversation.id)
-        ticket = service._liwan_create(values)
+        ticket = service._liwan_create(parse_create(values))
         return ticket_ref(ticket)

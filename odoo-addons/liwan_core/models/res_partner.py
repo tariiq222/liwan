@@ -29,8 +29,8 @@ EXTENSION_BLOCKED_FIELDS = frozenset({'user_ids'})
 
 class LiwanResPartner(models.Model):
     _inherit = 'res.partner'
-    # Stock changes a contact's email through sudo() (from a job applicant, from an employee), and an account's sign-in
-    # code goes to that address.
+    # Stock changes a contact's email through sudo() (from a job applicant, from an employee), and an account whose login
+    # is no email address gets its sign-in codes and links there (``res.users._liwan_account_address``).
     _liwan_account_fields = frozenset({'email', 'user_ids'})
     # The same stock paths write these, and they are how the people of the customer know whom they choose.
     _liwan_approval_fields = frozenset({'name', 'phone'})
@@ -179,8 +179,8 @@ class LiwanPartnerMerge(models.TransientModel):
     def _merge(self, partner_ids, dst_partner=None, extra_checks=True):
         """R9 override of a private stock method: the merge repoints ``res.users.partner_id`` with raw SQL.
 
-        That gives an account another sign-in email where the account fence cannot see it, and the merge has no public
-        hook before the write. The other links it repoints are asked about in ``_liwan_fence_merge``.
+        That gives an account another contact, and with it another email, where the account fence cannot see it, and the
+        merge has no public hook before the write. The other links it repoints are asked about in ``_liwan_fence_merge``.
         """
         partners = self.env['res.partner'].browse(partner_ids)
         merged = partners.exists()

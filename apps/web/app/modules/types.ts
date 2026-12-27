@@ -156,6 +156,8 @@ export type AppSearchApi = <T>(
 export interface AppSearchRow { id: number | string; label: string; to: string; caption?: string }
 export interface AppSearchPage {
   rows: AppSearchRow[]
+  /** Next offset proven by an extra result when the endpoint does not return a total. */
+  nextOffset?: number
   /** Server total for paged providers; omitted when the response is not paged. */
   total?: number
   /** True when the server capped the response, so `truncatedKey` is shown. */

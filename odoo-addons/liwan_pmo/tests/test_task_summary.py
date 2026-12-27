@@ -1,9 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import json
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from odoo import fields
+from odoo.sql_db import Cursor
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanPmoCase
@@ -114,6 +116,88 @@ class TestTaskSummary(LiwanPmoCase):
         self.authenticate('summary_reader', 'summary_reader_pass_123')
         response = self.api('GET', SUMMARY_URL + '?filter=mine')
         self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'))
+
+    def test_summary_uses_at_most_two_task_aggregate_queries(self):
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        expected = json.loads(GOLDEN.read_text())
+        self.assertEqual(self._summary(), expected)
+        execute = Cursor.execute
+        aggregates = []
+
+        def record_aggregates(cursor, query, *args, **kwargs):
+            sql = query.code if hasattr(query, 'code') else str(query)
+            sql = ' '.join(sql.lower().split())
+            # Only task aggregates, excluding the request's identity/feature/capability queries.
+            if cursor.dbname == self.cr.dbname and sql.startswith('select ') \
+                    and ' from "project_task"' in sql and 'count(' in sql:
+                aggregates.append(sql)
+            return execute(cursor, query, *args, **kwargs)
+
+        for additional in (0, 20):
+            with self.subTest(additional=additional):
+                if additional:
+                    self.env['project.task'].create([
+                        {'name': f'Summary scale {index}', 'project_id': self.project.id,
+                         'user_ids': [(4, self.employee.id)]}
+                        for index in range(additional)
+                    ])
+                    expected = {**expected, 'total': expected['total'] + additional,
+                                'open': expected['open'] + additional}
+                self.env.flush_all()
+                aggregates.clear()
+                with patch.object(Cursor, 'execute', record_aggregates):
+                    self.assertEqual(self._summary(), expected)
+                self.assertGreater(len(aggregates), 0, 'The recorder must see the real task aggregates')
+                self.assertLessEqual(len(aggregates), 2, aggregates)
+
+    def test_summary_classifies_every_state_and_excludes_archived_tasks(self):
+        Task = self.env['project.task']
+        tasks = Task.create([
+            {'name': f'Summary state {state}', 'project_id': self.project.id,
+             'user_ids': [(4, self.employee.id)], 'state': state,
+             'date_deadline': fields.Datetime.now() - timedelta(days=2)}
+            for state in ('01_in_progress', '02_changes_requested', '03_approved',
+                          '04_waiting_normal', '1_done', '1_canceled')
+        ])
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        query = '?filter=mine&q=Summary%20state'
+        self.assertEqual(self._summary(query), {'total': 6, 'open': 4, 'overdue': 4, 'done': 1})
+        tasks[0].active = False
+        self.assertEqual(self._summary(query), {'total': 5, 'open': 3, 'overdue': 3, 'done': 1})
+
+    def test_summary_aggregates_only_tasks_readable_by_the_caller(self):
+        private_project = self.env['project.project'].create({
+            'name': 'Summary private', 'company_id': self.env.company.id,
+            'privacy_visibility': 'followers',
+        })
+        self.env['project.task'].create([
+            {'name': 'Visibility task assigned', 'project_id': private_project.id,
+             'user_ids': [(6, 0, [self.employee.id])],
+             'date_deadline': fields.Datetime.now() - timedelta(days=2)},
+            {'name': 'Visibility task hidden open', 'project_id': private_project.id,
+             'user_ids': [(6, 0, [])]},
+            {'name': 'Visibility task hidden done', 'project_id': private_project.id,
+             'user_ids': [(6, 0, [])], 'state': '1_done'},
+        ])
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        self.assertEqual(self._summary('?filter=all&q=Visibility%20task'),
+                         {'total': 1, 'open': 1, 'overdue': 1, 'done': 0})
+        self.assertEqual(self._summary(f'?project_id={private_project.id}'),
+                         {'total': 0, 'open': 0, 'overdue': 0, 'done': 0})
+
+    def test_summary_overdue_uses_the_callers_midnight(self):
+        self.employee.tz = 'Asia/Riyadh'
+        self.freeze_today(date(2026, 1, 2))
+        # Local Jan 2 starts at Jan 1 21:00 UTC; neither deadline is Jan 2 in UTC.
+        self.env['project.task'].create([
+            {'name': 'Summary midnight previous day', 'project_id': self.project.id,
+             'user_ids': [(4, self.employee.id)], 'date_deadline': datetime(2026, 1, 1, 20, 59, 59)},
+            {'name': 'Summary midnight today', 'project_id': self.project.id,
+             'user_ids': [(4, self.employee.id)], 'date_deadline': datetime(2026, 1, 1, 21)},
+        ])
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        self.assertEqual(self._summary('?filter=mine&q=Summary%20midnight'),
+                         {'total': 2, 'open': 2, 'overdue': 1, 'done': 0})
 
 
 @tagged('post_install', '-at_install', 'liwan')

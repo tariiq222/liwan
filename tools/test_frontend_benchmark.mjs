@@ -89,3 +89,97 @@ test('sample records API failure status without query values or request and resp
     assert.equal(closed,true)
   }
 })
+
+
+test('request budgets compare initial calls only, separating cold and warm duplicate costs', async () => {
+  const {summarizeSamples}=await import('./frontend_benchmark.mjs')
+  const common={application:'web',viewport:'desktop',route:'/tasks',run:1,documents:[{status:200,encoding:'gzip'}]}
+  const task={method:'GET',fingerprint:'tasks-filter-50'},summary={method:'GET',fingerprint:'tasks-summary'}
+  const samples=[
+    {...common,cache:'cold',version:'base',initialApiRequests:[task,task,summary],apiRequests:[task,task,summary]},
+    {...common,cache:'cold',version:'candidate',initialApiRequests:[task,summary],apiRequests:[task,summary]},
+    {...common,cache:'warm',version:'base',initialApiRequests:[task],apiRequests:[task,summary,summary]},
+    {...common,cache:'warm',version:'candidate',initialApiRequests:[task],apiRequests:[task,task,task,summary]},
+  ]
+  const result=summarizeSamples(samples)
+  const cold=result['web:desktop:/tasks:cold'].requestBudget,warm=result['web:desktop:/tasks:warm'].requestBudget
+  assert.equal(cold?.comparable,true)
+  assert.equal(cold.base.requestCount.median,3)
+  assert.equal(cold.candidate.requestCount.median,2)
+  assert.equal(cold.deltas.requestCount.median,-1)
+  assert.equal(cold.deltas.duplicateCount.median,-1)
+  assert.equal(cold.pairs[0].requests.find(row=>row.baseCount===2).candidateCount,1)
+  assert.equal(warm.base.requestCount.median,1)
+  assert.equal(warm.deltas.requestCount.median,0)
+  assert.equal(JSON.stringify(cold).includes('tasks-filter-50'),false)
+})
+
+test('request budgets guard missing, invalid and ambiguous repetitions in both directions', async () => {
+  const {summarizeSamples}=await import('./frontend_benchmark.mjs')
+  const common={application:'web',viewport:'desktop',route:'/tasks',cache:'warm',documents:[{status:200,encoding:'gzip'}],apiRequests:[],initialApiRequests:[]}
+  const samples=[
+    {...common,run:1,version:'base'},
+    {...common,run:2,version:'candidate'},
+    {...common,run:3,version:'base'}, {...common,run:3,version:'candidate',failure:{code:'timeout'}},
+    {...common,run:4,version:'base'}, {...common,run:4,version:'base'}, {...common,run:4,version:'candidate'},
+    {...common,run:5,version:'base'}, {...common,run:5,version:'candidate',initialApiRequests:undefined},
+  ]
+  const budget=summarizeSamples(samples)['web:desktop:/tasks:warm'].requestBudget
+  assert.equal(budget?.comparable,false)
+  assert.equal(budget.pairs.length,5)
+  assert.deepEqual(budget.pairs.map(pair=>pair.reasons),[
+    ['missing-candidate'],['missing-base'],['invalid-candidate'],['duplicate-base'],['missing-initial-requests-candidate'],
+  ])
+  assert.equal(budget.deltas.requestCount.n,0)
+  assert.equal(budget.deltas.requestCount.median,null)
+})
+
+test('request budgets distinguish changed queries and methods from duplicate-only savings', async () => {
+  const {summarizeSamples}=await import('./frontend_benchmark.mjs')
+  const common={application:'web',viewport:'desktop',route:'/tasks',cache:'cold',run:1,apiRequests:[],documents:[{status:200,encoding:'gzip'}]}
+  for(const request of [{method:'GET',fingerprint:'different-query'},{method:'POST',fingerprint:'same-query'}]) {
+    const budget=summarizeSamples([
+      {...common,version:'base',initialApiRequests:[{method:'GET',fingerprint:'same-query'}]},
+      {...common,version:'candidate',initialApiRequests:[request]},
+    ])['web:desktop:/tasks:cold'].requestBudget
+    assert.equal(budget?.comparable,false)
+    assert.deepEqual(budget.pairs[0].reasons,['workload-mismatch'])
+    assert.equal(budget.pairs[0].workload.baseOnly.length,1)
+    assert.equal(budget.pairs[0].workload.candidateOnly.length,1)
+    assert.equal(budget.deltas.requestCount.median,null)
+  }
+})
+
+
+test('request budgets preserve legacy captures and report increases without imposing timing gates', async () => {
+  const {summarizeSamples,reportFailed}=await import('./frontend_benchmark.mjs')
+  const common={application:'web',viewport:'desktop',route:'/tasks',cache:'cold',run:1,apiRequests:[],documents:[{status:200,encoding:'gzip'}]}
+  const samples=[
+    {...common,version:'base',readyMs:1,initialApiRequests:[{fingerprint:'legacy-query'}]},
+    {...common,version:'candidate',readyMs:99999,initialApiRequests:[{fingerprint:'legacy-query'},{fingerprint:'legacy-query'}]},
+  ]
+  const summary=summarizeSamples(samples),budget=summary['web:desktop:/tasks:cold'].requestBudget
+  assert.equal(budget.comparable,true)
+  assert.equal(budget.deltas.requestCount.median,1)
+  assert.equal(budget.deltas.duplicateCount.median,1)
+  assert.equal(reportFailed({samples,summary}),false)
+  const empty=summarizeSamples(samples.map(sample=>({...sample,initialApiRequests:[]})))['web:desktop:/tasks:cold'].requestBudget
+  assert.equal(empty.comparable,true)
+  assert.equal(empty.base.requestCount.median,0)
+  assert.equal(empty.deltas.requestCount.median,0)
+})
+
+test('request budgets reject malformed captures and exclude incompatible pairs from cost distributions', async () => {
+  const {summarizeSamples}=await import('./frontend_benchmark.mjs')
+  const common={application:'web',viewport:'desktop',route:'/tasks',cache:'cold',apiRequests:[],initialApiRequests:[],documents:[{status:200,encoding:'gzip'}]}
+  const samples=[
+    {...common,run:1,version:'base'}, {...common,run:1,version:'candidate'},
+    {...common,run:2,version:'base'}, {...common,run:2,version:'candidate',initialApiRequests:[{}]},
+    {...common,run:3,version:'base'}, {...common,run:3,version:'candidate',documents:[{status:200,encoding:'identity'}]},
+  ]
+  const budget=summarizeSamples(samples)['web:desktop:/tasks:cold'].requestBudget
+  assert.equal(budget.comparable,false)
+  assert.deepEqual(budget.pairs.map(pair=>pair.reasons),[[],['missing-initial-requests-candidate'],['compression-mismatch']])
+  assert.equal(budget.base.requestCount.n,1)
+  assert.equal(budget.deltas.requestCount.median,0)
+})
