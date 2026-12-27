@@ -4,12 +4,15 @@ import { InfiniteQueryObserver, QueryClient, QueryObserver } from '@tanstack/vue
 import type { Task, TaskDetail, TaskState } from '@liwan/contracts'
 import { ApiError } from '../useApi'
 import { projectKeys } from '../projectKeys'
-import { taskKeys, useTransitionTask, useUpdateTask, type TaskListParams } from '../useTasks'
+import { setBusQueryClient, useBus } from '../useBus'
+import { clearTaskWriteAcknowledgements, reconcileTaskWriteEvent, taskKeys, useTask, useTasks, useTransitionTask, useUpdateTask, type TaskListParams } from '../useTasks'
 
-const state = vi.hoisted(() => ({ qc: null as any, mutation: null as any, me: null as any }))
+const state = vi.hoisted(() => ({ qc: null as any, mutation: null as any, me: null as any, query: null as any }))
 vi.mock('@tanstack/vue-query', async original => ({
   ...await original<any>(), useQueryClient: () => state.qc,
   useMutation: (options: any) => { state.mutation = options; return options },
+  useQuery: (options: any) => { state.query = options; return options },
+  useInfiniteQuery: (options: any) => { state.query = options; return options },
 }))
 
 const row: Task = {
@@ -225,4 +228,108 @@ it('keeps overlapping transitions conservative and does not overwrite the newer 
   await succeed(m, first)
   expect(state.qc.getQueryState(key).isInvalidated).toBe(true)
   expect(state.qc.getQueryData(taskKeys.detail(1))?.state).not.toBe('changes_requested')
+})
+
+it('preserves the age of an inactive list after replacing one confirmed row', async () => {
+  seed(); const data = state.qc.getQueryData(key)
+  state.qc.setQueryData(key, data, { updatedAt: 1000 })
+  const m = transition(), ctx = await begin(m)
+  await succeed(m, ctx)
+  expect(state.qc.getQueryState(key).dataUpdatedAt).toBe(1000)
+})
+
+it.each(['patch first', 'transition first'])('reconciles overlapping PATCH and transition after both responses (%s)', async order => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress' }))
+  const server = detail({ name: 'Renamed' })
+  const serverRow = { ...row, name: 'Renamed', state: server.state, allowed_transitions: server.allowed_transitions }
+  vi.stubGlobal('computed', (await import('vue')).computed)
+  vi.stubGlobal('useApi', () => ({ $api: vi.fn(async (path: string) => path === '/api/v1/tasks' ? { items: [serverRow], total: 1 } : server) }))
+  // Real query functions preserve pending edit overlays during fallback reads.
+  useTasks(ref({ closed: false })); const listQuery = state.query
+  useTask(ref(1)); const detailQuery = state.query
+  const listRead = vi.fn(async (context: any) => ({ pages: [await listQuery.queryFn({ ...context, pageParam: 0 })], pageParams: [0] }))
+  stops.push(new QueryObserver(state.qc, { queryKey: key, staleTime: Infinity, queryFn: listRead }).subscribe(() => {}))
+  stops.push(new QueryObserver(state.qc, { queryKey: taskKeys.detail(1), staleTime: Infinity, queryFn: detailQuery.queryFn }).subscribe(() => {}))
+  useUpdateTask(); const patch = state.mutation, input = { id: 1, patch: { name: 'Renamed' } }, edit = await patch.onMutate(input)
+  const m = transition(), ctx = await begin(m)
+  const finishPatch = async () => {
+    const stale = detail({ name: 'Renamed', state: 'in_progress', updated_at: '2026-12-27T00:00:00.000000Z' })
+    patch.onSuccess(stale, input, edit); patch.onSettled(stale, null, input, edit)
+    await Promise.resolve(); await Promise.resolve()
+  }
+  if (order === 'patch first') await finishPatch()
+  await succeed(m, ctx)
+  await vi.waitFor(() => expect(state.qc.getQueryData(taskKeys.detail(1)).state).toBe('changes_requested'))
+  if (order === 'transition first') await finishPatch()
+  await vi.waitFor(() => {
+    expect(state.qc.getQueryData(taskKeys.detail(1)).state).toBe('changes_requested')
+    expect(state.qc.getQueryData(key).pages[0].items[0].state).toBe('changes_requested')
+  })
+})
+
+const stateEvent = () => ({ id: 1, event: 'updated', source: 'write', updated_at: detail().updated_at, changed_fields: ['state', 'date_last_stage_update'] })
+it.each(['before', 'after'])('acknowledges only the reconciled exact state write event arriving %s the response', async when => {
+  seed(undefined, row, 3)
+  const m = transition(), ctx = await begin(m)
+  let result: Promise<boolean> | undefined
+  if (when === 'before') result = reconcileTaskWriteEvent(state.qc, stateEvent())
+  await succeed(m, ctx)
+  await expect(result ?? reconcileTaskWriteEvent(state.qc, stateEvent())).resolves.toBe(true)
+  await expect(reconcileTaskWriteEvent(state.qc, stateEvent())).resolves.toBe(false)
+})
+it.each([
+  { changed_fields: ['state', 'name'] }, { changed_fields: ['state', 'project_id'] },
+  { changed_fields: ['date_last_stage_update'] }, { source: undefined },
+  { updated_at: '2026-12-27T00:00:00.000002Z' },
+])('keeps mixed, remote and unknown events conservative %j', async change => {
+  seed(); const m = transition(), ctx = await begin(m); await succeed(m, ctx)
+  await expect(reconcileTaskWriteEvent(state.qc, { ...stateEvent(), ...change })).resolves.toBe(false)
+})
+it('cannot register a transition acknowledgement across socket generation cleanup', async () => {
+  seed(); const m = transition(), ctx = await begin(m)
+  clearTaskWriteAcknowledgements(state.qc)
+  await succeed(m, ctx)
+  await expect(reconcileTaskWriteEvent(state.qc, stateEvent())).resolves.toBe(false)
+})
+it.each(['before', 'after'])('does not replay three pages for the real own bus event %s the response', async when => {
+  seed(undefined, row, 3)
+  let socket: any
+  vi.stubGlobal('useRuntimeConfig', () => ({ public: { wsUrl: '' } }))
+  vi.stubGlobal('location', { protocol: 'https:', host: 'test' })
+  vi.stubGlobal('$fetch', vi.fn(async () => ({ result: { websocket_worker_version: '19.0-2' } })))
+  vi.stubGlobal('WebSocket', class { constructor() { socket = this }; send() {}; close() {} })
+  setBusQueryClient(state.qc); await useBus().connect(); socket.onopen?.()
+  const reads = vi.fn(async () => ({ items: [row], total: 150 }))
+  stops.push(new InfiniteQueryObserver(state.qc, { queryKey: key, staleTime: Infinity, initialPageParam: 0, queryFn: reads, getNextPageParam: () => undefined }).subscribe(() => {}))
+  const send = () => socket.onmessage({ data: JSON.stringify([{ id: 1, message: { type: 'liwan/task', payload: stateEvent() } }]) })
+  try {
+    const m = transition(), ctx = await begin(m)
+    if (when === 'before') send()
+    await succeed(m, ctx)
+    if (when === 'after') send()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(reads).not.toHaveBeenCalled()
+    expect(state.qc.getQueryData(key).pages[0].items[0].state).toBe('changes_requested')
+  } finally { useBus().disconnect() }
+})
+
+it('cannot acknowledge a transition whose required summary reconciliation failed', async () => {
+  seed()
+  const summaryKey = taskKeys.summary({ closed: false })
+  state.qc.setQueryData(summaryKey, { total: 50, open: 50, overdue: 0, done: 0 })
+  stops.push(new QueryObserver(state.qc, { queryKey: summaryKey, staleTime: Infinity, retry: false,
+    queryFn: async () => { throw new Error('offline') } }).subscribe(() => {}))
+  const m = transition(), ctx = await begin(m)
+  await succeed(m, ctx)
+  await expect(reconcileTaskWriteEvent(state.qc, stateEvent())).resolves.toBe(false)
+})
+it.each([
+  { before: row, state: 'done', result: detail({ state: 'done', is_closed: true }) },
+  { before: { ...row, state: 'done', is_closed: true }, state: 'in_progress', result: detail({ state: 'in_progress' }) },
+
+])('rereads real closed-boundary transition to $state', async ({ before, state: requestedState, result }) => {
+  const queryKey = seed({ closed: before.is_closed }, before as Task)
+  const m = transition(), input = { id: 1, state: requestedState as TaskState }, ctx = await begin(m, input)
+  await succeed(m, ctx, result, input)
+  expect(state.qc.getQueryState(queryKey).isInvalidated).toBe(true)
 })
