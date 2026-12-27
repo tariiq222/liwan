@@ -6,7 +6,7 @@ import { invoiceLineQuantities, type InvoiceLineView } from './invoiceLines'
 type Translate = (key: string) => string
 
 /** The invoice's lines and totals as SharedInvoiceLines draws them: list lines (× quantity · free · paid), the "not official" notice and the totals. */
-export function invoiceLinesView(invoice: Invoice, t: Translate, locale: string) {
+export function invoiceLinesView(invoice: Invoice, t: Translate, locale: string, layout: 'list' | 'table' = 'list') {
   const money = (value: Invoice['total']) => formatCommercialMoney(value, locale)
   const lines: InvoiceLineView[] = invoice.lines.map((line) => {
     const q = invoiceLineQuantities(line)
@@ -15,9 +15,9 @@ export function invoiceLinesView(invoice: Invoice, t: Translate, locale: string)
       // Metered quantities are UI labels, not stored descriptions; the priced revision names the rest.
       description: line.kind === 'users' ? t('commercial.invoice.users') : line.kind === 'storage' ? t('commercial.invoice.storage') : line.description,
       cells: [
-        { key: 'quantity', label: '', value: `× ${line.quantity}` },
-        ...(q.free === null ? [] : [
-          { key: 'free', label: t('commercial.invoice.free'), value: String(q.free) },
+        { key: 'quantity', label: layout === 'table' ? t('commercial.invoice.quantity') : '', value: layout === 'table' ? String(line.quantity) : `× ${line.quantity}` },
+        ...(q.free === null && layout === 'list' ? [] : [
+          { key: 'free', label: t('commercial.invoice.free'), value: q.free === null ? '—' : String(q.free) },
           { key: 'paid', label: t('commercial.invoice.paidQty'), value: String(q.paid) },
         ]),
       ],
