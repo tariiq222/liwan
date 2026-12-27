@@ -14,6 +14,9 @@ const grant = {
   password: 'fake-session', expiresInSeconds: 60, iceServers: [],
 }
 
+// This harness is its own server: the app's Origin header from the shared config makes Chromium refuse its script request.
+test.use({ extraHTTPHeaders: {} })
+
 test.beforeAll(async () => {
   const phonePath = fileURLToPath(new URL('../app/composables/useSoftphone.ts', import.meta.url))
   const result = await build({
@@ -38,15 +41,11 @@ test.beforeAll(async () => {
             return session
           }
         }
-        window.startPhone = async (userId, companyId = 1, blockedStorage = false) => {
+        window.startPhone = async (userId, companyId = 1) => {
           window.fakeCalls = 0
           const scope = userId + ':' + companyId
           window.phone = useSoftphone({
             identity: { userId, companyId },
-            storage: blockedStorage ? {
-              getItem() { throw new Error('storage blocked') },
-              setItem() { throw new Error('storage blocked') }, removeItem() {},
-            } : null,
             heartbeatMs: 40,
             ringtone: { start() {}, stop() {} },
             loadLibrary: async () => ({ WebSocketInterface: class {}, UA }),
@@ -91,13 +90,13 @@ test.afterAll(async () => {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
 })
 
-test('one registration for simultaneous tabs despite blocked storage; commands, close failover and identity isolation', async ({ context }) => {
+test('one registration for simultaneous tabs; commands, close failover and identity isolation', async ({ context }) => {
   const a = await context.newPage()
   const b = await context.newPage()
   await Promise.all([a.goto(origin), b.goto(origin)])
   await Promise.all([
-    a.evaluate(() => (window as any).startPhone(7, 1, true)),
-    b.evaluate(() => (window as any).startPhone(7, 1, true)),
+    a.evaluate(() => (window as any).startPhone(7)),
+    b.evaluate(() => (window as any).startPhone(7)),
   ])
   expect(requests.get('7:1')).toBe(1)
   const leader = await a.evaluate(() => (window as any).phone.state.isLeader) ? a : b
@@ -138,4 +137,47 @@ test('closing leader while its first registration is pending lets the follower r
   expect(await b.evaluate(() => (window as any).phone.state.isLeader)).toBe(true)
   expect(requests.get('99:1')).toBe(2)
   delayed.get('99:1')?.end(JSON.stringify(grant))
+})
+
+test('a frozen leader is replaced and steps down when it wakes', async ({ context }) => {
+  const a = await context.newPage()
+  const b = await context.newPage()
+  await Promise.all([a.goto(origin), b.goto(origin)])
+  await a.evaluate(() => (window as any).startPhone(55))
+  await b.evaluate(() => (window as any).startPhone(55))
+  expect(await a.evaluate(() => (window as any).phone.state.isLeader)).toBe(true)
+
+  const frozen = a.evaluate(() => {
+    const until = Date.now() + 4_000
+    while (Date.now() < until);
+  })
+  await expect.poll(() => b.evaluate(() => (window as any).phone.state.isLeader)).toBe(true)
+  await expect.poll(() => b.evaluate(() => (window as any).phone.state.phase)).toBe('registered')
+  await frozen
+  await expect.poll(() => a.evaluate(() => (window as any).phone.state.isLeader)).toBe(false)
+  expect(await b.evaluate(() => (window as any).phone.state.isLeader)).toBe(true)
+  expect(requests.get('55:1')).toBe(2)
+})
+
+test('without Web Locks, simultaneous tabs elect one leader over the channel and fail over on close', async ({ context }) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+  })
+  const a = await context.newPage()
+  const b = await context.newPage()
+  await Promise.all([a.goto(origin), b.goto(origin)])
+  await Promise.all([
+    a.evaluate(() => (window as any).startPhone(101)),
+    b.evaluate(() => (window as any).startPhone(101)),
+  ])
+  expect(requests.get('101:1')).toBe(1)
+  const leader = await a.evaluate(() => (window as any).phone.state.isLeader) ? a : b
+  const follower = leader === a ? b : a
+  expect(await follower.evaluate(() => (window as any).phone.state.isLeader)).toBe(false)
+  await expect.poll(() => follower.evaluate(() => (window as any).phone.state.phase)).toBe('registered')
+
+  await leader.close()
+  await expect.poll(() => follower.evaluate(() => (window as any).phone.state.isLeader)).toBe(true)
+  await expect.poll(() => follower.evaluate(() => (window as any).phone.state.phase)).toBe('registered')
+  expect(requests.get('101:1')).toBe(2)
 })

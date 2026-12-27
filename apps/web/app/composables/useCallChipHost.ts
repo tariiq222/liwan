@@ -53,12 +53,14 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
     const { me } = useMe()
     const { can } = useAccess()
     const route = useRoute()
+    const toast = useToast()
     return {
       $api,
       t: (key, params) => (params ? t(key, params) : t(key)),
       me,
       can,
       currentPath: () => route.fullPath,
+      notifyError: title => { toast.add({ title, color: 'error' }) },
     }
   })()
 

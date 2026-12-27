@@ -1,10 +1,11 @@
-/** Exclusive phone ownership and same-identity tab messaging. SIP stays in useSoftphone. */
-export interface PhoneStorage {
-  getItem: (key: string) => string | null
-  setItem: (key: string, value: string) => void
-  removeItem: (key: string) => void
-}
-
+/**
+ * Elects the one browser tab that owns the phone of an identity; SIP itself stays in useSoftphone.
+ *
+ * With Web Locks the browser grants ownership: followers queue for the lock and get it as soon as the leader's tab
+ * closes or crashes. Without them (an insecure origin) tabs elect a leader over the channel. Either way followers ping
+ * the leader, and a leader that stays silent is replaced. A browser with neither has no peers to coordinate with, so its
+ * tab leads alone.
+ */
 export interface PhoneChannel {
   postMessage: (message: unknown) => void
   close: () => void
@@ -12,194 +13,246 @@ export interface PhoneChannel {
   removeEventListener: (type: 'message', listener: (event: { data: unknown }) => void) => void
 }
 
-export interface PhoneLocks {
-  request: (name: string, options: { mode: 'exclusive'; ifAvailable: true }, callback: (lock: object | null) => Promise<void>) => Promise<void>
+interface PhoneLockOptions {
+  mode: 'exclusive'
+  ifAvailable?: boolean
+  steal?: boolean
+  signal?: AbortSignal
 }
 
-interface Lease { tabId: string; expiresAt: number }
+export interface PhoneLocks {
+  request: (name: string, options: PhoneLockOptions, callback: (lock: object | null) => Promise<void>) => Promise<void>
+}
+
+/** `claim`: a candidate asks for objections. `ping`: a follower checks the leader. `leader`: the answer to both. */
+type LeadershipMessage =
+  | { type: 'claim' | 'ping' | 'leader-released'; tabId: string }
+  | { type: 'leader'; tabId: string; since: number; onCall: boolean }
 
 interface LeadershipOptions {
   scope: string
   tabId: string
-  storage: PhoneStorage | null
   locks: PhoneLocks | null
   createChannel: (name: string) => PhoneChannel | null
   now: () => number
-  leaseTtlMs: number
   heartbeatMs: number
+  /** This tab's view of the phone: its own call when it leads, the leader's mirrored call when it follows. */
+  isOnCall: () => boolean
   onLeader: () => Promise<void>
   onFollower: () => void
   onUnavailable: () => void
   onMessage: (event: { data: unknown }) => void
 }
 
+type Role = 'joining' | 'following' | 'leading' | 'unavailable' | 'stopped'
+
+/** How long a candidate waits for objections. Answers are message events, which hidden tabs handle without throttling. */
+const CLAIM_WINDOW_MS = 1_500
+/** Unanswered pings after which a leader counts as frozen. Counted, not timed, because hidden tabs throttle timers. */
+const SILENT_PINGS = 2
+/** A busy tab still carries its call's audio, so replacing it during a call needs much longer silence. */
+const SILENT_PINGS_ON_CALL = 15
+
 export function createPhoneLeadership(options: LeadershipOptions) {
-  const { tabId, scope, storage, locks, now } = options
-  const leaseKey = `liwan-softphone-leader:${scope}`
+  const { tabId, locks, now } = options
+  const lockName = `liwan-softphone-leader:${options.scope}`
+  let role: Role = 'joining'
   let channel: PhoneChannel | null = null
-  let timer: ReturnType<typeof setInterval> | null = null
-  let leaseFailureTimer: ReturnType<typeof setTimeout> | null = null
-  let leaseExpiresAt = 0
-  let blocked = false
-  let active = false
-  let leader = false
+  let heartbeat: ReturnType<typeof setInterval> | null = null
+  let since = 0
+  let unansweredPings = 0
   let claiming: Promise<void> | null = null
+  let endCandidacy: ((won: boolean) => void) | null = null
+  let queuedRequest: AbortController | null = null
   let releaseLock: (() => void) | null = null
+
+  // Closures change the role across awaits; reading it through a call keeps TypeScript from narrowing it.
+  const is = (expected: Role) => role === expected
 
   function post(message: unknown) {
     try { channel?.postMessage(message) } catch {
-      // Polling still detects a closed leader; never grant ownership from a message.
+      // A message that cannot leave this tab reads as silence on the other side, which the pings already handle.
     }
   }
 
-  function readLease(): Lease | null {
-    if (!storage) throw new Error('Phone coordination storage unavailable')
-    const raw = storage.getItem(leaseKey)
-    if (!raw) return null
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object'
-      || !('tabId' in parsed) || typeof parsed.tabId !== 'string'
-      || !('expiresAt' in parsed) || typeof parsed.expiresAt !== 'number' || !Number.isFinite(parsed.expiresAt)) {
-      throw new Error('Invalid phone coordination lease')
-    }
-    return { tabId: parsed.tabId, expiresAt: parsed.expiresAt }
+  function send(message: LeadershipMessage) {
+    post(message)
   }
 
-  function writeLease() {
-    if (!storage) throw new Error('Phone coordination storage unavailable')
-    storage.setItem(leaseKey, JSON.stringify({ tabId, expiresAt: now() + options.leaseTtlMs }))
-    const confirmed = readLease()
-    if (confirmed?.tabId !== tabId) return false
-    leaseExpiresAt = confirmed.expiresAt
-    if (leaseFailureTimer) clearTimeout(leaseFailureTimer)
-    leaseFailureTimer = null
-    return true
+  function announce() {
+    send({ type: 'leader', tabId, since, onCall: options.isOnCall() })
   }
 
-  function unavailable() {
-    if (!active) return
-    blocked = true
-    leader = false
-    if (timer) clearInterval(timer)
-    timer = null
-    if (leaseFailureTimer) clearTimeout(leaseFailureTimer)
-    leaseFailureTimer = null
-    options.onUnavailable()
-  }
-
-  function follow() {
-    leader = false
-    if (leaseFailureTimer) clearTimeout(leaseFailureTimer)
-    leaseFailureTimer = null
-    options.onFollower()
-    post({ type: 'state-request', tabId })
-  }
-
-  async function claimWithStorage() {
-    const existing = readLease()
-    if (existing && existing.tabId !== tabId && existing.expiresAt > now()) {
-      follow()
-      return
-    }
-    if (!writeLease()) { follow(); return }
-    // Recheck after other contenders have run, before any credential-rotating POST.
-    await Promise.resolve()
-    if (!active) return
-    if (readLease()?.tabId !== tabId) { follow(); return }
-    leader = true
+  async function lead() {
+    role = 'leading'
+    since = now()
+    endCandidacy?.(false)
+    announce()
     await options.onLeader()
   }
 
-  function claimWithLock(): Promise<void> {
-    return new Promise((resolve) => {
-      // Do not await request: its callback retains the exclusive lock for the entire leader lifetime.
-      void locks!.request(leaseKey, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
-        if (!active) { resolve(); return }
-        if (!lock) { follow(); resolve(); return }
-        leader = true
+  function follow() {
+    if (is('following')) return
+    role = 'following'
+    unansweredPings = 0
+    options.onFollower()
+    if (locks) queueForLock()
+  }
+
+  function becomeUnavailable() {
+    if (is('stopped')) return
+    role = 'unavailable'
+    options.onUnavailable()
+  }
+
+  function queueForLock() {
+    queuedRequest = new AbortController()
+    void holdLock({ signal: queuedRequest.signal })
+  }
+
+  /** Holds the lock for as long as this tab leads. Settles once the tab leads, or once it is known that it does not. */
+  function holdLock(request: Omit<PhoneLockOptions, 'mode'>): Promise<void> {
+    return new Promise((settle) => {
+      let granted = false
+      const onGrant = async (lock: object | null) => {
+        if (is('stopped')) return
+        if (!lock) { follow(); return }
+        granted = true
         const held = new Promise<void>((release) => { releaseLock = release })
-        try {
-          await Promise.race([options.onLeader(), held])
-          resolve()
-          await held
-        } finally {
-          releaseLock = null
-          resolve()
-        }
-      }).catch(() => { unavailable(); resolve() })
+        await Promise.race([lead(), held])
+        settle()
+        await held
+      }
+      Promise.resolve()
+        .then(() => locks!.request(lockName, { mode: 'exclusive', ...request }, onGrant))
+        .catch(() => {
+          if (is('stopped') || request.signal?.aborted) return
+          // A granted request rejects when another tab took the lock while this one was frozen.
+          if (granted) follow()
+          else becomeUnavailable()
+        })
+        .finally(settle)
     })
   }
 
-  function claim(): Promise<void> {
-    if (!active || leader) return Promise.resolve()
-    if (claiming) return claiming
-    blocked = false
-    monitor()
-    const next = (locks ? claimWithLock() : claimWithStorage()).catch(unavailable)
-    claiming = next.finally(() => { claiming = null })
+  /** Resolves true when no leader and no candidate with a smaller tab id answered within the claim window. */
+  function winElection(): Promise<boolean> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout>
+      endCandidacy = (won) => {
+        clearTimeout(timer)
+        endCandidacy = null
+        resolve(won)
+      }
+      const openRound = (isSecondRound: boolean) => {
+        send({ type: 'claim', tabId })
+        const deadline = now() + CLAIM_WINDOW_MS
+        timer = setTimeout(() => {
+          // A late timer means this tab was blocked and may hold unread objections: ask once more while awake.
+          const wasBlocked = now() > deadline + CLAIM_WINDOW_MS
+          if (wasBlocked && !isSecondRound) openRound(true)
+          else endCandidacy?.(true)
+        }, CLAIM_WINDOW_MS)
+      }
+      openRound(false)
+    })
+  }
+
+  function claimOnce(attempt: () => Promise<void>): Promise<void> {
+    claiming ??= attempt().finally(() => { claiming = null })
     return claiming
   }
 
+  async function join() {
+    if (locks) { await holdLock({ ifAvailable: true }); return }
+    if (!channel || await winElection()) await lead()
+    else if (!is('stopped')) follow()
+  }
+
+  async function replaceSilentLeader() {
+    if (!await winElection()) return
+    if (!locks) { await lead(); return }
+    queuedRequest?.abort()
+    await holdLock({ steal: true })
+  }
+
+  function claim(): Promise<void> {
+    if (is('stopped') || is('leading')) return Promise.resolve()
+    return claimOnce(join)
+  }
+
+  function beat() {
+    if (is('leading')) { announce(); return }
+    if (!is('following') || claiming || !channel) return
+    if (unansweredPings >= (options.isOnCall() ? SILENT_PINGS_ON_CALL : SILENT_PINGS)) {
+      void claimOnce(replaceSilentLeader)
+      return
+    }
+    unansweredPings += 1
+    send({ type: 'ping', tabId })
+  }
+
+  /** Two leaders can meet only without Web Locks, when a frozen one wakes: the call wins, then the newer leader. */
+  function outranks(rival: { tabId: string; since: number; onCall: boolean }) {
+    const onCall = options.isOnCall()
+    if (onCall !== rival.onCall) return onCall
+    if (since !== rival.since) return since > rival.since
+    return tabId < rival.tabId
+  }
+
+  function onLeaderHeard(rival: { tabId: string; since: number; onCall: boolean }) {
+    if (is('leading')) {
+      if (locks) return
+      if (outranks(rival)) announce()
+      else follow()
+      return
+    }
+    unansweredPings = 0
+    endCandidacy?.(false)
+  }
+
+  function onClaimHeard(candidateId: string) {
+    if (is('leading')) { announce(); return }
+    if (!endCandidacy) return
+    if (tabId < candidateId) { send({ type: 'claim', tabId }); return }
+    unansweredPings = 0
+    endCandidacy(false)
+  }
+
   function onMessage(event: { data: unknown }) {
-    if (!active) return
-    const message = event.data as { type?: string; tabId?: string } | null
-    if (!message || message.tabId === tabId) return
-    options.onMessage(event)
-    if (message.type === 'leader-released' && active && !leader) void claim()
+    const message = event.data as LeadershipMessage | null
+    if (is('stopped') || !message || message.tabId === tabId) return
+    switch (message.type) {
+      case 'leader': onLeaderHeard(message); return
+      case 'claim': onClaimHeard(message.tabId); return
+      case 'ping': if (is('leading')) announce(); return
+      // With Web Locks the queued request already receives the released lock.
+      case 'leader-released': if (!locks && is('following')) void claim(); return
+      default: options.onMessage(event)
+    }
   }
 
   async function start() {
-    if (active) return claim()
-    active = true
-    try { channel = options.createChannel(`liwan-softphone:${scope}`) } catch { channel = null }
-    channel?.addEventListener('message', onMessage)
+    if (!heartbeat) {
+      channel = options.createChannel(`liwan-softphone:${options.scope}`)
+      channel?.addEventListener('message', onMessage)
+      heartbeat = setInterval(beat, options.heartbeatMs)
+    }
     await claim()
   }
 
-  function monitor() {
-    if (timer || !active || blocked) return
-    timer = setInterval(() => {
-      if (!active) return
-      if (!leader) { void claim(); return }
-      if (locks) return
-      try {
-        const lease = readLease()
-        if (lease && lease.tabId !== tabId && lease.expiresAt > now()) {
-          follow()
-        } else if (!writeLease()) {
-          follow()
-        }
-      } catch {
-        // Keep a healthy call through a transient error, but never outlive the last confirmed lease.
-        if (leaseExpiresAt <= now()) { unavailable(); return }
-        if (!leaseFailureTimer) leaseFailureTimer = setTimeout(unavailable, leaseExpiresAt - now())
-      }
-    }, options.heartbeatMs)
-  }
-
   function stop(notify: boolean) {
-    active = false
-    if (timer) clearInterval(timer)
-    timer = null
-    if (leaseFailureTimer) clearTimeout(leaseFailureTimer)
-    leaseFailureTimer = null
-    const wasLeader = leader
-    leader = false
+    const wasLeading = is('leading')
+    role = 'stopped'
+    if (heartbeat) clearInterval(heartbeat)
+    endCandidacy?.(false)
+    queuedRequest?.abort()
     releaseLock?.()
-    if (wasLeader && !locks) {
-      try {
-        if (readLease()?.tabId === tabId) storage?.removeItem(leaseKey)
-      } catch {
-        // An unreadable lease must expire; never remove another tab's lease.
-      }
-    }
-    if (wasLeader && notify) post({ type: 'leader-released', tabId })
+    if (wasLeading && notify) send({ type: 'leader-released', tabId })
     channel?.removeEventListener('message', onMessage)
-    try { channel?.close() } catch {
-      // Ownership and its timers have already been released even if the browser channel is gone.
-    }
+    channel?.close()
     channel = null
   }
 
-  return { start, claim, stop, post, isUnavailable: () => blocked }
+  return { start, claim, stop, post, isUnavailable: () => is('unavailable') }
 }

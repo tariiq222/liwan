@@ -1,7 +1,7 @@
 import { computed, getCurrentInstance, onBeforeUnmount, reactive } from 'vue'
 import { TelephonySessionSchema, type TelephonySession } from '@liwan/contracts'
 import type { ZodType } from 'zod'
-import { createPhoneLeadership, type PhoneChannel, type PhoneLocks, type PhoneStorage } from './telephony/phoneLeadership'
+import { createPhoneLeadership, type PhoneChannel, type PhoneLocks } from './telephony/phoneLeadership'
 
 /**
  * The softphone: the one place the browser talks to Asterisk (design D3, 4.1, 4.2).
@@ -9,7 +9,8 @@ import { createPhoneLeadership, type PhoneChannel, type PhoneLocks, type PhoneSt
  * The phone holds no credential of its own. Only the single elected leader tab per `(userId, companyId)` asks Odoo for
  * a short-lived SIP session (`POST /api/v1/telephony/session`), opens the JsSIP WebSocket, attaches remote audio and
  * ringtone, and renews credentials before expiry. Follower tabs mirror the leader's state over `BroadcastChannel` and
- * forward every user command to the leader, claiming leadership automatically if the leader tab closes or expires.
+ * forward every user command to the leader, which confirms it; an unconfirmed command is reported to the user. A
+ * follower takes over when the leader tab closes, crashes or freezes (`telephony/phoneLeadership.ts`).
  */
 
 export type PhonePhase = 'idle' | 'connecting' | 'registered' | 'ringing' | 'calling' | 'in-call' | 'failed'
@@ -46,9 +47,6 @@ export interface SoftphoneIdentity {
   companyId: number
 }
 
-export type BroadcastChannelLike = PhoneChannel
-export type StorageLike = PhoneStorage
-
 export interface AudioSinkLike {
   autoplay: boolean
   srcObject: unknown
@@ -67,19 +65,25 @@ export interface SoftphoneApi {
   ): Promise<T>
 }
 
+/** The page leaves (closed, navigated away or kept in the back/forward cache) and may return from that cache. */
+export interface PageLifecycleHandlers {
+  onLeave: () => void
+  onRestore: () => void
+}
+
 export interface SoftphoneOptions {
   $api?: SoftphoneApi
   identity?: SoftphoneIdentity | (() => SoftphoneIdentity | null)
   loadLibrary?: () => Promise<any>
-  createChannel?: (name: string) => BroadcastChannelLike | null
-  storage?: StorageLike | null
+  createChannel?: (name: string) => PhoneChannel | null
   locks?: PhoneLocks | null
   now?: () => number
   tabId?: string
   createAudio?: () => AudioSinkLike | null
   ringtone?: RingtonePlayer
-  registerUnload?: (handler: () => void) => () => void
-  leaseTtlMs?: number
+  registerPageLifecycle?: (handlers: PageLifecycleHandlers) => () => void
+  /** A command this tab sent to the leader tab was refused, or no leader confirmed it in time. */
+  onCommandRefused?: () => void
   heartbeatMs?: number
   revokeTimeoutMs?: number
 }
@@ -90,9 +94,9 @@ export type DialTargetResult =
 
 export type DialActionError = 'empty' | 'invalid' | 'unavailable' | null
 
-const LEASE_TTL_MS = 10_000
 const HEARTBEAT_MS = 4_000
 const REVOKE_TIMEOUT_MS = 2_000
+const COMMAND_TIMEOUT_MS = 2_000
 const MIN_RENEWAL_MS = 15_000
 const MIN_RECONNECT_RENEWAL_MS = 1_000
 const RENEWAL_LEAD_SECONDS = 20
@@ -211,13 +215,15 @@ function createWebAudioRingtone(): RingtonePlayer {
   }
 }
 
-interface ChannelMessage {
-  type: 'state' | 'state-request' | 'cmd' | 'leader-released' | 'teardown'
-  tabId: string
-  state?: Omit<PhoneState, 'isLeader'>
-  action?: 'answer' | 'reject' | 'hangUp' | 'call' | 'toggleMute' | 'toggleHold' | 'transfer' | 'sendDtmf' | 'retry'
-  arg?: string
-}
+type PhoneCommand = 'answer' | 'reject' | 'hangUp' | 'call' | 'toggleMute' | 'toggleHold' | 'transfer' | 'sendDtmf' | 'retry'
+
+type ChannelMessage = { tabId: string } & (
+  | { type: 'state'; state: Omit<PhoneState, 'isLeader'> }
+  | { type: 'state-request' | 'teardown' }
+  /** `expiresAt` keeps a leader that was frozen from acting on a command its user has already been told was lost. */
+  | { type: 'cmd'; commandId: string; expiresAt: number; action: PhoneCommand; arg?: string }
+  | { type: 'cmd-result'; commandId: string; accepted: boolean }
+)
 
 function isNotFoundError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
@@ -225,29 +231,22 @@ function isNotFoundError(error: unknown): boolean {
   return e.status === 404 || e.statusCode === 404
 }
 
-function defaultTabId(): string {
+function uniqueId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 export function useSoftphone(options: SoftphoneOptions = {}) {
   const $api: SoftphoneApi = options.$api ?? useApi().$api
   const now = options.now ?? (() => Date.now())
-  const tabId = options.tabId ?? defaultTabId()
-  const leaseTtlMs = options.leaseTtlMs ?? LEASE_TTL_MS
+  const tabId = options.tabId ?? uniqueId()
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS
   const revokeTimeoutMs = options.revokeTimeoutMs ?? REVOKE_TIMEOUT_MS
   const ringtone = options.ringtone ?? createWebAudioRingtone()
 
-  let storage: StorageLike | null = options.storage ?? null
-  if (!('storage' in options)) {
-    try { storage = typeof localStorage !== 'undefined' ? localStorage : null } catch {
-      // Web Locks can still coordinate when browser storage is blocked.
-    }
-  }
   const locks = 'locks' in options ? options.locks ?? null : (typeof window !== 'undefined' ? window.navigator.locks ?? null : null)
 
-  const createChannel = options.createChannel ?? ((name: string): BroadcastChannelLike | null => {
+  const createChannel = options.createChannel ?? ((name: string): PhoneChannel | null => {
     if (typeof BroadcastChannel === 'undefined') return null
     try { return new BroadcastChannel(name) } catch { return null }
   })
@@ -265,13 +264,15 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
     return (module as any).default ?? module
   })
 
-  const registerUnload = options.registerUnload ?? ((handler: () => void) => {
+  const registerPageLifecycle = options.registerPageLifecycle ?? ((handlers: PageLifecycleHandlers) => {
     if (typeof window === 'undefined') return () => {}
-    window.addEventListener('beforeunload', handler)
-    window.addEventListener('pagehide', handler)
+    // `beforeunload` is not used: it is unreliable, and the user can cancel it and keep the tab.
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) handlers.onRestore() }
+    window.addEventListener('pagehide', handlers.onLeave)
+    window.addEventListener('pageshow', onPageShow)
     return () => {
-      window.removeEventListener('beforeunload', handler)
-      window.removeEventListener('pagehide', handler)
+      window.removeEventListener('pagehide', handlers.onLeave)
+      window.removeEventListener('pageshow', onPageShow)
     }
   })
 
@@ -300,7 +301,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
   let coordinationScope: string | null = null
   let renewalTimer: ReturnType<typeof setTimeout> | null = null
   let remoteAudio: AudioSinkLike | null = null
-  let unregisterUnload: (() => void) | null = null
+  let unregisterPageLifecycle: (() => void) | null = null
   let localTerminating = false
   let stopped = false
   let hadGrantedSession = false
@@ -308,6 +309,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
   let renewGeneration = 0
   let grantRequest: AbortController | null = null
   const attachedSessions = new WeakSet<object>()
+  const pendingCommands = new Map<string, ReturnType<typeof setTimeout>>()
 
   function resolveIdentity(): SoftphoneIdentity | null {
     if (typeof options.identity === 'function') return options.identity()
@@ -670,7 +672,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function onChannelMessage(event: { data: unknown }) {
     if (stopped) return
-    const msg = event?.data as ChannelMessage | undefined
+    const msg = event.data as ChannelMessage | null
     if (!msg || typeof msg !== 'object' || msg.tabId === tabId) return
 
     if (msg.type === 'teardown') {
@@ -678,28 +680,56 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
       return
     }
 
+    if (msg.type === 'cmd-result') {
+      settleCommand(msg.commandId, msg.accepted)
+      return
+    }
+
     if (state.isLeader) {
-      if (msg.type === 'state-request') {
-        broadcastState()
-      } else if (msg.type === 'cmd' && msg.action) {
-        if (msg.action === 'answer') answer()
-        else if (msg.action === 'reject') reject()
-        else if (msg.action === 'hangUp') hangUp()
-        else if (msg.action === 'call' && msg.arg) call(msg.arg)
-        else if (msg.action === 'toggleMute') toggleMute()
-        else if (msg.action === 'toggleHold') toggleHold()
-        else if (msg.action === 'transfer' && msg.arg) transfer(msg.arg)
-        else if (msg.action === 'sendDtmf' && msg.arg) sendDtmf(msg.arg)
-        else if (msg.action === 'retry') void retry()
+      if (msg.type === 'state-request') broadcastState()
+      else if (msg.type === 'cmd' && now() <= msg.expiresAt) {
+        broadcast({ type: 'cmd-result', tabId, commandId: msg.commandId, accepted: runCommand(msg.action, msg.arg ?? '') })
       }
       return
     }
 
     // Follower handling
-    if (msg.type === 'state' && msg.state) {
+    if (msg.type === 'state') {
       Object.assign(state, msg.state)
       state.isLeader = false
     }
+  }
+
+  /** Runs a follower's command in the leader tab. False when the phone was not in a state to carry it out. */
+  function runCommand(action: PhoneCommand, arg: string): boolean {
+    switch (action) {
+      case 'call': return call(arg) === null
+      case 'transfer': return transfer(arg) === null
+      case 'retry': void retry(); return true
+      // The call may already be over, which is what these two ask for.
+      case 'reject': reject(); return true
+      case 'hangUp': hangUp(); return true
+    }
+    if (!activeSession) return false
+    if (action === 'answer') answer()
+    else if (action === 'toggleMute') toggleMute()
+    else if (action === 'toggleHold') toggleHold()
+    else sendDtmf(arg)
+    return true
+  }
+
+  function sendCommand(action: PhoneCommand, arg?: string) {
+    const commandId = uniqueId()
+    pendingCommands.set(commandId, setTimeout(() => settleCommand(commandId, false), COMMAND_TIMEOUT_MS))
+    broadcast({ type: 'cmd', tabId, commandId, expiresAt: now() + COMMAND_TIMEOUT_MS, action, arg })
+  }
+
+  function settleCommand(commandId: string, accepted: boolean) {
+    const timer = pendingCommands.get(commandId)
+    if (!timer) return
+    clearTimeout(timer)
+    pendingCommands.delete(commandId)
+    if (!accepted) options.onCommandRefused?.()
   }
 
   async function register() {
@@ -712,7 +742,8 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
     if (!leadership) {
       coordinationScope = scope
       leadership = createPhoneLeadership({
-        scope, tabId, storage, locks, createChannel, now, leaseTtlMs, heartbeatMs,
+        scope, tabId, locks, createChannel, now, heartbeatMs,
+        isOnCall: () => isBusy.value,
         async onLeader() {
           if (stopped) return
           state.isLeader = true
@@ -721,6 +752,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
         onFollower() {
           if (state.isLeader) stopUaOnly()
           state.isLeader = false
+          broadcast({ type: 'state-request', tabId })
         },
         onUnavailable() {
           state.isLeader = false
@@ -730,11 +762,10 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
         onMessage: onChannelMessage,
       })
     }
-    if (!unregisterUnload) {
-      unregisterUnload = registerUnload(() => {
-        void stop({ revoke: false, notifyTeardown: false, releaseFailover: true })
-      })
-    }
+    unregisterPageLifecycle ??= registerPageLifecycle({
+      onLeave: () => releasePhone(true),
+      onRestore: () => { void register() },
+    })
     await leadership.start()
   }
 
@@ -746,7 +777,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
     if (!state.isLeader) {
       if (state.phase !== 'registered') return 'unavailable'
-      broadcast({ type: 'cmd', tabId, action: 'call', arg: parsed.value })
+      sendCommand('call', parsed.value)
       return null
     }
 
@@ -778,7 +809,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function answer() {
     if (!state.isLeader) {
-      broadcast({ type: 'cmd', tabId, action: 'answer' })
+      sendCommand('answer')
       return
     }
     ringtone.stop()
@@ -792,7 +823,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function reject() {
     if (!state.isLeader) {
-      broadcast({ type: 'cmd', tabId, action: 'reject' })
+      sendCommand('reject')
       return
     }
     ringtone.stop()
@@ -806,7 +837,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function hangUp() {
     if (!state.isLeader) {
-      broadcast({ type: 'cmd', tabId, action: 'hangUp' })
+      sendCommand('hangUp')
       return
     }
     ringtone.stop()
@@ -820,7 +851,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function toggleMute() {
     if (!state.isLeader) {
-      broadcast({ type: 'cmd', tabId, action: 'toggleMute' })
+      sendCommand('toggleMute')
       return
     }
     if (!activeSession) return
@@ -835,7 +866,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function toggleHold() {
     if (!state.isLeader) {
-      broadcast({ type: 'cmd', tabId, action: 'toggleHold' })
+      sendCommand('toggleHold')
       return
     }
     if (!activeSession) return
@@ -856,7 +887,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
     if (!state.isLeader) {
       if (state.phase !== 'in-call') return 'unavailable'
-      broadcast({ type: 'cmd', tabId, action: 'transfer', arg: parsed.value })
+      sendCommand('transfer', parsed.value)
       return null
     }
 
@@ -905,7 +936,7 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
   function sendDtmf(digit: string) {
     if (!DTMF_PATTERN.test(digit)) return
     if (!state.isLeader) {
-      broadcast({ type: 'cmd', tabId, action: 'sendDtmf', arg: digit })
+      sendCommand('sendDtmf', digit)
       return
     }
     if (activeSession && state.phase === 'in-call') {
@@ -916,12 +947,14 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
   async function retry() {
     if (!state.isLeader) {
       if (leadership?.isUnavailable()) {
-        await leadership?.claim()
+        await leadership.claim()
         return
       }
-      broadcast({ type: 'cmd', tabId, action: 'retry' })
+      sendCommand('retry')
       return
     }
+    // A follower that still shows an old failure must not restart the phone under a live call.
+    if (activeSession) return
     await connectSession()
   }
 
@@ -937,30 +970,15 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
     }
   }
 
-  async function stop(stopOptions: SoftphoneStopOptions = {}): Promise<void> {
-    const {
-      revoke = true,
-      notifyTeardown = revoke,
-      releaseFailover = !notifyTeardown,
-    } = stopOptions
-    const wasLeader = state.isLeader
-    const shouldRevoke = revoke && (hadGrantedSession || (state.hasExtension && !wasLeader))
+  /** Lets go of the phone in this tab only: another tab may take over, and this one can register again. */
+  function releasePhone(notifyPeers: boolean) {
     stopped = true
-
     stopUaOnly()
-
-    if (notifyTeardown) {
-      broadcast({ type: 'teardown', tabId })
-    }
-    leadership?.stop(releaseFailover)
+    leadership?.stop(notifyPeers)
     leadership = null
     coordinationScope = null
-
-    if (unregisterUnload) {
-      unregisterUnload()
-      unregisterUnload = null
-    }
-
+    for (const timer of pendingCommands.values()) clearTimeout(timer)
+    pendingCommands.clear()
     currentGrant = null
     hadGrantedSession = false
     Object.assign(state, {
@@ -975,6 +993,21 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
       transferring: false,
       transferError: null,
     })
+  }
+
+  async function stop(stopOptions: SoftphoneStopOptions = {}): Promise<void> {
+    const {
+      revoke = true,
+      notifyTeardown = revoke,
+      releaseFailover = !notifyTeardown,
+    } = stopOptions
+    const wasLeader = state.isLeader
+    const shouldRevoke = revoke && (hadGrantedSession || (state.hasExtension && !wasLeader))
+
+    if (notifyTeardown) broadcast({ type: 'teardown', tabId })
+    releasePhone(releaseFailover)
+    unregisterPageLifecycle?.()
+    unregisterPageLifecycle = null
 
     if (shouldRevoke) {
       await revokeServerSession()

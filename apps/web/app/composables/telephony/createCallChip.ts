@@ -48,6 +48,7 @@ export function createCallChip(
           ? { userId: context.me.value.id, companyId: context.me.value.company.id }
           : null
       )),
+      onCommandRefused: () => context.notifyError(context.t('telephony.chip.commandNotDelivered')),
     })
 
     const agentStatus = useAgentStatus({
