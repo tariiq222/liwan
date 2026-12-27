@@ -86,6 +86,16 @@ class TestInvoiceDelivery(InvoiceMailCase):
         corrected = self.mails(invoice) - failed - resent
         self.assertEqual((corrected.mapped('email_to'), invoice.is_move_sent), ([NEW_ADDRESS], True))
 
+    def test_a_mail_cancelled_at_delivery_wakes_the_cron_that_mails_its_document(self):
+        for move_type, wakes in (('out_invoice', 0), ('out_refund', 1)):
+            with self.subTest(move_type=move_type):
+                self.customer.email = ADDRESS
+                mail = self.queued(self.customer_invoice(move_type=move_type))
+                self.correct_unseen(NEW_ADDRESS)
+                with self.woken() as stock, self.woken_to_finish() as finishing:
+                    self.assertEqual(self.deliver(mail), [])
+                self.assertEqual((mail.state, len(stock.records), len(finishing.records)), ('cancel', 1, wakes))
+
     def test_a_cancelled_mail_keeps_the_flag_while_another_was_sent_or_may_still_leave(self):
         retried = {'state': 'exception', 'failure_type': 'mail_smtp', 'failure_reason': 'relay down'}
         for other in ({'state': 'sent'}, retried):

@@ -49,6 +49,9 @@ NO_CUSTOMER_DATA = (
 )
 NO_CUSTOMER_DATA_PREFIXES = ('mail.', 'bus.')
 NOT_COVERED = ('chatter_history', 'free_text_notes', 'stored_documents', 'backups')
+# The one key that stands for every sealed model (``_liwan_subject_sealed``), the same for a customer with and without such
+# records: no model, application or count is ever named beside it.
+RECORDS_KEPT_BY_LAW = 'records_kept_by_law'
 
 
 def refuse_incomplete(incomplete):
@@ -214,3 +217,16 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
             with marked(self.env, {PRIVACY_MARKER: party.ids}):
                 party.with_context(tracking_disable=True, **{SKIP_UPSTREAM_SYNC: True}).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})
         return {'customer': len(partners), 'bank_accounts': len(banks), 'attachments': attachment_count, 'tags': tag_count}
+
+    @api.model
+    def _liwan_subject_sealed(self):
+        """The names of the models whose records about a customer the law requires to keep and whose existence the caller of
+        an erase or an export must not learn; an application adds its own through ``super()``.
+
+        A sealed model is skipped before any count: it never refuses an erase and is never listed. Everything it holds
+        therefore stays after an erase that reports success, so the service refuses a declaration that names a stock model,
+        one without a stored link to a partner, one on the no-data list or one that a coverage item also names. The erase
+        anonymises the partner itself, so a sealed model stores its own copies of what it must keep (a name, an identity
+        number): delegation to the partner (``_inherits``) and a stored related field through its partner link are refused
+        too. None here."""
+        return []
