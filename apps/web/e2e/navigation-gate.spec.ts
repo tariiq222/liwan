@@ -70,6 +70,62 @@ test.describe('a list returns to where the reader left it', () => {
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(LEAVE_AT)
     await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 15_000 }).toBe(LEAVE_AT)
   })
+
+  for (const width of [1280, 390]) {
+    for (const [layout, path] of [['shares', '/tasks'], ['counts', '/tasks?state=in_progress']] as const) {
+      test(`cold: a late ${layout} summary preserves the restored offset at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 500 })
+        await page.goto(path)
+        await waitForTaskListReady(page)
+        await expect(page.getByTestId('task-kpi-strip').locator('[data-slot="metric-progress"]')).toHaveCount(layout === 'shares' ? 4 : 0)
+        await page.evaluate(() => document.fonts.ready)
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThan(LEAVE_AT)
+        await page.evaluate(top => window.scrollTo(0, top), LEAVE_AT)
+        await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(LEAVE_AT)
+
+        const onScreen = await page.evaluate(() => [...document.querySelectorAll('tbody tr, li[data-shortcut-row]')].findIndex((row) => {
+          const box = row.getBoundingClientRect()
+          return box.top > 200 && box.bottom < window.innerHeight - 20
+        }))
+        expect(onScreen, 'a row should be on screen at the offset under test').toBeGreaterThan(-1)
+        const row = page.locator('tbody tr, li[data-shortcut-row]').nth(onScreen)
+        await (width === 1280 ? row.locator('td').nth(1) : row.getByRole('link').first()).click()
+        await page.waitForURL(/\/tasks\/\d+/)
+
+        // Hold the summary until rows have restored the scroll. A timing-only
+        // delay can pass before the summary arrives and miss its later jump.
+        let releaseSummary!: () => void
+        const summaryGate = new Promise<void>(resolve => { releaseSummary = resolve })
+        await page.route('**/api/v1/tasks**', async (route) => {
+          if (new URL(route.request().url()).pathname === '/api/v1/tasks/summary') await summaryGate
+          else await new Promise(resolve => setTimeout(resolve, 450))
+          await route.continue()
+        })
+        try {
+          const cleared = await clearRenderedQueryCache(page)
+          expect(cleared.before, 'the rendered provider must own cached queries before clearing').toBeGreaterThan(0)
+          expect(cleared.after, 'the query cache must actually be emptied for this to be a cold test').toBe(0)
+          const summaryRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/tasks/summary')
+          await page.getByTestId('task-detail-back').click()
+          await page.waitForURL(/\/tasks(\?|$)/)
+          await summaryRequest
+          const strip = page.getByTestId('task-kpi-strip')
+          await expect(strip.getByTestId('metric-tile-skeleton')).toHaveCount(4)
+          await expect(strip.getByTestId('metric-tile')).toHaveCount(0)
+          await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 15_000 }).toBe(LEAVE_AT)
+          const pendingHeight = await strip.evaluate(node => node.getBoundingClientRect().height)
+
+          releaseSummary()
+          await expect(strip.getByTestId('metric-tile')).toHaveCount(4)
+          // Two frames let the browser apply layout and scroll anchoring after
+          // the summary replaces the placeholders, before measuring either.
+          await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+          expect(await strip.evaluate(node => node.getBoundingClientRect().height)).toBe(pendingHeight)
+          expect(await page.evaluate(() => Math.round(window.scrollY))).toBe(LEAVE_AT)
+        } finally { releaseSummary() }
+      })
+    }
+  }
 })
 
 // ------------------------------------------------------------ 2. edit → record

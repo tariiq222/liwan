@@ -8,6 +8,7 @@ import { createHostNode, findNode, findNodes, hostRenderer } from '@liwan/ui/tes
 import * as kpiTile from '@liwan/ui/app/utils/kpiTile'
 import * as taskFilters from '../../../../composables/taskFilterParams'
 import * as taskSort from '../../../../composables/taskSort'
+import * as kpiShares from '../kpiShares'
 import { useTaskSummary } from '../../../../composables/useTasks'
 
 const taskRoot = resolve(import.meta.dirname, '..')
@@ -42,7 +43,7 @@ function mountTasks(initiallyShown = true, initiallyHydrated = true, ssr = false
   const page = loadShared(resolve(taskRoot, '../../../pages/tasks.vue'), { globals, modules: {
     '@/components/pmo/tasks/TaskArchivedList.vue': empty, '@/components/pmo/tasks/TaskBoard.vue': empty,
     '@/components/pmo/tasks/TaskTable.vue': empty, '@/components/pmo/tasks/TaskToolbar.vue': empty,
-    '@/components/pmo/tasks/TaskVisibleKpiStrip.vue': { __esModule: true, default: loadShared(resolve(taskRoot, 'TaskVisibleKpiStrip.vue'), { globals, modules: { './TaskKpiStrip.vue': kpiModule } }) },
+    '@/components/pmo/tasks/TaskVisibleKpiStrip.vue': { __esModule: true, default: loadShared(resolve(taskRoot, 'TaskVisibleKpiStrip.vue'), { globals, modules: { './TaskKpiStrip.vue': kpiModule, './kpiShares': kpiShares } }) },
     '@/composables/taskFilterParams': taskFilters, '@/composables/taskSort': taskSort,
     '@/composables/useTaskFilters': { useTaskFilters: () => {
       if (storedSearch !== undefined) Vue.onMounted(() => { filters.value = { closed: false, q: storedSearch } })
@@ -61,7 +62,7 @@ function mountTasks(initiallyShown = true, initiallyHydrated = true, ssr = false
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   app.use(VueQueryPlugin, { queryClient: client })
   for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, SharedListPage: container, SharedListCard: pass, SharedLoadingSkeleton: empty.default, SharedErrorState: empty.default, NuxtPage: empty.default,
-    SharedKpiStrip: loadShared('KpiStrip', { globals, modules: { '../../../utils/kpiTile': kpiTile } }) })) app.component(name, component)
+    SharedKpiStrip: loadShared('KpiStrip', { globals, modules: { '../../../utils/kpiTile': kpiTile } }), SharedMetricTile: loadShared('MetricTile', { globals }) })) app.component(name, component)
   const root = createHostNode()
   if (!ssr) app.mount(root)
   return { root, shown, hydrated, filters, requests, ssrHtml: () => renderToString(app), renders: () => containerRenders, close: () => { if (!ssr) app.unmount(); client.clear() } }
@@ -111,7 +112,9 @@ it('reserves all four shown KPI tiles before hydration without querying default 
     await Vue.nextTick()
     expect(view.requests).toHaveLength(0)
     expect(findNode(view.root, node => node.props['data-slot'] === 'kpi-strip')).toBeDefined()
-    expect(findNodes(view.root, node => String(node.props.class).includes('h-[4.5rem]'))).toHaveLength(4)
+    expect(findNodes(view.root, node => node.props['data-testid'] === 'metric-tile-skeleton')).toHaveLength(4)
+    expect(findNodes(view.root, node => node.props['data-slot'] === 'metric-progress-skeleton')).toHaveLength(4)
+    expect(findNodes(view.root, node => node.props['data-testid'] === 'metric-tile')).toHaveLength(0)
     view.filters.value = { closed: false, q: 'stored filter' }
     view.hydrated.value = true
     await Vue.nextTick()
@@ -126,7 +129,8 @@ it.each([true, false])('SSR respects the KPI visibility preference (%s) without 
   try {
     const html = await view.ssrHtml()
     expect(html.includes('data-slot="kpi-strip"')).toBe(shown)
-    expect((html.match(/h-\[4.5rem\]/g) ?? [])).toHaveLength(shown ? 4 : 0)
+    expect((html.match(/data-testid="metric-tile-skeleton"/g) ?? [])).toHaveLength(shown ? 4 : 0)
+    expect((html.match(/data-slot="metric-progress-skeleton"/g) ?? [])).toHaveLength(shown ? 4 : 0)
     expect(view.requests).toEqual([])
   } finally { view.close() }
 })
