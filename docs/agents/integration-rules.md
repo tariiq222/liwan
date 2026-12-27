@@ -365,6 +365,12 @@ head. A commit that is no longer the head and has no complete run is not release
 an older `main` push run while another one is queued or in progress: it joins the same concurrency group and cancels that
 run, and a cancelled head run can open a `ci-red` alert.
 
+Before a release reaches an environment (before pushing the tag, which starts staging, and before the production job is
+started), confirm on that environment's control plane that no workspace reserved under an earlier catalog version has
+unfinished provisioning (not started, queued, running or waiting for intervention). The catalog file is edited in place, so
+after the release such a job fails with `catalog_source_unavailable` (shared) or `catalog_source_changed` (dedicated). A
+release whose catalog file is byte-identical to the served one needs no check.
+
 Inspect the immutable tags before choosing the next final numeric component.
 Release tags do not alter addon schema
 versions or authorize production deployment; those retain their own checks and

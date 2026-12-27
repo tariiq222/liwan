@@ -132,9 +132,10 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   lists in `deploy/check_isolated.py`, `deploy/OPERATIONS.md`,
   `deploy/verification-checks.json`, `tools/liwan_cli/operator.py` and the other copies named in
   `RELEASE_COPIES` of `tools/catalog_check.py`. Nothing is written when any target exists or a check fails.
-  It edits the active catalog in place only while that catalog is unpublished; after the
-  first publish a new application needs a new `platform_vN.json`, decided before the first
-  server deploy. The tree holds the current catalog alone (today
+  It edits the active catalog file in place, also after that catalog was published: the catalog is versioned by the
+  release tag that publishes it (`deploy/release/release.py::sync_catalog`, `release-` plus the tag), not by the number
+  in the file name. The one limit is on the release: see the unfinished-provisioning check in
+  [integration-rules.md](integration-rules.md#release-numbers). The tree holds the current catalog alone (today
   `deploy/catalog/solutions/platform_v5.json`): the earlier pre-release catalogs were removed,
   not kept as parallel copies. A published catalog row pins the sha256 of the bytes it was
   imported from, so every file that may answer a pinned digest is listed in both
