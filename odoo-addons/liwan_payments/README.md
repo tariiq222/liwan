@@ -688,10 +688,13 @@ given back yet. The sum decides, not what the invoices ask: one paid without a j
 looks unpaid and is not. It is never more than what they ask (`amount_residual`), and these count as asking less or nothing:
 
 - an invoice with a payment through its own pay link that the ledger does not show: not recorded yet, or without a journal entry;
-- the invoices of a customer who has open credit on the same account that is neither money of the order nor a credit note of it, such as a
-  bank transfer finance did not match yet: that credit is taken off, and what is left stays open for staff to match;
-- an invoice that also bills an order that is not cancelled: it gives no unpaid part;
-- a deposit while a newer invoice is not credited whole: the final that deducts it still counts on it. It is credited with the last note.
+- the invoices of a customer who has open credit on the same account and in the same company that is neither a credit note of the order nor
+  a gateway payment that names an order, such as a bank transfer finance did not match yet: that credit is taken off, and what is left
+  stays open for staff to match;
+- an invoice that also bills an order outside this refund's group, or is in another currency than the order: it gives no unpaid part;
+- a deposit while a newer invoice is not credited whole, a newer deposit included: the final that deducts it still counts on it. It is
+  credited with the last note made here. It stays open, with no cause, when that note never comes: the merchant keeps something of the
+  newer invoice, or a note of staff credits the last of it.
 
 It is credited of the newest invoice first, and the refund of what that leaves. With money still due back the rest waits for its own refund.
 

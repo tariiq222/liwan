@@ -164,3 +164,4 @@ class TestCreditNoteAmounts(LiwanPayerCase):
         self.assertEqual(by_hand.amount_total, 23.0)
         rest = invoice._liwan_reversal(92.0, by_hand)
         self.assertEqual((rest.amount_total, rest.amount_untaxed, rest.amount_tax), (92.0, 80.0, 12.0))
+        self.assertEqual((rest.invoice_line_ids.quantity, rest.invoice_line_ids.price_unit), (0.8, 100.0))

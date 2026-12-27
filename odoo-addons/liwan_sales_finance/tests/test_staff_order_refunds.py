@@ -41,11 +41,11 @@ class StaffRefundCase(ReceiptMoves, GatewayBillingCase):
         self.post_invoice(invoice)
         return self.env['account.move'].browse(invoice)
 
-    def credit_in_finance(self, invoice, line):
-        """The credit note finance makes of ``invoice``, whose lines it replaces with ``line``, and posts."""
+    def credit_in_finance(self, invoice, *lines):
+        """The credit note finance makes of ``invoice``, whose lines it replaces with ``lines``, and posts."""
         made = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{invoice.id}/credit-note', {})
         self.assertEqual(made.status_code, 201, made.text)
-        patched = self.api_as(self.finance_manager, 'PATCH', f"{INVOICES}/{made.json()['id']}", {'lines': [line]})
+        patched = self.api_as(self.finance_manager, 'PATCH', f"{INVOICES}/{made.json()['id']}", {'lines': list(lines)})
         self.assertEqual(patched.status_code, 200, patched.text)
         self.post_invoice(made.json()['id'])
         return self.env['account.move'].browse(made.json()['id'])
@@ -237,8 +237,9 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
         ], [])
         self.assert_unpaid_part(70.0, refunds)
 
-    def test_a_final_paid_on_its_own_link_without_a_journal_entry_is_not_credited_as_unpaid(self):
-        """Its credit whole would settle the payment, which ``liwan_finance`` refuses: the refund would wait for ever."""
+    def final_paid_without_entry(self):
+        """The final is paid on its own link and that payment gets no journal entry, nor does what is recorded until the accounts come
+        back: they are returned. The ledger still shows the 70 open."""
         self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
         lines = self.paymob.sudo().journal_id.inbound_payment_method_line_ids
         accounts = {line: line.payment_account_id for line in lines}
@@ -246,14 +247,32 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
         paid = self.paymob_transaction(70.0, invoice_ids=[Command.set(self.final.ids)], partner_id=self.order.partner_id.id)
         paid._set_done()
         paid._post_process()
-        for line, account in accounts.items():
-            line.payment_account_id = account
         self.assertEqual((paid.payment_id.move_id.ids, self.final.amount_residual), ([], 70.0))
         self.cancel(self.order)
-        refund = self.refund(self.order, 30.0, 'LINK-NO-ENTRY')
+        return accounts
+
+    def assert_one_note(self, refund, cause):
+        """One posted note of 30, the refund's own, and ``cause`` on the refund; another run changes neither."""
         for _run in range(2):
             self.assertEqual([(note.amount_total, note.state, note.transaction_ids) for note in self.notes(self.order)], [(30.0, 'posted', refund)])
+            self.assertEqual(refund.liwan_invoice_cause, cause)
             self.finish_due()
+
+    def test_a_final_paid_on_its_own_link_without_a_journal_entry_is_not_credited_as_unpaid(self):
+        """The refund's own note settles part of what the ledger shows open of the final, so the refund stays open and waits with
+        ``other`` for staff. Credit of the whole final would settle its payment, which ``liwan_finance`` refuses: no note at all."""
+        for line, account in self.final_paid_without_entry().items():
+            line.payment_account_id = account
+        refund = self.refund(self.order, 30.0, 'LINK-NO-ENTRY')
+        self.assert_one_note(refund, 'other')
+        self.assertEqual(refund.payment_id._liwan_open_receivables().amount_residual, 30.0)
+
+    def test_a_refund_without_a_journal_entry_beside_such_a_final_is_finished_by_its_note(self):
+        self.final_paid_without_entry()
+        service = self.env['liwan.payments.service'].with_user(self.refunder)
+        refund = self.env['payment.transaction'].browse(service._liwan_record_refund(self.order, 30.0, 'NO-ENTRY-EITHER').ids)
+        self.assertEqual((refund.payment_id.amount, refund.payment_id.move_id.ids), (30.0, []))
+        self.assert_one_note(refund, False)
 
     def test_what_a_bank_transfer_may_have_paid_is_not_credited_as_unpaid(self):
         """Finance recorded the 70 of the final and did not match them with it. They stay open beside it for staff to match."""
@@ -278,6 +297,21 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
             (10.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (60.0, 0.0, 'posted', 'SAR'),
         ], [])
         self.assertAlmostEqual(sum(self.notes(self.order).mapped('amount_tax')), sum((self.deposit | self.final).mapped('amount_tax')))
+        rest = self.notes(self.order).filtered(lambda note: note.reversed_entry_id == self.final and note.transaction_ids and len(note.invoice_line_ids) > 1)
+        sold = rest.invoice_line_ids.filtered(lambda line: line.display_type == 'product' and not line.is_downpayment)
+        self.assertEqual((sold.quantity, sold.price_unit), (0.9, 100.0))
+
+    def test_a_negative_line_finance_wrote_by_hand_is_not_the_deducted_deposit(self):
+        self.captured(self.order, 70.0)
+        self.credit_in_finance(
+            self.final, {'name': 'Price reduction', 'quantity': 1, 'price_unit': 15.0, 'tax_ids': self.vat.ids},
+            {'name': 'Correction', 'quantity': 1, 'price_unit': -5.0, 'tax_ids': self.vat.ids},
+        )
+        self.cancel(self.order)
+        refunds = self.refund(self.order, 100.0, 'BY-HAND-2')
+        self.assert_books(self.order, refunds, [
+            (10.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (60.0, 0.0, 'posted', 'SAR'),
+        ], [])
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -423,6 +457,19 @@ class TestStaffRefundInAnotherCurrency(StaffRefundCase):
         self.assertEqual((self.notes(order).amount_total, first.liwan_invoice_cause), (40.0, False))
         second = self.refund(order, 20.0, 'CURRENCY-4')
         self.assert_books(order, second, [(40.0, 0.0, 'posted', 'USD')], [(-15.0, 'USD'), (20.0, 'USD'), (60.0, 'SAR')], cause='other')
+
+    def test_an_unpaid_deposit_in_dollars_does_not_hold_the_refund_of_the_final_back(self):
+        order = self.confirm(self.staff_order())
+        deposit = self.invoice_order(self.biller, order, {'method': 'amount', 'amount': 30.0})['invoicing']['invoices'][0]['id']
+        patched = self.api_as(self.finance_manager, 'PATCH', f'{INVOICES}/{deposit}', {'currency': 'USD'})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.post_invoice(deposit)
+        final = self.billed(order)
+        self.captured(order, 70.0)
+        self.assertEqual((final.amount_total, final.amount_residual, final.currency_id.name), (70.0, 0.0, 'SAR'))
+        self.cancel(order)
+        refund = self.refund(order, 70.0, 'CURRENCY-6')
+        self.assert_books(order, refund, [(70.0, 0.0, 'posted', 'SAR')], [(30.0, 'USD')])
 
     def test_a_credit_note_of_staff_in_another_currency_is_not_matched_with_the_refund(self):
         """The customer paid the invoice in dollars too, so the credit note of finance stays open."""

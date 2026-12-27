@@ -320,16 +320,15 @@ class SaleOrder(models.Model):
             (waiting - order._liwan_due_receipts()).liwan_invoice_cause = False
 
     def _liwan_asked(self, invoice, left):
-        """What ``invoice``, of which ``left`` is not credited, still asks of the customer, in the currency of these orders: nothing if it
-        also bills another one. A payment of the invoice's own pay link names no order, and the ledger does not show one that is not
+        """What ``invoice``, of which ``left`` is not credited, still asks of the customer: nothing if it also bills an order that is none of
+        these, or is in another currency than theirs, which a person credits. A payment of the invoice's own pay link names no order, and the ledger does not show one that is not
         recorded yet or has no journal entry: it is taken off here."""
-        if invoice.invoice_line_ids.sale_line_ids.order_id - self:
+        if invoice.invoice_line_ids.sale_line_ids.order_id - self or invoice.currency_id != self.currency_id:
             return 0.0
         unseen = invoice.transaction_ids.filtered(
             lambda tx: not tx.sale_order_ids and tx._liwan_is_receipt() and (not tx.payment_id or tx._liwan_lacks_entry()),
         )
-        asked = min(invoice.amount_residual, left) - sum(tx._liwan_net_amount() for tx in unseen)
-        return max(self._liwan_converted(invoice, asked, self.currency_id), 0.0)
+        return max(min(invoice.amount_residual, left) - sum(tx._liwan_net_amount() for tx in unseen), 0.0)
 
     def _liwan_credit_notes(self, amount, unpaid=None, refund=None):
         """Draft credit notes of what this cancelled order invoiced, in the order they may be posted: the newest invoice first.

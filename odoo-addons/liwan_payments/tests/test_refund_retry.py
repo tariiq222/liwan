@@ -423,6 +423,20 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
                     sorted((note.amount_total, note.transaction_ids.ids) for note in notes), [(30.0, refund.ids), (45.0, [])],
                 )
 
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_the_open_gateway_money_of_another_order_did_not_pay_this_one(self):
+        refusal = self.refuse_invoices()
+        other = self.online_order()
+        self.captured(other, 115.0)
+        self.service_api._liwan_request_cancel(other)
+        refusal['on'] = False
+        self.assertEqual((self.still_open(other), other.liwan_refund_due_amount), ([-115.0], 115.0))
+        order, final = self.beside_an_unpaid_invoice(self.captured)
+        refund = self.refund(order, 30.0, 'OTHER-ORDER')
+        self.assert_settles(order, refund, [('posted', 30.0), ('posted', 85.0)])
+        self.assertEqual(self.credit_notes(order).filtered(lambda note: not note.transaction_ids).reversed_entry_id, final)
+        self.assertEqual(self.still_open(other), [-115.0])
+
     def test_one_payment_of_a_cancelled_and_a_kept_order_leaves_the_kept_one_paid(self):
         """200 paid the 115 of the kept order and 85 of the cancelled one: 85 go back, and the other 30 were never paid."""
         kept, cancelled = self.online_order(), self.online_order()

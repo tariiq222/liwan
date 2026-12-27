@@ -168,7 +168,7 @@ class AccountMove(models.Model):
         """The lines of this invoice (``BookedLine``) less what the credit notes ``credited`` give back of each, never below zero.
 
         A line of a note gives back the lines of the same taxes, the nearest first: the same product and text, then the same order line.
-        One that staff wrote in Finance names no order line, and its text may be new."""
+        One that staff wrote in Finance names no order line, and its text may be new. A deducted deposit is given back by a deduction alone."""
         left = self._liwan_booked_lines()
         for note in credited.filtered(lambda note: note.currency_id == self.currency_id):
             for given_back in note._liwan_booked_lines():
@@ -177,13 +177,24 @@ class AccountMove(models.Model):
                 def distance(number, line=line):
                     own = left[number].base_line['record']
                     return (own.product_id, own.name) != (line.product_id, line.name), own.sale_line_ids != line.sale_line_ids
-                same_taxes = [number for number, booked in enumerate(left) if booked.base_line['record'].tax_ids == line.tax_ids]
+                same_taxes = [
+                    number for number, booked in enumerate(left)
+                    if booked.base_line['record'].tax_ids == line.tax_ids
+                    and self._liwan_deducts(booked.base_line['record']) == self._liwan_deducts(line)
+                ]
                 for number in sorted(same_taxes, key=distance):
                     left[number], given_back = self._liwan_take_off(left[number], given_back)
         return left
 
+    def _liwan_deducts(self, line):
+        """Whether ``line``, of this invoice or of a note of it, stands for a deposit this invoice deducts."""
+        return line.is_downpayment and not self._is_downpayment()
+
     def _liwan_take_off(self, booked, given_back):
-        """``booked`` less ``given_back``, and what of ``given_back`` is over it: two ``BookedLine`` of the same taxes."""
+        """``booked`` less ``given_back``, and what of ``given_back`` is over it: two ``BookedLine`` of the same taxes.
+
+        The quantity goes with the amount where that of ``given_back`` would leave none for the amount that is left: staff lower a price by
+        a note of the whole quantity."""
         rounding = self.currency_id.round
         taken = {
             part: min(amount, given_back.amounts[part], key=abs) if amount * given_back.amounts[part] > 0 else 0.0
@@ -192,11 +203,12 @@ class AccountMove(models.Model):
         # A line worth nothing gives back the quantity of another one worth nothing.
         share = sum(taken.values()) / given_back.total if given_back.total else float(not booked.total)
         digits = self.env['decimal.precision'].precision_get('Product Unit')
+        left = {part: rounding(amount - taken[part]) for part, amount in booked.amounts.items()}
+        quantity = float_round(booked.quantity - given_back.quantity * share, precision_digits=digits)
+        if any(left.values()) and quantity * booked.quantity <= 0:
+            quantity = float_round(booked.quantity * sum(left.values()) / booked.total, precision_digits=digits)
         return (
-            booked._replace(
-                quantity=float_round(booked.quantity - given_back.quantity * share, precision_digits=digits),
-                amounts={part: rounding(amount - taken[part]) for part, amount in booked.amounts.items()},
-            ),
+            booked._replace(quantity=quantity, amounts=left),
             given_back._replace(
                 quantity=given_back.quantity * (1 - share),
                 amounts={part: rounding(amount - taken[part]) for part, amount in given_back.amounts.items()},
@@ -213,7 +225,7 @@ class AccountMove(models.Model):
         shares = [dict.fromkeys(booked.amounts, 0.0) for booked in left]
         groups = defaultdict(list)
         for number, booked in enumerate(left):
-            if self._is_downpayment() or not booked.base_line['record'].is_downpayment:
+            if not self._liwan_deducts(booked.base_line['record']):
                 groups[tuple(booked.amounts)].append(number)
             elif last:
                 shares[number] = booked.amounts
