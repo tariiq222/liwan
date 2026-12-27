@@ -1,4 +1,5 @@
-import { useQueries } from '@tanstack/vue-query'
+import { computed } from 'vue'
+import { useAppCountQueries } from './useAppCountQueries'
 import { coreCounts } from '../modules/surfaces'
 import { canReach, canReachPath } from '../utils/accessPolicy'
 
@@ -13,23 +14,14 @@ export interface CoreCount { id: string, count: number | null }
  * numbers stay, the duplicate panels and their second set of queries do not.
  */
 export function useCoreAppCounts() {
-  const { $api } = useApi()
   const { me } = useMe()
   const hydrated = useHydrated()
   const declared = coreCounts()
   const visible = computed(() => declared.filter(entry => canReach(me.value, entry.capability, entry.to) && canReachPath(me.value, entry.to)))
   const owner = computed(() => ({ companyId: me.value?.company.id ?? null, userId: me.value?.id ?? null }))
   const ready = computed(() => hydrated.value && !!owner.value.companyId && !!owner.value.userId)
-  const results = useQueries({
-    queries: computed(() => visible.value.map(entry => ({
-      queryKey: [...entry.queryKey, owner.value],
-      queryFn: () => entry.count($api),
-      enabled: ready.value,
-      refetchInterval: 30_000,
-      refetchIntervalInBackground: false,
-    }))),
-  })
+  const valueOf = useAppCountQueries(visible, owner, ready, { poll: true })
   return computed<Record<string, number | null>>(() => Object.fromEntries(
-    visible.value.map((entry, index) => [entry.id, results.value[index]?.data ?? null]),
+    visible.value.map(entry => [entry.id, valueOf(entry)]),
   ))
 }

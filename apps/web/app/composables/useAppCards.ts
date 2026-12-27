@@ -1,5 +1,5 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
-import { CancelledError, useQueries, useQueryClient } from '@tanstack/vue-query'
+import { useAppCountQueries } from './useAppCountQueries'
 import { activeManifests } from '../modules/manifests'
 import type { AppCard, AppCardFigure, AppCardSurface, AppIcon } from '../modules/types'
 import type { AccessIdentity } from '../utils/accessPolicy'
@@ -15,7 +15,6 @@ export const APP_CARD_CATEGORIES: readonly AppCardCategory[] = ['sales', 'team']
 const MAX_FIGURES = 2
 /** An application that declares no card is a specialised team application. */
 const DEFAULT_CARD: AppCard = { category: 'team', plan: 'addon' }
-const FIGURE_STALE_MS = 30_000
 
 export interface AppCardModel {
   id: string
@@ -68,35 +67,15 @@ export function useAppCards(options: { assistant: boolean }) {
  * asked; one that is pending or failed is left out (never a wrong zero), so the card shows only what arrived.
  */
 export function useAppFigures(figures: MaybeRefOrGetter<readonly AppCardFigure[]>) {
-  const { $api } = useApi()
   const { can } = useAccess()
   const { me } = useMe()
   const hydrated = useHydrated()
-  const client = useQueryClient()
   const owner = computed(() => ({ companyId: me.value?.company.id ?? null, userId: me.value?.id ?? null }))
   const ready = computed(() => hydrated.value && !!owner.value.companyId && !!owner.value.userId)
   const visible = computed(() => toValue(figures).filter(figure => !figure.capability || can(figure.capability)))
-  const queries = computed(() => visible.value.map(figure => {
-    const asked = owner.value
-    const current = () => ready.value && asked.companyId === owner.value.companyId && asked.userId === owner.value.userId
-    return {
-      queryKey: [...figure.queryKey, asked],
-      queryFn: async () => {
-        if (!current()) throw new CancelledError({ revert: true })
-        const value = await figure.load($api)
-        if (!current()) throw new CancelledError({ revert: true })
-        return value
-      },
-      enabled: ready.value,
-      retry: false,
-      staleTime: FIGURE_STALE_MS,
-    }
-  }))
-  const results = useQueries({ queries })
-  return computed(() => visible.value.flatMap((figure, index) => {
-    // Observer updates are queued: track them, but read by the current key so an owner change never shows old data.
-    void results.value[index]
-    const value = ready.value ? client.getQueryData<number | null>(queries.value[index]!.queryKey) : undefined
+  const valueOf = useAppCountQueries(visible, owner, ready)
+  return computed(() => visible.value.flatMap(figure => {
+    const value = valueOf(figure)
     return typeof value === 'number' ? [{ labelKey: figure.labelKey, value }] : []
   }))
 }
