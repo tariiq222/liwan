@@ -2,7 +2,7 @@ import { computed, getCurrentScope, onScopeDispose, ref, toRaw, watch } from 'vu
 import { AiEventSchema, AiRunDetailSchema, type AiConversationMode, type AiEvent, type AiRecordRef, type Me, type AiRunMode, type AiRunDetail, type AiRunStatusValue, type AiToolRequest } from '@liwan/contracts'
 import { carriesWithheld } from '../../shared/utils/sensitiveValues'
 import { useAiStreamingRun } from './useAiConversation'
-import { EXPECTED_COMPANY_HEADER } from './useApi'
+import { EXPECTED_COMPANY_HEADER, forwardsApiIdentity } from './useApi'
 
 /** The two sentences of a call as Odoo described it; both null on a reloaded card Odoo could not describe (it cannot be approved). */
 type ItemSummary = { summaryAr: string | null; summaryEn: string | null }
@@ -289,7 +289,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     const { signal } = controller
     let accepted = false
     try {
-      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...(loadedMe.value ? { [EXPECTED_COMPANY_HEADER]: String(loadedMe.value.company.id) } : {}) }, body: JSON.stringify(body), signal })
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...(forwardsApiIdentity(url) && loadedMe.value ? { [EXPECTED_COMPANY_HEADER]: String(loadedMe.value.company.id) } : {}) }, body: JSON.stringify(body), signal })
       if (signal.aborted) return { accepted: true, aborted: true }
       if (!response.ok || !response.body) {
         await refuse(response, signal)
@@ -392,7 +392,8 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     const generation = ++loadGeneration
     loadingRunId.value = id
     try {
-      const response = await fetch(`/api/ai/runs/${encodeURIComponent(id)}`, { signal })
+      const url = `/api/ai/runs/${encodeURIComponent(id)}`
+      const response = await fetch(url, { signal, headers: forwardsApiIdentity(url) && loadedMe.value ? { [EXPECTED_COMPANY_HEADER]: String(loadedMe.value.company.id) } : {} })
       if (!response.ok) return await refuse(response, signal)
       const run = AiRunDetailSchema.parse(await response.json())
       if (signal.aborted || generation !== loadGeneration) return

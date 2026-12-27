@@ -354,6 +354,7 @@ export const AuditActionSchema = z.enum([
   'role.updated', 'role.disabled', 'role.enabled', 'role.deleted',
   'support.approval_settings_changed', 'support.line_credentials_issued',
   'migration.legacy_admin_preserved',
+  'company.maintenance_changed', 'login_throttled', 'ai.agent.update', 'ai.setting.apply',
 ])
 export type AuditAction = z.infer<typeof AuditActionSchema>
 export const AuditActorSchema = z.object({ id: z.number().int().positive(), name: z.string(), login: z.string() }).strict().nullable()

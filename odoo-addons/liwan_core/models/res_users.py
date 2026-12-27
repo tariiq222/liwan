@@ -3,6 +3,7 @@ import re
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools.mail import email_split
 
 from .account_fence import ALL_FIELDS
 from .res_partner import PARTNER_GRANT_MARKER
@@ -90,6 +91,19 @@ class LiwanResUsers(models.Model):
         """Whether the account is no person: it has no user type (neither internal nor portal)."""
         self.ensure_one()
         return not (self._is_internal() or self._is_portal())
+
+    def _liwan_account_address(self):
+        """The one address of the account's own mail (invitation, reset link, sign-in code, security notices), or ``''``.
+
+        It is the login when that is an email address: whoever edits the contact, an HR editor of the work email
+        included, moves no code or link. Another login leaves the single address of the contact's email.
+        """
+        self.ensure_one()
+        login = self.login.strip()
+        if email_split(login) == [login]:
+            return login
+        recipients = email_split(self.email)
+        return recipients[0] if len(recipients) == 1 else ''
 
     def _liwan_concerns_other_account(self, changes):
         """Everything counts on another account, and on the caller's own all but what its holder may write.

@@ -11,6 +11,8 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ agent: AiAgentSetting; roles: RoleSummary[] | null; reloadAgents: () => Promise<AiAgentSettings> }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutateAsync: saveAgent } = useSaveAiAgent()
@@ -21,7 +23,7 @@ const read = (agent: AiAgentSetting): Draft => ({
   tools: Object.fromEntries(agent.tools.map(tool => [tool.name, tool.mode])),
 })
 const current = (agents: AiAgentSettings) => agents.items.find(item => item.key === props.agent.key) ?? props.agent
-const editable = computed(() => !(supportLocked.value && props.agent.memory_fixed))
+const editable = computed(() => canWrite.value && !(supportLocked.value && props.agent.memory_fixed))
 const { draft, state, save, revert, reload } = useSettingsForm<AiAgentSetting, Draft>({
   source: () => props.agent,
   read,
@@ -42,7 +44,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<AiAgentSetting, D
   },
   reload: async () => current(await props.reloadAgents()),
 })
-const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
+const locked = computed(() => !canWrite.value || !hydrated.value || state.value.saving || state.value.reloading)
 // Everything but the memory decides who the agent serves and what waits for an approval.
 const approvalLocked = computed(() => locked.value || supportLocked.value)
 const text = (value: { ar: string; en: string }) => (locale.value === 'en' ? value.en : value.ar)

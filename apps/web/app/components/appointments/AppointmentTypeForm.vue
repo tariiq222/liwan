@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AppointmentType } from '@liwan/contracts'
 import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
+import { useAppointmentCombinations } from '@/composables/appointments/useAppointmentCombinations'
 import { useAppointmentTypeMutation } from '@/composables/appointments/useAppointmentTypes'
 
 const props = defineProps<{
@@ -12,6 +13,9 @@ const props = defineProps<{
 const { t } = useI18n()
 const hydrated = useHydrated()
 const mutation = useAppointmentTypeMutation()
+const combinations = useAppointmentCombinations(hydrated)
+const combinationIds = ref<string[]>([])
+const combinationItems = computed(() => (combinations.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })))
 
 const name = ref('')
 const durationMinutes = ref('30')
@@ -26,6 +30,7 @@ const formEl = ref<HTMLFormElement | null>(null)
 const summaryRef = ref<{ focus: () => void } | null>(null)
 
 function sync(record: AppointmentType | null | undefined) {
+  combinationIds.value = (record?.combination_ids ?? []).map(String)
   name.value = record?.name ?? ''
   durationMinutes.value = record ? String(record.duration_minutes) : '30'
   slotMinutes.value = record ? String(record.slot_minutes) : '30'
@@ -75,7 +80,8 @@ const dirty = computed(() => {
   const r = props.type
   if (!r) {
     return Boolean(
-      name.value.trim()
+      combinationIds.value.length
+      || name.value.trim()
       || durationMinutes.value !== '30'
       || slotMinutes.value !== '30'
       || ownDeadlineHours.value.trim()
@@ -83,7 +89,8 @@ const dirty = computed(() => {
       || videocallLocation.value.trim(),
     )
   }
-  return name.value !== r.name
+  return combinationIds.value.map(Number).join(',') !== r.combination_ids.join(',')
+    || name.value !== r.name
     || durationMinutes.value !== String(r.duration_minutes)
     || slotMinutes.value !== String(r.slot_minutes)
     || ownDeadlineHours.value !== (r.own_deadline_hours != null ? String(r.own_deadline_hours) : '')
@@ -105,6 +112,7 @@ async function submit() {
   failure.value = null
   const body = {
     name: name.value.trim(),
+    combination_ids: combinationIds.value.map(Number),
     duration_minutes: durationParsed.value!,
     slot_minutes: slotParsed.value!,
     own_deadline_hours: deadlineParsed.value.value,
@@ -133,6 +141,10 @@ async function submit() {
         <UInput v-model="name" class="w-full" :disabled="!hydrated || pending" data-testid="appointment-type-name" />
       </SharedFormField>
 
+      <SharedFormField :label="t('appointments.types.form.combinations')" name="type-combinations" :help="t('appointments.types.form.combinationsHelp')" class="liwan-span-full">
+        <SharedPageState :loading="combinations.isLoading.value" :error="combinations.error.value" @retry="combinations.refetch()" />
+        <USelect v-model="combinationIds" multiple :items="combinationItems" class="w-full" :disabled="!hydrated || pending || combinations.isLoading.value" data-testid="appointment-type-combinations" />
+      </SharedFormField>
       <SharedFormField :label="t('appointments.types.form.duration')" name="type-duration" required :error="durationError" :submitted="submitted">
         <UInput v-model="durationMinutes" dir="ltr" inputmode="numeric" class="w-full tabular-nums" :disabled="!hydrated || pending" data-testid="appointment-type-duration" />
       </SharedFormField>

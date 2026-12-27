@@ -89,7 +89,7 @@ export interface AppSettingsPart {
   navTo?: string
   /** The part belongs to the root company: a branch session does not see it listed (a direct link still opens its page, which says why). */
   rootOnly?: boolean
-  /** Hidden in non-SaaS deployments (when `customerCommercialEnabled` is off), such as tenant mail domain. */
+  /** Shown to a SaaS tenant of a commercial deployment only (`showsSaasOnlyParts`), such as tenant mail domain. */
   saasOnly?: boolean
   /** The tenant's switch (`AppSection.key`) the part needs on top of its capability: a card with no page of its own, which no route rule can gate. */
   section?: string

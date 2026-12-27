@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { saveErrorMessage } from '@/utils/formFeedback'
 import type { AiSettings } from '@liwan/contracts'
 import { useRebuildAiKnowledge, useSaveAiSettings } from '@/composables/ai/useAiSettings'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
@@ -10,6 +11,8 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ settings: AiSettings; reloadSettings: () => Promise<AiSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutateAsync: saveSettings } = useSaveAiSettings()
@@ -21,27 +24,29 @@ const { draft, state, save, revert, reload } = useSettingsForm<AiSettings, Draft
   source: () => props.settings,
   read: settings => ({ knowledge_enabled: settings.knowledge_enabled }),
   save: async (values, latest) => {
+    if (!canWrite.value) return latest
     const saved = await saveSettings({ ...values, revision: latest.revision })
     toast.add({ title: t('ai.settings.saved'), color: 'success' })
     return saved
   },
   reload: () => props.reloadSettings(),
 })
-const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
+const locked = computed(() => !canWrite.value || !hydrated.value || state.value.saving || state.value.reloading)
 
 async function rebuildIndex() {
+  if (!canWrite.value) return
   try {
     await rebuild()
     confirming.value = false
     toast.add({ title: t('ai.settings.knowledge.rebuilt'), color: 'success' })
-  } catch {
-    toast.add({ title: t('errors.generic'), color: 'error' })
+  } catch (error) {
+    toast.add({ title: saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain')), color: 'error' })
   }
 }
 </script>
 
 <template>
-  <SharedSettingsCard id="knowledge" v-bind="state" :title="t('ai.settings.knowledge.title')" :description="t('ai.settings.knowledge.hint')" :can-edit="true" data-testid="ai-settings-knowledge" @save="save" @revert="revert" @reload="reload">
+  <SharedSettingsCard id="knowledge" v-bind="state" :title="t('ai.settings.knowledge.title')" :description="t('ai.settings.knowledge.hint')" :can-edit="canWrite" data-testid="ai-settings-knowledge" @save="save" @revert="revert" @reload="reload">
     <SharedSettingRow :label="t('ai.settings.knowledge.enabled')" name="knowledge_enabled" :description="t('ai.settings.knowledge.enabledHint')" :disabled-reason="supportReason">
       <USwitch id="ai-knowledge-enabled" v-model="draft.knowledge_enabled" :disabled="locked || supportLocked" :aria-label="t('ai.settings.knowledge.enabled')" />
     </SharedSettingRow>

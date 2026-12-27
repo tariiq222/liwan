@@ -1913,6 +1913,14 @@
       "schema": "InventoryLocationSchema"
     },
     {
+      "name": "inventory/product-pick",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/products/pick",
+      "status": 200,
+      "schema": "InventoryProductPickListSchema"
+    },
+    {
       "name": "inventory/stock-list",
       "addon": "liwan_inventory",
       "method": "GET",

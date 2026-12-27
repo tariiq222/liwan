@@ -191,6 +191,12 @@ class TestLoginThrottle(LiwanApiCase):
         self.assertEqual(rows.after, {'failures': CAP_FAILURES, 'delay_seconds': MAX_DELAY})
         self.assertFalse(rows.actor_id)
 
+    def test_the_notice_of_a_login_that_is_no_email_goes_to_the_account_email(self):
+        carol = new_test_user(self.env, login='throttle_carol', password=PASSWORD, name='Carol',
+                              email='carol@example.com', groups='liwan_core.group_employee')
+        self._fail(carol.login, CAP_FAILURES)
+        self.assertEqual(self.mails, [('carol@example.com', 'Carol', 'login_throttled')])
+
     def test_a_throttled_support_login_is_audited_and_not_mailed(self):
         support = new_test_user(self.env, login='throttle_support@example.com', password=PASSWORD, name='Support',
                                 groups='liwan_core.group_vendor_support')
