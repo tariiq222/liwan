@@ -7,6 +7,7 @@ from odoo import SUPERUSER_ID, api, fields, models
 from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationError
 from odoo.http import request
 
+from .usage_window import BILLING_TIMEZONE
 from odoo.addons.liwan_core.models.access_service import (
     SYSTEM_PERMISSIONS,
     LiwanAccessRule,
@@ -56,6 +57,15 @@ class LiwanEntitlementService(models.AbstractModel):
     @api.model
     def _liwan_utc_today(self):
         return datetime.now(timezone.utc).date()
+
+    @api.model
+    def _liwan_company_today(self, company):
+        """The current calendar day of ``company``: in the timezone of its contact, else the platform default.
+
+        Not the day of the user (``fields.Date.context_today``): a date the company answers for must not depend on who
+        acts, and a user without a timezone gets the UTC day, which is yesterday during the first hours of a Riyadh day.
+        """
+        return fields.Date.context_today(self.with_context(tz=company.partner_id.tz or BILLING_TIMEZONE))
 
     @api.model
     def _liwan_profile(self):
