@@ -77,6 +77,7 @@ reads are `readonly=True`; lists are `{items, total}` envelopes.
 | `GET /api/v1/inventory/warehouses`, `GET /warehouses/{id}` | `inventory.stock.read` |
 | `GET /api/v1/inventory/locations`, `GET /locations/{id}` | `inventory.stock.read` |
 | `POST /api/v1/inventory/locations`, `PATCH /locations/{id}`, `POST /locations/{id}/archive`, `/restore` | `inventory.stock.manage` |
+| `GET /api/v1/inventory/products/pick` (`q`, `limit`, `offset`; active storable `product.product` variants of the working company or shared, `{id, name}` only) | `inventory.stock.manage` |
 | `GET /api/v1/inventory/stock` (`location_id`, `q`, …), `GET /stock/products/{id}` | `inventory.stock.read` |
 | `GET /api/v1/inventory/moves` | `inventory.stock.read` |
 | `GET /api/v1/inventory/pickings`, `GET /pickings/{id}`, `POST /pickings`, `PATCH /pickings/{id}` | read / `inventory.stock.manage` |

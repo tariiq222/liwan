@@ -18,6 +18,7 @@ const columns = computed<TableColumn<ActualLine>[]>(() => [
   { id: 'variance', header: t('financeBudgets.actual.variance'), meta: numeric },
   { id: 'favorable', header: t('financeBudgets.actual.result') },
 ])
+const detail = (line: ActualLine) => [line.label, line.analytic_account?.name].filter(Boolean).join(' · ')
 const percent = (line: ActualLine) => formatPercent(line.variance_percent) ?? t('app.notAvailable')
 const result = (line: ActualLine) => t(`financeBudgets.actual.${line.favorable ? 'favorable' : 'unfavorable'}`)
 const resultTone = (line: ActualLine) => line.favorable ? 'success' : 'destructive'
@@ -28,7 +29,7 @@ const resultTone = (line: ActualLine) => line.favorable ? 'success' : 'destructi
     <SharedDataTable bare :rows="props.lines" :columns="columns" row-key="id" :loading="props.loading" :empty-text="t('financeBudgets.lines.empty')" :caption="props.caption">
       <template #account-cell="{ row }">
         <span class="block font-semibold text-highlighted">{{ row.original.account.name }}</span>
-        <span v-if="row.original.label" class="block text-sm text-muted">{{ row.original.label }}</span>
+        <span v-if="detail(row.original)" class="block text-sm text-muted">{{ detail(row.original) }}</span>
       </template>
       <template #budget-cell="{ row }"><Money :amount="row.original.budget" /></template>
       <template #actual-cell="{ row }"><Money :amount="row.original.actual" /></template>
@@ -43,6 +44,7 @@ const resultTone = (line: ActualLine) => line.favorable ? 'success' : 'destructi
             <span class="min-w-0 font-semibold text-highlighted">{{ row.account.name }}</span>
             <SharedStatusBadge size="sm" :tone="resultTone(row)" :label="result(row)" />
           </div>
+          <p v-if="detail(row)" class="text-sm text-muted">{{ detail(row) }}</p>
           <dl class="grid grid-cols-3 gap-2 text-sm">
             <div><dt class="text-muted">{{ t('financeBudgets.actual.budget') }}</dt><dd><Money :amount="row.budget" /></dd></div>
             <div><dt class="text-muted">{{ t('financeBudgets.actual.actual') }}</dt><dd><Money :amount="row.actual" /></dd></div>
