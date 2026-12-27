@@ -168,6 +168,15 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         self.assert_settles(order, refund, [('posted', 15.0), ('posted', 100.0)])
 
     @mute_logger(RECEIPT_LOGGER)
+    def test_a_reset_note_that_staff_lower_by_a_cent_is_still_the_note_of_the_refund(self):
+        order, refund, note = self.credited(False, 'CENT-1')
+        note.button_draft()
+        note.invoice_line_ids.filtered(lambda line: line.display_type == 'product').price_unit = 114.99
+        note.action_post()
+        self.assert_settles(order, refund, [('posted', 114.99)], [0.01], cause='other')
+        self.assertEqual(refund.payment_id._liwan_open_receivables().mapped('amount_residual'), [0.01])
+
+    @mute_logger(RECEIPT_LOGGER)
     def test_nothing_is_posted_beside_a_draft_note_of_staff(self):
         for end in ('action_post', 'unlink'):
             with self.subTest(end=end):
