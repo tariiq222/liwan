@@ -61,6 +61,11 @@ describe('customer commercial mock read operations', () => {
     expect(stubResponse('POST', '/v1/customer/orders').status).toBe(501)
   })
 
+  it('serves the saved cards and the deletion request the subscription page reads', () => {
+    expect(stubResponse('GET', '/v1/customer/payment-methods')).toMatchObject({ status: 200, body: { items: [], total: 0 } })
+    expect(stubResponse('GET', '/v1/customer/deletion')).toMatchObject({ status: 200, body: { deletion: null } })
+  })
+
   it('leaves every other path to the rest of the mock', () => {
     expect(stubResponse('GET', '/v1/tenants').handled).toBe(false)
     expect(stubResponse('POST', '/v1/commercial/quotes').handled).toBe(false)

@@ -61,7 +61,7 @@ async function submit() {
   }
   submitting = true
   // A locked manager is left out, so a stale form never sends it as a change.
-  const manager = supportLocked.value ? {} : { manager_id: managerId.value }
+  const manager = supportLocked.value || !can('hr.employees.read') ? {} : { manager_id: managerId.value }
   try {
     const department = props.department
       ? await update({ id: props.department.id, patch: { name: trimmed, parent_id: parentId.value, ...manager } })
@@ -96,7 +96,7 @@ async function submit() {
         <UFormField :label="t('hr.depts.parent')" name="hr-dept-parent" data-field="parent_id" :error="fieldError('parent_id')">
           <USelect id="hr-dept-parent" :model-value="parentId ? String(parentId) : 'none'" :items="parentSelectOptions" class="w-full" :disabled="!canManage || !hydrated || pending" @update:model-value="parentId = idOrNull($event)" />
         </UFormField>
-        <UFormField :label="t('hr.depts.manager')" name="hr-dept-manager" data-field="manager_id" class="min-w-0" :error="fieldError('manager_id')" :help="supportReason">
+        <UFormField v-if="can('hr.employees.read')" :label="t('hr.depts.manager')" name="hr-dept-manager" data-field="manager_id" class="min-w-0" :error="fieldError('manager_id')" :help="supportReason">
           <EmployeeSearchSelect
             id="hr-dept-manager"
             managers

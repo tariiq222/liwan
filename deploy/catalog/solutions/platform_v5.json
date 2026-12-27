@@ -327,6 +327,18 @@
       "features": [
         "boolean:subscriptions.enabled"
       ]
+    },
+    {
+      "id": "healthcare",
+      "name": "Healthcare",
+      "description": "The Healthcare application.",
+      "sellable": false,
+      "modules": [
+        "liwan_healthcare"
+      ],
+      "features": [
+        "boolean:healthcare.enabled"
+      ]
     }
   ]
 }

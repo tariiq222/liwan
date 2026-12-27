@@ -33,6 +33,7 @@ import { removePaymentMethod } from './payment-method-removal.js'
 import { disableAutoRenew } from './auto-renew.js'
 import { assertAutoRenewAllowed, isPaymentHint } from './form-payments.js'
 import { createPaymentAttempt, verifyReturnedAttempt } from './payments.js'
+import { billingSettings } from './billing-settings.js'
 import { aiTopupCatalog } from './ai-billing-settings.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import type { ReturnOrigin } from './return-origin.js'
@@ -48,7 +49,7 @@ export async function customerCatalog(pool: Pool, customerId: string) {
   const bundles = (await pool.query("SELECT * FROM bundle_revisions WHERE status='published' AND available AND (audience_customer_id IS NULL OR audience_customer_id=$1) ORDER BY name,id", [customerId])).rows
   // The catalog shows the release its sellable bundles were built on; with none, the newest release.
   const release = bundles[0] ? await getRelease(pool, bundles[0].catalog_release_id) : await latestPublishedRelease(pool)
-  return { plans: plans.map(r=>planWire(r)), bundles: bundles.map(r=>bundleWire(r)), release, ai_topup: await aiTopupCatalog(pool) }
+  return { plans: plans.map(r=>planWire(r)), bundles: bundles.map(r=>bundleWire(r)), release, onboarding_available: (await billingSettings(pool)).onboarding_fee_minor > 0, ai_topup: await aiTopupCatalog(pool) }
 }
 export async function createBranchQuote(pool: Pool, customerId: string, raw: string) {
   const input = parseBody(raw,branchQuoteRequestSchema)

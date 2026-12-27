@@ -135,8 +135,8 @@ watch(() => props.confirming, (now, was) => { if (was && !now) askedRevision.val
       <SharedPropertyRow :label="t('hrPayroll.eos.openDeductions')" :value="money(settlement ? settlement.open_deductions : (parsedDeductions.ok ? parsedDeductions.value : 0))" />
       <SharedPropertyRow v-if="total !== null" :label="t('hrPayroll.eos.total')" :value="money(total)" data-testid="hr-eos-total" />
     </SharedPropertiesPanel>
-    <SharedFormActions v-if="editable">
-      <UButton color="primary" icon="i-lucide-save" :loading="props.saving" :disabled="busy || !figures" :label="t('hrPayroll.eos.save')" data-testid="hr-eos-save" @click="save" />
+    <SharedFormActions v-if="editable || settlement?.can_confirm">
+      <UButton v-if="editable" color="primary" icon="i-lucide-save" :loading="props.saving" :disabled="busy || !figures" :label="t('hrPayroll.eos.save')" data-testid="hr-eos-save" @click="save" />
       <UButton v-if="settlement?.can_confirm" color="neutral" variant="outline" icon="i-lucide-badge-check" :disabled="busy" :label="t('hrPayroll.eos.confirm')" data-testid="hr-eos-confirm" @click="askConfirm" />
     </SharedFormActions>
     <SharedInlineConfirm

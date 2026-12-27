@@ -132,13 +132,19 @@ class SaleOrder(models.Model):
     liwan_billed_elsewhere = fields.Boolean(compute='_compute_liwan_billed_elsewhere')
 
     def _compute_user_id(self):
-        """Vendor support is nobody's salesperson.
+        """The salesperson of a new order that names none is the seller who makes it, never the employee responsible for the
+        customer, and vendor support is nobody's salesperson.
 
         Stock (``sale``) depends on ``partner_id`` and runs again at every write of it: an order that is new or has no
-        salesperson takes the customer's, else the current user. A company change alone does not run it. Whatever runs it,
-        support is taken out of the result here; every other salesperson stays.
+        salesperson takes the customer's (``res.partner.user_id``), else the current user. A company change alone does not
+        run it. Here a saved order without a salesperson stays without one until someone assigns it, and a salesperson it
+        has stays, unless it is support.
         """
+        unassigned = self.filtered(lambda order: order._origin.id and not order.user_id)
+        new = self.filtered(lambda order: order.partner_id and not order._origin.id)
         super()._compute_user_id()
+        unassigned.user_id = False
+        new.user_id = self.env.user if self.env.user.has_group('sales_team.group_sale_salesman') else False
         service = self.env['liwan.access.service']
         self.filtered(lambda order: order.user_id and service._liwan_is_vendor_support(order.user_id)).user_id = False
 
