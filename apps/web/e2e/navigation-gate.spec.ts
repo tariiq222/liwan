@@ -113,14 +113,15 @@ test.describe('a list returns to where the reader left it', () => {
           await expect(strip.getByTestId('metric-tile-skeleton')).toHaveCount(4)
           await expect(strip.getByTestId('metric-tile')).toHaveCount(0)
           await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 15_000 }).toBe(LEAVE_AT)
-          const pendingHeight = await strip.evaluate(node => node.getBoundingClientRect().height)
+          // Compare CSS pixels like the scroll target. Text and skeleton line boxes can differ by a fraction of a pixel.
+          const pendingHeight = await strip.evaluate(node => node.offsetHeight)
 
           releaseSummary()
           await expect(strip.getByTestId('metric-tile')).toHaveCount(4)
           // Two frames let the browser apply layout and scroll anchoring after
           // the summary replaces the placeholders, before measuring either.
           await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-          expect(await strip.evaluate(node => node.getBoundingClientRect().height)).toBe(pendingHeight)
+          expect(await strip.evaluate(node => node.offsetHeight)).toBe(pendingHeight)
           expect(await page.evaluate(() => Math.round(window.scrollY))).toBe(LEAVE_AT)
         } finally { releaseSummary() }
       })
