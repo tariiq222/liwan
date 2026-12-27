@@ -333,7 +333,8 @@
         "helpdesk": "الدعم الفني",
         "telephony": "الاتصالات",
         "inventory": "المخزون",
-        "subscriptions": "الاشتراكات"
+        "subscriptions": "الاشتراكات",
+        "healthcare": "الرعاية الصحية"
       },
       "tabs": "أقسام تطبيقات ليوان",
       "applications": "التطبيقات",
@@ -1460,6 +1461,7 @@
         "inbox_whatsapp": "قناة واتساب",
         "inventory_enabled": "المخزون",
         "subscriptions_enabled": "الاشتراكات",
+        "healthcare_enabled": "الرعاية الصحية",
         "integrations_enabled": "التكاملات السعودية",
         "meetings_enabled": "الاجتماعات",
         "payments_enabled": "ربط بوابة الدفع الخاصة بالعميل",

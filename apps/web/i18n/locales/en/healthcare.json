@@ -1,0 +1,10 @@
+{
+  "healthcare": {
+    "title": "Healthcare",
+    "empty": "No patients yet",
+    "emptyHint": "Patient files will appear here once they are added.",
+    "nav": {
+      "patients": "Patients"
+    }
+  }
+}

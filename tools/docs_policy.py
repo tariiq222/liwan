@@ -32,7 +32,6 @@ ALLOWED_MISSING = frozenset({
     '.claude/settings.local.json',
     '.claude/odoo.json',
     'deploy/branding.json',
-    'platform_vN.json',
     # Written by a test run and git-ignored.
     '.superpowers/real-odoo/fixtures.json',
     '.e2e/report.json',
