@@ -80,7 +80,7 @@ const manifest: AppManifest = {
       id: 'helpdesk.tickets', labelKey: 'helpdesk.searchProviders.tickets', capability: READ, icon: 'i-lucide-life-buoy',
       serverSearch: true,
       queryKey: (q: string) => ['helpdesk', 'search', q],
-      search: (api: AppSearchApi, q: string, offset: number) => searchTickets(api, q, offset).then(page => ({ rows: page.rows })),
+      search: (api: AppSearchApi, q: string, offset: number) => searchTickets(api, q, offset),
     },
   ],
   bell: {

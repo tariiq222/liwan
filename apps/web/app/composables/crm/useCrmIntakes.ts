@@ -24,7 +24,7 @@ export function useCrmIntakes(enabled: MaybeRefOrGetter<boolean> = true) {
   return useQuery({
     queryKey: crmKeys.intakes,
     enabled: useIntakeAccess(enabled),
-    queryFn: () => $api('/api/v1/crm/intakes', { schema: CrmIntakeListSchema }),
+    queryFn: () => $api('/api/v1/crm/intakes', { query: { active: 'all' }, schema: CrmIntakeListSchema }),
   })
 }
 

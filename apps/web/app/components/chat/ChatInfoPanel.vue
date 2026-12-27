@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { refDebounced } from '@vueuse/core'
 import ChatAttachment from '@/components/chat/ChatAttachment.vue'
+import ChatRecipientPicker from '@/components/chat/ChatRecipientPicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useChatWritable } from '@/composables/useChat'
 import { CHAT_PAGE_SIZE, nextListOffset, parseChatListRoute, serializeChatListRoute } from '@/utils/chatState'
@@ -19,8 +19,6 @@ const listQuery = computed(() => serializeChatListRoute(parseChatListRoute(route
 const memberOffset = ref(0)
 const fileOffset = ref(0)
 const name = ref('')
-const recipientQ = ref('')
-const debouncedRecipientQ = refDebounced(recipientQ, 250)
 const leaving = ref(false)
 const removingId = ref<number | null>(null)
 const busy = ref(false)
@@ -28,14 +26,8 @@ const savingName = ref(false)
 const { data: conversation } = useChatConversation(conversationId)
 const { data: members, isLoading: membersLoading, error: membersError, refetch: refetchMembers } = useChatMembers(conversationId, memberOffset)
 const { data: attachments, isLoading: attachmentsLoading, error: attachmentsError, refetch: refetchAttachments } = useChatAttachments(conversationId, fileOffset)
-// People are listed only once something is typed, and never the ones already in the conversation.
-const searching = computed(() => debouncedRecipientQ.value.trim().length > 0)
-const recipientsQuery = useChatRecipients(() => debouncedRecipientQ.value.trim(), 0, searching)
-const recipients = computed(() => recipientsQuery.data.value)
-const recipientsLoading = computed(() => Boolean(recipientsQuery.isLoading?.value || recipientsQuery.isFetching?.value) || recipientQ.value.trim() !== debouncedRecipientQ.value.trim())
-const recipientsError = computed(() => recipientsQuery.error?.value)
-const memberIds = computed(() => new Set(members.value?.items.map(member => member.id)))
-const candidates = computed(() => searching.value ? (recipients.value?.items ?? []).filter(person => !memberIds.value.has(person.id)) : [])
+// The people already in the conversation are never offered again.
+const memberIds = computed(() => members.value?.items.map(member => member.id) ?? [])
 const { mutateAsync: patch } = usePatchConversation(conversationId)
 const { mutateAsync: addMembers } = useAddChatMembers(conversationId)
 const { mutateAsync: leave } = useLeaveConversation(conversationId)
@@ -107,10 +99,7 @@ async function setNotifications(choice: NotificationChoice) {
 }
 
 async function add(userId: number) {
-  await runAction(async () => {
-    await addMembers({ user_ids: [userId] })
-    recipientQ.value = ''
-  })
+  await runAction(() => addMembers({ user_ids: [userId] }))
 }
 
 async function confirmRemove(memberId: number) {
@@ -176,26 +165,8 @@ async function confirmLeave() {
       <div v-if="pagesFor(members?.total) > 1" class="p-3"><SharedPagination :page="pageFor(memberOffset)" :pages="pagesFor(members?.total)" @update:page="memberOffset = offsetFor($event, members?.total)" /></div>
       <div v-if="canManage" class="grid gap-2 p-3">
         <UFormField :label="t('chat.addMember')" name="recipientSearch">
-          <UInput v-model="recipientQ" class="w-full" icon="i-lucide-search" :placeholder="t('chat.recipientSearch')" :disabled="!hydrated || busy">
-            <template v-if="recipientQ" #trailing>
-              <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('chat.clearSearch')" :disabled="!hydrated || busy" @click="recipientQ = ''" />
-            </template>
-          </UInput>
+          <ChatRecipientPicker :selected="[]" :exclude-ids="memberIds" :disabled="busy" @update:selected="$event[0] && add($event[0].id)" />
         </UFormField>
-        <template v-if="recipientQ.trim()">
-          <SharedLoadingSkeleton v-if="recipientsLoading" :count="2" />
-          <UAlert v-else-if="recipientsError" role="alert" color="error" variant="subtle" :title="t('chat.recipientsLoadFailed')">
-            <template #actions>
-              <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated" :label="t('app.retry')" @click="recipientsQuery.refetch?.()" />
-            </template>
-          </UAlert>
-          <ul v-else-if="candidates.length" class="max-h-40 divide-y divide-default overflow-y-auto rounded-control ring ring-default">
-            <li v-for="person in candidates" :key="person.id">
-              <UButton type="button" color="neutral" variant="ghost" class="w-full justify-start rounded-inner px-3 py-2 text-start" :disabled="!hydrated || busy" :label="person.name" @click="add(person.id)" />
-            </li>
-          </ul>
-          <p v-else-if="searching" class="text-xs text-muted">{{ t('chat.noRecipientsFound') }}</p>
-        </template>
       </div>
     </SharedRecordSection>
     <SharedRecordSection variant="list" :title="t('chat.attachments')">

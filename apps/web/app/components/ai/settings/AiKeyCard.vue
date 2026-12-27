@@ -10,7 +10,8 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 // The key is the customer's own choice, so the vendor support account sees whether one is saved and is offered no change.
 const props = defineProps<{ config: AiTenantConfig }>()
 const { t, te } = useI18n()
-const { mayDecide } = useAccess()
+const { mayDecide, can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
 const hydrated = useHydrated()
 const toast = useToast()
 const saving = useSaveAiKey()
@@ -40,7 +41,7 @@ function keyErrorMessage(error: unknown) {
 }
 
 async function saveKey() {
-  if (!ready.value) return
+  if (!canWrite.value || !mayDecide.value || !ready.value) return
   failure.value = ''
   try {
     await saving.mutateAsync({ provider: provider.value, model: model.value.trim(), api_key: apiKey.value, ...(needsBaseUrl.value ? { base_url: baseUrl.value.trim() } : {}) })
@@ -52,9 +53,14 @@ async function saveKey() {
 }
 
 async function removeKey() {
+  if (!canWrite.value || !mayDecide.value) return
   failure.value = ''
   try {
-    await removing.mutateAsync()
+    const saved = await removing.mutateAsync()
+    provider.value = saved.key.provider ?? providers.value[0]?.value ?? ''
+    model.value = saved.key.model ?? ''
+    baseUrl.value = saved.key.base_url ?? ''
+    apiKey.value = ''
     confirmingRemove.value = false
     toast.add({ title: t('ai.settings.key.removed'), color: 'success' })
   } catch (error) {
@@ -70,7 +76,7 @@ async function removeKey() {
       <UBadge v-else color="neutral" variant="subtle" :label="t('ai.settings.key.missing')" />
     </template>
     <p v-if="!mayDecide" class="text-sm text-muted">{{ t('ai.settings.key.customerOnly') }}</p>
-    <form v-else class="liwan-form grid gap-4" novalidate @submit.prevent="saveKey">
+    <form v-else-if="canWrite" class="liwan-form grid gap-4" novalidate @submit.prevent="saveKey">
       <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="failure" />
       <div class="liwan-setting-rows">
         <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">

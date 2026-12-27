@@ -18,6 +18,8 @@ import { ApiError } from '@/composables/useApi'
 // needs the role catalog (`access.roles.read`).
 const { t } = useI18n()
 const { can } = useAccess()
+const runtime = useRuntimeConfig()
+const canUseAssistant = computed(() => runtime.public.aiEnabled && can('ai.use'))
 const domain = useSettingsDomain('ai')
 const { parts, shows, tabItems, inTab } = useSettingsPage('ai')
 const allowed = computed(() => parts.value.length > 0)
@@ -55,8 +57,8 @@ async function reloadConfig() {
       :description="domain.description.value || t('ai.settings.description')"
     >
       <template #actions>
-        <UButton v-if="allowed" :to="{ path: '/ai', query: { mode: 'setup' } }" icon="i-lucide-wand-sparkles" :label="t('ai.setup.open')" data-testid="ai-setup-open" />
-        <UButton v-if="allowed" :to="{ path: '/ai', query: { mode: 'help' } }" color="neutral" variant="outline" icon="i-lucide-circle-help" :label="t('ai.help.open')" data-testid="ai-help-open" />
+        <UButton v-if="allowed && canUseAssistant" :to="{ path: '/ai', query: { mode: 'setup' } }" icon="i-lucide-wand-sparkles" :label="t('ai.setup.open')" data-testid="ai-setup-open" />
+        <UButton v-if="allowed && canUseAssistant" :to="{ path: '/ai', query: { mode: 'help' } }" color="neutral" variant="outline" icon="i-lucide-circle-help" :label="t('ai.help.open')" data-testid="ai-help-open" />
       </template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" :description="t('errors.forbidden')" />

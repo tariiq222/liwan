@@ -110,6 +110,7 @@ describe('login page UX behaviors', () => {
       id: 5, name: 'Sara', login: 'sara', email: 'sara@example.test', lang: 'ar', tz: 'Asia/Riyadh',
       role: 'employee', company: { id: 1, name: 'Company' }, companies: [{ id: 1, name: 'Company' }],
       home_company_id: 1, capabilities: ['mail.domain.manage'], home_capabilities: ['mail.domain.manage'], remembered: false,
+      commercial: { schema_version: 1, mode: 'saas', self_service_available: false },
     })
     expect(navigateTo).toHaveBeenCalledWith(customerCommercialEnabled ? '/settings/messaging' : '/')
   })
