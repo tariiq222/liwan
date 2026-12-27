@@ -62,8 +62,16 @@ class TestHealthcareBranchStrictnessRoutes(HealthcareBranchFixture, LiwanApiCase
         self.assertEqual(self._states(), {'healthcare': False, 'healthcare_records': False})
 
     def test_a_branch_only_manager_reaches_neither_switch_of_the_parent(self):
+        self._sign_in(self.manager)
+        for path in STRICTNESS_PATHS:
+            self.assertEqual(self.api('PATCH', path, json={'enabled': True}).status_code, 200, path)
+        switched_on = dict.fromkeys(STRICTNESS_PATHS.values(), True)
+        self.assertEqual(self._states(), switched_on)
+        version = self.service._liwan_branch_policy_version()
         self._sign_in(self._member('hc_branch_manager', self.env.ref(MANAGER_ROLE), granted_in=self.branch))
         self._assert_all_refused()
+        self.assertEqual(self._states(), switched_on)
+        self.assertEqual(self.service._liwan_branch_policy_version(), version)
 
     def test_an_invalid_payload_is_a_422_and_changes_nothing(self):
         self._sign_in(self.manager)
