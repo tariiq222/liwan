@@ -83,7 +83,14 @@ function chooseCountry(value: unknown) { countryId.value = idOrNull(value); stat
 const savedState = ref('')
 function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value, fiscalPositionId.value, nonResident.value]) }
 const dirty = computed(() => savedState.value !== snapshot())
-watch(() => props.partner, (partner) => {
+// A refetch hands the form the same partner again: it must not wipe what the user typed, so the draft is replaced only
+// for another partner or while nothing was typed. `filled` is the record the draft was filled from.
+let initialised = false
+let filled: FinancePartnerDetail | null | undefined
+watch(() => props.partner, (partner, previous) => {
+  if (initialised && previous?.id === partner?.id && dirty.value) return
+  initialised = true
+  filled = partner
   name.value = partner?.name ?? ''
   isCompany.value = partner?.is_company ?? true
   customer.value = partner?.customer ?? props.initialKind === 'customer'
@@ -130,9 +137,9 @@ async function submit() {
   }
   try {
     // Only send `fiscal_position_id` when the caller holds `finance.taxes.manage` and explicitly sets/changes it.
-    const initialOverride = props.partner?.fiscal_position_override?.id ?? null
+    const initialOverride = filled?.fiscal_position_override?.id ?? null
     // The flag belongs to the commercial party: send it only when it was set or changed, so an unrelated save never needs the root-company right.
-    const residencePatch = (props.partner ? nonResident.value !== props.partner.non_resident : nonResident.value) ? { non_resident: nonResident.value } : {}
+    const residencePatch = (filled ? nonResident.value !== filled.non_resident : nonResident.value) ? { non_resident: nonResident.value } : {}
     sentNonResident = 'non_resident' in residencePatch
     const fiscalPatch = canManageTaxes.value && (
       props.partner ? fiscalPositionId.value !== initialOverride : fiscalPositionId.value !== null

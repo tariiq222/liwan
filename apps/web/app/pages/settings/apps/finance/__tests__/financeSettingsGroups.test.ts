@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, createSSRApp, defineComponent, h, nextTick, ref, watch, type SetupContext } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import { pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { revealSettingsCard, settingsPartId } from '@liwan/ui/app/composables/settingsReveal'
 import manifest from '../../../../../modules/finance/manifest'
 import { settingsActiveGroup, settingsPageForPath, settingsPartTarget, visibleSettingsGroups } from '../../../../../composables/nav/settingsSections'
 import { visibleSettingsPages } from '../../../../../composables/nav/shellModules'
 import FinanceSettingsPage from '../index.vue'
 
-const { stubComponent, anchorStub, mockSetupData, mockSettingsData, mockPresetsData } = vi.hoisted(() => ({
+const { stubComponent, anchorStub, mockSetupData, mockSetupRead, mockSettingsData, mockPresetsData } = vi.hoisted(() => ({
   stubComponent: (tag: string) => ({
     inheritAttrs: false,
     render(this: { $attrs: Record<string, unknown> }) {
@@ -22,6 +23,7 @@ const { stubComponent, anchorStub, mockSetupData, mockSettingsData, mockPresetsD
     },
   }),
   mockSetupData: { value: null as Record<string, unknown> | null },
+  mockSetupRead: { loading: false, error: null as Error | null },
   mockSettingsData: { value: null as Record<string, unknown> | null },
   mockPresetsData: { value: null as Record<string, unknown> | null },
 }))
@@ -79,8 +81,8 @@ vi.mock('@/composables/finance/useFinanceSetup', () => ({
   useFinanceSetup: () => ({
     data: mockSetupData,
     scope: { value: { userId: 1, companyId: 1, policyVersion: 1 } },
-    isLoading: { value: false },
-    error: { value: null },
+    isLoading: { get value() { return mockSetupRead.loading } },
+    error: { get value() { return mockSetupRead.error } },
     refetch: vi.fn(),
   }),
 }))
@@ -112,6 +114,8 @@ afterEach(() => {
   mockSetupData.value = null
   mockSettingsData.value = null
   mockPresetsData.value = null
+  mockSetupRead.loading = false
+  mockSetupRead.error = null
   vi.unstubAllGlobals()
 })
 
@@ -123,6 +127,7 @@ async function renderPage(opts: {
   hydrated?: boolean
   canManage?: boolean
   multiCurrency?: boolean
+  setupRead?: 'loading' | 'failed'
 }) {
   const capabilities = opts.capabilities ?? ALL_CAPABILITIES
   const identity = {
@@ -159,6 +164,11 @@ async function renderPage(opts: {
     journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
     taxes: { sale_count: 2, purchase_count: 2, vat_15_present: true },
     zatca: { api_mode: 'sandbox', private_key_present: true, onboarded: true, journals: [] },
+  }
+  if (opts.setupRead) {
+    mockSetupData.value = null
+    mockSetupRead.loading = opts.setupRead === 'loading'
+    mockSetupRead.error = opts.setupRead === 'failed' ? new Error('setup failed') : null
   }
   mockSettingsData.value = {
     can_manage: opts.canManage ?? true,
@@ -220,7 +230,7 @@ async function renderPage(opts: {
         return () => h('a', { 'data-testid': p.testId, href: String(p.to), 'data-icon': p.icon, 'data-tint': p.tint, 'data-summary': p.summary }, p.label)
       },
     }))
-    .component('SharedPageState', pass('SharedPageState'))
+    .component('SharedPageState', pageStateStub)
     .component('SharedRecordSection', pass('SharedRecordSection'))
     .component('SharedPropertiesPanel', pass('SharedPropertiesPanel'))
     .component('SharedPropertyRow', pass('SharedPropertyRow'))
@@ -359,6 +369,24 @@ describe('finance settings 3-tab structure', () => {
     expect(html).toContain('data-stub="FinanceVendorWithholdingCard"')
     expect(html).toContain('data-stub="FinancePaymentRemindersCard"')
     expect(html).toContain('data-stub="FinanceCreditLimitCard"')
+  })
+
+  it('gives the amount cards the company currency of the setup read', async () => {
+    const { html } = await renderPage({ tab: 'compliance' })
+    expect(html).toMatch(/data-stub="FinanceApprovalPolicyCard"[^>]*currency="SAR"/)
+    expect(html).toMatch(/data-stub="FinanceCreditLimitCard"[^>]*currency="SAR"/)
+  })
+
+  it.each([
+    { setupRead: 'loading', state: 'page-state-loading' },
+    { setupRead: 'failed', state: 'page-state-error' },
+  ] as const)('shows no amount card and no assumed currency while the setup read is $setupRead', async ({ setupRead, state }) => {
+    const { html } = await renderPage({ tab: 'compliance', setupRead })
+    expect(html).not.toContain('SAR')
+    expect(html).not.toContain('data-stub="FinanceApprovalPolicyCard"')
+    expect(html).not.toContain('data-stub="FinanceCreditLimitCard"')
+    expect(html).toContain('data-stub="FinanceBankImportCard"')
+    expect(html).toContain(`data-testid="${state}"`)
   })
 
   it('keeps Tab 3 (settings) hidden on Tab 1 even for read-only users without presets capability', async () => {

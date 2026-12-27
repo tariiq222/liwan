@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { FinancePayment } from '@liwan/contracts'
 import { refDebounced } from '@vueuse/core'
-import { useFinanceOpenInvoices } from '@/composables/finance/useFinanceInvoices'
+import { useFinancePartnerPostedInvoices } from '@/composables/finance/useFinanceInvoices'
 import { useFinancePaymentAllocate } from '@/composables/finance/useFinancePayments'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
@@ -16,11 +16,11 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const allocate = useFinancePaymentAllocate()
 const q = ref('')
-const open = useFinanceOpenInvoices(refDebounced(q, 250))
+const open = useFinancePartnerPostedInvoices(() => props.payment.partner?.id, refDebounced(q, 250))
 const selected = ref<number[]>([])
 const error = ref('')
 const items = computed(() => (open.data.value?.items ?? [])
-  .filter(invoice => invoice.amount_residual > 0 && invoice.partner?.id === props.payment.partner?.id && invoice.currency === props.payment.currency)
+  .filter(invoice => invoice.amount_residual > 0 && invoice.currency === props.payment.currency)
   .map(invoice => ({ value: invoice.id, label: `${invoiceTitle(invoice, t('financeDocuments.draftNumber'))} · ${formatAmount(invoice.amount_residual)} ${invoice.currency}` })))
 
 async function submit() {

@@ -97,6 +97,30 @@ export function useFinanceOpenInvoices(q: MaybeRefOrGetter<string>, enabled: May
   })
 }
 
+/**
+ * Every posted document of one partner, page after page until `total`: the list route filters by partner and state but
+ * not by currency or by what is left to pay, so a caller that narrows by those needs all of them.
+ */
+export function useFinancePartnerPostedInvoices(partnerId: MaybeRefOrGetter<number | undefined>, q: MaybeRefOrGetter<string>) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => ['finance', 'invoices', 'partner-posted', toValue(partnerId), toValue(q).trim()] as const),
+    enabled: computed(() => !!toValue(partnerId)),
+    queryFn: async ({ queryKey, signal }) => {
+      const query = { partner_id: queryKey[3], state: 'posted', q: queryKey[4] || undefined, limit: 200 }
+      let page = await $api('/api/v1/finance/invoices', { query: { ...query, offset: 0 }, signal, schema: FinanceInvoiceListSchema })
+      const items = [...page.items]
+      while (page.items.length && items.length < page.total) {
+        page = await $api('/api/v1/finance/invoices', { query: { ...query, offset: items.length }, signal, schema: FinanceInvoiceListSchema })
+        items.push(...page.items)
+      }
+      return { items, total: page.total }
+    },
+    // After queryFn on purpose: the data type is inferred from what queryFn returns, and these untyped parameters would fix it first.
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === toValue(partnerId) ? previous : undefined,
+  })
+}
+
 type InvoiceWriteAnswer = FinanceInvoiceDetail | FinanceInvoicePost
 
 /** The detail alone: action-only warnings never enter the record cache, so a later read of the invoice cannot inherit them. */
