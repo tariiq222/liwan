@@ -30,6 +30,7 @@ from odoo.addons.liwan_pmo.serializers.task import (
     task_counts,
     today_start_utc,
 )
+from odoo.addons.project.models.project_task import CLOSED_STATES
 
 SORTABLE = {'id', 'date_deadline', 'priority', 'name', 'create_date', 'write_date'}
 DEFAULT_SORT = 'id asc'
@@ -225,11 +226,12 @@ class TaskController(http.Controller):
         # `done` counts completed tasks only: a cancelled task is in `total` but in neither `open` nor `done`.
         open_domain = domain & Domain('is_closed', '=', False)
         overdue_domain = open_domain & Domain('date_deadline', '<', today_start_utc(Task))
+        state_counts = dict(Task._read_group(domain, ['state'], ['__count']))
         return {
-            'total': Task.search_count(domain),
-            'open': Task.search_count(open_domain),
+            'total': sum(state_counts.values()),
+            'open': sum(count for state, count in state_counts.items() if state not in CLOSED_STATES),
             'overdue': Task.search_count(overdue_domain),
-            'done': Task.search_count(domain & Domain('state', '=', API_TO_STATE['done'])),
+            'done': state_counts.get(API_TO_STATE['done'], 0),
         }
 
     @http.route('/api/v1/tasks/<int:task_id>', type='json2', auth='user', methods=['GET'], readonly=True)

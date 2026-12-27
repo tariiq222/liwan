@@ -8,6 +8,7 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 
 CANCELLATION_POLICIES = ('manager_approval', 'direct_employee', 'manager_only')
 APPROVAL_MODES = ('manager_then_hr', 'hr_only')
+DEFAULT_APPROVAL_MODE = 'manager_then_hr'
 
 
 class LiwanHrLeaveSettings(models.Model):
@@ -23,7 +24,7 @@ class LiwanHrLeaveSettings(models.Model):
     ], required=True, default='manager_approval')
     approval_mode = fields.Selection([
         ('manager_then_hr', 'Manager then HR'), ('hr_only', 'HR only'),
-    ], required=True, default='manager_then_hr')
+    ], required=True, default=DEFAULT_APPROVAL_MODE)
     revision = fields.Integer(required=True, default=1)
     _company_unique = models.Constraint('UNIQUE(company_id)', 'A company has one leave policy.')
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'A saved revision must be positive.')
@@ -62,7 +63,7 @@ class LiwanHrLeaveSettings(models.Model):
     @api.model
     def _liwan_effective_approval_mode(self, company):
         row = self._liwan_effective_row(company)
-        return row.approval_mode if row else 'manager_then_hr'
+        return row.approval_mode if row else DEFAULT_APPROVAL_MODE
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -71,7 +72,9 @@ class LiwanHrLeaveSettings(models.Model):
             for vals in vals_list:
                 if set(vals) - {'company_id', 'cancellation_policy', 'approval_mode'} or vals.get('company_id') != self.env.company.id:
                     raise AccessError(self.env._('Use the current company leave settings.'))
-        return super().create(vals_list)
+        rows = super().create(vals_list)
+        rows.filtered(lambda row: row.approval_mode != DEFAULT_APPROVAL_MODE)._liwan_notify_new_deciders()
+        return rows
 
     def write(self, vals):
         if not self.env.is_superuser():
@@ -81,7 +84,15 @@ class LiwanHrLeaveSettings(models.Model):
             if isinstance(vals['revision'], bool) or any(row.revision != vals['revision'] for row in self):
                 raise ApiError(409, 'conflict', 'leave settings changed; reload before saving')
             vals = {**vals, 'revision': vals['revision'] + 1}
-        return super().write(vals)
+        changed = self.filtered(lambda row: vals.get('approval_mode', row.approval_mode) != row.approval_mode)
+        result = super().write(vals)
+        changed._liwan_notify_new_deciders()
+        return result
+
+    def _liwan_notify_new_deciders(self):
+        """Another approval mode gives the undecided requests of these companies another decider."""
+        if self:
+            self.env['hr.leave']._liwan_notify_waiting([('company_id', 'in', self.company_id.ids)])
 
     def unlink(self):
         if not self.env.is_superuser():

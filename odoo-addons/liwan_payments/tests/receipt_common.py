@@ -16,20 +16,21 @@ RECEIPT_LOGGER = 'odoo.addons.liwan_payments.models.payment_receipt'
 
 class ReceiptMoves:
     """What the tests of a receipt share: a step that is refused until it is allowed again, and one run of the finishing cron.
-    ``self.mailed`` collects the invoices ``_send_invoice`` would e-mail and marks them sent, instead of rendering and sending
-    them: it stands in for stock's method and for that of ``liwan_payments_notify``, whichever is installed."""
+    ``self.mailed`` collects the documents ``_send_invoice`` or the hourly run would e-mail and marks them sent, instead of
+    rendering and sending them: it stands in for stock's method and for those of ``liwan_payments_notify``, whichever is installed."""
 
     def setUp(self):
         super().setUp()
         self.mailed = []
 
-        def send(transactions):
-            invoices = transactions.invoice_ids.filtered(
+        def mail(moves):
+            ready = moves.filtered(
                 lambda move: move.state == 'posted' and not move.is_move_sent and move._is_ready_to_be_sent(),
             )
-            invoices.is_move_sent = True
-            self.mailed.extend(invoices.ids)
-        self.patch(type(self.env['payment.transaction']), '_send_invoice', send)
+            ready.is_move_sent = True
+            self.mailed.extend(ready.ids)
+        self.patch(type(self.env['account.move']), '_liwan_mail_online_documents', mail)
+        self.patch(type(self.env['payment.transaction']), '_send_invoice', lambda transactions: mail(transactions.invoice_ids))
 
     def refuse(self, model, method, refuses=lambda records: True, error=UserError):
         """Make ``method`` of ``model`` raise ``error`` while ``refuses(records)`` holds; returns the switch, ``{'on': bool}``."""

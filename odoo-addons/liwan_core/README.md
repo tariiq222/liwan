@@ -28,6 +28,14 @@ or its number past these checks. A read-only branch still takes the values of it
 
 A second legal entity needs a workspace of its own.
 
+## Where account mail goes
+
+The invitation link, the reset link, the sign-in code and the security notices go to one address, which
+`res.users._liwan_account_address` owns and every sender reads: the login when it is an email address, else the single
+address in the account's email, else nowhere. An edit of the contact or of an employee's work email therefore moves no code
+of an account with an email login, and inviting an existing contact leaves its email as it is. The vendor's team account
+has no address at all (`models/support_account.py` of `liwan_platform`).
+
 ## The account fence (R9 exception)
 
 `models/account_fence.py` overrides `create`, `write` and `unlink` on `base`. It refuses the vendor-support account any

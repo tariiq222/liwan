@@ -15,6 +15,11 @@
       "kind": "own_design",
       "reason": "liwan_api shared plumbing: `record.sudo().company_id` in `get_record`: the pinned current-company rules (for example odoo-addons/liwan_pmo/security/liwan_pmo_rules.xml:8 `rule_project_current_company`) raise AccessError before the comparison, so the company-ownership read is elevated to answer another company's record with the identical 404 not-found instead of a 403 that leaks its existence, before any access check (owner approved 2026-10-22). The per-request entitlement guard `_liwan_guard_api()` runs unelevated: the service raises its own tenant-profile read (entitlement_service.py:35)."
     },
+    "odoo-addons/liwan_api/models/tracking_history.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "liwan_api shared reader of tracked changes: `self.env['mail.message'].sudo()` in `_liwan_elevated_messages`, the only accessor. Two reads go through it: the `search` and `search_count` of `_liwan_messages`, whose domain may test `tracking_value_ids`, and the read of `tracking_value_ids` in `_liwan_tracked_values`. Blocked twice for an ordinary user: Odoo mail declares `mail.message.tracking_value_ids` with `groups='base.group_system'` (addons/mail/models/mail_message.py), and `access_mail_tracking_value_system` (addons/mail/security/ir.model.access.csv) grants `mail.tracking.value` to that group only; opening either would show every user the old and new values of fields closed to them. Both reads refuse an elevated caller. The search requires `check_access('read')` on the records in the caller's own environment, and is fenced to the model and ids of those records before the caller's narrowing domain applies; the page returns in the caller's environment. The values are then filtered by `_filter_has_field_access` for the acting user and leave as plain data through `_liwan_changes` (the PMO task timeline)."
+    },
     "odoo-addons/liwan_api/serializers/user.py": {
       "count": 1,
       "kind": "own_design",
@@ -105,11 +110,6 @@
       "kind": "own_design",
       "reason": "liwan_platform tenant-profile lookup: `self.env['liwan.tenant.profile'].sudo()` and its singleton search; blocked by odoo-addons/liwan_platform/security/ir.model.access.csv:2 `access_liwan_tenant_profile_system` (base.group_system only), with no group_user or public row; the service answers every caller including the public routes, and a read grant would expose the tenant's commercial policy and terminology to all users. Two more sites are in `_liwan_create_branch` (the tenant administrator's non-SaaS branch creation, after the route's `settings.company.manage` check and `require_within_limit('branches.extra_limit')`): `self.env['res.company'].with_user(SUPERUSER_ID).create(...)` is blocked because a LiwanOS system administrator holds no `base.group_erp_manager` ACL on `res.company`, `liwan_platform/models/res_company.py` refuses a non-superuser child company with `branch_requires_subscription`, and installed applications (for example `liwan_documents/models/res_company.py`) bootstrap a new company's structural resources only when the acting user is the actual superuser, which a plain `sudo()` does not satisfy; `self.env['liwan.tenant.branch'].sudo()` is blocked because `access_liwan_tenant_branch_user` in ir.model.access.csv (row 3) is read-only for base.group_user."
     },
-    "odoo-addons/liwan_pmo/controllers/timeline.py": {
-      "count": 1,
-      "kind": "required",
-      "reason": "liwan_pmo timeline tracking-value visibility: `request.env['mail.message'].sudo()` in `_timeline_page` (:74), whose `search` and `search_count` (:75, :77) test `tracking_value_ids` in the domain (:64-73); blocked by a field-level group, not an ACL — Odoo mail declares `tracking_value_ids` with `groups='base.group_system'` (/Users/tariq/code/odoo/addons/mail/models/mail_message.py:180-184); the domain is fenced to the messages of the tasks the caller can read (:58, :71), so the elevation only tests presence of tracking and never exposes a tracking payload or an unreadable message, and stock Odoo elevates the same field (`message.sudo().tracking_value_ids` in mail_message.py:1258)."
-    },
     "odoo-addons/liwan_pmo/models/project_charter.py": {
       "count": 1,
       "kind": "required",
@@ -149,11 +149,6 @@
       "count": 3,
       "kind": "required",
       "reason": "liwan_pmo task payload lookups. `project.sudo().display_name` in `_project_ref` (:90) and `milestone.sudo().display_name` in `_milestone_ref` (:103) — blocked by stock `project_public_members_rule` (followers-only projects) and /Users/tariq/code/odoo/addons/project/security/project_security.xml:319-330 `milestone_visibility_rule`, where the caller may read the task but not its project's or milestone's name; this mirrors the Odoo web client's many2one display resolution. `request.env['project.milestone'].sudo().browse(milestone_id).exists()` in `_parse_milestone` — blocked by `milestone_visibility_rule`, measured required for the 422-not-403 contract (audit F-ST304). The stage lookups of `_parse_personal_stage` and `_parse_stage` search in the caller's environment with the owner or project in the domain, so a foreign stage is not found and answers 422."
-    },
-    "odoo-addons/liwan_pmo/serializers/timeline.py": {
-      "count": 1,
-      "kind": "required",
-      "reason": "liwan_pmo timeline tracking exposure: `message.sudo().tracking_value_ids._filter_has_field_access(message.env)`; blocked by the field-level group on `mail.message.tracking_value_ids` (/Users/tariq/code/odoo/addons/mail/models/mail_message.py:180-184) — an ACL cannot scope a field; the elevation only selects the candidate rows, which are then filtered by the caller's real field access."
     },
     "odoo-addons/liwan_finance/models/account_account.py": {
       "count": 1,
@@ -353,7 +348,7 @@
     "odoo-addons/liwan_core/models/res_partner.py": {
       "count": 1,
       "kind": "own_design",
-      "reason": "liwan_core partner write guard: `self.env['res.users'].sudo().with_context(active_test=False)` in `res.partner._liwan_has_account`, which answers only whether any of the partners is the partner of a user, active or archived, in any company, before an addon's write marker may cover them; blocked by odoo-addons/liwan_core/security/liwan_access_rules.xml `rule_access_users_company` (`[('company_id', '=', company_id)]` for group_cap_access_users_read), which hides the users homed in other companies from the protected actor, and by `active_test`, which hides archived users; a missed account would let a marker write the email that sign-in codes are mailed to."
+      "reason": "liwan_core partner write guard: `self.env['res.users'].sudo().with_context(active_test=False)` in `res.partner._liwan_has_account`, which answers only whether any of the partners is the partner of a user, active or archived, in any company, before an addon's write marker may cover them; blocked by odoo-addons/liwan_core/security/liwan_access_rules.xml `rule_access_users_company` (`[('company_id', '=', company_id)]` for group_cap_access_users_read), which hides the users homed in other companies from the protected actor, and by `active_test`, which hides archived users; a missed account would let a marker write the email that the sign-in codes of an account whose login is no email address are mailed to."
     },
     "odoo-addons/liwan_customers/models/customers_settings.py": {
       "count": 1,

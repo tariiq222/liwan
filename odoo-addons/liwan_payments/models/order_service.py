@@ -62,13 +62,15 @@ class LiwanPaymentsService(models.AbstractModel):
         """A new online order of ``company`` for ``partner``, cancelled if it is still unpaid after the company's expiry.
 
         It is confirmed by stock once paid online: all of it, or ``prepayment_percent`` of it as a
-        deposit. It asks for no signature.
+        deposit. It asks for no signature. Nobody is its salesperson: everyone who reads online orders shares it, and
+        stock would give it to the employee responsible for the customer.
         """
         elevated = self._liwan_elevated(self).env
         expiry = elevated['liwan.payments.settings']._liwan_expiry(company)
         order = elevated['sale.order'].with_company(company).create({
             'company_id': company.id,
             'partner_id': partner.id,
+            'user_id': False,
             'require_payment': True,
             'require_signature': False,
             'prepayment_percent': prepayment_percent,
@@ -165,6 +167,9 @@ class LiwanPaymentsService(models.AbstractModel):
             "Refund of %(amount)s recorded under the gateway reference %(reference)s.", amount=amount, reference=reference,
         ))
         self._liwan_finish_refund(refunds)
+        if not all(refunds._liwan_credit_notes_in('posted').mapped('is_move_sent')):
+            # The finishing cron mails the credit note: no PDF is made in the request of staff.
+            refunds.env['liwan.payments.service']._liwan_finish_soon()
         return self.env['payment.transaction'].browse(refunds.ids)
 
     @api.model

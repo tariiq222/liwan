@@ -43,11 +43,16 @@ const channels = ref<LoginChannels | null>(null)
 const channel = ref<LoginChannel | null>(null)
 const sent = ref<LoginCodeSent | null>(null)
 const wait = ref<{ seconds: number } | null>(null)
+const choosingChannel = computed(() => step.value === 'code' && !sent.value && !!channels.value && offeredChannels(channels.value).length > 1)
 const fallbackTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.codeTitle')))
-const formTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.enterCodeTitle')))
+const formTitle = computed(() => {
+  if (step.value === 'password') return t('auth.signInTitle')
+  return t(choosingChannel.value ? 'auth.channelTitle' : 'auth.enterCodeTitle')
+})
 const formSubtitle = computed(() => {
   if (step.value === 'password') return t('auth.signInToContinue')
-  return t(`auth.codeSub.${sent.value?.channel ?? 'choose'}`)
+  if (sent.value) return t(`auth.codeSub.${sent.value.channel}`)
+  return choosingChannel.value ? t('auth.codeSub.choose') : undefined
 })
 // The workspace the visitor is signing in to: its name when branded, then the host they reached.
 const requestHost = useRequestURL().host
@@ -211,7 +216,6 @@ function chooseChannel(next: LoginChannel) {
   if (next === channel.value) return
   channel.value = next
   sent.value = null
-  wait.value = null
   errorMessage.value = null
 }
 

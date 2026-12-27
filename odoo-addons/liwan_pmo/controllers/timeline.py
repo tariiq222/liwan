@@ -57,9 +57,6 @@ class TimelineController(http.Controller):
         # of those tasks are in play.
         family = self._thread_tasks(task)
         comment_subtype = request.env.ref('mail.mt_comment')
-        # tracking_value_ids is group_system-only on mail.message (see mail_message.py); testing its
-        # presence in the domain needs the sudo'd search below, mirroring the pattern mail's own Store
-        # computation uses. The domain is fenced to the family's messages, so nothing else is reachable.
         # Recipient-only notifications are not conversation: the stock chatter leaves them out the same way.
         comments = (
             Domain('message_type', '=', 'comment')
@@ -68,13 +65,9 @@ class TimelineController(http.Controller):
         )
         tracking = Domain('res_id', '=', task.id) & Domain('tracking_value_ids', '!=', False)
         branch = {'comment': comments, 'tracking': tracking}.get(kind, comments | tracking)
-        domain = Domain('model', '=', 'project.task') & Domain('res_id', 'in', family.ids) & Domain(
-            'message_type', '!=', 'user_notification',
-        ) & branch
-        Message = request.env['mail.message'].sudo()
-        page = Message.search(domain, order='date desc NULLS LAST, id desc', limit=limit, offset=offset)
-        # The ids are already the caller's readable set; read the page back in the caller's environment.
-        return request.env['mail.message'].browse(page.ids), Message.search_count(domain)
+        return request.env['liwan.tracking.history']._liwan_messages(
+            family, Domain('message_type', '!=', 'user_notification') & branch, limit, offset,
+        )
 
     def _mentioned_users(self, ids):
         # Same population as the /api/v1/people picker, in the caller's environment.
