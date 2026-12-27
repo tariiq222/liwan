@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The bell row the readers of online orders get when the invoice of an online payment has no address to go to.
+"""The bell row the readers of online orders get when the invoice of an online payment, or the credit note of its refund, has no
+address to go to.
 
-No sudo: the row is delivered through ``liwan.notify.service`` in the environment that mails the invoices. The body names the
-invoice and its company, not the customer. The row records that company (``record_company_id``) and shows only to a user who
+No sudo: the row is delivered through ``liwan.notify.service`` in the environment that mails the documents. The body names the
+document and its company, not the customer. The row records that company (``record_company_id``) and shows only to a user who
 still holds ``payments.orders.read`` there.
 """
 from odoo import api, fields, models
@@ -14,10 +15,16 @@ from odoo.addons.liwan_payments.models.access_service import ORDERS_READ
 KIND = 'payments.invoice_without_address'
 INVOICE_MODEL = 'account.move'
 FEATURE = 'payments.enabled'
-BODY = (
-    'لم تُرسل الفاتورة «%(number)s» من «%(company)s» إلى العميل لأنه بلا بريد إلكتروني صالح. '
-    'أضف بريده في بياناته لتصله الفاتورة.'
-)
+BODIES = {
+    'out_invoice': (
+        'لم تُرسل الفاتورة «%(number)s» من «%(company)s» إلى العميل لأنه بلا بريد إلكتروني صالح. '
+        'أضف بريده في بياناته لتصله الفاتورة.'
+    ),
+    'out_refund': (
+        'لم يُرسل الإشعار الدائن «%(number)s» من «%(company)s» إلى العميل لأنه بلا بريد إلكتروني صالح. '
+        'أضف بريده في بياناته ليصله الإشعار.'
+    ),
+}
 
 
 class LiwanPaymentsNotifyMessage(models.Model):
@@ -71,9 +78,9 @@ class AccountMove(models.Model):
     _inherit = INVOICE_MODEL
 
     def _liwan_tell_missing_address(self):
-        """One bell row per reader of the online orders of this invoice's company, once per invoice (a re-run adds none)."""
+        """One bell row per reader of the online orders of this document's company, once per document (a re-run adds none)."""
         self.ensure_one()
-        body = BODY % {'number': self.name, 'company': self.company_id.name}
+        body = BODIES[self.move_type] % {'number': self.name, 'company': self.company_id.name}
         for user in self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, ORDERS_READ):
             self.env['liwan.notify.service']._liwan_deliver(
                 INVOICE_MODEL, self.id, KIND, user.partner_id, body, key=f'{KIND}:{self.id}:{user.id}',

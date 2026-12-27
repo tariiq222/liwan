@@ -198,6 +198,22 @@ class TestPaidInvoiceMail(PaidInvoiceMailCase):
         self.run_billing()
         self.assert_mailed(invoice)
 
+    def test_an_invoice_of_another_zatca_environment_is_not_mailed(self):
+        subscription, invoice = self.paid()
+        document = self.env['account.edi.document'].create({
+            'move_id': invoice.id, 'edi_format_id': self.env.ref('l10n_sa_edi.edi_sa_zatca').id, 'state': 'sent',
+        })
+        own = invoice.company_id.l10n_sa_api_mode
+        self.assertEqual(document.liwan_zatca_environment, own)
+        document.liwan_zatca_environment = 'prod'
+        self.assertNotEqual(own, 'prod')
+        self.run_billing()
+        self.assert_not_mailed(invoice)
+        self.assert_told(subscription, 0)
+        document.liwan_zatca_environment = own
+        self.run_billing()
+        self.assert_mailed(invoice)
+
     def test_an_invoice_settled_31_days_ago_is_not_mailed(self):
         old, recent = self.two_billed()
         self.register_payment(old)
