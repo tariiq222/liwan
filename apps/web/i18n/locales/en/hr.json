@@ -294,6 +294,12 @@
       "days": "{count} day | {count} days",
       "approve": "Approve",
       "refuse": "Refuse",
+      "decided": {
+        "final": "The leave is approved.",
+        "waitsForHr": "Your approval is recorded. The request now waits for HR.",
+        "waitsForNextStage": "Your approval is recorded. The request waits for the next stage.",
+        "refused": "The leave request was refused."
+      },
       "cancel": "Cancel leave",
       "cancelConfirm": "Cancel {type} for {employee} ({period})? The balance returns if the leave was approved.",
       "withdraw": "Withdraw request",
@@ -456,7 +462,7 @@
       "approvalHint": "This choice applies when the company has no published leave approval process.",
       "approvalReference": "Approval path",
       "managerThenHr": "Direct manager, then HR",
-      "managerThenHrHint": "The default. If the employee has no manager, HR gives the first approval.",
+      "managerThenHrHint": "The default: the direct manager approves first, then HR. One approval is enough when no direct manager can approve, or when the manager also approves for HR.",
       "hrOnly": "HR only",
       "hrOnlyHint": "A single approval from HR is enough."
     },

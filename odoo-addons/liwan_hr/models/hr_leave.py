@@ -8,7 +8,7 @@ from .leave_approval_constants import (
     LEAVE_APPROVAL_TOKEN,
     LEAVE_APPROVE,
 )
-from .notification_types import DECISION_KINDS, FINAL_APPROVAL_KIND, FIRST_APPROVAL_KIND
+from .notification_types import FINAL_APPROVAL_KIND
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_approval_service.models.common import EXTERNAL_CLOSE
 
@@ -40,7 +40,7 @@ class HrLeave(models.Model):
         if not process:
             if processes._hr_leave_is_being_edited(self.company_id):
                 raise ValidationError(self.env._('The leave approval process is being edited. Request leave again once it is published.'))
-            self._liwan_notify_first_approval()
+            self._liwan_notify_new_request()
             return
         requests = self.env['liwan.operation.request'].with_company(self.company_id).with_context(**{LEAVE_APPROVAL_CONTEXT: LEAVE_APPROVAL_TOKEN})
         record = requests.create({'name': self._hr_leave_summary(), 'process_id': process.id, 'target_id': self.id})
@@ -77,12 +77,14 @@ class HrLeave(models.Model):
         ))
 
     def _liwan_direct_manager(self):
-        """The time-off approver who can decide this leave; empty when HR stands in for them.
+        """The time-off approver who can decide this leave; empty when HR decides without them.
 
-        The eligibility of the workflow's manager stage: an active member of the company, other than the employee and
-        never vendor support, who holds the read capability. It is evaluated in the leave's company, so the answer is
-        the same whoever asks. ``active`` comes last: the capability is false for a user outside the company, whose
-        record the caller may not read.
+        An active member of the company, other than the employee and never vendor support, who holds the read capability
+        and stock's time-off responsible group, without which stock's record rules hide the request from them. Stock
+        gives that group to whoever is named and lacks it, so a manager named while in HR, who has it through the role,
+        loses it with the role. It is evaluated in the leave's company, so the answer is the same whoever asks. The
+        user's own record is read last: the capability is false for a user outside the company, whose record the caller
+        may not read.
         """
         self.ensure_one()
         service = self.env['liwan.access.service'].with_company(self.company_id)
@@ -90,23 +92,34 @@ class HrLeave(models.Model):
             lambda user: user != self.employee_id.user_id
             and service._liwan_has_capability(user, 'hr.leave.read', company=self.company_id)
             and not service._liwan_is_vendor_support(user)
+            and user.has_group('hr_holidays.group_hr_holidays_responsible')
             and user.active,
         )
 
-    def _liwan_awaits_first_approval(self):
-        """Whether the request waits for the first of two approvals under its company's approval mode."""
+    def _liwan_mode_asks_manager(self):
+        """Whether the request is undecided in a company whose approval mode puts the direct manager before HR."""
         self.ensure_one()
         return self.state == 'confirm' and self.env[
             'liwan.hr.leave.settings'
         ]._liwan_effective_approval_mode(self.company_id) == 'manager_then_hr'
 
+    def _liwan_awaits_first_approval(self):
+        """Whether the request waits for its direct manager to approve before HR; without one HR decides alone."""
+        return self._liwan_mode_asks_manager() and bool(self._liwan_direct_manager())
+
+    def _liwan_is_hr_approver(self, user):
+        """Whether ``user`` approves leave for HR in the company of this request."""
+        self.ensure_one()
+        return self.env['liwan.access.service']._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id)
+
     def _liwan_decision_rights(self):
         """Whether the caller may approve and may refuse this request now, as ``(approve, refuse)``.
 
         The one rule of a leave no approval workflow governs. HR (``hr.leave.approve``) decides; in the
-        ``manager_then_hr`` mode the direct manager gives the first approval, or refuses, by relationship, and HR gives
-        it only when the employee has no direct manager. Nobody decides their own request, and vendor support decides
-        none. The stock flags stay a ceiling, so this narrows stock and never widens it.
+        ``manager_then_hr`` mode the direct manager gives the first approval, or refuses, by relationship, and HR may
+        only refuse until then. One approval settles the request, as in ``hr_only``, when there is no direct manager
+        or when that manager also approves for HR. Nobody decides their own request, and vendor support decides none.
+        The stock flags stay a ceiling, so this narrows stock and never widens it.
         """
         self.ensure_one()
         user = self.env.user
@@ -114,11 +127,11 @@ class HrLeave(models.Model):
         if self.state not in ('confirm', 'validate1', 'validate') or self.employee_id in user.employee_ids \
                 or not service._liwan_may_decide() or self._liwan_approval_governed():
             return False, False
-        is_hr = service._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id)
+        is_hr = self._liwan_is_hr_approver(user)
         if self._liwan_awaits_first_approval():
-            manager = self._liwan_direct_manager()
-            approve = (manager == user if manager else is_hr) and self.can_approve
-            refuse = manager == user or is_hr
+            is_manager = self._liwan_direct_manager() == user
+            approve = is_manager and (self.can_validate if is_hr else self.can_approve)
+            refuse = is_manager or is_hr
         else:
             approve = is_hr and self.state != 'validate' and self.can_validate
             refuse = is_hr
@@ -140,25 +153,35 @@ class HrLeave(models.Model):
             raise ApiError(409, 'conflict', 'the request changed; reload before deciding')
 
     def _liwan_approve(self):
-        """One approval by the caller: the first of two (confirm to validate1), or the final one."""
+        """One approval by the caller: a direct manager's first of two (confirm to validate1), or the one that settles it.
+
+        A direct manager who also approves for HR settles the request in both capacities.
+        """
         self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         may_approve, _may_refuse = self._liwan_decision_rights()
         if not may_approve:
             raise AccessError(self.env._('You cannot approve this leave request at its current stage.'))
-        if not self._liwan_awaits_first_approval():
-            self.action_approve()
-            return
-        manager = self._liwan_direct_manager()
-        leave = self
-        if manager:
-            self.liwan_manager_decider_id = manager
-            leave = self.with_context(**{MANAGER_STEP_CONTEXT: (LEAVE_APPROVAL_TOKEN, self.employee_id.id)})
-        # Without the state check stock gives a two-approval type its first approval even to an HR officer
+        note = ''
+        if self._liwan_awaits_first_approval():
+            self.liwan_manager_decider_id = self.env.user
+            if not self._liwan_is_hr_approver(self.env.user):
+                self._liwan_give_first_approval()
+                return
+            note = self.env._('The direct manager also approved for HR.')
+        elif self._liwan_mode_asks_manager():
+            note = self.env._('HR approved alone because the employee has no eligible direct manager.')
+        self.action_approve()
+        if note:
+            self.message_post(body=note)
+
+    def _liwan_give_first_approval(self):
+        """The direct manager's approval, which hands the request over to HR."""
+        # Without the state check stock takes the first step of a two-approval type
         # (hr_holidays/models/hr_leave.py:1149); its write still checks the transition.
-        leave.action_approve(check_state=False)
-        if not manager:
-            self.message_post(body=self.env._('HR gave the first approval because the employee has no direct manager.'))
+        self.with_context(
+            **{MANAGER_STEP_CONTEXT: (LEAVE_APPROVAL_TOKEN, self.employee_id.id)},
+        ).action_approve(check_state=False)
         self._liwan_notify_approvers(FINAL_APPROVAL_KIND, self._liwan_hr_approvers())
 
     def _liwan_refuse(self, reason=''):
@@ -209,40 +232,3 @@ class HrLeave(models.Model):
     def action_refuse(self):
         self._hr_leave_assert_not_governed()
         return super().action_refuse()
-
-    def _liwan_notify_decision(self):
-        """Bell row for the employee once the request is approved or refused, never for the decider."""
-        self.ensure_one()
-        kind = DECISION_KINDS.get(self.state)
-        user = self.employee_id.user_id
-        if not kind or not user or user == self.env.user:
-            return
-        self.env['liwan.notify.service']._liwan_deliver(
-            self._name, self.id, kind, user.partner_id,
-            self.env._('%(actor)s decided your leave request', actor=self.env.user.name),
-            key=f'{kind}:{self.id}:{user.partner_id.id}',
-            values={'subject': f'{self.request_date_from} - {self.request_date_to}'},
-            replace=True,
-        )
-
-    def _liwan_hr_approvers(self):
-        self.ensure_one()
-        return self.env['liwan.access.service'].with_company(self.company_id)._liwan_users_with_capability(
-            self.company_id, LEAVE_APPROVE,
-        )
-
-    def _liwan_notify_first_approval(self):
-        """Tell the direct manager, or HR when there is none, that a new request waits for the first approval."""
-        if self._liwan_awaits_first_approval():
-            self._liwan_notify_approvers(FIRST_APPROVAL_KIND, self._liwan_direct_manager() or self._liwan_hr_approvers())
-
-    def _liwan_notify_approvers(self, kind, users):
-        """One bell row per approver, never for the caller or the employee the request is for."""
-        self.ensure_one()
-        for user in users - self.env.user - self.employee_id.user_id:
-            self.env['liwan.notify.service']._liwan_deliver(
-                self._name, self.id, kind, user.partner_id,
-                self.env._('A leave request of %(employee)s waits for your approval', employee=self.employee_id.name),
-                key=f'{kind}:{self.id}:{user.partner_id.id}',
-                values={'subject': f'{self.employee_id.name}: {self.request_date_from} - {self.request_date_to}'},
-            )
