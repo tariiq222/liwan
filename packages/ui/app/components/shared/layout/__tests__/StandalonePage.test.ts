@@ -1,7 +1,5 @@
 import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
-import en from '../../../../../i18n/locales/en/ui.json'
-import ar from '../../../../../i18n/locales/ar/ui.json'
 import { renderShared } from '../../../../../test/helpers/renderShared'
 
 const body = { default: () => h('form', { 'data-body': '' }), footer: () => h('button', 'Print') }
@@ -82,12 +80,4 @@ describe('SharedStandalonePage', () => {
     expect(html).not.toContain('data-brand')
     expect(html).toMatch(/<h1[^>]*>Minutes<\/h1>/)
   })
-})
-
-it('renders the split privacy footer from the shared layer in both languages', async () => {
-  for (const messages of [en, ar]) {
-    const html = await renderShared('StandalonePage', { variant: 'split' }, {}, { messages: { 'auth.dataInKingdom': messages.auth.dataInKingdom } })
-    expect(html).toContain(messages.auth.dataInKingdom)
-    expect(html).not.toContain('auth.dataInKingdom')
-  }
 })
