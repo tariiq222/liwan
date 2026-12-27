@@ -170,7 +170,7 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
             with self.subTest(scope):
                 self.assertError(self.api('GET', f'{BASE}/key-scopes/{scope}/customer-options'), 404, 'not_found')
 
-    def test_a_key_names_its_customer_only_to_a_reader_of_that_customer(self):
+    def test_a_key_names_its_customer_only_to_a_manager_who_reads_that_customer(self):
         customer = self.env['res.partner'].create({'name': 'Named customer', 'company_id': self.env.company.id})
         created = self.create(scopes=['test_keys.ticket'], customer_id=customer.id)
         self.assertEqual(created.json()['key']['customer'], {'id': customer.id, 'name': 'Named customer'}, created.text)
@@ -178,6 +178,15 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         listed = self.api('GET', f'{BASE}/keys')
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual([key['customer'] for key in listed.json()['items']], [{'id': customer.id, 'name': None}])
+
+    def test_a_reader_of_the_keys_is_not_told_the_customer_name(self):
+        customer = self.env['res.partner'].create({'name': 'Named customer', 'company_id': self.env.company.id})
+        self.create(scopes=['test_keys.ticket'], customer_id=customer.id)
+        self.login(self.reader)
+        self.assertTrue(customer.with_user(self.reader).has_access('read'), 'stock lets the reader read the contact')
+        listed = self.api('GET', f'{BASE}/keys')
+        self.assertEqual([key['customer'] for key in listed.json()['items']], [{'id': customer.id, 'name': None}])
+        self.assertNotIn('Named customer', listed.text)
 
     def test_the_key_value_is_not_logged_by_the_settings_routes(self):
         with self.assertLogs(level='INFO') as captured:

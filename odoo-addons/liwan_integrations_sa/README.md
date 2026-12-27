@@ -229,7 +229,8 @@ naming the customer is part of making the key. The owning application answers fr
 the caller's ordinary record rules, and nothing else of the customers service opens. Helpdesk lists the active
 registered customers of the company and the shared ones; the create route and every request of the key accept exactly
 those, and its machine request reads only the one customer of its key. The default for a scope that says nothing else is a contact of the key's company.
-A key answers its customer as `{id, name}`; `name` is null for a reader whose own access does not reach that customer.
+A key answers its customer as `{id, name}`; `name` is given to a holder of `integrations.manage`
+whose own access reads that customer, and is null for anyone else, a holder of `integrations.read` only included.
 
 ## Signed outbound events
 

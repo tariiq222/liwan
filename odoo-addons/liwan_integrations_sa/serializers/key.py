@@ -1,13 +1,18 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_integrations_sa.models.constants import MANAGE
 
 
 def dump_keys(keys):
     """Whitelist keys as `IntegrationKeySchema`; the value and its hash never appear.
 
-    A customer is named only to a caller whose own access reads it; to anyone else its name is null.
+    A customer is named only to a holder of `integrations.manage` whose own access reads it: `integrations.read` opens
+    no customer, and stock lets every employee read contacts. To anyone else its name is null.
     """
-    names = {customer.id: customer.name or None for customer in keys.customer_id._filtered_access('read')}
+    env = keys.env
+    manager = env['liwan.access.service']._liwan_has_capability(env.user, MANAGE, company=env.company)
+    customers = keys.customer_id._filtered_access('read') if manager else keys.customer_id.browse()
+    names = {customer.id: customer.name or None for customer in customers}
     return [_dump(key, names) for key in keys]
 
 

@@ -31,7 +31,7 @@ export const IntegrationKeyBindingSchema = z.object({
   id: z.number().int().positive(),
 }).strict()
 
-/** The customer whose tickets a key creates; `name` is null when the reader's own access does not reach that customer. */
+/** The customer whose tickets a key creates; `name` is null unless the reader holds `integrations.manage` and may read that customer. */
 export const IntegrationKeyCustomerSchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1).nullable(),

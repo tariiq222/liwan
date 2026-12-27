@@ -73,7 +73,7 @@
             <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids + [False])]</field>
         </record>
         <record id="rule_res_partner_helpdesk_integration_key" model="ir.rule">
-            <field name="name">Customer: only the authenticated helpdesk key binding</field>
+            <field name="name">Integration key: contacts of the key's company, and the bound shared customer</field>
             <field name="model_id" ref="base.model_res_partner"/>
             <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
             <field name="domain_force">['|', ('company_id', 'in', company_ids), '&amp;', ('id', '=', liwan_helpdesk_key_customer_id), ('liwan_party', '=', True)]</field>

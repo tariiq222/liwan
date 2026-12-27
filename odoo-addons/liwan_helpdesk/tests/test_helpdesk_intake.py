@@ -684,7 +684,7 @@ class IntakeSharedCustomerTest(IntakeCase):
         for customer in (private, unregistered, archived, foreign):
             with self.subTest(customer.name):
                 refused = self.api('POST', '/api/v1/integrations/keys', json={**payload, 'customer_id': customer.id})
-                self.assertEqual((refused.status_code, refused.json()['field']), (422, 'customer_id'), refused.text)
+                self.assertEqual((refused.status_code, refused.json().get('field')), (422, 'customer_id'), refused.text)
         set_feature(self, 'helpdesk.enabled', False)
         self.assertEqual(self.api('GET', CUSTOMER_OPTIONS).status_code, 404)
 
