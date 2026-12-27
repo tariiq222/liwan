@@ -12,6 +12,7 @@ const STATIC_ROUTE_LABELS: Readonly<Record<string, string>> = {
   '/notifications': 'notifications.title',
   '/apps': 'nav.allApps',
   '/account': 'nav.account',
+  '/help': 'help.title',
 }
 
 function matchedPrefixLength(path: string, link: ShellContextLink): number {

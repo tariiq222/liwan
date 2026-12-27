@@ -37,5 +37,9 @@ export const AUDIT_ACTION_LABELS: Record<AccessAuditSummary['action'], string> =
   'role.disabled': 'access.audit.actions.roleDisabled',
   'role.enabled': 'access.audit.actions.roleEnabled',
   'role.deleted': 'access.audit.actions.roleDeleted',
+  'company.maintenance_changed': 'access.audit.actions.companyMaintenanceChanged',
+  'login_throttled': 'access.audit.actions.loginThrottled',
+  'ai.agent.update': 'access.audit.actions.aiAgentUpdated',
+  'ai.setting.apply': 'access.audit.actions.aiSettingApplied',
   'migration.legacy_admin_preserved': 'access.audit.actions.legacyAdminPreserved',
 }

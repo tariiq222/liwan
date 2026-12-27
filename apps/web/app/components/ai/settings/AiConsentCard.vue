@@ -10,7 +10,8 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 // the vendor support account reads the text and its state and is offered neither.
 const props = defineProps<{ settings: AiSettings }>()
 const { t, locale } = useI18n()
-const { mayDecide } = useAccess()
+const { mayDecide, can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
 const hydrated = useHydrated()
 const toast = useToast()
 const signing = useSignAiConsent()
@@ -25,6 +26,7 @@ const busy = computed(() => !hydrated.value || signing.isPending.value || revoki
 const signedAt = computed(() => (consent.value.signed ? formatDate(consent.value.signed.signed_at) : ''))
 
 async function sign() {
+  if (!canWrite.value || !mayDecide.value) return
   failure.value = ''
   try {
     await signing.mutateAsync({ text_version: consent.value.required_version, text_hash: consent.value.text_hash })
@@ -60,13 +62,13 @@ async function revoke() {
         {{ t('ai.settings.consent.signedBy', { name: consent.signed.user.name, date: signedAt }) }}
       </p>
       <div class="rounded-card border border-default bg-muted/40 p-4 text-sm leading-7 whitespace-pre-line" data-testid="ai-consent-text">{{ text }}</div>
-      <template v-if="mayDecide && !consent.signed">
+      <template v-if="mayDecide && !consent.signed && canWrite">
         <UCheckbox v-model="accepted" :label="t('ai.settings.consent.accept')" :disabled="busy" />
         <SharedFormActions>
           <UButton type="button" class="ms-auto" color="warning" :loading="signing.isPending.value" :disabled="busy || !accepted" :label="t('ai.settings.consent.sign')" @click="sign" />
         </SharedFormActions>
       </template>
-      <template v-else-if="mayDecide">
+      <template v-else-if="mayDecide && consent.signed">
         <SharedInlineConfirm
           v-if="confirmingRevoke"
           color="warning"

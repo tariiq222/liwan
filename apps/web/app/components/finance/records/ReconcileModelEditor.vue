@@ -51,7 +51,7 @@ const journalItems = computed(() => withKnown(
   (journals.data.value?.items ?? []).filter(journal => journal.type === 'bank' || journal.type === 'cash').map(journal => ({ id: journal.id, name: `${journal.code} ${journal.name}` })),
   draft.journals,
 ))
-const taxes = useSetupTaxes({ archived: 'false', limit: 100, offset: 0 })
+const taxes = useSetupTaxes({ archived: 'false', include_ancestors: 'true', limit: 100, offset: 0 })
 const partnerQuery = ref('')
 const partnerSearch = refDebounced(partnerQuery, 250)
 const partners = useFinancePartnerOptions('any', partnerSearch)

@@ -217,7 +217,7 @@ describe('SettingsSearch', () => {
     // SaaS: both billing and mail domain appear in search results.
     const saasBilling = await renderSearch({ identity: { ...adminIdentity, customerCommercialEnabled: true }, query: 'الفواتير' })
     expect(saasBilling).toContain('settings-search-result-part-billing-subscription-invoices')
-    const saasMail = await renderSearch({ identity: { ...adminIdentity, customerCommercialEnabled: true }, query: 'نطاق شركتك' })
+    const saasMail = await renderSearch({ identity: { ...adminIdentity, customerCommercialEnabled: true, commercial: { mode: 'saas' } }, query: 'نطاق شركتك' })
     expect(saasMail).toContain('settings-search-result-part-messaging-mail')
   })
 

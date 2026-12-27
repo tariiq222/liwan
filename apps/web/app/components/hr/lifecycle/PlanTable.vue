@@ -69,7 +69,7 @@ function actionsFor(plan: HrActivityPlan): RowAction[] {
       </template>
       <template #steps-cell="{ row }"><span class="tabular-nums text-muted">{{ row.original.steps.length }}</span></template>
       <template #active-cell="{ row }">
-        <SharedStatusBadge size="sm" :tone="row.original.active ? 'success' : 'neutral'" :label="row.original.active ? t(`${namespace}.form.active`) : t(`${namespace}.plans.activate`)" />
+        <SharedStatusBadge size="sm" :tone="row.original.active ? 'success' : 'neutral'" :label="row.original.active ? t(`${namespace}.plans.statusActive`) : t(`${namespace}.plans.statusInactive`)" />
       </template>
       <template #actions-cell="{ row }">
         <div class="flex justify-end"><SharedRowActions :actions="actionsFor(row.original)" :label="t(`${namespace}.actions.edit`)" /></div>

@@ -4,7 +4,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import type { HrInsuranceProvider } from '@liwan/contracts'
+import { HrInsuranceProviderCreateSchema, type HrInsuranceProvider } from '@liwan/contracts'
 import { ApiError } from '../../../../composables/useApi'
 import { saveErrorMessage } from '../../../../utils/formFeedback'
 
@@ -16,7 +16,7 @@ function provider(over: Partial<HrInsuranceProvider> = {}): HrInsuranceProvider 
   return { id: 3, name: 'Bupa', active: true, revision: 4, ...over }
 }
 
-function mount(providers: HrInsuranceProvider[], patch: (input: unknown) => Promise<unknown>, reloadProviders: () => Promise<unknown>) {
+function mount(providers: HrInsuranceProvider[], patch: (input: unknown) => Promise<unknown>, reloadProviders: () => Promise<unknown>, create: (input: unknown) => Promise<unknown> = vi.fn()) {
   const descriptor = parse(readFileSync(FILE, 'utf8'), { filename: FILE }).descriptor
   const script = compileScript(descriptor, { id: 'insurance-providers-card' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -24,8 +24,8 @@ function mount(providers: HrInsuranceProvider[], patch: (input: unknown) => Prom
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
-    useCreateHrInsuranceProvider: mutation(vi.fn()), usePatchHrInsuranceProvider: mutation(patch),
-    ApiError, saveErrorMessage,
+    useCreateHrInsuranceProvider: mutation(create), usePatchHrInsuranceProvider: mutation(patch),
+    ApiError, saveErrorMessage, HrInsuranceProviderCreateSchema,
   }
   const component = new Function(...Object.keys(bindings), ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText)(...Object.values(bindings))
   const props = Vue.reactive({ providers, canEdit: true, reloadProviders })
@@ -88,5 +88,34 @@ describe('InsuranceProvidersCard revision conflicts', () => {
     await card.state.saveName(card.props.providers[0], '  ')
     await card.state.saveName(card.props.providers[0], 'Bupa')
     expect(patch).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts trimmed 100-character names for add and rename', async () => {
+    const create = vi.fn().mockResolvedValue(provider())
+    const patch = vi.fn().mockResolvedValue(provider())
+    const card = mount([provider()], patch, vi.fn(), create)
+    const name = 'س'.repeat(100)
+    card.state.newName.value = ` ${name} `
+    await card.state.addProvider()
+    expect(create).toHaveBeenCalledWith({ name })
+    expect(card.state.newName.value).toBe('')
+    await card.state.saveName(card.props.providers[0], ` ${name} `)
+    expect(patch).toHaveBeenCalledWith({ id: 3, body: { revision: 4, name } })
+  })
+
+  it('rejects 101-character names at submit without mutating or clearing the draft', async () => {
+    const create = vi.fn()
+    const patch = vi.fn()
+    const card = mount([provider()], patch, vi.fn(), create)
+    const name = 'س'.repeat(101)
+    card.state.newName.value = name
+    await card.state.addProvider()
+    expect(create).not.toHaveBeenCalled()
+    expect(card.state.newName.value).toBe(name)
+    expect(card.state.message.value).toBe('errors.api.invalid')
+    await card.state.saveName(card.props.providers[0], name)
+    expect(patch).not.toHaveBeenCalled()
+    expect(card.state.message.value).toBe('errors.api.invalid')
+    expect(card.state.busy.value).toBe(false)
   })
 })

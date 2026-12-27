@@ -313,6 +313,23 @@ describe('useApi expected company header', () => {
     expect((globalThis as any).$fetch.raw.mock.calls[0][1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '5' })
   })
 
+  it.each(['/api/ai/memory', '/api/ai/company-memory/12/approve', '/api/ai/config/key', '/api/ai/runs'])('states the loaded company on AI BFF route %s', async (path) => {
+    nuxtMe(5)
+    await useApi().$api(path)
+    expect((globalThis as any).$fetch.mock.calls[0][1].headers).toEqual({ 'X-Liwan-Expected-Company-Id': '5' })
+  })
+
+  it.each([
+    'https://elsewhere.example/api/ai/memory', '//elsewhere.example/api/ai/memory',
+    '/api/ai/../v1/me', '/api/ai/./memory', '/api/ai//memory', '/api/ai/%2e%2e/memory',
+    '/api/ai/memory?secret=x', '/api/ai/memory#x', '/api/aiX/memory', '/api/ai/\\memory',
+    '/api/ai/memory%3Fsecret=x', '/api/other/memory',
+  ])('forwards no identity to unsafe or unowned route %s', async (path) => {
+    nuxtMe(5)
+    await useApi().$api(path, { headers: { 'X-Liwan-Expected-Company-Id': '9', cookie: 'private' } })
+    expect((globalThis as any).$fetch.mock.calls[0][1].headers).toEqual({})
+  })
+
   it('sends nothing before me is known, and nothing to a path that forwards no identity', async () => {
     nuxtMe(null)
     const unknown = useApi()

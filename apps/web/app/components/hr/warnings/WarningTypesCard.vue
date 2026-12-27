@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HrWarningType } from '@liwan/contracts'
+import { HrWarningTypeCreateSchema, type HrWarningType } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { sortHrWarningTypes } from '@/utils/hrWarnings'
@@ -13,6 +13,7 @@ const hydrated = useHydrated()
 const create = useCreateHrWarningType()
 const patch = usePatchHrWarningType()
 
+const nameSchema = HrWarningTypeCreateSchema.shape.name
 const revisions = ref<Record<number, number>>({})
 const newName = ref('')
 const newSeverity = ref<number | undefined>(1)
@@ -58,6 +59,7 @@ async function saveName(type: HrWarningType, name: string) {
   if (!trimmed || trimmed === type.name) return
   const revision = revisions.value[type.id] ?? type.revision
   await run(type.id, async () => {
+    if (!nameSchema.safeParse(trimmed).success) throw new ApiError(422, 'invalid', t('errors.api.invalid'), 'name')
     await patch.mutateAsync({ id: type.id, body: { revision, name: trimmed, severity: type.severity } })
     clearRevision(type.id)
   })
@@ -81,6 +83,7 @@ async function addType() {
   if (!name || !validSeverity(newSeverity.value)) return
   const severity = newSeverity.value
   await run(null, async () => {
+    if (!nameSchema.safeParse(name).success) throw new ApiError(422, 'invalid', t('errors.api.invalid'), 'name')
     await create.mutateAsync({ name, severity })
     newName.value = ''
   })
@@ -107,7 +110,7 @@ async function reload() {
     :message="message"
     :empty="!rows.length"
     :adding="create.isPending.value"
-    :add-disabled="busy || !newName.trim() || !validSeverity(newSeverity)"
+    :add-disabled="busy || !nameSchema.safeParse(newName).success || !validSeverity(newSeverity)"
     @add="addType"
   >
     <template v-if="conflict" #before>
@@ -126,6 +129,7 @@ async function reload() {
       v-for="type in rows"
       :key="`${type.id}-${reloadGeneration}`"
       :name="type.name"
+      :maxlength="nameSchema.maxLength ?? undefined"
       :active="type.active"
       :can-edit="canEdit"
       :busy="busy"
@@ -152,7 +156,7 @@ async function reload() {
         class="min-w-40 flex-1"
         :placeholder="t('hrWarnings.types.namePlaceholder')"
         :aria-label="t('hrWarnings.types.name')"
-        :maxlength="200"
+        :maxlength="nameSchema.maxLength ?? undefined"
         :disabled="!hydrated || busy"
       />
       <UInputNumber

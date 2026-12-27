@@ -11,6 +11,8 @@ export type AccessIdentity = {
   /** UI deployment context captured by useMe in this request; never a server capability grant. */
   customerCommercialEnabled?: boolean
   role?: string
+  /** `/me` `commercial.mode`: the tenant's own mode inside a commercial deployment. */
+  commercial?: { mode: 'saas' | 'non_saas' }
   capabilities?: readonly string[]
   /** What the account holds in its home company, where the personal pages are served from. */
   home_capabilities?: readonly string[]
@@ -64,6 +66,8 @@ export function mayDecide(identity: AccessIdentity): boolean {
 
 /** The deployment mode already captured on this UI identity; policy evaluation needs no Nuxt context. */
 export const isCustomerCommercialEnabled = (identity: AccessIdentity): boolean => identity?.customerCommercialEnabled === true
+/** Whether `saasOnly` settings parts exist for this identity: a SaaS tenant of a commercial deployment (R8). */
+export const showsSaasOnlyParts = (identity: AccessIdentity): boolean => isCustomerCommercialEnabled(identity) && identity?.commercial?.mode === 'saas'
 
 type Destination = readonly [path: string, capability: string, anyCapabilities?: readonly string[], capabilityPaths?: Readonly<Record<string, string>>]
 const FOUNDATION_RETURN_TO = ['/', '/account', '/search', '/notifications']
@@ -141,7 +145,7 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
  */
 export function planDenialCode(identity: AccessIdentity, path: string): 'feature_not_included' | 'tenant_read_only' | 'section_disabled' | null {
   if (isPersonalPath(path)) identity = personalIdentity(identity)
-  const capability = requiredCapabilityForPath(path, isCustomerCommercialEnabled(identity))
+  const capability = requiredCapabilityForPath(path, showsSaasOnlyParts(identity))
   const capabilityFeature = ownedRouteRule(path)?.capabilityFeature
   const featuresClosed = (write: boolean) => [capabilityFeature ?? featureForPath(path), requiredFeatureForPath(path)].some(key => !hasFeature(identity, key ?? null, write))
   if (featuresClosed(false)) return 'feature_not_included'
@@ -153,7 +157,7 @@ export function planDenialCode(identity: AccessIdentity, path: string): 'feature
 }
 /** The first destination the identity may open: its own right, or one of the alternatives it declares. */
 export function firstAllowedPath(identity: AccessIdentity): string {
-  const opened = destinations(isCustomerCommercialEnabled(identity)).find(([path, capability, anyCapabilities, capabilityPaths]) => (
+  const opened = destinations(showsSaasOnlyParts(identity)).find(([path, capability, anyCapabilities, capabilityPaths]) => (
     (canReach(identity, capability, capabilityPaths?.[capability] ?? path)
       || (anyCapabilities ?? []).some(key => canReach(identity, key, capabilityPaths?.[key] ?? path)))
     && canReachPath(identity, path)
@@ -175,7 +179,7 @@ export function appRootFallback(identity: AccessIdentity, path: string): string 
 export function postLoginPath(identity: AccessIdentity, next: unknown): string {
   // An identity that is not loaded yet (right after sign-in) lands on `/`, which the route guard resolves with the real identity.
   const fallback = !identity || Array.isArray(identity.capabilities) ? '/' : firstAllowedPath(identity)
-  const target = safeReturnTo(next, fallback, [...destinations(isCustomerCommercialEnabled(identity)).map(([path]) => path), ...FOUNDATION_RETURN_TO, ...activeManifests().flatMap(manifest => manifest.returnToPaths ?? [])])
+  const target = safeReturnTo(next, fallback, [...destinations(showsSaasOnlyParts(identity)).map(([path]) => path), ...FOUNDATION_RETURN_TO, ...activeManifests().flatMap(manifest => manifest.returnToPaths ?? [])])
   const pathname = new URL(target, 'http://liwan.local').pathname
   return canReachPath(identity, pathname) ? target : fallback
 }
@@ -234,7 +238,7 @@ function settingsCardsOpeningPage(identity: AccessIdentity, path: string): Array
   const normalized = normalizedPath(path)
   const page = settingsPageForPath(normalized)
   if (!page || normalized !== page.to) return null
-  const commercialOn = isCustomerCommercialEnabled(identity)
+  const commercialOn = showsSaasOnlyParts(identity)
   const cards = page.parts.filter(part => part.to === undefined && (!part.saasOnly || commercialOn))
   return cards.length
     ? cards.flatMap(({ capability, anyCapabilities, capabilityPaths }) =>
@@ -270,7 +274,7 @@ export function canReachPath(identity: AccessIdentity, path: string): boolean {
   if (rule?.requiredCapabilities && !rule.requiredCapabilities.every(key => canReach(identity, key))) return false
   const cards = settingsCardsOpeningPage(identity, normalized)
   if (cards) return cards.some(({ capability, path: target }) => canReach(identity, capability, target))
-  const capability = requiredCapabilityForPath(normalized, isCustomerCommercialEnabled(identity))
+  const capability = requiredCapabilityForPath(normalized, showsSaasOnlyParts(identity))
   if (capability) return canReach(identity, capability, normalized, feature)
   const manifest = manifestForPath(normalized)
   return !manifest || hasFeature(identity, manifest.feature, pathIsWrite(normalized))
