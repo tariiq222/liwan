@@ -6,6 +6,7 @@ from datetime import date
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import parse_iso_date
 from odoo.addons.liwan_subscriptions.models.periods import CYCLE_MONTHS
+from odoo.addons.liwan_subscriptions.models.subscription_line import check_options
 
 MAX_QUANTITY = 1_000_000
 MAX_PRICE = 1_000_000_000
@@ -68,10 +69,11 @@ def parse_cycle_name(value):
 
 
 def parse_line(item):
-    """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price`` and ``free_until``."""
+    """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price``, ``free_until`` and ``options``. An
+    ``options`` left out stays out: it keeps what the line has, while ``[]`` clears it."""
     if not isinstance(item, dict):
         raise ApiError(422, 'invalid', 'a line must be an object', field='lines')
-    refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until'))
+    refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until', 'options'))
     require(item, 'product_id', 'quantity')
     quantity = item['quantity']
     if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= MAX_QUANTITY:
@@ -81,6 +83,9 @@ def parse_line(item):
         line['unit_price'] = parse_price(item['unit_price'], 'lines')
     if item.get('free_until') is not None:
         line['free_until'] = parse_date(item['free_until'], 'lines')
+    if 'options' in item:
+        check_options(item['options'])
+        line['options'] = item['options']
     return line
 
 

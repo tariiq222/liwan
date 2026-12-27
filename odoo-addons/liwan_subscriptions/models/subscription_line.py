@@ -70,11 +70,5 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
             check_options(line.options)
 
     def write(self, vals):
-        """A change of ``options`` raises the revision of the subscription here, once per write; a change of another field the
-        snapshot carries is raised by the action that makes it."""
         refuse_machine_write(self, vals, MACHINE_LINE_FIELDS)
-        before = {line.id: line.options for line in self} if 'options' in vals else {}
-        result = super().write(vals)
-        if before:
-            self.filtered(lambda line: line.options != before[line.id]).subscription_id._liwan_bump_revision()
-        return result
+        return super().write(vals)

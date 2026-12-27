@@ -15,6 +15,7 @@ from .errors import conflict, invalid
 from .integration_registry import EVENT_CREATED
 from .periods import CYCLE_MONTHS, CYCLES, next_period
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
+from .subscription_line import sorted_options
 from .subscription_timers import SETTLE_FREE
 from .subscription_workspace import clean_workspace_slug
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -25,6 +26,8 @@ PERSONAL_FIELDS = ('admin_name', 'admin_login', 'workspace_slug')
 
 
 def _shown(value):
+    if isinstance(value, list):
+        return ', '.join(value) or '-'
     return '-' if value is False or value is None else value
 
 
@@ -63,8 +66,8 @@ class LiwanSubscriptionActions(models.Model):
 
     @api.model
     def _liwan_line_values(self, specs, partner, company, existing=None):
-        """``[(variant, {quantity, unit_price, free_until})]`` for the line ``specs``; one line per product, a price left
-        out is the line's current price or the product's price."""
+        """``[(variant, {quantity, unit_price, free_until, options})]`` for the line ``specs``; one line per product, a price
+        left out is the line's current price or the product's price, and options left out are the line's current ones or none."""
         if not specs:
             invalid('lines', 'a subscription has at least one line')
         existing = existing or {}
@@ -78,10 +81,21 @@ class LiwanSubscriptionActions(models.Model):
             price = spec.get('unit_price')
             if price is None:
                 price = current.unit_price if current else self._liwan_price_of(variant, partner, company)
+            options = spec.get('options', current and current.options)
             resolved.append((variant, {
                 'quantity': spec['quantity'], 'unit_price': price, 'free_until': spec.get('free_until') or False,
+                'options': sorted_options(options),
             }))
         return resolved
+
+    @api.model
+    def _liwan_check_line_options(self, variant, options):
+        """Hook: refuse (422 on ``lines``) the modules ``options``, a sorted list that is never empty, chosen for a line of the
+        product ``variant``. Called before anything is written, for each line whose options are set or changed. This addon does
+        not know which modules an application has, so it refuses them all. An extension that knows the feature registry turns
+        modules on by overriding this method on ``liwan.subscription`` without ``super()``: it raises for a list it does not
+        accept and returns for one it does."""
+        invalid('lines', 'choosing modules for a line needs the platform extension')
 
     @api.model
     def _liwan_check_external_ref(self, external_ref, company, exclude=None):
@@ -94,7 +108,7 @@ class LiwanSubscriptionActions(models.Model):
     @api.model
     def _liwan_create_subscription(self, values):
         """A new founding subscription. ``values``: ``customer_id``, ``lines`` (``product_id`` of the product service,
-        ``quantity``, optional ``unit_price`` and ``free_until``), ``admin_name``, ``admin_login``, and optionally
+        ``quantity``, optional ``unit_price``, ``free_until`` and ``options``), ``admin_name``, ``admin_login``, and optionally
         ``workspace_slug``, ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
         can pick; the first billing day is not before today; with the setting on, a customer has one live subscription."""
         customers = self.env['liwan.customers.service']
@@ -125,6 +139,9 @@ class LiwanSubscriptionActions(models.Model):
         external_ref = clean_text(values.get('external_ref'), 'external_ref', REF_MAX)
         self._liwan_check_external_ref(external_ref, company)
         lines = self._liwan_line_values(values['lines'], partner, company)
+        for variant, line in lines:
+            if line['options']:
+                self._liwan_check_line_options(variant, line['options'])
         seller = self._liwan_seller(values.get('user_id'), company, partner=partner)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
@@ -319,32 +336,38 @@ class LiwanSubscriptionActions(models.Model):
 
     def _liwan_set_lines(self, specs, reason):
         """Make the lines exactly ``specs``. Allowed while founding (before any invoice) and while active (it bills from
-        the next charge: an invoice's lines never change). A change of a product, a quantity or a free day raises the
-        revision; a price alone does not. Every change is logged with its old and new value."""
+        the next charge: an invoice's lines never change). A change of the options alone bills nothing, so an invoice does not
+        stop it. A change of a product, a quantity, a free day or the options raises the revision, once for the whole call; a
+        price alone does not. Every change is logged with its old and new value."""
         reason = clean_reason(reason)
         self._liwan_begin()
-        if self.status == 'founding' and self._liwan_has_invoice():
-            conflict('charge_invoiced', 'the first charge already has an invoice')
         if self.status not in ('founding', 'active'):
             conflict('not_editable', 'only a founding or active subscription changes its lines')
         existing = {line.product_id.id: line for line in self.line_ids}
         resolved = self._liwan_line_values(specs, self.partner_id, self.company_id, existing)
-        notes, bump = [], False
+        plan = []
+        for variant, values in resolved:
+            line = existing.pop(variant.id, None)
+            plan.append((variant, line, {name: value for name, value in values.items() if line is None or line[name] != value}))
+        changed = {name for _variant, _line, changes in plan for name in changes}
+        options_only = changed == {'options'} and not existing
+        if self.status == 'founding' and self._liwan_has_invoice() and not options_only:
+            conflict('charge_invoiced', 'the first charge already has an invoice')
+        for variant, _line, changes in plan:
+            if changes.get('options'):
+                self._liwan_check_line_options(variant, changes['options'])
+        notes, bump = [], bool({'quantity', 'free_until', 'options'} & changed)
         with gate.opened('liwan.subscription.line'):
-            for variant, values in resolved:
-                line = existing.pop(variant.id, None)
+            for variant, line, changes in plan:
                 code = variant.default_code
                 if line is None:
-                    self.env['liwan.subscription.line'].create({'subscription_id': self.id, 'product_id': variant.id, **values})
+                    self.env['liwan.subscription.line'].create({'subscription_id': self.id, 'product_id': variant.id, **changes})
                     notes.append(
-                        f'{code}: added quantity {values["quantity"]} price {values["unit_price"]} free until {_shown(values["free_until"])}',
+                        f'{code}: added quantity {changes["quantity"]} price {changes["unit_price"]} '
+                        f'free until {_shown(changes["free_until"])} options {_shown(changes["options"])}',
                     )
-                    bump = True
-                    continue
-                changes = {name: value for name, value in values.items() if line[name] != value}
-                if changes:
+                elif changes:
                     notes.extend(f'{code}: {name} {_shown(line[name])} -> {_shown(value)}' for name, value in changes.items())
-                    bump = bump or bool({'quantity', 'free_until'} & set(changes))
                     line.write(changes)
             for line in existing.values():
                 notes.append(f'{line.product_id.default_code}: removed')

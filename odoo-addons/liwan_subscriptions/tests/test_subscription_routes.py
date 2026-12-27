@@ -208,6 +208,25 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         del missing['customer_id']
         self.assertEqual(self.call(self.manager, 'POST', SUBSCRIPTIONS, missing, expect=422)['field'], 'customer_id')
 
+    def test_the_options_of_a_line_are_checked(self):
+        before = self.subscription.revision
+        for options in (
+            None, 'hr.payroll', {}, 7, ['hr.payroll', 7], [None], [''], [' hr.payroll'], ['hr.payroll '], ['k' * 65],
+            [f'app.option{index}' for index in range(51)], ['hr.payroll', 'hr.payroll'],
+            # Well formed, but no extension turned modules on.
+            ['hr.payroll'],
+        ):
+            lines = [{'product_id': self.crm.id, 'quantity': 1, 'options': options}]
+            with self.subTest(options=options):
+                for method, path, body in (
+                    ('POST', SUBSCRIPTIONS, {**self.create_body(), 'lines': lines}),
+                    ('PUT', f'{self.base}/lines', {'reason': 'modules', 'lines': lines}),
+                ):
+                    answer = self.call(self.manager, method, path, body, expect=422)
+                    self.assertEqual((answer['code'], answer['field']), ('invalid', 'lines'))
+        self.subscription.invalidate_recordset()
+        self.assertEqual((self.subscription.revision, len(self.subscription.line_ids)), (before, 2))
+
     def test_a_missing_customer_or_product_is_422_on_its_key(self):
         body = self.call(self.manager, 'POST', SUBSCRIPTIONS, {**self.create_body(), 'customer_id': 999999999}, expect=422)
         self.assertEqual(body['field'], 'customer_id')

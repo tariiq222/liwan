@@ -74,7 +74,8 @@ An active subscription whose coverage moves (a payment, a manual cover) stays ac
 | Resume renewal (reason) | yes | yes | refused | refused |
 | Activate by hand (reason, the period) | only from the first billing day on | refused `not_activatable` | yes | refused |
 | Cover by hand (reason, the period) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
-| Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused |
+| Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused `not_editable` |
+| Change the modules of lines and nothing else (reason) | yes, also while a charge has a live invoice | yes | refused `not_editable` | refused `not_editable` |
 | Change the cycle (reason, a new price per line) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
 | Edit administrator, chosen address, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
 | Change the customer | always refused `customer_fixed` | | | |
@@ -99,7 +100,8 @@ written by a caller). Each bump stamps `revised_at` (UTC, to the second) in the 
 
 - on the subscription: `external_ref`, `admin_name`, `admin_login`, `cycle`, `status`, `founding_ends_on`, `paid_until`,
   `renewal_stopped`, `delivery_state`, `workspace_slug` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
-- on its lines: a line added or removed, a changed quantity or free day (a price alone does not bump);
+- on its lines: a line added or removed, a changed quantity, free day or set of modules (a price alone does not bump). One edit of
+  the lines is one bump, however many of them it changes;
 - on its customer: `name`, `liwan_legal_name` (where the field exists), `vat`, `company_registry`, `street`, `city`, `zip`,
   `country_id`, `phone`, `email`, `image_1920`, `ref` bump every subscription of that customer, ended ones included;
 - on a product: a change of `default_code` bumps the subscriptions that have a line on it.
@@ -112,12 +114,27 @@ receiver must see that as a newer revision.
 ## Outbound events
 
 The snapshot (`serializers/snapshot.py`, `dump_snapshot`) is the `SubscriptionSnapshot` of the integration contract, key for key
-(`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`), `cycle`, `status`, `founding_ends_on`,
+(`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`, `options`), `cycle`, `status`, `founding_ends_on`,
 `renewal_date`, `covered_until`, `delivery_state`, the administrator, `customer` (`id` and `external_ref` = the partner's `ref`), the
 `company_profile` read from the customer (legal name only where the partner has the field, an address object or null, `logo_url`
 below), `workspace_slug` only when an address was chosen, `revision` and `updated_at` (= `revised_at`, UTC with `Z`).
 `customer_portal_url` comes from the hook `_liwan_customer_portal_url()`, which answers `None` in this addon; the statement portal
 supplies the https address, and the contract allows null until then.
+
+## The modules of a line
+
+An application is sold as a base and modules. `options` of a line is the list of the modules chosen for it, as feature keys such as
+`hr.payroll`: at most 50 different keys of at most 64 characters, stored in order, and `[]` for the base alone. The served line and the
+snapshot carry it for every line.
+
+- In a create or an edit of the lines, `options` replaces the list and `[]` clears it. Left out, a line that exists keeps its list and
+  a new line has none. A list that is not one of different keys is 422 `invalid` on `lines`.
+- A change is logged as one `line` row with its old and new list. The same keys in another order are no change.
+- Modules change no price and no invoice, so an edit that changes nothing else is allowed while the first charge has a live invoice.
+- **Which modules a product has is not known here.** The hook `_liwan_check_line_options(variant, options)` is called before anything
+  is written, for each line that gets another list with keys in it, and refuses it (422 `invalid` on `lines`). An extension that knows
+  the feature registry overrides it on `liwan.subscription` without `super()`: it raises for a list it does not accept and returns
+  for one it does.
 
 ## The workspace to be founded
 
@@ -475,7 +492,8 @@ All models are company scoped except the settings (one per tenant).
   (the moment of the last bump), and the lines, charges and log.
   With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so concurrent creates in the tenant (any customer) take turns and the later one is retried on fresh data.
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
-  exclusive), `free_until`, `usage_used`, `usage_limit` (numbers >= 0). One line per product.
+  exclusive), `free_until`, `options` (the modules chosen for the application, see [The modules of a line](#the-modules-of-a-line)),
+  `usage_used`, `usage_limit` (numbers >= 0). One line per product.
 - `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,
   `settlement`, `settled_on`, `refunded_on`, `paid_on_ended`, `autocharge_state`, `autocharge_reason`, `autocharge_tx_id` (the
   attempt; a reader sees it without any right on the payments), and its frozen `liwan.subscription.charge.line` rows.
@@ -519,7 +537,8 @@ Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines,
 Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
 `customer_id`, `seller_id`, `q`, paging); POST create (when `user_id` is omitted, the salesperson defaults to the customer's
 responsible user, `res.partner.user_id`, if they are an internal user of the company who reads subscriptions, otherwise the
-caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
+caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines` (every line, with the reason; `options` as in
+[The modules of a line](#the-modules-of-a-line)); POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
 `today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
 `/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
