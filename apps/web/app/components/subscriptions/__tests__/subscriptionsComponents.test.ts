@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { vueBindings } from '../../../../tests/vueBindings'
 import { activeSubscription, endedSubscription, foundingSubscription, overdueSubscription, subscriptionRows, suspendedSubscription } from '../../../../stories/subscriptions/subscriptionsFixtures'
+import { newSubscriptionLine, subscriptionLinesBody, subscriptionLinesDraft } from '../../../composables/subscriptions/subscriptionsDraft'
 import * as status from '../../../composables/subscriptions/subscriptionsStatus'
 
 // The compiled component with its script's imports supplied by name, so it runs without Nuxt's auto-imports.
@@ -184,5 +185,34 @@ describe('SubscriptionsLinesPanel', () => {
     expect(html).toContain('31/12/2026')
     expect(html).toContain('data-testid="subscriptions-amount"')
     expect(html).toContain('1300.00 SAR')
+  })
+
+  it('shows each line\'s chosen module keys in LTR isolates, or says base only when none were chosen', async () => {
+    const html = await render('SubscriptionsLinesPanel.vue', { subscription: activeSubscription })
+    expect(html).toContain('data-testid="subscriptions-record-line-options-11"')
+    expect(html).toContain('subscriptions.record.baseOnly')
+    expect(html).toContain('data-testid="subscriptions-record-line-options-12"')
+    expect(html).toContain('subscriptions.record.modules')
+    expect(html).toContain('<bdi dir="ltr">hr.attendance</bdi>')
+    expect(html).toContain('<bdi dir="ltr">hr.leave</bdi>')
+    expect(html).toContain('<bdi dir="ltr">hr.payroll</bdi>')
+    const baseOnly = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [activeSubscription.lines[0]!] } })
+    expect(baseOnly).toContain('subscriptions.record.baseOnly')
+    expect(baseOnly).not.toContain('subscriptions.record.modules')
+    const withModules = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [activeSubscription.lines[1]!] } })
+    expect(withModules).toContain('subscriptions.record.modules')
+    expect(withModules).not.toContain('subscriptions.record.baseOnly')
+  })
+})
+
+describe('SubscriptionsLinesEditPanel', () => {
+  it('builds the lines update body without an options key on any line', () => {
+    const draft = [
+      ...subscriptionLinesDraft(activeSubscription),
+      { ...newSubscriptionLine(), productId: 23, productName: 'تطبيق المشاريع' },
+    ]
+    const body = subscriptionLinesBody(draft)
+    expect(body).toHaveLength(3)
+    for (const line of body) expect('options' in line).toBe(false)
   })
 })

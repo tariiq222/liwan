@@ -91,6 +91,8 @@
       "details": "التفاصيل",
       "delivery": "تسليم مساحة العمل",
       "freeUntil": "مجاني حتى",
+      "modules": "الوحدات",
+      "baseOnly": "الأساس فقط، بلا وحدات",
       "perCycle": "المبلغ لكل دورة ({cycle})",
       "seller": "البائع",
       "noSeller": "بلا بائع",

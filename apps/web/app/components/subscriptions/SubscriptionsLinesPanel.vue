@@ -4,7 +4,7 @@ import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { formatCurrency } from '@/utils/formatCurrency'
 
 // The lines of a subscription, read-only: each product with its quantity and the agreed price per unit for one cycle, the last
-// free day of a trial when it has one, and what the lines come to for one cycle.
+// free day of a trial when it has one, the modules chosen for it (or base only), and what the lines come to for one cycle.
 const props = defineProps<{ subscription: Pick<Subscription, 'lines' | 'currency' | 'amount' | 'cycle'> }>()
 const { t, locale } = useI18n()
 const money = (amount: number) => formatCurrency(amount, props.subscription.currency, locale.value)
@@ -21,6 +21,10 @@ const money = (amount: number) => formatCurrency(amount, props.subscription.curr
               <bdi v-if="line.product_code" dir="ltr">{{ line.product_code }}</bdi> · <bdi dir="ltr" class="tabular-nums">{{ line.quantity }}</bdi> × <bdi dir="ltr" class="tabular-nums">{{ money(line.unit_price) }}</bdi>
             </p>
             <p v-if="line.free_until" class="text-xs text-muted">{{ t('subscriptions.record.freeUntil') }} <bdi dir="ltr" class="tabular-nums">{{ formatDate(line.free_until) }}</bdi></p>
+            <p class="text-xs text-muted" :data-testid="`subscriptions-record-line-options-${line.id}`">
+              <template v-if="line.options.length">{{ t('subscriptions.record.modules') }}: <template v-for="(option, index) in line.options" :key="option"><template v-if="index"> · </template><bdi dir="ltr">{{ option }}</bdi></template></template>
+              <template v-else>{{ t('subscriptions.record.baseOnly') }}</template>
+            </p>
           </div>
           <p class="text-end text-sm font-semibold text-highlighted"><bdi dir="ltr" class="tabular-nums">{{ money(line.quantity * line.unit_price) }}</bdi></p>
         </div>

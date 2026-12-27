@@ -23,8 +23,8 @@ const pick = (id: number, name: string, code: string, unit: number) => ({ id, na
 export const subscriptionProductPicks = ProductPickListSchema.parse({ items: [pick(21, 'تطبيق إدارة العملاء', 'LIWAN-CRM', 90), pick(22, 'تطبيق الموارد البشرية', 'LIWAN-HR', 400)], total: 2 })
 
 const lines: Subscription['lines'] = [
-  { id: 11, product_id: 21, product_code: 'LIWAN-CRM', product_name: 'تطبيق إدارة العملاء', quantity: 10, unit_price: 90, free_until: null, usage_used: 0, usage_limit: 0 },
-  { id: 12, product_id: 22, product_code: 'LIWAN-HR', product_name: 'تطبيق الموارد البشرية', quantity: 1, unit_price: 400, free_until: '2026-12-31', usage_used: 0, usage_limit: 0 },
+  { id: 11, product_id: 21, product_code: 'LIWAN-CRM', product_name: 'تطبيق إدارة العملاء', quantity: 10, unit_price: 90, free_until: null, usage_used: 0, usage_limit: 0, options: [] },
+  { id: 12, product_id: 22, product_code: 'LIWAN-HR', product_name: 'تطبيق الموارد البشرية', quantity: 1, unit_price: 400, free_until: '2026-12-31', usage_used: 0, usage_limit: 0, options: ['hr.attendance', 'hr.leave', 'hr.payroll'] },
 ]
 
 export const foundingSubscription: Subscription = {

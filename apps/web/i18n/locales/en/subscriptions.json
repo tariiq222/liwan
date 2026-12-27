@@ -91,6 +91,8 @@
       "details": "Details",
       "delivery": "Workspace delivery",
       "freeUntil": "Free until",
+      "modules": "Modules",
+      "baseOnly": "Base only, no modules",
       "perCycle": "Amount per cycle ({cycle})",
       "seller": "Salesperson",
       "noSeller": "No salesperson",
