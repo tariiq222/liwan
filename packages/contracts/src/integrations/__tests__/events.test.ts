@@ -185,7 +185,7 @@ describe('endpoints and delivery log', () => {
 const VALUE = `liwan_pk_${'A'.repeat(43)}`
 const PUBLISHABLE = {
   id: 7, company_id: 1, name: 'Website form', kind: 'publishable', prefix: 'AAAAAAAAAAAA', scopes: ['crm.leads.create'],
-  bound_record: { model: 'crm.lead.intake', id: 3 }, customer_id: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
+  bound_record: { model: 'crm.lead.intake', id: 3 }, customer: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
   active: true, created_at: '2026-12-21T09:00:00Z', last_used_at: null, rotated_at: null,
 }
 const SECRET = { ...PUBLISHABLE, id: 8, name: 'Control plane', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, allowed_origins: null }
@@ -229,11 +229,12 @@ describe('integration keys', () => {
   })
 
   it('requires a customer on a ticket key and refuses one on any other key', () => {
-    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer_id: 318 }
-    expect(IntegrationKeySchema.safeParse(ticketKey).success).toBe(true)
-    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer_id: null }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer_id: 318 }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer_id: 318 }).success).toBe(false)
+    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer: { id: 318, name: 'Customer Co' } }
+    expect(IntegrationKeySchema.parse(ticketKey)).toEqual(ticketKey)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: { id: 318, name: null } }).success).toBe(true)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: null }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer: ticketKey.customer }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer: ticketKey.customer }).success).toBe(false)
   })
 
   it('shows the company on a read and takes none on create', () => {

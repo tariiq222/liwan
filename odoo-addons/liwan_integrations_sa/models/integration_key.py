@@ -172,8 +172,10 @@ class LiwanIntegrationKey(models.Model):
                 else self.env._('Only a key whose scopes need a customer names one.')
             )
             raise ValidationError(message)
-        if self.customer_id and self.customer_id.company_id != self.company_id:
-            raise ValidationError(self.env._('The customer must be a contact of the key\'s company.'))
+        if self.customer_id and not self.env['liwan.integration.registry']._liwan_key_customer_allowed(self):
+            raise ValidationError(self.env._(
+                'The customer must be an active customer of the key\'s company or one shared by the companies.',
+            ))
 
     # --- writes of the settings routes ---
 
