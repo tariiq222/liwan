@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Every key is marked sensitive: being a patient here is itself health data. -->
+    <record id="permission_healthcare_patients_read" model="liwan.access.permission">
+        <field name="key">healthcare.patients.read</field><field name="domain">healthcare</field>
+        <field name="resource">patients</field><field name="action">read</field>
+        <field name="name_ar">قراءة بيانات المرضى</field><field name="name_en">Read patients</field>
+        <field name="description_ar">عرض بيانات المريض الإدارية ورقم ملفه دون محتوى سريري</field><field name="description_en">See a patient's administrative data and file number, without clinical content</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_patients_read</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_patients_manage" model="liwan.access.permission">
+        <field name="key">healthcare.patients.manage</field><field name="domain">healthcare</field>
+        <field name="resource">patients</field><field name="action">manage</field>
+        <field name="name_ar">إدارة المرضى</field><field name="name_en">Manage patients</field>
+        <field name="description_ar">إنشاء المرضى وتعديل بياناتهم ودمج الملفات المكررة</field><field name="description_en">Create patients, change their data and merge duplicate files</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_patients_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_encounters_manage" model="liwan.access.permission">
+        <field name="key">healthcare.encounters.manage</field><field name="domain">healthcare</field>
+        <field name="resource">encounters</field><field name="action">manage</field>
+        <field name="name_ar">إدارة الزيارات</field><field name="name_en">Manage visits</field>
+        <field name="description_ar">فتح الزيارات وتسجيل الحضور دون محتوى سريري</field><field name="description_en">Open visits and record attendance, without clinical content</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_encounters_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_records_read" model="liwan.access.permission">
+        <field name="key">healthcare.records.read</field><field name="domain">healthcare</field>
+        <field name="resource">records</field><field name="action">read</field>
+        <field name="name_ar">قراءة السجلات السريرية</field><field name="name_en">Read clinical records</field>
+        <field name="description_ar">قراءة المحتوى السريري العادي</field><field name="description_en">Read ordinary clinical content</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_records_read</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_records_write" model="liwan.access.permission">
+        <field name="key">healthcare.records.write</field><field name="domain">healthcare</field>
+        <field name="resource">records</field><field name="action">write</field>
+        <field name="name_ar">كتابة السجلات السريرية</field><field name="name_en">Write clinical records</field>
+        <field name="description_ar">كتابة المحتوى السريري وتوقيع ما كتبه المستخدم</field><field name="description_en">Write clinical content and sign the user's own entries</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_records_write</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_records_confidential" model="liwan.access.permission">
+        <field name="key">healthcare.records.confidential</field><field name="domain">healthcare</field>
+        <field name="resource">records</field><field name="action">confidential</field>
+        <field name="name_ar">السجلات السرية</field><field name="name_en">Confidential records</field>
+        <field name="description_ar">الوصول إلى الملاحظات والمرفقات السرية</field><field name="description_en">Access confidential notes and attachments</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_records_confidential</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_records_break_glass" model="liwan.access.permission">
+        <field name="key">healthcare.records.break_glass</field><field name="domain">healthcare</field>
+        <field name="resource">records</field><field name="action">break_glass</field>
+        <field name="name_ar">فتح ملف للطوارئ</field><field name="name_en">Emergency file access</field>
+        <field name="description_ar">فتح ملف مريض من خارج فريق رعايته بسبب مكتوب ومسجل</field><field name="description_en">Open the file of a patient outside the care team with a written, logged reason</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_records_break_glass</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_records_export" model="liwan.access.permission">
+        <field name="key">healthcare.records.export</field><field name="domain">healthcare</field>
+        <field name="resource">records</field><field name="action">export</field>
+        <field name="name_ar">تصدير ملف سريري</field><field name="name_en">Export a clinical file</field>
+        <field name="description_ar">تصدير الملف السريري لمريض، ويُسجَّل كل تصدير</field><field name="description_en">Export a patient's clinical file; every export is logged</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_records_export</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_prescriptions_sign" model="liwan.access.permission">
+        <field name="key">healthcare.prescriptions.sign</field><field name="domain">healthcare</field>
+        <field name="resource">prescriptions</field><field name="action">sign</field>
+        <field name="name_ar">توقيع الوصفات</field><field name="name_en">Sign prescriptions</field>
+        <field name="description_ar">توقيع الوصفات الطبية</field><field name="description_en">Sign medical prescriptions</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_prescriptions_sign</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_audit_read" model="liwan.access.permission">
+        <field name="key">healthcare.audit.read</field><field name="domain">healthcare</field>
+        <field name="resource">audit</field><field name="action">read</field>
+        <field name="name_ar">قراءة سجل الاطلاع على ملفات المرضى</field><field name="name_en">Read the patient-file access log</field>
+        <field name="description_ar">عرض من فتح ملفات المرضى ومتى، دون محتوى سريري</field><field name="description_en">See who opened patient files and when, without clinical content</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_audit_read</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_healthcare_settings_manage" model="liwan.access.permission">
+        <field name="key">healthcare.settings.manage</field><field name="domain">healthcare</field>
+        <field name="resource">settings</field><field name="action">manage</field>
+        <field name="name_ar">إدارة إعدادات الرعاية الصحية</field><field name="name_en">Manage Healthcare settings</field>
+        <field name="description_ar">تغيير إعدادات تطبيق الرعاية الصحية دون الوصول إلى محتوى سريري</field><field name="description_en">Change the Healthcare application settings, without access to clinical content</field>
+        <field name="group_xmlid">liwan_healthcare.group_cap_healthcare_settings_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <!-- The roles start empty: _liwan_builtin_role_grants is the one list of what each holds, linked by the repair below. -->
+    <data noupdate="1">
+        <record id="role_healthcare_reception" model="liwan.access.role">
+            <field name="key">healthcare_reception</field><field name="name_ar">استقبال الرعاية الصحية</field><field name="name_en">Healthcare reception</field>
+            <field name="description">Healthcare reception</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([])]"/>
+        </record>
+        <record id="role_healthcare_practitioner" model="liwan.access.role">
+            <field name="key">healthcare_practitioner</field><field name="name_ar">ممارس صحي</field><field name="name_en">Healthcare practitioner</field>
+            <field name="description">Healthcare practitioner</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([])]"/>
+        </record>
+        <record id="role_healthcare_prescriber" model="liwan.access.role">
+            <field name="key">healthcare_prescriber</field><field name="name_ar">طبيب واصف</field><field name="name_en">Prescribing physician</field>
+            <field name="description">Prescribing physician</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([])]"/>
+        </record>
+        <record id="role_healthcare_nursing" model="liwan.access.role">
+            <field name="key">healthcare_nursing</field><field name="name_ar">تمريض</field><field name="name_en">Nursing</field>
+            <field name="description">Nursing</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([])]"/>
+        </record>
+        <record id="role_healthcare_records_officer" model="liwan.access.role">
+            <field name="key">healthcare_records_officer</field><field name="name_ar">مسؤول السجلات الطبية</field><field name="name_en">Medical records officer</field>
+            <field name="description">Medical records officer</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([])]"/>
+        </record>
+        <record id="role_healthcare_manager" model="liwan.access.role">
+            <field name="key">healthcare_manager</field><field name="name_ar">مدير الرعاية الصحية</field><field name="name_en">Healthcare manager</field>
+            <field name="description">Healthcare manager</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([])]"/>
+        </record>
+    </data>
+    <!-- Built-in roles are noupdate records: these hooks link this addon's grants and
+         dependencies on install and on every upgrade. -->
+    <function model="liwan.access.service" name="_liwan_configure_permission_dependencies"/>
+    <function model="liwan.access.service" name="_liwan_repair_builtin_role_grants"/>
+</odoo>

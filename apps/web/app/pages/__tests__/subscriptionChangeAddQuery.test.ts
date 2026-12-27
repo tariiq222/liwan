@@ -69,10 +69,10 @@ const subscriberFixture = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-async function mountChangePage(options: { sub: Record<string, unknown> | null; add?: string; capabilities?: string[]; rootCompany?: boolean } = { sub: null }) {
+async function mountChangePage(options: { sub: Record<string, unknown> | null; add?: string; capabilities?: string[]; rootCompany?: boolean; onboardingAvailable?: boolean } = { sub: null }) {
   const capabilities = options.capabilities ?? ['subscription.read', 'subscription.manage', 'billing.read']
   const api = {
-    catalog: vi.fn(async () => catalogFixture()),
+    catalog: vi.fn(async () => ({ ...catalogFixture(), onboarding_available: options.onboardingAvailable ?? false })),
     subscription: vi.fn(async () => {
       if (options.sub === null) throw { statusCode: 404 }
       return options.sub
@@ -216,4 +216,10 @@ describe('/subscription/change ?add= pre-selection', () => {
     expect(included.bundleIds).toEqual(['b-crm'])
     expect(included.dirty).toBe(false)
   })
+})
+
+it('offers assisted onboarding only when the catalog enables it for a first order', async () => {
+  expect((await mountChangePage({ sub: null, onboardingAvailable: false })).html).not.toContain('subscription.change.onboardingChoice')
+  expect((await mountChangePage({ sub: null, onboardingAvailable: true })).html).toContain('subscription.change.onboardingChoice')
+  expect((await mountChangePage({ sub: subscriberFixture(), onboardingAvailable: true })).html).not.toContain('subscription.change.onboardingChoice')
 })

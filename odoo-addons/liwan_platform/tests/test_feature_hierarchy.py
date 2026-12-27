@@ -262,6 +262,80 @@ class TestFeatureMapCache(FeatureHierarchyCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
+class TestModuleMapCache(TransactionCase):
+    """Only immutable module descriptors are kept; installed modules remain an independent live input."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.features = cls.env['liwan.feature.registry']
+
+    def _count_compositions(self, *extra):
+        registry = type(self.features)
+        definitions = registry._liwan_module_definitions
+        calls = []
+
+        def counted(model):
+            calls.append(model._name)
+            return (*definitions(model), *extra)
+
+        self.patch(registry, '_liwan_module_definitions', counted)
+        return calls
+
+    def test_the_definitions_are_validated_once_and_reused(self):
+        calls = self._count_compositions()
+        first = self.features._liwan_module_map()
+        self.env.registry.clear_cache()
+        self.assertIs(self.features._liwan_module_map(), first)
+        public = self.env.ref('base.public_user')
+        self.assertIs(self.features.with_user(public)._liwan_module_map(), first)
+        self.assertIs(self.features.with_context(allowed_company_ids=[], lang='ar_001')._liwan_module_map(), first)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_model_setup_validates_again(self):
+        calls = self._count_compositions()
+        first = self.features._liwan_module_map()
+        calls.clear()
+        self.registry._setup_models__(self.env.cr, [])
+        self.assertIsNot(self.env['liwan.feature.registry']._liwan_module_map(), first)
+        self.assertTrue(calls)
+
+    def test_patched_definitions_are_seen_only_while_patched(self):
+        registry = type(self.features)
+        definitions = registry._liwan_module_definitions
+        self.assertNotIn('zz_module', self.features._liwan_module_map())
+        with patch.object(registry, '_liwan_module_definitions', lambda model: (*definitions(model), {'id': 'zz_module'})):
+            self.assertIn('zz_module', self.features._liwan_module_map())
+        self.assertNotIn('zz_module', self.features._liwan_module_map())
+
+    def test_invalid_definitions_are_refused_on_every_read(self):
+        self._count_compositions({'id': 'zz_module'}, {'id': 'zz_module'})
+        for _attempt in range(2):
+            with self.assertRaisesRegex(ValidationError, 'duplicate module key zz_module'):
+                self.features._liwan_module_map()
+
+    def test_the_kept_map_cannot_be_changed(self):
+        descriptor = {'id': 'zz_module', 'metadata': {'labels': ['Module']}}
+        self._count_compositions(descriptor)
+        kept = self.features._liwan_module_map()
+        for holder in (kept, kept['zz_module'], kept['zz_module']['metadata']):
+            with self.assertRaises(NotImplementedError):
+                holder['zz'] = True
+        self.assertEqual(kept['zz_module']['metadata']['labels'], ('Module',))
+        descriptor['metadata']['labels'].append('Changed')
+        self.assertEqual(kept['zz_module']['metadata']['labels'], ('Module',))
+
+    def test_installed_modules_are_rechecked_after_the_map_is_warm(self):
+        self._count_compositions({'id': 'zz_module_a'}, {'id': 'zz_module_b'})
+        self.features._liwan_module_map()
+        installed = type(self.env['ir.module.module'])
+        with patch.object(installed, '_installed', lambda model: {'zz_module_b': 2, 'zz_unregistered': 3}):
+            self.assertEqual(self.features._liwan_installed_module_ids(), ('zz_module_b',))
+        with patch.object(installed, '_installed', lambda model: {'zz_module_a': 1}):
+            self.assertEqual(self.features._liwan_installed_module_ids(), ('zz_module_a',))
+
+
+@tagged('post_install', '-at_install', 'liwan')
 class TestFeatureHierarchyWrites(FeatureHierarchyCase):
     """A stored policy never holds a module without its application or without a module it requires."""
 
