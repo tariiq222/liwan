@@ -1,11 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import datetime, timedelta, timezone
 
+from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_ai.models.ai_audit import HELP_TRAIL_CONTEXT
 from odoo.addons.liwan_ai.models.help_agent import HELP_AGENT, HELP_TOOLS
-from odoo.addons.liwan_ai.tests.common import PROBE_AGENT, PROBE_TOOLS, AiProbe
+from odoo.addons.liwan_ai.tests.common import (
+    PROBE_AGENT,
+    PROBE_TOOLS,
+    AiProbe,
+    configure_usage_root,
+)
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
@@ -17,19 +23,21 @@ MESSAGE = {
 }
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestAiLimitWarning(AiProbe, LiwanApiCase):
+class LimitWarningCase(LiwanApiCase):
 
-    def setUp(self):
-        super().setUp()
-        self._install_probe()
-        self._grant_ai_use(self.employee)
-        self.manager = new_test_user(
-            self.env, login='ai_warn_admin', password='ai_warn_admin_pass_123', name='Huda',
-            groups='liwan_core.group_employee,liwan_ai.group_cap_ai_use',
+    def _member(self, login, home, companies, *permissions):
+        """A user homed in HOME whose only role, held there, carries PERMISSIONS: real grants, no patched capability."""
+        user = new_test_user(
+            self.env, login=login, password=f'{login}_pass_123', name=login, groups='liwan_core.group_employee',
+            company_id=home.id, company_ids=[Command.set(companies.ids)],
         )
-        self._grant_ai_settings(self.manager)
-        self.authenticate('api_emp', 'api_emp_pass_123')
+        # A custom role belongs to the company of the session that creates it.
+        role = self.env['liwan.access.role'].with_company(home).create({
+            'name_ar': login,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', permissions)]).ids)],
+        })
+        self.env['liwan.access.assignment'].create({'user_id': user.id, 'role_id': role.id, 'company_id': home.id})
+        return user
 
     def _set_feature(self, key, value):
         profile = self.env.ref('liwan_platform.tenant_profile')
@@ -37,8 +45,21 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
             'features': {**(profile.features or {}), key: value},
         })
 
-    def _bell(self, user):
-        return self.env['liwan.notify.service'].with_user(user)._liwan_list(50)['items']
+    def _bell(self, user, company=None):
+        """The rows USER sees in a session of COMPANY alone (default: their home company)."""
+        service = self.env['liwan.notify.service'].with_user(user)
+        return service.with_context(allowed_company_ids=(company or user.company_id).ids)._liwan_list(50)['items']
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestAiLimitWarning(AiProbe, LimitWarningCase):
+
+    def setUp(self):
+        super().setUp()
+        self._install_probe()
+        self._grant_ai_use(self.employee)
+        self.manager = self._member('ai_warn_admin', self.env.company, self.env.company, 'ai.use', 'ai.settings.manage')
+        self.authenticate('api_emp', 'api_emp_pass_123')
 
     def _raw(self, charge, paid):
         """A ledger row written directly, so its paid part lands on the balance without spending the free allowance."""
@@ -120,19 +141,6 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
         self.assertEqual(len(self._bell(self.manager)), 1)
         with self.assertRaises(LiwanAccessRule):
             Audit.create({**MESSAGE, 'conversation_id': f'r_ro_{state}_paid'})
-
-    def test_tenant_warnings_use_root_company_grants_even_from_a_branch(self):
-        branch = self.env['res.company'].create({'name': 'AI warning branch', 'parent_id': self.env.company.id})
-        self.manager.write({'company_ids': [(4, branch.id)]})
-        branch_manager = new_test_user(self.env, login='ai_warn_branch', name='Branch manager', groups='liwan_core.group_employee')
-        self._grant_ai_settings(branch_manager)
-        self.branch_settings_managers |= branch_manager
-        self._set_feature('ai.messages.monthly', 1)
-        Audit = self.env['liwan.ai.audit'].with_company(branch)
-        Audit._liwan_deliver_warnings(['messages'])
-        self.assertEqual(len(self._bell(self.manager)), 1)
-        self.assertEqual(self._bell(branch_manager), [])
-        self.assertEqual(len(self.env['liwan.notify.service'].with_user(self.manager).with_company(branch)._liwan_list(50)['items']), 1)
 
     def _record(self, charge, billing='platform', **values):
         """One usage row as the recorder account writes it (only the recorder carries a cost and a charge)."""
@@ -218,3 +226,59 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestAiLimitWarningFromABranch(LimitWarningCase):
+    """A message sent from a branch warns the managers of the tenant's root company, judged by their real roles alone."""
+
+    def setUp(self):
+        super().setUp()
+        configure_usage_root(self)
+        self.root = self.env.ref('liwan_platform.tenant_profile').root_company_id
+        self.branch = self.env['res.company'].create({'name': 'AI warning branch', 'parent_id': self.root.id})
+        self.sender = self._member('ai_warn_sender', self.branch, self.branch, 'ai.use')
+        self.manager = self._member('ai_warn_root', self.root, self.root | self.branch, 'ai.settings.manage')
+        self.root_only_manager = self._member('ai_warn_root_only', self.root, self.root, 'ai.settings.manage')
+        self.branch_manager = self._member('ai_warn_branch', self.branch, self.branch, 'ai.settings.manage')
+
+    def _assert_only_the_root_managers_are_told(self):
+        for user, company in (
+            (self.manager, self.root), (self.manager, self.branch), (self.root_only_manager, self.root),
+        ):
+            with self.subTest(user=user.login, company=company.name):
+                self.assertEqual([item['kind'] for item in self._bell(user, company)], ['ai.limit_warning'])
+        self.assertEqual(self._bell(self.branch_manager), [])
+        self.assertEqual(self._bell(self.sender), [])
+        # Nothing was delivered to them either, not merely hidden.
+        self.assertFalse(self.env['mail.notification'].search([
+            ('res_partner_id', 'in', (self.branch_manager | self.sender).partner_id.ids),
+            ('mail_message_id.liwan_notification_kind', '=', 'ai.limit_warning'),
+        ]))
+
+    def test_a_message_from_a_branch_warns_the_root_managers_alone(self):
+        self._set_feature('ai.messages.monthly', 1)
+        self.authenticate(self.sender.login, f'{self.sender.login}_pass_123')
+        response = self.api('POST', '/api/v1/ai/audit', MESSAGE)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.env['liwan.ai.audit'].search([('user_id', '=', self.sender.id)]).company_id, self.branch)
+        self._assert_only_the_root_managers_are_told()
+
+    def test_help_threshold_warning_survives_a_read_only_branch(self):
+        self._set_feature('ai.assist.monthly', 5)
+        help_message = {**MESSAGE, 'kind': 'help', 'expected_billing': 'setup'}
+        Audit = self.env['liwan.ai.audit'].with_user(self.sender)
+        for index in range(3):
+            Audit.create({**help_message, 'conversation_id': f'r_ro_branch_{index}'})
+        binding = self.env['liwan.tenant.branch'].sudo().create({
+            'branch_uid': 'ai-warning-branch', 'company_id': self.branch.id, 'operation_id': 'fixture',
+        })
+        self.env['liwan.entitlement.service'].sudo()._liwan_apply_flags(binding, {'read_only': True})
+        self.assertEqual(self._bell(self.manager), [])
+        row = Audit.create({**help_message, 'conversation_id': 'r_ro_branch_4'})
+        self.assertNotIn(HELP_TRAIL_CONTEXT, row.env.context)
+        self.assertEqual(write_refusal(row, 'write', vals={'result': 'failed'}), 'branch_read_only')
+        self._assert_only_the_root_managers_are_told()
+        with self.assertRaises(LiwanAccessRule) as caught:
+            Audit.create({**MESSAGE, 'conversation_id': 'r_ro_branch_paid'})
+        self.assertEqual(caught.exception.code, 'branch_read_only')

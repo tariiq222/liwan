@@ -4,7 +4,7 @@ granted balance total when the prepaid balance falls below 20% of it and again w
 
 No sudo: a limit warning is delivered in the environment of the message that crossed the threshold, and the balance warnings by
 a cron as the superuser, because the recorder that deducts the charges holds one capability and cannot read the managers. A row
-shows only to a user who still holds ``ai.settings.manage``.
+shows only to a user who still holds ``ai.settings.manage`` in the tenant's root company, from whichever company they work in.
 """
 from odoo import api, fields, models
 from odoo.tools import html2plaintext
@@ -50,8 +50,7 @@ class LiwanAiLimitTypes(models.AbstractModel):
     @api.model
     def _liwan_notify_visible_domain(self):
         domains = super()._liwan_notify_visible_domain()
-        root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
-        if self.env['liwan.access.service']._liwan_has_capability(self.env.user, AI_SETTINGS_MANAGE, company=root):
+        if self.env['liwan.ai.audit']._liwan_manages_tenant_ai(self.env.user):
             domains.append([
                 ('mail_message_id.liwan_notification_kind', '=', KIND),
                 ('mail_message_id.model', '=', SETTINGS_MODEL),
@@ -88,6 +87,16 @@ class LiwanAiLimitAudit(models.Model):
         return rows
 
     @api.model
+    def _liwan_manages_tenant_ai(self, user):
+        """True for a user who holds ``ai.settings.manage`` in the tenant's root company, whatever company the session is in.
+
+        The keys are read directly: ``_liwan_has_capability`` answers only for the session's company and those below it, so
+        from a branch it refuses the root.
+        """
+        root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
+        return AI_SETTINGS_MANAGE in self.env['liwan.access.service']._liwan_capability_keys(user, company=root)
+
+    @api.model
     def _liwan_warn_near_limits(self, names):
         """Warn for each of ``names`` (``messages``, ``assist`` for the free agents' budget) whose monthly use reached 80% of its limit."""
         entitlement = self.env['liwan.entitlement.service']
@@ -109,10 +118,9 @@ class LiwanAiLimitAudit(models.Model):
         """One bell row per manager of the tenant (never vendor support) for each of ``reached``, once per ``period``
         (default: this month) and manager."""
         access = self.env['liwan.access.service']
-        root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
         managers = self.env.ref('liwan_ai.group_cap_ai_settings_manage').user_ids.filtered(
             lambda user: user.active and not access._liwan_is_vendor_support(user)
-            and access._liwan_has_capability(user, AI_SETTINGS_MANAGE, company=root),
+            and self._liwan_manages_tenant_ai(user),
         )
         period = period or self._liwan_ai_month_label()
         settings = self.env[SETTINGS_MODEL]._liwan_current()
