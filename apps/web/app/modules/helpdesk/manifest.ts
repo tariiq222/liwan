@@ -84,8 +84,9 @@ const manifest: AppManifest = {
     },
   ],
   bell: {
-    capabilities: [READ],
+    capabilities: [READ, REQUESTS_READ],
     kinds: [
+      { kind: 'helpdesk.auto_closed', href: row => (typeof row.ticket_id === 'number' ? `/helpdesk/${row.ticket_id}` : null) },
       { kind: 'helpdesk.assigned', href: row => (typeof row.ticket_id === 'number' ? `/helpdesk/${row.ticket_id}` : null) },
     ],
   },
