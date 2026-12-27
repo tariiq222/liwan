@@ -3,8 +3,8 @@
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
+from .common import set_hr_feature
 from odoo.addons.liwan_document_service.tests.common import DocumentHttpCase
-from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -193,13 +193,7 @@ class TestEmployeeDocuments(DocumentHttpCase):
         self.authenticate(denied.login, denied.login)
         self.assertEqual(self.api('GET', '/api/v1/documents/employee/me').status_code, 403)
         self.authenticate('docs_reader', 'docs_reader')
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**profile.features, 'hr.enabled': False},
-            'retained_read_features': [
-                key for key in profile.retained_read_features if key != 'hr.enabled'
-            ],
-        })
+        set_hr_feature(self, 'hr.enabled', False)
         self.assertEqual(self.api('GET', '/api/v1/documents/employee/me').status_code, 403)
 
     def test_own_document_and_download_remain_available_through_context_routes(self):

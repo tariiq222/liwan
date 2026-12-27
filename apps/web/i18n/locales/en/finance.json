@@ -40,7 +40,10 @@
       "withholding_duplicate": "A line carries more than one withholding tax. Keep one.",
       "withholding_mixed": "A line carries both a deducted and a company-borne withholding tax. Keep one.",
       "withholding_tax_invalid": "The selected tax is not a valid withholding tax of this company. Choose one of the offered categories.",
-      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents."
+      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents.",
+      "customer_email_missing": "The customer has no deliverable email address.",
+      "zatca_pending": "ZATCA has not accepted the document yet.",
+      "mail_waiting": "The previous email of this document has not left yet."
     },
     "nav": {
       "overview": "Overview",
@@ -288,12 +291,16 @@
       "no": "No",
       "stepsTitle": "Setup steps",
       "stepsEmpty": "No steps",
+      "warnings": {
+        "zatca_test_documents_allowed": "Test documents are allowed on this system: a link to a test environment counts, and ZATCA never receives what it issues as real invoices."
+      },
       "steps": {
         "vat_15_tax_missing": "15% VAT tax",
         "company_vat_missing": "Company tax number",
         "company_registry_missing": "Company commercial registration",
         "company_address_incomplete": "Company address",
-        "zatca_not_onboarded": "ZATCA onboarding"
+        "zatca_not_onboarded": "ZATCA onboarding",
+        "zatca_test_environment": "ZATCA link in production (the present link to a test environment does not count)"
       },
       "company": {
         "title": "Company tax identity",
@@ -390,17 +397,13 @@
         "states": {
           "not_started": "Not started",
           "compliance_checked": "Compliance checked",
+          "test_link": "Linked to a test environment only",
           "onboarded": "Onboarded"
         }
       }
     },
     "settingsGroups": {
-      "setup": "Setup",
-      "accounting": "Analytics, credit and closing",
-      "zatca": "E-invoicing",
-      "audit": "Audit log",
-      "label": "Finance settings sections",
-      "sections": "Sections"
+      "label": "Finance settings sections"
     },
     "sections": {
       "title": "Sections",

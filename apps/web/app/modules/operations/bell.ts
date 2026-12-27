@@ -19,9 +19,9 @@ export function operationBellTitle(row: Record<string, unknown>, t: Translate): 
   return t(TITLE_KEYS[parsed.data.kind], { name: parsed.data.title })
 }
 
-/** The request page of an operations row, or null for a row without one. */
+/** The known target page, falling back to the operations request page when available. */
 export function operationBellHref(row: Record<string, unknown>): string | null {
-  if (typeof row.href === 'string' && /^\/(?:hr\/leave|projects)\/[1-9]\d*(?:\/tasks\/[1-9]\d*)?$/.test(row.href)) return row.href
+  if (typeof row.href === 'string' && /^\/(?:(?:hr\/(?:leave|expenses)|purchase)\/[1-9]\d*|projects\/[1-9]\d*(?:\/tasks\/[1-9]\d*)?)$/.test(row.href)) return row.href
   return typeof row.request_id === 'number' ? `/operations/${row.request_id}` : null
 }
 

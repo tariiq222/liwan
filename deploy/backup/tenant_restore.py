@@ -73,10 +73,12 @@ from deploy.restore.record import (
     write_new_file,
 )
 from deploy.restore.stack import (
+    AI_ROLE,
     CREATE_REFUSED,
     DB_SERVICE,
     DB_SERVICES,
     SERVING_SERVICES,
+    CodedRefusalError,
     RestoreStageError,
     RestoreTerminated,
     Stack,
@@ -93,7 +95,8 @@ if TYPE_CHECKING:
     from deploy.backup.store import ObjectStore
     from deploy.restore.stack import RuntimeConfig
 
-AI_ROLE = 'liwan_ai'
+# The word of a refusal for a tenant whose deletion has begun, as the control plane says it.
+TENANT_RETIRING = 'tenant_retiring'
 # The AI role's grants and schema in a tenant database: the file the operator also runs.
 AI_TENANT_SCHEMA = Path(__file__).resolve().parents[1] / 'ai' / 'tenant_schema.sql'
 STORAGE_TABLE = 'fs_storage'
@@ -345,7 +348,8 @@ for _,name,checksum,size in attachments:
 
 def bound_database(tenant: str, binding: Mapping[str, object]) -> str:
     """The one database a restore of ``tenant`` may work for: the one the registry binds, valid as a PostgreSQL identifier."""
-    require(not binding['retired'], f'tenant {tenant} is retired: its workspace is deleted, nothing is restored')
+    if binding['retired']:
+        raise CodedRefusalError(TENANT_RETIRING, f'tenant {tenant} is retired: its workspace is being or has been deleted, nothing is restored')
     database = binding['database']
     require(isinstance(database, str) and database == binding['filestore'], 'the registry binding is malformed')
     try:

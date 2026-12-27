@@ -44,10 +44,10 @@ class TestSupportDecidesNoPayroll(PayrollCase):
     def test_a_final_settlement_support_drafts_is_confirmed_by_the_customer(self):
         self.worker.write({'departure_date': date(2026, 11, 30), 'departure_reason_id': self.env.ref('hr.departure_resigned').id})
         path = f'{EOS}/{self.worker.id}/settlement'
-        drafted = self.call_as(self.support, 'PUT', path, {'case': 'resignation', 'open_deductions': 0})
+        drafted = self.call_as(self.support, 'PUT', path, {'case': 'resignation', 'open_deductions': 0, 'revision': 0})
         self.assertEqual((drafted.status_code, drafted.json()['can_confirm']), (200, False), drafted.text)
-        refused = self.call_as(self.support, 'POST', f'{path}/confirm')
+        refused = self.call_as(self.support, 'POST', f'{path}/confirm', {'revision': 1})
         self.assertEqual((refused.status_code, refused.json()['code']), (403, SUPPORT_CODE), refused.text)
         self.assertTrue(self.call_as(self.approver, 'GET', path).json()['can_confirm'])
-        confirmed = self.call_as(self.approver, 'POST', f'{path}/confirm')
+        confirmed = self.call_as(self.approver, 'POST', f'{path}/confirm', {'revision': 1})
         self.assertEqual((confirmed.status_code, confirmed.json()['state']), (200, 'confirmed'), confirmed.text)

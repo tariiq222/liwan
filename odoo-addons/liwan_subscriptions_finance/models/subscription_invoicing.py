@@ -40,12 +40,15 @@ class LiwanSubscriptionInvoicing(models.Model):
     def _liwan_invoice_due(self):
         """Make the invoice of the charge due now, once: adopt, post, create or retire what the open invoices call for.
 
-        An invoice a charge carries is left alone; once the subscription ended only that of the unsettled charge is
-        retired, so a settled period whose money came back keeps its receivable."""
+        An invoice a charge carries is left alone. Once the subscription ended the unpaid one of the unsettled charge is
+        retired, unless a cheque paused the grace of its period: a period served on a cheque, or a settled one whose money
+        came back, keeps its receivable."""
         self.ensure_one()
         today = self._liwan_today(self.company_id)
         due = next(iter(self._liwan_due_charges(today)), None) if self.status != 'ended' else None
-        kept = set(self.charge_ids.filtered(lambda charge: charge.settlement or self.status != 'ended').mapped('invoice_id'))
+        kept = set(self.charge_ids.filtered(
+            lambda charge: charge.settlement or charge.liwan_clock_resumes_on or self.status != 'ended',
+        ).mapped('invoice_id'))
         for move in self._liwan_open_invoices():
             if move.id in kept or move.payment_state == 'reversed':
                 continue

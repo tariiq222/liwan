@@ -9,7 +9,6 @@ from odoo.tools import (
 
 from .access_service import DISCOUNTS_APPROVE, QUOTATIONS_MANAGE
 from .sale_order import (
-    ANSWER_RESET,
     DISCOUNT_BOUNDS,
     LINE_KINDS,
     valid_discount,
@@ -102,10 +101,13 @@ class LiwanSalesService(models.AbstractModel):
 
     @api.model
     def _liwan_create(self, values):
-        """A draft staff quotation of the working company from parsed ``values``."""
+        """A draft staff quotation of the working company from parsed ``values``. One vendor support writes has the salesperson
+        it names, else none: it is nobody's salesperson itself."""
         company = self.env.company
         customer = self._liwan_customer(values['customer_id'], company)
-        salesperson = self._liwan_salesperson(values.get('salesperson_id'), company, self.env.user)
+        support = self.env['liwan.access.service']._liwan_is_vendor_support(self.env.user)
+        seller = self.env['res.users'] if support else self.env.user
+        salesperson = self._liwan_salesperson(values.get('salesperson_id'), company, seller)
         settings = self.env['liwan.sales.settings']._liwan_current()
         if 'template_id' in values:
             # What the body leaves out, the template gives: its lines, its terms and its validity days.
@@ -188,8 +190,10 @@ class LiwanSalesService(models.AbstractModel):
         customer = order.partner_id
         if 'customer_id' in values:
             customer = self._liwan_customer(values['customer_id'], order.company_id)
-            header['partner_id'] = customer.id
         retax = customer != order.partner_id
+        # Stock derives the addresses, price list and terms again from a written customer, the same one included.
+        if retax:
+            header['partner_id'] = customer.id
         # An edit that leaves the stored date as it is saves even after the date has passed; only a changed date is checked.
         if 'validity_date' in values and (values['validity_date'] or False) != (order.validity_date or False):
             header['validity_date'] = self._liwan_validity(values['validity_date'])
@@ -225,12 +229,15 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_move(self, order, action):
         """Move ``order`` by ``action`` once the caller's checks have passed: the one path a staff move and the
-        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer."""
+        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer. What the
+        order received before a confirmation is billed after it."""
         if action == 'confirm':
             self._liwan_require_product_line(order)
         getattr(order, TRANSITIONS[action])()
+        if action == 'confirm':
+            order._liwan_bill_receipts()
         if action == 'reopen':
-            order.write(ANSWER_RESET)
+            order._liwan_forget_answer()
         return order
 
     @api.model
@@ -263,7 +270,7 @@ class LiwanSalesService(models.AbstractModel):
             raise LiwanAccessRule(code, 'no sender address is configured, the quotation cannot be mailed', status=503)
         order = order.with_context(**QUIET)
         order._liwan_renew_link()
-        order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+        order._liwan_forget_answer(self._liwan_answer_snapshot())
         if order.state == 'draft':
             order.action_quotation_sent()
         order._portal_ensure_token()
@@ -293,7 +300,7 @@ class LiwanSalesService(models.AbstractModel):
                 _invalid_code('quotation_expired', 'the quotation has expired; extend its validity date before sharing')
             self._liwan_require_product_line(order)
             order._liwan_renew_link()
-            order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+            order._liwan_forget_answer(self._liwan_answer_snapshot())
             order.action_quotation_sent()
         elif not order.liwan_answer_mode:
             order._liwan_renew_link()

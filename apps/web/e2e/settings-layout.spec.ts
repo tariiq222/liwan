@@ -14,9 +14,12 @@ for (const width of [1440, 390]) {
     await login(page)
     await page.goto('/settings/company#branding')
     await expect(page).toHaveURL(/\/settings\/company#branding$/)
+    await expect(page.getByTestId('settings-tab-settings')).toHaveAttribute('aria-current', 'page')
     await expect(page.getByTestId('branding-color')).toBeVisible()
-    await expect(page.getByTestId('settings-branding-tab')).toBeAttached()
+    await expect(page.getByTestId('context-link-settings-company')).toBeAttached()
+    await expect(page.locator('[data-testid="application-navigation"] .liwan-side-branch')).toHaveCount(0)
     await expect(page.locator('.liwan-settings-nav a[href="/settings/company#branding"]')).toHaveCount(0)
+    if (width === 390) await expect(page.getByTestId('settings-mobile-nav')).toBeVisible()
     expect((await page.request.patch('/api/v1/me/appearance', { data: { mode: 'dark', font_size: 'large' } })).status()).toBe(200)
     try {
       const rolesResponse = await page.request.get('/api/v1/admin/roles')
@@ -24,7 +27,7 @@ for (const width of [1440, 390]) {
       const role = roles.find((item: { type: string }) => item.type === 'custom') ?? roles[0]
       const usersResponse = await page.request.get('/api/v1/admin/users')
       const user = (await usersResponse.json()).items[0]
-      const paths = ['/settings/company#branding', '/settings/apps/projects', '/settings/team/users', '/settings/team/roles', '/settings/team/access-log', '/settings/team/users/new', '/settings/team/roles/new', `/settings/team/users/${user.id}`, `/settings/team/users/${user.id}/access`, `/settings/team/users/${user.id}/security`, `/settings/team/roles/${role.id}`, `/settings/team/roles/${role.id}/edit`]
+      const paths = ['/settings/company#branding', '/settings/messaging', '/settings/apps/projects', '/settings/team/users', '/settings/team/roles', '/settings/team/access-log', '/settings/team/users/new', '/settings/team/roles/new', `/settings/team/users/${user.id}`, `/settings/team/users/${user.id}/access`, `/settings/team/users/${user.id}/security`, `/settings/team/roles/${role.id}`, `/settings/team/roles/${role.id}/edit`]
       const auditResponse = await page.request.get('/api/v1/admin/access-log?limit=1')
       const audit = (await auditResponse.json()).items[0]
       expect(audit).toBeTruthy()

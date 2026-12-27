@@ -57,6 +57,7 @@ const manifest: AppManifest = {
   appCard: { category: 'team', plan: 'addon' },
   settings: {
     id: 'inventory', labelKey: 'inventory.title', icon: 'i-lucide-boxes', to: INVENTORY_SETTINGS_PATH,
+    domain: 'inventory-purchase', tint: 'amber',
     parts: [
       // Every internal user reads the policy; the manager changes it.
       { id: 'negative-stock', labelKey: 'inventory.settings.negativeStock.title', icon: 'i-lucide-shield-alert', capability: READ },

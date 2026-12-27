@@ -49,7 +49,7 @@ def dump_preview(customer_id, preview):
     """``{customer: {id, erased}, items: [{key, owner, action, count, complete}], incomplete: [{key, owner, reason}],
     empty_models: [model], not_covered: [key], reach: {shared, covers_all}, token, expires_in}``.
 
-    ``action`` is ``erase`` (cleared), ``retain`` (kept by law) or ``unhandled`` (an application model that links to the
+    ``action`` is ``erase`` (cleared), ``retain`` (kept, by law or because it is not this customer's alone) or ``unhandled`` (an application model that links to the
     customer and has no hook: the erase cannot clear it). ``complete`` is false when the caller cannot reach every record
     of that kind. While ``incomplete`` is not empty the erase answers 409 ``erase_incomplete``; each entry's ``reason`` is
     ``application_has_no_hook``, ``session_does_not_cover_every_company`` (a customer shared across the tenant needs a

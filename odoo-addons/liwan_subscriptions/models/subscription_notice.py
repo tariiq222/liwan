@@ -4,19 +4,26 @@
 ``liwan.subscription.notice`` is the sent log; its unique key (subscription, kind, reference day, step, audience) is what
 makes a notice idempotent, whoever runs the timers twice. The customer is mailed only while the tenant may act outward,
 the setting is on and the customer has a deliverable address.
+
+The same setting covers the paid invoice, which a billing bridge mails: this module says for which charges
+(``_liwan_charges_to_mail``) and tells the seller of one that did not reach the customer (``_liwan_tell_not_mailed``).
 """
 import logging
+from datetime import timedelta
 
 from markupsafe import Markup, escape
 from psycopg2 import IntegrityError
 
-from odoo import fields, models
+from odoo import api, fields, models
+from odoo.exceptions import UserError
+from odoo.tools import split_every
 
 from . import gate
 from .access_service import MANAGE
 from .gated import GatedMixin
 from .notification_types import KIND
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_notify.models.mail_mail import MAX_RECIPIENTS
 from odoo.addons.liwan_notify.models.mail_send import deliverable_email
 
 _logger = logging.getLogger(__name__)
@@ -53,7 +60,7 @@ SUBJECTS = {
     'suspension_ending': 'قرب انتهاء الاشتراك / Subscription about to end',
     'ended': 'انتهاء الاشتراك / Subscription ended',
 }
-# What the team is told about a delivery that failed or an automatic charge whose outcome is not known, as
+# What the team is told about a delivery that failed, money to give back or an automatic charge whose outcome is not known, as
 # ``{kind: (Arabic, English)}``; the text names the reference and one date.
 TEAM_TEXTS = {
     'delivery_failed': (
@@ -66,7 +73,11 @@ TEAM_TEXTS = {
     ),
     'delivery_unpaid': (
         'مضت 72 ساعة على فشل تسليم الاشتراك %(reference)s ولا دفعة لاستردادها.',
-        'Delivery of subscription %(reference)s has failed for 72 hours and nothing was paid, so there is nothing to refund.',
+        'Delivery of subscription %(reference)s has failed for 72 hours and no payment is left to refund.',
+    ),
+    'payment_on_ended': (
+        'انتهى الاشتراك %(reference)s ولديه دفعة يستحق استردادها.',
+        'Subscription %(reference)s has ended and holds a payment that is due for refund.',
     ),
     'charge_unknown': (
         'نتيجة الخصم التلقائي لتجديد الاشتراك %(reference)s المستحق في %(date)s غير مؤكدة، وهي قيد التحقق. راجعوا بوابة الدفع والفاتورة قبل أي خصم جديد.',
@@ -76,14 +87,19 @@ TEAM_TEXTS = {
 TEAM_SUBJECTS = {
     'delivery_failed': 'فشل تسليم مساحة العمل / Workspace delivery failed',
     'refund_due': 'استرداد مستحق / Refund due',
-    'delivery_unpaid': 'فشل التسليم بلا دفعة / Delivery failed, nothing paid',
+    'delivery_unpaid': 'فشل التسليم ولا دفعة لاستردادها / Delivery failed, no payment to refund',
+    'payment_on_ended': 'اشتراك منتهٍ ودفعة يستحق استردادها / Ended subscription, payment due for refund',
     'charge_unknown': 'خصم تلقائي قيد التحقق / Automatic charge being checked',
 }
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
-    *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'payment_on_ended', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
-    'refund_ignored', 'refund_old_period', 'charge_failed',
+    *CUSTOMER_TEXTS, *TEAM_TEXTS, 'activated', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
+    'refund_ignored', 'refund_old_period', 'charge_failed', 'owed_invoice_paid', 'invoice_not_mailed',
 )
+# How many days after its settlement a paid invoice may still be mailed to the customer.
+PAID_INVOICE_MAIL_DAYS = 30
+# What the seller hears of a payment that needs a person: whether the customer gets its invoice is then left to them.
+LEFT_TO_STAFF = ('double_payment', 'period_mismatch', 'owed_invoice_paid')
 
 
 class LiwanSubscriptionNotice(GatedMixin, models.Model):
@@ -124,14 +140,43 @@ class LiwanSubscriptionNotices(models.Model):
     def _liwan_alert(self, kind, reference_date, step=0, detail=None):
         """Tell the seller about something wrong that the system found (never the customer), and write it once in the
         log: a payment that cannot be placed, an automatic charge that failed, a void after a settlement, a refund of an
-        unpaid invoice, an invoice that is not coming."""
+        unpaid invoice, an invoice that is not coming, a paid one that did not reach the customer."""
         self.ensure_one()
         if self._liwan_notify(kind, reference_date, step, customer=False):
             self._liwan_log('alert', 'system', detail=detail or kind)
 
+    @api.model
+    def _liwan_charges_to_mail(self):
+        """The charges whose own invoice the customer is to get by mail now that it is paid: paid in the last
+        ``PAID_INVOICE_MAIL_DAYS`` days, not on an ended subscription, not refunded, and not one of ``LEFT_TO_STAFF`` (their
+        notice carries the charge as its step). None while the customer notices are off."""
+        Charge = self.env['liwan.subscription.charge']
+        if not self.env['liwan.subscriptions.settings']._liwan_current().customer_notices_enabled:
+            return Charge
+        charges = Charge.search([
+            ('settlement', '=', 'paid'), ('settled_on', '>=', self._liwan_today() - timedelta(days=PAID_INVOICE_MAIL_DAYS)),
+            ('invoice_id', '!=', False), ('paid_on_ended', '=', False), ('refunded_on', '=', False),
+        ])
+        told = self.env['liwan.subscription.notice'].search([
+            ('kind', 'in', LEFT_TO_STAFF), ('step', 'in', charges.ids), ('audience', '=', 'seller'),
+        ])
+        return charges - charges.browse(told.mapped('step'))
+
+    def _liwan_tell_not_mailed(self, charge):
+        """Tell the seller, once, that the paid invoice of ``charge`` did not reach the customer. A failure here is logged and
+        undone alone: the mails queued in the same transaction stay."""
+        self.ensure_one()
+        try:
+            with self.env.cr.savepoint():
+                self._liwan_alert(
+                    'invoice_not_mailed', charge.due_on, charge.id, f'invoice {charge.invoice_id} did not reach the customer by mail',
+                )
+        except Exception:
+            _logger.exception('subscription %s: the seller was not told of an invoice that was not mailed', self.id)
+
     def _liwan_team(self):
-        """Who is told when a delivery fails or a charge has no known outcome: the seller and every active internal member
-        of the company who holds ``subscriptions.manage`` (the holders of the write capability)."""
+        """Who is told when a delivery fails, money is to be given back or a charge has no known outcome: the seller and every
+        active internal member of the company who holds ``subscriptions.manage`` (the holders of the write capability)."""
         self.ensure_one()
         holders = self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, MANAGE)
         return (self.user_id | holders).filtered('active')
@@ -154,19 +199,23 @@ class LiwanSubscriptionNotices(models.Model):
             return True
 
     def _liwan_mail_team(self, kind, reference_date, users):
-        """One mail of ``kind`` to the addresses of ``users`` that can be delivered, while the tenant may act outward."""
+        """One mail of ``kind`` to the addresses of ``users`` that can be delivered, while the tenant may act outward; a larger team
+        gets one for every ``MAX_RECIPIENTS`` addresses. It is sent while a payment is recorded: a mail that cannot be sent is
+        undone and logged, and the payment and the other mails stay."""
         emails = [email for email in users.mapped('email') if deliverable_email(email)]
         if not emails or not self.env['liwan.entitlement.service']._liwan_may_act_outward():
             return
         arabic, english = TEAM_TEXTS[kind]
         values = {'reference': self.reference, 'date': fields.Date.to_string(reference_date)}
-        try:
-            self.env['liwan.mail.send']._liwan_send(
-                self._name, self.id, MAIL_KIND, emails, f'{TEAM_SUBJECTS[kind]}: {self.reference}',
-                Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
-            )
-        except LiwanMailRefused as refusal:
-            _logger.warning('subscription %s team notice %s held: %s', self.id, kind, refusal.code)
+        for recipients in split_every(MAX_RECIPIENTS, emails):
+            try:
+                with self.env.cr.savepoint():
+                    self.env['liwan.mail.send']._liwan_send(
+                        self._name, self.id, MAIL_KIND, recipients, f'{TEAM_SUBJECTS[kind]}: {self.reference}',
+                        Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
+                    )
+            except UserError as error:
+                _logger.warning('subscription %s team notice %s not mailed: %s', self.id, kind, error)
 
     def _liwan_claim_notice(self, kind, reference_date, step, audience):
         """The new sent-log row, or None when this notice was sent before. Run inside the savepoint that undoes it
@@ -214,12 +263,35 @@ class LiwanSubscriptionNotices(models.Model):
                 notice = self._liwan_claim_notice(kind, reference_date, step, 'customer')
                 if not notice:
                     return
-                arabic, english = CUSTOMER_TEXTS[kind]
-                values = {'reference': self.reference, 'date': fields.Date.to_string(reference_date)}
+                date_str = fields.Date.to_string(reference_date) or ''
+                template_values = {
+                    'reference': self.reference or '',
+                    'date': date_str,
+                    'company_name': self.company_id.name or '',
+                    'customer_name': self.partner_id.name or '',
+                }
+                rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+                    f'subscriptions.{kind}', template_values, company=self.company_id,
+                )
+                if rendered is not None:
+                    subject = rendered['subject']
+                    blocks = []
+                    body_ar = rendered.get('body_ar_html')
+                    if body_ar and str(body_ar).strip():
+                        blocks.append(Markup('<div dir="rtl">{}</div>').format(body_ar))
+                    body_en = rendered.get('body_en_html')
+                    if body_en and str(body_en).strip():
+                        blocks.append(Markup('<div dir="ltr">{}</div>').format(body_en))
+                    body = Markup('<hr/>').join(blocks)
+                else:
+                    arabic, english = CUSTOMER_TEXTS[kind]
+                    values = {'reference': self.reference, 'date': date_str}
+                    subject = f'{SUBJECTS[kind]}: {self.reference}'
+                    body = Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(
+                        escape(arabic % values), escape(english % values),
+                    )
                 mail = self.env['liwan.mail.send']._liwan_send(
-                    self._name, self.id, MAIL_KIND, [email],
-                    f'{SUBJECTS[kind]}: {self.reference}',
-                    Markup('<p dir="rtl">{}</p><p dir="ltr">{}</p>').format(escape(arabic % values), escape(english % values)),
+                    self._name, self.id, MAIL_KIND, [email], subject, body,
                 )
                 if not mail:
                     # No sender address is set up: nothing was queued, so the claim is undone.

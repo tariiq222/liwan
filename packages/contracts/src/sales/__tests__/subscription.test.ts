@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { SalesOrderSubscriptionPutSchema, SalesOrderSubscriptionSchema, SubscriptionContractSchema } from '../index'
 
 const TERMS = {
-  cycle: 'monthly', founding_ends_on: '2027-01-24', admin_name: 'سارة', admin_login: 'sara@rowad.example.sa', currency: 'SAR',
+  cycle: 'monthly', founding_ends_on: '2027-01-24', admin_name: 'سارة', admin_login: 'sara@rowad.example.sa', workspace_slug: null, currency: 'SAR',
   lines: [{ product_id: 7, name: 'مقاعد', quantity: 3, unit_price: 43.47 }],
 }
-const PUT = { cycle: 'yearly', founding_ends_on: '2027-01-24', admin_name: 'Sara', admin_login: 'sara' }
+const PUT = { cycle: 'yearly', founding_ends_on: '2027-01-24', admin_name: 'Sara', admin_login: 'sara@rowad.example.sa' }
 const CONTRACT = {
   order: { id: 4, number: 'S00004', state: 'confirmed' }, cycle: 'quarterly', founding_ends_on: '2027-01-24', currency: 'SAR',
   amount_total: 345, prepaid: 172.5, answer: 'accepted', answered_at: '2027-01-10T08:00:00Z', signed_by: 'Mona',
@@ -43,6 +43,13 @@ describe('the terms a seller writes', () => {
       expect(() => SalesOrderSubscriptionPutSchema.parse({ ...PUT, [key]: '' })).toThrow()
     }
     expect(() => SalesOrderSubscriptionPutSchema.parse({ ...PUT, customer_id: 3 })).toThrow()
+  })
+
+  it('may choose the workspace address, and the administrator login is an email of at most 100 characters', () => {
+    for (const workspace_slug of [null, 'rowad']) expect(SalesOrderSubscriptionPutSchema.parse({ ...PUT, workspace_slug })).toEqual({ ...PUT, workspace_slug })
+    for (const bad of [{ workspace_slug: 'a_b' }, { admin_login: 'sara' }, { admin_login: `${'a'.repeat(60)}@${'b'.repeat(37)}.sa` }]) {
+      expect(() => SalesOrderSubscriptionPutSchema.parse({ ...PUT, ...bad })).toThrow()
+    }
   })
 })
 

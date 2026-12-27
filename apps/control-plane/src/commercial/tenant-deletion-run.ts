@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CALL_HOURS, type TenantDeletionStepName } from '@liwan/commercial-contracts'
 import type { Config } from '../config.js'
+import { eraseSnapshot } from '../billing-source/founding-state.js'
 import { transaction } from '../db.js'
 import { publishRegistryMutation } from '../shared/registry-store.js'
 import { tenantDeletionActor, type DeletionAuthorityMode } from '../shared/tenant-deletion-authority.js'
@@ -730,8 +731,15 @@ async function finish(ctx: Ctx): Promise<Outcome> {
  * S14: once the final mail has really been delivered (a mail closed as stale, failed or never sent does not count; after FINAL_MAIL_DAYS or when it can no longer be
  * sent the contacts go anyway, with an alert) the administrator's name and login are removed, every pending mail of the customer is closed, and recipients, codes,
  * addresses and error texts are scrubbed from the closed outbox rows and audit records, and the receipt files go (their digests stay). What stays is listed in the runbook.
+ *
+ * The snapshot of the Liwan subscription that fed the workspace is erased first, in a transaction of its own: its row comes before every lock `withTx` takes
+ * (README section 7 of `billing-source`). Both halves can be repeated, so a crash between them is finished by the next run of the step.
  */
 async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
+  await transaction(ctx.pool, async client => {
+    const tenantId: string | null = (await client.query('SELECT tenant_id FROM customers WHERE id=$1', [ctx.customerId])).rows[0]?.tenant_id ?? null
+    if (tenantId) await eraseSnapshot(client, tenantId)
+  })
   return withTx(ctx, async (client, row, tenantId) => {
     const mail = (await client.query(`SELECT status,(payload->>'delivered'='true') AS delivered,(created_at < now() - make_interval(days => $2)) AS overdue FROM commercial_outbox WHERE kind=$3 AND dedupe_key=$1`,
       [noticeKey('deleted', ctx.id, 1), FINAL_MAIL_DAYS, TENANT_DELETION_NOTICE_KIND])).rows[0]
@@ -742,7 +750,7 @@ async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
       closed: (await client.query(`UPDATE commercial_outbox SET status='failed',processed_at=now(),payload=payload || '{"error":"workspace_deleted"}'::jsonb WHERE status='pending' AND kind <> $3 AND kind <> $4
         AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, TENANT_DELETION_NOTICE_KIND, TOKEN_DELETE_KIND])).rowCount,
       customers: (await client.query('UPDATE customers SET admin_name=NULL,admin_login=NULL WHERE id=$1', [row.customer_id])).rowCount,
-      onboardings: (await client.query('UPDATE shared_onboardings SET admin_name=NULL,admin_login=NULL WHERE control_tenant_id=$1', [tenantId])).rowCount,
+      onboardings: (await client.query('UPDATE shared_onboardings SET admin_name=NULL,admin_login=NULL,founding=NULL,founding_sha256=NULL WHERE control_tenant_id=$1', [tenantId])).rowCount,
       invitations: (await client.query('UPDATE admin_invitations SET admin_login=NULL WHERE tenant_id=$1', [tenantId])).rowCount,
       outbox: (await client.query(`UPDATE commercial_outbox SET payload = jsonb_strip_keys(payload, $3::text[]) WHERE status IN ('done','failed') AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, PERSONAL_KEYS])).rowCount,
       audit: (await client.query(`UPDATE audit_events SET metadata = jsonb_strip_keys(metadata, $3::text[]) WHERE subject=ANY($1::text[]) OR metadata->>'customer_id'=$2 OR customer_id::text=$2`, [ids, row.customer_id, PERSONAL_KEYS])).rowCount,

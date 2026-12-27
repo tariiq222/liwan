@@ -16,7 +16,6 @@ class TestHrBranchReferences(CompanyIsolationCase):
         super().setUpClass()
         use_hr_decision_path(cls)
         cls.company_p.country_id = cls.env.ref('base.sa')
-        cls.company_p1.country_id = cls.env.ref('base.be')
         cls.manager_assignments = cls.env['liwan.access.assignment'].create([
             {'user_id': cls.iso_user.id, 'company_id': company.id,
              'role_id': cls.env.ref('liwan_hr.role_hr_manager').id}
@@ -151,14 +150,13 @@ class TestHrBranchReferences(CompanyIsolationCase):
         })
         self.assertEqual((response.status_code, response.json().get('field')), (422, 'department_id'), response.text)
 
-    def test_parent_session_request_uses_branch_type_and_country(self):
+    def test_parent_session_request_uses_branch_type(self):
         leave_type = self.request_types[self.company_p1.id]
-        self.assertEqual(leave_type.country_id, self.env.ref('base.be'))
         self.env_in(self.company_p)
         response = self.api('POST', '/api/v1/hr/leave/requests', json=self._request_payload(leave_type))
         self._assert_created_leave(response, leave_type=leave_type)
 
-    def test_parent_session_allocation_uses_branch_type_and_country(self):
+    def test_parent_session_allocation_uses_branch_type(self):
         leave_type = self.allocation_types[self.company_p1.id]
         self.env_in(self.company_p)
         response = self.api('POST', '/api/v1/hr/leave/allocations', json=self._allocation_payload(leave_type))

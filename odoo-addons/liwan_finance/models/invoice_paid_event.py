@@ -52,9 +52,7 @@ class AccountMove(models.Model):
         bounce reopens the invoice instead. The cheques section of the settings is not asked: closing it does not
         collect the cheques already recorded.
         """
-        return self._get_reconciled_payments()._liwan_customer_cheques().filtered(
-            lambda cheque: cheque._liwan_cheque_status() != 'cleared',
-        )
+        return self._get_reconciled_payments()._liwan_uncollected()
 
     def _liwan_announce_paid(self):
         """Claim the paid invoices of ``self``, store what each announces and emit its event, in id order, in this transaction.
@@ -91,7 +89,7 @@ class AccountMove(models.Model):
         announcements = claimed.env['liwan.finance.paid.announcement'].with_context(clean_context(self.env.context))
         for announcement in announcements.create([move._liwan_paid_announcement_values() for move in claimed]):
             events = announcement.env['liwan.integration.event'].with_company(announcement.company_id)
-            events._liwan_emit(EVENT_TYPE, dump_paid_invoice_data(announcement))
+            events._liwan_emit(EVENT_TYPE, dump_paid_invoice_data(announcement), announcement.commercial_partner_id)
 
     def _liwan_billed_lines(self):
         """The product lines with a quantity above zero, in document order."""
@@ -159,6 +157,10 @@ class AccountPayment(models.Model):
 
     def _liwan_customer_cheques(self):
         return self.filtered(lambda payment: payment.liwan_is_cheque and payment.payment_type == 'inbound')
+
+    def _liwan_uncollected(self):
+        """The customer cheques among these payments whose money the bank has not collected: any status but cleared."""
+        return self._liwan_customer_cheques().filtered(lambda cheque: cheque._liwan_cheque_status() != 'cleared')
 
     def _liwan_serialize_collection(self):
         """Make the transactions that decide on the collection of these cheques conflict on their rows.

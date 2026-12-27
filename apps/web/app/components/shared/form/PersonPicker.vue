@@ -22,14 +22,12 @@ const props = withDefaults(defineProps<{
   exclude?: number[]
   options?: PickedPerson[]
   endpoint?: string
-  /** The choice of an approver, a reviewer or a sponsor: only people who may decide. */
-  deciders?: boolean
   id?: string
   ariaLabel?: string
   ariaLabelledby?: string
   /** Reads as plain text that opens the list on click (a record's property). */
   plain?: boolean
-}>(), { valueKey: 'id', multiple: false, endpoint: PEOPLE_ENDPOINT, deciders: false })
+}>(), { valueKey: 'id', multiple: false, endpoint: PEOPLE_ENDPOINT })
 const emit = defineEmits<{
   'update:modelValue': [value: number | number[] | null]
   resolve: [people: PickedPerson[]]
@@ -39,7 +37,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const q = ref('')
 const search = refDebounced(q, 250)
-const { data: remotePeople } = usePeople(search, computed(() => !props.options), computed(() => props.endpoint), computed(() => props.deciders))
+const { data: remotePeople } = usePeople(search, computed(() => !props.options), computed(() => props.endpoint))
 const people = computed(() => props.options
   ? props.options
     .filter(person => !q.value.trim() || person.name.toLowerCase().includes(q.value.trim().toLowerCase()))

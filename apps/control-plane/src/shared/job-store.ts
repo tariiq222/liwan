@@ -127,12 +127,16 @@ export async function enqueueSharedJob(pool: Pool, controlTenantId: string, acto
     let restoreApprovalAvailable = false
     if (value && typeof value === 'object' && (value as { operation?: unknown }).operation === 'provision') {
       const request = z.strictObject({ schemaVersion: z.literal(1), operation: z.literal('provision'), requestId: z.uuid() }).parse(value)
-      const tenant = await client.query('SELECT catalog_version,catalog_tier FROM tenants WHERE id=$1 FOR SHARE', [controlTenantId])
-      const version = tenant.rows[0]?.catalog_version, tier = tenant.rows[0]?.catalog_tier
+      const tenant = await client.query(`SELECT catalog_version,catalog_tier,
+          (SELECT founding_sha256 FROM shared_onboardings WHERE control_tenant_id=tenants.id) AS founding_sha256
+        FROM tenants WHERE id=$1 FOR SHARE`, [controlTenantId])
+      const version = tenant.rows[0]?.catalog_version, tier = tenant.rows[0]?.catalog_tier, foundingSha256 = tenant.rows[0]?.founding_sha256
       if (!version || !tier) throw new Error('catalog_required')
       const catalog = await client.query("SELECT source_sha256,solution FROM catalog_entries WHERE version=$1 AND status='published' FOR SHARE", [version])
       if (!catalog.rowCount) throw new Error('published_catalog_missing')
-      authoritative = { ...request, catalog: { version, tier, sourceSha256: catalog.rows[0].source_sha256 }, policy: deriveSharedPolicy(catalog.rows[0].solution, tier) }
+      authoritative = { ...request, catalog: { version, tier, sourceSha256: catalog.rows[0].source_sha256 }, policy: deriveSharedPolicy(catalog.rows[0].solution, tier),
+        // The digest stays on the row when the payload is cleared, so a replay after activation is the same job.
+        ...(foundingSha256 ? { foundingSha256 } : {}) }
     }
     if (value && typeof value === 'object' && (value as { operation?: unknown }).operation === 'restore') {
       const request = restoreInputSchema.parse(value)

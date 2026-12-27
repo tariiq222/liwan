@@ -3,14 +3,14 @@
   "errors": [
     {
       "code": null,
-      "message": "ZATCA refused the journal certificate (expired or revoked); onboard the journal again"
+      "message": "جهة اتصاله تتبع الآن Al Fajr & <Sons> (Trading). تراجع عن ذلك وأعد الإرسال، أو أعده إلى مسودة إن أمكن واختر Al Noor Company، وهو العميل المسجّل عليه، ثم احفظ ورحّل."
     }
   ],
-  "last_attempt_at": "2026-01-01T00:00:00Z",
+  "last_attempt_at": null,
   "mode": "clearance",
-  "next_retry_at": "2026-01-01T00:00:00Z",
+  "next_retry_at": null,
   "qr_present": false,
   "retry_count": 0,
-  "state": "unauthorized",
+  "state": "blocked",
   "warnings": []
 }

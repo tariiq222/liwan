@@ -39,6 +39,20 @@ def deliverable_email(text):
     return bool(local and domain and '@' not in domain)
 
 
+def document_mail_address(contact, customer):
+    """The address the mail of a document goes to, or None when it is not deliverable: its ``contact``'s own, else that of
+    the ``customer`` it is booked on. The contact's present company does not count: the contact may have changed it since."""
+    email = contact.email or customer.email
+    return email if deliverable_email(email) else None
+
+
+def same_mail_address(first, second):
+    """Whether two texts name the same address: letter case, a display name and surrounding spaces do not count. A text that
+    does not hold exactly one address has no normal form, so it is compared without its surrounding spaces and case."""
+    first, second = (email_normalize(text) or (text or '').strip().casefold() for text in (first, second))
+    return first == second
+
+
 class LiwanMailSend(models.AbstractModel):
     """The one way tenant business mail leaves: a ``mail.mail`` row with our ``Message-Id``, then the stock send.
 
@@ -148,14 +162,35 @@ class LiwanMailSend(models.AbstractModel):
         (``outgoing``, deferred ones included) and the failed ones ``_liwan_retry_failed`` would queue again (held back
         or a transient failure under the attempt cap). Sent rows and final failures stay as they are, for their log.
 
+        Return the ``_liwan_none_left`` of these records, which now have no row that may still leave.
+
         Caller gate: as ``_liwan_send``, the caller must have checked its right to the records and the feature.
         """
         if not res_ids:
-            return
+            return set()
         outbox = self._liwan_outbox()
         records = Domain([('liwan_kind', '=', kind), ('model', '=', model), ('res_id', 'in', list(res_ids))])
-        may_leave = Domain('state', '=', 'outgoing') | Domain(outbox._liwan_retry_domain())
-        outbox.search(records & may_leave).write({'state': 'cancel'})
+        outbox.search(records & self._liwan_may_leave_domain()).write({'state': 'cancel'})
+        return self._liwan_none_left(model, res_ids, kind)
+
+    @api.model
+    def _liwan_may_leave_domain(self):
+        """The rows that may still leave: waiting to be sent, or failed and due for a retry."""
+        return Domain('state', '=', 'outgoing') | Domain(self._liwan_outbox()._liwan_retry_domain())
+
+    @api.model
+    def _liwan_none_left(self, model, res_ids, kind):
+        """The set of the ids of ``model``/``res_ids`` that have rows of ``kind``, none of them sent and none that may still
+        leave: all are cancelled or failed for good. An id without a row is not in it: its rows may be past the retention,
+        so nothing tells whether one left.
+
+        Caller gate: as ``_liwan_send``, the caller must have checked its right to the records and the feature.
+        """
+        outbox = self._liwan_outbox()
+        records = Domain([('liwan_kind', '=', kind), ('model', '=', model), ('res_id', 'in', list(res_ids))])
+        left = records & (Domain('state', '=', 'sent') | self._liwan_may_leave_domain())
+        known, kept = ({res_id for [res_id] in outbox._read_group(domain, ['res_id'])} for domain in (records, left))
+        return known - kept
 
     @api.model
     def _liwan_addresses(self, recipients):

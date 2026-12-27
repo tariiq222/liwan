@@ -16,8 +16,10 @@ export function readBoundedInteger(env, { name, fallback, min, max }) {
 
 /**
  * Operator memory budget of this process, independent of tenant count. The defaults assume a
- * dedicated tenant with two Odoo workers; a deployment on shared workers sizes each pool with
- * NUXT_ODOO_POOL_<POOL>_ACTIVE and NUXT_ODOO_POOL_<POOL>_QUEUED.
+ * dedicated tenant with two Odoo workers; a shared deployment takes `session` from
+ * `deploy/odoo_sizing.py` (rendered into `sizing.env` as NUXT_ODOO_POOL_SESSION_ACTIVE and
+ * NUXT_ODOO_POOL_SESSION_QUEUED by `deploy/stack/render.py`, which refuses hand-set pool keys),
+ * while the other five pools keep these defaults.
  * Unauthenticated traffic (login, MFA, branding) has its own small pool so it can never
  * consume the credits that verified sessions depend on. Allowlisted heavy routes (reports,
  * payroll, PDFs) hold credits far longer, so they get a third small pool for the same reason.
@@ -70,13 +72,20 @@ export const UNSCOPED_TENANT = '#unscoped'
 /**
  * The one fair-queue algorithm of the BFF: a bounded admission count that shares its places between tenants.
  * A tenant may hold every place while no one else waits. A released place goes to the waiting tenant that holds the
- * fewest places (ties: the longest-waiting request), so a tenant above its fair share never takes a place while another
- * tenant waits. A full queue refuses a newcomer, unless a tenant holds more than one queue place beyond the newcomer's own:
- * then that tenant's newest waiter is refused instead. Within one tenant the order is FIFO. An `urgent` waiter (one that already holds
- * another scarce resource the rest of the system waits on) is served before any other waiter. A released place is handed
- * directly to the next waiter, so the count never drifts; a cancelled or refused waiter has left the queue first.
- * The tenant keys must be ids the server resolved, never a client value; an entry exists only while its tenant holds a
- * place or waits, so the bookkeeping never outgrows `limit + maxQueued` tenants.
+ * fewest places (ties: the tenant served least recently, then the longest-waiting request). So a tenant that already holds
+ * its share or more of the places (an even split among the waiting tenants) never gets the next place while another tenant
+ * is waiting: with one place that is strict alternation, with several places tenants holding fewer places are served first,
+ * more than once in a row if need be. A full queue refuses a newcomer, unless a tenant holds more than one queue place
+ * beyond the newcomer's own: then that tenant's newest waiter is refused instead. Within one tenant the order is FIFO. An
+ * `urgent` waiter (one that already holds another scarce resource the rest of the system waits on) is served before any
+ * other waiter. A released place is handed directly to the next waiter, so the count never drifts; a cancelled or refused
+ * waiter has left the queue first.
+ * The tenant keys must be ids the server resolved, never a client value (the session-check lane keys on the client address
+ * the trusted hop attests instead); an entry exists only while its tenant holds a place or waits, so the bookkeeping never
+ * outgrows `limit + maxQueued` tenants. A tenant that starts waiting without an entry, new or returning, ranks as if served
+ * just before the latest grant: ahead of the tenant that grant went to, behind every tenant served earlier. So arrivals cannot
+ * keep overtaking a waiter: once it holds no place, at most one grant goes before it to each tenant that was active by the
+ * first grant after it started waiting.
  * @param {number} limit places that may be held at once
  * @param {number} maxQueued waiters that may wait for a place
  */
@@ -84,18 +93,25 @@ export function createFairQueue(limit, maxQueued) {
   let inFlight = 0
   let queued = 0
   let arrivals = 0
+  let grants = 0
   /** @type {Map<string, number>} */
   const held = new Map()
+  /** When each active tenant was last served, counted in grants, so a smaller one was served longer ago.
+   * @type {Map<string, number>} */
+  const lastServed = new Map()
   /** @typedef {{ order: number, urgent: boolean, waiter: FairWaiter }} Entry */
   /** @type {Map<string, Entry[]>} */
   const waiting = new Map()
 
   /** @param {string} tenant */
-  const take = tenant => { held.set(tenant, (held.get(tenant) ?? 0) + 1) }
+  const take = tenant => { held.set(tenant, (held.get(tenant) ?? 0) + 1); lastServed.set(tenant, ++grants) }
+  /** @param {string} tenant */
+  const forgetIfGone = tenant => { if (!held.has(tenant) && !waiting.has(tenant)) lastServed.delete(tenant) }
   /** @param {string} tenant */
   const drop = tenant => {
     const remaining = (held.get(tenant) ?? 0) - 1
     if (remaining > 0) held.set(tenant, remaining); else held.delete(tenant)
+    forgetIfGone(tenant)
   }
   /** @param {string} tenant
    * @param {Entry} entry
@@ -106,8 +122,18 @@ export function createFairQueue(limit, maxQueued) {
     if (!line || index < 0) return false
     line.splice(index, 1)
     if (!line.length) waiting.delete(tenant)
+    forgetIfGone(tenant)
     queued--
     return true
+  }
+  /** Whether the first waiting tenant is served before the second.
+   * @param {{ tenant: string, entry: Entry }} a
+   * @param {{ tenant: string, entry: Entry }} b */
+  function precedes(a, b) {
+    const slots = (held.get(a.tenant) ?? 0) - (held.get(b.tenant) ?? 0)
+    if (slots) return slots < 0
+    const served = (lastServed.get(a.tenant) ?? 0) - (lastServed.get(b.tenant) ?? 0)
+    return served ? served < 0 : a.entry.order < b.entry.order
   }
   /** The waiter that takes the next free place: an urgent one, else the head of the tenant furthest below its fair share.
    * @returns {{ tenant: string, entry: Entry } | undefined} */
@@ -119,10 +145,8 @@ export function createFairQueue(limit, maxQueued) {
       if (urgent) return { tenant, entry: urgent }
       const head = line[0]
       if (!head) continue
-      if (!chosen) { chosen = { tenant, entry: head }; continue }
-      const slots = held.get(tenant) ?? 0
-      const chosenSlots = held.get(chosen.tenant) ?? 0
-      if (slots < chosenSlots || (slots === chosenSlots && head.order < chosen.entry.order)) chosen = { tenant, entry: head }
+      const candidate = { tenant, entry: head }
+      if (!chosen || precedes(candidate, chosen)) chosen = candidate
     }
     return chosen
   }
@@ -165,10 +189,11 @@ export function createFairQueue(limit, maxQueued) {
     const entry = { order: arrivals++, urgent, waiter }
     const line = waiting.get(tenant)
     if (line) line.push(entry); else waiting.set(tenant, [entry])
+    if (!lastServed.has(tenant)) lastServed.set(tenant, grants - 0.5)
     queued++
     return { status: 'queued', cancel: () => { unqueue(tenant, entry) } }
   }
-  const stats = () => ({ inFlight, queued, trackedTenants: new Set([...held.keys(), ...waiting.keys()]).size })
+  const stats = () => ({ inFlight, queued, trackedTenants: new Set([...held.keys(), ...waiting.keys(), ...lastServed.keys()]).size })
   return { acquire, stats }
 }
 
@@ -187,7 +212,7 @@ function disconnected(req, res) { return req.aborted || (res.destroyed && !res.w
 
 /** Nitro's in-process fetch answers with a socketless node-mock-http response that never reports settled output, so only a real ServerResponse is awaited.
  * @param {import('node:http').ServerResponse} res */
-const hasObservableOutput = res => res instanceof ServerResponse
+export const hasObservableOutput = res => res instanceof ServerResponse
 
 /** @typedef {keyof typeof POOL_LIMITS} AdmissionPool */
 

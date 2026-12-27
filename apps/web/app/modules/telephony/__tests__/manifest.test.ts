@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { canReach, canReachPath, canView, planDenialCode } from '../../../utils/accessPolicy'
 import { visibleSettingsPages } from '../../../composables/nav/shellModules'
+import manifest from '../manifest'
 
 const CAPABILITIES = ['telephony.use', 'telephony.manage', 'telephony.supervise']
 const FEATURES = ['telephony.enabled', 'telephony.queues', 'telephony.ivr']
@@ -46,5 +47,15 @@ describe('a tenant that can write telephony', () => {
     const writer = identity(FEATURES)
     for (const path of [...PAGES, ...WRITE_PAGES]) expect(canReachPath(writer, path), path).toBe(true)
     for (const capability of CAPABILITIES) expect(canReach(writer, capability), capability).toBe(true)
+  })
+
+  it('groups telephony settings into telephony and settings tabs while keeping all part IDs intact', () => {
+    expect(manifest.settings?.parts.map(part => part.id)).toEqual([
+      'lines', 'extensions', 'businessHours', 'ivr', 'recording', 'queues', 'queueSettings', 'breakReasons',
+    ])
+    expect(manifest.settings?.groups).toEqual([
+      { id: 'telephony', labelKey: 'settings.domains.telephony-appointments.tabs.telephony', parts: ['lines', 'extensions', 'ivr', 'queues'] },
+      { id: 'settings', labelKey: 'settings.domains.telephony-appointments.tabs.settings', parts: ['businessHours', 'recording', 'queueSettings', 'breakReasons'] },
+    ])
   })
 })

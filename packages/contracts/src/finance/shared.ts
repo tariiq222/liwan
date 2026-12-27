@@ -80,6 +80,7 @@ export const FinanceActionBlockReasonSchema = z.enum([
   'cheque_bounced', 'cheque_in_deposit', 'cheque_already_cleared', 'cheque_number_missing',
   'cheque_not_mature', 'deposit_has_bounced_cheques', 'deposit_already_cleared', 'empty_deposit',
   'parent_journal',
+  'customer_email_missing', 'zatca_pending', 'mail_waiting',
   ...financeApprovalBlockReasons,
   ...financeTaxBlockReasons,
   ...financeWithholdingBlockReasons,

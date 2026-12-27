@@ -395,7 +395,7 @@ class ProjectProject(models.Model):
         if vals.get('privacy_visibility') == 'followers':
             # A waiting sponsor must keep read access when the project turns private.
             for project in self.filtered(lambda p: p.liwan_charter_state == 'submitted'):
-                sponsor = project.liwan_sponsor_id
+                sponsor = project._liwan_deciding_sponsor()
                 if sponsor and project._liwan_can_manage() and sponsor not in project._liwan_followers():
                     project._liwan_add_follower(sponsor)
         return result

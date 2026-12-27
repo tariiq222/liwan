@@ -5,8 +5,8 @@ import OrderSettingsCard from '../../app/components/payments/OrderSettingsCard.v
 import { me } from '../fixtures/pmo'
 import { storyContext } from '../support/context'
 
-const settings: PaymentSettings = { unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, revision: 3 }
-const changedElsewhere: PaymentSettings = { unpaid_order_expiry_minutes: 120, invoice_when_paid: false, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, revision: 4 }
+const settings: PaymentSettings = { unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, statement_portal: true, statement_cards: false, revision: 3 }
+const changedElsewhere: PaymentSettings = { unpaid_order_expiry_minutes: 120, invoice_when_paid: false, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, statement_portal: true, statement_cards: false, revision: 4 }
 const manage = http.get('/api/v1/me', () => HttpResponse.json({ ...me, capabilities: ['payments.settings.manage'] }))
 const save = http.patch('/api/v1/payments/settings', async ({ request }) => HttpResponse.json({ ...settings, ...await request.json() as object, revision: 4 }))
 const refuse = (status: number, body: object) => ({ parameters: { msw: { handlers: { api: [manage, http.patch('/api/v1/payments/settings', () => HttpResponse.json(body, { status }))] } } } })
@@ -16,7 +16,7 @@ const meta = {
   component: OrderSettingsCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/payments/index.vue:43', 'إعدادات الطلبات الإلكترونية: مهلة دفع الطلب غير المدفوع (للشركة الحالية) وإصدار الفاتورة عند الدفع (للحساب كله)، تُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
+    ...storyContext('apps/web/app/pages/settings/apps/payments/index.vue:84', 'إعدادات الطلبات الإلكترونية: مهلة دفع الطلب غير المدفوع (للشركة الحالية) وإصدار الفاتورة عند الدفع (للحساب كله)، تُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
     msw: { handlers: { api: [manage, save] } },
   },
   args: { settings, canEdit: true, reloadSettings: async () => changedElsewhere },

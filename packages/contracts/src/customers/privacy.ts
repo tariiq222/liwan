@@ -7,7 +7,7 @@ import { z } from 'zod'
 /** The longest reason the server keeps in its privacy log. */
 export const CUSTOMER_PRIVACY_REASON_MAX = 500
 
-/** `erase` clears the data, `retain` is kept by law, `unhandled` is an application model that has no hook yet. */
+/** `erase` clears the data, `retain` is kept (by law, or not this customer's alone), `unhandled` is an application model that has no hook yet. */
 export const CustomerPrivacyActionSchema = z.enum(['erase', 'retain', 'unhandled'])
 
 export const CustomerPrivacyItemSchema = z.object({

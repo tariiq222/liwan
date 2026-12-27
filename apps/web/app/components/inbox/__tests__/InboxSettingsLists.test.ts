@@ -306,9 +306,24 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
 })
 
 describe('inbox settings page shell', () => {
+  const domainStub = (pages: string[]) => ({
+    title: Vue.computed(() => pages.length > 1 ? 'settings.domains.customer-support.title' : 'inbox.title'),
+    description: Vue.computed(() => 'settings.domains.customer-support.description'),
+    hasPage: (id: string) => pages.includes(id),
+    pageTarget: (id: string) => `/settings/apps/${id}`,
+    buildTabs: (defs: Array<{ id: string; labelKey: string; to: unknown; visible: boolean; active: boolean }>) => {
+      const visible = defs.filter(def => def.visible)
+      return visible.length < 2 ? [] : visible.map(def => ({ key: `settings-domain-tab-${def.id}`, label: def.labelKey, to: def.to, active: def.active }))
+    },
+  })
+
   it('renders SharedForbiddenState when no parts are visible and overlays /new create panels while routing /edit as sub-pages', () => {
     const source = readFileSync(inboxSettingsPageFile, 'utf8')
     expect(source).toContain('<SharedForbiddenState v-if="!parts.length"')
+    expect(source).toContain('to="/settings/apps/inbox/working-hours"')
+    expect(source).toContain('<SharedSettingsNavList')
+    expect(source).toContain('<SharedSettingsNavRow')
+    expect(source).toContain(':variant="domainTabs.length ? \'pill\' : \'underline\'"')
 
     const route = Vue.reactive({ path: '/settings/apps/inbox' })
     const stub = {}
@@ -322,6 +337,7 @@ describe('inbox settings page shell', () => {
       InboxPresets: stub,
       InboxTagsSection: stub,
       useRoute: () => route,
+      useSettingsDomain: () => domainStub(['inbox', 'helpdesk']),
       useSettingsPage: () => ({ parts: Vue.ref([]), shows: () => false, tabItems: Vue.ref([]), activeTab: Vue.ref('basics') }),
       useInboxCampaignsEnabled: () => Vue.ref(false),
       useInboxSettings: () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
@@ -329,6 +345,10 @@ describe('inbox settings page shell', () => {
     }, {})
 
     try {
+      expect(state.domainTabs).toEqual([
+        { key: 'settings-domain-tab-inbox', label: 'settings.domains.customer-support.tabs.inbox', to: '/settings/apps/inbox', active: true },
+        { key: 'settings-domain-tab-helpdesk', label: 'settings.domains.customer-support.tabs.helpdesk', to: '/settings/apps/helpdesk', active: false },
+      ])
       for (const overlaid of ['/settings/apps/inbox', '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new']) {
         route.path = overlaid
         expect(state.isSubPage, overlaid).toBe(false)
@@ -337,6 +357,33 @@ describe('inbox settings page shell', () => {
         route.path = subPage
         expect(state.isSubPage, subPage).toBe(true)
       }
+    } finally {
+      stop()
+    }
+  })
+
+  it('collapses domain tabs when helpdesk is not visible to the user', () => {
+    const route = Vue.reactive({ path: '/settings/apps/inbox' })
+    const stub = {}
+    const { state, stop } = mountScript(inboxSettingsPageFile, {
+      InboxCampaignSettingsCard: stub,
+      InboxAgentsSection: stub,
+      InboxAutoMessagesSection: stub,
+      InboxChannelsSection: stub,
+      InboxDepartmentsSection: stub,
+      InboxPolicyCard: stub,
+      InboxPresets: stub,
+      InboxTagsSection: stub,
+      useRoute: () => route,
+      useSettingsDomain: () => domainStub(['inbox']),
+      useSettingsPage: () => ({ parts: Vue.ref([{ id: 'policy' }]), shows: () => true, tabItems: Vue.ref([]), activeTab: Vue.ref('basics') }),
+      useInboxCampaignsEnabled: () => Vue.ref(false),
+      useInboxSettings: () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
+      useInboxCampaignSettings: () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
+    }, {})
+
+    try {
+      expect(state.domainTabs).toEqual([])
     } finally {
       stop()
     }

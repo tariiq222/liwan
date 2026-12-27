@@ -170,7 +170,8 @@ suite('billing archive export', () => {
     expect(manifest.control_totals.pack_credits).toEqual([
       { kind: 'ai', state: 'credited', count: 1, amount: '9007199254740993' }, { kind: 'ai', state: 'held', count: 1, amount: '0' },
       { kind: 'null', state: 'unmapped', count: 1, amount: '0' }, { kind: 'storage', state: 'credited', count: 1, amount: '10240' }])
-    expect((await lines(dir, 'billing_source_issues')).map(r => r.detail)).toEqual([{ code: 'tenant_unreachable' }, { from: '206', to: '208' }])
+    expect((await lines(dir, 'billing_source_issues')).map(r => r.detail)).toEqual([{ code: 'tenant_unreachable' }, { from: '206', to: '208' },
+      { hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' }, { fields: ['admin.login'] }])
     const audit = new Map((await lines(dir, 'audit_events')).map(r => [r.id, r]))
     expect(audit.get(ID.auditGrant)!.metadata).toEqual({ apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })
     expect(audit.get(ID.auditAdopted)!.metadata).toEqual({ subscription_id: '41', from_source: 'manual' })
@@ -188,8 +189,9 @@ suite('billing archive export', () => {
     expect(rows[1]).toMatchObject({ status: 'active', external_ref: 'ref-41', customer_ref: 'customer-7', control_tenant_id: ID.sourceTenant })
     expect(rows[1]!.snapshot).toEqual({ id: 41, revision: 3, external_ref: 'ref-41', customer: { id: 7, external_ref: 'customer-7' },
       company_profile: { name: 'Fixture Source Co', legal_name: 'Fixture Source LLC', tax_number: '300000000000003', commercial_registration: '1010000001' },
-      lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
-      cycle: 'yearly', status: 'active', founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered', updated_at: '2026-12-22T09:00:00.000Z' })
+      lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null, options: ['crm.import'] }, { product_code: 'USERS', quantity: 5, free_until: '2027-01-31' }],
+      cycle: 'yearly', status: 'active', founding_ends_on: null, renewal_date: '2027-12-01', covered_until: '2027-11-30', delivery_state: 'delivered', workspace_slug: 'fixture-source', updated_at: '2026-12-22T09:00:00.000Z' })
+    expect(rows[1]).toMatchObject({ founding_mode: 'by_hand', erased_at: null })
     // the delivery the instance was told of, without the workspace host; the usage report is telemetry
     expect((await lines(dir, 'billing_source_writebacks')).map(r => [r.subscription_id, r.kind, r.body])).toEqual([['41', 'delivery', { state: 'delivered' }]])
     expect(manifest.tables.billing_source_writebacks!.excluded_rows).toEqual({ usage_report: 1 })
@@ -278,6 +280,15 @@ suite('billing archive export', () => {
     try { await expect(exportArchive({ url: fx.readerUrl, out: aborted })).rejects.toThrow(/undeclared relation: zz_undeclared_export/) } finally { await fx.pool.query('DROP TABLE zz_undeclared_export') }
     expect(await stat(aborted).then(() => true, () => false)).toBe(false)
     expect(await stat(`${aborted}.partial`).then(() => true, () => false)).toBe(false)
+  })
+
+  it('archives a catalog feature with its parent, and one that has none without the key', async () => {
+    const { dir } = await exportArchive({ url: fx.readerUrl, out: target() })
+    const [release] = await lines(dir, 'catalog_releases')
+    const [root, module] = release!.applications[0].features
+    expect(root).toMatchObject({ key: 'crm.enabled' })
+    expect(root).not.toHaveProperty('parent')
+    expect(module).toMatchObject({ key: 'crm.import', parent: 'crm.enabled' })
   })
 
   it('aborts on a key nobody allow-listed in a record JSON column, naming the path and not the value', async () => {

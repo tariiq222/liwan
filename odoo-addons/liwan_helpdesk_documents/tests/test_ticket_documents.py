@@ -19,8 +19,8 @@ class TicketDocumentContextTest(LiwanHelpdeskCase):
             'key': 'helpdesk_documents_probe', 'name_ar': 'probe', 'name_en': 'probe', 'type': 'custom',
             'assignable': True,
             'permission_ids': [(6, 0, cls.env['liwan.access.permission'].search([
-                ('key', 'in', ['helpdesk.tickets.read', 'helpdesk.tickets.write', 'helpdesk.tickets.request',
-                               'helpdesk.requests.read', 'helpdesk.requests.create', 'documents.items.read']),
+                ('key', 'in', ['helpdesk.tickets.read', 'helpdesk.tickets.write', 'helpdesk.requests.read',
+                               'helpdesk.requests.create', 'documents.items.read']),
             ]).ids)],
         })
         cls.env['liwan.access.service']._liwan_replace_assignments(cls.agent, [{
@@ -58,17 +58,15 @@ class TicketDocumentContextTest(LiwanHelpdeskCase):
         # The desk's team visibility reaches a ticket through team membership, so the reader joins the team.
         self.team.write({'user_ids': [(4, reader.id)]})
         # A team member reaches the ticket of their team, and the document filed against it.
-        self.assertEqual(
-            self.env['liwan.document'].with_user(reader)._liwan_ticket_document_ids('read').ids, [ticket.id],
-        )
+        self.assertEqual(self._reached_ticket_ids(reader), [ticket.id])
         stranger = self._member_with_library('helpdesk_documents_stranger')
         # The same library right, but no desk membership: the ticket scope gives them no ticket at all.
         self.assertIn('documents.items.read', self.env['liwan.access.service']._liwan_capability_keys(stranger))
-        self.assertEqual(self.env['liwan.document'].with_user(stranger)._liwan_ticket_document_ids('read').ids, [])
-        # And it never widens what the library's own policy already allows.
-        self.assertEqual(
-            self.env['liwan.document'].with_user(stranger)._liwan_scope_predicate('read') is None, False,
-        )
+        self.assertEqual(self._reached_ticket_ids(stranger), [])
+
+    def _reached_ticket_ids(self, user):
+        tickets, domain = self.env['liwan.document'].with_user(user)._liwan_ticket_documents(write=False)
+        return tickets.search(domain).ids
 
     @classmethod
     def _member_with_library(cls, login):

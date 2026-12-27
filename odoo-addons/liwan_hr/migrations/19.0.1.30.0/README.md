@@ -1,0 +1,1 @@
+Adds the required `revision` column to `liwan_hr_compensation` and `liwan_hr_payroll_eos_settlement`. Odoo fills existing rows with the field default (1) when it creates the column, so no data is moved.

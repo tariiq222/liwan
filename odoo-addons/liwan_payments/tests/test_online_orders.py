@@ -24,7 +24,7 @@ from odoo.addons.liwan_payments.models.order_service import (
 ORDER_KEYS = {
     'id', 'merchant', 'company_contact', 'company_vat', 'company_registry', 'number', 'expires_at',
     'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'amount_paid',
-    'status', 'receipt', 'last_attempt_failed', 'options',
+    'status', 'receipt', 'last_attempt_failed', 'options', 'invoice',
 }
 
 
@@ -203,7 +203,7 @@ class TestOnlineOrderMoney(LiwanOrderCase):
         order.liwan_payment_deadline = fields.Datetime.now() - timedelta(minutes=1)
         return order
 
-    def test_a_received_payment_that_is_not_recorded_holds_the_order_then_needs_a_person(self):
+    def test_a_received_payment_that_is_not_recorded_holds_the_order_and_needs_a_person(self):
         order = self.past_deadline(self.online_order())
         tx = self.paymob_transaction(115.0, sale_order_ids=[Command.set(order.ids)])
         tx._process('paymob', self.paymob_notification(tx, 11500))
@@ -214,11 +214,10 @@ class TestOnlineOrderMoney(LiwanOrderCase):
         self.assertFalse(service._liwan_summary(order)['needs_attention'])
         self.age(tx, hours=2)
         self.assertTrue(service._liwan_summary(order)['needs_attention'])
-        # Once stock stops retrying the post-processing, the order is released and the money is due back.
-        self.age(tx, days=4)
+        self.age(tx, days=30)
         self.expire()
         summary = service._liwan_summary(order)
-        self.assertEqual((order.state, summary['status'], summary['amount_to_refund']), ('cancel', 'cancelled', 115.0))
+        self.assertEqual((order.state, summary['status'], summary['needs_attention']), ('draft', 'processing', True))
 
     def test_a_payment_left_pending_releases_the_order_after_a_day(self):
         order = self.past_deadline(self.online_order())

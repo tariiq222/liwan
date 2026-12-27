@@ -423,7 +423,7 @@ class TestHrOffboardingPlans(LiwanHrCase):
                     (response.status_code, response.json()['code']), (403, 'feature_not_included'),
                     (feature, method, path),
                 )
-            set_hr_feature(self, feature, True)
+            set_hr_feature(self, 'hr.offboarding', True)
         self.assertEqual(self._plans(), before)
         self.assertEqual(self.plan.name, 'Own offboarding plan')
         self.assertEqual(self.api('GET', PLANS).status_code, 200)

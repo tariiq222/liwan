@@ -76,8 +76,8 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
       completeness. A model that links to a partner and no item covers is ``unhandled`` once it holds a record.
     * ``_liwan_subject_export(partners)``: a list of sheets ``{key, title, header, rows}``.
     * ``_liwan_subject_erase_preview(partners)``: a list of ``{key, owner, action, count}``, one per covered key.
-      ``action`` is ``erase`` (the data is cleared) or ``retain`` (the law keeps it: posted accounting documents keep
-      their partner link, number and amounts).
+      ``action`` is ``erase`` (the data is cleared) or ``retain`` (it stays: the law keeps posted accounting documents
+      with their partner link, number and amounts, and a call of a number two customers share is not one customer's).
     * ``_liwan_subject_erase(partners)``: clear what the preview said and answer ``{key: count}``.
     * ``_liwan_subject_retained_tax_residence(partners)``: the parties whose declared tax residence stays with records
       the application retains; the erase clears it on every other party.

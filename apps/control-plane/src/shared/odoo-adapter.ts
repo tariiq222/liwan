@@ -9,6 +9,7 @@ import { sharedObservationSchema } from '@liwan/commercial-contracts/shared'
 import type { Config } from '../config.js'
 import { isTransientDatabaseError,transaction } from '../db.js'
 import { businessKey,payloadDigest } from './provisioning.js'
+import { foundingDigest,type FoundingPayload } from './founding-payload.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
 import { CAPTURE_LEASE_MS, type SharedFencedAdapter } from './job-worker.js'
 import { PROVISION_ERROR_CODES } from './job-quarantine.js'
@@ -32,6 +33,13 @@ export function subscriptionRequest(input:{job:SharedReconfigureJob;action:'obse
 export function subscriptionObservationRequest(binding:{tenantId:string;database:string;filestore:string;registryRevision:number;host:string},input:{database:string}){
   if(binding.database!==input.database || binding.filestore!==input.database)throw Error('tenant_binding_mismatch')
   return {action:'observe',tenant:{database:binding.database,host:binding.host},attemptId:randomUUID(),fence:0}
+}
+
+/** The founding part of a provision request, the same for `observe` and `apply`: the stored payload, which the job names by its digest. A job
+ * and a row that do not agree are refused here, before the gate is called. */
+function foundingPart(job:Extract<SharedJob,{operation:'provision'}>,stored:FoundingPayload|null):{founding?:FoundingPayload}{
+  if(job.foundingSha256!==(stored?foundingDigest(stored):undefined))throw Error('shared_job_identity_corrupt')
+  return stored?{founding:stored}:{}
 }
 
 /** Whether a failed apply may have left plaintext behind, so that a reconcile sweeps it.
@@ -71,11 +79,12 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     const commercial = job.operation==='restore' && action==='observe' && authority && 'targetDatabase' in authority && typeof authority.targetDatabase==='string'
       ? await findVerifiedRestoreCommercialEffect(pool,authority.controlTenantId,job.approvalId,authority.targetDatabase)
       : undefined
-    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,t.name FROM shared_onboardings o
+    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,o.founding,t.name FROM shared_onboardings o
       JOIN tenants t ON t.id=o.control_tenant_id JOIN shared_jobs j ON j.id=o.job_id
       WHERE o.request_id=$1 AND o.job_digest=$2 AND j.payload_digest=o.job_digest AND o.tenant_slug=$3 AND o.database_name=$4`,[job.requestId,payloadDigest(job),job.binding.tenantId,job.binding.database]):null
     if(job.operation==='provision' && !onboarding?.rowCount)throw Error('shared_onboarding_missing')
     const row=onboarding?.rows[0]
+    const founding=job.operation==='provision'?foundingPart(job,row.founding):{}
     const assertCurrent = async () => {
       if(!claim)throw Error('shared_claim_missing')
       await claim.assertOwned()
@@ -93,7 +102,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
       let result:unknown,failed=false,checking=false,chain=Promise.resolve(),errorCode:string|undefined
       const fail=()=>{if(!failed){failed=true;channel.stop()}}
       const channel=openEffectChannel({config,effect:job.operation==='provision'?'odoo_effect':'odoo_backup',
-        request:{action,job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),...(job.operation==='provision'?{admin:provisionAdmin(row),companyName:row.name,host:row.host,controlTenantId:row.control_tenant_id}:{authority,...(commercial?{commercial}:{})}),...(claim?{attemptId:claim.attemptId,fence:claim.fence}:attemptId?{attemptId,fence:0}:{})},
+        request:{action,job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),...(job.operation==='provision'?{admin:provisionAdmin(row),companyName:row.name,host:row.host,controlTenantId:row.control_tenant_id,...founding}:{authority,...(commercial?{commercial}:{})}),...(claim?{attemptId:claim.attemptId,fence:claim.fence}:attemptId?{attemptId,fence:0}:{})},
         onFault:fail,
         onLine:line=>{
           clearTimeout(silence);silence=setTimeout(stalled,EFFECT_SILENCE_MS)
@@ -327,7 +336,7 @@ async function countRecheckFailure(pool:Pool,row:OnboardingCandidate,errorCode:Q
  * failed recheck (backoff, then quarantine as `readiness_recheck_errored`), a known integrity mismatch quarantines at once,
  * and a transient database error only backs the candidate off without counting. */
 export async function reconcileOdooOnboardings(pool:Pool,config:Config,adapter:SharedFencedAdapter,log:ReconcileLog){
-  const candidates=await pool.query(`SELECT o.*,j.payload,j.receipt,j.state FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
+  const candidates=await pool.query(`SELECT o.request_id,o.control_tenant_id,o.job_id,o.job_digest,o.issuer,o.actor_uid,o.host,o.recheck_failures,j.payload FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
     WHERE j.state='verified' AND o.stage IN ('queued','verifying','activating') AND (o.recheck_after IS NULL OR o.recheck_after<=clock_timestamp())
     ORDER BY o.created_at LIMIT 10`)
   for(const row of candidates.rows){
@@ -385,7 +394,8 @@ async function reconcileCandidate(pool:Pool,config:Config,adapter:SharedFencedAd
       AND b.enabled=true AND b.tenant_id=$4 AND b.database_name=$5 AND b.filestore=$6 AND b.registry_revision=$7
       FOR SHARE OF j,b`,[row.job_id,row.control_tenant_id,row.job_digest,job.binding.tenantId,job.binding.database,job.binding.filestore,job.binding.registryRevision+1])
     if(!verified.rowCount)throw new OnboardingIntegrityError('shared_verification_lost')
-    const activated=await client.query("UPDATE shared_onboardings SET stage='active',error_code=NULL WHERE request_id=$1 AND stage='activating' AND job_id=$2 AND job_digest=$3 RETURNING request_id",[row.request_id,row.job_id,row.job_digest])
+    // The last observation is behind this: the founding payload goes in the update that activates.
+    const activated=await client.query("UPDATE shared_onboardings SET stage='active',error_code=NULL,founding=NULL WHERE request_id=$1 AND stage='activating' AND job_id=$2 AND job_digest=$3 RETURNING request_id",[row.request_id,row.job_id,row.job_digest])
     if(activated.rowCount!==1)throw new OnboardingIntegrityError('shared_activation_state_changed')
     // A provisioned database starts active: the worker asserts the tenant's status again.
     await forgetPushedStatus(client,row.control_tenant_id)

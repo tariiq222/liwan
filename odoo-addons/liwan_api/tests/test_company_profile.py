@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import base64
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from unittest.mock import patch
 
@@ -15,15 +15,18 @@ from odoo.addons.liwan_api.serializers.company_profile import (
     parse_company_profile_vals,
 )
 from odoo.addons.liwan_core.testing import skip_unless_vat_checked
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 PASSWORD = 'company_profile_pass_123'
 ADMIN = 'company_profile_admin'
 SETTINGS_MANAGER = 'company_profile_settings_manager'
+SUPPORT = 'company_profile_support'
 SYSTEM_ADMIN = 'company_profile_system_admin'
 READER = 'company_profile_reader'
 EMPLOYEE = 'company_profile_employee'
 ROUTE = '/api/v1/admin/company'
 VALID_VAT = '300000000000003'
+OTHER_VAT = '310000000000003'
 PROFILE_KEYS = {
     'id', 'name', 'logo_url', 'report_header', 'company_registry', 'vat_registered',
     'vat_registration_editable', 'is_root_company', 'vat', 'address', 'email', 'phone', 'website', 'currency',
@@ -51,6 +54,7 @@ class TestCompanyProfile(LiwanApiCase):
         super().setUpClass()
         cls.company = cls.env.company
         cls.country = cls.env.ref('base.sa')
+        cls.company.country_id = cls.country
         cls.state = cls.env['res.country.state'].search([('country_id', '=', cls.country.id)], limit=1)
         new_test_user(cls.env, login=ADMIN, password=PASSWORD, groups='liwan_core.group_customer_admin')
         new_test_user(cls.env, login=EMPLOYEE, password=PASSWORD, groups='liwan_core.group_employee')
@@ -77,9 +81,10 @@ class TestCompanyProfile(LiwanApiCase):
         service._liwan_replace_assignments(system_admin, [{
             'role_id': cls.env.ref('liwan_core.role_system_admin').id, 'company_id': cls.company.id,
         }])
-        cls.branch = cls.env['res.company'].create({
-            'name': 'Profile branch', 'parent_id': cls.company.id, 'country_id': cls.country.id,
-        })
+        new_test_user(
+            cls.env, login=SUPPORT, password=PASSWORD, groups='liwan_core.group_employee,liwan_core.group_vendor_support',
+        )
+        cls.branch = cls.env['res.company'].create({'name': 'Profile branch', 'parent_id': cls.company.id})
         branch_admin = new_test_user(
             cls.env, login=BRANCH_ADMIN, password=PASSWORD, groups='liwan_core.group_employee',
             company_id=cls.branch.id, company_ids=[Command.set(cls.branch.ids)],
@@ -345,6 +350,26 @@ class TestCompanyProfile(LiwanApiCase):
         self.env.invalidate_all()
         self.assertEqual((self.company.city, self.company.vat), ('Before', False))
 
+    def test_a_saved_number_the_check_refuses_is_resent_but_never_registered(self):
+        skip_unless_vat_checked(self)
+        self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE res_partner SET vat = %s WHERE id IN %s', [
+            '12345', tuple((self.company | self.branch).partner_id.ids),
+        ])
+        self.env.invalidate_all()
+        for login in (SYSTEM_ADMIN, BRANCH_ADMIN):
+            with self.subTest(login=login):
+                self.authenticate(login, PASSWORD)
+                response = self._patch({'city': login, 'vat': '12345'})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual((response.json()['address']['city'], response.json()['vat']), (login, '12345'))
+        self.authenticate(SYSTEM_ADMIN, PASSWORD)
+        response = self._patch({'vat': '12345', 'vat_registered': True})
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid_vat'), response.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.company.liwan_vat_registered)
+
     def test_registering_where_no_number_check_exists_is_refused_rather_than_accepting_any_text(self):
         self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
         self.authenticate(ADMIN, PASSWORD)
@@ -396,6 +421,46 @@ class TestCompanyProfile(LiwanApiCase):
         self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
         self.env.invalidate_all()
         self.assertTrue(self.company.liwan_vat_registered)
+
+    def test_a_company_editor_without_the_vat_right_cannot_change_the_number(self):
+        self.company.write({'country_id': self.country.id, 'vat': VALID_VAT, 'liwan_vat_registered': True, 'city': 'Before'})
+        for login in (SUPPORT, SETTINGS_MANAGER):
+            self.authenticate(login, PASSWORD)
+            self.assertIs(self.api('GET', ROUTE).json()['vat_registration_editable'], False)
+            # The refusal comes before the number is checked, so an invalid one is refused for the same reason.
+            for vat in (OTHER_VAT, '12345', '', None):
+                with self.subTest(login=login, vat=vat):
+                    response = self._patch({'city': 'Refused', 'vat': vat})
+                    self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
+            self.env.invalidate_all()
+            self.assertEqual((self.company.city, self.company.vat, self.branch.vat), ('Before', VALID_VAT, VALID_VAT))
+
+    def test_the_same_editor_resends_the_number_with_another_field(self):
+        for vat, sent in ((VALID_VAT, VALID_VAT), (False, None), (False, '')):
+            self.company.write({'country_id': self.country.id, 'vat': vat, 'liwan_vat_registered': False})
+            for login in (SUPPORT, SETTINGS_MANAGER):
+                with self.subTest(login=login, sent=sent):
+                    self.authenticate(login, PASSWORD)
+                    response = self._patch({'city': login, 'vat': sent})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual((response.json()['address']['city'], response.json()['vat']), (login, vat or None))
+
+    def test_the_same_editor_cannot_give_the_first_number(self):
+        self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
+        self.authenticate(SETTINGS_MANAGER, PASSWORD)
+        response = self._patch({'vat': VALID_VAT})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.company.vat)
+
+    def test_a_holder_of_the_vat_right_changes_the_number_and_the_branches_follow(self):
+        skip_unless_vat_checked(self)
+        self.company.write({'country_id': self.country.id, 'vat': VALID_VAT, 'liwan_vat_registered': True})
+        self.authenticate(SYSTEM_ADMIN, PASSWORD)
+        response = self._patch({'vat': OTHER_VAT})
+        self.assertEqual((response.status_code, response.json()['vat']), (200, OTHER_VAT), response.text)
+        self.env.invalidate_all()
+        self.assertEqual((self.company.vat, self.branch.vat, self.branch.partner_id.vat), (OTHER_VAT,) * 3)
 
     def test_the_refusal_comes_before_any_validation_of_the_request(self):
         self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})
@@ -457,6 +522,80 @@ class TestCompanyProfile(LiwanApiCase):
         self.env.invalidate_all()
         self.assertEqual(self.branch.city, 'Jeddah')
         self.assertFalse(self.branch.liwan_vat_registered, 'the branch row never stores the decision')
+
+    def test_a_branch_session_shows_the_number_and_country_of_its_root_and_cannot_change_them(self):
+        self.company.write({'country_id': self.country.id, 'vat': VALID_VAT, 'liwan_vat_registered': True})
+        self.authenticate(BRANCH_ADMIN, PASSWORD)
+        self.switch(self.branch)
+        body = self.api('GET', ROUTE).json()
+        self.assertEqual((body['vat'], body['address']['country']['id']), (VALID_VAT, self.country.id))
+        # The refusal comes before the number is checked, so an invalid one is refused for the same reason.
+        for vat in (OTHER_VAT, '12345', None):
+            with self.subTest(vat=vat):
+                response = self._patch({'city': 'Riyadh', 'vat': vat})
+                self.assertEqual(
+                    (response.status_code, response.json()['code'], response.json()['field']),
+                    (403, 'vat_is_set_on_the_root', 'vat'), response.text,
+                )
+        response = self._patch({'country_id': self.env.ref('base.ae').id})
+        self.assertEqual((response.status_code, response.json()['field']), (422, 'country_id'), response.text)
+        response = self._patch({'city': 'Jeddah', 'vat': VALID_VAT})
+        self.assertEqual((response.status_code, response.json()['vat']), (200, VALID_VAT), response.text)
+        self.env.invalidate_all()
+        self.assertEqual((self.company.vat, self.branch.vat, self.branch.city), (VALID_VAT, VALID_VAT, 'Jeddah'))
+
+    def test_the_root_saves_its_number_with_an_active_and_an_archived_branch(self):
+        archived = self.env['res.company'].create({'name': 'Profile archived branch', 'parent_id': self.company.id})
+        self.env.flush_all()
+        archived.active = False
+        self.env.flush_all()
+        self.authenticate(SYSTEM_ADMIN, PASSWORD)
+        response = self._patch({'vat': VALID_VAT})
+        self.assertEqual((response.status_code, response.json()['vat']), (200, VALID_VAT), response.text)
+        self.env.invalidate_all()
+        self.assertEqual((self.branch.vat, self.branch.partner_id.vat), (VALID_VAT, VALID_VAT))
+        archived.active = True
+        self.assertEqual((archived.vat, archived.partner_id.vat), (VALID_VAT, VALID_VAT))
+
+    def _bind_branch(self):
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        profile._liwan_initialize_legacy_policy(self.env['liwan.feature.registry']._liwan_installed_module_ids())
+        self.env['liwan.tenant.branch'].create({
+            'branch_uid': 'profile-branch', 'company_id': self.branch.id, 'operation_id': 'fixture',
+        })
+        return profile.with_context(**{OPERATOR_CONTEXT: True})
+
+    def _assert_the_root_registers_with_its_first_number(self):
+        """The first registration sends the number with it, and the read-only branch still follows its root."""
+        skip_unless_vat_checked(self)
+        self.company.write({'vat': False, 'liwan_vat_registered': False})
+        self.authenticate(SYSTEM_ADMIN, PASSWORD)
+        response = self._patch({'vat': VALID_VAT, 'vat_registered': True})
+        self.assertEqual((response.status_code, response.json().get('vat')), (200, VALID_VAT), response.text)
+        self.env.invalidate_all()
+        self.assertEqual((self.branch.vat, self.branch.partner_id.vat), (VALID_VAT, VALID_VAT))
+        self.assertTrue(self.branch._liwan_vat_registered())
+
+    def test_the_root_registers_with_a_branch_read_only_by_the_limit(self):
+        profile = self._bind_branch()
+        profile.write({'features': {**profile.features, 'branches.extra_limit': 0}})
+        self.assertTrue(self.branch.liwan_read_only)
+        self._assert_the_root_registers_with_its_first_number()
+
+    def test_the_root_registers_with_a_branch_read_only_by_the_end_of_the_trial(self):
+        ends = datetime(2026, 11, 15, 12)
+        service = type(self.env['liwan.entitlement.service'])
+        profile = self._bind_branch()
+        profile.write({'features': {**profile.features, 'branches.extra_limit': 1}})
+        self.patch(service, '_liwan_trial_now', lambda _service: ends - timedelta(seconds=1))
+        profile.write({
+            'trial_ends_at': ends, 'post_trial_features': {**profile.features, 'branches.extra_limit': 0},
+            'post_trial_modules': [], 'post_trial_digest': 'b' * 64, 'commercial_revision_id': 'profile-trial',
+            'commercial_digest': 'a' * 64, 'commercial_valid_until_revision': 1,
+        })
+        self.patch(service, '_liwan_trial_now', lambda _service: ends)
+        self.assertFalse(self.branch.liwan_read_only, 'the flag is not stored yet: the end of the trial alone decides')
+        self._assert_the_root_registers_with_its_first_number()
 
     def test_an_unregistered_establishment_shows_a_branch_not_registered(self):
         self.company.write({'country_id': self.country.id, 'vat': False, 'liwan_vat_registered': False})

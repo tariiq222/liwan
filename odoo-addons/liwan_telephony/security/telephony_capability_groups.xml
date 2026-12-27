@@ -43,4 +43,14 @@
         <field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/>
         <field name="implied_ids" eval="[Command.set([ref('liwan_core.group_employee'),ref('group_cap_telephony_use'),ref('group_cap_telephony_calls_read_all'),ref('group_cap_telephony_recordings_listen'),ref('group_cap_telephony_supervise'),ref('group_cap_telephony_manage')])]"/>
     </record>
+
+    <!-- The vendor support account administers the application while support access is enabled; it never listens to a recording. -->
+    <record id="liwan_core.group_vendor_support" model="res.groups">
+        <field name="implied_ids" eval="[
+            Command.link(ref('group_cap_telephony_use')),
+            Command.link(ref('group_cap_telephony_calls_read_all')),
+            Command.link(ref('group_cap_telephony_supervise')),
+            Command.link(ref('group_cap_telephony_manage')),
+        ]"/>
+    </record>
 </odoo>

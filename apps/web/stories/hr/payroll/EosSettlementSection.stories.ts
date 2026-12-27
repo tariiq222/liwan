@@ -35,6 +35,7 @@ const draft = {
   state: 'draft',
   currency: 'SAR',
   can_confirm: true,
+  revision: 1,
 } as const
 
 const meta = {
@@ -42,7 +43,7 @@ const meta = {
   component: EosSettlementSection,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/offboarding/[employeeId].vue:187', 'قسم تسوية نهاية الخدمة في سجل مغادرة الموظف: تقدير المكافأة وبدل الإجازة، وحفظ المسودة بحالتها وخصوماتها، واعتماد التسوية بتأكيد مضمّن يبقى معلّقًا حتى يردّ الخادم.'),
+    ...storyContext('apps/web/app/pages/hr/offboarding/[employeeId].vue:192', 'قسم تسوية نهاية الخدمة في سجل مغادرة الموظف: تقدير المكافأة وبدل الإجازة، وحفظ المسودة بحالتها وخصوماتها، واعتماد التسوية بتأكيد مضمّن يبقى معلّقًا حتى يردّ الخادم.'),
   },
   args: {
     settlement: null,
@@ -51,6 +52,9 @@ const meta = {
     saving: false,
     confirming: false,
     error: '',
+    conflict: false,
+    reloading: false,
+    reloadFailed: false,
     case: 'resignation',
   },
   render: args => ({
@@ -69,10 +73,12 @@ export const Draft: Story = { name: 'مسودة محفوظة', args: { settlemen
 
 export const Confirmed: Story = { name: 'معتمدة', args: { settlement: { ...draft, state: 'confirmed', can_confirm: false, departure_date: '2026-11-30' }, estimate: null } }
 
-export const DepartureChanged: Story = { name: 'تاريخ المغادرة تغيّر بعد الاعتماد', args: { settlement: { ...draft, state: 'confirmed', can_confirm: false, departure_date: '2026-11-30', departure_mismatch: true }, estimate: null } }
+export const DepartureChanged: Story = { name: 'تاريخ المغادرة تغيّر بعد الاعتماد', args: { settlement: { ...draft, state: 'confirmed', can_confirm: false, departure_date: '2026-11-30', departure_mismatch: true, revision: 0 }, estimate: null } }
 
 export const Confirming: Story = { name: 'اعتماد قيد التنفيذ', args: { settlement: draft, estimate: null, confirming: true } }
 
 export const CaseMissing: Story = { name: 'سبب بلا حالة', args: { estimate: null, case: null, error: 'سبب المغادرة غير مربوط بحالة مكافأة. اختر الحالة هنا أو اربطها من إعدادات الرواتب.' } }
+
+export const Conflict: Story = { name: 'تغيّرت بعد فتحها', args: { settlement: draft, estimate: null, conflict: true, error: 'غيّر مستخدم آخر هذه التسوية بعد أن فتحتها، فلم تُحفظ ولم تُعتمد. أعد التحميل لمراجعة أحدث الأرقام، وستحل محل ما كتبته هنا.' } }
 
 export const ReadOnly: Story = { name: 'قراءة فقط', args: { settlement: { ...draft, can_confirm: false }, estimate: null, canManage: false } }

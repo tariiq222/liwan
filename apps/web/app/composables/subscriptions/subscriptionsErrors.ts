@@ -4,7 +4,7 @@ import type { z } from 'zod'
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
 /** The fields of the create form and of the actions a 422 can name. */
-export const SUBSCRIPTION_FIELDS = ['customer_id', 'lines', 'admin_name', 'admin_login', 'cycle', 'founding_ends_on', 'user_id', 'prices', 'reason'] as const
+export const SUBSCRIPTION_FIELDS = ['customer_id', 'lines', 'admin_name', 'admin_login', 'workspace_slug', 'cycle', 'founding_ends_on', 'user_id', 'prices', 'reason'] as const
 export type SubscriptionField = typeof SUBSCRIPTION_FIELDS[number]
 
 /** The state conflicts (409 `conflict`, `details.reason`) the screens explain in their own words. */

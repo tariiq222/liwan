@@ -4,7 +4,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import type { HrWarningType } from '@liwan/contracts'
+import { HrWarningTypeCreateSchema, type HrWarningType } from '@liwan/contracts'
 import { ApiError } from '../../../../composables/useApi'
 import { saveErrorMessage } from '../../../../utils/formFeedback'
 import { sortHrWarningTypes } from '../../../../utils/hrWarnings'
@@ -18,7 +18,7 @@ function type(over: Partial<HrWarningType> = {}): HrWarningType {
   return { id: 3, name: 'Verbal', severity: 1, active: true, revision: 4, ...over }
 }
 
-function mount(types: HrWarningType[], patch: (input: unknown) => Promise<unknown>, reloadTypes: () => Promise<unknown>) {
+function mount(types: HrWarningType[], patch: (input: unknown) => Promise<unknown>, reloadTypes: () => Promise<unknown>, create: (input: unknown) => Promise<unknown> = vi.fn()) {
   const descriptor = parse(readFileSync(FILE, 'utf8'), { filename: FILE }).descriptor
   const script = compileScript(descriptor, { id: 'warning-types-card' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -26,8 +26,8 @@ function mount(types: HrWarningType[], patch: (input: unknown) => Promise<unknow
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
-    useCreateHrWarningType: mutation(vi.fn()), usePatchHrWarningType: mutation(patch),
-    ApiError, saveErrorMessage, sortHrWarningTypes,
+    useCreateHrWarningType: mutation(create), usePatchHrWarningType: mutation(patch),
+    ApiError, saveErrorMessage, HrWarningTypeCreateSchema, sortHrWarningTypes,
   }
   const component = new Function(...Object.keys(bindings), ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText)(...Object.values(bindings))
   const props = Vue.reactive({ types, canEdit: true, reloadTypes })
@@ -99,5 +99,34 @@ describe('WarningTypesCard revision conflicts', () => {
     const card = mount([type({ revision: 5 })], patch, vi.fn())
     await card.state.setActive(card.props.types[0], false)
     expect(patch).toHaveBeenCalledWith({ id: 3, body: { revision: 5, active: false } })
+  })
+
+  it('accepts trimmed 100-character names for add and rename', async () => {
+    const create = vi.fn().mockResolvedValue(type())
+    const patch = vi.fn().mockResolvedValue(type())
+    const card = mount([type()], patch, vi.fn(), create)
+    const name = 'س'.repeat(100)
+    card.state.newName.value = ` ${name} `
+    await card.state.addType()
+    expect(create).toHaveBeenCalledWith({ name, severity: 1 })
+    expect(card.state.newName.value).toBe('')
+    await card.state.saveName(card.props.types[0], ` ${name} `)
+    expect(patch).toHaveBeenCalledWith({ id: 3, body: { revision: 4, name, severity: 1 } })
+  })
+
+  it('rejects 101-character names at submit without mutating or clearing the draft', async () => {
+    const create = vi.fn()
+    const patch = vi.fn()
+    const card = mount([type()], patch, vi.fn(), create)
+    const name = 'س'.repeat(101)
+    card.state.newName.value = name
+    await card.state.addType()
+    expect(create).not.toHaveBeenCalled()
+    expect(card.state.newName.value).toBe(name)
+    expect(card.state.message.value).toBe('errors.api.invalid')
+    await card.state.saveName(card.props.types[0], name)
+    expect(patch).not.toHaveBeenCalled()
+    expect(card.state.message.value).toBe('errors.api.invalid')
+    expect(card.state.busy.value).toBe(false)
   })
 })

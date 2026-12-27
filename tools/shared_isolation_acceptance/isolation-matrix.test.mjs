@@ -120,7 +120,7 @@ test('ten-tenant guard+Nuxt isolation matrix rejects all 90 directional pairs pe
     clearTimeout(timer)
     const nuxtPort = address.port
     // Bind the real guard: web hop to Nuxt, odoo hop to the synthetic upstream.
-    const realGuard = createGuard({ registryPath: registry, proxyToken: token, keys, activeKid: 'test', odooUrl: mockUrl, webUrl: `http://127.0.0.1:${nuxtPort}` })
+    const realGuard = createGuard({ registryPath: registry, proxyToken: token, keys, activeKid: 'test', odooUrl: mockUrl, webUrl: `http://127.0.0.1:${nuxtPort}`, wsUrl: mockUrl })
     await new Promise(r => realGuard.listen(guardPort, '127.0.0.1', r))
     try {
       const call = (method, path, headers, body) => new Promise((resolveRequest, reject) => {

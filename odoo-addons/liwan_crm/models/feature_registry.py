@@ -19,12 +19,18 @@ class LiwanCrmFeatureRegistry(models.AbstractModel):
                 'type': 'boolean',
                 'owner': 'liwan_crm',
                 'module': 'liwan_crm',
+                'parent': 'crm.enabled',
+                'label_ar': 'الاستيراد',
+                'label_en': 'Imports',
             },
             {
                 'key': 'crm.export',
                 'type': 'boolean',
                 'owner': 'liwan_crm',
                 'module': 'liwan_crm',
+                'parent': 'crm.enabled',
+                'label_ar': 'تصدير CSV',
+                'label_en': 'Export CSV',
             },
         )
 

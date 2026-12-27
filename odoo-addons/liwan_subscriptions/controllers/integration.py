@@ -118,7 +118,7 @@ def parse_usage(payload):
 
 
 def _subscription(subscription_id):
-    """The subscription of this company the key writes, or the single refusal."""
+    """The subscription of this company the request names, or the single refusal."""
     subscription = request.env[MODEL].search([('id', '=', subscription_id)], limit=1)
     if not subscription:
         raise IntegrationRefused()
@@ -142,6 +142,19 @@ class SubscriptionsIntegrationController(http.Controller):
         refuse_bound_key()
         lines, reported_at = parse_usage(payload)
         return _subscription(subscription_id)._liwan_apply_usage(lines, reported_at)
+
+    @integration_route(f'{ITEM}/logo', scope=SCOPE_READ, methods=['GET'])
+    @requires_feature(FEATURE, operation='read')
+    def read_logo(self, subscription_id, **_):
+        refuse_bound_key()
+        logo = _subscription(subscription_id)._liwan_logo()
+        if not logo:
+            raise IntegrationRefused()
+        content_type, content = logo
+        return request.make_response(content, headers=[
+            ('Content-Type', content_type), ('Content-Length', len(content)),
+            ('X-Content-Type-Options', 'nosniff'), ('Cache-Control', 'no-store'),
+        ])
 
     @integration_route(BASE, scope=SCOPE_READ, methods=['GET'])
     @requires_feature(FEATURE, operation='read')

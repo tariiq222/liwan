@@ -69,10 +69,12 @@ class SupportSettingsMixin(SupportApprovalAsserts):
             )
         cls.settings_support = member('settings_support', 'liwan_core.group_vendor_support')
         cls.settings_manager = member('settings_manager', 'liwan_core.group_employee')
-        permission = cls.env['liwan.access.permission'].search([('key', '=', cls.manage_capability)])
+        permissions = cls.env['liwan.access.permission'].search([('key', '=', cls.manage_capability)])
+        while missing := permissions.dependency_ids - permissions:
+            permissions |= missing
         role = cls.env['liwan.access.role'].create({
             'name_ar': 'مدير الإعدادات', 'type': 'custom', 'company_id': company.id,
-            'permission_ids': [Command.set((permission | permission.dependency_ids).ids)],
+            'permission_ids': [Command.set(permissions.ids)],
         })
         cls.env['liwan.access.service']._liwan_replace_assignments(
             cls.settings_manager, [{'role_id': role.id, 'company_id': company.id}],

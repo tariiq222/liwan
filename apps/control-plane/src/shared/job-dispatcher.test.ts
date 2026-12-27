@@ -10,6 +10,18 @@ it.each(['shared_job_not_claimable','shared_reconciliation_required'])('treats %
   expect(await dispatchSharedOnce(pool,{observe:vi.fn(),applyFenced:vi.fn()})).toEqual({state:'contended'})
   expect(runSharedJob).toHaveBeenCalledTimes(1)
 })
+it.each(['40P01','40001'])('gives way when PostgreSQL undoes a transaction for a concurrent one (%s), and logs the code alone', async code => {
+  const pool={query:async()=>({rows:[{id:'job-id'}]})} as unknown as Pool
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{})
+  const abort=Object.assign(new Error('deadlock detected on a customer row'),{code})
+  vi.mocked(runSharedJob).mockRejectedValue(abort)
+  expect(await dispatchSharedOnce(pool,{observe:vi.fn(),applyFenced:vi.fn()})).toEqual({state:'contended'})
+  expect(runSharedJob).toHaveBeenCalledTimes(1)
+  vi.mocked(expireSharedLeases).mockRejectedValue(abort)
+  expect(await dispatchSharedOnce(pool,{observe:vi.fn(),applyFenced:vi.fn()})).toEqual({state:'contended'})
+  expect(warn.mock.calls.map(call=>call.slice(1))).toEqual([[code],[code]])
+  warn.mockRestore()
+})
 it('propagates adapter failure without retrying or reporting idle', async () => {
   const pool={query:async()=>({rows:[{id:'job-id'}]})} as unknown as Pool
   vi.mocked(runSharedJob).mockRejectedValue(new Error('effect_failed'))

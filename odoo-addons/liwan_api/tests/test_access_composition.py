@@ -79,6 +79,21 @@ SUPPORT_GRANTS = {
         'sales.documents.assign', 'sales.reports.read', 'sales.settings.manage',
     }),
     'liwan_inbox': frozenset({'inbox.channels.manage', 'inbox.settings.manage'}),
+    'liwan_helpdesk': frozenset({
+        'helpdesk.tickets.read', 'helpdesk.tickets.write', 'helpdesk.tickets.assign', 'helpdesk.tickets.close',
+        'helpdesk.tickets.merge', 'helpdesk.requests.read', 'helpdesk.requests.create', 'helpdesk.reports.read',
+        'helpdesk.settings.read', 'helpdesk.settings.manage',
+    }),
+    'liwan_crm': frozenset({
+        'crm.leads.read', 'crm.leads.work', 'crm.leads.assign', 'crm.leads.import', 'crm.leads.export',
+        'crm.discount.approve', 'crm.settings.read', 'crm.settings.manage', 'crm.audit.read',
+        'products.read', 'products.manage', 'products.prices.manage',
+    }),
+    # Never telephony.recordings.listen (the customer's callers) nor ai.use (the customer's balance).
+    'liwan_telephony': frozenset({
+        'telephony.use', 'telephony.calls.read_all', 'telephony.supervise', 'telephony.manage',
+    }),
+    'liwan_ai': frozenset({'ai.settings.manage'}),
     'liwan_chat': frozenset({'chat.settings.manage'}),
 }
 # These tests pin today's applications. An application added later extends the

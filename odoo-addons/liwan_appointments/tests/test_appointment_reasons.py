@@ -236,6 +236,17 @@ class TestAppointmentReasons(LiwanAppointmentsCase):
         self.assertEqual(self.api('GET', '%s/%d' % (BOOKINGS, booking['id'])).json()['state'], 'pending')
         self.assertEqual(self.api('POST', path, json={'reason_id': reason.id}).json()['state'], 'canceled')
 
+    def test_a_required_cancel_reason_is_not_enforced_without_active_cancel_reasons(self):
+        self._settings(cancel_reason_required=True)
+        archived = self._reason('cancel', 'Archived cancel')
+        archived.active = False
+        self._reason('visit', 'Only a visit reason')
+        self.env.flush_all()
+        self._login('booker')
+        booking = self._create().json()
+        canceled = self.api('POST', '%s/%d/cancel' % (BOOKINGS, booking['id']))
+        self.assertEqual((canceled.status_code, canceled.json()['state'], canceled.json()['cancel_reason']), (200, 'canceled', None), canceled.text)
+
     def test_a_bad_cancel_reason_is_a_422_and_leaves_the_booking_open(self):
         other = self.env['res.company'].create({'name': 'Cancel reason company'})
         archived = self._reason('cancel', 'Archived')

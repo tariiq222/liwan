@@ -13,11 +13,14 @@ Three ``flock`` files per database live in one lock directory that every party o
 * ``<db>.restore``: an exclusive, non-blocking lock of whoever makes or removes the restored copy of the database
   (:func:`restore_lock`), so two runs on one tenant never overlap: the shared hold lets them both through.
 
+* ``<db>.helpers``: held by a run that builds or upgrades the copy of the database, and by every process it starts
+  (:func:`helpers_hold`): the descriptor is passed on, so the hold outlives a killed run for as long as one of them lives.
+
 One more file is not of a database: ``host.prepare``, the exclusive, non-blocking lock of the one run on the host that builds a
 copy (:func:`prepare_run`).
 
 A lock lives as long as its file descriptor, so it is released on every exit path (a return, an exception, or the process
-dying, a SIGKILL included): no hold is ever stale. Runs for other databases do not wait on each other.
+dying, a SIGKILL included; for ``<db>.helpers`` the last of the processes): no hold is ever stale. Runs for other databases do not wait on each other.
 """
 from __future__ import annotations
 
@@ -49,6 +52,7 @@ LOCK_FILE_MODE = 0o644
 LOCK_SUFFIX = '.lock'
 HOLD_SUFFIX = '.hold'
 RESTORE_SUFFIX = '.restore'
+HELPERS_SUFFIX = '.helpers'
 # The one database every release holds: it leaves out the retired and unbound tenants, whose copies are still removed.
 RELEASE_DATABASE = 'liwan_control'
 # One lock for the whole host, whichever tenant the run is for; no database has this name, a dot is not allowed in one.
@@ -212,8 +216,43 @@ def prepare_run(db: str) -> Iterator[None]:
     every tenant. A run that removes a copy frees room and is not kept out.
     """
     path = lock_directory() / PREPARE_LOCK
-    with _locked(path, fcntl.LOCK_EX, RestoreBusyError(f'another prepare is running on this host (lock {path}): one at a time')), copy_run(db):
+    with _locked(path, fcntl.LOCK_EX, RestoreBusyError(f'another prepare or upgrade is running on this host (lock {path}): one at a time')), copy_run(db):
         yield
+
+
+@contextmanager
+def helpers_hold(db: str) -> Iterator[int]:
+    """The one hold on the helpers of ``db``, as the descriptor a run hands to every process it starts (``pass_fds``).
+
+    A process that a killed run of ``db`` left behind keeps the next one out: it may still create a container, or write through one.
+    """
+    path = lock_directory() / f'{db}{HELPERS_SUFFIX}'
+    descriptor = open_lock_file(path)
+    try:
+        if not _flock(descriptor, fcntl.LOCK_EX, path):
+            raise RestoreBusyError(f'a process of an earlier prepare or upgrade of database {db} is still running (lock {path}): try again when it '
+                                   'has ended; discard --copy removes the container it works in')
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def databases_with_helpers(*, besides: str) -> list[str]:
+    """The databases, without ``besides``, whose run or a process it started is alive; what cannot be told is a :class:`BackupError`."""
+    directory = lock_directory()
+    try:
+        names = sorted(name for name in os.listdir(directory) if name.endswith(HELPERS_SUFFIX) and name != f'{besides}{HELPERS_SUFFIX}')
+    except OSError as error:
+        raise BackupError(f'cannot list the backup lock directory {directory}: {error.strerror}') from error
+    alive = []
+    for name in names:
+        descriptor = open_lock_file(directory / name)
+        try:
+            if not _flock(descriptor, fcntl.LOCK_EX, directory / name):
+                alive.append(name.removesuffix(HELPERS_SUFFIX))
+        finally:
+            os.close(descriptor)
+    return alive
 
 
 @contextmanager

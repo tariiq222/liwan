@@ -146,6 +146,16 @@ const parentItems = computed(() => {
   return [{ value: NO_PARENT, label: t('customers.form.noParent') }, ...[...found].map(([value, label]) => ({ value: String(value), label }))]
 })
 function chooseParent(value: unknown) { parentId.value = !value || value === NO_PARENT ? null : Number(value) }
+// Moving a saved contact to another company, or out of its company, leaves its old invoices and sales orders with the former one.
+const formerParent = computed(() => {
+  const saved = props.customer?.parent
+  return saved && saved.id !== parentId.value ? saved : null
+})
+// A detached contact does not keep its company's tax number and registration (the server clears them), so they start empty; going back restores them.
+watch(() => formerParent.value !== null && parentId.value === null, (detached) => {
+  const { taxNumber, commercialRegistration } = identityDraftOf(detached ? null : props.customer)
+  Object.assign(identity.value, { taxNumber, commercialRegistration })
+})
 // A company has no parent, so choosing "company" lets go of it.
 watch(effectiveIsCompany, (company) => { if (company) parentId.value = null })
 
@@ -202,6 +212,7 @@ function openExisting(id: number) {
           <URadioGroup v-model="isCompany" :items="[{ value: false, label: t('customers.kind.person') }, { value: true, label: t('customers.kind.company') }]" orientation="horizontal" :disabled="disabled" data-testid="customer-kind" />
         </UFormField>
       </div>
+      <UAlert v-if="formerParent" color="info" variant="subtle" icon="i-lucide-info" :title="t('customers.form.formerParentKeepsHistory', { name: formerParent.name })" data-testid="customer-former-parent-history" />
     </SharedFormSection>
     <SharedFormSection v-if="identityOffered" panel :title="t('customers.form.company')" :description="t('customers.form.companyHint')">
       <div class="liwan-auto-grid [--liwan-auto-grid-min:20rem]">

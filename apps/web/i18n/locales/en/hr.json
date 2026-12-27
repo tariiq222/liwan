@@ -482,9 +482,6 @@
       "description": "Leave, attendance, payroll, insurance and discipline settings."
     },
     "settingsGroups": {
-      "leave": "Leave and shifts",
-      "payroll": "Payroll and insurance",
-      "conduct": "Conduct and branches",
       "label": "HR settings sections"
     }
   }

@@ -7,6 +7,9 @@ from odoo.addons.liwan_api.tests.common import (
     register_probe_feature,
     set_probe_feature,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+
+PASSWORD = 'dir_admin_pass_123'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -71,19 +74,28 @@ class TestPeopleDirectory(LiwanApiCase):
             [{'id': kept.id, 'name': 'Dir kept', 'user_id': kept.id}],
         )
 
-    def test_only_the_choice_of_a_decider_leaves_vendor_support_out(self):
+    def test_no_search_offers_vendor_support_which_the_team_page_still_lists(self):
         kept = self._user('dir_member', name='Dir member')
         support = self._user('dir_support', groups='liwan_core.group_vendor_support', name='Dir support')
-        directory = self.env['liwan.directory']
-        self.assertEqual(directory._liwan_search_people('Dir ', limit=10), kept + support)
-        self.assertEqual(directory._liwan_search_people('Dir ', limit=10, deciders=True), kept)
-        self.assertEqual(directory._liwan_people([kept.id, support.id]), kept + support)
-        self.authenticate('api_emp', 'api_emp_pass_123')
-        member, vendor = ({'id': user.id, 'name': user.name, 'user_id': user.id} for user in (kept, support))
-        self.assertEqual(self.api('GET', '/api/v1/people?q=Dir%20').json(), [member, vendor])
-        self.assertEqual(self.api('GET', '/api/v1/people?q=Dir%20&deciders=1').json(), [member])
-        invalid = self.api('GET', '/api/v1/people?deciders=yes')
-        self.assertEqual((invalid.status_code, invalid.json()['field']), (422, 'deciders'))
+        tenant = self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+        team = tenant._liwan_ensure_support_account('Dir team', 'dir_team@vendor.example')
+        admin = self._user('dir_admin', groups='liwan_core.group_customer_admin', name='Dir admin', password=PASSWORD)
+        self.assertEqual(self.env['liwan.directory']._liwan_search_people('Dir ', limit=10), admin + kept)
+        offered = [{'id': user.id, 'name': user.name, 'user_id': user.id} for user in (admin, kept)]
+        for login, password in (('api_emp', 'api_emp_pass_123'), ('dir_admin', PASSWORD)):
+            with self.subTest(login=login):
+                self.authenticate(login, password)
+                self.assertEqual(self.api('GET', '/api/v1/people?q=Dir%20').json(), offered)
+                self.assertEqual(self.api('GET', '/api/v1/people?q=Dir%20&limit=1&offset=1').json(), offered[1:])
+        # The administrator, signed in last, sees both on the team administration page.
+        listed = {item['id']: item['protected'] for item in self.api('GET', '/api/v1/admin/users?q=Dir%20').json()['items']}
+        self.assertEqual(listed, {admin.id: False, kept.id: False, support.id: True, team.id: True})
+
+    def test_an_id_a_record_already_holds_still_resolves_for_vendor_support(self):
+        kept = self._user('dir_member', name='Dir member')
+        support = self._user('dir_support', groups='liwan_core.group_vendor_support', name='Dir support')
+        directory = self.env['liwan.directory'].with_user(self.employee)
+        self.assertEqual(directory._liwan_people([kept.id, support.id]).ids, (kept + support).ids)
 
     def test_route_is_closed_without_a_registered_feature(self):
         self.patch(type(self.env['liwan.directory']), '_liwan_directory_feature_keys', lambda model: ())

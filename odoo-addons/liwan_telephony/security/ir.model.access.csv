@@ -21,6 +21,7 @@ access_country_events,liwan.res.country.events,base.model_res_country,group_tele
 access_line_events,liwan.telephony.line.events,model_liwan_telephony_line,group_telephony_events,1,0,0,0
 access_line_number_events,liwan.telephony.line.number.events,model_liwan_telephony_line_number,group_telephony_events,1,0,0,0
 access_queue_events,liwan.telephony.queue.events,model_liwan_telephony_queue,group_telephony_events,1,0,0,0
+access_customers_settings_events,liwan.customers.settings.events,liwan_customers.model_liwan_customers_settings,group_telephony_events,1,0,0,0
 access_settings_events,liwan.telephony.settings.events,model_liwan_telephony_settings,group_telephony_events,1,0,0,0
 access_settings_use,liwan.telephony.settings.employee,model_liwan_telephony_settings,group_cap_telephony_use,1,0,0,0
 access_settings_manage,liwan.telephony.settings.manage,model_liwan_telephony_settings,group_cap_telephony_manage,1,1,0,0

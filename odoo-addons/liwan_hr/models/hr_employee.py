@@ -58,7 +58,8 @@ EMPLOYEE_HISTORY_MODELS = (
 
 class LiwanHrEmployee(models.Model):
     _inherit = 'hr.employee'
-    # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
+    # The link to an account and what stock keeps in step with that account's contact, whose email gets the sign-in codes
+    # of an account whose login is no email address.
     # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
     _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
     # Who approves the employee's requests, and the address an account made for the employee later would sign in with,
@@ -232,6 +233,17 @@ class LiwanHrEmployee(models.Model):
         if field.name in PAYROLL_ONLY_EMPLOYEE_FIELDS:
             return _liwan_payroll_field_allowed(self.env)
         return super()._has_field_access(field, operation)
+
+    def _compute_leave_status(self):
+        """An absence and its return date stay empty for a tenant that may not read the leave module.
+
+        R9: the stock method reads ``hr.leave`` elevated. The public employee, the user, the partner and the presence
+        state derive theirs from it, and stock sends the return date with the author of every chat message.
+        """
+        if self.env['liwan.entitlement.service']._liwan_leave_readable():
+            super()._compute_leave_status()
+            return
+        self.update({'leave_date_from': False, 'leave_date_to': False, 'current_leave_state': False, 'is_absent': False})
 
     def _liwan_has_capability(self, capability):
         service = self.env['liwan.access.service']

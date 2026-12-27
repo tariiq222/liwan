@@ -2,7 +2,7 @@
 
     python3 -B tools/app_isolation.py matrix apps|bridges [--modules a,b]   # JSON array of job groups, for the ci workflow matrix
     python3 -B tools/app_isolation.py install <module>        # the -i list of that run (a bridge: its two sides)
-    python3 -B tools/app_isolation.py tags <module>           # the --test-tags of that run
+    python3 -B tools/app_isolation.py tags <module>[:k/N]     # the --test-tags of that run, or of part k of N of an application
     python3 -B tools/app_isolation.py foundation              # the foundation top module (liwan_api)
     python3 -B tools/app_isolation.py rank <module>           # its rank in tools/arch_layers.json
     python3 -B tools/app_isolation.py check <module> --installed a,b,c
@@ -24,12 +24,15 @@ no rank, so there is nothing to switch off for it in the route probe. It is the 
 both are present; the bridge may depend on further stock modules.
 Anything else is refused and the error says what the manifest held.
 
-``matrix`` packs the runs into ``GROUP_COUNT`` jobs per stage (space-separated modules, split by test
+``matrix`` packs the runs into ``GROUP_COUNT`` jobs per stage (space-separated runs, split by test
 weight like ``tools/odoo_shards.py``): each job pays its runner, Postgres and Odoo setup once, and the CI
-account runs a limited number of jobs at a time, so one job per module mostly waited in the queue.
+account runs a limited number of jobs at a time, so one job per module mostly waited in the queue. An
+application heavier than the mean job is cut into runs ``<module>:k/N``, each of which installs the
+application alone and runs its share of the test files; together they run every file once.
 
 On a pull request ``--modules`` narrows ``matrix`` to the applications and bridges among the affected
-modules (``affected()``, from ``tools/ci_scope.py``); fewer modules give fewer groups, never an empty one.
+modules (``affected()``, from ``tools/ci_scope.py``); fewer modules give fewer groups, never an empty one:
+the applications get their share of the full matrix's jobs by weight.
 A bridge is affected when either side is, because it depends on both.
 """
 from __future__ import annotations
@@ -49,7 +52,7 @@ FOUNDATION_RANKS = (0, 1, 2)
 SERVICE_RANK = 3
 APP_RANK = 4
 BRIDGE_RANK = 5
-GROUP_COUNT = {'apps': 3, 'bridges': 3}
+GROUP_COUNT = {'apps': 5, 'bridges': 3}
 
 
 class IsolationError(Exception):
@@ -84,13 +87,41 @@ def standalone_matrix(layers: Path = LAYERS) -> list[str]:
     return [foundation(layers)[-1], *modules_of_rank(APP_RANK, layers)]
 
 
+def _tested_modules(module: str, layers: Path, addons: Path) -> list[str]:
+    """The modules whose tests a run of ``module`` runs: the foundation run every foundation module's, any other its own."""
+    modules = foundation(layers, addons)
+    return modules if module == modules[-1] else [module]
+
+
+def _run_weight(module: str, layers: Path, addons: Path) -> int:
+    return sum(odoo_shards.weight(tested, addons) for tested in _tested_modules(module, layers, addons))
+
+
+def _application_runs(modules: list[str], target: float, layers: Path, addons: Path) -> dict[str, int]:
+    """The standalone runs of ``modules`` with their weights: a module, or the parts ``<module>:k/N`` of an application
+    heavier than ``target``. The foundation run stays whole, since it tests more modules than the one it names."""
+    top = foundation(layers, addons)[-1]
+    runs: dict[str, int] = {}
+    for module in modules:
+        weights = [] if module == top else list(odoo_shards.module_units(module, target, addons).values())
+        if len(weights) < 2:
+            runs[module] = _run_weight(module, layers, addons)
+        else:
+            runs.update({f'{module}:{part}/{len(weights)}': value for part, value in enumerate(weights, 1)})
+    return runs
+
+
 def matrix(kind: str, layers: Path = LAYERS, addons: Path = ADDONS, only: list[str] | None = None) -> list[str]:
     """The job groups of a stage; ``only`` keeps just those modules (None keeps all)."""
-    modules = standalone_matrix(layers) if kind == 'apps' else modules_of_rank(BRIDGE_RANK, layers)
-    if only is not None:
-        modules = [module for module in modules if module in only]
-    groups = odoo_shards.split({module: odoo_shards.weight(module, addons) for module in modules}, GROUP_COUNT[kind])
-    return [' '.join(group) for group in groups if group]
+    every = standalone_matrix(layers) if kind == 'apps' else modules_of_rank(BRIDGE_RANK, layers)
+    modules = every if only is None else [module for module in every if module in only]
+    count = GROUP_COUNT[kind]
+    runs = {module: _run_weight(module, layers, addons) for module in modules}
+    if kind == 'apps':
+        total = sum(_run_weight(module, layers, addons) for module in every)
+        count = odoo_shards.shard_count_for(sum(runs.values()), total, count)
+        runs = _application_runs(modules, total / GROUP_COUNT[kind], layers, addons)
+    return [' '.join(group) for group in odoo_shards.split(runs, count) if group]
 
 
 def manifest(module: str, addons: Path = ADDONS) -> dict:
@@ -166,11 +197,20 @@ def install_list(module: str, layers: Path = LAYERS, addons: Path = ADDONS) -> l
     raise IsolationError(f'{module} is neither the foundation top, a rank-{APP_RANK} application nor a rank-{BRIDGE_RANK} bridge')
 
 
-def test_tags(module: str, layers: Path = LAYERS, addons: Path = ADDONS) -> str:
-    """A bridge run tests the bridge, an application run the application, the foundation run all of it."""
+def test_tags(run: str, layers: Path = LAYERS, addons: Path = ADDONS) -> str:
+    """A bridge run tests the bridge, an application run the application (or the test files of its part
+    ``<module>:k/N``), the foundation run all of it."""
+    module, _, part = run.partition(':')
     install_list(module, layers, addons)
-    tested = foundation(layers) if module == foundation(layers)[-1] else [module]
-    return ','.join('/' + name for name in tested)
+    if part:
+        if ranks(layers)[module] != APP_RANK:
+            raise IsolationError(f'{module} is not a rank-{APP_RANK} application, so its run has no parts')
+        index, count = odoo_shards.parse_selector(part)
+        files = odoo_shards.file_chunks(module, count, addons)[index - 1]
+        if not files:
+            raise IsolationError(f'{run} has no test file')
+        return ','.join('/' + unit for unit in files)
+    return ','.join('/' + name for name in _tested_modules(module, layers, addons))
 
 
 def required(module: str, layers: Path = LAYERS, addons: Path = ADDONS) -> set[str]:
@@ -222,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     matrix_parser.add_argument('kind', choices=('apps', 'bridges'))
     matrix_parser.add_argument('--modules', help='comma-separated affected modules; only these are packed')
     sub.add_parser('install').add_argument('module')
-    sub.add_parser('tags').add_argument('module')
+    sub.add_parser('tags').add_argument('module', metavar='module[:k/N]')
     sub.add_parser('foundation')
     sub.add_parser('rank').add_argument('module')
     checking = sub.add_parser('check')

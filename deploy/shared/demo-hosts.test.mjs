@@ -60,7 +60,7 @@ async function serve(t, paths, { setCookie, ...options } = {}) {
   }
   const servers = ['odoo', 'web', 'restore-odoo'].map(upstream)
   const [odooUrl, webUrl, restoreOdooUrl] = await Promise.all(servers.map(listen))
-  const guard = createGuard({ ...paths, proxyToken: token, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl, webUrl, restoreOdooUrl, ...options })
+  const guard = createGuard({ ...paths, proxyToken: token, prospectHost: PROSPECT, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, restoreOdooUrl, restoreWsUrl: restoreOdooUrl, ...options })
   const url = await listen(guard)
   t.after(() => { for (const server of [guard, ...servers]) { server.closeAllConnections(); server.close() } })
   return { url, seen }
@@ -335,6 +335,20 @@ test('the entry of a demo works over a stale session and may write the device co
   assert.equal((await enter(tenant.host)).status, 403)
   const onTenant = await call(url, '/api/commercial/demo/enter', { host: tenant.host, ...json, ...address }, '{}')
   assert.deepEqual(onTenant.headers['set-cookie'], ['locale=ar'])
+})
+
+test('a demo entry signs in from an empty cookie and its second step carries that envelope on', async t => {
+  const device = 'liwan_device=synthetic-device-token-0123456789'
+  const issued = { '/web/session/authenticate': ['session_id=pending_sid; Path=/'], '/api/v1/auth/device': ['session_id=signed_in_sid; Path=/', device] }
+  const { url, seen } = await serve(t, stack({ demos: published(demo(1)) }), { setCookie: (_name, req) => issued[req.url] })
+  const hop = (path, cookie) => call(url, path, { host: demo(1).host, ...internal, ...json, cookie }, '{}')
+  const sid = pair => codec.open(pair.slice('session_id='.length), demo(1))
+  const [pending] = (await hop('/web/session/authenticate', '')).headers['set-cookie'].map(cookie => cookie.split(';')[0])
+  assert.equal(sid(pending), 'pending_sid')
+  const [session, remembered] = (await hop('/api/v1/auth/device', pending)).headers['set-cookie'].map(cookie => cookie.split(';')[0])
+  assert.deepEqual([sid(session), remembered, seen.at(-1).headers.cookie], ['signed_in_sid', device, 'session_id=pending_sid'])
+  // The second step alone issues nothing: only the first one starts from no session.
+  assert.ok(!(await hop('/api/v1/auth/device', '')).headers['set-cookie'].some(cookie => cookie.startsWith('session_id=')))
 })
 
 test('the common host serves the four public demo calls, with the address the edge supplied and no cookie, query or credential', () => {

@@ -5,9 +5,10 @@ from odoo import api, fields, models
 
 from odoo.addons.liwan_subscriptions.models.periods import CYCLES
 
-# The workspace administrator, kept on the order only until the subscription holds them or the order is cancelled.
 ADMIN_FIELDS = ('liwan_subscription_admin_name', 'liwan_subscription_admin_login')
-TERMS_FIELDS = ('liwan_subscription_cycle', 'liwan_founding_ends_on', *ADMIN_FIELDS)
+# The workspace administrator and address, kept on the order only until the subscription holds them or the order is cancelled.
+WORKSPACE_FIELDS = (*ADMIN_FIELDS, 'liwan_subscription_workspace_slug')
+TERMS_FIELDS = ('liwan_subscription_cycle', 'liwan_founding_ends_on', *WORKSPACE_FIELDS)
 
 
 class SaleOrder(models.Model):
@@ -18,6 +19,7 @@ class SaleOrder(models.Model):
     liwan_founding_ends_on = fields.Date(copy=False, readonly=True)
     liwan_subscription_admin_name = fields.Char(copy=False, readonly=True)
     liwan_subscription_admin_login = fields.Char(copy=False, readonly=True)
+    liwan_subscription_workspace_slug = fields.Char(copy=False, readonly=True)
     # The subscription this order opened and is the contract of.
     liwan_subscription_id = fields.Many2one('liwan.subscription', copy=False, readonly=True, ondelete='restrict')
     # Whether the subscription ended free and unbilled. Computed elevated: a salesperson may not read Subscriptions.
@@ -49,16 +51,23 @@ class SaleOrder(models.Model):
         return actions
 
     def _action_cancel(self):
-        """A cancelled or declined quotation keeps no personal data of the administrator it named."""
+        """A cancelled or declined quotation keeps neither the administrator it named nor the address."""
         result = super()._action_cancel()
-        self.filtered(lambda order: any(order[name] for name in ADMIN_FIELDS)).write(dict.fromkeys(ADMIN_FIELDS, False))
+        self.filtered(lambda order: any(order[name] for name in WORKSPACE_FIELDS)).write(dict.fromkeys(WORKSPACE_FIELDS, False))
         return result
 
-    @api.depends('liwan_subscription_id')
+    @api.depends(
+        'liwan_subscription_id.ended_refund_due', 'transaction_ids.payment_id.move_id.line_ids.amount_residual',
+        'transaction_ids.payment_id.move_id.line_ids.parent_state',
+    )
     def _compute_liwan_refund_due_amount(self):
-        """The money of a confirmed order belongs to the subscription it opened: nothing of it goes back."""
+        """The money of an order belongs to the subscription it opened: nothing of it goes back before that one ended owing a
+        refund or the order was cancelled, and then only what is still open of it in the books."""
         super()._compute_liwan_refund_due_amount()
-        self.filtered(lambda order: order.state == 'sale' and order.liwan_subscription_id).liwan_refund_due_amount = 0.0
+        for order in self.filtered('liwan_subscription_id'):
+            left = -sum(order._liwan_own_payments(('done',)).payment_id._liwan_open_receivables().mapped('amount_residual'))
+            due = order.state == 'cancel' or order.liwan_subscription_id.ended_refund_due
+            order.liwan_refund_due_amount = min(order._liwan_net_received(), left) if due else 0.0
 
     def _liwan_attention(self, summary):
         """Also a paid quotation whose subscription could not be opened: only staff can confirm it now."""

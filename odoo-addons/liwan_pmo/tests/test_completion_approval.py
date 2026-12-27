@@ -264,6 +264,16 @@ class TestCompletionApproval(LiwanPmoCase):
         with self.assertRaisesRegex(UserError, 'no eligible reviewer'):
             task.with_user(self.employee)._liwan_request_completion()
 
+    def test_vendor_support_that_asked_for_completion_is_not_told_the_decision(self):
+        support = new_test_user(self.env, login='psc_support_asks', groups='liwan_core.group_vendor_support')
+        _project, task = self._project('project_manager')
+        task.user_ids |= support
+        task.with_user(support)._liwan_request_completion()
+        self.assertEqual(len(self._completion_rows(self.manager, task, 'completion_requested')), 1)
+        task.with_user(self.manager)._liwan_accept_completion(task.liwan_completion_revision)
+        self.assertEqual(task.state, '1_done')
+        self.assertFalse(self._completion_rows(support, task, 'completion_accepted'))
+
     def test_vendor_support_manages_no_project_whose_manager_decides_completion(self):
         support = new_test_user(self.env, login='psc_support_mgr', groups='liwan_core.group_vendor_support')
         decided, _task = self._project('project_manager')

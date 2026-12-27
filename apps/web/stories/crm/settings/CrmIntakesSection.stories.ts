@@ -12,7 +12,7 @@ const meta = {
   component: CrmIntakesSection,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/crm/index.vue:63', 'قنوات استقبال العملاء المحتملين في إعدادات إدارة العملاء: الاسم وطريقة الوصول والمصدر والمسؤول، وزر إضافة ومفتاح إيقاف لكل قناة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/crm/index.vue:96', 'قنوات استقبال العملاء المحتملين في إعدادات إدارة العملاء: الاسم وطريقة الوصول والمصدر والمسؤول، وزر إضافة ومفتاح إيقاف لكل قناة.'),
     ...serve(crmSettingsAccess(), list(intakeList)),
   },
   args: { canEdit: true },

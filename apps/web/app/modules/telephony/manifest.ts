@@ -52,6 +52,8 @@ const manifest: AppManifest = {
     labelKey: 'telephony.title',
     icon: 'i-lucide-phone',
     to: '/settings/apps/telephony',
+    domain: 'telephony-appointments',
+    tint: 'violet',
     parts: [
       { id: 'lines', labelKey: 'telephony.settings.lines', icon: 'i-lucide-cable', capability: 'telephony.manage' },
       { id: 'extensions', labelKey: 'telephony.settings.extensions', icon: 'i-lucide-headset', capability: 'telephony.manage' },
@@ -61,6 +63,10 @@ const manifest: AppManifest = {
       { id: 'queues', labelKey: 'telephony.settings.queues', icon: 'i-lucide-users', capability: 'telephony.manage', feature: QUEUES_FEATURE },
       { id: 'queueSettings', labelKey: 'telephony.settings.queueSettings', icon: 'i-lucide-sliders-horizontal', capability: 'telephony.manage', feature: QUEUES_FEATURE },
       { id: 'breakReasons', labelKey: 'telephony.settings.breakReasons', icon: 'i-lucide-coffee', capability: 'telephony.manage', feature: QUEUES_FEATURE },
+    ],
+    groups: [
+      { id: 'telephony', labelKey: 'settings.domains.telephony-appointments.tabs.telephony', parts: ['lines', 'extensions', 'ivr', 'queues'] },
+      { id: 'settings', labelKey: 'settings.domains.telephony-appointments.tabs.settings', parts: ['businessHours', 'recording', 'queueSettings', 'breakReasons'] },
     ],
   },
 }

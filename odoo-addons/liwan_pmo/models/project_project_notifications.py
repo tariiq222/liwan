@@ -16,7 +16,7 @@ class ProjectCharterNotifications(models.Model):
         result = super()._liwan_charter_submit()
         if self.liwan_charter_state == 'submitted':
             self._liwan_deliver_charter(
-                CHARTER_REVIEW_KIND, 'charter_review', self.liwan_sponsor_id,
+                CHARTER_REVIEW_KIND, 'charter_review', self._liwan_deciding_sponsor(),
                 f'{self.env.user.display_name} asked you to review the charter of {self.display_name}',
             )
         return result
@@ -41,6 +41,8 @@ class ProjectCharterNotifications(models.Model):
 
     def _liwan_deliver_charter(self, kind, key_prefix, user, body):
         self.ensure_one()
+        if not user or self.env['liwan.access.service']._liwan_is_vendor_support(user):
+            return
         if not user.active or not user.partner_id or user == self.env.user:
             return
         self.env['liwan.notify.service']._liwan_deliver(

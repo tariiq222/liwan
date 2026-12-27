@@ -29,7 +29,7 @@ ESTIMATE_KEYS = {
 }
 SETTLEMENT_KEYS = {
     'id', 'employee', 'state', 'departure_date', 'departure_mismatch', 'case', 'service_years', 'eos_wage', 'award',
-    'leave_days', 'leave_amount', 'open_deductions', 'total', 'currency', 'can_confirm',
+    'leave_days', 'leave_amount', 'open_deductions', 'total', 'currency', 'can_confirm', 'revision',
 }
 CASE_KEYS = {'departure_reason', 'case', 'revision'}
 EOS = '/api/v1/hr/payroll/eos'
@@ -75,11 +75,11 @@ class TestPayrollEos(PayrollCase):
 
     def _put_settlement(self, user, employee, body):
         self._login(user)
-        return self.api('PUT', f'{EOS}/{employee.id}/settlement', json=body)
+        return self.api('PUT', f'{EOS}/{employee.id}/settlement', json={'revision': self.settlement_revision(employee), **body})
 
     def _confirm(self, user, employee):
         self._login(user)
-        return self.api('POST', f'{EOS}/{employee.id}/settlement/confirm')
+        return self.api('POST', f'{EOS}/{employee.id}/settlement/confirm', json={'revision': self.settlement_revision(employee)})
 
     def _confirmed_settlement(self):
         res = self._put_settlement(self.officer, self.leaver, {'case': 'resignation', 'open_deductions': 300})
@@ -351,6 +351,8 @@ class TestPayrollEos(PayrollCase):
         # The old settlement stays visible, flagged as no longer matching the new departure.
         shown = self.api('GET', f'{EOS}/{self.leaver.id}/settlement').json()
         self.assertEqual((shown['id'], shown['departure_mismatch']), (first['id'], True))
+        # The history is not what a save changes: the client starts a new settlement from revision 0.
+        self.assertEqual(shown['revision'], 0)
         res = self._put_settlement(self.officer, self.leaver, {'case': 'resignation', 'open_deductions': 0})
         self.assertEqual(res.status_code, 200, res.text)
         new = res.json()

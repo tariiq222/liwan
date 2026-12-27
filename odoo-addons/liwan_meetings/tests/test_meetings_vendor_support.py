@@ -86,3 +86,13 @@ class TestMeetingsVendorSupport(LiwanMeetingsCase):
         self.set_support_access(False)
         with self.assertRaises(AccessDenied):
             self.authenticate(self.support.login, SUPPORT_PASSWORD)
+
+    def test_support_follows_no_meeting_it_creates_or_comments_on(self):
+        for user, follows in ((self.support, False), (self.manager, True)):
+            with self.subTest(user=user.login):
+                meeting = self.env['liwan.meeting.minute'].with_user(user).sudo().create({
+                    'name': 'Followed', 'organizer_id': user.id, 'meeting_date': fields.Date.today(),
+                })
+                self.assertEqual(user.partner_id in meeting.message_partner_ids, follows)
+                meeting.message_post(body='Seen', message_type='comment', subtype_xmlid='mail.mt_comment')
+                self.assertEqual(user.partner_id in meeting.message_partner_ids, follows)

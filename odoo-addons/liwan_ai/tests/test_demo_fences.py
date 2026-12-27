@@ -77,7 +77,7 @@ class TestDemoAssistant(AiProbe, LiwanApiCase):
             with self.subTest(values=values):
                 refused = self._patch_settings(values)
                 self.assertEqual((refused.status_code, refused.json()['code']), (403, 'demo_external_disabled'), refused.text)
-        authorize = self.api('POST', '/api/v1/ai/config/authorize')
+        authorize = self.api('POST', '/api/v1/ai/config/authorize', {'part': 'key'})
         self.assertEqual((authorize.status_code, authorize.json()['code']), (403, 'demo_external_disabled'), authorize.text)
         settings.invalidate_recordset()
         self.assertEqual((settings.provider_mode, settings.external_send, settings.knowledge_enabled, settings.revision), before)
@@ -98,7 +98,7 @@ class TestDemoAssistant(AiProbe, LiwanApiCase):
             with self.subTest(values=values):
                 changed = self._patch_settings(values)
                 self.assertEqual(changed.status_code, 200, changed.text)
-        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize').status_code, 200)
+        self.assertEqual(self.api('POST', '/api/v1/ai/config/authorize', {'part': 'key'}).status_code, 200)
 
     def _allow_knowledge(self):
         self._operator().write({'features': {**(self.tenant_profile.features or {}), 'ai.knowledge': True}})

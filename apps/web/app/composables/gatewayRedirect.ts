@@ -1,11 +1,11 @@
-import { gatewayUrl, payReturnCookie, redirectUrl, type GatewayRedirect, type PayLink } from './paymentPay'
+import { gatewayUrl, payReturnCookie, redirectUrl, type GatewayRedirect, type PayTarget } from './paymentPay'
 
 /**
  * Takes the payer to the gateway page. The return cookie is written first: the gateway sends the payer back
- * to `/payment/<code>/return` (never to this page), and that route reads the cookie to find the status page of the invoice or order.
+ * to `/payment/<code>/return` (never to this page), and that route reads the cookie to find the page of the invoice or order to go back to.
  * `get` navigates with the fields as query; `post` submits them as a hidden form. Browser only.
  */
-export function leaveForGateway(link: PayLink, redirect: GatewayRedirect): void {
+export function leaveForGateway(link: PayTarget, redirect: GatewayRedirect): void {
   // Validate before anything is stored or sent.
   const target = redirect.method === 'get' ? redirectUrl(redirect) : gatewayUrl(redirect).toString()
   document.cookie = payReturnCookie(link, location.protocol === 'https:')

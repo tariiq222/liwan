@@ -179,7 +179,7 @@ function inviteAnother() {
           <UFormField :label="t('access.users.name')" name="name" required>
             <UInput id="name" v-model="name" autocomplete="off" class="w-full" required :disabled="!hydrated" />
           </UFormField>
-          <UFormField :label="t('access.users.loginEmail')" name="login" :error="loginInvalid ? t('access.users.loginInvalid') : undefined" required>
+          <UFormField :label="t('access.users.loginEmail')" name="login" :help="t('access.users.loginHint')" :error="loginInvalid ? t('access.users.loginInvalid') : undefined" required>
             <UInput id="login" v-model="login" type="email" autocomplete="off" dir="ltr" class="w-full" required :disabled="!hydrated" />
           </UFormField>
         </div>

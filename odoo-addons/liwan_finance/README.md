@@ -12,7 +12,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | --- | --- |
 | `GET /invoices`, `GET /invoices/<id>` (carries the `zatca` block), `GET /invoices/<id>/pdf` | `finance.invoices.read` |
 | `POST /invoices` (201, a draft), `PATCH /invoices/<id>`, `DELETE /invoices/<id>` (204) | `finance.invoices.manage` |
-| `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft` | `finance.invoices.post` |
+| `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft`, `/send` (mails the document to its customer) | `finance.invoices.post` |
 | `GET /invoices/<id>` also carries `source_order` (`{id, number}`, else `null`) when `liwan_sales_finance` is installed, for a caller who reads that order in Sales | `finance.invoices.read` |
 | `GET /payments` | `finance.payments.read` |
 | `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
@@ -120,13 +120,15 @@ decides it from the record's state, the caller's capability in the record's comp
 facts that refuse the action:
 
 - `allowed_actions`: the actions that can run now (invoice `edit delete post reset_to_draft cancel debit_note credit_note register_payment
-  pdf zatca_submit zatca_retry`; entry `edit delete post reset_to_draft unreconcile`; payment `cancel reset_to_draft post edit
+  pdf send zatca_submit zatca_retry`; entry `edit delete post reset_to_draft unreconcile`; payment `cancel reset_to_draft post edit
   allocate unallocate`; budget `confirm reset_to_draft cancel edit_lines`; asset `validate edit delete dispose`);
 - `blocked_actions`: `[{action, reason}]` for an action the state and the caller's role offer but a fact refuses, so the page
   shows the button disabled and says why. `reason` is the code of the refusal the route would answer with: `tenant_read_only`,
   `tenant_suspended` or `feature_not_included` (every write while the tenant cannot write; a read such as `pdf` is not blocked
   by it), `period_locked` (post, cancel or reset of a document in a closed period), `has_payments` (cancel or reset of an
-  invoice with a live payment), `parent_journal` (a write on, or through, a branch document in a closed parent journal, below), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission).
+  invoice with a live payment), `parent_journal` (a write on, or through, a branch document in a closed parent journal, below),
+  `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission),
+  `zatca_pending`, `customer_email_missing` and `mail_waiting` (`send`, below).
 
 An action in neither list is not offered. The routes still enforce everything; the lists only say what they will answer.
 
@@ -202,7 +204,7 @@ from the code.
   journal gets 422 `parent_journal` on:
 
   - the invoice, bill or note itself, or a note that reverses it: `PATCH`, `DELETE`, post, cancel, reset, tax preview,
-    schedule, approval actions, credit and debit note, ZATCA submit and retry, and a new pay link
+    schedule, approval actions, credit and debit note, ZATCA submit and retry, mailing it to its customer (`send`), and a new pay link
     (`POST /api/v1/payments/links`; the payer's page and links already sent keep working);
   - settling it: `POST /payments` and its withholding preview, allocate, `POST /cheques`, posting a staged payment or cheque,
     a bank match (auto-reconcile lists the line as `failed` with the code);
@@ -214,8 +216,9 @@ from the code.
   list that holds it answers 403.
 
   One exception is deliberate: recording a gateway refund that already happened still credits a cancelled online order's
-  paid invoice in a parent journal, because the money has left. The credit note needs the branch's own sales journal
-  (until one exists the refund routes answer 422 `invalid` with the message asking to create a journal).
+  paid invoice in a parent journal, because the money has left. The credit note takes the branch's own sales journal.
+  While the branch has none, or it is not linked to ZATCA, the refund is recorded and its credit note waits, as the
+  invoice of an online payment does (`liwan_invoice_cause`, README of `liwan_payments`); the hourly run makes it later.
 - A line of a customer invoice or credit note (`out_invoice`, `out_refund`) may name `product_id`, a product of the
   products service (`liwan_products`, plan D20) that the caller can pick. Finance registers `finance.enabled` and
   `finance.invoices.manage` with the service, so whoever writes an invoice picks its products and `/api/v1/products/pick`
@@ -275,19 +278,51 @@ from the code.
   `invalid` on that field (the first changed address key for the address; clearing one included), the same rule
   `liwan.customers.service` applies, so a contact never changes its company's identity; edit the company instead.
   A value equal to what the contact already shows is ignored, so a form that resends every field still saves. A model the caller cannot read at all is 403.
+- `PATCH /invoices/<id>` with the `partner_id` the draft already has does not write it again: the customer it is booked on, its terms and
+  its fiscal position stay.
 - Odoo refusals are 422 `invalid` with its message, except: `invalid_vat` (partner VAT, checked
   by `base_vat`: Saudi numbers are 15 digits starting and ending with 3; a new partner defaults
   to the company country so the check always has a country), `period_locked` (a lock date covers
   the date; the original text is in `details.detail`; a payment date in a closed period is
   refused up front because Odoo would silently move it) and `zatca_not_onboarded` (posting a
   Saudi sale document is refused while its sales journal, which carries the ZATCA e-invoicing format, is not
-  ZATCA-onboarded; Odoo lists every configuration error in one refusal, so other errors may be
+  linked to ZATCA; `details.reason` is `test_link` when it is linked to a test environment only; Odoo lists every configuration error in one refusal, so other errors may be
   named next to the onboarding one in `details.detail`). Posting makes no network call; onboarding and
   submission are the explicit ZATCA routes below.
 
+## A contact that leaves its customer
+
+A document belongs to the customer it was booked on. When a contact moves to another customer or becomes independent, its
+invoices, bills, credit notes and receipts stay with the former customer, in every state and in every company
+(`res.partner._liwan_contacts_left` of `liwan_customers`, extended in `models/res_partner.py`): `partner_id`, and
+`partner_shipping_id` where it was a contact that left, become the customer the document is booked on, which is the one its
+journal items name. When that customer had joined another company itself, stock re-booked those items on that company and
+left `commercial_partner_id` as it was; that field is then written too, also on a posted document. An invoice of the
+customer or of its other contacts that only delivers to the contact keeps its `partner_id` and gets the customer as delivery
+address. Amounts, journal items, due dates, terms, fiscal position and matching do not change. The ZATCA document, the PDF
+and the payment reminders then name that customer, no longer the contact. Only a person who picks another customer on a draft
+changes its customer. Other documents of the customer and of its other contacts, and those of another customer that
+deliver to the contact, are not touched.
+
+The save of the contact is refused, and nothing is written, with:
+
+- 422 `approval_frozen` when a draft of the contact waits for or holds an approval; the message names each draft by its
+  kind and number only (`#<id>` while it has none), never its reference, because the caller may hold no finance right;
+- 409 `zatca_environment_busy` when one of the documents is a ZATCA one and a ZATCA operation runs for its company: retry.
+
+This works around stock Odoo; the removal rule is in `docs/odoo-update-assessment.md`, section 9.
+
+A customer with documents of its own is never attached to a company: 422 `customer_has_documents`
+(`res.partner._liwan_owns_documents` of `liwan_customers`, extended in `models/res_partner.py`). Every
+uncancelled journal item that names it or a contact under it counts, in every company: an invoice, bill, credit note,
+receipt or payment, and a manual entry (an opening balance) or a bank statement line too. What the refusal does not cover is
+in [liwan_customers](../liwan_customers/README.md#when-a-customer-becomes-a-contact). A customer that was
+attached before this refusal existed keeps the old result: stock re-booked its journal items on the company then, and its
+documents stay with that company when it is detached.
+
 ## Deliberate ORM grant
 
-The routes read and write in the caller's own environment (the only `sudo()` places are the setup elevation below and the ZATCA service), so each capability
+The routes read and write in the caller's own environment (the `sudo()` cases are listed in `tools/arch_documented_sudo.json`), so each capability
 group implies the least stock group that lets the ORM do the operation (documented per group in
 `security/finance_capability_groups.xml`):
 
@@ -318,22 +353,45 @@ endpoints, which would otherwise let the broader stock groups act directly.
 ## Accounts
 
 `finance.accounts.manage` (needs `accounts.read`) creates, edits and archives the accounts of the current company; there
-is no delete. No `sudo()`: `security/ir.model.access.csv` gives the capability group create and write (not unlink) on
+is no delete. The writes use no `sudo()`: `security/ir.model.access.csv` gives the capability group create and write (not unlink) on
 `account.account`, as for cost centers and budgets, and every audit write is in the caller's environment. A body is
 `{code, name, account_type, reconcile?, currency?}` (`currency` is a code or `null`); `PATCH` takes any of them. Odoo's own
 constraints stay in force (unique code, receivable/payable must reconcile, currency and reconcile switches on used
 accounts). On top of them: an account that has journal items keeps its type (422 `account_in_use`), and an account cannot
-be archived while it has a posted balance, is the default account of a journal or sits on a tax (422 `account_in_use`).
+be archived while it has a posted balance in any company or a setting names it for future postings (422 `account_in_use`,
+the kind of use in `details.reason`). `ACCOUNT_USES` in `models/account_account.py` lists those settings; a bridge adds the
+ones of its own models in `_liwan_account_uses`. The check is elevated (documented R7 case), so a use the caller cannot read,
+such as the payroll settings or a branch's journal, blocks too and is named by its kind only. The only active retained
+earnings account of a company blocks as well: the year-end closing and the ledger find it by type. The type rule reads the items of every company, also of a branch the caller cannot read, and the only
+active retained earnings account keeps its type as well (`details.reason` `account_company`). A scheduled entry blocks;
+an ordinary draft entry or invoice does not, because a person edits it and posting refuses the archived account.
+An archived journal, asset profile or bank rule does not hold its accounts (a profile does while an asset of it is not yet
+disposed of), so restoring one whose account is archived is 422 `account_archived`.
+A branch books to its own accounts and to the chart it shares with its parent: `_liwan_usable_by(company)` decides it for a
+record, and `_check_company_domain(company)` is the same rule as a search domain.
 Each write leaves an audit event (`account_created`, `account_changed`, `account_archived`, `account_unarchived`) with
 field names only. The list hides archived accounts unless `archived=true`.
 
 ## Journals
 
 `finance.journals.manage` (needs `journals.read`) creates, edits and archives the journals of the current company, with
-create/write ACL rows on `account.journal` and no `sudo()`. `POST {name, code, type, currency?, default_account_id?}`:
+create/write ACL rows on `account.journal`. `POST {name, code, type, currency?, default_account_id?}`:
 a `bank` or `cash` journal must name its `default_account_id` (an account of the company, made through the accounts
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
+
+The code of a sales journal is unique in the whole establishment, the root company and all its branches, archived journals
+included, because Odoo numbers the documents after it and one taxpayer never issues a number twice. `R` and `D` before
+another sales code are refused too: they are the numbers of its credit and debit notes (`models/sale_codes.py`). So is a code
+that differs from another only in a final year (`S2025`, `S2026`), which Odoo rewrites every year. Odoo goes on with the last
+number of a journal whatever its code is, so the codes of the series a journal has issued are taken as well as its own. A new
+branch gets the next free code (`INV1`, `INV2`), and so does a copy or a journal created without a code. A taken code is
+422 `journal_code_taken` on `code`, with a free one in `details.free_code`; it never says which branch uses it. Once the
+journal has numbered a document its code is final, also when that document went back to draft: 422 `journal_code_in_use`.
+An archived journal issues nothing and keeps its codes reserved. Restoring it is 422 `journal_code_taken`, without a field or a
+free code, while an active sales journal of the establishment uses one of them, or while any other one, archived or not, holds a
+higher last number in a series that the restored journal continues or would start: create another sales journal instead.
+Reading the codes of the other branches is the one elevated entry of `models/account_journal.py`.
 
 A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
 active account of the journal's company that is a current asset or current liability (or the journal's own default
@@ -668,7 +726,9 @@ healthcare and education, zero rated, exports, exempt, total sales; standard rat
 exempt purchases, total purchases; the VAT due, corrections, carried-forward credit and the net VAT) with a `base` and/or
 a `tax` column. LiwanOS reads the definition `l10n_sa.tax_report_vat_filing` that the Saudi localisation ships as data (the
 engine that evaluates it is Enterprise) and applies its rule: a tag box is the balance of the posted items that carry the
-tag, negated when the formula starts with a minus; a total box adds and subtracts boxes by code. A tax therefore lands in
+tag, negated when the formula starts with a minus; a total box adds and subtracts boxes by code. Stock ships box 2 without the
+minus of the other sales boxes, so LiwanOS negates that box itself until stock is corrected
+([local workarounds](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo)). A tax therefore lands in
 the box its tax tags name, which a company must check for any custom tax it adds. `GET /reports/vat-return/items?code&column`
 lists the journal items behind one column of one box (entry, type, account, partner, balance and contribution), so every
 figure opens down to the documents. The answer is `status: draft_for_review` and `filed: false`: LiwanOS prepares the figures,
@@ -808,7 +868,9 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
   (`POST /api/v1/me/company`), the same reader reads the branch setup (`tests/test_finance_setup.py`).
   Chart, company tax identity (read-only here; written by the company profile, `PATCH /api/v1/admin/company`), fiscal settings, journal and tax counts,
   ZATCA readiness, `ready` and stable `blockers` codes (`vat_15_tax_missing`,
-  `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`).
+  `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`, or
+  `zatca_test_environment` in its place while a sales journal is linked to a ZATCA test environment that does not count).
+  `warnings` (`zatca_test_documents_allowed`) never hold `ready` back.
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
   `account` installs, so stock loads the `sa` chart and its VAT taxes, and stock loads the root's chart
   into every new branch. This module's install hook rounds the taxes of the Saudi companies globally.
@@ -972,10 +1034,24 @@ attachments. Rejection or withdrawal releases it. The final decision does not po
 the current company policy, actual approvers, posting rights and accounting locks. Resetting a posted document to draft
 requires a new approval. Payroll documents are resumed only through the originating application.
 
-Recording a completed gateway refund requires `payments.refund` in the order's company. The refund service locks
-the order and checks the amount and replay rules before generating any credits. Only those new credit notes linked
-to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
-locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note.
+One rule, `generated_document(move)` in `models/payment_transaction.py`, says which documents the payment flow posts without
+a person: without `finance.enabled`, a posting right, an approval request or segregation. A tenant with online payments and
+without Finance issues them too, whoever brings the money. The rule holds only while
+`liwan.payments.service._liwan_post_order_documents` posts the documents the flow just made, on that cursor, and ends with that
+call, a refused one included. The document is a draft without an approval request, of the company of its orders, which are
+online orders or staff quotations (`sale.order._liwan_invoices_receipts`). Every product line of an invoice, deposit lines
+included, comes from the lines of those orders; a credit note reverses a posted invoice of them. Accounting locks, VAT, ZATCA,
+exchange rate and asset checks still apply. Every other posting needs a person's right and approval: a staff draft of the same
+order posted meanwhile and a person's own credit note included. When the sales journal is not linked to ZATCA, the money is
+recorded and what waits keeps the cause `not_linked` (`liwan_payments`, "A receipt is always recorded").
+
+A captured gateway payment is always recorded, whatever became of the invoice it was paid for. One that was cancelled or went
+back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that
+invoice was booked on (`_liwan_payment_customer`), for staff to allocate or refund, and settles the draft when staff post it. Starting a payment of such an invoice is
+still refused. A refund the gateway made is recorded the same way beside a draft or cancelled document, on the customer its
+payment is booked on; recording one requires `payments.refund` in the order's company. A document of another company that
+the refund itself names refuses it (`not_posted`). One that only its payment is linked to is no obstacle in any state: the
+refund is never matched with it.
 
 `payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
 `draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended
@@ -1019,6 +1095,7 @@ Log event, then the audit `action` it writes (company, journal and so on in pare
 - `finance.zatca.onboarded`: `zatca_onboarded` (journal)
 - `finance.zatca.onboard_failed` (WARNING; the request rolls back, so only the log survives): none
 - `finance.zatca.submitted` (WARNING unless `accepted`): `zatca_submitted` (invoice, outcome = state)
+- none: `zatca_test_document_issued` (invoice, outcome = the environment), one row per document posted under a link to a ZATCA test environment
 - `finance.zatca.mode_changed` (carries `test_documents`): `company_written` or `zatca_production_enabled` (company, outcome = `<old>><new>`), plus
   `zatca_test_documents_acknowledged` (company, outcome = the acknowledged count) when the count is above zero
 
@@ -1085,8 +1162,17 @@ taxes, cash-basis taxes count at the invoice date, and only the current company 
 
 `l10n_sa_edi` (stock, LGPL, Community) is a hard dependency; the routes drive its public flow and never copy or
 override its access methods. The Saudi company needs a complete identity first (`GET /setup`): VAT, address,
-registry; the seller's commercial-registration identification and building number are what ZATCA warns about
-otherwise.
+registry; the seller's identification and building number are what ZATCA warns about otherwise.
+
+**Seller identity.** The XML, the QR code and the print of a sales document name one seller (`models/zatca_seller.py`): the
+root company, `<root> - <branch>` for a branch at any level, or the branch name alone when it already contains the root's as whole words.
+The name is cut to 255 UTF-8 bytes, the most a QR code value holds. `res.company.liwan_establishment_name` keeps the root's
+name on every branch, so a member of the branch only never reads the root. The seller's identifier is the additional
+identifier of the company profile, else its commercial registration (`company_registry`, scheme `CRN`). The certificate
+request shortens names and address text to 64 bytes and never a number. The buyer stays as stock names it, and a vendor bill
+or refund prints as stock prints it. A document ZATCA accepted keeps the QR code and the XML it was sent with: a reprint after
+a rename shows the present name in the letterhead and the sent name in the QR code. This is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
 
 **Sandbox, simulation and production.** All three environments are usable (owner decision 2026-12-09). The company
 model refuses unsupported values before stock changes certificates or the hash, and a direct mode write is refused
@@ -1100,10 +1186,31 @@ Every forward switch needs complete company data (422 `company_profile_incomplet
 now, or returned to draft and posted after the switch, so none of them is sent to the later environment. The answer is
 `{api_mode, changed, test_documents}`.
 
+**One environment per establishment.** `l10n_sa_api_mode` is delegated from the root company to its branches
+(`_get_company_root_delegated_field_names`): the switch is a decision of a session on the root, and a session on a branch gets
+403 `zatca_environment_is_set_on_the_root`, as does any write of another environment on a branch. The switch takes every branch
+along, nested, archived and read-only ones included, and stock clears the certificates of their journals, so each branch journal
+is linked again with its own OTP. Its checks (company data, waiting documents, the forward ladder, the lock) and the count of
+test documents cover the branches first, then the root; a refusal about a branch names it in `details.branch` `{id, name}`. The
+audit row is one, on the root. A new branch is created in the environment of its root, production included. An archived branch that
+missed a change takes the root's values when it is restored. The 19.0.1.31.0 upgrade copies the root's environment to every branch and
+stops, naming it, at a branch in production under a root that is not.
+
+**What counts as a link.** `account.journal._liwan_zatca_linked()` is true for a journal with a certificate of the production
+environment, an expired one included. Stock's `_l10n_sa_ready_to_submit_einvoices` asks only whether there is a certificate, so
+it also answers for a sandbox one. A test link counts only while the Odoo process runs with `LIWAN_ZATCA_TEST_DOCUMENTS=1`
+(exactly `1`; an operator variable of test installations, never a database setting; the bring-up refuses it for production). Without
+it the journal state is `test_link`, its invoices do not post (`account.edi.format._check_move_configuration`, 422
+`zatca_not_onboarded` with `details.reason` `test_link`), a document that already waits is refused at `guarded_post` and by the
+manual routes and loses its chain index (there or on the reset to draft, even if ZATCA never answered it), so it can return to draft, and `GET /setup` lists the blocker `zatca_test_environment`. Linking a journal in the sandbox or the simulation
+still works, to try the certificate. With the variable, `GET /zatca/status` says `test_documents_allowed: true`, `GET /setup`
+warns, and each posted document leaves a `zatca_test_document_issued` audit row. It is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
+
 **Test documents.** Each ZATCA EDI document records the environment it was created in
 (`account.edi.document.liwan_zatca_environment`: `sandbox`, `preprod` or `prod`, stamped once by `create`) and is
 never sent to another one. After the switch the documents a sandbox or simulation accepted stay accepted and are test
-documents: `test_documents` counts them (also in `GET /zatca/status`), and they are not "reported to ZATCA" (that is a
+documents: `test_documents` counts them over the current company and its branches (also in `GET /zatca/status`), and they are not "reported to ZATCA" (that is a
 document in state `sent` whose environment is `prod`). A switch that finds `test_documents > 0` needs
 `acknowledge_test_documents: true` with `test_documents` equal to the count the user saw (a stale count asks again):
 otherwise 422 `zatca_test_documents_not_acknowledged` (field `acknowledge_test_documents`,
@@ -1114,6 +1221,15 @@ error and is never sent; for an invoice that was never accepted (no chain index)
 draft and post it again. Stock deletes the waiting document of an invoice that is cancelled or reset to draft (`account.move.button_draft`), so a document posted again is a new one stamped with the company's current environment. An invoice whose document carries another
 environment than the company's offers no `credit_note` or `debit_note` action, and `POST /invoices/<id>/credit-note` and
 `.../debit-note` answer 422 `zatca_test_document`: the note would be reported to ZATCA against an invoice it never received.
+
+**Changed buyer.** `guarded_post` also refuses, as `blocked` and before a chain index is taken, a document whose booked customer
+(`commercial_partner_id`) is no longer the customer of its contact (stock would name the present one to ZATCA), and a credit or debit note
+booked on another customer than the document it corrects, unless it was already sent without an answer. For a moved contact, undo its change and send again; a document that can return to
+draft (unpaid, open period, no chain index) can be saved on the booked customer instead, which the error names. A note is saved on the customer
+of its original document. An unanswered document (it keeps its chain index) that is blocked holds every later invoice of its journal until it is
+sent. The text is stored in Arabic, or in English where Arabic is not installed. It is a
+[local workaround over Odoo](../../docs/odoo-update-assessment.md#9-local-workarounds-over-odoo).
+
 A switch to production also needs `acknowledge_responsibility: true`
 (422 `zatca_responsibility_not_acknowledged`): the
 customer, as taxpayer, owns its FATOORA portal access, OTPs, certificate revocations and the correctness of its
@@ -1122,14 +1238,15 @@ expiry (Odoo limit): onboarding a production journal whose certificate is still 
 `zatca_certificate_still_valid` (`details.valid_until`) unless ZATCA refused the certificate (a document of the journal
 is `unauthorized`), and finance managers get a bell notification (`finance.zatca_certificate_expiring`) 30, 7, 1 and 0 days
 before it. Switching to production makes stock clear the journal certificates: every sales journal must be onboarded
-again with a production OTP. A move backwards, and so leaving production, answers 422 `zatca_mode_not_allowed`. A company is created only in the default environment. The switch to production is
+again with a production OTP. A move backwards, and so leaving production, answers 422 `zatca_mode_not_allowed`. A root company is created only in the default environment. The switch to production is
 logged as the audit action `zatca_production_enabled`. See the
 [release policy](../../docs/superpowers/specs/2026-10-20-zatca-production-policy.md) and
 [recovery runbook](../../docs/operations/zatca-recovery.md).
 
-- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting, test_documents}`.
+- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting, test_documents, environment_editable, test_documents_allowed}`.
+  `environment_editable` is false on a branch.
   The embedded finance setup readiness is unchanged.
-  `state` is `not_started`, `compliance_checked` or `onboarded`. `backlog` counts the posted ZATCA documents of the
+  `state` is `not_started`, `compliance_checked`, `test_link` or `onboarded`. `backlog` counts the posted ZATCA documents of the
   current company still waiting (read in the caller's environment, no `sudo()`): `to_send` (no attempt blocked yet),
   `retry` (blocked with a warning or info level: no verdict, the cron tries again), `rejected` (error with ZATCA validation codes) and
   `blocked` (error before any verdict, including signing, certificate or chain-head failure). `overdue_reporting`
@@ -1167,13 +1284,13 @@ logged as the audit action `zatca_production_enabled`. See the
   the cap). An earlier retry is 422 `retry_too_soon` with `details.next_retry_at` and nothing is sent or counted. `retry` honours
   `Idempotency-Key`; the web client sends `zatca-retry-<invoice id>-<retry_count>`.
   An accepted document, or one being sent by another process, is 422 `invalid_state`; a draft or non-ZATCA document 422 `zatca_not_applicable`; a journal
-  that lost its onboarding 422 `zatca_not_onboarded`. Answer: the submission block. Otherwise the answer is an error
+  that is not linked 422 `zatca_not_onboarded` (with `details.reason` `test_link` as on posting). Answer: the submission block. Otherwise the answer is an error
   carrying `details.submission`, committed (stock keeps the rejected XML and the chain index of a document ZATCA may
   have received): 422 `zatca_rejected`, 502 `zatca_unavailable` (state `retry`), 422 `zatca_local_error` (`blocked`),
   422 `zatca_unauthorized` (`unauthorized`).
 
 Error codes: `zatca_unavailable` 502, `zatca_rejected` 422, `zatca_local_error` 422, `zatca_unauthorized` 422,
-`zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_test_documents_not_acknowledged` 422, `zatca_responsibility_not_acknowledged` 422,
+`zatca_environment_is_set_on_the_root` 403, `zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_test_documents_not_acknowledged` 422, `zatca_responsibility_not_acknowledged` 422,
 `company_profile_incomplete` 422, `zatca_not_onboarded` 422,
 `zatca_not_applicable` 422, `invalid_state` 422, plus the usual 403 `forbidden`, 404 `not_found` and 422 `invalid`
 (`otp`: exactly six digits, no other key).
@@ -1213,11 +1330,12 @@ zero.
 ## Invoice PDF and ZATCA fields
 
 `GET /invoices/<id>/pdf` returns the stock invoice report of a posted invoice, bill or credit note as
-`application/pdf` with a `Content-Disposition: attachment` filename built from the stock report file name
-(Arabic is kept, RFC 5987 `filename*`; quotes, slashes and control characters are replaced). The report lists the
+`application/pdf` with a `Content-Disposition: attachment` filename, the one the customer's mail
+gives the document (`_liwan_pdf_filename` of `liwan_payments`; Arabic is kept, RFC 5987 `filename*`; quotes, slashes and control
+characters are replaced). The report lists the
 invoice's payments, so it is `account.account_invoices` only for a caller who also holds `finance.payments.read`;
 anyone else gets `account.account_invoices_without_payment`. For a Saudi company Odoo prints the `l10n_sa` tax
-invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
+invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
 language, or both languages when the company has `l10n_gcc_dual_language_invoice` on. A draft or cancelled invoice
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
 failing `wkhtmltopdf` 503 `pdf_unavailable` (any other render error stays 422 `invalid`).
@@ -1236,6 +1354,29 @@ The invoice detail carries `zatca`: `null` unless the document is a Saudi sale d
 confirmation_datetime, submission}`. `qr_code` is the base64 TLV payload `l10n_sa` prints (seller, VAT number, issue time, total,
 VAT; `null` until the document is posted and the company has a VAT number) and `confirmation_datetime` the
 ISO-8601 UTC time `l10n_sa` stamps when it is posted.
+
+## Sending a document to its customer
+
+`POST /invoices/<id>/send` (`finance.invoices.post`, body `{resend?: boolean}`) mails a posted customer invoice, debit note or
+credit note with its PDF, and answers the invoice detail. The mail itself is `account.move._liwan_mail_to_customer`, declared in
+`liwan_payments` and filled by its mail bridge; that method checks nothing about the caller, so the route checks the feature,
+the capability, the company and the document first. Each mail queued writes one `invoice_sent` audit row (outcome `sent`, or
+`resent` for a document already marked sent).
+
+- **State.** The invoice detail carries `delivery`: `{status, at, to, with_document}`, where `status` is `not_sent`, `waiting`,
+  `sent` or `failed`, `at` is ISO-8601 UTC and `with_document` is `false` for an invoice that went as its pay link because the
+  PDF is too large. `at`, `to` and `with_document` are `null` when no mail is on record. `to` is also `null` for a reader who
+  holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
+- **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
+  the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment leaves by itself.
+- **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
+  route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
+  has not left yet).
+- **Refusals.** 422 `not_customer_document`, `not_posted`, `zatca_test_document`, the three above, `already_sent` (without
+  `resend`), `document_too_large` (a credit note, which has no pay link) and `mail_unavailable` with `details.reason`
+  (`no_sender`, `mail_domain_unverified`, `mail_paused` or `tenant_inactive`); 409 `conflict` when another transaction holds
+  the document; 503 `pdf_unavailable` when its PDF or mail could not be made. A refusal queues, marks and audits nothing.
 
 ## Withholding summary source
 
@@ -1561,8 +1702,9 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   history. One definition serves every check: `account.move._build_credit_warning_message` (sales-order confirmation,
   invoice warnings) adds `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`.
   `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null` unless the caller holds
-  `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
-  no ceiling, `ignore`).
+  `finance.payments.read` in the root company and in every active branch, by the live branch policy, because a sum of some
+  companies would understate the exposure; it includes the cheques of archived branches, since the exposure is one net; `0` when no check applies: mode off, a customer with no ceiling, `ignore`). The
+  credit check itself always uses the full amount.
 
 ## Payment reminders
 
@@ -1580,7 +1722,10 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   just before sending. The mails are committed after each company and every 50 invoices, and the run stops once the
   cron's time is up.
 - **Mail.** Through `liwan.mail.send._liwan_send` (kind `finance.payment_reminder`, the tenant's own sender), to the
-  invoice partner's email or its commercial partner's; no deliverable email skips the invoice. The bilingual body
+  invoice partner's email or that of the customer it is booked on (`document_mail_address`); no deliverable email skips the invoice, and
+  `reminder_email_missing` on the invoice detail response is then `true` (a posted customer invoice with something left to
+  pay, in a company whose schedule is on), which the invoice page shows as a warning. The invoices of a contact that left its customer go to that customer's own email, and a reminder
+  still queued for the contact is cancelled and its step goes to that email in the next run. The bilingual body
   (`views/payment_reminder_mail.xml`, Arabic then English) carries the amount due, the due date, the days late or left
   and, when the tenant has `payments.enabled` and the invoice is payable, the pay link
   `/pay/invoice/<id>?access_token=…` of `liwan_payments`. A reminder that may still leave (queued, held back or
@@ -1630,6 +1775,12 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   last payment and a clearing, conflict on the cheque's own row for the same reason, so neither overlooks the other. A copy
   or a reversal does not inherit the mark. An invoice unreconciled and paid again is not announced again, and a refund is
   its own later fact.
+- The event names the party stored on the announcement, and its type registers `customer_external_ref` as the one personal value:
+  when that customer is erased the stored body keeps the invoice and its lines and the reference becomes null, and a pending
+  event is still sent. The `19.0.1.29.0` migration links the events stored before it to the party of their invoice's
+  announcement (the invoice's commercial party when it has none). It redacts those whose invoice is gone, those whose
+  customer is already erased, and those without an announcement whose reference is not the one the party has now: such an
+  event may be about a customer the invoice named before. A customer whose reference merely changed is redacted too.
 - The claim, the event and the search for the invoices of a cleared cheque are elevated (documented `sudo()` cases): a
   branch invoice may use the journal and products of its parent company, which a payer scoped to the branch cannot read, and
   a cheque of the parent may settle an invoice of a branch its bank clerk cannot read; announcing must refuse neither the
@@ -1639,8 +1790,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   `finance_paid_announcements`). The party is the one stored on the announcement, whatever party the invoice names later.
   The invoice keeps its mark, so it is not announced again, and it leaves the pull. A payment and an erase that overlap
   never miss each other: the erase holds the customer, which the announcement refers to, and looks again in a new
-  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy in the body of an event already in the
-  outbox stays until the outbox is purged (`liwan_integrations_sa`).
+  snapshot; the one that comes second is replayed by Odoo, and an erase that meets a running payment answers 409. The copy
+  in the body of an event already in the outbox is redacted in the same transaction (`liwan_integrations_customers`).
 
 ### Pull `GET /api/v1/integration/finance/paid-invoices`
 

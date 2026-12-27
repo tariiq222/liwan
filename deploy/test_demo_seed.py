@@ -71,13 +71,22 @@ class TestDemoSeedMetadata(unittest.TestCase):
         self.assertEqual(set(resolved), set(registry))
         # All interactive apps enabled; external-only applications closed for writes.
         for key in (
-            'pmo.enabled', 'pmo.change_control', 'tasks.enabled', 'hr.enabled', 'hr.payroll', 'hr.expenses',
+            'pmo.enabled', 'pmo.change_control', 'tasks.enabled', 'hr.enabled', 'hr.leave', 'hr.payroll', 'hr.expenses',
             'crm.enabled', 'sales.enabled', 'finance.enabled', 'purchase.enabled', 'inventory.enabled',
             'helpdesk.enabled', 'meetings.enabled', 'appointments.enabled', 'chat.enabled', 'ai.enabled',
         ):
             self.assertTrue(resolved[key], key)
         for key in ('inbox.enabled', 'telephony.enabled', 'payments.enabled', 'integrations.enabled', 'ai.knowledge'):
             self.assertFalse(resolved[key], key)
+
+    def test_every_open_module_has_its_parent_and_requirements_open(self):
+        catalog = json.loads(CATALOG_PATH.read_text(encoding='utf-8'))
+        features = seed_demo.resolve_demo_features(_catalog_features())
+        for tier in catalog['tiers']:
+            for key, module in tier.get('feature_modules', {}).items():
+                if features[key]:
+                    for needed in (module['parent'], *module.get('requires', ())):
+                        self.assertTrue(features[needed], f'{key} needs {needed}')
 
     def test_ai_caps_and_settings(self):
         self.assertEqual(seed_demo.DEMO_FEATURES['ai.messages.monthly'], 5)

@@ -737,5 +737,10 @@
       "unassignedHint": "Ask a telephony administrator to assign you an active extension in this company before changing your call preferences.",
       "invalid": "Choose an available internal extension or queue, and a whole ring time from 5 to 60 seconds."
     }
+  },
+  "errors": {
+    "reasons": {
+      "telephony_user_not_eligible": "This user cannot hold an extension. Choose one of your company's own people."
+    }
   }
 }

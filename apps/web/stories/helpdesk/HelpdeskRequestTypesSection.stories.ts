@@ -8,7 +8,7 @@ const meta = {
   component: HelpdeskRequestTypesSection,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/helpdesk/index.vue:75', 'أنواع الطلبات الخمسة التي يرسلها منتج بمفتاح تكامل: فريق كل نوع ونص الخطوة التالية بالعربية والإنجليزية، ورابط إلى صفحة تعديل كل نوع. الأنواع ثابتة فلا إضافة ولا حذف.'),
+    ...storyContext('apps/web/app/pages/settings/apps/helpdesk/index.vue:104', 'أنواع الطلبات الخمسة التي يرسلها منتج بمفتاح تكامل: فريق كل نوع ونص الخطوة التالية بالعربية والإنجليزية، ورابط إلى صفحة تعديل كل نوع. الأنواع ثابتة فلا إضافة ولا حذف.'),
   },
   args: { rows: requestTypeRows, canEdit: true },
 } satisfies Meta<typeof HelpdeskRequestTypesSection>

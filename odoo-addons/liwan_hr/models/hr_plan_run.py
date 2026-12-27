@@ -76,11 +76,11 @@ class LiwanHrPlanRun(models.Model):
         return self.hr_purpose != 'offboarding' or self.env['liwan.access.service']._liwan_may_decide()
 
     def _liwan_notify_step_assignees(self):
-        """A bell row for each person a step of this run is assigned to, never for the launcher."""
+        """A bell row for each person a step of this run is assigned to, never for the launcher or vendor support."""
         self.ensure_one()
         for activity in self.activity_ids:
             user = activity.user_id
-            if not user or user == self.env.user:
+            if not user or user == self.env.user or self.env['liwan.access.service']._liwan_is_vendor_support(user):
                 continue
             self.env['liwan.notify.service']._liwan_deliver(
                 self._name, self.id, ONBOARDING_STEP_KIND, user.partner_id,

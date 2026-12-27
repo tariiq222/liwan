@@ -59,7 +59,8 @@ const seatLimit = computed(() => seatsQuery.data.value?.limit ?? null)
 const seatUsed = computed(() => seatsQuery.data.value?.used ?? 0)
 const atSeatLimit = computed(() => seatLimit.value !== null && seatUsed.value >= seatLimit.value)
 
-const users = computed(() => usersQuery.data.value?.items ?? [])
+// A protected account is Liwan's own: it is no member of the customer's team.
+const users = computed(() => (usersQuery.data.value?.items ?? []).filter(user => !user.protected))
 const roleNameOf = (name: { ar: string; en: string | null }) => (
   locale.value.startsWith('ar') ? name.ar : (name.en || name.ar)
 )

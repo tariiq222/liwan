@@ -59,25 +59,29 @@ class LiwanAccountFence(models.AbstractModel):
 
     def _liwan_fence_accounts(self, vals=None):
         """Refuse vendor support, the caller, a change of another account."""
-        declared = self._liwan_account_fields
-        if declared is None:
+        if self._liwan_account_fields is None:
             return
         for record in self.with_context(active_test=False):
-            changes = {
-                name: record._liwan_changed_records(before, after) if isinstance(before, models.BaseModel) else after
-                for name, (before, after) in record._liwan_declared_changes(declared, vals, record._liwan_field_default).items()
-            }
+            changes = record._liwan_account_changes(vals)
             if changes and record._liwan_concerns_other_account(changes):
                 self.env['liwan.access.service']._liwan_require_account_administrator()
 
     def _liwan_concerns_other_account(self, changes):
-        """Whether CHANGES of this row touch an account other than the caller's own.
-
-        ``{name: change}``: the records a relational field gains and loses, the new value of any other field.
-        """
+        """Whether CHANGES (see ``_liwan_account_changes``) of this row touch an account other than the caller's own."""
         self.ensure_one()
         owner = self._liwan_account_owner
         return owner is None or bool((self[owner] | changes.get(owner, self[owner])) - self.env.user)
+
+    def _liwan_account_changes(self, vals=None):
+        """The account fields VALS changes on this row, or that its create or delete carries: ``{name: change}``.
+
+        The change of a relational field is the records it gains and loses, of any other field its new value.
+        """
+        changes = self._liwan_declared_changes(self._liwan_account_fields, vals, self._liwan_field_default)
+        return {
+            name: self._liwan_changed_records(before, after) if isinstance(before, models.BaseModel) else after
+            for name, (before, after) in changes.items()
+        }
 
     def _liwan_declared_changes(self, declared, vals, baseline):
         """The DECLARED fields whose value really changes on this row: ``{name: (before, after)}``.

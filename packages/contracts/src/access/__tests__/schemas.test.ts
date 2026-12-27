@@ -410,7 +410,9 @@ describe('admin input schemas and fail-closed security fields', () => {
       'role.enabled',
       'role.deleted',
       'support.approval_settings_changed',
+      'support.line_credentials_issued',
       'migration.legacy_admin_preserved',
+      'company.maintenance_changed', 'login_throttled', 'ai.agent.update', 'ai.setting.apply',
     ])
     expect(AuditActionSchema.parse('user.password_reset')).toBe('user.password_reset')
     expect(AccessAuditSummarySchema.parse(AUDIT_SUMMARY).result).toBe('succeeded')

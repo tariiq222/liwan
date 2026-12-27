@@ -441,6 +441,18 @@ class TestProjectChange(LiwanPmoCase):
         self._act(created['id'], 'submit', login='api_mgr')
         self.assertEqual(self._bell('api_mgr'), [])
 
+    def test_vendor_support_gets_neither_the_review_nor_the_decision_bell(self):
+        support = new_test_user(self.env, login='change_bell_support', groups='liwan_core.group_vendor_support')
+        change = self.env['liwan.project.change'].with_user(support).create({'title': 'By support', 'project_id': self.project.id})
+        change._liwan_submit()
+        self.assertEqual([row['kind'] for row in self._bell('api_chg_sponsor')], ['change_review'])
+        change.with_user(self.sponsor)._liwan_approve()
+        self.assertEqual(change.state, 'approved')
+        change.with_user(self.manager)._liwan_deliver_change('change_review', 'change_review', support.with_user(self.manager), 'Body')
+        self.assertFalse(self.env['mail.notification'].search_count([
+            ('res_partner_id', '=', support.partner_id.id), ('mail_message_id.liwan_notification', '=', True),
+        ]))
+
     # --- categories --------------------------------------------------------------------------
     def test_every_company_has_the_five_seeded_categories(self):
         listed = self._call('api_emp', 'GET', '/api/v1/pmo/change-categories').json()

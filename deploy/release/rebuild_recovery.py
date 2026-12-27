@@ -254,7 +254,10 @@ class Recovery:
             r.save_run(self.run)
         if self.registry_digest() != self.journal['registry_sha256']:
             refuse('rebuild_registry_changed', 'the recovered registry changed since publication')
-        tenants = r.tenants(self.checkout)
+        try:
+            tenants = r.tenants(self.checkout)
+        except ReleaseError as error:  # nothing was changed by the read: the same call can be repeated
+            refuse(error.reason, error.detail)
         actual = {item['tenantId']: item for item in tenants}
         if set(actual) != set(self.targets) - {CONTROL_PLANE_SOURCE} or len(actual) != len(tenants):
             refuse('rebuild_tenant_approvals_mismatch', 'the registry tenant set does not equal the approved restore set')

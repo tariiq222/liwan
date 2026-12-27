@@ -85,10 +85,10 @@ class LiwanOperationsNotificationDelivery(models.Model):
             )
 
     def _notify_requester(self):
-        """Bell row for the requester once the request is approved, rejected or returned."""
+        """Bell row for the requester once the request is approved, rejected or returned; none for vendor support."""
         self.ensure_one()
         kind = DECISION_KINDS[self.state]
-        if self.requester_id == self.env.user:
+        if self.requester_id == self.env.user or self.env['liwan.access.service']._liwan_is_vendor_support(self.requester_id):
             return
         self.env['liwan.notify.service']._liwan_deliver(
             self._name, self.id, kind, self.requester_id.partner_id,

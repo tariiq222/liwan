@@ -89,7 +89,7 @@ RULES = (
     ('.github/*', STAGES),
     ('tools/ci_scope.py', STAGES),
     ('tools/e2e_seed.py', ('e2e-odoo',)),
-    ('tools/odoo_shards.py', ('odoo',)),     # splits the odoo stage into its matrix shards
+    ('tools/odoo_shards.py', ODOO_STAGES),   # splits the odoo stage into its shards and an application into its parts
     *((path, ('odoo',)) for path in ODOO_SIGNATURE_FILES),  # before the static-only `tools/test_*`
     ('tools/app_isolation.py', ISOLATION_STAGES),  # their matrices and isolation check
     ('tools/arch_layers.json', ISOLATION_STAGES),  # its ranks name the applications and bridges of those matrices
@@ -99,7 +99,7 @@ RULES = (
     ('deploy/ci/static.sh', ()),             # only the static job runs it (and the light profile below)
     ('deploy/ci/lib/docs-static.sh', ()),
     ('deploy/alerts.py', ()),                # the alert sender: read by deploy/test_alerts.py and OPERATIONS.md, no image, stage or app
-    ('deploy/test_*.py', ()),                # top-level deploy tests, run only by `unittest deploy/test_*.py` in the static job
+    ('deploy/test_*.py', ()),                # top-level deploy tests, run only by the deploy* parts of the static job
     # The telephony package (apps/pbx-agent, deploy/telephony) and its tenant effect: `static` is the stage that runs
     # the Python unit tests (the `policies` part of deploy/ci/static.sh, and `npm test` in its `tests` part). Nothing here builds a telephony image,
     # starts Odoo, builds the web app or drives a browser.

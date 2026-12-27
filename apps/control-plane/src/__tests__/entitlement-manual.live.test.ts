@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
+import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 import { seedTenant } from '../billing-source/__tests__/support.js'
 import { transaction } from '../db.js'
 import { declareWriter } from '../entitlements/source.js'
@@ -118,8 +119,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
 
   it('replaces the billing source the same way, leaving its subscription row alone', async () => {
     const tenant = await seedTenant(pool, 'billing_source')
-    await pool.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,control_tenant_id,bound_at)
-      VALUES($1,1,'{"status":"active"}','event',$2,now())`, [Math.floor(Math.random() * 1e12) + 1, tenant])
+    await seedSubscription(pool, { id: Math.floor(Math.random() * 1e12) + 1, tenantId: tenant })
     expect(await grant(tenant, { replaces: 'billing_source' })).toMatchObject({ outcome: 'granted', replaced: 'billing_source' })
     expect(await switches(tenant)).toMatchObject([{ from_source: 'billing_source', to_source: 'manual' }])
     expect((await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(1)

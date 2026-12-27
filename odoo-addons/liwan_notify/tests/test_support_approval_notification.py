@@ -9,6 +9,7 @@ from odoo.addons.liwan_core.models.protected_write import marked
 
 KIND = 'support.approval_settings_changed'
 ACCOUNT_KIND = 'employee.archived_access_kept'
+UNOWNED_KIND = 'support.work_unowned'
 PROBE = 'ir.filters'
 
 
@@ -76,6 +77,13 @@ class TestSupportApprovalNotification(TransactionCase):
         self._new_request()
         self._change({'name': 'Later'})
         self.assertEqual([len(self._bell(user)) for user in self.administrators], [2, 2, 2])
+
+    def test_the_administrators_hear_of_work_nobody_took_over(self):
+        self.env['liwan.access.service']._liwan_tell_root_administrators(UNOWNED_KIND, 'Two leads wait')
+        for user in self.administrators:
+            self.assertEqual([item['title'] for item in self._bell(user, UNOWNED_KIND)], ['Two leads wait'], user.login)
+        for user in (self.employee, self.branch_admin, self.support):
+            self.assertFalse(self._bell(user, UNOWNED_KIND), user.login)
 
     def test_no_bell_for_support_or_an_ordinary_user(self):
         self._change({'name': 'Raised'})

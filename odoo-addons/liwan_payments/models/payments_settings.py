@@ -12,10 +12,13 @@ from .refund_policy import (
     DEFAULT_POLICY,
     REFUND_AMOUNTS,
 )
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 # Inclusive (min, max) minutes an unpaid online order may hold what it sells; the CHECK and the API parser read it.
 EXPIRY_RANGE = (5, 1440)
 DEFAULT_EXPIRY_MINUTES = 60
+# What a customer finds behind a statement link, and the values of a root company without a settings row.
+DEFAULT_STATEMENT_OPTIONS = {'statement_portal': True, 'statement_cards': False}
 # Stock parameters, one value per database. Invoicing a paid order is a tenant setting (D4, on by default);
 # asynchronous customer emails are fixed: the confirmation email renders a PDF, which must never run inside
 # payment post-processing (spike F7).
@@ -47,6 +50,10 @@ class LiwanPaymentsSettings(models.Model):
     refund_amounts = fields.Selection(REFUND_AMOUNTS, required=True, default=DEFAULT_AMOUNTS)
     # Whether a system administrator without access to the company's invoices may still create their payment links.
     system_admin_links = fields.Boolean(required=True, default=False)
+    # The statement portal of the customers (root company row only, ``_liwan_statement_options``): whether the links open,
+    # and whether a customer may save a new card there.
+    statement_portal = fields.Boolean(required=True, default=DEFAULT_STATEMENT_OPTIONS['statement_portal'])
+    statement_cards = fields.Boolean(required=True, default=DEFAULT_STATEMENT_OPTIONS['statement_cards'])
     revision = fields.Integer(required=True, default=1)
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'a company has one payments settings record')
@@ -73,6 +80,22 @@ class LiwanPaymentsSettings(models.Model):
         return row.system_admin_links if row else False
 
     @api.model
+    def _liwan_statement_options(self, company):
+        """``{'statement_portal': bool, 'statement_cards': bool}`` of the root company of ``company``.
+
+        Read by the server when it decides, and shown in the settings of every branch; no capability is needed to know
+        them. A visitor, a links manager and the settings manager of a branch cannot read the root's row, so these two
+        booleans of this addon's own table are read directly.
+        """
+        names = tuple(DEFAULT_STATEMENT_OPTIONS)
+        self.flush_model(['company_id', *names])
+        self.env.cr.execute(
+            'SELECT statement_portal, statement_cards FROM liwan_payments_settings WHERE company_id = %s', [company.root_id.id],
+        )
+        row = self.env.cr.fetchone()
+        return dict(zip(names, row, strict=True)) if row else dict(DEFAULT_STATEMENT_OPTIONS)
+
+    @api.model
     def _liwan_refund_defaults(self, company):
         """The refund rules of ``company``'s products that keep the company default."""
         row = self._liwan_for(company)
@@ -89,15 +112,31 @@ class LiwanPaymentsSettings(models.Model):
             raise AccessError(self.env._('forbidden'))
 
     @api.model
+    def _liwan_tenant_env(self):
+        """The elevated environment of what is one for the whole tenant: the one whitelisted stock parameter, which is
+        system-only, and whether any company is registered for VAT."""
+        return self.sudo().env
+
+    @api.model
     def _liwan_invoices_when_paid(self):
         """Whether stock invoices and posts a paid online order at once (one value for the whole tenant).
 
         Read by the server when it decides; no capability is needed to know it.
         """
-        # ir.config_parameter is system-only; this reads the one whitelisted key.
-        return str2bool(self.env['ir.config_parameter'].sudo().get_param(AUTOMATIC_INVOICE, 'False'))
+        return str2bool(self._liwan_tenant_env()['ir.config_parameter'].get_param(AUTOMATIC_INVOICE, 'False'))
 
     @api.model
     def _liwan_set_invoice_when_paid(self, value):
+        """Set the tenant's choice, after the capability check. It cannot be switched off while a company is registered for VAT:
+        an advance the company received owes a tax invoice."""
         self._liwan_require_tenant_manager()
-        self.env['ir.config_parameter'].sudo().set_param(AUTOMATIC_INVOICE, 'True' if value else 'False')
+        if not value and self._liwan_tenant_env()['res.company'].search_count([('liwan_vat_registered', '=', True)], limit=1):
+            code = 'invoice_when_paid_required'
+            raise LiwanAccessRule(
+                code, self.env._("A company registered for VAT invoices every online payment it receives."), field='invoice_when_paid',
+            )
+        self._liwan_write_invoice_when_paid(value)
+
+    @api.model
+    def _liwan_write_invoice_when_paid(self, value):
+        self._liwan_tenant_env()['ir.config_parameter'].set_param(AUTOMATIC_INVOICE, 'True' if value else 'False')

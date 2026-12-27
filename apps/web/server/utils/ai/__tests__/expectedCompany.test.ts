@@ -6,6 +6,8 @@ import { tokenKeyFrom } from '../outbound'
 const HEADER = 'x-liwan-expected-company-id'
 const tenantHeaders = vi.hoisted(() => vi.fn())
 const transport = vi.hoisted(() => vi.fn())
+// Admission is a stand-in here; the apiSessionAdmission suites run the real one on the AI routes.
+vi.mock('../../apiSessionAdmission', () => ({ requireRequestSession: async () => undefined }))
 vi.mock('../../tenantRequest', () => ({ tenantUpstreamHeaders: tenantHeaders, tenantRequest: () => null }))
 vi.mock('../../tenantTransport', () => ({ tenantTransport: transport }))
 

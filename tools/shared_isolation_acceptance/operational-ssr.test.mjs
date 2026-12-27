@@ -152,9 +152,11 @@ test('built authenticated SSR separates concurrent and alternating tenant payloa
     finally { clearTimeout(abortTimer) }
     verify(await request(tenants[1]), tenants[1])
     const oversized = await new Promise((resolveUpload, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: address.port, method: 'POST', path: '/api/v1/upload-probe', headers: { host: tenants[0].host, 'sec-fetch-site': 'same-origin', cookie: 'session_id=a', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'content-type': 'application/json' }, timeout: 10000 }, res => { res.resume(); res.on('end', () => resolveUpload(res.statusCode)) })
+      const req = http.request({ host: '127.0.0.1', port: address.port, method: 'POST', path: '/api/v1/upload-probe', headers: { host: tenants[0].host, 'sec-fetch-site': 'same-origin', cookie: 'session_id=a', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'content-type': 'application/json', 'content-length': String(16 * 1024 * 1024 + 1) }, timeout: 10000 }, res => { res.resume(); res.on('end', () => { resolveUpload(res.statusCode); req.destroy() }) })
       req.on('error', reject); req.on('timeout', () => req.destroy(Error('upload_timeout')))
-      req.end(Buffer.alloc(16 * 1024 * 1024 + 1, 65))
+      // Only the headers go out: the server refuses on the declared length and closes, and body bytes still in flight
+      // at that moment would fail the write (EPIPE) before the 413 is read.
+      req.flushHeaders()
     })
     assert.equal(oversized, 413)
     assert.equal(calls.filter(c => c.path === '/api/v1/upload-probe').length, 0)

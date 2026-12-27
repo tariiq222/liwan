@@ -1,9 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Two confirmations of one quotation on real cursors open one subscription."""
+"""Two confirmations of one quotation on real cursors open one subscription, and a payment handed over after its end while the
+hourly run works is told once."""
 from datetime import timedelta
 from uuid import uuid4
 
-from psycopg2.errors import SerializationFailure
+from psycopg2.errors import LockNotAvailable, SerializationFailure
 
 from odoo import SUPERUSER_ID, Command, api, fields
 from odoo.tests import TransactionCase, new_test_user, tagged
@@ -59,6 +60,7 @@ class TestRacedConfirmation(TransactionCase):
             subscriptions = tuple(env['liwan.subscription'].search([('partner_id', '=', self.ids['partner'])]).ids) or (0,)
             env.flush_all()
             cursor.execute('UPDATE sale_order SET liwan_subscription_id = NULL, state = %s WHERE id = %s', ['cancel', order.id])
+            env['mail.message'].search([('model', '=', 'liwan.subscription'), ('res_id', 'in', subscriptions)]).unlink()
             for table in ('liwan_subscription_notice', 'liwan_subscription_log', 'liwan_subscription_line'):
                 cursor.execute(f'DELETE FROM {table} WHERE subscription_id IN %s', [subscriptions])
             cursor.execute('DELETE FROM liwan_subscription WHERE id IN %s', [subscriptions])
@@ -153,3 +155,72 @@ class TestRacedConfirmation(TransactionCase):
             customer.rollback()
             self.assert_already_answered(customer)
         self.assert_one_opened()
+
+    # ---- a payment after the end, against the hourly run ----
+
+    def ended_and_marked(self):
+        """The id of a subscription that ended and whose late payment nobody was told of yet, committed. The money is not real:
+        a posted payment cannot be removed from the database again, so the subscription only answers that it holds some."""
+        self.sent_with(confirms=False)
+        model = type(self.env['liwan.subscription'])
+        none = self.env['liwan.subscription.charge']
+        self.patch(model, '_liwan_held_payments', lambda record: (True, none))
+        self.patch(model, '_liwan_mail_team', lambda record, *args: None)
+        self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, *args, **kwargs: float('inf'))
+        feature_open = [True]
+        self.patch(type(self.env['liwan.entitlement.service']), '_liwan_feature_write', lambda service, key: feature_open[0])
+        with self.registry.cursor() as cursor:
+            subscription = self.confirm(cursor).liwan_subscription_id
+            subscription._liwan_end('the customer left')
+            feature_open[0] = False
+            subscription._liwan_receive_payment()
+            feature_open[0] = True
+            return subscription.id
+
+    def hand_over(self, cursor, subscription_id):
+        """What a captured payment does to its subscription, on ``cursor``."""
+        subscription = api.Environment(cursor, SUPERUSER_ID, self.context)['liwan.subscription'].browse(subscription_id)
+        subscription._liwan_lock()._liwan_receive_payment()
+
+    def hourly(self, cursor):
+        api.Environment(cursor, SUPERUSER_ID, self.context)['liwan.subscription']._liwan_run_timers()
+
+    def told(self, subscription_id):
+        with self.registry.cursor() as cursor:
+            return api.Environment(cursor, SUPERUSER_ID, self.context)['liwan.subscription.notice'].search_count([
+                ('subscription_id', '=', subscription_id), ('kind', '=', 'payment_on_ended'), ('audience', '=', 'team'),
+            ])
+
+    @mute_logger('odoo.sql_db')
+    def test_the_hourly_run_passes_over_a_subscription_that_is_receiving_a_payment(self):
+        subscription_id = self.ended_and_marked()
+        self.assertEqual(self.told(subscription_id), 0)
+        with self.registry.cursor() as payer, self.registry.cursor() as timers:
+            self.hand_over(payer, subscription_id)
+            self.hourly(timers)
+            timers.commit()
+            self.assertEqual(self.told(subscription_id), 0)
+            payer.commit()
+            self.hourly(timers)
+            timers.commit()
+        # Both arrivals were still to be told: the last one stands for them.
+        self.assertEqual(self.told(subscription_id), 1)
+
+    @mute_logger('odoo.sql_db')
+    def test_a_payment_that_waits_for_the_hourly_run_is_handed_over_when_it_runs_again(self):
+        subscription_id = self.ended_and_marked()
+        with self.registry.cursor() as timers, self.registry.cursor() as payer:
+            payer.execute("SET LOCAL lock_timeout = '200ms'")
+            self.hourly(timers)
+            with self.assertRaises(LockNotAvailable):
+                self.hand_over(payer, subscription_id)
+            payer.rollback()
+            stale = api.Environment(payer, SUPERUSER_ID, self.context)['liwan.subscription'].browse(subscription_id)
+            self.assertTrue(stale.refund_due_at)
+            timers.commit()
+            with self.assertRaises(SerializationFailure):
+                self.hand_over(payer, subscription_id)
+            payer.rollback()
+            self.hand_over(payer, subscription_id)
+            payer.commit()
+        self.assertEqual(self.told(subscription_id), 2)

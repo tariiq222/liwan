@@ -6,7 +6,7 @@ from unittest.mock import patch
 from odoo import Command
 from odoo.tests import tagged
 
-from .write_common import PASSWORD, LiwanFinanceWriteCase
+from .write_common import INVOICES, PASSWORD, LiwanFinanceWriteCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models.payment_reminder import DEFAULT_OFFSETS, MAIL_KIND
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
@@ -103,6 +103,50 @@ class TestPaymentReminders(LiwanFinanceWriteCase):
         self.assertIn('dir="rtl"', str(mail.body_html))
         log = self.logs(move)
         self.assertEqual((log.offset_days, log.due_date, log.mail_id, log.company_id), (0, TODAY, mail, self.company))
+
+    def email_missing(self, move):
+        result = self.api('GET', f'{INVOICES}/{move.id}')
+        self.assertEqual(result.status_code, 200, result.text)
+        return result.json()['reminder_email_missing']
+
+    def test_the_invoice_says_that_its_reminder_has_no_address(self):
+        silent = self.env['res.partner'].create({'name': 'Silent Customer', 'liwan_party': True})
+        unpaid = self.new_invoice(partner=silent)
+        self.assertIs(self.email_missing(unpaid), False)  # the schedule is off
+        self.enable()
+        self.assertIs(self.email_missing(unpaid), True)
+        self.run_reminders()
+        self.assertFalse(self.mails(unpaid))
+        self.pay(unpaid, 100)
+        self.assertEqual(unpaid.payment_state, 'partial')
+        self.assertIs(self.email_missing(unpaid), True)
+        silent.email = 'not an address'
+        self.assertIs(self.email_missing(unpaid), True)
+        silent.email = 'silent@example.com'
+        self.assertIs(self.email_missing(unpaid), False)
+        self.run_reminders()
+        self.assertEqual(self.mails(unpaid).email_to, 'silent@example.com')
+
+    def test_an_invoice_that_gets_no_reminder_never_asks_for_an_address(self):
+        self.enable()
+        silent = self.env['res.partner'].create({'name': 'Silent Customer', 'liwan_party': True})
+        paid = self.new_invoice(partner=silent)
+        self.pay(paid, paid.amount_total)
+        draft = self.new_invoice(partner=silent, post=False)
+        credit_note = self.new_invoice(partner=silent, move_type='out_refund')
+        bill = self.new_invoice(partner=silent, move_type='in_invoice', post=False)
+        bill.ref = 'BILL-1'
+        bill.action_post()
+        for move in (paid, draft, credit_note, bill):
+            self.assertIs(self.email_missing(move), False, move.display_name)
+
+    def test_a_contact_without_an_address_uses_the_one_of_its_company(self):
+        self.enable()
+        contact = self.env['res.partner'].create({'name': 'Contact', 'liwan_party': True, 'parent_id': self.customer.id, 'type': 'contact'})
+        invoice = self.new_invoice(partner=contact)
+        self.assertIs(self.email_missing(invoice), False)
+        self.customer.email = False
+        self.assertIs(self.email_missing(invoice), True)
 
     def test_the_same_step_is_not_sent_twice(self):
         self.enable()

@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from . import (
     access_service,
+    account_account,
     account_asset,
     account_bank_statement_line,
     account_check_deposit,
@@ -26,6 +27,7 @@ from . import (
     credit_limit,
     customers_service,
     edi_document,
+    entitlement_service,
     feature_registry,
     finance_approval_process,
     finance_approval_request,
@@ -39,12 +41,14 @@ from . import (
     ir_attachment,
     ir_rule_finance_approval,
     line_payload,
+    message_templates,
     mis_report,
     notification_types,
     paid_announcement,
     payment_intent,
     payment_link,
     payment_reminder,
+    payment_statement,
     payment_transaction,
     posting_gate,
     posting_policy,
@@ -66,5 +70,6 @@ from . import (
     zakat,
     zatca_expiry_alerts,
     zatca_runtime,
+    zatca_seller,
     zatca_service,
 )

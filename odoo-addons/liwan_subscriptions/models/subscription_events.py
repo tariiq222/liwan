@@ -34,4 +34,4 @@ class LiwanSubscriptionEvents(models.Model):
             reader = subscription.sudo()
             reader.invalidate_recordset(['line_ids'])
             events = reader.env['liwan.integration.event'].with_company(reader.company_id)
-            events._liwan_emit(event, dump_snapshot(reader))
+            events._liwan_emit(event, dump_snapshot(reader), reader.partner_id)

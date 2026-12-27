@@ -174,16 +174,21 @@
       ]
     },
     {
-      "reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies.",
+      "reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies.",
       "routes": [
-        "liwan_payments/controllers/cards.py:begin_invoice_card",
-        "liwan_payments/controllers/cards.py:begin_order_card",
-        "liwan_payments/controllers/cards.py:finish_invoice_card",
-        "liwan_payments/controllers/cards.py:finish_order_card",
+        "liwan_payments/controllers/cards.py:begin_statement_card",
+        "liwan_payments/controllers/cards.py:finish_statement_card",
+        "liwan_payments/controllers/cards.py:remove_statement_card",
         "liwan_payments/controllers/payer.py:get_invoice",
         "liwan_payments/controllers/payer.py:get_order",
         "liwan_payments/controllers/payer.py:start_invoice_payment",
-        "liwan_payments/controllers/payer.py:start_order_payment"
+        "liwan_payments/controllers/payer.py:start_order_payment",
+        "liwan_payments/controllers/statements.py:get_statement",
+        "liwan_payments/controllers/statements.py:get_statement_invoice",
+        "liwan_payments/controllers/statements.py:list_statement_invoices",
+        "liwan_payments/controllers/statements.py:list_statement_payments",
+        "liwan_payments/controllers/statements.py:settle_statement_invoice",
+        "liwan_payments/controllers/statements.py:start_statement_payment"
       ]
     },
     {
@@ -280,6 +285,12 @@
       "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with.",
       "routes": [
         "liwan_subscriptions/controllers/integration.py:pull_subscriptions"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the re-encoded logo of one subscription's customer, for the workspace the control plane founds.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:read_logo"
       ]
     },
     {

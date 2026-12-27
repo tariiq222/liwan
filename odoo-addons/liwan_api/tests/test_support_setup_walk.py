@@ -56,6 +56,12 @@ SETTINGS_STEPS = (
     ('liwan_meetings', '/api/v1/meetings/settings', wrapped(reminder_hours=48, reference_prefix='MOM')),
     ('liwan_chat', '/api/v1/chat/settings', wrapped(message_delete_mode='permanent')),
     ('liwan_appointments', '/api/v1/appointments/settings', revised(min_notice_hours=3)),
+    ('liwan_crm', '/api/v1/crm/settings', wrapped(followup_attempts=5, distribution_mode='manual')),
+    ('liwan_helpdesk', '/api/v1/helpdesk/settings', merged('visibility', preset='public_sector', reopen_days=9)),
+    ('liwan_telephony', '/api/v1/telephony/settings', lambda state: {
+        name: state[name] for name in ('recordingPolicy', 'recordingAnnouncement', 'recordingRetentionDays')
+    }),
+    ('liwan_ai', '/api/v1/ai/settings', merged('provider_mode', 'external_send', input_tokens_per_run=50_000)),
 )
 # What support enters to make the applications usable, ``(addon, path, body)``: none of it names an approver.
 SETUP_STEPS = (
@@ -87,6 +93,9 @@ SETUP_STEPS = (
     ('liwan_appointments', '/api/v1/appointments/reasons', {'kind': 'visit', 'name': 'Follow-up'}),
     ('liwan_appointments', '/api/v1/appointments/types', {'name': 'Visit'}),
     ('liwan_appointments', '/api/v1/appointments/resources', {'name': 'Room 1'}),
+    ('liwan_crm', '/api/v1/crm/sources', {'name': 'Riyadh exhibition'}),
+    ('liwan_helpdesk', '/api/v1/helpdesk/settings/teams', {'name': 'First line', 'member_ids': [], 'leader_id': None}),
+    ('liwan_helpdesk', '/api/v1/helpdesk/settings/tags', {'name': 'Hardware'}),
 )
 
 

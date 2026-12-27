@@ -63,7 +63,7 @@ const SUB_LISTS: Record<HrSection, AppContextLink[]> = {
     page('reports', 'hr.reports.title', 'i-lucide-chart-pie', '/hr/reports', 'hr.employees.manage', 'people'),
   ],
   time: [
-    page('leave', 'nav.leave', 'i-lucide-calendar-days', '/hr/leave', 'hr.leave.read', 'time'),
+    page('leave', 'nav.leave', 'i-lucide-calendar-days', '/hr/leave', 'hr.leave.read', 'time', 'hr.leave'),
     page('shifts', 'nav.shifts', 'i-lucide-calendar-clock', '/hr/shifts', 'hr.shifts.read', 'time'),
   ],
   pay: [
@@ -100,8 +100,9 @@ const manifest: AppManifest = {
   // The application's settings are one page under Settings > Applications; payroll is its first card.
   settings: {
     id: 'hr', labelKey: 'nav.hr', icon: 'i-lucide-users', to: '/settings/apps/hr',
+    domain: 'hr', tint: 'coral',
     parts: [
-      { id: 'leave', labelKey: 'hr.leaveSettings.title', icon: 'i-lucide-calendar-x', capability: 'hr.leave.config' },
+      { id: 'leave', labelKey: 'hr.leaveSettings.title', icon: 'i-lucide-calendar-x', capability: 'hr.leave.config', feature: 'hr.leave' },
       { id: 'payroll', labelKey: 'hrPayroll.settings.title', icon: 'i-lucide-settings-2', capability: 'hr.payroll.read' },
       { id: 'audit', labelKey: 'hrPayroll.audit.title', icon: 'i-lucide-history', capability: 'hr.payroll.audit.read', to: '/settings/apps/hr/audit' },
       { id: 'shifts', labelKey: 'hr.shiftSettings.title', icon: 'i-lucide-calendar-clock', capability: 'hr.shifts.manage' },
@@ -110,11 +111,11 @@ const manifest: AppManifest = {
       { id: 'expenses', labelKey: 'hrExpenses.settings.title', icon: 'i-lucide-receipt', capability: 'hr.expenses.config', feature: 'hr.expenses' },
       { id: 'branch-access', labelKey: 'access.branches.strict.hr.title', icon: 'i-lucide-git-branch', capability: 'hr.employees.manage' },
     ],
-    // The page's tabs; the payroll audit log has a page of its own and stays in the sidebar.
+    // The page's three calm tabs (leave & shifts, payroll & benefits, and HR settings including the payroll audit entry).
     groups: [
-      { id: 'leave', labelKey: 'hr.settingsGroups.leave', parts: ['leave', 'shifts'] },
-      { id: 'payroll', labelKey: 'hr.settingsGroups.payroll', parts: ['payroll', 'insurance', 'expenses'] },
-      { id: 'conduct', labelKey: 'hr.settingsGroups.conduct', parts: ['warnings', 'branch-access'] },
+      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['leave', 'shifts'] },
+      { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
+      { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ],
   },
   // The pinned create follows the open area. The four section links stay on screen in every page of the application;
@@ -154,6 +155,7 @@ const manifest: AppManifest = {
     { id: 'hr.new-payroll-run', labelKey: 'hrPayroll.runs.new', icon: 'i-lucide-banknote', to: '/hr/payroll/new', capability: 'hr.payroll.manage' },
   ],
   subFeatures: {
+    'hr.leave.': 'hr.leave',
     'hr.recruitment.': 'hr.recruitment',
     'hr.shifts.': 'hr.shifts',
     'hr.onboarding.': 'hr.onboarding',
@@ -167,10 +169,10 @@ const manifest: AppManifest = {
   },
   routeCapabilities: [
     { pattern: /^\/hr\/documents\/(?:employee|department)-[1-9]\d*$/, capability: 'documents.items.read', capabilityFeature: 'hr.enabled' },
-    { pattern: /^\/settings\/apps\/hr\/leave-approval\/edit$/, capability: "hr.leave.config" },
+    { pattern: /^\/settings\/apps\/hr\/leave-approval\/edit$/, capability: "hr.leave.config", feature: 'hr.leave' },
     { pattern: /^\/account\/profile$/, capability: 'hr.employees.read' },
-    { pattern: /^\/account\/leave\/new$/, capability: 'hr.leave.request', requiredCapabilities: ['hr.employees.read'] },
-    { pattern: /^\/account\/leave(?:\/[^/]+)?$/, capability: 'hr.leave.read', requiredCapabilities: ['hr.employees.read'] },
+    { pattern: /^\/account\/leave\/new$/, capability: 'hr.leave.request', requiredCapabilities: ['hr.employees.read'], feature: 'hr.leave' },
+    { pattern: /^\/account\/leave(?:\/[^/]+)?$/, capability: 'hr.leave.read', requiredCapabilities: ['hr.employees.read'], feature: 'hr.leave' },
     { pattern: /^\/account\/pay(?:\/[^/]+)?$/, capability: 'hr.employees.read', feature: 'hr.payroll' },
     { pattern: /^\/account\/assets$/, capability: 'hr.employees.read', feature: 'hr.assets' },
     { pattern: /^\/account\/schedule$/, capability: 'hr.employees.read', feature: 'hr.shifts' },
@@ -194,11 +196,11 @@ const manifest: AppManifest = {
     { pattern: /^\/hr\/warnings(?:\/|$)/, capability: 'hr.warnings.read' },
     { pattern: /^\/hr\/insurance\/(?:enrollments|plans)\/new$/, capability: 'hr.insurance.manage' },
     { pattern: /^\/hr\/insurance(?:\/|$)/, capability: 'hr.insurance.read' },
-    { pattern: /^\/hr\/leave\/allocations(?:\/|$)/, capability: 'hr.leave.manage' },
+    { pattern: /^\/hr\/leave\/allocations(?:\/|$)/, capability: 'hr.leave.manage', feature: 'hr.leave' },
     // The list is an administration page for approvers and managers. A time-off approver without hr.leave.approve decides inline on the
     // record, and the server scopes what each reader may open, so the record stays reachable with hr.leave.read alone.
-    { pattern: /^\/hr\/leave\/?$/, capability: 'hr.leave.read', anyCapabilities: ['hr.leave.approve', 'hr.leave.manage'] },
-    { pattern: /^\/hr\/leave\//, capability: 'hr.leave.read' },
+    { pattern: /^\/hr\/leave\/?$/, capability: 'hr.leave.read', anyCapabilities: ['hr.leave.approve', 'hr.leave.manage'], feature: 'hr.leave' },
+    { pattern: /^\/hr\/leave\//, capability: 'hr.leave.read', feature: 'hr.leave' },
     // The page renders its own managers-only message (SharedForbiddenState) instead of the generic 403 page.
     { pattern: /^\/hr\/reports$/, capability: 'hr.employees.read' },
     { pattern: /^\/hr\/employees\/[^/]+\/compensation$/, capability: 'hr.payroll.manage', feature: 'hr.payroll' },

@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.fields import Command
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_tasks.tests.common import LiwanTasksCase
@@ -106,3 +106,12 @@ class TestTaskNotifications(LiwanTasksCase):
         self.authenticate('tasks_alice', 'tasks_alice_pass_123')
         items = self.api('GET', '/api/v1/people?q=Bob').json()
         self.assertEqual(items, [{'id': self.bob.id, 'name': 'Bob', 'user_id': self.bob.id}])
+
+    def test_support_named_as_assignee_gets_no_bell(self):
+        support = new_test_user(self.env, login='tasks_support_named', groups='liwan_core.group_vendor_support')
+        shared = self.service(self.alice)._create_task({'name': 'Shared', 'assignees': [support.id, self.bob.id]})
+        self.assertIn(support, shared.user_ids)
+        self.assertEqual(len(self.rows(shared, self.bob)), 1)
+        self.assertFalse(self.rows(shared, support))
+        alone = self.service(self.alice)._create_task({'name': 'Alone', 'assignees': [support.id]})
+        self.assertFalse(self.rows(alone, support))

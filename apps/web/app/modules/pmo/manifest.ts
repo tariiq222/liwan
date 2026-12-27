@@ -36,6 +36,7 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'projects', labelKey: 'nav.projects', icon: 'i-lucide-folder-kanban', to: '/settings/apps/projects',
+    domain: 'work-projects', tint: 'indigo',
     parts: [
       { id: 'project-creation', labelKey: 'settings.projects.creation.title', icon: 'i-lucide-circle-plus', capability: 'pmo.settings.manage' },
       { id: 'project-defaults', labelKey: 'settings.projects.defaults.title', icon: 'i-lucide-sliders-horizontal', capability: 'pmo.settings.manage' },

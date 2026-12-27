@@ -192,7 +192,7 @@ class PaymentProviderController(http.Controller):
         because the account is prepared for one mode with one set of keys; if the check fails,
         nothing of the update is kept.
 
-        A change that would strand the gateway's saved cards (leaving the live mode, or replacing the Moyasar secret
+        A change that would strand the gateway's saved cards (changing its mode, or replacing the Moyasar secret
         key) is refused with 422 ``cards_exist`` unless the body says ``remove_cards: true``. Then, once everything
         that can refuse has passed (the request's fields, the keys against the mode, the new secret key at the gateway
         itself), the cards are removed with the keys still in force, at most 50 a request, each removal committed at

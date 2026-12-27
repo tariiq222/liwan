@@ -1,31 +1,31 @@
 """Split the release modules and the tested vendored dependencies into balanced Odoo test shards for the CI ``odoo`` stage.
 
     python3 -B tools/odoo_shards.py matrix [--modules a,b]   # JSON array of shard numbers, for the workflow matrix
-    python3 -B tools/odoo_shards.py tags 2/6 [--modules a,b] # --test-tags value of shard 2 of 6
+    python3 -B tools/odoo_shards.py tags 2/12 [--modules a,b] # --test-tags value of shard 2 of 12
     python3 -B tools/odoo_shards.py extras-shard N [--modules a,b] # the shard that runs the once-only extra runs (registry-probe, platform-center)
     python3 -B tools/odoo_shards.py plan [N]          # every shard with its units and test weight
-    python3 -B tools/odoo_shards.py run [N]           # all N shards in parallel locally (deploy/ci/odoo.sh --shard k/N each)
+    python3 -B tools/odoo_shards.py run [N]           # N shards (6) in parallel locally (deploy/ci/odoo.sh --shard k/N each)
 
 ``run`` needs the environment of ``deploy/ci/odoo.sh`` (ODOO_ROOT, ODOO_PYTHON, ODOO_PORT, PG*); shard k
 uses ODOO_PORT + k - 1 and its own scratch database. Logs go to a temporary directory it prints.
-Six local Odoo processes on one Postgres can be slow enough to hit the 12 s HTTP test timeout (finance
+Six local Odoo processes (the default) on one Postgres can be slow enough to hit the 12 s HTTP test timeout (finance
 report tests); a red local run under load is not proof of a defect, so re-run the failing shard alone.
 
-Every shard still installs the whole release module list (which brings in ``TESTED_DEPENDENCIES``) (about 17 s on the CI runner, so a shard costs
-little); a shard only differs in the tests it runs. The planning unit is a whole module, or one test file
-(``<module>/tests/<file>.py``) of a module that is split: a module heavier than the mean shard (total weight / N) is
-cut automatically into the fewest groups of whole test files that fit that mean, except the modules of
-``WHOLE_MODULES``. One shard never splits anything.
+Every shard still installs the whole release module list, which brings in ``TESTED_DEPENDENCIES`` (two to three
+minutes on the CI runner, and one more to set the job up); a shard only differs in the tests it runs. The planning unit
+is a whole module, or one test file (``<module>/tests/<file>.py``) of a module that is split: a module heavier than the
+mean shard (total weight / N) is cut automatically into the fewest groups of whole test files that fit that mean. One
+shard never splits anything.
 
 Weights are the static ``test_`` method counts under ``odoo-addons/<module>/tests`` (each subclass's own ``test_``
 methods, plus methods inherited from same-addon base classes only when the class sets, or inherits from them,
-``allow_inherited_tests_method = True``), so no history file exists to go stale, times ``COST_FACTOR`` for
-modules whose tests run measurably slower or faster per static test; modules and file groups are assigned heaviest
-first to the lightest shard.
+``allow_inherited_tests_method = True``, plus the suites a file of ``RERUN_SUITES`` generates again), so no history
+file exists to go stale, times ``COST_FACTOR`` for modules whose tests run measurably slower or faster per static test;
+modules and file groups are assigned heaviest first to the lightest shard.
 
 On a pull request ``--modules`` restricts the run to the affected modules (``tools/ci_scope.py``): only
-those are planned, over as few shards as ``shard_count_for`` allows, so a small change does not queue six
-full jobs. Push and full runs pass no ``--modules`` and keep ``SHARD_COUNT`` shards over everything.
+those are planned, over as few shards as ``shard_count_for`` allows, so a small change does not queue every
+shard. Push and full runs pass no ``--modules`` and keep ``SHARD_COUNT`` shards over everything.
 """
 from __future__ import annotations
 
@@ -40,49 +40,48 @@ import subprocess
 import sys
 import tempfile
 import time
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 
 REPO = Path(__file__).resolve().parents[1]
 ADDONS = REPO / 'odoo-addons'
-SHARD_COUNT = 6
-# Measured seconds per static test relative to the median module (0.82 s across the 59 modules of full CI run
-# 51326517849 on 2026-12-23, whole release installed across six shards, summed from odoo.tests.stats). Each subclass's
-# static count is its own test_ methods, plus methods inherited from resolved same-addon bases only when the class
-# sets, or inherits from them, allow_inherited_tests_method = True. Only modules with at least 20 static tests whose
+SHARD_COUNT = 12
+LOCAL_SHARD_COUNT = 6  # default of `run`: one machine cannot carry the twelve processes of the CI matrix
+# Measured seconds per static test relative to the median module (0.87 s across 58 modules), summed from odoo.tests.stats
+# of the six shards. Each module's figure is its median over the seven full runs 51702365873, 51711924776, 51722289740,
+# 51742598568, 51746685713, 51758826824 and 51767647131 (2026-12-25): one run cannot tell a slow module from a slow
+# runner, and the total for nearly the same tests went from 238 to 341 minutes. The static count is each subclass's own test_
+# methods, plus methods inherited from resolved same-addon bases only when the class sets, or inherits from them,
+# allow_inherited_tests_method = True, plus the suites of RERUN_SUITES. Only modules with at least 20 static tests whose
 # factor differs from 1 by more than 1.4x (above 1.4 or below 1/1.4) are listed, rounded to one decimal.
-# A factor holds for the module as a whole; WHOLE_MODULES lists the modules where it says nothing about a single file.
 # Refit when the shard times drift apart.
 COST_FACTOR = {
-    'base_tier_validation': 1.7,
-    'liwan_ai': 0.5,
-    'liwan_api_account': 2.6,
-    'liwan_chat': 1.6,
-    'liwan_crm': 0.6,
-    'liwan_customers': 2.4,
-    'liwan_finance': 2.9,
-    'liwan_helpdesk': 0.6,
-    'liwan_hr_expense_finance': 3.1,
-    'liwan_hr_finance': 2.2,
-    'liwan_inventory_finance': 1.6,
-    'liwan_inventory_sales': 32.5,
-    'liwan_meetings_pmo': 2.8,
+    'base_tier_validation': 1.6,
+    'liwan_ai': 0.6,
+    'liwan_api_account': 2.4,
+    'liwan_core': 0.5,
+    'liwan_crm': 0.7,
+    'liwan_customers': 1.8,
+    'liwan_finance': 2.1,
+    'liwan_hr_expense_finance': 2.2,
+    'liwan_hr_finance': 2.6,
+    'liwan_integrations_sa': 0.6,
+    'liwan_inventory_finance': 2.0,
+    'liwan_inventory_sales': 1.9,
+    'liwan_meetings_pmo': 2.2,
     'liwan_notify': 0.4,
-    'liwan_operations': 1.6,
-    'liwan_orders': 1.4,
-    'liwan_platform': 0.4,
-    'liwan_pmo_finance': 1.7,
-    'liwan_products': 3.1,
-    'liwan_sales_crm': 1.7,
-    'liwan_sales_finance': 3.8,
-    'liwan_subscriptions': 0.7,
-    'liwan_subscriptions_finance': 1.5,
-    'liwan_tasks': 0.7,
+    'liwan_platform': 0.3,
+    'liwan_pmo_finance': 1.9,
+    'liwan_products': 2.2,
+    'liwan_sales': 1.5,
+    'liwan_sales_finance': 3.1,
+    'liwan_sales_subscriptions': 2.4,
+    'liwan_subscriptions_finance': 2.6,
 }
-# Modules planned whole even above the mean shard, because their file weights do not show where the time goes:
-# liwan_inventory_sales spends nearly all of it in classes test_sales_modes.py generates at import, which the static
-# count cannot see.
-WHOLE_MODULES = frozenset({'liwan_inventory_sales'})
+# Test files that generate their classes at import from the suites of other modules, by pattern under the addons folder:
+# the static count cannot see those classes, so such a file also counts the tests of the suites it runs again.
+RERUN_SUITES = {'liwan_inventory_sales/tests/test_sales_modes_*.py': ('liwan_sales', 'liwan_sales_finance')}
 # Vendored addons that release modules depend on and whose tests include ones written by this team. `-i <release>`
 # installs them as dependencies, so their tests run in a shard like a release module's. They stay out of the release
 # list (and so out of the catalog and the production install list). `liwan_registry_probe` is not here on purpose:
@@ -253,9 +252,16 @@ def _file_test_count(module: str, path: Path) -> int:
     return total
 
 
+def _rerun_test_count(module: str, path: Path) -> int:
+    """The tests of the suites that ``path`` runs again (``RERUN_SUITES``)."""
+    suites = [suite for pattern, modules in RERUN_SUITES.items() if fnmatchcase(f'{module}/tests/{path.name}', pattern)
+              for suite in modules]
+    return sum(_file_test_count(suite, f) for suite in suites for f in test_files(suite, path.parents[2]))
+
+
 def files_weight(module: str, files: list[Path]) -> int:
     """Test count of ``files`` times the COST_FACTOR of their module; files without tests count as one test."""
-    count = sum(_file_test_count(module, f) for f in files)
+    count = sum(_file_test_count(module, f) + _rerun_test_count(module, f) for f in files)
     return round(max(count, 1) * COST_FACTOR.get(module, 1))
 
 
@@ -292,29 +298,36 @@ def require_splittable(module: str, addons: Path) -> None:
         raise ShardError('%s is too heavy for one shard but has tests outside tests/test_*.py' % module)
 
 
+def file_chunks(module: str, parts: int, addons: Path = ADDONS) -> list[list[str]]:
+    """The ``<module>/tests/<file>.py`` units of a module cut into ``parts`` balanced groups that hold each file once."""
+    require_splittable(module, addons)
+    return split({'%s/tests/%s' % (module, f.name): files_weight(module, [f]) for f in test_files(module, addons)}, parts)
+
+
+def module_units(module: str, target: float, addons: Path = ADDONS) -> dict[tuple[str, ...], int]:
+    """A module as one unit, or as the fewest chunks of whole test files that each weigh at most ``target``; a file
+    heavier than ``target`` is a chunk of its own. A module with fewer than two test files stays whole."""
+    module_weight, file_count = weight(module, addons), len(test_files(module, addons))
+    if module_weight <= target or file_count < 2:
+        return {(module,): module_weight}
+    for parts in range(min(math.ceil(module_weight / target), file_count), file_count + 1):
+        units = {tuple(chunk): sum(files_weight(module, [addons / unit]) for unit in chunk)
+                 for chunk in file_chunks(module, parts, addons)}
+        if all(len(chunk) == 1 or chunk_weight <= target for chunk, chunk_weight in units.items()):
+            break
+    return units
+
+
 def planning_units(modules: list[str], count: int, addons: Path = ADDONS) -> dict[tuple[str, ...], int]:
     """The groups of units that ``split`` distributes over ``count`` shards, each with its weight.
 
     ``modules`` are the addons to test, weighed by ``weight`` from their files under ``addons``. A key is ``(module,)``
-    for a whole module, or the ``<module>/tests/<file>.py`` units of one chunk of a module heavier than the mean shard;
-    the chunks of a module hold each of its test files once. A module of ``WHOLE_MODULES`` or with fewer than two test
-    files stays whole.
+    for a whole module, or the units of one chunk of a module heavier than the mean shard (``module_units``).
     """
-    weights = {module: weight(module, addons) for module in modules}
-    target = sum(weights.values()) / count
+    target = sum(weight(module, addons) for module in modules) / count
     units: dict[tuple[str, ...], int] = {}
-    for module, module_weight in weights.items():
-        if module_weight <= target or module in WHOLE_MODULES:
-            units[module,] = module_weight
-            continue
-        paths = test_files(module, addons)
-        if len(paths) < 2:
-            units[module,] = module_weight
-            continue
-        require_splittable(module, addons)
-        files = {'%s/tests/%s' % (module, f.name): files_weight(module, [f]) for f in paths}
-        chunks = split(files, min(math.ceil(module_weight / target), len(files)))
-        units.update({tuple(chunk): sum(files[unit] for unit in chunk) for chunk in chunks})
+    for module in modules:
+        units.update(module_units(module, target, addons))
     return units
 
 
@@ -325,9 +338,9 @@ def parse_modules(text: str) -> list[str]:
     return modules
 
 
-def shard_count_for(affected_weight: int, total_weight: int) -> int:
-    """Shards for an affected subset: one per sixth of the release's test weight it fills (SHARD_COUNT at most)."""
-    return min(SHARD_COUNT, max(1, -(-SHARD_COUNT * affected_weight // total_weight)))
+def shard_count_for(affected_weight: int, total_weight: int, full_count: int) -> int:
+    """Jobs for an affected subset: its share of the ``full_count`` jobs that carry the total weight, rounded up."""
+    return min(full_count, max(1, -(-full_count * affected_weight // total_weight)))
 
 
 def shard_numbers(modules: list[str] | None = None) -> list[int]:
@@ -335,7 +348,7 @@ def shard_numbers(modules: list[str] | None = None) -> list[int]:
     if modules is None:
         return list(range(1, SHARD_COUNT + 1))
     total = sum(weight(module) for module in tested_modules())
-    count = shard_count_for(sum(weight(module) for module in modules), total)
+    count = shard_count_for(sum(weight(module) for module in modules), total, SHARD_COUNT)
     while len(planning_units(modules, count)) < count:
         count -= 1
     return list(range(1, count + 1))
@@ -418,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     extras.add_argument('count', type=int)
     extras.add_argument('--modules')
     sub.add_parser('plan').add_argument('count', nargs='?', type=int, default=SHARD_COUNT)
-    sub.add_parser('run').add_argument('count', nargs='?', type=int, default=SHARD_COUNT)
+    sub.add_parser('run').add_argument('count', nargs='?', type=int, default=LOCAL_SHARD_COUNT)
     args = parser.parse_args(argv)
     only = None
     try:

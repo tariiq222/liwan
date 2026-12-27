@@ -18,7 +18,7 @@ import socket
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -32,7 +32,7 @@ from deploy.backup.errors import (
     StorageInsufficientError,
     require,
 )
-from deploy.backup.lock import lock_directory, prepare_run
+from deploy.backup.lock import lock_directory
 from deploy.backup.manifest import as_utc, require_tenant
 from deploy.backup.recover import require_pinned
 from deploy.backup.tenant_restore import (
@@ -51,9 +51,8 @@ from deploy.backup.tenant_restore import (
     restore_pin,
     unpack_files,
 )
-from deploy.backup.verify import expected_modules, read_back
+from deploy.backup.verify import read_back
 from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE
-from deploy.restore.module_versions import artifact_modules
 from deploy.restore.record import (
     audit_facts,
     capture_facts,
@@ -67,8 +66,15 @@ from deploy.restore.record import (
     require_record_apart,
     reserve_record,
 )
-from deploy.restore.release_state import require_no_unfinished_release
+from deploy.restore.release_difference import ARTIFACT, artifact_facts, decide
+from deploy.restore.release_state import (
+    release_facts,
+    require_no_unfinished_release,
+    served_release,
+    served_stack,
+)
 from deploy.restore.report import row_report
+from deploy.restore.sealed_keys import artifact_key_ids, require_keys
 from deploy.restore.stack import (
     CREATE_REFUSED,
     DB_SERVICE,
@@ -89,7 +95,9 @@ from deploy.restore.workspace_copy import (
     CopyState,
     CopyUnprovenError,
     WorkspaceCopy,
+    require_still_bound,
     require_unbound,
+    writing_run,
 )
 
 if TYPE_CHECKING:
@@ -101,9 +109,10 @@ if TYPE_CHECKING:
     from deploy.backup.recover import FetchedArtifact, PinnedArtifact
     from deploy.backup.store import ObjectStore
     from deploy.backup.tenant_storage import TenantStorage
+    from deploy.restore.release_state import ServedRelease
     from deploy.restore.stack import RuntimeConfig
 
-LIWAN_MODULE_PREFIX = 'liwan_'
+LIWAN_MODULE_PREFIX = 'liwan_'  # what `read_back` lists of a restored database
 STARTED, PREPARED, FAILED, DRY_RUN = 'started', 'prepared', 'failed', 'dry_run'
 STORAGE_SUFFICIENT = 'sufficient'
 # The stages of a run that are more than one container, as a failure names them.
@@ -179,9 +188,11 @@ def prepare_copy(
     ``read_binding`` and ``bound_databases`` read the published registry again: the tenant's binding, and every database it
     binds. Raises :class:`BackupError` for a refusal, with nothing created or written: :class:`BackupHeldError` while a release
     or ``restore-original`` holds the live database, :class:`ReleaseUnfinishedError` while a release of the host is unfinished or
-    halted, :class:`RestoreBusyError` while another run makes or removes this copy or makes any other on this host, another :class:`NamedRefusalError` with its own code. Also :class:`deploy.s3_client.StorageError` when a store does not
-    answer, and :class:`RestoreTerminated` for a signal, both before anything was created. A failed copy is removed;
-    ``rollback_incomplete`` names what could not be.
+    halted, :class:`RestoreBusyError` while another run makes or removes this copy or makes any other on this host, another
+    :class:`NamedRefusalError` with its own code, among them those of ``release_difference.decide``: an artifact accepted here is one
+    ``upgrade`` accepts from the same release. Also :class:`deploy.s3_client.StorageError` when a store does not answer, and
+    :class:`RestoreTerminated` for a signal, both before anything was created. A failed copy is removed; ``rollback_incomplete``
+    names what could not be.
     """
     live = request.database
     names = CopyNames(live)
@@ -192,10 +203,12 @@ def prepare_copy(
     pin = restore_pin(store, keyring, tenant=request.tenant, database=live, artifact_ref=request.artifact_ref,
                       captured_at=request.captured_at)
     manifest = require_pinned(store, keyring, pin)
-    stack = Stack(request.runtime, runner, container_mark=names.container_mark)
-    with prepare_run(live), terminating_on_signal():
+    copy = WorkspaceCopy(names, Stack(request.runtime, runner, container_mark=names.container_mark), tenant=request.tenant)
+    with terminating_on_signal(), writing_run(copy):
         require_no_unfinished_release()  # under the lock: a release that starts from here on waits before it stops anything
-        run = _Prepare(request, pin, manifest, WorkspaceCopy(names, stack, tenant=request.tenant), store, keyring, read_binding, bound_databases,
+        copy.require_no_other_writer()
+        served = served_release(request.runtime.project_name)
+        run = _Prepare(request, pin, manifest, copy, served, store, keyring, read_binding, bound_databases,
                        as_utc(now), clock, hostname or socket.gethostname())
         return run.dry_run() if request.dry_run else run.run()
 
@@ -203,8 +216,8 @@ def prepare_copy(
 class _Prepare:
     """One run, after the tenant, its binding and the artifact were accepted and the live database is held."""
 
-    def __init__(self, request, pin, manifest, copy, store, keyring, read_binding, bound_databases, started_at, clock, hostname) -> None:
-        self.request, self.pin, self.manifest, self.copy = request, pin, manifest, copy
+    def __init__(self, request, pin, manifest, copy, served: ServedRelease, store, keyring, read_binding, bound_databases, started_at, clock, hostname) -> None:
+        self.request, self.pin, self.manifest, self.copy, self.served = request, pin, manifest, copy, served
         self.store, self.keyring, self.read_binding, self.bound_databases = store, keyring, read_binding, bound_databases
         self.started_at, self.clock, self.hostname = started_at, clock, hostname
         self.live, self.name, self.stack = copy.names.live, copy.names.database, copy.stack
@@ -277,22 +290,20 @@ class _Prepare:
             raise BackupError(message) from error
 
     def require_still_bound(self) -> None:
-        """The registry still binds the tenant to the live database, and the copy's name to nobody."""
-        require(bound_database(self.request.tenant, self.read_binding()) == self.live,
-                f'the registry no longer binds tenant {self.request.tenant} to database {self.live}')
-        require_unbound(self.copy.names, self.bound_databases())
+        require_still_bound(self.copy.names, self.request.tenant, self.read_binding(), self.bound_databases())
 
     def open_artifact(self, work: Path) -> _Opened:
         """Fetch the artifact and rule out what it, the running code or the bucket can refuse."""
+        serving = served_stack(self.stack, self.served)
         fetched, integrity = fetch_and_check(self.store, self.keyring, self.pin, work / 'artifact', database=self.live,
                                              runner=self.stack.runner)
         index = bucket.parse_index((fetched.artifact_dir / CONTENTS_MEMBER).read_bytes())
-        modules = artifact_modules(self.stack, fetched.artifact_dir, work)
-        installed = [name for name in modules.installed if name.startswith(LIWAN_MODULE_PREFIX)]
-        # A module this release added is not in an older artifact: the upgrade of the copy installs it.
-        behind = sorted({*modules.behind, *(set(expected_modules()) - set(installed))})
-        self.state = replace(self.state, upgrade_required=behind)
+        facts = artifact_facts(self.stack, fetched.artifact_dir, work, ai_served=serving.ai is not None)
+        decision = decide(facts, release_facts(self.stack, self.served, facts, serving.ai), ARTIFACT)
+        require_keys(artifact_key_ids(self.stack, fetched.artifact_dir, work), serving.key_ids, ARTIFACT)
+        self.state = replace(self.state, upgrade_required=decision)
         target, missing = self.compare_bucket(fetched.artifact_dir, work, index)
+        installed = sorted(name for name in facts.installed if name.startswith(LIWAN_MODULE_PREFIX))
         return _Opened(fetched, integrity, index, installed, target, missing)
 
     def compare_bucket(self, artifact_dir: Path, work: Path, index: dict[str, str]) -> tuple[bucket.TenantBucket | None, list[str]]:
@@ -456,7 +467,7 @@ class _Prepare:
             'checks': self.checks,
             'counts': dict(self.counts),
             'report': self.report,
-            'upgrade_required': self.state.upgrade_required,
+            'upgrade_required': self.state.upgrade_required and asdict(self.state.upgrade_required),
             'accepted_codes': [],
             'failure': failure,
             'rollback_incomplete': self.problems,

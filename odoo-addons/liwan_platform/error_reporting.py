@@ -20,6 +20,7 @@ from odoo.http import request
 
 from .outbound_scan import withhold_text
 from .secret_mask import mask_access_tokens
+from .sql_error_log import driver_text_cleaner
 
 DSN_ENV = 'LIWAN_SENTRY_DSN'
 ENVIRONMENT_ENV = 'LIWAN_SENTRY_ENVIRONMENT'
@@ -86,11 +87,16 @@ def current_context():
 
 
 def before_send(event, hint):
-    return scrub_event(event, current_context())
+    _exc_type, error, _traceback = hint.get('exc_info') or (None, None, None)
+    return scrub_event(event, current_context(), driver_text_cleaner(error) or str)
 
 
-def scrub_event(event, context):
-    """A new event built from an allow-list: no body, cookie, header, variable, source line, extra or personal value."""
+def scrub_event(event, context, clean_driver_text=str):
+    """A new event built from an allow-list: no body, cookie, header, variable, source line, extra or personal value.
+
+    The SDK reads the exception itself, not the log line, so ``clean_driver_text`` withholds the values of a failed SQL
+    statement here as ``sql_error_log`` does in the log.
+    """
     scrubbed = {field: event[field] for field in KEPT_FIELDS if field in event}
     tags = {'runtime': RUNTIME_TAG}
     if context.dbname:
@@ -111,17 +117,17 @@ def scrub_event(event, context):
     elif 'message' in event:
         scrubbed['message'] = clean_text(event['message'])[:MAX_TEXT_LENGTH]
     if 'exception' in event:
-        scrubbed['exception'] = {'values': [clean_exception(value) for value in event['exception'].get('values', ())]}
+        scrubbed['exception'] = {'values': [clean_exception(value, clean_driver_text) for value in event['exception'].get('values', ())]}
     return scrubbed
 
 
-def clean_exception(exception):
+def clean_exception(exception, clean_driver_text):
     """One exception reduced to its type, cut text, mechanism flags and frames of names and line numbers."""
     cleaned = {}
     if exception.get('type'):
         cleaned['type'] = clean_text(exception['type'])[:MAX_TEXT_LENGTH]
     if exception.get('value'):
-        cleaned['value'] = clean_text(exception['value'])[:MAX_TEXT_LENGTH]
+        cleaned['value'] = clean_text(clean_driver_text(exception['value']))[:MAX_TEXT_LENGTH]
     mechanism = exception.get('mechanism')
     if mechanism:
         cleaned['mechanism'] = {key: mechanism[key] for key in ('type', 'handled') if key in mechanism}

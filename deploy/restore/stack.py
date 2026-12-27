@@ -18,8 +18,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy.backup.capture import RTO_SECONDS
-from deploy.backup.errors import BackupError, StorageInsufficientError, require
-from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE
+from deploy.backup.errors import (
+    BackupError,
+    NamedRefusalError,
+    StorageInsufficientError,
+    require,
+)
+from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,12 +33,13 @@ if TYPE_CHECKING:
 DB_SERVICE = 'db'
 RESTORE_DB_SERVICE = 'restore-db'
 DB_SERVICES = (DB_SERVICE, RESTORE_DB_SERVICE)
+ODOO_SERVICE, AI_SERVICE = 'odoo', 'ai'
 FILESTORE_ROOT = '/var/lib/odoo/filestore'
 RUNTIME_CONFIG_KEYS = frozenset({'schemaVersion', 'projectName', 'composeFile', 'envFile', 'stateDir', 'domainSuffix'})
 PROJECT_NAME_RE = re.compile(r'^liwan-(?:saas|shared)-[a-z0-9-]{3,48}$')
 # Services whose container, in any state that can run, means somebody may be served from, or writing into, the tenant:
 # the shared Odoo picks its databases from `CONNECT` grants, not from the registry, so a disabled tenant is no protection.
-SERVING_SERVICES = ('odoo', 'proxy')
+SERVING_SERVICES = (ODOO_SERVICE, 'proxy')
 COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
 COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
 # Every other container state (running, restarting, paused, created, removing) is one that can run or come back.
@@ -44,6 +50,10 @@ STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
 ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
 RUNTIME_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$ODOO_DB_PASSWORD"; exec "$@"'
+AI_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$AI_DB_PASSWORD"; exec "$@"'
+# The role that owns the schema of the same name in every tenant database; Odoo's role cannot read it.
+AI_ROLE = 'liwan_ai'
+CLIENT_SCRIPTS = {POSTGRES_ADMIN_ROLE: ADMIN_CLIENT_SCRIPT, ODOO_RUNTIME_ROLE: RUNTIME_CLIENT_SCRIPT, AI_ROLE: AI_CLIENT_SCRIPT}
 # What the CREATE of a copy says when the server refused it: no database was made (``create_database_script``).
 CREATE_REFUSED = 'create_refused'
 # The only stderr words that reach a record: what a stage says on purpose, never the text around them.
@@ -69,6 +79,14 @@ class RestoreStageError(BackupError):
     def __init__(self, stage: str, reason: str) -> None:
         super().__init__(f'restore stage {stage} failed: {reason}')
         self.stage, self.reason = stage, reason
+
+
+class CodedRefusalError(NamedRefusalError):
+    """A refusal whose stable word is said where it is raised: one check has many ways to refuse."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.CODE = code
 
 
 @dataclass(frozen=True)
@@ -133,11 +151,13 @@ class Stack:
     def __init__(self, runtime: RuntimeConfig, runner: Callable[..., object], *, container_mark: str) -> None:
         self.runtime, self.runner, self.container_mark = runtime, runner, container_mark
         self.attempt = secrets.token_hex(4)
+        self.passed_on: tuple[int, ...] = ()  # the descriptors every process of this run gets (``lock.helpers_hold``)
 
-    def run(self, argv: list[str], stage: str, *, input: str | None = None, stdin=None, name: str | None = None) -> str:
+    def _finished(self, argv: list[str], stage: str, *, name: str | None, **options):
+        """The finished process of one command; its container ``name`` goes with a command that does not finish."""
         try:
-            done = self.runner(argv, input=input, stdin=stdin, capture_output=True, text=True, check=False,
-                               shell=False, timeout=STAGE_TIMEOUT_SECONDS)
+            return self.runner(argv, text=True, check=False, shell=False, timeout=STAGE_TIMEOUT_SECONDS,
+                               pass_fds=self.passed_on, **options)
         except subprocess.TimeoutExpired:
             self.remove_container(name)
             raise RestoreStageError(stage, 'timeout') from None
@@ -147,10 +167,21 @@ class Stack:
             # A termination signal: the compose client dies with the run, but its named container would keep writing.
             self.remove_container(name)
             raise
+
+    def run(self, argv: list[str], stage: str, *, input: str | None = None, stdin=None, name: str | None = None) -> str:
+        done = self._finished(argv, stage, name=name, input=input, stdin=stdin, capture_output=True)
         if done.returncode != 0:
             words = [word for word in REFUSAL_WORDS if word in (getattr(done, 'stderr', '') or '')]
             raise RestoreStageError(stage, words[0] if words else f'exit_{done.returncode}')
         return done.stdout or ''
+
+    def run_logged(self, argv: list[str], stage: str, *, input: str | None = None, name: str | None = None) -> tuple[int, str]:
+        """The exit code of one command and all it said, stdout and stderr in one: Odoo writes its log to stderr."""
+        done = self._finished(argv, stage, name=name, input=input, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return done.returncode, done.stdout or ''
+
+    def container_name(self, stage: str) -> str:
+        return f'{self.runtime.project_name}{self.container_mark}{self.attempt}-{stage}'
 
     def remove_container(self, name: str | None) -> None:
         """Force-remove the named stage container; best effort, the container is usually gone already."""
@@ -163,7 +194,7 @@ class Stack:
         """One ``compose run`` container. Its name carries the caller's mark, by which other jobs and a release tell what it is:
         they wait for a container marked ``-effect-`` and for no other.
         """
-        name = f'{self.runtime.project_name}{self.container_mark}{self.attempt}-{stage}'
+        name = self.container_name(stage)
         argv = [*self.runtime.compose(), 'run', '--rm', '--no-deps', '-T', '--name', name,
                 '--entrypoint', entrypoint, service, *command]
         return self.run(argv, stage, input=input, stdin=stdin, name=name)
@@ -172,12 +203,11 @@ class Stack:
         return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', script, 'liwan-restore', database], stdin=stdin)
 
     def odoo_script(self, stage: str, script: str, *, input: str | None = None, stdin=None) -> str:
-        return self.helper('odoo', stage, '/opt/venv/bin/python', ['-c', script], input=input, stdin=stdin)
+        return self.helper(ODOO_SERVICE, stage, '/opt/venv/bin/python', ['-c', script], input=input, stdin=stdin)
 
     def psql(self, stage: str, role: str, database: str, sql: str) -> str:
-        client = ADMIN_CLIENT_SCRIPT if role == POSTGRES_ADMIN_ROLE else RUNTIME_CLIENT_SCRIPT
         argv = ['psql', '-h', DB_SERVICE, '-U', role, '-d', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]
-        return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', client, 'sh', *argv])
+        return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', CLIENT_SCRIPTS[role], 'sh', *argv])
 
     def containers(self) -> list[tuple[str, str, str]]:
         """``(name, compose service, state)`` of every container of the project, in any state."""

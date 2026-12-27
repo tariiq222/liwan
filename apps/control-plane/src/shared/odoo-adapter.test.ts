@@ -6,7 +6,9 @@ import type { SharedJob } from '@liwan/commercial-contracts/shared'
 import type { CaptureJob } from './job-worker.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openEffectChannel } from './effect-channel.js'
+import { foundingDigest, type FoundingPayload } from './founding-payload.js'
 import { createOdooAdapter } from './odoo-adapter.js'
+import { bindJob, businessKey, payloadDigest } from './provisioning.js'
 
 vi.mock('./effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
 
@@ -51,6 +53,48 @@ it('stops an effect that says nothing for half an hour, under its own code', asy
   await vi.advanceTimersByTimeAsync(31 * MINUTE)
   expect(await result).toEqual({ state: 'unknown' })
   expect(failed).toHaveBeenCalledWith(Error('shared_effect_timeout'))
+})
+
+describe('a provision', () => {
+  const id = 'ad03d956-efef-4f80-baf3-9c23ea46e945'
+  const founding: FoundingPayload = { supportAccount: { name: 'فريق ليوان', login: 'team@liwan.test' }, profile: { city: 'الرياض' } }
+  const jobOf = (foundingSha256?: string) => bindJob({ schemaVersion: 1, requestId: id, binding: { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1 }, operation: 'provision',
+    catalog: { version: 'v1', tier: 'core', sourceSha256: 'a'.repeat(64) }, policy: { schema_version: 1, channel: 'control_plane', modules: ['liwan_core'], features: { 'users.limit': 1, 'storage.limit_mb': 1 } }, ...(foundingSha256 ? { foundingSha256 } : {}) })
+  /** The request each action sends for a job and the payload its row holds; the effect is stopped at once. */
+  async function sent(job: SharedJob, stored: FoundingPayload | null) {
+    vi.mocked(openEffectChannel).mockClear()
+    const row = { admin_name: 'A', admin_login: 'a@example.test', host: 'a.local.test', issuer: 'vendor', actor_uid: 7, request_id: id, control_tenant_id: id, founding: stored, name: 'Company' }
+    const pool = { query: async () => ({ rowCount: 1, rows: [row] }) } as unknown as Pool
+    const adapter = createOdooAdapter(pool, { sharedRuntimeConfigPath: join(root, 'config.json'), tenantRegistryPath: join(root, 'registry.json') } as Parameters<typeof createOdooAdapter>[1], new AbortController().signal)
+    const errors: unknown[] = []
+    const observed = adapter.observe(job, error => { errors.push(error) })
+    await vi.advanceTimersByTimeAsync(0)
+    if (vi.mocked(openEffectChannel).mock.calls.length) channel.onClose(null)
+    expect(await observed).toEqual({ state: 'unknown' })
+    const applied = adapter.applyFenced({ job, attemptId: id, fence: 1, assertOwned: async () => {} }).catch((error: unknown) => { errors.push(error) })
+    await vi.advanceTimersByTimeAsync(0)
+    if (vi.mocked(openEffectChannel).mock.calls.length) channel.onClose(null)
+    await applied
+    return { requests: vi.mocked(openEffectChannel).mock.calls.map(([input]) => input.request), errors }
+  }
+
+  it('sends the stored payload, the same one, with observe and apply', async () => {
+    const { requests } = await sent(jobOf(foundingDigest(founding)), founding)
+    expect(requests).toMatchObject([{ action: 'observe', founding }, { action: 'apply', founding }])
+  })
+
+  it('without a payload sends the bytes it sent before founding existed', async () => {
+    const job = jobOf()
+    const { requests } = await sent(job, null)
+    const common = { job, businessKey: businessKey(job), payloadDigest: payloadDigest(job), admin: { name: 'A', login: 'a@example.test' }, companyName: 'Company', host: 'a.local.test', controlTenantId: id }
+    expect(requests.map(request => JSON.stringify(request))).toEqual([JSON.stringify({ action: 'observe', ...common }), JSON.stringify({ action: 'apply', ...common, attemptId: id, fence: 1 })])
+  })
+
+  it.each<[string, string | undefined, FoundingPayload | null]>([['a digest and no stored payload', 'b'.repeat(64), null], ['the digest of another payload', 'b'.repeat(64), founding], ['no digest beside a stored payload', undefined, founding]])('with %s is refused before the gate is called', async (_name, digest, stored) => {
+    const { requests, errors } = await sent(jobOf(digest), stored)
+    expect(requests).toEqual([])
+    expect(errors).toEqual([Error('shared_job_identity_corrupt'), Error('shared_job_identity_corrupt')])
+  })
 })
 
 describe('an on-demand backup', () => {

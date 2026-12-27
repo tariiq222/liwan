@@ -118,6 +118,7 @@ def check_sealed_declarations(env):
         ('liwan.integration.endpoint', 'secret_current_enc'),
         ('liwan.integration.endpoint', 'secret_previous_enc'),
         ('liwan.integration.secret', 'value_enc'),
+        ('liwan.payments.statement', 'token_enc'),
         ('payment.provider', 'liwan_paymob_secret_key_enc'),
         ('payment.provider', 'liwan_paymob_hmac_key_enc'),
         ('payment.provider', 'liwan_paymob_api_key_enc'),

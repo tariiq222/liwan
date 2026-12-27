@@ -34,14 +34,14 @@ def parse_guest_start(payload, settings, now):
     return parse_start(payload['start'], settings, now)
 
 
-def parse_guest_cancel(payload, settings):
+def parse_guest_cancel(payload, *, required):
     """The ``reason_id`` of a cancel body (after ``reject_unknown_fields``) as an id or None.
 
-    The company's ``cancel_reason_required`` binds this route too: with it on, a cancel that names no reason is refused.
+    When ``required`` is true, a cancel that names no reason is refused.
     """
     reason_id = payload.get('reason_id')
     if reason_id is None:
-        if settings['cancel_reason_required']:
+        if required:
             raise ApiError(422, 'invalid', 'field is required', field='reason_id')
         return {'reason_id': None}
     return {'reason_id': parse_positive_int(reason_id, 'reason_id')}
@@ -59,17 +59,17 @@ def awaits_confirmation(booking):
     return booking.state == 'scheduled' and not booking._liwan_confirms_on_schedule()
 
 
-def dump_guest_booking(booking, settings, cancel_reasons, now):
+def dump_guest_booking(booking, settings, cancel_reasons, now, *, cancel_reason_required):
     """The requester's view of the booking; ``booking`` is elevated, so everything shown is listed here.
 
     ``now`` is a naive UTC datetime. ``first_bookable_date`` and ``last_bookable_date`` are the calendar days of the
     type that a slots request may name, and ``awaits_confirmation`` whether the page should offer the confirm action.
-    ``cancel_reasons`` is the company's active cancel-reason list (``{id, name}``), shown while the company requires one
-    and empty otherwise; ``cancel_reason_required`` says whether a cancel must name one of them.
+    ``cancel_reasons`` is the company's active cancel-reason list (``{id, name}``), shown while ``cancel_reason_required``
+    is true and empty otherwise; ``cancel_reason_required`` says whether a cancel must name one of them.
     """
     requester = booking.partner_ids[:1]
     aware_now = now.replace(tzinfo=UTC)
-    requires_reason = bool(settings['cancel_reason_required'])
+    requires_reason = bool(cancel_reason_required)
     booking_type = booking.type_id
     company = booking_type.company_id
     return {

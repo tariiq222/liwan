@@ -6,7 +6,7 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 
 | Module | Purpose |
 |---|---|
-| `odoo_effect.py` | Provision one scratch Odoo database from a catalog solution and read it back. The database is a copy of the release's sealed tenant template (`deploy/release/tenant_template.py`, described in `deploy/release/README.md`), built first when it is missing; the copy gets its own `database.secret` and `database.uuid` before the policy is applied. |
+| `odoo_effect.py` | Provision one scratch Odoo database from a catalog solution and read it back. The database is a copy of the release's sealed tenant template (`deploy/release/tenant_template.py`, described in `deploy/release/README.md`), built first when it is missing; the copy gets its own `database.secret` and `database.uuid` before the policy is applied. A request may carry a founding payload (below). |
 | `odoo_backup.py` | Back up and restore one tenant database and filestore. A backup is the one `deploy.backup.capture()` run while the shared Odoo keeps serving: one `candidate` artifact in the backup's own store at `<stateDir>/backups/<backupId>/store/`, beside `reservation.json`. The effect only supplies the compose transports (dump and table listings through `db`, the referenced files through `odoo`). No constant limits the size of a workspace or the time of a stage: a stream is bounded by the sizes the source or the authenticated manifest states and by the free disk, and is stopped when nothing has moved for 20 minutes (`deploy/OPERATIONS.md`, "Size, disk and time"). `reconcile` removes the plaintext directory a killed attempt left. A finished restore leaves its receipt at `<stateDir>/restore-effects/<requestId>.complete`: the identity of the approved restore (approval, backup, job digest, manifest digest, target database) and the inventory of the restored target, one row per attachment, so the receipt grows with the workspace and no reader limits its size. `subscription_effect.py` uses the restored target only when the whole receipt parses and its identity equals the request's. |
 | `subscription_effect.py` | Observe and reconfigure a tenant against its subscription (no module install). |
 | `admin_password_effect.py` | Set the tenant administrator password for one accepted invitation. |
@@ -20,6 +20,27 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 | `effect_schema.py` | The gate's per-effect request schemas: allowed keys, exact types, strict identifier patterns. |
 | `scratch_effect.py` | Scratch-only driver used by the plans acceptance test. |
 | `catalog_source.py` | Re-export of the registered catalog source resolver from `tools/liwan_cli`. |
+
+## Founding payload of a provision
+
+`odoo_effect` takes an optional top-level `founding` object: `supportAccount` (`name`, `login`), and optionally `profile` (company
+profile fields) and `logo` (`contentType`, `dataBase64`). `effect_schema.py` owns the fields and their limits.
+
+- `job.foundingSha256` is present exactly when `founding` is: the SHA-256 of its canonical JSON (UTF-8, sorted keys, separators `,` and
+  `:`, no ASCII escaping). The effect recomputes it before the first permit. `test_odoo_effect.FoundingTests` holds a fixture with its
+  digest that the control plane must reproduce.
+- `observe` needs the same `founding` as `apply`: the digest is part of the job, and a job with the digest and no payload is refused. The
+  control plane therefore keeps the payload, logo included, until its last observation of the provision.
+- The `admin` stage creates the team account (`_liwan_ensure_support_account`) and writes the profile and logo
+  (`_liwan_apply_founding`) in the transaction that writes the administrator. The values travel only on the standard input of that
+  shell. The observation checks the account's state and carries no founding value.
+- A profile value or logo that Odoo refuses is skipped and does not fail the job. The result of `apply`, the `.complete` file and a verified
+  observation then list its name in `foundingSkipped` (names from `FOUNDING_SKIPPABLE`, never a value; an empty list when nothing was
+  skipped).
+- A payload the schema refuses (an unknown key, a wrong type or size, a control character, a team login equal to the administrator's)
+  refuses the whole request before anything is reserved.
+
+Without `founding` the workspace has no team account, and the result and the `.complete` file have no `foundingSkipped`.
 
 ## On-demand tenant backup: known limit
 
@@ -107,9 +128,9 @@ worker needs no docker access. systemd starts it per socket connection as the `l
 tests spawn it with `--scope` and their own stdin and stdout. Wire protocol, JSON lines on stdin and stdout:
 
 - in line 1 `{"effect": "<module name>"}` from the fixed map of the effects (`EFFECTS` in `effect_gate.py`); in line 2 the request (at most 65536
-  bytes, no `config` field, matching the effect's schema in `effect_schema.py`: only the keys the control plane sends,
+  bytes, 1 MiB for `odoo_effect`, whose founding payload may hold a logo; no `config` field, matching the effect's schema in `effect_schema.py`: only the keys the control plane sends,
   exact types and sizes, a strict full-match pattern for every identifier, and no `/`, backslash, NUL or `.`/`..`
-  value outside the named free-text fields (names, logins, the password, the issuer) and the data-only
+  value outside the named free-text fields (names, logins, the password, the issuer, the founding profile), the founding logo and the data-only
   `compiler_version`, which is an integer or an ASCII label of at most 64 characters with at most one `/` and
   every `/`-separated part starting with a letter or digit; anything else is `request_invalid`
   and no effect starts). The gate adds `config` from the file named by its own `LIWAN_SHARED_RUNTIME_CONFIG`, except in the `backup` scope,

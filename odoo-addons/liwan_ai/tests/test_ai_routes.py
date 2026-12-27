@@ -100,6 +100,7 @@ class TestAiToolsRoute(AiProbe, LiwanApiCase):
 
     def test_ai_disabled_answers_feature_not_included(self):
         self.granted = {READ_CAP}
+        self._set_limit('ai.knowledge', False)
         self._set_limit('ai.enabled', False)
         profile = self.env.ref('liwan_platform.tenant_profile')
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({

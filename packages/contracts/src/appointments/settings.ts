@@ -63,5 +63,6 @@ export const AppointmentSettingsPatchSchema = z.object({
   revision: z.number().int().nonnegative(),
 }).partial().required({ revision: true }).strict()
 
+export type AppointmentFieldRequirement = z.infer<typeof AppointmentFieldRequirementSchema>
 export type AppointmentSettings = z.infer<typeof AppointmentSettingsSchema>
 export type AppointmentSettingsPatch = z.infer<typeof AppointmentSettingsPatchSchema>

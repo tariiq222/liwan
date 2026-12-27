@@ -141,6 +141,9 @@ Unmerged branches and local lanes are not tracked here; check live state with
   settings managers in the bell when AI usage reaches 80% of a limit.
 - `odoo-addons/liwan_integrations_notify` (bridge, rank 5, `auto_install` on `liwan_integrations_sa` and `liwan_notify`) tells the
   integrations managers in the bell when an outbound event endpoint is disabled after repeated failures.
+- `odoo-addons/liwan_payments_notify` (bridge, rank 5, `auto_install` on `liwan_payments` and `liwan_notify`) mails the customer the
+  invoice issued for an online payment through `liwan.mail.send`, and tells the readers of online orders in the bell when
+  that customer has no address. Its contract is `odoo-addons/liwan_payments_notify/README.md`.
 - `odoo-addons/liwan_hr` owns the HR directory, departments, HR-specific
   serializers/controllers, `/api/v1/hr/*` (employee ids are
   `hr.employee` ids), and the `hr.*` capabilities, their groups and the
@@ -150,7 +153,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   account when an employee is archived (the foundation account routes `/api/v1/admin/users` know no HR);
   the employee and department documents context of `/api/v1/document-contexts` over
   `liwan_document_service`; and leave approval on the central workflow of `liwan_approval_service`.
-  Leave routes check the HR feature and the acting user's rights, review notifications link to the HR
+  Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
   form to edit and republish the process. Submitting a leave whose stage uses the HR leave officers
@@ -180,7 +183,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   under `/sales` in `apps/web`, its settings at `/settings/apps/sales`; its AI agent and tool are registered
   inside `liwan_sales` itself. It also owns the billing plan `liwan.sales.billing` of a confirmed staff order (the
   invoiceable quantity, the room for a down payment and the open receivables, read under the order's row lock), which serves
-  the finance bridge's invoice route and stock's gateway settlement hook `payment.transaction._invoice_sale_orders`. It also
+  the finance bridge's invoice route and the settlement hook of `liwan_payments` `payment.transaction._liwan_make_order_invoices`. It also
   owns whether a staff quotation asks to be paid before it becomes an order: the
   tenant's default (`payment_to_confirm`, `prepayment_percent` on `liwan.sales.settings`), the per-quotation choice kept
   in stock's `require_payment` and `prepayment_percent`, the `payment` of the staff and public wire shapes, the pay note
@@ -200,8 +203,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
-  the shared service `liwan_customers` (the customer behind a number: its link and its read gate) and stock
-  `phone_validation` (the one phone normaliser), and on no other application. It owns the call record
+  the shared services `liwan_customers` (the phone normaliser and the one customer behind a number: its match, its link
+  and its read gate) and `liwan_notify`, and on no other application. It owns the call record
   `liwan.telephony.call` (one row per Asterisk `linkedid` across the tenant, `unique(linkedid)`, because one pbx serves the tenant; the state and
   the recording state only move one way and a final value is final), extensions, lines and their numbers, the
   recording-listening audit, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
@@ -321,8 +324,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   It posts through the finance posting gate with the kinds `expense_entry` and `expense_payment`, defines no model
   of its own and uses no `sudo()`. The claimant never posts or pays their own claim, and the holder of a custody
   never issues, takes back or closes it.
-- `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared service
-  `liwan_payments` and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
+- `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared services
+  `liwan_payments` and `liwan_notify` (vendor support follows no record) and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
   payment (in full or a deposit) and the product that sells it; a booking of a paying type is held by an online
   order of `liwan.payments.service`, which the engine keeps `scheduled` until the order is paid, then `confirmed`;
   an unpaid order that expires cancels the booking and frees its slot.
@@ -349,7 +352,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   order approval through `liwan_approval_service`, one-step receiving on confirmed orders, the bilingual order PDF
   (`/api/v1/purchase/orders/<id>/pdf`), `purchase.enabled` (shipped inside the Finance tier in
   `deploy/catalog/solutions/platform_v5.json` with no separate price of its own), the five `purchase.*` capabilities
-  and three built-in roles (`purchase_buyer`, `purchase_receiver`, `purchase_manager`), per-company record rules in
+  and three built-in roles (`purchase_buyer`, `purchase_receiver`, `purchase_manager`; the manager also holds
+  `customers.read` and `customers.manage` to add, edit and archive vendors and customers), per-company record rules in
   `security/purchase_rules.xml`, and tenant settings (`order_approval`, `order_threshold`, `receipt_mode`) with sector
   presets. Pages live under `/purchase`, settings at `/settings/apps/purchase`, contracts in
   `packages/contracts/src/purchase`. It has no `sudo()`.
@@ -420,6 +424,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   customer in the privacy export and erase: online orders and their lines (kept), payment transactions (the payer's
   copy of the name, e-mail, phone and address is cleared) and saved payment tokens (archived and neutralised), plus the
   access rows the two privacy capabilities need on those models.
+- `odoo-addons/liwan_integrations_customers` (bridge, rank 5, `auto_install` on the shared services
+  `liwan_integrations_sa` and `liwan_customers`, which are both rank 3 and may not depend on each other) owns what stored
+  outbound integration events hold about a customer in the privacy export and erase: the event keeps its id and sequence
+  with its personal values replaced (a pending one is still sent), the export lists events without their bodies, and
+  copies already delivered to connected systems are not erased.
 - `packages/contracts/src/<namespace>` holds the Zod wire contracts (current namespaces: `access`, `ai`,
   `appointments`, `auth`, `chat`, `common`, `crm`, `customers`, `documents`, `finance`, `helpdesk`, `hr`,
   `inbox`, `integrations`, `inventory`, `mail`, `maintenance`, `meetings`, `operations`, `payments`, `pmo`, `products`,

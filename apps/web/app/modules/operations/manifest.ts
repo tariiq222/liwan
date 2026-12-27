@@ -15,6 +15,7 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'operations', labelKey: 'operations.title', icon: 'i-lucide-workflow', to: '/settings/apps/operations/processes',
+    domain: 'work-projects', tint: 'indigo',
     parts: [{ id: 'processes', labelKey: 'operations.nav.processes', icon: 'i-lucide-workflow', capability: 'operations.processes.manage' }],
   },
   contextLinks: () => [

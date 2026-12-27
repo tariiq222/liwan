@@ -39,6 +39,9 @@ class CrmLeadIntake(models.Model):
     _description = 'CRM lead intake'
     _liwan_scope = 'company'
     _order = 'name, id'
+    # Its new leads go to this person, who then reads them whatever the visibility.
+    _liwan_approval_fields = frozenset({'user_id'})
+    _liwan_approval_open = {'active': 'A disabled intake takes no lead, so it gives none to anybody.'}
 
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True, ondelete='cascade',
@@ -94,6 +97,11 @@ class CrmLeadIntake(models.Model):
         if 'company_id' in vals and any(vals['company_id'] != intake.company_id.id for intake in self):
             raise UserError(self.env._('The company of an intake is fixed at create.'))
         return super().write(vals)
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Only an intake that already has an owner is fenced: naming its first one stays part of the setup."""
+        held = self.browse() if vals is None and not deleted else self.filtered('user_id')
+        super(CrmLeadIntake, held)._liwan_fence_approvals(vals, deleted=deleted)
 
     # --- the Turnstile connection ---
 

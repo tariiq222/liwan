@@ -18,7 +18,9 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
 from odoo.addons.liwan_telephony.models.privacy_hooks import (
     CALL_KEY,
     OWNER,
+    SHARED_CALL_KEY,
     call_domain,
+    unlinked_call_domains,
 )
 from odoo.addons.liwan_telephony.models.telephony_call import RETENTION_CRON
 from odoo.addons.liwan_telephony.models.telephony_cron import (
@@ -207,6 +209,99 @@ class TestTelephonyPrivacy(LiwanTelephonyCase):
             self.customer.with_context(active_test=False).name,
             core_hooks.ERASED_NAME % self.customer.id,
         )
+
+    def second_holder(self, **values):
+        """Another customer with the number of ``customer``."""
+        return self.env['res.partner'].create({
+            'name': 'Second Holder', 'phone': CUSTOMER_PHONE, 'liwan_party': True, **values,
+        })
+
+    def preview_items(self, customer, service=None):
+        # An abstract model's recordset is empty, so it is compared with None and never tested for truth.
+        preview = (self.service if service is None else service)._liwan_erase_preview(customer.id)
+        self.assertEqual(preview['incomplete'], [])
+        return preview, {item['key']: item for item in preview['items']}
+
+    def test_the_unlinked_calls_of_a_shared_number_are_neither_exported_nor_erased(self):
+        holder = self.second_holder()
+        preview, items = self.preview_items(self.customer)
+        self.assertEqual((items[CALL_KEY]['action'], items[CALL_KEY]['count']), ('erase', 2))
+        self.assertEqual(items[SHARED_CALL_KEY], {
+            'key': SHARED_CALL_KEY, 'owner': OWNER, 'action': 'retain', 'count': 1, 'complete': True,
+        })
+        self.assertIn(SHARED_CALL_KEY, preview['not_covered'])
+        content, _filename, _logged = self.service._liwan_export(self.customer.id, 'Access request')
+        rows = list(openpyxl.load_workbook(io.BytesIO(content))['Telephony calls'].values)[1:]
+        self.assertEqual({row[1] for row in rows}, {self.linked_call.linkedid, self.child_unlinked_call.linkedid})
+        _logged, counts = self.service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'PDPL erasure')
+        self.assertEqual(counts[CALL_KEY], 2)
+        self.env.invalidate_all()
+        self.assertFalse(self.linked_call.remote_number)
+        self.assertEqual(
+            (self.unlinked_call.remote_number, self.unlinked_call.anonymised_at), (CUSTOMER_PHONE, False))
+        # The erased customer has no number any more, so the call is the other holder's.
+        _preview, items = self.preview_items(holder)
+        self.assertEqual(items[CALL_KEY]['count'], 1)
+        self.assertNotIn(SHARED_CALL_KEY, items)
+
+    def test_the_calls_are_the_customers_again_once_the_other_holder_is_erased(self):
+        holder = self.second_holder()
+        preview, items = self.preview_items(holder)
+        self.assertEqual((items[CALL_KEY]['count'], items[SHARED_CALL_KEY]['count']), (0, 1))
+        self.service._liwan_erase(holder.id, preview['token'], holder.name, 'PDPL erasure')
+        preview, items = self.preview_items(self.customer)
+        self.assertEqual(items[CALL_KEY]['count'], 3)
+        self.assertNotIn(SHARED_CALL_KEY, items)
+        self.service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'PDPL erasure')
+        self.assertFalse(self.unlinked_call.remote_number)
+
+    def test_an_archived_holder_counts_until_its_number_changes(self):
+        holder = self.second_holder(active=False)
+        self.assertEqual(self.preview_items(self.customer)[1][SHARED_CALL_KEY]['count'], 1)
+        holder.phone = OTHER_PHONE
+        items = self.preview_items(self.customer)[1]
+        self.assertEqual(items[CALL_KEY]['count'], 3)
+        self.assertNotIn(SHARED_CALL_KEY, items)
+
+    def test_a_holder_of_another_company_shares_only_that_companys_calls(self):
+        branch = self.env['res.company'].create({'name': 'Holder Branch'})
+        self.second_holder(company_id=branch.id)
+        Call = self.env['liwan.telephony.call']
+        branch_call = Call.with_company(branch).create({
+            'linkedid': '1764500004.1', 'direction': 'in', 'state': 'ended',
+            'remote_number': CUSTOMER_PHONE, 'company_id': branch.id,
+        })
+        own, shared = unlinked_call_domains(self.customer)
+        self.assertEqual((Call.search(own), Call.search(shared)), (self.unlinked_call, branch_call))
+
+    def test_a_number_only_the_family_shares_is_the_familys(self):
+        self.second_holder(parent_id=self.customer.id)
+        items = self.preview_items(self.customer)[1]
+        self.assertEqual(items[CALL_KEY]['count'], 3)
+        self.assertNotIn(SHARED_CALL_KEY, items)
+
+    def test_a_caller_without_the_whole_log_is_told_that_shared_calls_stay(self):
+        """They get no count, because theirs would be partial, and the erase is not refused for those calls."""
+        first = self.second_holder(name='First Holder', phone='+966507778899')
+        self.second_holder(phone='+966507778899')
+        plain = self.plain_admin('telephony_privacy_shared')
+        self.env['liwan.access.service']._liwan_replace_assignments(plain, [
+            {'role_id': self.env.ref(role).id, 'company_id': self.company.id}
+            for role in ('liwan_core.role_system_admin', 'liwan_core.role_employee')
+        ])
+        Call = self.env['liwan.telephony.call']
+        own, other = Call.create([
+            {'linkedid': f'1764500005.{index}', 'direction': 'in', 'state': 'ended', 'remote_number': '+966507778899',
+             'user_id': user.id}
+            for index, user in enumerate((plain, self.manager))
+        ])
+        self.assertEqual(Call.with_user(plain).search([('id', 'in', (own | other).ids)]), own)
+        service = self.env['liwan.customers.privacy.service'].with_user(plain)
+        preview, items = self.preview_items(first, service)
+        self.assertNotIn(SHARED_CALL_KEY, items)
+        self.assertIn(SHARED_CALL_KEY, preview['not_covered'])
+        service._liwan_erase(first.id, preview['token'], 'First Holder', 'Request')
+        self.assertEqual(set((own | other).mapped('remote_number')), {'+966507778899'})
 
     def test_caller_without_read_all_sees_incomplete_preview_and_is_refused(self):
         plain = self.plain_admin('telephony_privacy_plain')

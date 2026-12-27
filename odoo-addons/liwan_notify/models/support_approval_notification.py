@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The bell rows the tenant's administrators get about the vendor support account.
 
-It changed an approval setting, which it may only while the customer allows it, or it archived an employee whose account
-stays open until an administrator acts. The platform's own kinds, so they have no feature key. The recipients administer
+It changed an approval setting, which it may only while the customer allows it, it archived an employee whose account
+stays open until an administrator acts, or an upgrade took it off work that nobody in the company can take over. The platform's own kinds, so they have no feature key. The recipients administer
 access in the tenant's root company, whichever company support works in, and the rows stay listed while they do.
 """
 from odoo import api, fields, models
@@ -12,11 +12,13 @@ from odoo.addons.liwan_api.serializers.common import iso
 
 APPROVALS_KIND = 'support.approval_settings_changed'
 ACCOUNT_KIND = 'employee.archived_access_kept'
+UNOWNED_KIND = 'support.work_unowned'
 COMPANY_MODEL = 'res.company'
 ADMINISTRATION = 'access.users.assign_roles'
 BODIES = {
     APPROVALS_KIND: 'غيّر حساب دعم المورّد إعدادًا يخص الاعتماد أو الصلاحيات في منشأتك. التفاصيل في سجل الوصول.',
     ACCOUNT_KIND: 'أرشف حساب دعم المورّد موظفًا وبقي حسابه مفتوحًا. راجع سجل الوصول وعطّل الحساب إن لم يعد له حاجة.',
+    UNOWNED_KIND: 'سُحب حساب دعم المورّد من أعمال في منشأتك ولا يوجد من يتولاها. امنح أحد الموظفين صلاحية إسنادها.',
 }
 
 
@@ -27,8 +29,9 @@ class LiwanNotifySupportMessage(models.Model):
         selection_add=[
             (APPROVALS_KIND, 'Support changed an approval setting'),
             (ACCOUNT_KIND, 'Support archived an employee whose account stays open'),
+            (UNOWNED_KIND, 'Support left work nobody can take over'),
         ],
-        ondelete={APPROVALS_KIND: 'cascade', ACCOUNT_KIND: 'cascade'},
+        ondelete=dict.fromkeys(BODIES, 'cascade'),
     )
 
 
@@ -80,15 +83,16 @@ class LiwanNotifySupportService(models.AbstractModel):
         self._liwan_tell_root_administrators(ACCOUNT_KIND)
 
     @api.model
-    def _liwan_tell_root_administrators(self, kind):
-        """One row of KIND per administrator and request: a form that changes several settings rings once."""
+    def _liwan_tell_root_administrators(self, kind, body=None):
+        """One row of KIND per administrator and request: a form that changes several settings rings once. BODY replaces the
+        text of the kind."""
         notify = self.env['liwan.notify.service']
         root = self._liwan_policy_company()
         for user in self._liwan_root_administrators():
             key = f'{kind}:{self.env.cr.now().isoformat()}:{user.id}'
             # Only the recipient reads their own bell rows; the lookup of the acting account would find nothing.
             if not notify.with_env(user.env)._liwan_key_taken(key):
-                notify._liwan_deliver(COMPANY_MODEL, root.id, kind, user.partner_id, BODIES[kind], key=key)
+                notify._liwan_deliver(COMPANY_MODEL, root.id, kind, user.partner_id, body or BODIES[kind], key=key)
 
     @api.model
     def _liwan_administers_root(self, user):

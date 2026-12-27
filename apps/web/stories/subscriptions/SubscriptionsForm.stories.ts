@@ -24,4 +24,5 @@ type Story = StoryObj<typeof meta>
 export const New: Story = { name: 'اشتراك جديد' }
 export const CustomerRefused: Story = { name: 'عميل غير صالح', parameters: refuse(422, { code: 'invalid', message: 'bad', field: 'customer_id' }) }
 export const HasLiveSubscription: Story = { name: 'لعميل اشتراك قائم', parameters: refuse(409, { code: 'conflict', message: 'live', details: { reason: 'customer_has_live_subscription' } }) }
+export const WorkspaceAddressRefused: Story = { name: 'عنوان مساحة عمل مرفوض', parameters: refuse(422, { code: 'invalid', message: 'bad', field: 'workspace_slug' }) }
 export const ProductWithoutCode: Story = { name: 'منتج بلا رمز', parameters: refuse(422, { code: 'invalid', message: 'code', field: 'lines', details: { reason: 'product_code_missing' } }) }

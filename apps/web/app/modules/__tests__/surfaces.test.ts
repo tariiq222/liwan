@@ -1,3 +1,4 @@
+import { canUse } from '../registry'
 import { describe, expect, it } from 'vitest'
 import { activeManifests, withManifests } from '../manifests'
 import { bellKindFor, coreCounts, manifestRoutePrefixes, recordLinkFor, recordPickerFor, routeScopeOf, searchProviders } from '../surfaces'
@@ -26,6 +27,11 @@ const sales: AppManifest = {
 }
 
 describe('manifest search providers', () => {
+  it('preserves the helpdesk server total so the search palette can fetch the next page', async () => {
+    const provider = searchProviders().find(item => item.id === 'helpdesk.tickets')!
+    const api = (async () => ({ items: [{ id: 7, number: 'HD-7', subject: 'Help', stage: { name: 'New' } }], total: 25 })) as unknown as AppSearchApi
+    expect(await provider.search(api, 'help', 10)).toEqual({ rows: [{ id: 7, label: 'HD-7 · Help', to: '/helpdesk/7', caption: 'New' }], total: 25 })
+  })
   it('lists PMO projects then tasks, then finance partners and invoices, then CRM opportunities, then support tickets, in rail order', () => {
     expect(searchProviders().map(p => p.id)).toEqual(['pmo-projects', 'pmo-tasks', 'finance-partners', 'finance-invoices', 'crm-opportunities', 'helpdesk.tickets'])
   })
@@ -54,6 +60,9 @@ describe('manifest search providers', () => {
 })
 
 describe('manifest bell kinds', () => {
+  it.each(['access.users.assign_roles', 'tenant.export'])('keeps the platform bell open for a %s recipient without app permissions', (capability) => {
+    withManifests([], () => expect(canUse({ capabilities: [capability] }, 'liwan.notifications')).toBe(true))
+  })
   it('routes today\'s kinds', () => {
     expect(bellKindFor('comment')?.href({ task_id: 44 })).toBe('/tasks/44')
     expect(bellKindFor('meeting_invite')?.href({ meeting_id: 7 })).toBe('/meetings/7')
@@ -76,6 +85,7 @@ describe('manifest bell kinds', () => {
     for (const kind of ['support.approval_settings_changed', 'employee.archived_access_kept']) {
       expect(bellKindFor(kind)?.href({ id: 1 })).toBe('/settings/team/access-log')
     }
+    expect(bellKindFor('support.work_unowned')?.href({ id: 1 })).toBe('/settings/team')
     withManifests([], () => expect(bellKindFor('storage.limit_warning')?.href({})).toBe('/subscription/change'))
   })
   it('resolves a fake application kind href and title', () => {
@@ -93,12 +103,13 @@ describe('manifest core counts', () => {
     // sidebar's core row and the phone tab bar (meetings moved out of the core row on 2026-11-25).
     expect(coreCounts().map(entry => entry.id).sort()).toEqual(['chat', 'tasks'])
     for (const entry of coreCounts()) {
-      expect(typeof entry.count).toBe('function')
+      expect(typeof entry.load).toBe('function')
+      expect(typeof entry.select).toBe('function')
       expect(entry.to).toMatch(/^\//)
     }
   })
   it('finds a count a newer application registers', () => {
-    const entry = { id: 'sales', capability: 'sales.read', to: '/sales', queryKey: ['sales', 'badge'] as const, count: async () => 0 }
+    const entry = { id: 'sales', capability: 'sales.read', to: '/sales', queryKey: ['sales', 'badge'] as const, load: async () => ({ open: 0 }), select: (response: unknown) => (response as { open: number }).open }
     withManifests([...activeManifests(), { ...sales, coreCount: entry }], () => {
       expect(coreCounts()).toContain(entry)
     })

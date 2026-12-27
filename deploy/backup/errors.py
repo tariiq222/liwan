@@ -83,8 +83,8 @@ class BackupBusyError(NamedRefusalError):
 
 
 class RestoreBusyError(NamedRefusalError):
-    """Another run prepares or discards the restored copy of this database, or prepares another one on this host: this one
-    changes nothing."""
+    """Another run prepares, upgrades or discards the restored copy of this database, or prepares or upgrades another one on this
+    host, or a process one left behind is still running: this one changes nothing."""
 
     CODE = 'restore_in_progress'
 

@@ -5,7 +5,7 @@ import { pmoPreviewData } from './pmo-ui-preview-data.mjs'
 import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-data.mjs'
 import { hrPayrollPreviewWrite } from './hr-payroll-ui-preview-data.mjs'
 import { financeGapsPreview } from './finance-documents-ui-preview-data.mjs'
-import { capabilitiesForRequest, featuresOffForRequest, opsDeskForRequest } from './mock-capabilities.mjs'
+import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
 import { hrInsurancePreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
 import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
@@ -21,6 +21,7 @@ import { handleIntegrations, INTEGRATIONS_MANAGE, INTEGRATIONS_READ } from './in
 import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock-routes.mjs'
 import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
 import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
+import { handleMessageTemplates, MAIL_TEMPLATES_MANAGE } from './message-templates-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
 import crypto from 'node:crypto'
 import { URL } from 'node:url'
@@ -43,7 +44,7 @@ const CAPABILITIES = [
   'hr.departments.read', 'hr.departments.manage', 'documents.items.read', 'documents.items.manage',
   'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage', 'pmo.settings.manage',
   'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write', 'pmo.tasks.approve',
-  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
+  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
   ...INBOX_CAPABILITIES,
   ...CUSTOMERS_CAPABILITIES,
   ...PRODUCTS_CAPABILITIES,
@@ -52,7 +53,7 @@ const CAPABILITIES = [
 ]
 
 // The HR area sub-features (`hr.<area>`) gate the recruitment, shifts, onboarding, offboarding, assets and warnings pages on top of their capabilities.
-const HR_AREA_FEATURES = ['hr.assets', 'hr.offboarding', 'hr.onboarding', 'hr.payroll', 'hr.recruitment', 'hr.shifts', 'hr.warnings', 'hr.insurance']
+const HR_AREA_FEATURES = ['hr.assets', 'hr.leave', 'hr.offboarding', 'hr.onboarding', 'hr.payroll', 'hr.recruitment', 'hr.shifts', 'hr.warnings', 'hr.insurance']
 
 const ME = {
   id: 2, name: 'Admin', login: 'admin', email: 'admin@example.com', lang: 'ar_001', tz: 'Asia/Riyadh',
@@ -529,6 +530,7 @@ async function handle(req, res) {
   if (await handleSsrFixtures(req, res, path, url, { json, readBody, session: SESSION })) return
   if (method === 'GET' && EXPORT_PATHS.has(path) && /(?:^|;\s*)mock_export=too_large(?:;|$)/.test(req.headers.cookie ?? '')) return json(res, 422, EXPORT_TOO_LARGE)
   if (await handlePayments(req, res, path, { json, readBody })) return
+  if (await handleMessageTemplates(req, res, path, url, { json, readBody })) return
   if (await handleIntegrations(req, res, path, { json, readBody })) return
   if (await handleCustomers(req, res, path, url, { json, readBody })) return
   if (await handleProducts(req, res, path, url, { json, readBody })) return
@@ -714,18 +716,18 @@ async function handle(req, res) {
       const closedPlatform = platform && off.length
         ? { ...platform, readable_features: without(platform.readable_features), writable_features: without(platform.writable_features) }
         : platform
-      // `mock_caps=ops_desk` also switches on the three staff applications the audit photographs, for that request only.
-      const opsDesk = opsDeskForRequest(cookie)
-      const staffFeatures = opsDesk ? Object.fromEntries(opsDesk.features.map(feature => [feature, true])) : {}
-      const staffPlatform = closedPlatform && opsDesk
+      // An opt-in `mock_caps` grant also switches on its applications, for that request only.
+      const grant = optInGrantForRequest(cookie)
+      const grantFeatures = grant ? Object.fromEntries(grant.features.map(feature => [feature, true])) : {}
+      const grantPlatform = closedPlatform && grant
         ? {
             ...closedPlatform,
-            readable_features: [...new Set([...closedPlatform.readable_features, ...Object.keys(staffFeatures)])],
-            writable_features: [...new Set([...closedPlatform.writable_features, ...Object.keys(staffFeatures)])],
+            readable_features: [...new Set([...closedPlatform.readable_features, ...Object.keys(grantFeatures)])],
+            writable_features: [...new Set([...closedPlatform.writable_features, ...Object.keys(grantFeatures)])],
           }
         : closedPlatform
-      const withStaff = { ...base, entitlements: { ...base.entitlements, ...staffFeatures }, modules: opsDesk ? [...base.modules, 'liwan_operations', 'liwan_helpdesk', 'liwan_appointments'] : base.modules }
-      return json(res, 200, { ...withStaff, ...(noPolicy ? {} : { platform: staffPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
+      return json(res, 200, { ...withGrant, ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)

@@ -5,7 +5,7 @@ import { storyContext } from '../../support/context'
 const meta = {
   title: 'HR/Expenses/ExpenseFinanceSettingsForm',
   component: ExpenseFinanceSettingsForm,
-  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:266', 'محاسبة المصروفات: دفتر القيود وحساب مستحقات الموظفين وحساب العهد؛ تظهر عند وجود جسر المالية فقط.'),
+  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:317', 'محاسبة المصروفات: دفتر القيود وحساب مستحقات الموظفين وحساب العهد؛ تظهر عند وجود جسر المالية فقط.'),
   args: {
     settings: { journal: { id: 1, name: 'قيود عامة' }, employee_payable_account: null, custody_account: null },
     canEdit: true,

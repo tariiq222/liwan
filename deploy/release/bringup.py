@@ -11,7 +11,8 @@ The last line is ``RESULT: bringup ok`` (exit 0) or ``RESULT: bringup incomplete
 A8.2a to A8.8 (after the first release). The tool never prints a secret, a file content or a command output.
 
 The items are a flat registry (``REGISTRY``); the runner knows none of them, so a new item is one more entry. Every host
-access goes through ``Host``. The environment name only selects the release config; all differences come from that file.
+access goes through ``Host``. The environment name only selects the release config; all differences come from that file, with
+one exception: which environments may set a switch of a test installation (``TEST_ENVIRONMENTS``).
 """
 from __future__ import annotations
 
@@ -148,12 +149,29 @@ REQUIRED_SHARED_KEYS = (
 # The values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
 # restore and demo registries are the control plane's own directories under LIWAN_CONTROL_STATE_DIR.
 AUTHENTICA_TEMPLATE_KEY = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
+TWILIO_VERIFY_FIELDS = {
+    'LIWAN_TWILIO_VERIFY_SERVICE_SID': r'VA[0-9a-fA-F]{32}',
+    'LIWAN_TWILIO_VERIFY_API_KEY_SID': r'SK[0-9a-fA-F]{32}',
+    'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': r'[!-~]+',
+}
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
 CONTROL_REGISTRY_DIRS = {'LIWAN_RESTORE_REGISTRY_DIR': 'restore-registry', 'LIWAN_DEMO_REGISTRY_DIR': 'demo-registry'}
+# Test installations only, and what each switch does there: with the first a link to a ZATCA test environment issues tax
+# documents that ZATCA never receives, with the second a test card settles a real invoice. This is the one decision taken from
+# the environment name: no value of the release config tells a test installation from a real one (``production-liwan`` follows
+# the highest tag as staging does), and a wrong answer lets a real company issue void invoices or give its goods away.
+# Every other name is refused.
+TEST_ONLY_KEYS = {
+    'LIWAN_ZATCA_TEST_DOCUMENTS': 'issues ZATCA test documents',
+    'LIWAN_PAYMENTS_TEST_CHECKOUT': 'takes payments through a gateway in test mode',
+}
+TEST_ENVIRONMENTS = re.compile(r'staging(-.+)?')
 # A3.6, A6.1: the units and where systemd reads them.
 SYSTEMD_DIR = Path('/etc/systemd/system')
 FIREWALL_UNIT = 'liwan-firewall.service'
 FIREWALL_SCRIPT = 'liwan-firewall.sh'
+# A6.8: the template units that expire the kept release snapshots; the instance is the environment name, so they need no env file.
+SNAPSHOT_PRUNE_UNITS = ('liwan-snapshot-prune@.service', 'liwan-snapshot-prune@.timer')
 UNIT_FILE_MODE = 0o644
 # A3.6, A8.4: the shared worker's listener on the control bridge gateway.
 WORKER_EFFECT_ADDRESS, WORKER_EFFECT_PORT = '172.29.40.1', '4188'
@@ -1067,24 +1085,38 @@ def running_unit(ctx: Context, unit: str) -> Status:
     return OK if code == 0 and output.strip() == 'active' else missing(f'{unit} is not active')
 
 
+def check_installed_unit(ctx: Context, sources: list[Path], unit: str) -> Status:
+    """Every unit file of ``sources`` is installed as it is in the checkout, and ``unit`` is enabled and active. Every problem is named:
+    one that ``--apply`` could mend is left when another one stops it."""
+    problems = []
+    for source in sources:
+        path = SYSTEMD_DIR / source.name
+        if inspect(ctx.host, path, REGULAR_FILE) is None:
+            problems.append(f'{path} is not installed')
+        elif unit_differs(ctx, path, source):
+            problems.append(f'{path} differs from {source}; review it and replace it by hand')
+    running = running_unit(ctx, unit)
+    problems += [] if running.ok else [running.detail]
+    return missing('; '.join(problems)) if problems else OK
+
+
+def apply_installed_unit(ctx: Context, sources: list[Path], unit: str) -> None:
+    """Write the missing unit files and start ``unit``; when an installed one differs, change nothing and leave it for the check to report."""
+    absent = [source for source in sources if inspect(ctx.host, SYSTEMD_DIR / source.name, REGULAR_FILE) is None]
+    if any(source not in absent and unit_differs(ctx, SYSTEMD_DIR / source.name, source) for source in sources):
+        return
+    for source in absent:
+        ctx.host.write_new(SYSTEMD_DIR / source.name, source.read_text(encoding='utf-8'), UNIT_FILE_MODE)
+    ctx.must(['systemctl', 'daemon-reload'])
+    ctx.must(['systemctl', 'enable', '--now', unit])
+
+
 def check_firewall_unit(ctx: Context) -> Status:
-    path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
-    if inspect(ctx.host, path, REGULAR_FILE) is None:
-        return missing(f'{path} is not installed')
-    if unit_differs(ctx, path, source):
-        return missing(f'{path} differs from {source}; review it and replace it by hand')
-    return running_unit(ctx, FIREWALL_UNIT)
+    return check_installed_unit(ctx, [ctx.repo_dir / FIREWALL_UNIT], FIREWALL_UNIT)
 
 
 def apply_firewall_unit(ctx: Context) -> None:
-    """Write a missing unit; leave a differing installed unit alone for the check to report."""
-    path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
-    if inspect(ctx.host, path, REGULAR_FILE) is None:
-        ctx.host.write_new(path, source.read_text(encoding='utf-8'), UNIT_FILE_MODE)
-    elif unit_differs(ctx, path, source):
-        return
-    ctx.must(['systemctl', 'daemon-reload'])
-    ctx.must(['systemctl', 'enable', '--now', FIREWALL_UNIT])
+    apply_installed_unit(ctx, [ctx.repo_dir / FIREWALL_UNIT], FIREWALL_UNIT)
 
 
 # --- A4.7a the release proof -----------------------------------------------------------------------------------------
@@ -1532,6 +1564,22 @@ def loaded_properties(ctx: Context, unit: str, *properties: str) -> dict[str, st
     return values if code == 0 and values.get('LoadState') == 'loaded' else None
 
 
+def snapshot_prune_units(ctx: Context) -> tuple[list[Path], str]:
+    """The two template files in the checkout, and the timer instance of this environment."""
+    return ([ctx.repo_dir.parent / 'control-plane' / name for name in SNAPSHOT_PRUNE_UNITS],
+            f'liwan-snapshot-prune@{ctx.environment}.timer')
+
+
+def check_snapshot_prune(ctx: Context) -> Status:
+    return NEEDS_CONFIG if ctx.config() is None else check_installed_unit(ctx, *snapshot_prune_units(ctx))
+
+
+def apply_snapshot_prune(ctx: Context) -> None:
+    """Not before the release config exists: the unit reads it, and the ``directories`` item must make the state directories first."""
+    if ctx.config() is not None:
+        apply_installed_unit(ctx, *snapshot_prune_units(ctx))
+
+
 def gate_scope_problem(ctx: Context, unit: str, scope_args: list[str]) -> str:
     template = unit.replace(BRINGUP_INSTANCE, '@')
     values = loaded_properties(ctx, unit, 'ExecStart')
@@ -1909,6 +1957,12 @@ def required_value_problem(shared: dict[str, str]) -> str:
     template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
     if template and not (template.isascii() and template.isdigit()):
         problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
+    # Optional as a group. Never print any of the values, even on malformed input.
+    if any(shared.get(key, '').strip() for key in TWILIO_VERIFY_FIELDS):
+        for key, pattern in TWILIO_VERIFY_FIELDS.items():
+            value = shared.get(key, '')
+            if value.upper().startswith(PLACEHOLDER_PREFIX) or not re.fullmatch(pattern, value):
+                problems.append(f'{key} is missing or invalid for the Twilio Verify fallback')
     state = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/')
     for key, name in CONTROL_REGISTRY_DIRS.items():
         registry = shared.get(key, '').strip().rstrip('/')
@@ -1918,14 +1972,23 @@ def required_value_problem(shared: dict[str, str]) -> str:
 
 
 def check_required_values(ctx: Context) -> Status:
-    """A4.16 to A4.23: every operator value of the served stack holds a real one (the values are never printed)."""
+    """A4.16 to A4.25: every operator value of the served stack holds a real one, and the switches of a test installation are
+    empty outside staging (the values are never printed)."""
     shared = ctx.shared_env()
     if shared is None:
         return missing('the shared env file does not exist')
     # Compose gives the release process environment and release configuration priority over the shared file.
-    overrides = {**os.environ, **(ctx.config() or {})}
-    effective = {**shared, **{key: overrides[key] for key in (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID) if key in overrides}}
-    problem = required_value_problem(effective)
+    config = ctx.config() or {}
+    overrides = {**os.environ, **config}
+    keys = (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, *TWILIO_VERIFY_FIELDS)
+    effective = {**shared, **{key: overrides[key] for key in keys if key in overrides}}
+    problems = [required_value_problem(effective)]
+    if not TEST_ENVIRONMENTS.fullmatch(ctx.environment):
+        problems += [
+            f'{key} is set, and only a staging environment {effect}' for key, effect in TEST_ONLY_KEYS.items()
+            if any(source.get(key, '').strip() for source in (shared, config, os.environ))
+        ]
+    problem = '; '.join(filter(None, problems))
     return missing(problem) if problem else OK
 
 
@@ -2207,7 +2270,8 @@ REGISTRY: list[Item] = [
          'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_SECRET_KEYS and '
          'LIWAN_SECRET_KEY_ID (use the original master key as k1 on upgrade), the '
          '`odoo-mail` relay (sender, reserved domains, upstream host and credentials), the Authentica pair (the template '
-         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and demo-registry, and AI_TOKEN_KEY (A4.16 to A4.23)'),
+         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and demo-registry, and AI_TOKEN_KEY (A4.16 to A4.23); '
+         f'take {" and ".join(TEST_ONLY_KEYS)} out of the shared env file, the release config and the environment outside staging (A4.24, A4.25)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',
          apply_worker_unit),
     Item('alert-channel', check_alert_channel,
@@ -2217,6 +2281,9 @@ REGISTRY: list[Item] = [
          f'{SHARED_WORKER_ENV_FILE} may name a prune key, LIWAN_TELEPHONY_ADMIN_TOKEN or LIWAN_TELEPHONY_AGENT_URL (A6.1, A6.1d)'),
     Item('effect-network-socket', check_effect_network_socket, f'install and enable {EFFECT_NETWORK_SOCKET} (A6.1d)'),
     *[timer_item(unit) for unit in READINESS_TIMERS],
+    Item('snapshot-prune-timer', check_snapshot_prune,
+         'install the two liwan-snapshot-prune@ units and enable the timer of this environment: without it the kept release '
+         'snapshots outlive their period (A6.8)', apply_snapshot_prune),
     Item('tenant-backup-unit', check_tenant_backup_unit,
          f'install the current {TENANT_BACKUP_UNIT} (its three RuntimeDirectory lines) and run systemctl daemon-reload (A6.4)'),
     Item('tenant-backup-cadence', lambda ctx: timer_cadence(ctx, TENANT_BACKUP_TIMER),

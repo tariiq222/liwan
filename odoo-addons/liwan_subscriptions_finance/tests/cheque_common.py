@@ -19,13 +19,15 @@ class ChequeCase(AdversarialCase):
         receipts = cls.env.ref(f'account.{cls.company.id}_account_journal_payment_debit_account_id')
         cheque_method(cls.bank, 'inbound').payment_account_id = receipts
 
-    def record_cheque(self, invoice, amount=None):
-        """A received cheque of ``amount`` (the open amount by default) that settles ``invoice``, not in the bank yet."""
+    def record_cheque(self, invoice, amount=None, day=PAY_DAY, maturity=False):
+        """A cheque of ``amount`` (the open amount by default) received on ``day`` that settles ``invoice``, not in the bank yet;
+        with ``maturity`` it is postdated."""
         cheque = self.env['account.payment'].create({
-            'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': invoice.partner_id.id, 'date': PAY_DAY,
+            'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': invoice.partner_id.id, 'date': day,
             'amount': invoice.amount_residual if amount is None else amount, 'journal_id': self.receiving.id,
             'payment_method_line_id': cheque_method(self.receiving, 'inbound').id,
-            'liwan_is_cheque': True, 'liwan_cheque_number': f'CH-{invoice.id}-{amount}', 'liwan_cheque_bank_name': 'Drawer Bank',
+            'liwan_is_cheque': True, 'liwan_cheque_number': f'CH-{invoice.id}-{amount}-{day}', 'liwan_cheque_bank_name': 'Drawer Bank',
+            'liwan_cheque_maturity_date': maturity,
         })
         cheque.action_post()
         (self.receivable(invoice) | self.receivable(cheque.move_id)).reconcile()

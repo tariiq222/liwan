@@ -79,12 +79,15 @@
             <field name="domain_force">[('company_id', 'in', company_ids)]</field>
         </record>
 
-        <!-- A settings manager writes the ticket sequence of its company and no other sequence. -->
+        <!-- A settings manager writes the ticket sequence of its company and no other sequence. Reading is left out: a group
+             rule narrows its holder on every other grant too, and the other applications number their records by reading
+             theirs. The vendor support account is an Odoo administrator, so it keeps writing every sequence. -->
         <record id="rule_ir_sequence_helpdesk" model="ir.rule">
             <field name="name">Support ticket sequence: the application's own code</field>
             <field name="model_id" ref="base.model_ir_sequence"/>
             <field name="groups" eval="[Command.link(ref('group_cap_helpdesk_settings_manage'))]"/>
-            <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids)]</field>
+            <field name="domain_force">[(1, '=', 1)] if user.has_group('base.group_system') else [('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids)]</field>
+            <field name="perm_read" eval="False"/>
         </record>
     </data>
 </odoo>

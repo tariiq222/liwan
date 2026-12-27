@@ -16,7 +16,7 @@ class ProjectChangeNotifications(models.Model):
         result = super()._liwan_submit()
         if self.state == 'submitted':
             self._liwan_deliver_change(
-                CHANGE_REVIEW_KIND, 'change_review', self.project_id.liwan_sponsor_id,
+                CHANGE_REVIEW_KIND, 'change_review', self.project_id._liwan_deciding_sponsor(),
                 f'{self.env.user.display_name} asked you to review change request {self.number} of {self.project_id.display_name}',
             )
         return result
@@ -39,6 +39,8 @@ class ProjectChangeNotifications(models.Model):
 
     def _liwan_deliver_change(self, kind, key_prefix, user, body):
         self.ensure_one()
+        if not user or self.env['liwan.access.service']._liwan_is_vendor_support(user):
+            return
         if not user.active or not user.partner_id or user == self.env.user:
             return
         project = self.project_id

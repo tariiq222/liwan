@@ -58,6 +58,20 @@ class TestHeldConfirmation(DealCase):
                 self.assertEqual(tx.payment_id.liwan_subscription_id, self.opened(order))
                 self.assertIsNone(self.staff_payment(order)['attention'])
 
+    def test_a_quotation_that_cannot_open_is_not_offered_for_payment(self):
+        first = self.deal('full')
+        second = self.deal('full', partner_id=first.partner_id.id)
+        self.assertEqual((first._liwan_pay_state(), second._liwan_pay_state()), ('payable', 'payable'))
+        self.pay(first, 300.0)
+        self.opened(first)
+        self.assertEqual((second._liwan_pay_state(), self.staff_payment(second)['link']), ('not_payable', 'unavailable'))
+        started = self.api('POST', f'/api/v1/public/payments/orders/{second.id}/transactions', json={
+            'access_token': second._portal_ensure_token(), 'provider_id': self.paymob.id, 'payment_method_id': self.card.id,
+        })
+        self.assertEqual((started.status_code, started.json()['code']), (409, 'not_payable'))
+        first.liwan_subscription_id.with_user(self.seller)._liwan_end('moved to another plan')
+        self.assertEqual(second._liwan_pay_state(), 'payable')
+
     def test_staff_read_the_reason_when_they_confirm(self):
         order = self.deal()
         self.live_subscription(order)
@@ -123,8 +137,9 @@ class TestHeldConfirmation(DealCase):
         self.assertEqual([(line.product_id, line.quantity) for line in subscription.line_ids], [(self.seats.product_variant_id, 2)])
 
     def test_the_contact_of_a_company_opens_it_for_the_company(self):
-        order = self.draft_deal()
-        company = self.env['liwan.customers.service']._liwan_create({'name': 'Rowad', 'is_company': True})
-        order.partner_id.parent_id = company
+        service = self.env['liwan.customers.service']
+        company = service._liwan_create({'name': 'Rowad', 'is_company': True})
+        contact = service._liwan_create({'name': 'Contact of Rowad', 'parent_id': company.id})
+        order = self.draft_deal(partner_id=contact.id)
         self.act(self.seller, order.id, 'confirm')
         self.assertEqual(self.opened(order).partner_id, company)

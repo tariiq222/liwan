@@ -35,9 +35,12 @@ from odoo.addons.liwan_finance.serializers.zatca import (
     zatca_content_final,
     zatca_document,
 )
+from odoo.addons.liwan_notify.models.mail_send import document_mail_address
 
 DEBITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice')
 CREDITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice')
+# The documents mailed to their customer; a debit note is an ``out_invoice``.
+CUSTOMER_MOVE_TYPES = ('out_invoice', 'out_refund')
 LIVE_PAYMENT_EXCLUDED = ('canceled', 'rejected')
 FIRST_SEND_STATES = ('pending',)
 RESEND_STATES = ('retry', 'rejected', 'blocked', 'unauthorized')
@@ -101,7 +104,7 @@ class LiwanFinanceActions(models.AbstractModel):
         transition = 'has_payments' if payments else locked if posted else None
         # A document that carries a ZATCA chain index cannot change content (accepted, or waiting after a timeout):
         # the index travels with it, so neither action is offered (the routes refuse them with 422 invalid).
-        final = posted and zatca_content_final(invoice)
+        final = posted and not closed and zatca_content_final(invoice)
         offers = []
         if draft:
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
@@ -124,17 +127,31 @@ class LiwanFinanceActions(models.AbstractModel):
 
     @api.model
     def _liwan_zatca_posting_block(self, invoice):
-        """``zatca_not_onboarded`` when Odoo will refuse to post: the journal sends ZATCA e-invoices and is not onboarded."""
+        """``zatca_not_onboarded`` when Odoo will refuse to post: the journal sends ZATCA e-invoices and is not linked."""
         return 'zatca_not_onboarded' if zatca_blocks_posting(invoice) else None
+
+    @api.model
+    def _liwan_send_block(self, invoice):
+        """Why a posted customer document cannot be mailed to its customer now, else ``None``; its route refuses with the same code."""
+        if not invoice._is_ready_to_be_sent():
+            return 'zatca_pending'
+        if not document_mail_address(invoice.partner_id, invoice.commercial_partner_id):
+            return 'customer_email_missing'
+        if invoice._liwan_mail_delivery()[invoice.id]['status'] == 'waiting':
+            return 'mail_waiting'
+        return None
 
     @api.model
     def _liwan_posted_invoice_offers(self, invoice, closed):
         offers = [('pdf', 'finance.invoices.read', None)]
-        # An invoice of another ZATCA environment has no note: the routes refuse it with 422 ``zatca_test_document``.
-        noted = not is_other_environment_invoice(invoice)
-        if noted and invoice.move_type in DEBITABLE_MOVE_TYPES and not invoice.debit_origin_id:
+        # An invoice of another ZATCA environment has no note and is not mailed: the routes refuse it with 422
+        # ``zatca_test_document``. Every write on a ``closed`` one is refused first (422 ``parent_journal``), the mail too.
+        genuine = not is_other_environment_invoice(invoice)
+        if genuine and invoice.move_type in CUSTOMER_MOVE_TYPES:
+            offers.append(('send', 'finance.invoices.post', self._liwan_send_block(invoice)))
+        if genuine and invoice.move_type in DEBITABLE_MOVE_TYPES and not invoice.debit_origin_id:
             offers.append(('debit_note', 'finance.invoices.manage', None))
-        if noted and invoice.move_type in CREDITABLE_MOVE_TYPES:
+        if genuine and invoice.move_type in CREDITABLE_MOVE_TYPES:
             offers.append(('credit_note', 'finance.invoices.manage', None))
         if invoice.amount_residual > 0 and invoice.payment_state != 'paid':
             mode = self.env['liwan.finance.settings']._liwan_choice('payment_posting_mode', invoice.company_id)
@@ -143,7 +160,7 @@ class LiwanFinanceActions(models.AbstractModel):
             state = dump_zatca_submission(invoice)['state']
             action = 'zatca_submit' if state in FIRST_SEND_STATES else 'zatca_retry' if state in RESEND_STATES else None
             if action and zatca_document(invoice):
-                onboarding = 'zatca_not_onboarded' if not closed and not invoice.journal_id._l10n_sa_ready_to_submit_einvoices() else None
+                onboarding = 'zatca_not_onboarded' if not closed and not invoice.journal_id._liwan_zatca_linked() else None
                 offers.append((action, 'finance.zatca.submit', onboarding))
         return offers
 

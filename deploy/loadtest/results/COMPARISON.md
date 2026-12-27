@@ -64,7 +64,7 @@
 - القراءات: login، `/api/v1/me`، `/api/v1/projects`، `/api/v1/branding` — كلها 200.
 - **الكتابة: نجحت** (إنشاء سجل + commit + حذف + commit عبر `odoo shell`).
 - cron: 24 حدث تشغيل/إتمام بلا أخطاء؛ صفر أخطاء LISTEN/advisory/search_path في سجل الخادم.
-- ملاحظات تشغيلية موثقة في `deploy/loadtest/pgbouncer-loadtest.ini`: `db_host = 127.0.0.1` صراحةً، وتمرير قاعدتي `postgres`/`template1` إلزامي.
+- ملاحظات تشغيلية: `db_host = 127.0.0.1` صراحةً، وتمرير قاعدتي `postgres`/`template1` إلزامي.
 - **تنبيه قبل الإنتاج:** اختبار دخان قصير فقط؛ التوافق العميق (إشارات السجل بين العمال عبر advisory locks وNOTIFY للمحادثات الحية) يحتاج فترة soak على بيئة تمثيلية.
 
 ## الخلاصة

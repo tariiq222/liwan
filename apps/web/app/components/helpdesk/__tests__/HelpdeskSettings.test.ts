@@ -31,6 +31,7 @@ function mountSfc(file: string, bindings: Record<string, unknown>, props: Record
     _unref: Vue.unref,
     useI18n: () => ({ t: (key: string) => key }),
     useHydrated: () => Vue.ref(true),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
     saveErrorMessage,
     ...bindings,
   }
@@ -68,7 +69,7 @@ const settingsFixture = (overrides: Partial<HelpdeskSettings> = {}): HelpdeskSet
   ...overrides,
 })
 
-function mountPolicy(props: { settings: HelpdeskSettings; canEdit?: boolean; reloadSettings?: () => Promise<HelpdeskSettings>; hydrated?: boolean }) {
+function mountPolicy(props: { settings: HelpdeskSettings; canEdit?: boolean; reloadSettings?: () => Promise<HelpdeskSettings>; hydrated?: boolean }, supportLocked = false) {
   const script = compileScript(parse(readFileSync(policyFile, 'utf8'), { filename: policyFile }).descriptor, { id: 'helpdesk-policy-card' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const mutateAsync = vi.fn()
@@ -79,6 +80,7 @@ function mountPolicy(props: { settings: HelpdeskSettings; canEdit?: boolean; rel
     buildHelpdeskSettingsPatch,
     useI18n: () => ({ t: (key: string) => key }),
     useHydrated: () => Vue.ref(props.hydrated ?? true),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }),
     useSaveHelpdeskSettings: () => ({ mutateAsync }),
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -131,6 +133,16 @@ describe('HelpdeskPolicyCard', () => {
       expect(sent).not.toHaveProperty(key)
     }
     expect(card.draft.value.first_response_hours).toBe(2)
+  })
+
+  it('keeps the saved visibility in a preset change of an account that may not change it', async () => {
+    const { card, mutateAsync } = mountPolicy({ settings: settingsFixture() }, true)
+    mutateAsync.mockResolvedValue(settingsFixture({ revision: 4, preset: 'it' }))
+    card.draft.value.preset = 'it'
+    await card.save()
+    const sent = mutateAsync.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(sent).toMatchObject({ preset: 'it', visibility: 'team' })
+    expect(sent).not.toHaveProperty('resolution_hours')
   })
 
   it('locks on a 409 conflict and unlocks after reloading current settings', async () => {
@@ -202,6 +214,16 @@ describe('Helpdesk settings sections structure', () => {
       { id: 6, name: 'فريق قديم', sequence: 20, active: false, leader_id: null, calendar_id: null, member_ids: [] },
     ]
     const stub = {}
+    const makeDomain = (pages: string[]) => ({
+      title: Vue.computed(() => pages.length > 1 ? 'settings.domains.customer-support.title' : 'nav.helpdesk'),
+      description: Vue.computed(() => 'settings.domains.customer-support.description'),
+      hasPage: (id: string) => pages.includes(id),
+      pageTarget: (id: string) => `/settings/apps/${id}`,
+      buildTabs: (defs: Array<{ id: string; labelKey: string; to: unknown; visible: boolean; active: boolean }>) => {
+        const visible = defs.filter(def => def.visible)
+        return visible.length < 2 ? [] : visible.map(def => ({ key: `settings-domain-tab-${def.id}`, label: def.labelKey, to: def.to, active: def.active }))
+      },
+    })
     const { state, stop } = mountSfc(settingsPageFile, {
       HelpdeskIntakesSection: stub,
       HelpdeskPolicyCard: stub,
@@ -210,7 +232,8 @@ describe('Helpdesk settings sections structure', () => {
       HelpdeskStagesSection: stub,
       HelpdeskTeamsSection: stub,
       HelpdeskValueListSection: stub,
-      useSettingsPage: () => ({ parts: Vue.ref([]) }),
+      useSettingsDomain: () => makeDomain(['inbox', 'helpdesk']),
+      useSettingsPage: () => ({ parts: Vue.ref([]), shows: () => true, tabItems: Vue.ref([]), inTab: () => true }),
       useAccess: () => ({ can: (cap: string) => cap === 'helpdesk.settings.read' && readable }),
       useHelpdeskSettings: (enabled?: () => boolean) => {
         if (enabled) settingsEnabled.push(enabled)
@@ -233,6 +256,14 @@ describe('Helpdesk settings sections structure', () => {
       expect(settingsEnabled[0]!()).toBe(true)
       expect(state.activeStages).toEqual([stages[0]])
       expect(state.activeTeams).toEqual([teams[0]])
+      expect(state.domainTabs).toEqual([
+        { key: 'settings-domain-tab-inbox', label: 'settings.domains.customer-support.tabs.inbox', to: '/settings/apps/inbox', active: false },
+        { key: 'settings-domain-tab-helpdesk', label: 'settings.domains.customer-support.tabs.helpdesk', to: '/settings/apps/helpdesk', active: true },
+      ])
+      expect(source).toContain('v-show="inTab(\'teams\')"')
+      expect(source).toContain('v-show="inTab(\'sla\')"')
+      expect(source).toContain('v-show="inTab(\'policy\')"')
+      expect(source).toContain(':variant="domainTabs.length ? \'pill\' : \'underline\'"')
     } finally {
       stop()
     }
@@ -316,6 +347,24 @@ describe('Helpdesk settings sections structure', () => {
     } finally {
       mount.stop()
     }
+  })
+
+  it('leaves the people out of a team edit while support may not change them', async () => {
+    const team: HelpdeskTeamResource = { id: 5, name: 'الدعم', sequence: 10, active: true, leader_id: 7, calendar_id: null, member_ids: [{ id: 7, name: 'سارة' }] }
+    const saved = async (locked: boolean, props: { team?: HelpdeskTeamResource }) => {
+      const mutateAsync = vi.fn().mockResolvedValue(team)
+      const { state, stop } = mountSfc(teamFormFile, {
+        useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }),
+        useSaveHelpdeskResource: () => ({ mutateAsync, isPending: Vue.ref(false) }),
+      }, props)
+      state.name = 'الصيانة'
+      await state.submit()
+      stop()
+      return mutateAsync.mock.calls
+    }
+    expect(await saved(true, { team })).toEqual([[{ id: 5, name: 'الصيانة' }]])
+    expect(await saved(false, { team })).toEqual([[{ id: 5, name: 'الصيانة', member_ids: [7], leader_id: 7 }]])
+    expect(await saved(true, {})).toEqual([[{ name: 'الصيانة', member_ids: [], leader_id: null }]])
   })
 
   it('keeps submit enabled before first validation attempt and validates on submit in Helpdesk forms', async () => {

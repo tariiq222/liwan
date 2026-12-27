@@ -6,10 +6,11 @@ from odoo import fields
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
-from .common import LiwanOrderCase, LiwanPayerCase, branch_values
+from .common import LiwanPayerCase, branch_values
 from .test_gateway_callbacks import captured_logs
 from .test_moyasar import CARD_NAME, LIVE_KEY, WEBHOOK_SECRET, MoyasarFixture
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_payments.models import statement_service
 from odoo.addons.liwan_payments.models.card_setup_service import (
     STATE_TIME_FORMAT,
     CardRefusal,
@@ -34,16 +35,20 @@ def gateway_token(state, status='active', token_id=TOKEN_ID, **overrides):
 
 
 class CardSetupFixture(MoyasarFixture):
-    """A live Moyasar gateway that saves cards, and a stub for the gateway's token lookup (no network)."""
+    """A live Moyasar gateway that saves cards, a customer's statement link and a stub for the token lookup (no network)."""
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.setup_moyasar()
         cls.moyasar.sudo().write({'moyasar_publishable_key': PUBLISHABLE_KEY})
+        cls.env['liwan.payments.settings'].create({'company_id': cls.env.company.id, 'statement_cards': True})
+        cls.statement, cls.statement_token = cls.statement_link()
 
     def setUp(self):
         super().setUp()
+        # These tests send more requests a minute than one link may; the budget has its own tests (test_statement.py).
+        self.patch(statement_service, 'GATEWAY_LIMIT', statement_service.STATEMENT_LIMIT)
         self.tokens = {}
         self.fetched = []
 
@@ -66,34 +71,30 @@ class CardSetupFixture(MoyasarFixture):
             ('provider_id', '=', self.moyasar.id), ('partner_id', '=', (partner or self.customer).id),
         ])
 
-    def setup_url(self, document, suffix='card-setups', kind='invoices'):
-        return f'/api/v1/public/payments/{kind}/{document.id}/{suffix}'
+    @staticmethod
+    def setup_url(statement, suffix='card-setups'):
+        return f'/api/v1/public/payments/statements/{statement.id}/{suffix}'
 
-    def begin(self, document=None, **overrides):
-        document = document or self.invoice
-        body = {'access_token': document.access_token, 'provider_id': self.moyasar.id, 'consent': True, **overrides}
-        return self.api('POST', self.setup_url(document), json={key: value for key, value in body.items() if value != 'omit'})
+    def begin(self, link=None, **overrides):
+        statement, token = link or (self.statement, self.statement_token)
+        body = {'access_token': token, 'provider_id': self.moyasar.id, 'consent': True, **overrides}
+        return self.api('POST', self.setup_url(statement), json={key: value for key, value in body.items() if value != 'omit'})
 
-    def finish(self, state, document=None, **overrides):
-        document = document or self.invoice
+    def finish(self, state, link=None, **overrides):
+        statement, token = link or (self.statement, self.statement_token)
         body = {
-            'access_token': document.access_token, 'provider_id': self.moyasar.id, 'state': state,
-            'token_id': TOKEN_ID, **overrides,
+            'access_token': token, 'provider_id': self.moyasar.id, 'state': state, 'token_id': TOKEN_ID, **overrides,
         }
-        return self.api('POST', self.setup_url(document, 'cards'), json={key: value for key, value in body.items() if value != 'omit'})
+        return self.api('POST', self.setup_url(statement, 'cards'), json={key: value for key, value in body.items() if value != 'omit'})
 
-    def new_state(self, document=None):
-        response = self.begin(document)
+    def new_state(self, link=None):
+        response = self.begin(link)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()['state']
 
-    def other_invoice(self):
-        """A payable invoice of another customer."""
-        other = self.env['res.partner'].create({'name': 'Another payer', 'email': 'another@example.test'})
-        invoice = self.invoice.copy({'partner_id': other.id})
-        invoice.action_post()
-        invoice._portal_ensure_token()
-        return invoice
+    def other_link(self):
+        """The statement link of another customer."""
+        return self.statement_link(self.env['res.partner'].create({'name': 'Another payer', 'email': 'another@example.test'}))
 
     def sign(self, partner=None, provider=None, company=None, consent_ago=timedelta(minutes=1), lifetime=timedelta(minutes=30)):
         """A state this server signs for the given parties, valid for ``lifetime`` from ``consent_ago`` before now."""
@@ -135,7 +136,7 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         self.assertEqual(body['metadata'], {'liwan_setup': body['state']})
         self.assertTrue(body['callback_url'].endswith('/pay/cards/return'))
         self.assertNotIn('?', body['callback_url'])
-        self.assertNotIn(self.invoice.access_token, response.text)
+        self.assertNotIn(self.statement_token, response.text)
         self.assertNotIn(LIVE_KEY, response.text)
         self.assertNotIn(WEBHOOK_SECRET, response.text)
         self.assertFalse(self.saved_cards())
@@ -187,7 +188,7 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         state = self.new_state()
         parts = state.split('.')
         far_future = (datetime.now() + timedelta(days=30)).strftime(STATE_TIME_FORMAT)
-        other = self.other_invoice().partner_id
+        other = self.other_link()[0].partner_id
         tampered = {
             'signature': '.'.join([*parts[:-1], ('0' if parts[-1][0] != '0' else '1') + parts[-1][1:]]),
             'expiry': '.'.join([*parts[:4], far_future, parts[5]]),
@@ -214,7 +215,7 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
 
     def test_a_state_made_for_another_partner_provider_or_company_is_refused(self):
         company = self.env['res.company'].create({'name': 'Another company'})
-        other = self.other_invoice().partner_id
+        other = self.other_link()[0].partner_id
         for name, state in {
             'partner': self.sign(partner=other),
             'provider': self.sign(provider=self.paymob),
@@ -225,13 +226,13 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
                 self.assert_refused(self.finish(state), 422, 'invalid_state')
         self.assertEqual(self.fetched, [])
 
-    def test_a_state_begun_on_one_invoice_does_not_finish_on_the_invoice_of_another_customer(self):
-        mine, theirs = self.invoice, self.other_invoice()
-        state = self.new_state(mine)
+    def test_a_state_begun_by_one_customer_does_not_finish_for_another(self):
+        theirs = self.other_link()
+        state = self.new_state()
         self.tokens[TOKEN_ID] = gateway_token(state)
         response = self.finish(state, theirs)
         self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid_state'))
-        self.assertFalse(self.saved_cards(theirs.partner_id) | self.saved_cards())
+        self.assertFalse(self.saved_cards(theirs[0].partner_id) | self.saved_cards())
         self.assertEqual(self.fetched, [])
 
     def test_a_gateway_token_of_another_setup_is_never_attached_by_its_id(self):
@@ -282,13 +283,13 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         state = self.new_state()
         self.tokens[TOKEN_ID] = gateway_token(state)
         self.assertEqual(self.finish(state).status_code, 200)
-        theirs = self.other_invoice()
+        theirs = self.other_link()
         their_state = self.new_state(theirs)
         # Even if the gateway reported the same token carrying the other customer's state, it stays the first customer's.
         self.tokens[TOKEN_ID] = gateway_token(their_state)
         response = self.finish(their_state, theirs)
         self.assertEqual((response.status_code, response.json()['code']), (422, 'card_refused'), response.text)
-        self.assertFalse(self.saved_cards(theirs.partner_id))
+        self.assertFalse(self.saved_cards(theirs[0].partner_id))
         self.assertEqual(self.saved_cards().partner_id, self.customer)
 
     def test_only_a_gateway_that_saves_cards_with_a_publishable_key_takes_part(self):
@@ -324,40 +325,35 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         state = self.new_state()
         self.assertEqual(self.begin(amount=1).json()['code'], 'unknown_field')
         self.assertEqual(self.finish(state, partner_id=1).json()['code'], 'unknown_field')
-        self.assertEqual(self.api('POST', self.setup_url(self.invoice), json={'self': 1}).status_code, 422)
+        self.assertEqual(self.api('POST', self.setup_url(self.statement), json={'self': 1}).status_code, 422)
 
-    def test_every_token_failure_is_the_same_404_on_both_routes(self):
-        draft = self.customer_invoice(post=False)
-        draft._portal_ensure_token()
+    def test_every_refused_access_is_the_same_404_on_both_routes(self):
         state = self.sign()
         responses = [
             self.begin(access_token='wrong-token'),
             self.begin(access_token='x' * 200),
             self.begin(access_token='أ'),
             self.begin(access_token=None),
-            self.begin(draft, access_token=draft.access_token),
+            self.begin(access_token=self.other_link()[1]),
             self.finish(state, access_token='wrong-token'),
             self.finish(state, access_token='أ'),
-            self.finish(state, draft, access_token=draft.access_token),
-            self.api('POST', f'/api/v1/public/payments/invoices/{self.invoice.id + 100000}/card-setups', json={
-                'access_token': 'x', 'provider_id': self.moyasar.id, 'consent': True,
+            self.api('POST', f'/api/v1/public/payments/statements/{self.statement.id + 100000}/card-setups', json={
+                'access_token': self.statement_token, 'provider_id': self.moyasar.id, 'consent': True,
             }),
         ]
+        set_probe_feature(self, key='payments.enabled', enabled=False)
+        responses += [self.begin(), self.finish(state)]
         for response in responses:
             self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'), response.text)
-        self.assertEqual(len({response.json()['message'] for response in responses}), 1)
+        self.assertEqual(len({response.content for response in responses}), 1)
         self.assertEqual(self.fetched, [])
 
-    def test_a_document_nothing_is_due_on_starts_no_setup(self):
-        self.patch(type(self.invoice), '_liwan_pay_state', lambda document: 'paid')
-        response = self.begin()
-        self.assertEqual((response.status_code, response.json()['code']), (409, 'not_payable'))
-
-    def test_a_closed_feature_refuses_both_routes(self):
-        state = self.sign()
-        set_probe_feature(self, key='payments.enabled', enabled=False)
-        self.assertEqual(self.begin().status_code, 403)
-        self.assertEqual(self.finish(state).status_code, 403)
+    def test_no_card_is_saved_where_the_company_lets_no_customer_save_one(self):
+        state = self.new_state()
+        self.tokens[TOKEN_ID] = gateway_token(state)
+        self.env['liwan.payments.settings']._liwan_for(self.env.company).statement_cards = False
+        self.assertEqual((self.begin().status_code, self.begin().json()['code']), (422, 'cards_unavailable'))
+        self.assert_refused(self.finish(state), 422, 'cards_unavailable')
         self.assertEqual(self.fetched, [])
 
     def test_the_card_routes_work_the_same_in_both_commercial_modes(self):
@@ -384,40 +380,3 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         logged = '\n'.join(lines)
         for secret in (TOKEN_ID, CARD_NAME, '4111', state, LIVE_KEY, WEBHOOK_SECRET, PUBLISHABLE_KEY):
             self.assertNotIn(secret, logged)
-
-
-@tagged('post_install', '-at_install', 'liwan')
-class TestOrderCardSetup(CardSetupFixture, LiwanOrderCase):
-    """The same two routes under an online order's access token."""
-
-    def test_an_online_order_saves_a_card_for_its_customer(self):
-        order = self.online_order()
-        token = order._portal_ensure_token()
-        url = f'/api/v1/public/payments/orders/{order.id}'
-        started = self.api('POST', f'{url}/card-setups', json={
-            'access_token': token, 'provider_id': self.moyasar.id, 'consent': True,
-        })
-        self.assertEqual(started.status_code, 200, started.text)
-        self.assertTrue(started.json()['callback_url'].endswith('/pay/cards/return'))
-        self.assertNotIn(token, started.text)
-        state = started.json()['state']
-        self.tokens[TOKEN_ID] = gateway_token(state)
-        body = {'access_token': token, 'provider_id': self.moyasar.id, 'state': state, 'token_id': TOKEN_ID}
-        saved = self.api('POST', f'{url}/cards', json=body)
-        self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(set(saved.json()['card']), CARD_KEYS)
-        self.assertEqual(self.saved_cards().provider_ref, TOKEN_ID)
-        wrong = self.api('POST', f'{url}/cards', json={**body, 'access_token': 'wrong-token'})
-        self.assertEqual((wrong.status_code, wrong.json()['code']), (404, 'not_found'))
-
-    def test_a_closed_feature_refuses_both_order_routes(self):
-        order = self.online_order()
-        token = order._portal_ensure_token()
-        url = f'/api/v1/public/payments/orders/{order.id}'
-        state = self.sign()
-        set_probe_feature(self, key='payments.enabled', enabled=False)
-        begin = {'access_token': token, 'provider_id': self.moyasar.id, 'consent': True}
-        finish = {'access_token': token, 'provider_id': self.moyasar.id, 'state': state, 'token_id': TOKEN_ID}
-        self.assertEqual(self.api('POST', f'{url}/card-setups', json=begin).status_code, 403)
-        self.assertEqual(self.api('POST', f'{url}/cards', json=finish).status_code, 403)
-        self.assertEqual(self.fetched, [])

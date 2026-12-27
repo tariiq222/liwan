@@ -90,8 +90,8 @@ suite('release 1 pricing seeds', () => {
     const created = await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Release 1 prices' })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const release = created.body
-    // Appointments, sales, helpdesk and telephony are sellable but carry no seed price: the vendor prices them from the console.
-    expect(release.applications.filter((app: any) => app.sellable).map((app: any) => app.id)).toEqual(['crm', 'inbox', 'projects', 'people', 'finance', 'appointments', 'sales', 'helpdesk', 'telephony'])
+    // Appointments, sales, helpdesk, telephony, inventory and subscriptions are sellable but carry no seed price: the vendor prices them from the console.
+    expect(release.applications.filter((app: any) => app.sellable).map((app: any) => app.id)).toEqual(['crm', 'inbox', 'projects', 'people', 'finance', 'appointments', 'sales', 'helpdesk', 'telephony', 'inventory', 'subscriptions'])
     const seeded = await api('POST', `/catalog/releases/${release.id}/default-bundles`, { reason: 'Release 1 prices' })
     expect(seeded.status, JSON.stringify(seeded.body)).toBe(200)
     const bundles = (await pool.query('SELECT selections,prices FROM bundle_revisions WHERE id = ANY($1::uuid[])', [seeded.body.bundles])).rows

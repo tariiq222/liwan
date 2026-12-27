@@ -9,6 +9,10 @@ const DEFAULT_ICONS = [
 export function useBranding() {
   const { data, refresh } = useFetch<Branding>('/api/v1/branding', {
     key: 'branding',
+    // Nuxt's default initial cache misses already-completed SSR reads. Reuse this request's payload,
+    // but let save/company refreshes and watchers really fetch the current branding.
+    dedupe: import.meta.server ? 'defer' : 'cancel',
+    getCachedData: (key, app, context) => context.cause === 'initial' && (import.meta.server || app.isHydrating) ? app.payload.data[key] : undefined,
     transform: (raw) => BrandingSchema.parse(raw),
   })
   const branding = computed(() => data.value ?? null)

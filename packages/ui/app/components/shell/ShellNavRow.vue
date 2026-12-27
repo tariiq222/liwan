@@ -21,6 +21,9 @@ const emit = defineEmits<{ navigate: [item: ShellQuickItem] }>()
     >
       <span data-slot="icon" aria-hidden="true">
         <ShellAppTile v-if="props.item.app" :icon="props.item.icon" :app="props.item.app" />
+        <span v-else-if="props.item.tint" class="liwan-icon-tile liwan-icon-tile--sm" :data-tint="props.item.tint">
+          <UIcon :name="props.item.icon" class="size-4" />
+        </span>
         <UIcon v-else :name="props.item.icon" class="liwan-shell-icon" />
       </span>
       <span data-slot="label">{{ props.item.label }}</span>

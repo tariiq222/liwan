@@ -71,7 +71,7 @@ class TestGoodsBilledElsewhere(FiguresCase):
         line._compute_untaxed_amount_to_invoice()
         line._compute_amount_to_invoice()
 
-    def test_goods_with_terms_are_not_billed_by_sales_whichever_bridge_computes_last(self):
+    def test_goods_with_terms_have_nothing_left_to_invoice_with_the_inventory_bridge_installed(self):
         self.env['liwan.sales.settings']._liwan_current().delivery_mode = 'none'
         self.assertFalse(self.env['liwan.inventory.settings']._liwan_delivery_pickings_enabled(self.company))
         ordinary = self.ordinary(self.kit)

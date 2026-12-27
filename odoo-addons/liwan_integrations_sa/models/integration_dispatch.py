@@ -22,6 +22,7 @@ from .constants import (
     RETRY_WINDOW_GRACE,
 )
 from .webhook_sender import Outcome
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 _logger = logging.getLogger(__name__)
 
@@ -251,6 +252,30 @@ class LiwanIntegrationDispatch(models.Model):
             return
         endpoint._liwan_set_state('disabled_failing')
         endpoint._liwan_notify_endpoint_disabled()
+
+    # --- the erase of a customer ---
+
+    @api.model
+    def _liwan_serialize_deliveries(self, events):
+        """Make this transaction and every attempt that sends ``events`` conflict on their dispatch rows, and refuse with
+        409 ``conflict`` while one of them is being sent.
+
+        It is a real update that changes nothing: after a row lock alone, a cron or a redeliver could still claim the row
+        with the snapshot it had before, and send the old body. A claim older than ``CLAIM_STALE_AFTER`` is a crashed
+        attempt and blocks nothing.
+        """
+        if not events:
+            return
+        self.flush_model(['claim_token', 'claimed_at'])
+        self.env.cr.execute(
+            'UPDATE liwan_integration_dispatch SET write_date = write_date WHERE event_id = ANY(%s) '
+            'RETURNING claim_token, claimed_at',
+            (events.ids,),
+        )
+        stale_before = fields.Datetime.now() - CLAIM_STALE_AFTER
+        if any(token and claimed_at and claimed_at >= stale_before for token, claimed_at in self.env.cr.fetchall()):
+            code = 'conflict'
+            raise LiwanAccessRule(code, 'an event about this customer is being sent: try again', status=409)
 
     # --- manual redeliver ---
 

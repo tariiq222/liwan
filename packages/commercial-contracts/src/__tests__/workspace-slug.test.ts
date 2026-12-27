@@ -1,9 +1,18 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { RESERVED_WORKSPACE_SLUGS, normalizeWorkspaceSlug, workspaceSlugSchema } from '../workspace-slug.js'
 
 const accepts = (value: string) => workspaceSlugSchema.safeParse(value).success
 
+// The cases Liwan's side checks too (`WorkspaceSlugSchema` of @liwan/contracts and the addon).
+const shared = JSON.parse(readFileSync(new URL('../../../contracts/fixtures/events/cases/workspace-slugs.json', import.meta.url), 'utf8')) as { accepted: { given: string; kept: string }[]; refused: string[] }
+
 describe('workspace slug', () => {
+  it('keeps and refuses the shared cases as Liwan does', () => {
+    for (const { given, kept } of shared.accepted) expect(workspaceSlugSchema.parse(given)).toBe(kept)
+    for (const value of shared.refused) expect(accepts(value), value).toBe(false)
+  })
   it('accepts a name, a name with a number and a mixed one', () => {
     expect(workspaceSlugSchema.parse('acme')).toBe('acme')
     expect(workspaceSlugSchema.parse('acme-2')).toBe('acme-2')

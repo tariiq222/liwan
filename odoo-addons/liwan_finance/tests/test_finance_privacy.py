@@ -351,6 +351,9 @@ class TestFinancePrivacyPaidAnnouncements(PrivacyAdminMixin, PaidEventMixin, Liw
         })
         former.company_id = self.company
         moved, own = self.paid_by(former), self.paid_by(party)
+        # A customer joins a company only without documents of its own: cancelled ones do not count, and what was announced stays.
+        moved.matched_payment_ids.action_cancel()
+        moved.button_cancel()
         self.env['liwan.customers.service']._liwan_update(former, {'parent_id': party.id, 'external_ref': None})
         self.assertEqual((moved.commercial_partner_id, former.commercial_partner_id), (party, party))
         # Another contact of the company, and the company's own announcement: neither is about the former customer.

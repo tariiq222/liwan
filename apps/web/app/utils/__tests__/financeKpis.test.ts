@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { financeSetupProgress, financeSetupSteps } from '../../composables/finance/financeSetupSteps'
+import { financeSetupProgress, financeSetupSteps, financeSetupTarget } from '../../composables/finance/financeSetupSteps'
 import { agedOwed, financeListKpiTiles, financeOverviewTiles, financeStateTiles } from '../financeKpis'
 
 const t = (key: string) => key
@@ -32,6 +32,14 @@ describe('finance setup steps', () => {
     expect(steps.filter(step => !step.done).map(step => step.code)).toEqual(['company_registry_missing', 'zatca_not_onboarded'])
     expect(financeSetupProgress({ blockers: ['company_registry_missing', 'zatca_not_onboarded'] })).toEqual({ done: 3, total: 5 })
     expect(financeSetupProgress({ blockers: [] })).toEqual({ done: 5, total: 5 })
+  })
+
+  it('names the test environment in the ZATCA step, still one step of five', () => {
+    const steps = financeSetupSteps({ blockers: ['zatca_test_environment'] })
+    expect(steps.filter(step => !step.done).map(step => step.code)).toEqual(['zatca_test_environment'])
+    expect(steps.map(step => step.code)).not.toContain('zatca_not_onboarded')
+    expect(financeSetupProgress({ blockers: ['zatca_test_environment'] })).toEqual({ done: 4, total: 5 })
+    expect(financeSetupTarget('zatca_test_environment')).toBe(financeSetupTarget('zatca_not_onboarded'))
   })
 })
 

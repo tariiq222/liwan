@@ -30,7 +30,7 @@ from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 
 ENTRIES = '/api/v1/finance/entries'
 SECRET_BANK_NUMBER = '99988877766'
-SECRETS = ('Private Head Office', 'ZQXS', 'ZQXP', SECRET_BANK_NUMBER)
+SECRETS = ('Private Head Office', 'ZQXP', SECRET_BANK_NUMBER)
 INVOICE_TYPES = {
     'out_invoice': 'sale', 'out_refund': 'sale', 'out_receipt': 'sale',
     'in_invoice': 'purchase', 'in_refund': 'purchase', 'in_receipt': 'purchase',
@@ -257,7 +257,7 @@ class TestBranchParentJournal(BranchJournalCase):
             ('PUT', f'{draft}/schedule', {'auto_post': 'at_date', 'until': None}, None), ('DELETE', f'{draft}/schedule', None, None),
             *(('POST', path, {}, None) for path in (
                 f'{draft}/post', f'{draft}/cancel', f'{opened}/cancel', f'{opened}/reset-to-draft', f'{opened}/credit-note',
-                f'{INVOICES}/{books.bill.id}/credit-note', f'{opened}/zatca/submit', f'{opened}/zatca/retry',
+                f'{INVOICES}/{books.bill.id}/credit-note', f'{opened}/zatca/submit', f'{opened}/zatca/retry', f'{opened}/send',
             )),
             ('POST', f'{opened}/debit-note', {'copy_lines': True}, None),
             ('POST', f'{draft}/approval/submit', {'document_revision': books.draft.liwan_control_revision}, None),
@@ -347,9 +347,9 @@ class TestBranchParentJournal(BranchJournalCase):
     def test_reads_serve_it_and_name_nothing_of_the_journal(self):
         books, settled = self.books(), self.settled()
         paid = self.env['account.move'].concat(*settled.payment.reconciled_invoice_ids)
-        # A posted number carries the code of its day; the codes the journals have now are theirs alone.
-        for journal, code in zip(self.parent_journals, ('ZQXS', 'ZQXP')):
-            journal.code = code
+        # A posted number carries the code of its day; the code the purchase journal has now is its own alone. That of a sales
+        # journal with numbered documents never changes.
+        self.parent_journals.filtered(lambda journal: journal.type == 'purchase').code = 'ZQXP'
         self.env.flush_all()
         year = 'date_from=2026-01-01&date_to=2026-12-31'
         account = self.open_line(books.opened).account_id
@@ -394,7 +394,7 @@ class TestBranchParentJournal(BranchJournalCase):
 
         allowed, blocked = offered(f'{INVOICES}/{books.opened.id}')
         self.assertEqual(allowed, {'pdf'})
-        self.assertLessEqual({'reset_to_draft', 'cancel', 'credit_note', 'debit_note', 'register_payment'}, set(blocked))
+        self.assertLessEqual({'reset_to_draft', 'cancel', 'credit_note', 'debit_note', 'register_payment', 'send'}, set(blocked))
         self.assertEqual(set(blocked.values()), {PARENT_JOURNAL})
         allowed, blocked = offered(f'{INVOICES}/{books.draft.id}')
         self.assertEqual((allowed, blocked), (set(), dict.fromkeys(('schedule', 'edit', 'delete', 'post', 'cancel'), PARENT_JOURNAL)))

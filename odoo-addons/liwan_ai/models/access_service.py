@@ -12,6 +12,8 @@ AI_USAGE_RECORD = 'ai.usage.record'
 EMPLOYEE_PERMISSIONS = frozenset({AI_USE})
 # The tenant administrator chooses the provider, signs the AI acknowledgement and reads the monitoring view.
 ADMIN_PERMISSIONS = frozenset({AI_SETTINGS_MANAGE})
+# Vendor support administers the settings; the assistant is self-service and spends the customer's balance.
+SUPPORT_PERMISSIONS = frozenset({AI_SETTINGS_MANAGE})
 
 
 class LiwanAiAccessService(models.AbstractModel):
@@ -29,6 +31,7 @@ class LiwanAiAccessService(models.AbstractModel):
         for role_xmlid, keys in (
             ('liwan_core.role_employee', EMPLOYEE_PERMISSIONS),
             ('liwan_core.role_system_admin', ADMIN_PERMISSIONS),
+            ('liwan_core.role_vendor_support', SUPPORT_PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants

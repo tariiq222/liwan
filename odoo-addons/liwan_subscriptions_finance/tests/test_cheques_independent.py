@@ -216,18 +216,18 @@ class TestAroundTheCollection(ProbeCase):
         )
         self.assert_paid_once(subscription, invoice)
 
-    def test_a_collection_after_the_period_is_over_starts_the_paid_period_on_that_day(self):
+    def test_a_collection_after_the_period_is_over_pays_the_period_whose_grace_the_cheque_paused(self):
         subscription, invoice = self.billed()
         cheque = self.record_cheque(invoice)
         self.today = date(2025, 4, 25)
         self.collect(cheque)
         charge = subscription.charge_ids
-        end = period_end(self.today, 1, 0)
+        end = period_end(self.START, 1, 0)
         self.assertEqual(
             (charge.period_start, charge.period_end, subscription.paid_until, subscription.anchor_date),
-            (self.today, end, end, self.today),
+            (self.START, end, end, False),
         )
-        self.assert_paid_once(subscription, invoice)
+        self.assertEqual(self.paid_reports(subscription), 1)
 
 
 @tagged('post_install', '-at_install', 'liwan')

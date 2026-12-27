@@ -252,6 +252,22 @@ class LiwanMyTaskService(models.AbstractModel):
         return ids
 
     @api.model
+    def _liwan_follow_up_assignees(self, agent, named):
+        """Who does the follow-up task of a record another application holds: the people the body NAMED, else the record's
+        AGENT, else the caller.
+
+        Vendor support does no task: naming it is 422, and a record that holds it counts as one with no agent. It is never
+        the caller, because it holds no tasks capability.
+        """
+        service = self.env['liwan.access.service']
+        if named is None:
+            return (agent.filtered(lambda user: not service._liwan_is_vendor_support(user)) or self.env.user).ids
+        support_ids = service._liwan_vendor_support_users().ids
+        if isinstance(named, list) and any(user_id in support_ids for user_id in named):
+            _reject('vendor support is no assignee', 'assignees')
+        return named
+
+    @api.model
     def _check_parent(self, parent_id):
         parent = self._find_personal(parent_id)
         if not parent or parent.company_id != self.env.company:
@@ -310,7 +326,7 @@ class LiwanMyTaskService(models.AbstractModel):
 
     @api.model
     def _notify_assigned(self, task, previous):
-        """Tell every user newly added to ``task`` (other than the actor) through the bell.
+        """Tell every user newly added to ``task`` (other than the actor and vendor support) through the bell.
 
         Only real additions notify, and a repeat replaces the user's earlier row (key per task and recipient). The elevated create lives in
         ``liwan.notify.service`` (spec section 7); nothing here uses ``sudo()``.
@@ -319,6 +335,8 @@ class LiwanMyTaskService(models.AbstractModel):
             return
         service = self.env['liwan.notify.service']
         for user in task.user_ids - previous - self.env.user:
+            if self.env['liwan.access.service']._liwan_is_vendor_support(user):
+                continue
             service._liwan_deliver(
                 task._name, task.id, 'tasks.assigned', user.partner_id,
                 self.env._('%(actor)s assigned you the task %(task)s', actor=self.env.user.name, task=task.name),
