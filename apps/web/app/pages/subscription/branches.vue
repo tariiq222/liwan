@@ -13,16 +13,16 @@ definePageMeta({ middleware: 'customer-commercial' })
 // Archiving stops work in a branch (its records stay readable and in reports); restoring brings it back as a priced
 // order. The price is quoted when the confirmation opens and shown inside it, so the customer sees the cost first.
 type BranchChange = { kind: 'archive' | 'restore'; branch: Branch }
-const archiving = ref<BranchChange | null>(null); const quote = ref<Quote | null>(null); const quoteRevision = ref(0); const quoteSubscription = ref('')
+const archiving = ref<BranchChange | null>(null); const quote = ref<Quote | null>(null)
 const archiveBusy = ref(false); const archiveFailed = ref<string | null>(null)
-const archiveAction = computed(() => safeIdemAction(`branch-${archiving.value?.kind ?? 'archive'}`, quoteSubscription.value, quoteRevision.value, archiving.value?.branch.id ?? ''))
-// A refused restore says why (name taken, extra-branch limit); anything else is the generic failure.
-const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'root_company_required']
+const archiveAction = computed(() => safeIdemAction(`branch-${archiving.value?.kind ?? 'archive'}`, quote.value?.subscription_id ?? '', quote.value?.expected_subscription_revision ?? 0, quote.value?.id ?? ''))
+// A refused change says why: these branch codes have their text here, `refusalKey` owns the rest; anything else is the generic failure.
+const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived']
 const trialBlock = computed(() => archiveFailed.value === 'lock_pending' || archiveFailed.value === 'trial_ending')
 const failureMessage = computed(() => t(refusalKey(archiveFailed.value) ?? `subscription.branches.refusals.${archiveFailed.value}`))
 function failureKey(cause: unknown): string {
   const code = refusalCode(cause)
-  return code && (REFUSALS.includes(code) || code === 'lock_pending' || code === 'trial_ending' || code === 'support_cannot_decide') ? code : 'failed'
+  return code && (REFUSALS.includes(code) || refusalKey(code)) ? code : 'failed'
 }
 // Quotes are asked one after another as the customer picks branches: only the newest answer may fill the confirmation,
 // or a late quote for branch A would sit under a confirmation that names branch B.
@@ -34,22 +34,28 @@ async function openChange(kind: BranchChange['kind'], branch: Branch) {
   try {
     const sub = await api.subscription()
     if (!quoteTickets.isCurrent(ticket)) return
-    const answer = await api.branchQuote({ subscription_id: sub.id, expected_subscription_revision: sub.revision, add: [], archive: kind === 'archive' ? [branch.id] : [], restore: kind === 'restore' ? [branch.id] : [] })
+    const answer = await api.branchQuote({ add: [], archive: kind === 'archive' ? [branch.id] : [], restore: kind === 'restore' ? [branch.id] : [] })
     if (!quoteTickets.isCurrent(ticket)) return
-    quoteSubscription.value = sub.id; quoteRevision.value = sub.revision; quote.value = answer
+    if (answer.subscription_id !== sub.id) throw new Error('Branch quote subscription mismatch')
+    quote.value = answer
   } catch (cause) { if (quoteTickets.isCurrent(ticket)) archiveFailed.value = failureKey(cause) } finally { if (quoteTickets.isCurrent(ticket)) archiveBusy.value = false }
 }
 function closeArchive() { quoteTickets.cancel(); archiveBusy.value = false; archiving.value = null; quote.value = null; archiveFailed.value = null }
 async function archiveBranch() {
   if (!hydrated.value || !can('branches.manage') || archiveBusy.value || !archiving.value || !quote.value) return
   if (QUOTE_IS_EXPIRED(quote.value)) { await openChange(archiving.value.kind, archiving.value.branch); return }
+  // The confirmation can be closed and reopened for another branch while the order is pending: a late failure must not land there.
+  const ticket = quoteTickets.next(); const acceptedQuote = quote.value; const acceptedAction = archiveAction.value
   archiveBusy.value = true; archiveFailed.value = null
   try {
-    const { order } = await api.accept(archiveAction.value, { quote_id: quote.value.id, expected_subscription_revision: quoteRevision.value })
-    api.done(archiveAction.value)
+    const { order } = await api.accept(acceptedAction, { quote_id: acceptedQuote.id, expected_subscription_revision: acceptedQuote.expected_subscription_revision })
+    api.done(acceptedAction)
     // An unpaid order is paid on its own page, which opens the card form; a paid or free one goes straight to its status.
     await navigateTo(order.payment_state === 'awaiting_payment' ? payPath(order.id) : { path: '/subscription/status', query: { order: order.id } })
-  } catch (cause) { archiveFailed.value = failureKey(cause); if ((cause as { statusCode?: number })?.statusCode === 409) quote.value = null } finally { archiveBusy.value = false }
+  } catch (cause) {
+    if (!quoteTickets.isCurrent(ticket)) return
+    archiveFailed.value = failureKey(cause); if ((cause as { statusCode?: number })?.statusCode === 409) quote.value = null
+  } finally { if (quoteTickets.isCurrent(ticket)) archiveBusy.value = false }
 }
 </script>
 <template>

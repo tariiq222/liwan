@@ -48,8 +48,8 @@ const reviewFailed = ref(false)
 const notice = ref<'token' | 'conflict' | null>(null)
 const eraseRefusal = ref<CustomerPrivacyRefusal | null>(null)
 const erasedNow = ref(false)
-const erased = computed(() => erasedNow.value || preview.value?.customer.erased === true)
-const mayConfirm = computed(() => !!preview.value && !erasedNow.value && canRunErase(preview.value))
+const erased = computed(() => erasedNow.value || customer.value?.erased === true || preview.value?.customer.erased === true)
+const mayConfirm = computed(() => !!preview.value && !erased.value && canRunErase(preview.value))
 
 async function review(reason: 'token' | 'conflict' | null = null) {
   reviewFailed.value = false

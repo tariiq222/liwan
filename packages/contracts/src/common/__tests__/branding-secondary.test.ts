@@ -14,7 +14,7 @@ describe('secondary company brand color', () => {
     }
   })
 
-  it('accepts secondary clear in patch payload', () => {
-    expect(BrandingPatchSchema.parse({ secondary_color: null })).toEqual({ secondary_color: null })
+  it('rejects secondary clear because the server requires a hex color', () => {
+    expect(BrandingPatchSchema.safeParse({ secondary_color: null }).success).toBe(false)
   })
 })
