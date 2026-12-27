@@ -179,7 +179,7 @@ describe('settings pages', () => {
 
     // R8: mail.domain.manage only opens /settings/messaging in SaaS builds.
     expect(canReachPath({ capabilities: ['mail.domain.manage'] }, '/settings/messaging')).toBe(false)
-    expect(canReachPath({ capabilities: ['mail.domain.manage'], customerCommercialEnabled: true }, '/settings/messaging')).toBe(true)
+    expect(canReachPath({ capabilities: ['mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' } }, '/settings/messaging')).toBe(true)
   })
 
   it('opens /settings/system for audit-only roles while keeping storage, export and maintenance booking routes denied', () => {
