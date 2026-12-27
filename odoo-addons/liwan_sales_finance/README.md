@@ -106,15 +106,15 @@ Money reaches an order through two doors and `amount_paid` counts one: what paym
 what posted credit notes gave back. The amounts come from the Sales billing plan, which counts the order's customer invoices
 and credit notes only (no payments table, no elevated read), so the order's two doors cannot disagree.
 
-- `sale.automatic_invoice` on (the LiwanOS default, set by `liwan_payments`): stock's settlement hook
-  (`payment.transaction._invoice_sale_orders`) sends a confirmed staff order to the Sales billing plan instead of billing it
+- `sale.automatic_invoice` on (the LiwanOS default, set by `liwan_payments`): the settlement hook of `liwan_payments`
+  (`payment.transaction._liwan_make_order_invoices`) sends a confirmed staff order to the Sales billing plan instead of billing it
   again. The plan settles the posted receivables of the order first and links them, then makes at most the one invoice the
   receipt still earns: stock's final invoice when the receipt pays the order whole and a quantity is left to invoice, else a
   down payment of what the receivables did not cover, within the amount the order has left to invoice. A sale already
   billed in full therefore gains no invoice when a late settlement arrives: the money settles the posted invoice,
-  `amount_paid` counts it and `amount_to_invoice` stays zero. Stock's payment post-processing posts the invoices the plan
-  links, as it posts stock's own, reconciled with the payment; a repeated notification bills nothing more and applies its
-  payment once.
+  `amount_paid` counts it and `amount_to_invoice` stays zero. The invoices the plan makes are posted with it and reconciled
+  with the payment; a repeated notification bills nothing more and applies its payment once. An invoice that is refused never
+  undoes the payment: it is made by a later run of the finishing cron, through the same plan.
 - Off: the transaction stays on the order and only the payment block of `liwan_sales` shows it. When staff make the
   invoice here, stock links the transaction to it, and when finance posts the invoice stock reconciles them: `amount_paid`
   counts the money from that moment. Until then `amount_paid` is 0 and the money is the order's `payment.amount_received`.
@@ -155,6 +155,14 @@ present in the settings only while the tenant has Finance; writing either withou
 `sale.order._liwan_delivery_hold` refuses a delivery with 422 `credit_limit_hold`, naming no figure and no customer, when
 the finance credit mode of the order's company is `block` and the customer's other debt is above the limit. The rule, its
 locks and the 409 `conflict` of a concurrent admission are owned by `liwan_finance` ("Customer credit limits").
+
+## Credit hold before a payment
+
+In `block` mode an order whose confirmation the limit would refuse takes no online payment (`_liwan_confirmation_held`, no lock):
+the payer reads `not_payable`, and the staff who ask for its link get 422 `order_held`. An online order that asks to be paid
+whole is exempt from the limit once paid, so it stays payable. A deposit whose checkout started before the limit was passed is
+recorded: the order stays open with the cause `order_held` until its deadline, then its confirmation is tried once more, and it
+is confirmed and invoiced or cancelled with the deposit due back.
 
 ## `sudo()`
 

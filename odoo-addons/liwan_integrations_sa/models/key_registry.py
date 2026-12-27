@@ -42,6 +42,24 @@ class LiwanIntegrationKeyRegistry(models.AbstractModel):
         return []
 
     @api.model
+    def _liwan_key_customer_options(self, scope_key, query):
+        """``([{'id', 'name'}], total)`` of the customers a new key with ``scope_key`` may name, matching ``query``.
+
+        The scope owner answers in the ordinary caller environment; it may cap the list, and ``total`` counts every match.
+        """
+        return [], 0
+
+    @api.model
+    def _liwan_key_customer_selected(self, scopes, customer_id):
+        """Scope owners check a selected customer in the ordinary caller environment before create constraints."""
+        return True
+
+    @api.model
+    def _liwan_key_customer_allowed(self, key):
+        """Whether the scope owner permits this customer; the default remains company-local."""
+        return key.customer_id.company_id == key.company_id
+
+    @api.model
     def _liwan_key_scope_map(self):
         """``{key: definition}`` of the registered scopes, each one checked."""
         features = self.env['liwan.feature.registry']._liwan_feature_map()

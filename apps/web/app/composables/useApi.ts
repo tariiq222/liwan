@@ -8,6 +8,13 @@ import { endedSessionReason, reportSessionEnd, sessionEndReason } from '../utils
 /** The fiscal setup sends its own value under this same key, so it replaces the one here instead of doubling it. */
 export const EXPECTED_COMPANY_HEADER = 'X-Liwan-Expected-Company-Id'
 
+/** Identity headers belong only to strict same-origin application API paths; parameters travel in query. */
+export function forwardsApiIdentity(path: string): boolean {
+  return /^\/api\/(?:v1|ai)\/[a-zA-Z0-9_./-]+$/.test(path)
+    && !path.includes('//')
+    && !path.split('/').some(segment => segment === '.' || segment === '..')
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -78,12 +85,6 @@ export function useApi() {
   // Cookie forwarding is only meaningful during SSR: on the client the browser
   // already attaches the session cookie to same-origin requests.
   const headers = import.meta.server ? useRequestHeaders(['cookie']) : {}
-  // Never forward a cookie or private hop identity to an absolute URL, protocol-relative URL,
-  // query-carrying, encoded or traversal path: parameters travel in `query`, never in the path.
-  const forwardsIdentity = (path: string) =>
-    /^\/api\/v1\/[a-zA-Z0-9_./-]+$/.test(path)
-    && !path.includes('//')
-    && !path.split('/').some(segment => segment === '.' || segment === '..')
   // Only middleware-validated server events may supply private hop identity.
   // This stays in the SSR closure, never in returned data or the client payload.
   const trustedHeaders = import.meta.server && (useRequestEvent()?.context.tenant || useRequestEvent()?.context.liwanRelease)
@@ -97,7 +98,7 @@ export function useApi() {
   /** The precondition every call states (except a request that names its target company itself): the server refuses (409) when the session works in another company, and never reads it as a selector. */
   const expectedCompany = (path: string): Record<string, string> => {
     const company = loadedMe.value?.company.id
-    return forwardsIdentity(path) && company !== undefined ? { [EXPECTED_COMPANY_HEADER]: String(company) } : {}
+    return forwardsApiIdentity(path) && company !== undefined ? { [EXPECTED_COMPANY_HEADER]: String(company) } : {}
   }
 
   async function $api<T>(
@@ -114,7 +115,7 @@ export function useApi() {
         retry: 0,
         query: opts.query,
         signal: opts.signal,
-        headers: forwardsIdentity(path) ? { ...headers, ...trustedHeaders, ...(opts.statesCompany === false ? {} : expectedCompany(path)), ...opts.headers } : {},
+        headers: forwardsApiIdentity(path) ? { ...headers, ...trustedHeaders, ...(opts.statesCompany === false ? {} : expectedCompany(path)), ...opts.headers } : {},
       })
       assertCurrentOwner(requestOwnerIsCurrent)
       return opts.schema ? opts.schema.parse(data) : (data as T)
@@ -189,7 +190,7 @@ export function useApi() {
         body: opts.body as any,
         retry: 0,
         query: opts.query,
-        headers: forwardsIdentity(path) ? { ...headers, ...trustedHeaders, ...expectedCompany(path) } : {},
+        headers: forwardsApiIdentity(path) ? { ...headers, ...trustedHeaders, ...expectedCompany(path) } : {},
       })
       assertCurrentOwner(requestOwnerIsCurrent)
       return { blob: response._data as Blob, filename: contentDispositionFilename(response.headers.get('content-disposition')) }

@@ -138,7 +138,7 @@ PROBE_SOURCE = {
     'feature_key': PROBE_FEATURE,
     'title_field': 'name',
     'indexer_capabilities': ['ai.use'],
-    'fields': ['function', 'comment', 'type', 'parent_id'],
+    'fields': ['function', 'ref', 'type', 'parent_id'],
     'label_ar': 'جهات الاتصال',
     'label_en': 'Contacts',
 }

@@ -60,8 +60,8 @@ describe('the appointments sidebar menu', () => {
       ['cancel-reasons', 'appointments.settings.cancelReasons.title', 'appointments.bookings.manage'],
     ])
     const capFor = (path: string) => manifest.routeCapabilities?.find(rule => rule.pattern.test(path))?.capability
-    expect(capFor('/appointments/new')).toBe('appointments.bookings.manage')
-    expect(capFor('/appointments/12/edit')).toBe('appointments.bookings.manage')
+    expect(capFor('/appointments/new')).toBe('appointments.bookings.write')
+    expect(capFor('/appointments/12/edit')).toBe('appointments.bookings.write')
     expect(capFor('/appointments/types/new')).toBe('appointments.bookings.manage')
     expect(capFor('/appointments/types/5/edit')).toBe('appointments.bookings.manage')
     expect(capFor('/appointments/resources/new')).toBe('appointments.bookings.manage')

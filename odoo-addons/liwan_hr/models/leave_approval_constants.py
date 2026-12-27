@@ -4,6 +4,7 @@ APPROVER = 'hr_leave_approver'
 OFFICERS = 'hr_leave_officers'
 LEAVE_APPROVE = 'hr.leave.approve'
 LEAVE_REQUEST = 'hr.leave.request'
+EMPLOYEES_MANAGE = 'hr.employees.manage'
 # Context key: the leave form creates and withdraws its request, and a decision
 # of the workflow reaches the stock approve and refuse, only while this token is in the context.
 LEAVE_APPROVAL_CONTEXT = 'hr_leave_operations'

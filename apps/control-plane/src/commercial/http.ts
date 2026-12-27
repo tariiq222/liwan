@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Pool } from 'pg'
 import { catalogReleaseCreateSchema, type VendorCapability } from '@liwan/commercial-contracts'
+import type { BillingSourceMapping } from '../billing-source/mapping.js'
 import { createRelease, listReleases } from './catalog-releases.js'
 import { pushCatalogEntitlement } from './catalog-entitlements.js'
 import { createBundle, getBundle, listBundles, mutateBundle } from './bundles.js'
@@ -43,8 +44,8 @@ export function needStepUp(input: CommercialInput) {
   if (input.method !== 'GET' && !input.stepUpFresh) throw new CommercialHttpError('step_up_required', 403)
 }
 
-/** Returns null only when this route is outside /v1/commercial. */
-export async function commercialHttp(pool: Pool, input: CommercialInput) {
+/** Returns null only when this route is outside /v1/commercial. `mapping` is the billing source's, which a new release is checked with. */
+export async function commercialHttp(pool: Pool, input: CommercialInput, mapping: BillingSourceMapping | undefined) {
   if (!input.pathname.startsWith('/v1/commercial/') && input.pathname !== '/v1/commercial') return null
   const path = input.pathname.slice('/v1/commercial'.length)
   const url = new URL(input.pathname + (input.search ?? ''), 'http://localhost')
@@ -57,7 +58,7 @@ export async function commercialHttp(pool: Pool, input: CommercialInput) {
       need(input, 'vendor.catalog.manage')
       needStepUp(input)
       const body = parseBody(input.raw, catalogReleaseCreateSchema)
-      const r = await createRelease(pool, actor, body)
+      const r = await createRelease(pool, actor, body, mapping)
       // A published release is what a customer's entitlement follows: the subscriptions that own a workspace
       // are pushed to it now. The release row is already committed, so a push failure never fails the publish.
       // A subscription that could not move is named on the release body; the audit row is already written.

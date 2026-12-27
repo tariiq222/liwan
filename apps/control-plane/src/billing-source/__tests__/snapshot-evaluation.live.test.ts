@@ -13,7 +13,7 @@ import { activateManually, revokeActivation } from '../activation.js'
 import { evaluateSubscription, MAX_DELIVERY_ATTEMPTS } from '../evaluate.js'
 import type { BillingSourceContext, BillingSourceMapping } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
-import { MAPPING, seedTenant, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, seedTenant, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 const DAY_MS = 86_400_000
@@ -30,7 +30,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   beforeAll(async () => {
     const catalog = await setup(pool)
     solution = catalog.solution
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: catalog.version, reason: 'billing source tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: catalog.version, reason: 'billing source tests' }, NO_PRODUCTS)
   })
   beforeEach(async () => { await watermark('NULL') })
   afterAll(async () => { await pool.end() })
@@ -490,7 +490,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       const version = `modules-${randomUUID()}`
       await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
         [randomUUID(), version, modular, createHash('sha256').update(JSON.stringify(modular)).digest('hex')])
-      await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source modules' })
+      await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source modules' }, NO_PRODUCTS)
       clock = new Date()
     })
 

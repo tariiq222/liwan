@@ -2,6 +2,7 @@ import type { H3Event } from 'h3'
 import { createError, getHeader } from 'h3'
 import { joinURL, withQuery, type QueryObject } from 'ufo'
 import { SERVICE_AUTHORIZED_PATH } from '../serviceAuthorization'
+import { requireRequestSession } from '../apiSessionAdmission'
 import { tenantTransport } from '../tenantTransport'
 import { tenantUpstreamHeaders } from '../tenantRequest'
 import { upstreamError } from './executor'
@@ -93,12 +94,13 @@ export function pinCompany(event: H3Event, company: string): void {
  * (`pinCompany`), else the one the browser's tab was loaded for when it stated one. Odoo refuses a call whose stated company is
  * no longer the session's working company (409 `request_context_changed`), so every call of a run, the first `/api/v1/me`
  * (checked against the tab's company) and each later tool and audit call (against the pinned one), is checked by Odoo itself.
+ * The request's session is admitted once, before its first call; a call shielded from the browser's disconnect starts no new check.
  */
 export async function odooJson(event: H3Event, method: 'GET' | 'POST' | 'PATCH', path: string, options: { query?: Record<string, unknown>; body?: unknown; signal?: SignalOption } = {}): Promise<Upstream> {
+  await requireRequestSession(event)
   const dispatch = async (): Promise<Upstream> => {
     const { odooUrl } = useRuntimeConfig(event)
-    const cookie = getHeader(event, 'cookie')
-    if (!cookie) throw createError({ statusCode: 401, data: { code: 'unauthorized', message: 'no session' } })
+    const cookie = getHeader(event, 'cookie') ?? ''
     const target = withQuery(path, (options.query ?? {}) as QueryObject)
     const expectedCompany = pinnedCompanies.get(event) ?? getHeader(event, EXPECTED_COMPANY_HEADER)
     const headers: Record<string, string> = { cookie, accept: 'application/json', ...uiLocaleHeaders(event), ...(expectedCompany ? { [EXPECTED_COMPANY_HEADER]: expectedCompany } : {}), ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}) }

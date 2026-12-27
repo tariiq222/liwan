@@ -44,6 +44,7 @@ const SETUP = {
   zatca: ZATCA,
   ready: false,
   blockers: ['zatca_not_onboarded'],
+  warnings: [],
 }
 const ROW = { tax: { id: 2, name: 'VAT 15%' }, rate: 15, base: 1000, tax_amount: 150 }
 const SECTION = { taxes: [ROW], base: 1000, tax_amount: 150 }
@@ -59,6 +60,10 @@ const SUMMARY = {
 describe('finance setup contracts', () => {
   it('accepts the setup status', () => {
     expect(FinanceSetupSchema.parse(SETUP)).toEqual(SETUP)
+    const testLink = { ...ZATCA, journals: [{ ...ZATCA.journals[0], state: 'test_link' }] }
+    const test = { ...SETUP, zatca: testLink, blockers: ['zatca_test_environment'], warnings: ['zatca_test_documents_allowed'] }
+    expect(FinanceSetupSchema.parse(test)).toEqual(test)
+    expect(() => FinanceSetupSchema.parse({ ...SETUP, warnings: ['made_up'] })).toThrow()
   })
 
   it('refuses an unknown blocker, a stray key and a secret smuggled into ZATCA', () => {

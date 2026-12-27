@@ -51,6 +51,7 @@ const refusal = (status, code, message, extra = {}) => ({ status, body: { code, 
 const untaxed = cookie => /(?:^|;\s*)mock_products=untaxed(?:;|$)/.test(cookie ?? '')
 
 export const findMockProduct = id => products.find(product => product.id === id && product.active)
+export const activeMockProducts = () => products.filter(product => product.active)
 
 function priceOf(product, registered) {
   const rate = registered ? product.taxes.reduce((sum, tax) => sum + tax.amount, 0) : 0

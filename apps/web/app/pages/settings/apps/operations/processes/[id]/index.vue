@@ -16,7 +16,7 @@ const canManage = computed(() => can('operations.processes.manage') && !supportL
 const hydrated = useHydrated()
 const id = computed(() => operationId(route.params.id))
 const query = useOperationProcess(id)
-const kinds = useOperationExecutionKinds()
+const kinds = useOperationExecutionKinds(computed(() => can('operations.processes.manage')))
 const process = query.data
 const mutation = useOperationProcessMutation()
 const gate = createOperationSubmitGuard()

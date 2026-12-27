@@ -1,21 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_api.serializers.common import ref
+from odoo.addons.liwan_finance.serializers.account import dump_booking_line
 from odoo.addons.liwan_finance.serializers.parsing import parse_day, parse_id
 from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 from odoo.addons.liwan_hr.serializers.expenses.custody import parse_amount, parse_note
 from odoo.addons.liwan_hr.serializers.warnings.warning import parse_revision
-
-
-def _dump_line(env, line):
-    analytic = env['account.analytic.account'].browse(int(next(iter(line.get('analytic_distribution', {})), 0)))
-    account = env['account.account'].browse(line['account_id'])
-    return {
-        'account': {'id': account.id, 'code': account.code, 'name': account.name},
-        'analytic_account': ref(analytic),
-        'employee': ref(env['hr.employee'].browse(line.get('employee_id'))),
-        'debit': line['debit'],
-        'credit': line['credit'],
-    }
 
 
 def dump_posting_preview(claim, journal, lines, warnings):
@@ -24,7 +13,7 @@ def dump_posting_preview(claim, journal, lines, warnings):
         'date': claim.date.isoformat(),
         'journal': ref(journal),
         'funding': claim.funding,
-        'lines': [_dump_line(claim.env, line) for line in lines],
+        'lines': [{**dump_booking_line(claim.env, line), 'employee': ref(claim.env['hr.employee'].browse(line.get('employee_id')))} for line in lines],
         'debit': currency.round(sum(line['debit'] for line in lines)),
         'credit': currency.round(sum(line['credit'] for line in lines)),
         'warnings': warnings,

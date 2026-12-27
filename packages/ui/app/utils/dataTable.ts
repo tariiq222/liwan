@@ -71,10 +71,11 @@ export const TABLE_BODY_ROWS = 'tbody > tr[data-slot="tr"]'
  * Gives UTable's rendered body rows the J / K contract after each render: `data-shortcut-row`, a
  * `data-row-index` for clicks, and `tabindex="-1"`, so a row can take focus without adding a tab stop.
  */
-export function markTableRows(root: ParentNode): void {
+export function markTableRows(root: ParentNode, opensRecord = false): void {
   Array.from(root.querySelectorAll<HTMLElement>(TABLE_BODY_ROWS)).forEach((row, index) => {
     row.setAttribute('data-shortcut-row', '')
     row.setAttribute('data-row-index', String(index))
+    row.toggleAttribute('data-row-opens', opensRecord)
     if (!row.hasAttribute('tabindex')) row.setAttribute('tabindex', '-1')
   })
 }

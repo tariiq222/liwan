@@ -1,9 +1,11 @@
 import {
   FinanceAccountListSchema,
   FinanceAccountSchema,
+  FinanceInvoiceDeliverySchema,
   FinanceInvoiceDetailSchema,
   FinanceInvoiceListSchema,
   FinanceInvoiceSchema,
+  FinanceInvoiceSendSchema,
   FinanceJournalListSchema,
   FinanceBankImportPreviewRequestSchema,
   FinanceBankImportReadSchema,
@@ -128,7 +130,7 @@ describe('finance schemas', () => {
 })
 
 describe('the action contract of a finance record', () => {
-  const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, zatca: null, lines: [LINE] }
+  const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, delivery: { status: 'not_sent', at: null, to: null, with_document: null }, zatca: null, lines: [LINE] }
 
   it('carries what the server allows and why it blocks the rest', () => {
     const body = {
@@ -194,16 +196,40 @@ describe('the action contract of a finance record', () => {
       'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
       'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
       'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
-      'invalid_tax_mapping',
+      'invalid_tax_mapping', 'customer_email_missing', 'zatca_pending', 'mail_waiting',
     ]) {
       expect(FinanceInvoiceDetailSchema.parse({ ...detail, allowed_actions: [], blocked_actions: [{ action: 'post', reason }] }).blocked_actions[0]?.reason).toBe(reason)
     }
   })
 })
 
+describe('the mail of an invoice to its customer', () => {
+  const delivery = { status: 'waiting', at: '2026-12-26T08:00:00Z', to: 'buyer@example.test', with_document: true }
+
+  it('carries every state of the delivery, with nulls when no mail is on record', () => {
+    for (const status of ['waiting', 'sent', 'failed']) {
+      expect(FinanceInvoiceDeliverySchema.parse({ ...delivery, status })).toEqual({ ...delivery, status })
+    }
+    const unsent = { status: 'not_sent', at: null, to: null, with_document: null }
+    expect(FinanceInvoiceDeliverySchema.parse(unsent)).toEqual(unsent)
+  })
+
+  it('refuses an unknown state, a time that is not ISO UTC, a missing key and an extra one', () => {
+    const { to: _to, ...withoutAddress } = delivery
+    for (const bad of [{ ...delivery, status: 'opened' }, { ...delivery, at: '2026-12-26 08:00:00' }, withoutAddress, { ...delivery, subject: 'x' }]) {
+      expect(() => FinanceInvoiceDeliverySchema.parse(bad)).toThrow()
+    }
+  })
+
+  it('sends with an empty body or a boolean resend only', () => {
+    for (const body of [{}, { resend: true }, { resend: false }]) expect(FinanceInvoiceSendSchema.parse(body)).toEqual(body)
+    for (const bad of [{ resend: 'yes' }, { to: 'someone@example.test' }]) expect(() => FinanceInvoiceSendSchema.parse(bad)).toThrow()
+  })
+})
+
 describe('FinanceInvoiceDetailSchema', () => {
   it('adds the reference, the debit origin, the ZATCA block and the lines to the list shape', () => {
-    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: 'PO-1', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, zatca: null, lines: [LINE], allowed_actions: ['pdf'], blocked_actions: [] }
+    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: 'PO-1', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, delivery: { status: 'not_sent', at: null, to: null, with_document: null }, zatca: null, lines: [LINE], allowed_actions: ['pdf'], blocked_actions: [] }
     expect(FinanceInvoiceDetailSchema.parse(detail)).toEqual(detail)
     const note = { ...detail, debit_origin: { id: 3, name: 'INV/2026/0003' } }
     expect(FinanceInvoiceDetailSchema.parse(note)).toEqual(note)
@@ -220,7 +246,7 @@ describe('FinanceInvoiceDetailSchema', () => {
   })
 
   it('carries the ZATCA block of a Saudi sale document and is strict about it', () => {
-    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, lines: [LINE], allowed_actions: [], blocked_actions: [] }
+    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, delivery: { status: 'not_sent', at: null, to: null, with_document: null }, lines: [LINE], allowed_actions: [], blocked_actions: [] }
     const submission = { state: 'accepted', mode: 'clearance', errors: [], warnings: [], qr_present: true, retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: 'preprod' }
     const zatca = { qr_code: 'AQ==', confirmation_datetime: '2026-10-18T09:30:00Z', submission }
     expect(FinanceInvoiceDetailSchema.parse({ ...detail, zatca })).toEqual({ ...detail, zatca })

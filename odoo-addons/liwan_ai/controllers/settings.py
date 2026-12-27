@@ -4,6 +4,7 @@ from odoo.http import request
 
 from odoo.addons.liwan_ai.models.access_service import AI_SETTINGS_MANAGE
 from odoo.addons.liwan_ai.models.consent_text import CONSENT_TEXT_HASH, CONSENT_VERSION
+from odoo.addons.liwan_ai.models.knowledge_indexer import KNOWLEDGE_FEATURE
 from odoo.addons.liwan_ai.serializers.monitoring import dump_monitoring
 from odoo.addons.liwan_ai.serializers.settings import (
     CONFIG_KEY,
@@ -66,6 +67,8 @@ class AiSettingsController(http.Controller):
         require_tenant_manager()
         values, revision = parse_settings_patch(payload)
         require_allowed_settings(values)
+        if values.get('knowledge_enabled') is True:
+            request.env['liwan.entitlement.service'].require(KNOWLEDGE_FEATURE)
         settings = request.env['liwan.ai.settings']._liwan_current()
         if settings.revision != revision:
             raise ApiError(409, 'conflict', 'the AI settings changed since they were read')
