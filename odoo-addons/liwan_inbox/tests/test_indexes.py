@@ -21,7 +21,8 @@ class TestInboxIndexes(TransactionCase):
         searched = (('liwan.inbox.contact', 'name'), ('liwan.inbox.contact', 'phone'), ('liwan.inbox.message', 'body'))
         for model, field in searched:
             self.assertEqual(self.env[model]._fields[field].index, 'trigram', f'{model}.{field}')
-            # Odoo builds a trigram index only in a database that has pg_trgm, as every tenant database does.
-            if self.env.registry.has_trigram:
-                table = self.env[model]._table
-                self.assertIn('gin_trgm_ops', self.index_definition(f'{table}__{field}_index'), f'{model}.{field}')
+            table = self.env[model]._table
+            self.assertIn('gin_trgm_ops', self.index_definition(f'{table}__{field}_index'), f'{model}.{field}')
+
+    def test_the_thread_composite_replaces_the_conversation_index(self):
+        self.assertFalse(self.index_definition('liwan_inbox_message__conversation_id_index'))

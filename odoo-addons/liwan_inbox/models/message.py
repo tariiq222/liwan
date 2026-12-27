@@ -38,7 +38,7 @@ class LiwanInboxMessage(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)
-    conversation_id = fields.Many2one('liwan.inbox.conversation', required=True, index=True, ondelete='cascade')
+    conversation_id = fields.Many2one('liwan.inbox.conversation', required=True, ondelete='cascade')
     direction = fields.Selection([('in', 'Inbound'), ('out', 'Outbound'), ('note', 'Internal note')], required=True)
     kind = fields.Selection(MESSAGE_KINDS, required=True, default='text')
     # For an outbound file, a caption or, without one, the placeholder `[<kind>]` (see _liwan_caption).
