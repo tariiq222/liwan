@@ -549,6 +549,7 @@ class TestBranchReceipts(FinanceReceiptCase):
         refunder = self.user_with('branch_refunder', ['payments.orders.read', 'payments.refund'], self.branch)
         refund = self.env['liwan.payments.service'].with_user(refunder)._liwan_record_refund(order, 115.0, 'BRANCH-R-1').sudo()
         self.assertEqual((refund.payment_id.payment_type, refund.payment_id.amount), ('outbound', 115.0))
+        self.assertEqual((refund.payment_id.company_id, refund.payment_id.journal_id.company_id), (self.branch, self.branch))
         self.assertIn(refund.payment_id.state, ('in_process', 'paid'))
         self.assertEqual((refund.liwan_invoice_cause, order.liwan_refund_due_amount), ('other', 0.0))
         self.assertFalse(self.credit_notes(invoice))

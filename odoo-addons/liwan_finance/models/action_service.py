@@ -32,6 +32,7 @@ from odoo.addons.liwan_finance.serializers.invoice import WRITABLE_MOVE_TYPES
 from odoo.addons.liwan_finance.serializers.zatca import (
     dump_zatca_submission,
     is_other_environment_invoice,
+    waits_in_test_environment,
     zatca_content_final,
     zatca_document,
 )
@@ -104,7 +105,8 @@ class LiwanFinanceActions(models.AbstractModel):
         transition = 'has_payments' if payments else locked if posted else None
         # A document that carries a ZATCA chain index cannot change content (accepted, or waiting after a timeout):
         # the index travels with it, so neither action is offered (the routes refuse them with 422 invalid).
-        final = posted and not closed and zatca_content_final(invoice)
+        # Of a closed document only one that waits in a test environment cannot be judged: that asks for the link of the journal.
+        final = posted and not (closed and waits_in_test_environment(invoice)) and zatca_content_final(invoice)
         offers = []
         if draft:
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None

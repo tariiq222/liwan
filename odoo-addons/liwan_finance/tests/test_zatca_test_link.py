@@ -198,8 +198,9 @@ class TestZatcaTestLink(LiwanZatcaCase):
                 self.assertTrue(move.l10n_sa_chain_index)
                 self.assertFalse({'reset_to_draft', 'cancel'} & self._actions(move))
 
-    def test_a_branch_reads_its_unanswered_test_document_in_a_journal_of_the_root(self):
-        """Whether the content is final depends on the link of the journal, which the staff of the branch cannot read."""
+    def _branch_documents_in_the_root_journal(self):
+        """An invoice of a branch to a company and one to a person, posted in the journal of the root, each with its chain index
+        and no answer yet. The clerk of the branch, who cannot read that journal, is signed in."""
         self.onboarded_journal()
         branch = self.env['res.company'].create({'name': 'Waiting Branch', 'parent_id': self.company.id})
         branch.write({key: self.company[key] for key in ('street', 'city', 'zip')} | {'state_id': self.company.state_id.id})
@@ -214,17 +215,54 @@ class TestZatcaTestLink(LiwanZatcaCase):
             move.l10n_sa_chain_index = index
         self.assertEqual({(zatca_document(move).state, zatca_document(move).liwan_zatca_environment) for move in moves}, {('to_send', 'sandbox')})
         self._forbid_test_documents()
-        self.user_with('branch_clerk', ['finance.invoices.read', 'finance.invoices.manage', 'finance.invoices.post'], branch)
+        self.user_with('branch_clerk', [
+            'finance.invoices.read', 'finance.invoices.manage', 'finance.invoices.post', 'finance.zatca.read',
+            'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
+        ], branch)
         self.login_as('branch_clerk')
-        for move in moves:
+        return moves
+
+    def _read_closed(self, move):
+        """What the clerk of the branch reads of ``move``, and its blocked actions: every write is one, for the one reason."""
+        self.env.invalidate_all()
+        shown = self._get(f'{INVOICES}/{move.id}')
+        blocked = {item['action']: item['reason'] for item in shown['blocked_actions']}
+        self.assertEqual((shown['journal'], shown['allowed_actions'], set(blocked.values())), (None, ['pdf'], {PARENT_JOURNAL}))
+        return shown, set(blocked)
+
+    def test_a_branch_reads_its_unanswered_test_document_in_a_journal_of_the_root(self):
+        """Whether the content is final depends on the link of the journal, which the staff of the branch cannot read."""
+        for move in self._branch_documents_in_the_root_journal():
             with self.subTest(buyer=move.partner_id.name):
-                self.env.invalidate_all()
-                shown = self._get(f'{INVOICES}/{move.id}')
-                blocked = {item['action']: item['reason'] for item in shown['blocked_actions']}
-                self.assertEqual((shown['journal'], shown['allowed_actions'], set(blocked.values())), (None, ['pdf'], {PARENT_JOURNAL}))
-                self.assertLessEqual({'reset_to_draft', 'cancel', 'send'}, set(blocked))
+                _shown, blocked = self._read_closed(move)
+                self.assertLessEqual({'reset_to_draft', 'cancel', 'send'}, blocked)
                 for action in ('reset-to-draft', 'send'):
                     self.assertRefused(self.api('POST', f'{INVOICES}/{move.id}/{action}', json={}), 422, PARENT_JOURNAL)
+
+    def test_a_branch_is_not_offered_to_undo_a_final_document_in_a_journal_of_the_root(self):
+        """The content of an accepted document, or of one that waits in production, is final whatever its journal says."""
+        accepted_xml = b'<Invoice><Reference><ID>QR</ID><Attachment><Code>RkFLRS1RUg==</Code></Attachment></Reference></Invoice>'
+        for move in self._branch_documents_in_the_root_journal():
+            document = zatca_document(move)
+            for state, environment, submission in (
+                ('to_send', 'prod', 'pending'), ('sent', 'sandbox', 'accepted'), ('sent', 'prod', 'accepted'),
+            ):
+                with self.subTest(buyer=move.partner_id.name, state=state, environment=environment):
+                    document.write({
+                        'state': state, 'liwan_zatca_environment': environment,
+                        'attachment_id': state == 'sent' and self.env['ir.attachment'].create({
+                            'name': 'accepted.xml', 'raw': accepted_xml, 'res_model': 'account.move', 'res_id': move.id,
+                        }).id,
+                    })
+                    shown, blocked = self._read_closed(move)
+                    self.assertFalse({'reset_to_draft', 'cancel'} & blocked)
+                    self.assertIn('register_payment', blocked)
+                    self.assertEqual(shown['zatca']['submission']['state'], submission)
+                    self.assertEqual(self._get(f'{INVOICES}/{move.id}/zatca')['state'], submission)
+                    if state == 'sent':
+                        self.assertEqual(shown['zatca']['qr_code'], 'RkFLRS1RUg==')
+                    for action in ('reset-to-draft', 'cancel'):
+                        self.assertRefused(self.api('POST', f'{INVOICES}/{move.id}/{action}', json={}), 422, PARENT_JOURNAL)
 
     def test_an_accepted_test_document_stays_final(self):
         self.onboarded_journal()

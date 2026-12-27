@@ -211,9 +211,10 @@ from the code.
   - undoing a settlement of it: cancel or unallocate of a posted payment or cheque, a cheque bounce, bank and entry unreconcile;
   - cancelling its sales order while it is a draft.
 
-  A draft payment staged against it can still be cancelled. An entry or a payment that is itself in a parent journal is not
-  covered (only the schedule and unreconcile of such an entry are): the branch cannot read it, and the entries or payments
-  list that holds it answers 403.
+  A draft payment staged against it can still be cancelled. An entry that is itself in a parent journal is not covered (only
+  its schedule and unreconcile are): the branch cannot read it, and the entries list that holds it answers 403. A payment that
+  is itself in a parent journal is outside this rule: reading it, the payments list that holds it and most writes on it answer
+  403, but allocating it is not refused.
 
   One exception is deliberate: recording a gateway refund that already happened still credits a cancelled online order's
   paid invoice in a parent journal, because the money has left. The credit note takes the branch's own sales journal.
