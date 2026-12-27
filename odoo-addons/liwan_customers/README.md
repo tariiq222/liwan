@@ -169,3 +169,26 @@ contact under the company instead. A customer without documents is attached as a
   document that is cancelled, then set back to draft after the attach; and an online payment the gateway captures on a
   cancelled order after its window, or on a declined checkout that is still payable for a few minutes, which is booked on
   the company because stock books it on the commercial customer.
+
+## Sealed models and the privacy log
+
+A sealed model holds records about a customer that the law requires to keep and whose existence the caller of an erase
+or an export must not learn. An application declares it in `liwan.customers.privacy.hooks` by overriding
+`_liwan_subject_sealed()`, which returns model names, composed as
+`[*super()._liwan_subject_sealed(), 'model.name']`. This addon declares none.
+A sealed model belongs to a first-party addon (a stock model and a model on the no-customer-data list are refused) and
+stores its own copies of what it has to keep: a stored `related` field through the partner link is refused, because an
+erase would rewrite it. A model that delegates to the partner (`_inherits` on `res.partner`) is refused too, because its
+name and contact fields live on the partner row that an erase clears. The log's dates are days of the company that logs
+the request: the customer's own company, or the tenant root for a shared customer.
+
+- A sealed model is skipped before any count: it never refuses an erase, is never listed, and its records stay.
+- While any model is sealed, the erase preview's `not_covered`, the export's "Not included" sheet and the log's
+  `retained` carry the fixed key `records_kept_by_law`, for every customer alike.
+- The declaration is validated when the plan is built (preview, erase and export). A model that does not exist, has no
+  stored link to a partner (abstract, transient and view models included), or is also named by a coverage item raises
+  `ValueError`.
+- The log (`liwan.customers.privacy.request`) holds `received_on` (the day the request was received: optional in the
+  erase body, today by default, never later; today for an export), `reply_due` (computed, 30 days after
+  `received_on`) and `retained` (the keys of what an erase left in place). The erase response returns all three; on a
+  no-op the dates are `null` and `retained` is empty.
