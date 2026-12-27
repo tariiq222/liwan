@@ -29,6 +29,9 @@ const props = withDefaults(defineProps<{
   /** `ltr` for numbers and unmarked dates; bidi-marked dates inherit the locale direction. */
   valueDir?: 'ltr' | 'rtl'
   density?: 'default' | 'compact'
+  /** Compact skeleton using the same label, figure and optional progress rows as a ready tile. */
+  loading?: boolean
+  loadingProgress?: boolean
   tone?: keyof typeof TONE_CHIP
   /** 0-100: a slim bar under the caption in the tone colour; clamped, and hidden when undefined. */
   progress?: number
@@ -58,7 +61,8 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
   <UCard
     :class="{ 'liwan-lift relative': props.to, 'h-full': compact, '!border-primary bg-primary/[0.04]': props.active }"
     :ui="{ body: compact ? 'flex h-full w-full min-w-0 flex-col gap-2 px-(--liwan-card-pad-dense) py-3.5 sm:px-(--liwan-card-pad-dense) sm:py-3.5' : 'flex items-start gap-4 p-(--liwan-card-pad) sm:p-(--liwan-card-pad)' }"
-    data-testid="metric-tile"
+    :data-testid="props.loading ? 'metric-tile-skeleton' : 'metric-tile'"
+    :aria-hidden="props.loading || undefined"
     :data-density="props.density"
     :data-tone="props.tone"
     :data-emphasis="props.emphasis || undefined"
@@ -67,13 +71,17 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
     <template v-if="compact">
       <div class="flex h-full w-full min-w-0 flex-col gap-2">
         <div class="flex min-w-0 items-center justify-between gap-3 sm:h-8">
-          <p class="min-w-0 text-xs font-semibold leading-5 text-toned">{{ props.label }}</p>
+          <p class="min-w-0 text-xs font-semibold leading-5 text-toned">
+            {{ props.loading ? '' : props.label }}
+            <USkeleton v-if="props.loading" as="span" class="block h-[1lh] w-20 max-w-full" />
+          </p>
           <span
             class="hidden shrink-0 items-center justify-center sm:flex sm:size-8"
             aria-hidden="true"
           >
+            <USkeleton v-if="props.loading" class="size-8 rounded-control" />
             <span
-              v-if="props.icon"
+              v-else-if="props.icon"
               :class="[appTile ? 'liwan-app-tile liwan-app-tile-md !size-8' : ['flex size-8 items-center justify-center rounded-control', chip]]"
             >
               <UIcon :name="props.icon" class="size-4" />
@@ -86,13 +94,17 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
             :class="['font-display', figureSize, props.tone === 'danger' ? 'text-status-danger-foreground' : 'text-highlighted']"
             :dir="props.valueDir"
           >
-            {{ display }}<span v-if="known && props.unit" class="ms-1 text-sm font-normal tracking-normal text-muted">{{ props.unit }}</span>
+            {{ props.loading ? '' : display }}<USkeleton v-if="props.loading" as="span" class="block h-[1lh] w-12" /><span v-if="!props.loading && known && props.unit" class="ms-1 text-sm font-normal tracking-normal text-muted">{{ props.unit }}</span>
           </p>
-          <p v-if="props.hint && props.progress === undefined" class="min-w-0 truncate text-xs" :class="hintClass">{{ props.hint }}</p>
+          <p v-if="!props.loading && props.hint && props.progress === undefined" class="min-w-0 truncate text-xs" :class="hintClass">{{ props.hint }}</p>
         </div>
-        <div v-if="props.progress !== undefined" class="mt-auto flex flex-col gap-1 pt-0.5">
-          <p v-if="props.hint" class="truncate text-xs" :class="hintClass">{{ props.hint }}</p>
-          <SharedProgress :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
+        <div v-if="props.loading ? props.loadingProgress : props.progress !== undefined" class="mt-auto flex flex-col gap-1 pt-0.5">
+          <p v-if="props.loading || props.hint" class="truncate text-xs" :class="hintClass">
+            {{ props.loading ? '' : props.hint }}
+            <USkeleton v-if="props.loading" as="span" class="block h-[1lh] w-20 max-w-full" />
+          </p>
+          <USkeleton v-if="props.loading" class="h-(--liwan-progress-sm)" data-slot="metric-progress-skeleton" />
+          <SharedProgress v-else :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
         </div>
         <slot />
       </div>
@@ -122,7 +134,7 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
       </div>
     </template>
     <NuxtLink
-      v-if="props.to"
+      v-if="props.to && !props.loading"
       :to="props.to"
       :aria-label="`${props.label}: ${display}`"
       :aria-current="props.active ? 'true' : undefined"

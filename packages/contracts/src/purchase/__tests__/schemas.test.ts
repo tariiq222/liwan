@@ -9,6 +9,7 @@ import {
   PurchaseOrderPatchSchema,
   PurchaseOrderRejectSchema,
   PurchaseOrderSchema,
+  PurchaseProcessMissingDetailsSchema,
   PurchaseReceiveSchema,
   PurchaseSettingsPatchSchema,
   PurchaseSettingsPresetListSchema,
@@ -32,7 +33,7 @@ const ORDER = {
 }
 const SETTINGS = {
   order_approval: 'above_threshold', order_threshold: 5000, currency: { id: 2, name: 'SAR', symbol: 'ر.س' },
-  receipt_mode: 'manual', receipt_mode_effective: 'manual', approval: { process: { id: 3, name: 'Purchase approval' }, ready: true },
+  receipt_mode: 'manual', receipt_mode_effective: 'manual', approval: { process: { id: 3, name: 'Purchase approval' }, ready: true, blocked_companies: [] },
   revision: 2, can_manage: true,
 }
 
@@ -124,7 +125,7 @@ describe('PurchaseErrorSchema', () => {
   it('lists the error codes of the routes and refuses an unknown one', () => {
     for (const code of PURCHASE_ERROR_CODES) expect(PurchaseErrorSchema.parse({ code, message: 'm' }).code).toBe(code)
     expect(PURCHASE_ERROR_CODES).toEqual(expect.arrayContaining([
-      'approval_required', 'approval_stale', 'approval_frozen', 'approval_process_missing', 'process_in_use', 'invalid_state', 'over_receipt',
+      'approval_required', 'approval_stale', 'approval_frozen', 'approval_process_missing', 'approval_branches_unverified', 'process_in_use', 'invalid_state', 'over_receipt',
       'already_received', 'has_bills', 'product_not_purchasable', 'vendor_unavailable', 'pdf_unavailable',
     ]))
     expect(() => PurchaseErrorSchema.parse({ code: 'nope', message: 'm' })).toThrow()
@@ -135,12 +136,24 @@ describe('PurchaseErrorSchema', () => {
 describe('PurchaseSettingsSchema', () => {
   it('accepts the serializer fields and refuses any other', () => {
     expect(PurchaseSettingsSchema.parse(SETTINGS)).toEqual(SETTINGS)
-    expect(PurchaseSettingsSchema.parse({ ...SETTINGS, order_approval: 'off', approval: { process: null, ready: false } }).approval.ready).toBe(false)
+    expect(PurchaseSettingsSchema.parse({ ...SETTINGS, order_approval: 'off', approval: { process: null, ready: false, blocked_companies: null } }).approval.ready).toBe(false)
     expect(() => PurchaseSettingsSchema.parse({ ...SETTINGS, order_approval: 'sometimes' })).toThrow()
     expect(() => PurchaseSettingsSchema.parse({ ...SETTINGS, order_threshold: -1 })).toThrow()
     expect(() => PurchaseSettingsSchema.parse({ ...SETTINGS, receipt_mode_effective: 'stock' })).toThrow()
     expect(() => PurchaseSettingsSchema.parse({ ...SETTINGS, can_manage: undefined })).toThrow()
     expect(() => PurchaseSettingsSchema.parse({ ...SETTINGS, match_mode: 'two_way' })).toThrow()
+  })
+
+  it('names the companies that block approval and why, or null for a caller who does not manage them all', () => {
+    const read = (blocked_companies: unknown) => PurchaseSettingsSchema.parse({ ...SETTINGS, approval: { ...SETTINGS.approval, blocked_companies } }).approval.blocked_companies
+    const blocked = [{ id: 4, name: 'Jeddah', reason: 'no_process' }, { id: 5, name: 'Dammam', reason: 'no_approver' }]
+    expect(read(blocked)).toEqual(blocked)
+    expect(read(null)).toBeNull()
+    expect(() => read(undefined)).toThrow()
+    expect(() => read([{ id: 4, name: 'Jeddah', reason: 'archived' }])).toThrow()
+    expect(() => read([{ id: 4, name: 'Jeddah' }])).toThrow()
+    expect(PurchaseProcessMissingDetailsSchema.parse({ companies: [{ id: 4, name: 'Jeddah' }] }).companies[0]?.name).toBe('Jeddah')
+    expect(() => PurchaseProcessMissingDetailsSchema.parse({ companies: [] })).toThrow()
   })
 
   it('patch cannot write the effective mode, needs the revision and one change', () => {

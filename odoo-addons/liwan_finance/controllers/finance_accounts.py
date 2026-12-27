@@ -52,29 +52,15 @@ def _values(parsed):
     return values
 
 
-def _has_items(account):
-    return bool(request.env['account.move.line'].search_count([('account_id', '=', account.id)], limit=1))
-
-
 def _require_unused_for(account, values):
-    """A used account keeps its type: the posted history was reported under it."""
-    if 'account_type' in values and values['account_type'] != account.account_type and _has_items(account):
+    """A used account keeps its type: the posted history was reported under it. So does the only retained earnings account."""
+    if 'account_type' not in values or values['account_type'] == account.account_type:
+        return
+    if account._liwan_has_items():
         raise ApiError(422, 'account_in_use', 'the account has journal items: its type cannot change', field='account_type')
-
-
-def _archive_blocker(account):
-    """The reason ``account`` cannot be archived, or ``None``."""
-    env = request.env
-    balance = env['account.move.line']._read_group(
-        [('account_id', '=', account.id), ('parent_state', '=', 'posted')], aggregates=['balance:sum'],
-    )[0][0]
-    if account.company_currency_id.compare_amounts(balance or 0.0, 0.0):
-        return 'the account has a balance'
-    if env['account.journal'].search_count([('default_account_id', '=', account.id)], limit=1):
-        return 'the account is the default account of a journal'
-    if env['account.tax.repartition.line'].search_count([('account_id', '=', account.id)], limit=1):
-        return 'the account is used by a tax'
-    return None
+    if blocker := account._liwan_retained_earnings_blocker():
+        reason, message = blocker
+        raise ApiError(422, 'account_in_use', message, field='account_type', details={'reason': reason})
 
 
 class FinanceAccountController(http.Controller):
@@ -133,9 +119,10 @@ class FinanceAccountController(http.Controller):
     def archive_account(self, account_id, **_):
         require_capability('finance.accounts.manage')
         account = _find_own_account(account_id)
-        blocker = _archive_blocker(account)
+        blocker = account._liwan_archive_blocker()
         if blocker:
-            raise ApiError(422, 'account_in_use', blocker)
+            reason, message = blocker
+            raise ApiError(422, 'account_in_use', message, details={'reason': reason})
         attempt(account.action_archive)
         request.env['liwan.finance.audit.event']._liwan_log('account_archived', account)
         return dump_account(account)

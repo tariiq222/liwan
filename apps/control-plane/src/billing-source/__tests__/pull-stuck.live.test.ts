@@ -8,7 +8,7 @@ import { evaluateSubscription } from '../evaluate.js'
 import { runPullPass } from '../pull.js'
 import { applySnapshot } from '../snapshot-store.js'
 import { stubClient } from './source-support.js'
-import { clockAt, MAPPING, PULL_INTERVAL_MS, seedTenant, snapshotOf } from './support.js'
+import { clockAt, MAPPING, NO_PRODUCTS, PULL_INTERVAL_MS, seedTenant, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 const ctx = { mapping: MAPPING, now: clockAt('2026-12-22T10:00:00Z') }
@@ -22,7 +22,7 @@ suite('billing source pull: rows an event stored below the cursor', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' }, NO_PRODUCTS)
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE billing_source_issues, billing_source_subscriptions CASCADE')

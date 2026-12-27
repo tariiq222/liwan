@@ -1034,7 +1034,8 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_account_email_follows_login(self, user):
         """Whether editing the login of USER also edits the email of its contact.
 
-        An application that shares the contact with its own records (an HR work contact) returns False.
+        An application that shares the contact with its own records (an HR work contact) returns False. The account's own
+        mail follows the login either way (``res.users._liwan_account_address``).
         """
         return True
 

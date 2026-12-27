@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref, toValue } from 'vue'
 import { withManifests } from '../../modules/manifests'
+import { projectsSearch } from '../../modules/pmo/search'
 import type { AppManifest, AppSearchPage } from '../../modules/types'
 
 // Fake vue-query: keeps the options so the test can drive `enabled`, `getNextPageParam` and the data.
@@ -79,6 +80,15 @@ describe('useAppSearch', () => {
     expect(sections[0]!.hasNext.value).toBe(false)
   })
 
+  it('uses an explicit next offset without pretending the minimal endpoint has a total', async () => {
+    const { sections, query } = await setup(true)
+    query.pages.value = [{ rows: rows(20), nextOffset: 20 }]
+    expect(sections[0]!.hasNext.value).toBe(true)
+    expect(query.options.getNextPageParam(query.pages.value[0], query.pages.value)).toBe(20)
+    query.pages.value = [{ rows: rows(20), nextOffset: 20 }, { rows: rows(1) }]
+    expect(sections[0]!.hasNext.value).toBe(false)
+  })
+
   it('enables nothing when the capability is missing, the gate is closed or no term is typed', async () => {
     const denied = await setup(true, () => false)
     denied.debounced.value = 'x'
@@ -92,6 +102,30 @@ describe('useAppSearch', () => {
     allowed.gate.value = false
     expect(toValue(allowed.query.options.enabled)).toBe(false)
   })
+  it('keys project requests by the settled term and hides superseded project rows', async () => {
+    const { useAppSearch } = await import('../useAppSearch')
+    const term = ref('اداره')
+    const debounced = ref('اداره')
+    const api = vi.fn(async () => [{ id: 1001, name: 'إدارة 1001' }])
+    const sections = withManifests([{ ...sales(true), search: [projectsSearch] }], () => useAppSearch({
+      term, debounced, gate: true, requireTerm: true, can: () => true, api: api as never,
+    }))
+    const query = fake.queries[0]!
+    const controller = new AbortController()
+    const page = await query.options.queryFn({ pageParam: 200, signal: controller.signal })
+    query.pages.value = [page]
+    expect(toValue(query.options.queryKey)).toEqual(['search', 'projects', 'اداره'])
+    expect(api).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({
+      query: { minimal: 1, q: 'اداره', limit: 21, offset: 200, sort: 'name' }, signal: controller.signal,
+    }))
+    expect(sections[0]!.rows.value.map(row => row.id)).toEqual([1001])
+    term.value = 'different'
+    expect(sections[0]!.rows.value).toEqual([])
+    expect(sections[0]!.waiting.value).toBe(true)
+    debounced.value = 'different'
+    expect(toValue(query.options.queryKey)).toEqual(['search', 'projects', 'different'])
+  })
+
   it('passes the vue-query abort signal to every provider request', async () => {
     const { useAppSearch } = await import('../useAppSearch')
     const api = vi.fn(async () => [])

@@ -4,6 +4,11 @@ import { load } from '../../../pages/documents/__tests__/helpers'
 import { ApiError } from '../../../composables/useApi'
 import { createChatDrafts } from '../../../utils/chatDrafts'
 import { isFatalChatStatus } from '../../../utils/chatState'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
+import ts from 'typescript'
 
 function open(store: Map<string, string>, conversationId: number | undefined, error: Vue.Ref<unknown> = Vue.ref(null), writable = true, queries: { desktop: boolean; split: boolean; info?: boolean } = { desktop: true, split: true }) {
   const media = (query: string) => Vue.ref(query.includes('1280px') ? queries.split : queries.desktop)
@@ -21,6 +26,26 @@ function open(store: Map<string, string>, conversationId: number | undefined, er
 }
 
 describe('ChatWorkspace', () => {
+  it('offers the desktop empty-state start action only with write access', async () => {
+    const filename = resolve(import.meta.dirname, '../ChatWorkspace.vue')
+    const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
+    const compiled = compileTemplate({ source: descriptor.template!.content, filename, id: 'chat-empty-action', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } })
+    const code = ts.transpileModule(compiled.code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
+    const render = new Function('Vue', code)(Vue)
+    for (const writable of [true, false]) {
+      const view = await open(new Map(), undefined, Vue.ref(null), writable)
+      const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ props: {}, ...view.state }), render }))
+      const pass = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
+      for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) app.component(name, pass)
+      // Exercise the workspace's real #empty content and EmptyState's real #action slot.
+      app.component('SharedConversationLayout', Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.empty?.()) }))
+      app.component('EmptyState', Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.action?.()) }))
+      const markup = await renderToString(app)
+      expect(markup.includes('chat.start')).toBe(writable)
+      view.stop()
+    }
+  })
+
   it('restores the draft of a conversation after leaving it and coming back, and clears it after a send', async () => {
     const store = new Map<string, string>()
     const first = await open(store, 5)

@@ -92,7 +92,11 @@
               "role.deleted",
               "support.approval_settings_changed",
               "support.line_credentials_issued",
-              "migration.legacy_admin_preserved"
+              "migration.legacy_admin_preserved",
+              "company.maintenance_changed",
+              "login_throttled",
+              "ai.agent.update",
+              "ai.setting.apply"
             ],
             "type": "string"
           },
@@ -259,7 +263,11 @@
                     "role.deleted",
                     "support.approval_settings_changed",
                     "support.line_credentials_issued",
-                    "migration.legacy_admin_preserved"
+                    "migration.legacy_admin_preserved",
+                    "company.maintenance_changed",
+                    "login_throttled",
+                    "ai.agent.update",
+                    "ai.setting.apply"
                   ],
                   "type": "string"
                 },
@@ -399,7 +407,11 @@
               "role.deleted",
               "support.approval_settings_changed",
               "support.line_credentials_issued",
-              "migration.legacy_admin_preserved"
+              "migration.legacy_admin_preserved",
+              "company.maintenance_changed",
+              "login_throttled",
+              "ai.agent.update",
+              "ai.setting.apply"
             ],
             "type": "string"
           },
@@ -3008,6 +3020,36 @@
               },
               "event": {
                 "const": "tool_result",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "additionalProperties": false,
+                "properties": {
+                  "source": {
+                    "enum": [
+                      "message",
+                      "tool"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source"
+                ],
+                "type": "object"
+              },
+              "event": {
+                "const": "withheld",
                 "type": "string"
               }
             },
@@ -7002,6 +7044,7 @@
               "none",
               "payable",
               "processing",
+              "under_review",
               "paid",
               "not_payable",
               "cancelled"
@@ -7027,6 +7070,7 @@
           "none",
           "payable",
           "processing",
+          "under_review",
           "paid",
           "not_payable",
           "cancelled"
@@ -9309,7 +9353,11 @@
           "role.deleted",
           "support.approval_settings_changed",
           "support.line_credentials_issued",
-          "migration.legacy_admin_preserved"
+          "migration.legacy_admin_preserved",
+          "company.maintenance_changed",
+          "login_throttled",
+          "ai.agent.update",
+          "ai.setting.apply"
         ],
         "type": "string"
       },
@@ -10835,15 +10883,8 @@
             "type": "string"
           },
           "secondary_color": {
-            "anyOf": [
-              {
-                "pattern": "^#[0-9a-fA-F]{6}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
           }
         },
         "type": "object"
@@ -22330,6 +22371,30 @@
             },
             "type": "array"
           },
+          "received_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply_due": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "request_id": {
             "anyOf": [
               {
@@ -22341,13 +22406,23 @@
                 "type": "null"
               }
             ]
+          },
+          "retained": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "customer_id",
           "erased",
           "request_id",
-          "items"
+          "items",
+          "received_on",
+          "reply_due",
+          "retained"
         ],
         "type": "object"
       },
@@ -22363,6 +22438,18 @@
             "maxLength": 500,
             "minLength": 1,
             "type": "string"
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "token": {
             "minLength": 1,
@@ -27097,6 +27184,9 @@
           "deposit_has_bounced_cheques",
           "deposit_already_cleared",
           "empty_deposit",
+          "customer_email_missing",
+          "zatca_pending",
+          "mail_waiting",
           "approval_required",
           "approval_frozen",
           "approval_stale",
@@ -28430,6 +28520,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30176,6 +30269,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30602,6 +30698,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -31960,6 +32059,7 @@
           "invoice_posted",
           "invoice_cancelled",
           "invoice_reset_to_draft",
+          "invoice_sent",
           "entry_created",
           "entry_changed",
           "entry_deleted",
@@ -31990,6 +32090,7 @@
           "zatca_onboarded",
           "zatca_production_enabled",
           "zatca_test_documents_acknowledged",
+          "zatca_test_document_issued",
           "zatca_submitted",
           "approval_submitted",
           "approval_approved",
@@ -32100,6 +32201,7 @@
                     "invoice_posted",
                     "invoice_cancelled",
                     "invoice_reset_to_draft",
+                    "invoice_sent",
                     "entry_created",
                     "entry_changed",
                     "entry_deleted",
@@ -32130,6 +32232,7 @@
                     "zatca_onboarded",
                     "zatca_production_enabled",
                     "zatca_test_documents_acknowledged",
+                    "zatca_test_document_issued",
                     "zatca_submitted",
                     "approval_submitted",
                     "approval_approved",
@@ -32311,6 +32414,7 @@
               "invoice_posted",
               "invoice_cancelled",
               "invoice_reset_to_draft",
+              "invoice_sent",
               "entry_created",
               "entry_changed",
               "entry_deleted",
@@ -32341,6 +32445,7 @@
               "zatca_onboarded",
               "zatca_production_enabled",
               "zatca_test_documents_acknowledged",
+              "zatca_test_document_issued",
               "zatca_submitted",
               "approval_submitted",
               "approval_approved",
@@ -35958,6 +36063,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -37606,6 +37714,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -37715,6 +37826,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -37844,6 +37958,9 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "customer_email_missing",
+                          "zatca_pending",
+                          "mail_waiting",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -38519,6 +38636,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -38830,6 +38950,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -39315,6 +39438,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -39444,6 +39570,9 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "customer_email_missing",
+                          "zatca_pending",
+                          "mail_waiting",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -39880,6 +40009,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -40009,6 +40141,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -43207,6 +43342,7 @@
           "credit_note",
           "register_payment",
           "pdf",
+          "send",
           "zatca_submit",
           "zatca_retry"
         ],
@@ -43373,6 +43509,57 @@
         ],
         "type": "string"
       },
+      "FinanceInvoiceDeliverySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "not_sent",
+              "waiting",
+              "sent",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "with_document": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "at",
+          "to",
+          "with_document"
+        ],
+        "type": "object"
+      },
       "FinanceInvoiceDetailSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -43391,6 +43578,7 @@
                 "credit_note",
                 "register_payment",
                 "pdf",
+                "send",
                 "zatca_submit",
                 "zatca_retry"
               ],
@@ -43457,6 +43645,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -43748,6 +43939,7 @@
                     "credit_note",
                     "register_payment",
                     "pdf",
+                    "send",
                     "zatca_submit",
                     "zatca_retry"
                   ],
@@ -43772,6 +43964,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -43862,6 +44057,56 @@
                 "type": "null"
               }
             ]
+          },
+          "delivery": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_sent",
+                  "waiting",
+                  "sent",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "with_document": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "to",
+              "with_document"
+            ],
+            "type": "object"
           },
           "fiscal_position": {
             "anyOf": [
@@ -44613,6 +44858,7 @@
           "credit_origin",
           "zatca",
           "reminder_email_missing",
+          "delivery",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -44998,6 +45244,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -45542,6 +45791,7 @@
                 "credit_note",
                 "register_payment",
                 "pdf",
+                "send",
                 "zatca_submit",
                 "zatca_retry"
               ],
@@ -45608,6 +45858,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -45899,6 +46152,7 @@
                     "credit_note",
                     "register_payment",
                     "pdf",
+                    "send",
                     "zatca_submit",
                     "zatca_retry"
                   ],
@@ -45923,6 +46177,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -46013,6 +46270,56 @@
                 "type": "null"
               }
             ]
+          },
+          "delivery": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_sent",
+                  "waiting",
+                  "sent",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "with_document": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "at",
+              "to",
+              "with_document"
+            ],
+            "type": "object"
           },
           "fiscal_position": {
             "anyOf": [
@@ -46772,6 +47079,7 @@
           "credit_origin",
           "zatca",
           "reminder_email_missing",
+          "delivery",
           "lines",
           "allowed_actions",
           "blocked_actions",
@@ -46842,6 +47150,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -47218,6 +47529,16 @@
           "schedule",
           "approval"
         ],
+        "type": "object"
+      },
+      "FinanceInvoiceSendSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "resend": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "FinanceInvoiceSummarySchema": {
@@ -50114,6 +50435,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -50422,6 +50746,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -50804,6 +51131,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -50930,6 +51260,9 @@
                           "deposit_has_bounced_cheques",
                           "deposit_already_cleared",
                           "empty_deposit",
+                          "customer_email_missing",
+                          "zatca_pending",
+                          "mail_waiting",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -51352,6 +51685,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -51478,6 +51814,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -52196,6 +52535,9 @@
                             "deposit_has_bounced_cheques",
                             "deposit_already_cleared",
                             "empty_deposit",
+                            "customer_email_missing",
+                            "zatca_pending",
+                            "mail_waiting",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -52504,6 +52846,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -52881,6 +53226,9 @@
                             "deposit_has_bounced_cheques",
                             "deposit_already_cleared",
                             "empty_deposit",
+                            "customer_email_missing",
+                            "zatca_pending",
+                            "mail_waiting",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -53189,6 +53537,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -57439,7 +57790,8 @@
           "company_vat_missing",
           "company_registry_missing",
           "company_address_incomplete",
-          "zatca_not_onboarded"
+          "zatca_not_onboarded",
+          "zatca_test_environment"
         ],
         "type": "string"
       },
@@ -57568,7 +57920,8 @@
                 "company_vat_missing",
                 "company_registry_missing",
                 "company_address_incomplete",
-                "zatca_not_onboarded"
+                "zatca_not_onboarded",
+                "zatca_test_environment"
               ],
               "type": "string"
             },
@@ -57942,6 +58295,15 @@
             ],
             "type": "object"
           },
+          "warnings": {
+            "items": {
+              "enum": [
+                "zatca_test_documents_allowed"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
           "zatca": {
             "additionalProperties": false,
             "properties": {
@@ -58013,6 +58375,7 @@
                       "enum": [
                         "not_started",
                         "compliance_checked",
+                        "test_link",
                         "onboarded"
                       ],
                       "type": "string"
@@ -58054,9 +58417,17 @@
           "taxes",
           "zatca",
           "ready",
-          "blockers"
+          "blockers",
+          "warnings"
         ],
         "type": "object"
+      },
+      "FinanceSetupWarningSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "zatca_test_documents_allowed"
+        ],
+        "type": "string"
       },
       "FinanceSourceOrderSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -60301,6 +60672,7 @@
           "zatca_local_error",
           "zatca_unauthorized",
           "zatca_mode_not_allowed",
+          "zatca_environment_is_set_on_the_root",
           "zatca_environment_busy",
           "zatca_backlog_pending",
           "zatca_responsibility_not_acknowledged",
@@ -60374,6 +60746,7 @@
             "enum": [
               "not_started",
               "compliance_checked",
+              "test_link",
               "onboarded"
             ],
             "type": "string"
@@ -60394,6 +60767,7 @@
         "enum": [
           "not_started",
           "compliance_checked",
+          "test_link",
           "onboarded"
         ],
         "type": "string"
@@ -60574,6 +60948,7 @@
                   "enum": [
                     "not_started",
                     "compliance_checked",
+                    "test_link",
                     "onboarded"
                   ],
                   "type": "string"
@@ -60650,6 +61025,9 @@
             ],
             "type": "object"
           },
+          "environment_editable": {
+            "type": "boolean"
+          },
           "journals": {
             "items": {
               "additionalProperties": false,
@@ -60710,6 +61088,7 @@
                   "enum": [
                     "not_started",
                     "compliance_checked",
+                    "test_link",
                     "onboarded"
                   ],
                   "type": "string"
@@ -60742,6 +61121,9 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "test_documents_allowed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -60751,7 +61133,9 @@
           "onboarded",
           "backlog",
           "overdue_reporting",
-          "test_documents"
+          "test_documents",
+          "environment_editable",
+          "test_documents_allowed"
         ],
         "type": "object"
       },
@@ -94409,6 +94793,39 @@
         ],
         "type": "object"
       },
+      "InboxConversationCountsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mine": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "open": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unassigned": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "pending",
+          "unassigned",
+          "mine"
+        ],
+        "type": "object"
+      },
       "InboxConversationDetailSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -102179,6 +102596,7 @@
                             "enum": [
                               "payable",
                               "processing",
+                              "under_review",
                               "paid",
                               "not_payable",
                               "cancelled"
@@ -102816,6 +103234,7 @@
                                           "enum": [
                                             "payable",
                                             "processing",
+                                            "under_review",
                                             "paid",
                                             "not_payable",
                                             "cancelled"
@@ -104272,6 +104691,7 @@
                                     "enum": [
                                       "payable",
                                       "processing",
+                                      "under_review",
                                       "paid",
                                       "not_payable",
                                       "cancelled"
@@ -105563,6 +105983,7 @@
                         "enum": [
                           "payable",
                           "processing",
+                          "under_review",
                           "paid",
                           "not_payable",
                           "cancelled"
@@ -106054,6 +106475,7 @@
                           "enum": [
                             "payable",
                             "processing",
+                            "under_review",
                             "paid",
                             "not_payable",
                             "cancelled"
@@ -106230,6 +106652,7 @@
             "enum": [
               "payable",
               "processing",
+              "under_review",
               "paid",
               "not_payable",
               "cancelled"
@@ -106253,6 +106676,7 @@
         "enum": [
           "payable",
           "processing",
+          "under_review",
           "paid",
           "not_payable",
           "cancelled"
@@ -106522,6 +106946,7 @@
                     "enum": [
                       "payable",
                       "processing",
+                      "under_review",
                       "paid",
                       "not_payable",
                       "cancelled"
@@ -106612,6 +107037,7 @@
                 "enum": [
                   "payable",
                   "processing",
+                  "under_review",
                   "paid",
                   "not_payable",
                   "cancelled"
@@ -116280,9 +116706,16 @@
         "additionalProperties": false,
         "properties": {
           "app_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "label": {
             "maxLength": 128,
@@ -117199,9 +117632,36 @@
           "kind",
           "scopes",
           "bound_record",
-          "customer_id",
           "rate_limit_per_minute",
-          "allowed_origins"
+          "allowed_origins",
+          "customer_id"
+        ],
+        "type": "object"
+      },
+      "IntegrationKeyCustomerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -117276,12 +117736,33 @@
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                   "type": "string"
                 },
-                "customer_id": {
+                "customer": {
                   "anyOf": [
                     {
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991,
-                      "type": "integer"
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "anyOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
                     },
                     {
                       "type": "null"
@@ -117361,9 +117842,9 @@
                 "kind",
                 "scopes",
                 "bound_record",
-                "customer_id",
                 "rate_limit_per_minute",
                 "allowed_origins",
+                "customer",
                 "prefix",
                 "active",
                 "created_at",
@@ -117450,12 +117931,33 @@
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
-          "customer_id": {
+          "customer": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
               },
               {
                 "type": "null"
@@ -117535,9 +118037,9 @@
           "kind",
           "scopes",
           "bound_record",
-          "customer_id",
           "rate_limit_per_minute",
           "allowed_origins",
+          "customer",
           "prefix",
           "active",
           "created_at",
@@ -117756,12 +118258,33 @@
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                 "type": "string"
               },
-              "customer_id": {
+              "customer": {
                 "anyOf": [
                   {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
                   },
                   {
                     "type": "null"
@@ -117841,9 +118364,9 @@
               "kind",
               "scopes",
               "bound_record",
-              "customer_id",
               "rate_limit_per_minute",
               "allowed_origins",
+              "customer",
               "prefix",
               "active",
               "created_at",
@@ -121697,6 +122220,62 @@
         ],
         "type": "string"
       },
+      "InventoryProductPickListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "InventoryProductPickSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "InventoryProductStockSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -123067,6 +123646,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -123376,6 +123958,9 @@
                     "deposit_has_bounced_cheques",
                     "deposit_already_cleared",
                     "empty_deposit",
+                    "customer_email_missing",
+                    "zatca_pending",
+                    "mail_waiting",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -123919,6 +124504,9 @@
                               "deposit_has_bounced_cheques",
                               "deposit_already_cleared",
                               "empty_deposit",
+                              "customer_email_missing",
+                              "zatca_pending",
+                              "mail_waiting",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -124327,6 +124915,9 @@
                         "deposit_has_bounced_cheques",
                         "deposit_already_cleared",
                         "empty_deposit",
+                        "customer_email_missing",
+                        "zatca_pending",
+                        "mail_waiting",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -136843,6 +137434,14 @@
         ],
         "type": "object"
       },
+      "PayableOrderInvoiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "issued",
+          "preparing"
+        ],
+        "type": "string"
+      },
       "PayableOrderSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -136918,6 +137517,20 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "invoice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "issued",
+                  "preparing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_attempt_failed": {
             "type": "boolean"
@@ -137024,7 +137637,8 @@
               "payable",
               "processing",
               "paid",
-              "not_payable"
+              "not_payable",
+              "under_review"
             ],
             "type": "string"
           },
@@ -137050,9 +137664,21 @@
           "receipt",
           "last_attempt_failed",
           "options",
-          "expires_at"
+          "expires_at",
+          "invoice"
         ],
         "type": "object"
+      },
+      "PayableOrderStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "payable",
+          "processing",
+          "paid",
+          "not_payable",
+          "under_review"
+        ],
+        "type": "string"
       },
       "PayableStatusSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -137237,6 +137863,7 @@
               "processing",
               "paid",
               "not_payable",
+              "under_review",
               "cancelled"
             ],
             "type": "string"
@@ -137383,6 +138010,7 @@
               "processing",
               "paid",
               "not_payable",
+              "under_review",
               "cancelled"
             ],
             "type": "string"
@@ -137467,6 +138095,7 @@
                     "processing",
                     "paid",
                     "not_payable",
+                    "under_review",
                     "cancelled"
                   ],
                   "type": "string"
@@ -137518,6 +138147,7 @@
           "processing",
           "paid",
           "not_payable",
+          "under_review",
           "cancelled"
         ],
         "type": "string"
@@ -147848,6 +148478,33 @@
         ],
         "type": "string"
       },
+      "PurchaseBlockedCompanySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_process",
+              "no_approver"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
       "PurchaseCurrencySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -147883,6 +148540,7 @@
           "approval_stale",
           "approval_frozen",
           "approval_process_missing",
+          "approval_branches_unverified",
           "process_in_use",
           "invalid_state",
           "over_receipt",
@@ -147908,6 +148566,7 @@
               "approval_stale",
               "approval_frozen",
               "approval_process_missing",
+              "approval_branches_unverified",
               "process_in_use",
               "invalid_state",
               "over_receipt",
@@ -149077,6 +149736,38 @@
         ],
         "type": "string"
       },
+      "PurchaseProcessMissingDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "companies": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "companies"
+        ],
+        "type": "object"
+      },
       "PurchaseReceiptModeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -149204,6 +149895,42 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "blocked_companies": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "no_process",
+                        "no_approver"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "process": {
             "anyOf": [
               {
@@ -149235,7 +149962,8 @@
         },
         "required": [
           "process",
-          "ready"
+          "ready",
+          "blocked_companies"
         ],
         "type": "object"
       },
@@ -149369,6 +150097,42 @@
           "approval": {
             "additionalProperties": false,
             "properties": {
+              "blocked_companies": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "enum": [
+                            "no_process",
+                            "no_approver"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "reason"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "process": {
                 "anyOf": [
                   {
@@ -149400,7 +150164,8 @@
             },
             "required": [
               "process",
-              "ready"
+              "ready",
+              "blocked_companies"
             ],
             "type": "object"
           },
@@ -158747,6 +159512,11 @@
           "q": {
             "type": "string"
           },
+          "seller_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "status": {
             "enum": [
               "founding",
@@ -158925,7 +159695,8 @@
           "refund",
           "invoice",
           "alert",
-          "refund_due"
+          "refund_due",
+          "delivery"
         ],
         "type": "string"
       },
@@ -158987,7 +159758,8 @@
                     "refund",
                     "invoice",
                     "alert",
-                    "refund_due"
+                    "refund_due",
+                    "delivery"
                   ],
                   "type": "string"
                 },
@@ -159159,7 +159931,8 @@
               "refund",
               "invoice",
               "alert",
-              "refund_due"
+              "refund_due",
+              "delivery"
             ],
             "type": "string"
           },
@@ -159285,7 +160058,8 @@
           "delivery_unpaid",
           "charge_failed",
           "charge_unknown",
-          "owed_invoice_paid"
+          "owed_invoice_paid",
+          "invoice_not_mailed"
         ],
         "type": "string"
       },
@@ -192522,6 +193296,59 @@
         }
       }
     },
+    "/api/v1/finance/invoices/{invoice_id}/send": {
+      "post": {
+        "operationId": "liwan_finance.FinanceInvoiceSendController.send_invoice.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Mail a posted customer invoice, debit note or credit note to its customer; ``resend`` mails a sent or failed one again.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceInvoiceSendController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "send_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/invoices/{invoice_id}/zatca": {
       "get": {
         "operationId": "liwan_finance.FinanceZatcaController.get_submission.get",
@@ -196738,12 +197565,27 @@
     "/api/v1/helpdesk/reference": {
       "get": {
         "operationId": "liwan_helpdesk.HelpdeskSettingsController.reference.get",
+        "parameters": [
+          {
+            "description": "Serve the lists of the company that owns this ticket, with the stages its team may use; absent serves the session company.",
+            "in": "query",
+            "name": "ticket_id",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success (serializer-whitelisted shape)."
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "422": {
             "$ref": "#/components/responses/Invalid"
@@ -213405,6 +214247,46 @@
         }
       }
     },
+    "/api/v1/inbox/conversations/counts": {
+      "get": {
+        "operationId": "liwan_inbox.ConversationController.conversation_counts.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "conversation_counts",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "ConversationController",
+          "feature_keys": [
+            "inbox.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "conversation_counts",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/inbox/conversations/export.csv": {
       "get": {
         "operationId": "liwan_inbox.ConversationFilesController.export_conversations.get",
@@ -217980,6 +218862,59 @@
         }
       }
     },
+    "/api/v1/integrations/key-scopes/{scope}/customer-options": {
+      "get": {
+        "operationId": "liwan_integrations_sa.IntegrationKeyController.list_customer_options.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_customer_options",
+        "tags": [
+          "liwan_integrations_sa"
+        ],
+        "x-liwan": {
+          "addon": "liwan_integrations_sa",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "IntegrationKeyController",
+          "feature_keys": [
+            "integrations.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_customer_options",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/integrations/keys": {
       "get": {
         "operationId": "liwan_integrations_sa.IntegrationKeyController.list_keys.get",
@@ -219883,6 +220818,46 @@
           "feature_operation": "write",
           "handler": "validate_picking",
           "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inventory/products/pick": {
+      "get": {
+        "operationId": "liwan_inventory.InventoryStockController.pick_products.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "pick_products",
+        "tags": [
+          "liwan_inventory"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inventory",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inventory",
+          "controller": "InventoryStockController",
+          "feature_keys": [
+            "inventory.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "pick_products",
+          "readonly": true,
           "route_type": "json2"
         }
       }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HrInsuranceProvider } from '@liwan/contracts'
+import { HrInsuranceProviderCreateSchema, type HrInsuranceProvider } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
@@ -12,6 +12,7 @@ const hydrated = useHydrated()
 const create = useCreateHrInsuranceProvider()
 const patch = usePatchHrInsuranceProvider()
 
+const nameSchema = HrInsuranceProviderCreateSchema.shape.name
 const revisions = ref<Record<number, number>>({})
 const newName = ref('')
 const savingId = ref<number | null>(null)
@@ -52,6 +53,7 @@ async function saveName(provider: HrInsuranceProvider, name: string) {
   if (!trimmed || trimmed === provider.name) return
   const revision = revisions.value[provider.id] ?? provider.revision
   await run(provider.id, async () => {
+    if (!nameSchema.safeParse(trimmed).success) throw new ApiError(422, 'invalid', t('errors.api.invalid'), 'name')
     await patch.mutateAsync({ id: provider.id, body: { revision, name: trimmed } })
     clearRevision(provider.id)
   })
@@ -66,6 +68,7 @@ async function addProvider() {
   const name = newName.value.trim()
   if (!name) return
   await run(null, async () => {
+    if (!nameSchema.safeParse(name).success) throw new ApiError(422, 'invalid', t('errors.api.invalid'), 'name')
     await create.mutateAsync({ name })
     newName.value = ''
   })
@@ -92,7 +95,7 @@ async function reload() {
     :message="message"
     :empty="!props.providers.length"
     :adding="create.isPending.value"
-    :add-disabled="busy || !newName.trim()"
+    :add-disabled="busy || !nameSchema.safeParse(newName).success"
     @add="addProvider"
   >
     <template v-if="conflict" #before>
@@ -111,6 +114,7 @@ async function reload() {
       v-for="provider in props.providers"
       :key="`${provider.id}-${reloadGeneration}`"
       :name="provider.name"
+      :maxlength="nameSchema.maxLength ?? undefined"
       :active="provider.active"
       :can-edit="canEdit"
       :busy="busy"
@@ -126,7 +130,7 @@ async function reload() {
         class="min-w-40 flex-1"
         :placeholder="t('hrInsurance.providers.namePlaceholder')"
         :aria-label="t('hrInsurance.providers.name')"
-        :maxlength="200"
+        :maxlength="nameSchema.maxLength ?? undefined"
         :disabled="!hydrated || busy"
       />
     </template>

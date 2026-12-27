@@ -151,3 +151,25 @@ describe('useAppointmentResources', () => {
     expect(mocks.client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['appointments', 'resources'] })
   })
 })
+
+// A pending booking has no start; any day bounds would filter it out on the server.
+it('omits date bounds when requesting pending bookings', async () => {
+  stubNuxt()
+  const { useAppointmentBookings } = await import('../useAppointments')
+  const q = useAppointmentBookings({ state: 'pending', from: '2026-12-26', to: '2026-12-26', limit: 25 }) as unknown as QueryOptions
+  await q.queryFn()
+  expect(mocks.api.mock.calls[0]?.[1].query).toEqual({ state: 'pending', limit: 25 })
+})
+
+it('loads all accessible active combinations beyond the first page', async () => {
+  stubNuxt()
+  const { useAppointmentCombinations } = await import('../useAppointmentCombinations')
+  const q = useAppointmentCombinations() as unknown as QueryOptions
+  const first = { id: 5, name: 'Room A', resource_ids: [1], forced_calendar_id: null, active: true }
+  const second = { id: 6, name: 'Room B', resource_ids: [2], forced_calendar_id: null, active: true }
+  mocks.api.mockResolvedValueOnce({ items: [first], total: 2 }).mockResolvedValueOnce({ items: [second], total: 2 })
+  expect(await q.queryFn()).toEqual({ items: [first, second], total: 2 })
+  expect(mocks.api.mock.calls.map(call => call[1].query)).toEqual([
+    { active: 'true', limit: 200, offset: 0 }, { active: 'true', limit: 200, offset: 1 },
+  ])
+})

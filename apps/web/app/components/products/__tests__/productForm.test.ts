@@ -151,6 +151,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
   app.component('SharedFormSection', passthrough)
   app.component('SharedFormActions', passthrough)
   app.component('USelect', passthrough)
+  app.component('USwitch', passthrough)
   app.component('UTextarea', passthrough)
   app.component('UAlert', passthrough)
   app.component('UButton', passthrough)
@@ -171,6 +172,18 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
 }
 
 describe('ProductForm money field validation and dirty tracking', () => {
+  it('refuses a cleared saved price instead of silently keeping the old price', async () => {
+    const harness = mountProductForm({ product: baseProduct })
+    harness.setPriceInput('')
+    await Vue.nextTick()
+    harness.submit()
+    await Vue.nextTick()
+    expect(harness.moneyProps.error).toBe('products.form.errors.list_price')
+    expect(harness.updateMutate).not.toHaveBeenCalled()
+    expect(harness.getDirty()).toBe(true)
+    harness.unmount()
+  })
+
   it('marks dirty on invalid priceInput, survives same-id refetch, and passes submitted=true on submit without blur', async () => {
     const harness = mountProductForm({ product: baseProduct })
     await Vue.nextTick()

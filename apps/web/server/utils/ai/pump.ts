@@ -7,6 +7,7 @@ import type { RunSession } from './session'
 import { runPolicy } from './policy'
 import { restoreValue, streamRestorer } from './outbound'
 import { toolSummary } from './summary'
+import { carriesWithheld } from '../../../shared/utils/sensitiveValues'
 
 export type ExecutableKind = 'read' | 'write_light'
 export type ToolCall = { call_id: string; tool: string; agent: string; input: Record<string, unknown> }
@@ -91,16 +92,21 @@ export function errorEvent(error: unknown) {
 export const resumeFailedEvent = () => ({ event: 'error', data: JSON.stringify({ code: 'resume_failed', message: 'The action ran but the assistant could not continue' }) })
 export const auditFailedEvent = () => ({ event: 'error', data: JSON.stringify({ code: 'audit_failed', message: 'The action ran but its audit record could not be saved' }) })
 export const doneEvent = (status: 'failed') => ({ event: 'done', data: JSON.stringify({ status }) })
+/** What tells the browser that something of `sent`, as it leaves for the AI service, was withheld for good: only where, never what. */
+export const withheldEvents = (source: 'message' | 'tool', sent: unknown): StreamEvent[] => (
+  carriesWithheld(JSON.stringify(sent)) ? [{ event: 'withheld', data: JSON.stringify({ source }) }] : []
+)
 const push = (stream: EventStream, name: string, data: unknown) => stream.push({ event: name, data: JSON.stringify(data) })
 
 type EventStream = ReturnType<typeof createEventStream>
+export type StreamEvent = { event: string; data: string }
 type ToolRequestEvent = ToolCall & { kind: 'read' | 'write_light' | 'draft'; requires_approval: boolean }
 /** A call this server answers itself: `unknown_tool` for a call the catalog does not back, `preview_unavailable` when its card could not be described. */
 type Action = { kind: 'read'; call: ToolRequestEvent } | { kind: 'unknown'; call: ToolCall; code: 'unknown_tool' | 'preview_unavailable'; message: string }
 /** `runId`: the run this stream belongs to (named by this server for a new run, taken from the route for a resume); the service must echo it.
  * `shielded`: a claimed write was executed, so the service stream is read to its end even when the browser is gone (silently).
- * `preface`: one event the stream opens with (the result of a read the server ran again). */
-export type PumpOptions = { runId: string; auditFailed?: boolean; shielded?: boolean; preface?: { event: string; data: string } }
+ * `preface`: the events the stream opens with (the result of a read the server ran again, what was withheld from the assistant). */
+export type PumpOptions = { runId: string; auditFailed?: boolean; shielded?: boolean; preface?: StreamEvent[] }
 
 /** The events of one service stream that concern the browser: the provider usage events are taken out first (counted even when the browser is gone), and the attempts left open when the stream ends are closed. */
 async function* serviceEvents(response: Response, usage: UsageLedger): AsyncGenerator<[string, any]> {
@@ -123,7 +129,7 @@ async function* serviceEvents(response: Response, usage: UsageLedger): AsyncGene
 export async function pumpRun(event: H3Event, session: RunSession, stream: EventStream, response: Response, options: PumpOptions, usage: UsageLedger): Promise<void> {
   const gone = clientSignal(event)
   const { runId } = options
-  if (options.preface) await stream.push(options.preface)
+  for (const item of options.preface ?? []) await stream.push(item)
   let auditFailed = options.auditFailed ?? false
   let announced = false
   let finalDone: unknown = { status: 'failed' }
@@ -205,6 +211,7 @@ export async function pumpRun(event: H3Event, session: RunSession, stream: Event
       result = await executeTool(event, session, runId, 'read', call, { onAuditFailed: () => { auditFailed = true } })
       if (gone.aborted) return
       await show('tool_result', { call_id: call.call_id, tool: call.tool, kind: 'read', ok: result.ok })
+      for (const item of withheldEvents('tool', result)) await stream.push(item)
     } else {
       result = toolError(action.code, action.message)
     }
@@ -217,7 +224,7 @@ export async function pumpRun(event: H3Event, session: RunSession, stream: Event
 }
 
 /** Answers with a stream that carries only the given events (then closes): for a failure after the request was already accepted. */
-export function settle(stream: EventStream, events: { event: string; data: string }[]) {
+export function settle(stream: EventStream, events: StreamEvent[]) {
   Promise.resolve()
     .then(async () => { for (const item of events) await stream.push(item) })
     .finally(() => stream.close())

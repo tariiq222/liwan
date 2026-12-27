@@ -34,14 +34,14 @@ def secret_keys(value):
     return set()
 
 
-def fake_journal(journal_id, ready, checks_passed):
+def fake_journal(journal_id, ready, checks_passed, test_link=False):
     """A sale journal whose onboarding fields all hold secret material."""
     return SimpleNamespace(
         id=journal_id, name=f'Journal {journal_id}',
         l10n_sa_compliance_checks_passed=checks_passed,
         l10n_sa_production_csid_json=SECRET_VALUE, l10n_sa_compliance_csid_json=SECRET_VALUE,
         l10n_sa_csr=SECRET_VALUE, l10n_sa_production_csid_validity=False,
-        _l10n_sa_ready_to_submit_einvoices=lambda: SECRET_VALUE if ready else False,
+        _liwan_zatca_linked=lambda: ready, _liwan_zatca_test_link=lambda: test_link,
         # No document of this journal was refused by ZATCA.
         company_id=SimpleNamespace(id=1),
         env={'account.edi.document': SimpleNamespace(search=lambda domain: SimpleNamespace(filtered=lambda keep: []))},
@@ -75,12 +75,12 @@ class TestFinanceZatcaReadiness(LiwanFinanceCase):
 
     def test_each_sale_journal_reports_its_onboarding_state(self):
         company = fake_company([fake_journal(1, ready=True, checks_passed=True), fake_journal(2, False, True),
-                                fake_journal(3, False, False)])
+                                fake_journal(3, False, False), fake_journal(4, False, True, test_link=True)])
         zatca = dump_zatca_readiness(company)
         self.assertEqual(set(zatca), ZATCA_KEYS)
         self.assertEqual(
             [(row['journal']['id'], row['onboarded'], row['state']) for row in zatca['journals']],
-            [(1, True, 'onboarded'), (2, False, 'compliance_checked'), (3, False, 'not_started')],
+            [(1, True, 'onboarded'), (2, False, 'compliance_checked'), (3, False, 'not_started'), (4, False, 'test_link')],
         )
         self.assertEqual((zatca['api_mode'], zatca['private_key_present'], zatca['onboarded']), ('sandbox', True, False))
         for row in zatca['journals']:
@@ -108,7 +108,7 @@ class TestFinanceZatcaReadiness(LiwanFinanceCase):
         self.assertFalse(dump_zatca_readiness(fake_company([]))['onboarded'])
 
     def test_a_company_that_is_not_onboarded_blocks_setup(self):
-        zatca = {'onboarded': False}
+        zatca = {'onboarded': False, 'journals': []}
         with patch('odoo.addons.liwan_finance.serializers.setup.dump_zatca_readiness', return_value=zatca):
             body = dump_setup(self.company)
         self.assertIn('zatca_not_onboarded', body['blockers'])

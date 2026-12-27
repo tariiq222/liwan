@@ -117,8 +117,14 @@ describe('dedicated release authentication transport', () => {
     const response = await request('/principal')
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ actor_id: '7', tenant_id: 'dedicated-config-tenant', kind: 'customer', capabilities: ['subscription.read'] })
+    // The admission check of the session, then the lookup itself: both carry the binding and the release pin.
+    const lookup = { path: '/api/v1/me', headers: { host, ...pin, 'x-liwan-proxy-token': token, cookie: 'session_id=existing-session' } }
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toMatchObject(lookup)
+    expect(calls[1]).toMatchObject(lookup)
+    calls = []
+    expect((await request('/principal')).status).toBe(200)
     expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ path: '/api/v1/me', headers: { host, ...pin, 'x-liwan-proxy-token': token, cookie: 'session_id=existing-session' } })
   })
 
   it.each(['/login', '/verify', '/logout', '/principal'])('%s rejects an untrusted dedicated proxy before contacting Odoo', async (path) => {

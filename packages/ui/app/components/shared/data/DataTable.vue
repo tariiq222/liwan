@@ -3,7 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import { useMediaQuery } from '@vueuse/core'
 import type { RouteLocationRaw } from 'vue-router'
 import { useRowNavigation } from '../../../composables/useRowNavigation'
-import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, headerContent, markSortHeaders, markTableRoles, markTableRows, TABLE_BODY_ROWS, nextSortDirection, rowSelectionState, sampleTable, scrollEdges, selectedFromRowSelection, settleTableMin, STACK_BELOW_PX, TITLE_FLOOR_REM, type SortDirection, type TableSort } from '../../../utils/dataTable'
+import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, headerContent, markSortHeaders, markTableRoles, markTableRows, nextSortDirection, rowSelectionState, sampleTable, scrollEdges, selectedFromRowSelection, settleTableMin, STACK_BELOW_PX, TITLE_FLOOR_REM, type SortDirection, type TableSort } from '../../../utils/dataTable'
 import PageState from '../feedback/PageState.vue'
 import Pagination from './Pagination.vue'
 
@@ -129,28 +129,20 @@ function cycleSort(id: string) {
 
 // UTable takes no row attributes (Table.vue:316-322) and no header attributes, so its rendered rows and the sortable
 // header cells (`aria-sort`) are marked after each patch.
+let rowsQueued = false
 function markRows() {
+  if (rowsQueued) return
+  rowsQueued = true
   void nextTick(() => {
+    rowsQueued = false
     if (!tableHost.value) return
-    measure()
-    markTableRows(tableHost.value)
-    // A row that navigates carries its own path, so `useRowNavigation`'s Enter opens it the way a click does. The rows
-    // are `<tr>`: without this, Enter worked only on rows that happened to hold an <a>, and did nothing on the tables
-    // whose cells are custom — which is what `rowTo` exists for.
-    if (props.rowTo) {
-      Array.from(tableHost.value.querySelectorAll<HTMLElement>(TABLE_BODY_ROWS)).forEach((row, index) => {
-        const record = props.rows[index]
-        if (!record) return
-        // The flag says «this row navigates»; the path itself needs no copy, because the table's own click resolves the
-        // route object with the app's router. Enter on such a row clicks the row, which is the same path as the pointer.
-        void props.rowTo!(record)
-        row.setAttribute('data-row-opens', '')
-      })
-    }
+    // Row metadata shares one scan, and resolving a route stays in the click path.
+    markTableRows(tableHost.value, !!props.rowTo)
     markSortHeaders(tableHost.value, tableColumns.value.map((column) => {
       const id = columnId(column)
       return id && sortableIds.value.includes(id) ? directionOf(id) : undefined
     }))
+    scheduleMeasure()
   })
 }
 
@@ -167,21 +159,23 @@ function onClick(event: MouseEvent) {
 // The table's minimum width is measured with its own `--liwan-table-min` cleared (settleTableMin), so it is a function of the columns and
 // the card alone: the table growing under the minimum, and the observer that growth wakes, reach the same value instead of raising it again.
 // A scroll only moves the edges, so it never touches the layout.
-function frameParts() {
-  const frame = tableHost.value
-  const scroller = frame?.querySelector<HTMLElement>('[data-slot="root"]')
-  return frame && scroller ? { frame, scroller } : null
+let activeParts: { frame: HTMLElement; scroller: HTMLElement; table: HTMLTableElement | null } | null = null
+let measureQueued = false
+function scheduleMeasure() {
+  if (measureQueued) return
+  measureQueued = true
+  void nextTick(() => {
+    measureQueued = false
+    measure()
+  })
 }
 function measureEdges() {
-  const parts = frameParts()
-  if (parts) applyScrollEdges(parts.frame, scrollEdges(parts.scroller))
+  if (activeParts) applyScrollEdges(activeParts.frame, scrollEdges(activeParts.scroller))
 }
 function measure() {
-  const parts = frameParts()
-  if (!parts) return
-  const { frame, scroller } = parts
+  if (!activeParts) return
+  const { frame, table } = activeParts
   const stacked = props.stack && frame.clientWidth < STACK_BELOW_PX
-  const table = scroller.querySelector('table')
   const title = table?.querySelector<HTMLElement>('thead th.liwan-cell-title')
   if (table && title && !stacked) {
     const floor = TITLE_FLOOR_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -193,12 +187,17 @@ function measure() {
 watch(tableHost, (frame, _previous, onCleanup) => {
   const scroller = frame?.querySelector<HTMLElement>('[data-slot="root"]')
   if (!frame || !scroller) return
+  activeParts = { frame, scroller, table: scroller.querySelector('table') }
   scroller.addEventListener('scroll', measureEdges, { passive: true })
-  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleMeasure)
   observer?.observe(frame)
-  observer?.observe(scroller.querySelector('table') ?? scroller)
-  measure()
-  onCleanup(() => { scroller.removeEventListener('scroll', measureEdges); observer?.disconnect() })
+  observer?.observe(activeParts.table ?? scroller)
+  scheduleMeasure()
+  onCleanup(() => {
+    activeParts = null
+    scroller.removeEventListener('scroll', measureEdges)
+    observer?.disconnect()
+  })
 }, { flush: 'post' })
 watch(() => props.sort, markRows)
 // Restore focus only when hydration or resize removes the focused representation.

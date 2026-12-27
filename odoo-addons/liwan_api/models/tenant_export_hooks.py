@@ -33,6 +33,9 @@ REASON_LOG = 'log'
 REASON_RUNTIME = 'runtime_state'
 REASON_COMPENSATION = 'compensation'
 REASON_PRIVATE_HR = 'private_hr'
+REASON_CLINICAL = 'clinical'
+# Reasons whose models no dataset may cover: the build refuses one that does.
+REASONS_NEVER_EXPORTED = frozenset({REASON_CLINICAL})
 REASON_TEXTS = {
     REASON_NOT_COVERED: 'This application has no dataset in the export yet.',
     REASON_CREDENTIALS: 'Holds credentials or one-time codes; never exported.',
@@ -40,6 +43,7 @@ REASON_TEXTS = {
     REASON_RUNTIME: 'Queue, cache or operating state of the platform; it is rebuilt, not owned by the tenant.',
     REASON_COMPENSATION: 'Pay and compensation data sits behind dedicated capabilities and is not in the general export.',
     REASON_PRIVATE_HR: 'Disciplinary warnings and employee-private insurance data sit behind dedicated HR capabilities and are not in the general export.',
+    REASON_CLINICAL: 'Clinical records sit behind dedicated capabilities and are not in the general export; a patient file leaves through its own logged route.',
 }
 # What the export never contains whatever the application: stated so the archive does not look complete when it is not.
 GENERAL_NOT_INCLUDED = (
@@ -146,7 +150,9 @@ class LiwanTenantExportHooks(models.AbstractModel):
       ``rows(after, limit)`` and ``files(after, limit)`` (``None`` when the dataset has no files). Both read in id order
       after the cursor ``after`` and answer ``(rows or (record id, attachment) pairs, last id, done)``, so the build can
       stop after any call and resume from ``last id``. ``filter`` is ``None`` or ``{model, domain, scope}`` for a dataset
-      that holds only part of its model.
+      that holds only part of its model. ``models`` must name every model whose content the dataset reads, including one it
+      reaches through a relation or a custom ``rows`` function; a dataset that names a model mapped to a reason in
+      ``REASONS_NEVER_EXPORTED`` fails the build.
     * ``_liwan_export_technical_models()``: ``{model: reason code}`` of this addon's models that never belong in an
       export, each with its reason.
     """

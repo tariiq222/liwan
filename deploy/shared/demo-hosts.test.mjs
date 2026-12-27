@@ -337,6 +337,20 @@ test('the entry of a demo works over a stale session and may write the device co
   assert.deepEqual(onTenant.headers['set-cookie'], ['locale=ar'])
 })
 
+test('a demo entry signs in from an empty cookie and its second step carries that envelope on', async t => {
+  const device = 'liwan_device=synthetic-device-token-0123456789'
+  const issued = { '/web/session/authenticate': ['session_id=pending_sid; Path=/'], '/api/v1/auth/device': ['session_id=signed_in_sid; Path=/', device] }
+  const { url, seen } = await serve(t, stack({ demos: published(demo(1)) }), { setCookie: (_name, req) => issued[req.url] })
+  const hop = (path, cookie) => call(url, path, { host: demo(1).host, ...internal, ...json, cookie }, '{}')
+  const sid = pair => codec.open(pair.slice('session_id='.length), demo(1))
+  const [pending] = (await hop('/web/session/authenticate', '')).headers['set-cookie'].map(cookie => cookie.split(';')[0])
+  assert.equal(sid(pending), 'pending_sid')
+  const [session, remembered] = (await hop('/api/v1/auth/device', pending)).headers['set-cookie'].map(cookie => cookie.split(';')[0])
+  assert.deepEqual([sid(session), remembered, seen.at(-1).headers.cookie], ['signed_in_sid', device, 'session_id=pending_sid'])
+  // The second step alone issues nothing: only the first one starts from no session.
+  assert.ok(!(await hop('/api/v1/auth/device', '')).headers['set-cookie'].some(cookie => cookie.startsWith('session_id=')))
+})
+
 test('the common host serves the four public demo calls, with the address the edge supplied and no cookie, query or credential', () => {
   const plan = (path, { method = 'POST', ...headers } = {}) => prospectPlan({ method, url: path, headers: { host: PROSPECT, origin: 'https://site.example.test', ...headers } }, PROSPECT, token)
   for (const action of ['start', 'resend', 'verify', 'status']) {

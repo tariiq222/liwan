@@ -37,6 +37,16 @@ describe('CustomerErasePreviewSchema', () => {
   })
 })
 
+const DONE = {
+  customer_id: 7,
+  erased: true,
+  request_id: 4,
+  items: [{ key: 'customer', count: 1 }],
+  received_on: '2026-11-02',
+  reply_due: '2026-12-02',
+  retained: ['records_kept_by_law'],
+}
+
 describe('erase request and result', () => {
   it('limits the reason like the server', () => {
     const body = { token: 't', confirmation: 'Mother', reason: 'x' }
@@ -47,10 +57,22 @@ describe('erase request and result', () => {
   })
 
   it('accepts a no-op on an erased customer', () => {
-    const noop = { customer_id: 7, erased: false, request_id: null, items: [] }
+    const noop = { customer_id: 7, erased: false, request_id: null, items: [], received_on: null, reply_due: null, retained: [] }
     expect(CustomerEraseResultSchema.parse(noop)).toEqual(noop)
-    const done = { customer_id: 7, erased: true, request_id: 4, items: [{ key: 'customer', count: 1 }] }
-    expect(CustomerEraseResultSchema.parse(done)).toEqual(done)
+    expect(CustomerEraseResultSchema.parse(DONE)).toEqual(DONE)
+  })
+
+  it.each(['received_on', 'reply_due', 'retained'] as const)('refuses a result without %s', (field) => {
+    const { [field]: _dropped, ...rest } = DONE
+    expect(() => CustomerEraseResultSchema.parse(rest)).toThrow()
+  })
+
+  it('takes the receipt date as an optional or null calendar day', () => {
+    const body = { token: 't', confirmation: 'Mother', reason: 'x', received_on: '2026-11-02' }
+    expect(CustomerEraseSchema.parse(body)).toEqual(body)
+    expect(CustomerEraseSchema.parse({ ...body, received_on: null })).toEqual({ ...body, received_on: null })
+    expect(() => CustomerEraseSchema.parse({ ...body, received_on: '2026-13-01' })).toThrow()
+    expect(() => CustomerEraseSchema.parse({ ...body, received_on: '02/11/2026' })).toThrow()
   })
 
   it('reads the details of a refused erase', () => {

@@ -6,12 +6,14 @@ from unittest.mock import patch
 
 from odoo import Command, fields
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .common import DealCase
 from .finance_common import FinanceDealCase
 from .test_adversarial import DealMoves
 from .test_refund_clock import ALLOWED, HOURS, REFUSED, FailedDeliveryMoves
 from odoo.addons.liwan_notify.models.mail_mail import DAILY_CEILING_PARAM
+from odoo.addons.liwan_payments.tests.receipt_common import LOGGER, ReceiptMoves
 from odoo.addons.liwan_sales.tests.payment_common import ORDERS
 from odoo.addons.liwan_subscriptions.models.subscription_notice import (
     LiwanSubscriptionNotices,
@@ -107,7 +109,7 @@ class LateCaptureMoves(FailedDeliveryMoves, DealMoves):
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestPaymentOnEnded(LateCaptureMoves, DealCase):
+class TestPaymentOnEnded(ReceiptMoves, LateCaptureMoves, DealCase):
 
     def late_capture(self, hours=1, **values):
         """``(order, subscription, tx, since)`` of a checkout captured on a subscription that ended without a failed delivery."""
@@ -207,6 +209,36 @@ class TestPaymentOnEnded(LateCaptureMoves, DealCase):
         self.refund_in_sales(order, 300.0)
         self.assert_nothing_due(order, subscription, notices=1)
         self.refund_in_sales(order, 300.0, 'GW-AGAIN', expect=422)
+
+    def assert_handed_over_late(self, refusal, order, subscription, tx):
+        """The refused hand-over of ``tx``, whose order is cancelled, is tried by every run; once it may be, the money is due and told."""
+        self.finish_due()
+        self.assert_recorded(tx, 300.0)
+        self.assertEqual((order.state, tx.liwan_invoice_cause, self.told(subscription)), ('cancel', 'follow_up', 0))
+        refusal['on'] = False
+        self.moment = self.MOMENT + timedelta(hours=3)
+        self.finish_due()
+        self.finish_due()
+        self.assertEqual((tx.payment_id.liwan_subscription_id, tx.liwan_invoice_cause), (subscription, False))
+        self.assert_due(order, subscription, self.moment, 300.0)
+
+    @mute_logger(LOGGER)
+    def test_a_hand_over_refused_on_a_cancelled_order_is_retried_until_it_is_due_and_told(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        self.end_by_route(subscription)
+        self.act(self.boss, order.id, 'cancel')
+        refusal = self.refuse('sale.order', '_liwan_prepay_subscription')
+        self.capture(tx, 1)
+        self.assert_handed_over_late(refusal, order, subscription, tx)
+
+    @mute_logger(LOGGER)
+    def test_a_refused_hand_over_outlives_the_cancellation_of_its_order(self):
+        order, subscription, tx = self.confirmed_with_open_checkout()
+        self.end_by_route(subscription)
+        refusal = self.refuse('sale.order', '_liwan_prepay_subscription')
+        self.capture(tx, 1)
+        self.act(self.boss, order.id, 'cancel')
+        self.assert_handed_over_late(refusal, order, subscription, tx)
 
     def test_money_paid_out_by_the_accountant_is_not_offered_on_a_cancelled_order(self):
         order, subscription, tx = self.confirmed_with_open_checkout()

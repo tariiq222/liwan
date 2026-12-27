@@ -276,6 +276,8 @@ class HelpdeskTicketsController(http.Controller):
     def upload_attachment(self, ticket_id, **_):
         ticket = find(ticket_id, READ, REQUESTS_READ)
         service()._liwan_require(WRITE, REQUESTS_CREATE, company=ticket.company_id)
+        if WRITE not in keys(ticket.company_id) and ticket.liwan_requester_user_id != request.env.user:
+            raise ApiError(403, 'forbidden', 'only the requester may add a file to their request')
         if ticket.stage_id.closed:
             raise ApiError(422, 'invalid', 'the ticket is closed')
         values = parse_attachment_upload(body({'name', 'mimetype', 'data'}))

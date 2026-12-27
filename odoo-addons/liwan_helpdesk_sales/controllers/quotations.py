@@ -22,7 +22,7 @@ from odoo.addons.liwan_sales.controllers.orders import _detail, _visible_orders
 from odoo.addons.liwan_sales.serializers.order import parse_order_body
 
 URL = '/api/v1/helpdesk/tickets/<int:ticket_id>/quotations'
-CREATE_FIELDS = frozenset({'lines', 'validity_date', 'salesperson_id', 'note'})
+CREATE_FIELDS = frozenset({'lines', 'validity_date', 'salesperson_id', 'terms'})
 
 
 def quotation_ref(order):

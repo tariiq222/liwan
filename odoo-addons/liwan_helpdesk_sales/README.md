@@ -17,8 +17,8 @@ The list is `{items, total}` of `{id, name, state, amount_total, currency}` for 
 narrowed by `liwan.sales.visibility._liwan_domain` in the ticket's own company, never the company the session
 works in (the route's capability gate already answered, so the ticket lookup is the desk's visibility alone and a
 hidden ticket is the same 404). A create takes `lines`,
-`validity_date`, `salesperson_id` and `note`, and refuses with 422 a ticket that has no customer
-(`customer_id`) or that is closed (`ticket_id`). It calls `liwan.sales.serializers.order.parse_order_body` and
+`validity_date`, `salesperson_id` and `terms`, refuses any other field with 422, and refuses with 422 a ticket that has
+no customer (`customer_id`) or that is closed (`ticket_id`). It calls `liwan.sales.serializers.order.parse_order_body` and
 `liwan.sales.service._liwan_create` in the ticket's company, so pricing, discount limits and visibility apply
 unchanged, then writes the link and answers the sales detail shape. The customer of the quotation is the ticket's own; an agent who may not
 quote asks a seller instead. A quotation vendor support writes has the salesperson it names, else none, and naming

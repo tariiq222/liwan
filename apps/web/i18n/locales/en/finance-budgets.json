@@ -57,7 +57,9 @@
       "actionsFor": "Actions for the {name} line",
       "delete": "Delete the line",
       "confirmDelete": "Delete the {name} line?",
-      "confirmDeleteHint": "The line is removed from the draft budget for good."
+      "confirmDeleteHint": "The line is removed from the draft budget for good.",
+      "noCostCenter": "No cost center",
+      "costCenterLoadError": "Could not load cost centers"
     },
     "actual": {
       "title": "Budget vs actual",
