@@ -103,16 +103,28 @@ class TestHrListScaling(TransactionCase):
 
     def test_job_counts_keep_archived_jobs_and_caller_visible_ongoing_applicants(self):
         job = self.job_rows[0]
-        job.active = False
         applicants = self.env['hr.applicant']
+        original = applicants.search([('job_id', '=', job.id)])
+        self.assertEqual(len(original), 1)
+        job.active = False
+        # Stock job archival also archives its existing applications. A later
+        # active application still contributes to this archived job's card.
+        self.assertFalse(original.active)
+        visible = applicants.create({'partner_name': 'Visible scaling applicant', 'job_id': job.id})
         hidden = applicants.create({'partner_name': 'Hidden scaling applicant', 'job_id': job.id})
-        applicants.create([
+        closed, refused, inactive = applicants.create([
             {'partner_name': 'Closed scaling applicant', 'job_id': job.id,
              'stage_id': self.env.ref('hr_recruitment.stage_job5').id},
             {'partner_name': 'Refused scaling applicant', 'job_id': job.id,
              'refuse_reason_id': self.env.ref('hr_recruitment.refuse_reason_1').id},
             {'partner_name': 'Archived scaling applicant', 'job_id': job.id, 'active': False},
         ])
+        self.assertTrue(visible.active and hidden.active and closed.active and refused.active)
+        self.assertFalse(visible.date_closed)
+        self.assertFalse(visible.refuse_reason_id)
+        self.assertTrue(closed.date_closed)
+        self.assertTrue(refused.refuse_reason_id)
+        self.assertFalse(inactive.active)
         foreign_company = self.env['res.company'].create({'name': 'HR list scaling other company'})
         foreign_job = self.env['hr.job'].create({
             'name': 'HR list scaling job foreign', 'company_id': foreign_company.id,
