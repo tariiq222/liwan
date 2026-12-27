@@ -441,8 +441,8 @@ class Document(models.Model):
         if 'context' in patch:
             # Replace the entire context in one write. Providers prepare only their
             # own fields; leaving another provider's link behind either silently
-            # ignores a clear or violates the single-context constraint. Ordinary
-            # write hooks still authorize removal of the existing link.
+            # ignores a clear or violates the single-context constraint. The write
+            # hook of the provider that owns a link authorizes its removal.
             context_fields = {field: False for field in self._liwan_context_fields() if self[field]}
             patch.update(context_fields)
             patch.update(

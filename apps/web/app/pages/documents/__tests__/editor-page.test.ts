@@ -115,6 +115,21 @@ it('does not share an employee document without access-management capability', a
   expect(view.mutation).toHaveBeenCalledOnce(); expect(share).not.toHaveBeenCalled(); view.stop()
 })
 
+it('neither enables saving nor shares from the edit page without access-management capability', async () => {
+  const share = vi.fn()
+  const view = await load('app/pages/documents/[documentId]/edit.vue', {}, true, { bindings: {
+    useAccess: () => ({ can: (key: string) => key !== 'documents.access.manage' }),
+    useShareDocumentWithEmployee: () => ({ mutateAsync: share, isPending: Vue.ref(false) }),
+  } })
+  view.data.value = { ...view.data.value, context: { kind: 'hr.employee', id: 4 } } as any
+  await Vue.nextTick()
+  view.state.shareWithEmployee.value = true
+  expect(view.state.changed.value).toBe(false)
+  view.mutation.mockResolvedValueOnce({ ...view.data.value, name: 'Renamed', revision: 4 })
+  view.state.draft.name = 'Renamed'; await view.state.save()
+  expect(view.mutation).toHaveBeenCalledOnce(); expect(share).not.toHaveBeenCalled(); view.stop()
+})
+
 it('restricts library access choices for an employee-linked document', async () => {
   const access = { data: Vue.ref({ visibility: 'restricted', revision: 3, grants: [] }), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: vi.fn() }
   const view = await load('app/pages/documents/[documentId]/access.vue', {}, true, { bindings: {
