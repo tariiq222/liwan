@@ -8,8 +8,8 @@
 
 Only pull requests and merge-queue entries enable pass reuse.
 ``key`` prints the cache key a stage job saves when it passes: a hash of the tracked files the stage can
-read (the ``RULES`` of ``tools/ci_scope.py``, where an addon file reaches only the Odoo stages, as in
-``ci_scope.pull_request_stages``) and the matrix entry (``--extra``). ``plan`` prints the stages and matrix jobs still required, plus the
+read (the ``RULES`` of ``tools/ci_scope.py``, where an addon file reaches only the Odoo stages and the stage that
+reads it by name, as in ``ci_scope.pull_request_stages``) and the matrix entry (``--extra``). ``plan`` prints the stages and matrix jobs still required, plus the
 jobs whose results are reused. A shard retains its original total even when other shards are omitted.
 ``static`` is never cached: ``ci-result`` requires it.
 
@@ -33,7 +33,8 @@ VERSION = 'v2'
 KEY_PREFIX = f'ci-pass-{VERSION}-'
 NEVER_CACHED = ('static',)
 # The Odoo stages and `e2e-odoo` are the only stages an addon file can reach in a pull request
-# (`ci_scope.pull_request_stages` leaves every other stage to the push to main).
+# (`ci_scope.pull_request_stages` leaves every other stage to the push to main), except that the three files of
+# `ci_scope.AI_SERVICE_ADDON_INPUTS` also reach `ai-service`.
 ADDON_STAGES = (*ci_scope.ODOO_STAGES, 'e2e-odoo')
 # The `e2e-mock` jobs: shard k of len(E2E_MOCK_SHARDS) of `deploy/ci/e2e-mock.sh --shard k/N`.
 E2E_MOCK_SHARDS = [1, 2, 3]
@@ -62,6 +63,8 @@ def is_input(path: str, stage: str) -> bool:
         return True
     if stage not in rule_stages(path):
         return False
+    if stage == 'ai-service' and ci_scope.feeds_ai_service(path):
+        return True
     return not (is_addon_file(path) and stage not in ADDON_STAGES)
 
 
