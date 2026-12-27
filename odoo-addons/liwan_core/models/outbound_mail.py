@@ -14,7 +14,7 @@ _logger = logging.getLogger(__name__)
 
 
 class OutboundMailNotConfigured(ValueError):
-    """A setting the message needs is missing; its text names the setting and never carries an address or a code."""
+    """A setting or the address the message needs is missing; its text names which and never carries an address or a code."""
 
 
 class LiwanOutboundMail(models.AbstractModel):
@@ -67,7 +67,7 @@ class LiwanOutboundMail(models.AbstractModel):
         The postcommit hook only starts the thread, so a slow SMTP server never changes how long the request
         takes. ``build`` and ``on_sent`` get the environment of the thread's own cursor (as ``uid``), and the
         sent message is committed together with whatever ``on_sent`` writes. Any failure is logged with its error
-        class only (never the text or the address), plus the reason when it is a missing setting, then
+        class only (never the text or the address), plus the reason when it is a missing setting or address, then
         ``on_failed(registry)`` runs on a fresh cursor.
         """
         registry = self.env.registry
