@@ -484,6 +484,7 @@ rm -rf -- "$FS/$DB.deleting-$R"
 python3 -B deploy/alerts.py backup_failed --database <db> --reason "<سبب قصير بلا مسار سري>"
 python3 -B deploy/alerts.py backup_stale --database <db> --age-seconds <ثوانٍ> [--rpo-seconds 3600]
 python3 -B deploy/alerts.py disk_high --host <host> --used-percent <نسبة> [--threshold-percent 85]
+python3 -B deploy/alerts.py disk_high --host <host> --path <مسار> [--threshold-percent 85]
 python3 -B deploy/alerts.py container_unhealthy --container <اسم الحاوية>
 python3 -B deploy/alerts.py restore_drill_failed --database <db> --reason "<سبب قصير>"
 python3 -B deploy/alerts.py deploy_failed --environment <env> --release <إصدار> --phase <مرحلة> --reason <رمز_سبب>
@@ -503,7 +504,7 @@ python3 -B deploy/alerts.py check_failed --check <رمز_الفحص> --target <�
 
 الأوامر الستة `tls_expiring` و`inodes_high` و`db_connections_high` و`queue_stuck` و`cron_stuck` و`checkout_unresolved` تقيس بنفسها. أوامر قاعدة البيانات الأربعة تحتاج `psql` على المضيف ومتغيرات `PGHOST` و`PGPORT` و`PGUSER` و`PGPASSFILE` لدور مراقبة مستقل يُمنح `pg_monitor` (يتضمن `pg_read_all_stats`، وبدونه يفشل `db_connections_high` لأنه لا يرى جلسات الأدوار الأخرى) و`pg_read_all_data` (لقراءة `ir_cron` و`liwan_tenant_export` و`liwan_ai.ai_knowledge_queue` و`payment_transaction` و`payment_provider`): `GRANT pg_monitor, pg_read_all_data TO <دور_المراقبة>;`. دور Odoo لا يكفي لأن له `INSERT` فقط على طابور المعرفة. `queue_stuck` و`cron_stuck` و`checkout_unresolved` يُشغَّل كل منها لكل قاعدة مستأجر. `checkout_unresolved` يعدّ دفعات Paymob التي ما زالت `draft` أو `pending` أو `error` وعمرها أكثر من يوم وأقل من 7 أيام (`--window-seconds`)، أي ما لم تحسمه مطابقة الدفعات؛ لا شيء يغلق دفعة متروكة من تلقاء نفسه، فتُعلَن في أسبوعها الأول ثم تخرج من العدّ، ودفعة بقيت أكثر من أسبوع لا يذكرها هذا التنبيه بعدها (تبقى أسطر السجل فقط)، والدفعة العالقة فعلًا تكون قد أُعلنت يوميًا قبل ذلك؛ والإجراء الأول في قسم «Paymob checkout reconciliation» من `deploy/OPERATIONS.md`.
 
-**المؤقّت الذي يشغّلها.** الأمر `python3 -B -m deploy.host_checks` يشغّل الفحوص كلها مرة واحدة: الشهادة وinodes واتصالات PostgreSQL مرة، والطوابير والمهام المجدولة والدفعات لكل مستأجر يربطه السجل. فشل فحص لا يوقف الباقي. ينتهي بكود غير صفري إذا لم يُسلَّم تنبيه، أو تعذّر فحص، أو لم تُضبط أي قناة تنبيه، فتظهر الوحدة فاشلة وفي السجل سطر يوضح السبب. وفي نهاية تشغيل سليم يستدعي عنوان النبض إن وُجد (`LIWAN_HOST_CHECKS_HEARTBEAT_URL`، https، وهو سر لا يُطبع). تركيب المؤقّت (من جذر المستودع على المضيف؛ هذا وصف خطوات ولا يعني أنه رُكّب):
+**المؤقّت الذي يشغّلها.** الأمر `python3 -B -m deploy.host_checks` يشغّل الفحوص كلها مرة واحدة: الشهادة ومساحة القرص وinodes واتصالات PostgreSQL مرة، والطوابير والمهام المجدولة والدفعات لكل مستأجر يربطه السجل. فشل فحص لا يوقف الباقي. ينتهي بكود غير صفري إذا لم يُسلَّم تنبيه، أو تعذّر فحص، أو لم تُضبط أي قناة تنبيه، فتظهر الوحدة فاشلة وفي السجل سطر يوضح السبب. وفي نهاية تشغيل سليم يستدعي عنوان النبض إن وُجد (`LIWAN_HOST_CHECKS_HEARTBEAT_URL`، https، وهو سر لا يُطبع). تركيب المؤقّت (من جذر المستودع على المضيف؛ هذا وصف خطوات ولا يعني أنه رُكّب):
 
 ```sh
 install -m 0644 deploy/control-plane/liwan-host-checks.service deploy/control-plane/liwan-host-checks.timer /etc/systemd/system/
