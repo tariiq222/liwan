@@ -6,14 +6,17 @@ from odoo.exceptions import AccessError, LockError
 from odoo.fields import Domain
 
 from .privacy_hooks import (
+    ACTION_RETAIN,
     ACTION_UNHANDLED,
     CORE_OWNER,
     NO_CUSTOMER_DATA,
     NO_CUSTOMER_DATA_PREFIXES,
+    RECORDS_KEPT_BY_LAW,
     is_erased,
 )
 from .privacy_request import KIND_ERASE, KIND_EXPORT
 from .privacy_token import token_hash
+from odoo.addons.liwan_api.models.tenant_export_archive import OWNER_MODULE_PREFIXES
 from odoo.addons.liwan_api.serializers.xlsx_export import Sheet, xlsx_bytes
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -61,7 +64,8 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         plan = self._liwan_plan(customer, partners)
         return {
             'items': plan['items'], 'incomplete': plan['incomplete'], 'empty_models': plan['empty'],
-            'not_covered': self.env[HOOKS]._liwan_subject_not_covered(), 'erased': self._liwan_is_erased(customer),
+            'not_covered': [*self.env[HOOKS]._liwan_subject_not_covered(), *plan['kept_by_law']],
+            'erased': self._liwan_is_erased(customer),
             'reach': plan['reach'], 'token': self._liwan_token(customer),
         }
 
@@ -77,8 +81,11 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         * A party shared across the tenant (no company) can be referenced from any company, so the caller's session must
           cover the root and every branch of the tenant; a party of one company needs that company. Otherwise every item
           of an application is incomplete (``session_does_not_cover_every_company``).
+        * A sealed model (``_liwan_subject_sealed``) is in none of these lists. ``kept_by_law`` holds one fixed key while
+          any model is sealed, whoever the customer is, so the plan never tells whether this one has such records.
         """
         coverage = self.env[HOOKS]._liwan_subject_coverage()
+        sealed = self._liwan_sealed(coverage)
         hook_items = self._liwan_unique(self.env[HOOKS]._liwan_subject_erase_preview(partners), 'preview item')
         items = []
         covered_domains = {}
@@ -92,7 +99,7 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
             covered_domains.setdefault(model, []).append(domain)
             complete = self._liwan_visible_count(model, domain) == self._liwan_elevated_count(model, domain)
             items.append({**item, 'complete': complete})
-        unhandled, empty = self._liwan_uncovered(partners, covered_domains)
+        unhandled, empty = self._liwan_uncovered(partners, covered_domains, sealed)
         items = self._liwan_unique([*items, *unhandled], 'preview item')
         covers_all = self._liwan_covers_all(customer)
         incomplete = []
@@ -109,8 +116,57 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
             incomplete.append({'key': item['key'], 'owner': item['owner'], 'reason': reason})
         return {
             'items': items, 'incomplete': incomplete, 'empty': empty,
+            'kept_by_law': [RECORDS_KEPT_BY_LAW] if sealed else [],
             'reach': {'shared': not customer.company_id, 'covers_all': covers_all},
         }
+
+    @api.model
+    def _liwan_sealed(self, coverage):
+        """The names of the sealed models. A declaration that could hide data an erase must reach raises: a model that
+        does not exist, a stock one (its records are ordinary customer data on some tenant), one with no stored link to a
+        partner, one on the no-data list and one that a coverage item also names. So does a model that would lose what it
+        must keep, because it delegates to the partner an erase clears or stores a value the ORM copies from it."""
+        sealed = self.env[HOOKS]._liwan_subject_sealed()
+        covered = {model for model, _builder in coverage.values()}
+        for name in sealed:
+            if name not in self.env.registry:
+                self._liwan_hook_error(name, 'a sealed model does not exist')
+            if not self._liwan_model_owner(name).startswith(OWNER_MODULE_PREFIXES):
+                self._liwan_hook_error(name, 'a stock model cannot be sealed')
+            links = self._liwan_partner_links(name)
+            if not links:
+                self._liwan_hook_error(name, 'a sealed model is a concrete model with a stored link to a partner')
+            if self._liwan_holds_no_customer_data(name):
+                self._liwan_hook_error(name, 'a model on the no-data list cannot be sealed')
+            if name in covered:
+                self._liwan_hook_error(name, 'a sealed model has a declared coverage')
+            if 'res.partner' in self.env[name]._inherits:
+                self._liwan_hook_error(name, 'a sealed model stores its own fields and does not delegate to the partner')
+            for field in self.env[name]._fields.values():
+                if field.store and field.related and field.related.split('.')[0] in links:
+                    self._liwan_hook_error(name, f'a sealed model stores its own copy of {field.name}, not a related one')
+        return frozenset(sealed)
+
+    @api.model
+    def _liwan_model_owner(self, model_name):
+        """The addon that defines the model, whichever addons extend it."""
+        return getattr(self.env.registry[model_name], '_original_module', None) or ''
+
+    @api.model
+    def _liwan_holds_no_customer_data(self, model_name):
+        return model_name in NO_CUSTOMER_DATA or model_name.startswith(NO_CUSTOMER_DATA_PREFIXES)
+
+    @api.model
+    def _liwan_partner_links(self, model_name):
+        """The stored fields of a concrete model that link to a partner; none for an abstract or transient model or a
+        database view."""
+        model = self.env[model_name]
+        if model._abstract or model._transient or not model._auto:
+            return []
+        return [
+            field.name for field in model._fields.values()
+            if field.store and field.type in ('many2one', 'many2many') and field.comodel_name == 'res.partner'
+        ]
 
     @api.model
     def _liwan_covers_all(self, customer):
@@ -139,25 +195,19 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         return self.env[model_name].sudo().with_context(active_test=False).search_count(domain)
 
     @api.model
-    def _liwan_uncovered(self, partners, covered_domains):
+    def _liwan_uncovered(self, partners, covered_domains, sealed):
         """``(items, empty)``: partner-linked models not on the no-data list that hold records outside every hook's
         declared coverage (counted with elevated rights), plus uncovered models with no records about the party.
 
         A model partially covered by a hook (e.g. booking-only ``calendar.event`` rows) is still checked for any
         partner-linked record outside the union of its declared coverage domains, so non-covered rows are reported
-        ``unhandled`` instead of silently passing erasure.
+        ``unhandled`` instead of silently passing erasure. A sealed model is skipped before any count.
         """
         items, empty = [], []
         for name in sorted(self.env.registry):
-            model = self.env[name]
-            if name in NO_CUSTOMER_DATA or name.startswith(NO_CUSTOMER_DATA_PREFIXES):
+            if name in sealed or self._liwan_holds_no_customer_data(name):
                 continue
-            if model._abstract or model._transient or not model._auto:
-                continue
-            links = [
-                field.name for field in model._fields.values()
-                if field.store and field.type in ('many2one', 'many2many') and field.comodel_name == 'res.partner'
-            ]
+            links = self._liwan_partner_links(name)
             if not links:
                 continue
             partner_domain = Domain.OR(Domain(link, 'in', partners.ids) for link in links)
@@ -171,12 +221,12 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
                     visible_total = self._liwan_visible_count(name, partner_domain)
                     visible_covered = self._liwan_visible_count(name, partner_domain & covered_union)
                     items.append({
-                        'key': name, 'owner': getattr(type(model), '_original_module', None) or '',
+                        'key': name, 'owner': self._liwan_model_owner(name),
                         'action': ACTION_UNHANDLED, 'count': max(0, visible_total - visible_covered), 'complete': False,
                     })
             elif total:
                 items.append({
-                    'key': name, 'owner': getattr(type(model), '_original_module', None) or '', 'action': ACTION_UNHANDLED,
+                    'key': name, 'owner': self._liwan_model_owner(name), 'action': ACTION_UNHANDLED,
                     'count': self._liwan_visible_count(name, partner_domain), 'complete': False,
                 })
             else:
@@ -184,12 +234,13 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         return items, empty
 
     @api.model
-    def _liwan_erase(self, customer_id, token, confirmation, reason):
+    def _liwan_erase(self, customer_id, token, confirmation, reason, received_on=None):
         """Anonymise the customer, its child contacts and what every application holds about them, in this transaction.
 
         Needs the token of a preview of this customer taken by this caller in this company, not older than ten minutes
         and with the customer unchanged since; the token is deleted by its use, so it works once. ``confirmation`` is the customer's name as the
-        caller sees it. An already erased customer is a no-op: ``(None, {})``, nothing is recorded.
+        caller sees it. ``received_on`` is the date the customer's request was received, today (``_liwan_request_day``) when it is not
+        given and never a later day. An already erased customer is a no-op: ``(None, {})``, nothing is recorded.
         """
         customer, partners = self._liwan_subject(customer_id)
         self._liwan_lock(customer)
@@ -197,9 +248,15 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         if confirmation != customer.name:
             code = 'invalid'
             raise LiwanAccessRule(code, 'the confirmation is not the name of the customer', field='confirmation', status=422)
+        today = self._liwan_request_day(customer)
+        received_on = received_on or today
+        if received_on > today:
+            code = 'invalid'
+            raise LiwanAccessRule(code, 'the request cannot be received after today', field='received_on', status=422)
         if self._liwan_is_erased(customer):
             return None, {}
-        incomplete = self._liwan_plan(customer, partners)['incomplete']
+        plan = self._liwan_plan(customer, partners)
+        incomplete = plan['incomplete']
         if incomplete:
             # An erase never reports success while data it knows about is left: nothing is written or logged.
             code = 'erase_incomplete'
@@ -207,7 +264,10 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
                 code, 'the caller cannot reach every record to erase', status=409, details={'incomplete': incomplete},
             )
         counts = self.env[HOOKS]._liwan_subject_erase(partners)
-        return self._liwan_log(customer, KIND_ERASE, reason, counts), counts
+        retained = [item['key'] for item in plan['items'] if item['action'] == ACTION_RETAIN and item['count']]
+        return self._liwan_log(
+            customer, KIND_ERASE, reason, counts, received_on, [*retained, *plan['kept_by_law']],
+        ), counts
 
     # ---- export ----
 
@@ -223,13 +283,15 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         files = [Sheet(sheet['title'], sheet['header'], sheet['rows']) for sheet in sheets]
         plan = self._liwan_plan(customer, partners)
         not_included = [[item['key'], item['owner'], item['reason']] for item in plan['incomplete']]
+        not_included += [[key, CORE_OWNER, key] for key in plan['kept_by_law']]
         if not_included:
             # What could not be included is listed first, so the file never looks complete when it is not.
             files.insert(0, Sheet(NOT_INCLUDED_SHEET, ['key', 'owner', 'reason'], not_included))
-            counts['incomplete'] = [item['key'] for item in plan['incomplete']]
+            counts['incomplete'] = [key for key, _owner, _reason in not_included]
         content = xlsx_bytes(files, right_to_left=True)
-        request = self._liwan_log(customer, KIND_EXPORT, reason, counts)
-        return content, f'customer-{customer.id}-{fields.Date.context_today(customer)}.xlsx', request
+        today = self._liwan_request_day(customer)
+        request = self._liwan_log(customer, KIND_EXPORT, reason, counts, today)
+        return content, f'customer-{customer.id}-{today}.xlsx', request
 
     # ---- token, lock, log ----
 
@@ -265,11 +327,21 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         customer.invalidate_recordset(['write_date'])
 
     @api.model
-    def _liwan_log(self, customer, kind, reason, counts):
-        # The log belongs to the company the party belongs to, and for a shared party to the tenant root.
-        company = customer.company_id or self.env['liwan.entitlement.service']._liwan_profile().root_company_id
+    def _liwan_log_company(self, customer):
+        """The company the log of a request belongs to: the party's own, and for a shared party the tenant root."""
+        return customer.company_id or self.env['liwan.entitlement.service']._liwan_profile().root_company_id
+
+    @api.model
+    def _liwan_request_day(self, customer):
+        """Today for a request about ``customer``: the day of the company that logs it, because that company has to answer
+        it in time, whoever handles it."""
+        return self.env['liwan.entitlement.service']._liwan_company_today(self._liwan_log_company(customer))
+
+    @api.model
+    def _liwan_log(self, customer, kind, reason, counts, received_on, retained=()):
         return self.env['liwan.customers.privacy.request'].create({
-            'partner_id': customer.id, 'kind': kind, 'reason': reason, 'counts': counts, 'company_id': company.id,
+            'partner_id': customer.id, 'kind': kind, 'reason': reason, 'counts': counts,
+            'company_id': self._liwan_log_company(customer).id, 'received_on': received_on, 'retained': list(retained),
         })
 
     @api.model
