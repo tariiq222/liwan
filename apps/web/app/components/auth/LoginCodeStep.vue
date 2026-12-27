@@ -27,9 +27,18 @@ const offered = computed(() => offeredChannels(props.channels))
 const channelItems = computed(() => offered.value.map(option => ({
   value: option,
   label: t(option === 'sms' ? 'auth.channelSmsOption' : 'auth.channelEmailOption'),
-  icon: option === 'sms' ? 'i-lucide-message-square' : 'i-lucide-mail',
+  description: t(option === 'sms' ? 'auth.channelSmsHint' : 'auth.channelEmailHint'),
+  icon: option === 'sms' ? 'i-lucide-message-square-text' : 'i-lucide-mail',
   testId: `login-channel-${option}`,
 })))
+const otherChannel = computed<LoginChannel | null>(() => {
+  if (!props.sent || offered.value.length < 2) return null
+  return offered.value.find(option => option !== props.sent!.channel) ?? null
+})
+const sendLabel = computed(() => {
+  if (props.sent) return t('auth.resendCode')
+  return t(props.channel === 'sms' ? 'auth.sendCodeToSms' : 'auth.sendCodeToEmail')
+})
 const code = ref('')
 const remember = ref(false)
 const fieldError = ref<string | null>(null)
@@ -57,9 +66,28 @@ function focusCodeInput() {
   pendingFocus.value = false
 }
 
-watch(() => props.sent, (next) => {
+// Switching channel removes the link that held focus, so it moves to the checked card. Cards that are there
+// from the start leave focus alone.
+const pendingCardFocus = ref(false)
+
+function focusCheckedChannel() {
+  if (typeof document === 'undefined' || !pendingCardFocus.value || props.sent || props.pending || !hydrated.value) return
+  const radio = document.querySelector<HTMLButtonElement>('[data-testid="login-channels"] [role="radio"][aria-checked="true"]')
+  if (!radio || radio.disabled) return
+  radio.focus()
+  pendingCardFocus.value = false
+}
+
+watch(() => props.sent, (next, previous) => {
   pendingFocus.value = Boolean(next)
+  pendingCardFocus.value = !next && Boolean(previous) && offered.value.length > 1
 })
+
+watch([pendingCardFocus, () => props.pending, hydrated], async () => {
+  if (!pendingCardFocus.value) return
+  await nextTick()
+  focusCheckedChannel()
+}, { flush: 'post' })
 
 watch([() => props.sent, () => props.pending, hydrated], async ([sent, pending, isHydrated]) => {
   if (!pendingFocus.value || !sent || pending || !isHydrated) return
@@ -102,14 +130,41 @@ function submit() {
   <div class="grid gap-4">
     <UAlert v-if="props.error" role="alert" color="error" variant="subtle" :title="props.error" />
 
-    <div v-if="offered.length > 1 || smsUnavailable(props.channels)" class="grid gap-2">
-      <SharedSegmentedControl
-        v-if="offered.length > 1"
-        :model-value="props.channel ?? undefined" :items="channelItems" :label="t('auth.channelTitle')"
-        :disabled="props.pending" @update:model-value="choose"
-      />
-      <p v-if="smsUnavailable(props.channels)" class="text-sm text-muted">{{ t('auth.smsUnavailable') }}</p>
-    </div>
+    <URadioGroup
+      v-if="!props.sent && offered.length > 1"
+      :model-value="props.channel ?? undefined"
+      :items="channelItems"
+      :legend="t('auth.channelTitle')"
+      size="lg"
+      variant="card"
+      indicator="end"
+      data-testid="login-channels"
+      :ui="{
+        fieldset: 'gap-2',
+        legend: 'mb-0 sr-only',
+        item: 'w-full items-center rounded-control',
+        wrapper: 'text-start',
+        description: 'mt-0.5',
+      }"
+      :disabled="!hydrated || props.pending"
+      @update:model-value="choose(String($event))"
+    >
+      <template #label="{ item, modelValue }">
+        <span class="flex items-center gap-2.5" :data-testid="item.testId">
+          <UIcon
+            :name="item.icon"
+            class="size-5 shrink-0"
+            :class="item.value === modelValue ? 'text-primary' : 'text-muted'"
+            aria-hidden="true"
+          />
+          <span class="font-semibold text-highlighted">{{ item.label }}</span>
+        </span>
+      </template>
+      <template #description="{ item, modelValue }">
+        <span :class="item.value === modelValue ? 'text-toned' : undefined">{{ item.description }}</span>
+      </template>
+    </URadioGroup>
+    <p v-if="smsUnavailable(props.channels)" class="text-sm text-muted">{{ t('auth.smsUnavailable') }}</p>
 
     <template v-if="props.sent">
       <p class="flex items-center gap-2 text-sm text-muted" data-testid="login-destination">
@@ -146,10 +201,20 @@ function submit() {
       <UButton
         type="button" size="xl" :class="props.sent ? '' : 'w-full justify-center'"
         :color="props.sent ? 'neutral' : 'primary'" :variant="props.sent ? 'ghost' : 'solid'"
-        :label="props.sent ? t('auth.resendCode') : t('auth.sendCode')"
+        :label="sendLabel"
         :disabled="!hydrated || props.pending || !props.channel || waiting" :loading="sending"
         data-testid="login-send"
         @click="send"
+      />
+      <UButton
+        v-if="otherChannel"
+        type="button"
+        color="neutral"
+        variant="link"
+        :label="t(otherChannel === 'sms' ? 'auth.switchChannelSms' : 'auth.switchChannelEmail')"
+        :disabled="!hydrated || props.pending"
+        data-testid="login-switch-channel"
+        @click="choose(otherChannel)"
       />
       <UButton type="button" color="neutral" variant="link" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
     </div>

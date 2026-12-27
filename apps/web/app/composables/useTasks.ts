@@ -13,7 +13,8 @@ import {
 import { daysRemaining } from './taskState'
 import { ApiError } from './useApi'
 import { invalidateProjectCaches, isTaskDependentProjectKey, projectKeys } from './projectKeys'
-import { taskAttributeQuery, type TaskAssignee, type TaskDeadline, type TaskPriority } from './taskFilterParams'
+import { OPEN_TASK_STATES, taskAttributeQuery, type TaskAssignee, type TaskDeadline, type TaskPriority } from './taskFilterParams'
+import { captureSessionQueryOwner } from '../lib/sessionQueryScope'
 
 export interface TaskListParams {
   closed: boolean
@@ -157,16 +158,17 @@ export function useTask(id: Ref<number | null>) {
 
 type TaskPages = { pages: { items: Task[]; total: number }[]; pageParams?: unknown[] }
 type TaskLayer = { patch: TaskPatch; resolved?: Resolved; result?: TaskDetail; failed?: boolean; complete?: boolean; done: Promise<void>; finish: () => void; acknowledgements: TaskAcknowledgements }
-type TaskEdit = { owner: string; currentOwner: () => string; detail?: TaskDetail; rows: Map<string, [readonly unknown[], Task]>; layers: TaskLayer[] }
+type TaskEdit = { owner: string; currentOwner: () => string; detail?: TaskDetail; rows: Map<string, [readonly unknown[], Task]>; layers: TaskLayer[]; transitionConflict?: boolean }
 const taskEdits = new WeakMap<object, Map<number, TaskEdit>>()
 const taskWrites = new WeakMap<object, Map<string, Promise<unknown>>>()
 
-// Only plain writes with fully covered cache effects may consume an exact bus acknowledgement.
+// Only writes with fully covered cache effects may consume an exact bus acknowledgement.
 // This ledger is local to a QueryClient, bounded, and discarded when its socket/session closes.
 type TaskAcknowledgement = { id: number; revision: string; fields: Set<string>; owner: string; currentOwner: () => string }
 type TaskAcknowledgements = Map<string, TaskAcknowledgement>
 const taskAcknowledgements = new WeakMap<object, TaskAcknowledgements>()
 const PLAIN_TASK_FIELDS = new Set(['name', 'priority', 'date_deadline'])
+const TRANSITION_TASK_FIELDS = new Set(['state', 'date_last_stage_update'])
 const PRECISE_TASK_REVISION = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/
 const ACKNOWLEDGEMENT_LIMIT = 128
 
@@ -186,8 +188,8 @@ export async function reconcileTaskWriteEvent(client: object, payload: Record<st
     ? payload.changed_fields as string[] : []
   const eligible = payload.event === 'updated' && payload.source === 'write'
     && typeof payload.updated_at === 'string' && PRECISE_TASK_REVISION.test(payload.updated_at)
-    && fields.some(field => PLAIN_TASK_FIELDS.has(field))
-    && fields.every(field => PLAIN_TASK_FIELDS.has(field) || field === 'write_date' || field === 'write_uid')
+    && fields.some(field => PLAIN_TASK_FIELDS.has(field) || field === 'state')
+    && fields.every(field => PLAIN_TASK_FIELDS.has(field) || TRANSITION_TASK_FIELDS.has(field) || field === 'write_date' || field === 'write_uid')
   const ledger = taskAcknowledgements.get(client)
   if (!ledger) return false
   const consume = () => {
@@ -204,12 +206,14 @@ export async function reconcileTaskWriteEvent(client: object, payload: Record<st
   for (;;) {
     if (taskAcknowledgements.get(client) !== ledger) return false
     const edit = taskEdits.get(client)?.get(payload.id)
-    if (!edit || edit.currentOwner() !== edit.owner) return false
-    const pending = edit.layers.filter(layer => !layer.complete && layer.acknowledgements === ledger)
-    if (!pending.length) return false
+    const pending = edit && edit.currentOwner() === edit.owner
+      ? edit.layers.filter(layer => !layer.complete && layer.acknowledgements === ledger) : []
+    const transitions = [...(taskTransitions.get(client)?.get(payload.id) ?? [])]
+      .filter(token => !token.complete && token.currentOwner() === token.owner && token.acknowledgements === ledger)
+    if (!pending.length && !transitions.length) return false
     // Unknown/comment events also refresh after this row's real pending writes,
     // so a mutation response cannot cancel or overwrite their conservative read.
-    await Promise.race(pending.map(layer => layer.done))
+    await Promise.race([...pending, ...transitions].map(layer => layer.done))
     if (consume()) return true
   }
 }
@@ -233,6 +237,60 @@ function pendingTask<T extends Task>(qc: object, row: T, owner: string, key: rea
 /** Preserve row shape: a detail response also carries fields that do not belong to list rows. */
 function taskListRow(row: Task, detail: TaskDetail): Task {
   return Object.fromEntries(Object.keys(row).map(key => [key, detail[key as keyof TaskDetail]])) as Task
+}
+
+/** Settle only this edit's optimistic fields; state and newer remote values stay owned by their source. */
+const TASK_PATCH_RESULT_FIELDS: Record<keyof TaskPatch, readonly (keyof TaskDetail)[]> = {
+  name: ['name'], priority: ['priority'], description: ['description_html', 'description_excerpt'],
+  date_deadline: ['date_deadline', 'days_remaining', 'is_overdue'], user_ids: ['assignees'], tag_ids: ['tags'],
+  personal_stage_type_id: ['personal_stage'], stage_id: ['stage'], milestone_id: ['milestone'],
+  allocated_hours: ['allocated_hours'], percent_complete: ['percent_complete'], deliverables: ['deliverables'],
+}
+
+function settleConflictedTaskLayer(qc: ReturnType<typeof useQueryClient>, id: number, edit: TaskEdit, layer: TaskLayer) {
+  const fields = (entry: TaskLayer) => Object.keys(entry.patch)
+    .flatMap(key => entry.patch[key as keyof TaskPatch] === undefined ? [] : TASK_PATCH_RESULT_FIELDS[key as keyof TaskPatch])
+  const preceding = edit.layers.slice(0, edit.layers.indexOf(layer))
+  const merge = <T extends Task>(current: T, base: T): T => {
+    const apply = (row: T, entry: TaskLayer): T => {
+      if (entry.failed) return row
+      if (!entry.result) return applyPatchToTask(row, entry.patch, entry.resolved)
+      const next = { ...row }
+      for (const field of fields(entry)) {
+        if (field in row) Object.assign(next, { [field]: entry.result[field] })
+      }
+      return next
+    }
+    const prior = preceding.reduce(apply, base)
+    const optimistic = applyPatchToTask(prior, layer.patch, layer.resolved)
+    const confirmed = edit.layers.reduce(apply, base)
+    const next = { ...current }
+    for (const field of fields(layer)) {
+      if (!(field in current)) continue
+      const key = field as keyof T
+      if (hashKey([current[key]]) === hashKey([optimistic[key]]) || hashKey([current[key]]) === hashKey([prior[key]])) next[key] = confirmed[key]
+    }
+    return next
+  }
+  if (edit.detail) qc.setQueryData<TaskDetail>(taskKeys.detail(id), current => current && merge(current, edit.detail!))
+  for (const [key, base] of edit.rows.values()) {
+    const updatedAt = qc.getQueryState(key)?.dataUpdatedAt
+    qc.setQueryData<TaskPages>(key, data => data && ({ ...data, pages: data.pages.map(page => ({
+      ...page, items: page.items.map(row => row.id === id ? merge(row, base) : row),
+    })) }), { updatedAt })
+  }
+}
+
+const TRANSITION_RESPONSE_FIELDS = ['state', 'is_closed', 'is_overdue', 'allowed_transitions', 'allowed_actions', 'cycle_days',
+  'completion_pending', 'completion_revision', 'completion_return_note', 'completion_blocked_reason', 'percent_complete', 'updated_at'] as const
+
+function mergeTransitionState<T extends Task>(current: T, before: Task, detail: TaskDetail): T {
+  if (current.state !== before.state) return current
+  const next = { ...current }
+  for (const key of TRANSITION_RESPONSE_FIELDS) {
+    if (key in current) Object.assign(next, { [key]: detail[key] })
+  }
+  return next
 }
 
 function renderTaskEdit(qc: ReturnType<typeof useQueryClient>, id: number, edit: TaskEdit) {
@@ -312,17 +370,32 @@ export function useUpdateTask({ notifyErrors = true }: { notifyErrors?: boolean 
       let finish!: () => void
       const done = new Promise<void>(resolve => { finish = resolve })
       const layer: TaskLayer = { patch, resolved, done, finish, acknowledgements }
+      const transitions = taskTransitions.get(qc)?.get(id)
+      if (transitions?.size) {
+        edit.transitionConflict = true
+        for (const token of transitions) token.editOverlap = true
+      }
       edit.layers.push(layer)
-      renderTaskEdit(qc, id, edit)
+      if (edit.transitionConflict) settleConflictedTaskLayer(qc, id, edit, layer)
+      else renderTaskEdit(qc, id, edit)
       return { edit, layer, owner, cancelledLists }
     },
     onError: (error, { id }, ctx) => {
       if (ctx && ctx.owner !== identity()) return
-      if (ctx) { ctx.layer.failed = true; renderTaskEdit(qc, id, ctx.edit) }
+      if (ctx) {
+        ctx.layer.failed = true
+        if (ctx.edit.transitionConflict) settleConflictedTaskLayer(qc, id, ctx.edit, ctx.layer)
+        else renderTaskEdit(qc, id, ctx.edit)
+      }
       if (notifyErrors) toast.add({ title: error instanceof ApiError ? error.message : t('errors.generic'), color: 'error' })
     },
     onSuccess: (detail, { id }, ctx) => {
       if (ctx && ctx.owner !== identity()) return
+      if (ctx?.edit.transitionConflict) {
+        ctx.layer.result = detail
+        settleConflictedTaskLayer(qc, id, ctx.edit, ctx.layer)
+        return
+      }
       if (ctx) {
         void cancelListReads(ctx.cancelledLists)
         void qc.cancelQueries({ queryKey: taskKeys.detail(id) })
@@ -336,7 +409,7 @@ export function useUpdateTask({ notifyErrors = true }: { notifyErrors?: boolean 
       const complete = (reconciled: boolean) => {
         if (!ctx) return
         const fields = plainTaskFields(patch)
-        if (reconciled && detail && fields && PRECISE_TASK_REVISION.test(detail.updated_at)
+        if (reconciled && !ctx.edit.transitionConflict && detail && fields && PRECISE_TASK_REVISION.test(detail.updated_at)
           && ctx.owner === identity() && taskAcknowledgements.get(qc) === ctx.layer.acknowledgements) {
           const ledger = ctx.layer.acknowledgements
           ledger.set(`${ctx.owner}:${id}:${detail.updated_at}`, { id, revision: detail.updated_at, fields, owner: ctx.owner, currentOwner: identity })
@@ -352,6 +425,13 @@ export function useUpdateTask({ notifyErrors = true }: { notifyErrors?: boolean 
       // An interrupted warm read may reconcile another task's membership or total.
       // Merge recovery and this patch's required reads so neither cancels its own restart.
       const lists = new Map<string, readonly unknown[]>(ctx?.cancelledLists)
+      if (ctx?.edit.transitionConflict) {
+        // The PATCH can have committed before a transition while its response arrived
+        // after it. Retire its overlay, then read after this actual write settles.
+        if (error) ctx.layer.failed = true
+        refresh({ queryKey: taskKeys.detail(id), exact: true })
+        for (const [key] of qc.getQueriesData({ queryKey: ['tasks', 'list'] })) lists.set(hashKey(key), key)
+      }
       if (!error) {
         for (const [key] of qc.getQueriesData({ queryKey: ['tasks', 'list'] })) {
           if (taskPatchAffectsList(key[2] as TaskListParams, patch)) lists.set(hashKey(key), key)
@@ -374,20 +454,149 @@ export function useUpdateTask({ notifyErrors = true }: { notifyErrors?: boolean 
   })
 }
 
+const TASK_LIST_PARAMS = new Set(['closed', 'state', 'project_id', 'q', 'assignee', 'deadline', 'priority', 'sort', 'mine', 'all'])
+type TaskTransition = { overlapping: boolean; editOverlap: boolean; owner: string; currentOwner: () => string; acknowledgements: TaskAcknowledgements; done: Promise<void>; finish: () => void; complete: boolean }
+const taskTransitions = new WeakMap<object, Map<number, Set<TaskTransition>>>()
+
+/** A confirmed open-state change may only replace fields that cannot move an existing row. */
+function stableTaskTransition(row: Task, detail: TaskDetail, state: TaskState): boolean {
+  return row.id === detail.id && detail.state === state
+    && OPEN_TASK_STATES.includes(row.state) && OPEN_TASK_STATES.includes(detail.state)
+    && row.is_closed === false && detail.is_closed === false
+    && Object.keys(row).every(key => key === 'state' || key === 'allowed_transitions'
+      || hashKey([row[key as keyof Task]]) === hashKey([detail[key as keyof TaskDetail]]))
+}
+
+function stableTransitionList(p: TaskListParams, row: Task, userId: number | undefined): boolean {
+  if (!p || typeof p !== 'object' || Object.keys(p).some(key => !TASK_LIST_PARAMS.has(key))) return false
+  if (p.closed !== false || (p.sort !== undefined && p.sort !== 'id asc')
+    || p.state?.length || p.q || p.assignee !== undefined || p.deadline !== undefined || p.priority?.length) return false
+  if (p.project_id !== undefined && p.project_id !== row.project?.id) return false
+  if (p.all === true || (p.mine === false && p.project_id !== undefined)) return true
+  return p.mine !== false && Array.isArray(row.assignees) && row.assignees.some(person => person.id === userId)
+}
+
+function taskRowLocation(data: TaskPages | undefined, id: number) {
+  if (!Array.isArray(data?.pages) || data.pages.some(page => !Array.isArray(page?.items))) return
+  for (const [pageIndex, page] of data.pages.entries()) {
+    const rowIndex = page.items.findIndex(row => row?.id === id)
+    if (rowIndex !== -1) return { pageIndex, rowIndex, row: page.items[rowIndex]! }
+  }
+}
+
 // Non-optimistic on purpose: a state transition can be rejected by server-side
 // workflow rules, so the UI shows a pending state (`isPending`) rather than
 // guessing the result and rolling back.
 export function useTransitionTask() {
   const qc = useQueryClient()
   const { $api } = useApi()
+  const { me } = useMe()
+  const captureOwner = captureSessionQueryOwner()
   return useMutation({
     mutationFn: ({ id, state }: { id: number; state: TaskState }) =>
       $api(`/api/v1/tasks/${id}/transition`, { method: 'POST', body: { state }, schema: TaskDetailSchema }),
-    onSuccess: (detail, { id }) => {
-      qc.setQueryData(taskKeys.detail(id), detail)
-      invalidateTaskLists(qc)
-      qc.invalidateQueries({ queryKey: taskKeys.timeline(id) })
-      invalidateProjectCaches(qc)
+    onMutate: ({ id }) => {
+      const transitions = taskTransitions.get(qc) ?? new Map<number, Set<TaskTransition>>()
+      taskTransitions.set(qc, transitions)
+      const active = transitions.get(id) ?? new Set<TaskTransition>()
+      transitions.set(id, active)
+      const owner = taskIdentity(me.value), isCurrentOwner = captureOwner()
+      const acknowledgements = taskAcknowledgements.get(qc) ?? new Map<string, TaskAcknowledgement>()
+      taskAcknowledgements.set(qc, acknowledgements)
+      let finish!: () => void
+      const done = new Promise<void>(resolve => { finish = resolve })
+      const token: TaskTransition = { overlapping: active.size > 0, editOverlap: taskEdits.get(qc)?.has(id) === true, owner,
+        currentOwner: () => isCurrentOwner() ? taskIdentity(me.value) : 'retired',
+        acknowledgements, done, finish, complete: false }
+      for (const previous of active) previous.overlapping = true
+      active.add(token)
+      const edit = taskEdits.get(qc)?.get(id)
+      if (edit) edit.transitionConflict = true
+      const detailQuery = qc.getQueryCache().find({ queryKey: taskKeys.detail(id), exact: true })
+      return {
+        token, active, owner, isCurrentOwner, userId: me.value?.id,
+        hadEdit: taskEdits.get(qc)?.has(id) === true,
+        detailQuery, detailState: detailQuery?.state,
+        reconciliation: undefined as Promise<void> | undefined,
+        lists: new Map(qc.getQueryCache().findAll({ queryKey: ['tasks', 'list'] })
+          .map(query => [query, { state: query.state, location: taskRowLocation(query.state.data as TaskPages | undefined, id) }])),
+      }
+    },
+    onSuccess: (detail, { id, state }, ctx) => {
+      if (ctx && (ctx.owner !== taskIdentity(me.value) || !ctx.isCurrentOwner())) return
+      const effects: Array<Promise<unknown>> = []
+      const refresh = (filters: Parameters<typeof qc.invalidateQueries>[0]) => { effects.push(qc.invalidateQueries(filters, { throwOnError: true })) }
+      const detailQuery = qc.getQueryCache().find({ queryKey: taskKeys.detail(id), exact: true })
+      // The state object changes even if a concurrent read structurally shares its data.
+      // Never publish an older response over a newer edit/read or clear its invalidation.
+      const unchanged = ctx && !ctx.token.overlapping && !ctx.token.editOverlap && !ctx.hadEdit && !taskEdits.get(qc)?.has(id)
+        && detailQuery === ctx.detailQuery && detailQuery?.state === ctx.detailState
+        && (!ctx.detailState || (ctx.detailState.fetchStatus === 'idle' && !ctx.detailState.isInvalidated))
+        && [...ctx.lists].every(([query, { state }]) => qc.getQueryCache().get(query.queryHash) === query
+          && query.state === state && state.fetchStatus === 'idle' && !state.isInvalidated)
+      if (unchanged) qc.setQueryData(taskKeys.detail(id), detail)
+      else {
+        // A concurrent plain edit owns its fields, not the workflow state. Publish
+        // only confirmed state fields while retaining a later detail revision.
+        const current = qc.getQueryData<TaskDetail>(taskKeys.detail(id))
+        const before = ctx?.detailState?.data as TaskDetail | undefined
+        if (ctx?.token.editOverlap && !ctx.token.overlapping && current && before && current.updated_at <= detail.updated_at) {
+          qc.setQueryData(taskKeys.detail(id), mergeTransitionState(current, before, detail))
+        }
+        refresh({ queryKey: taskKeys.detail(id), exact: true })
+      }
+      let stableProject = false
+      for (const query of qc.getQueryCache().findAll({ queryKey: ['tasks', 'list'] })) {
+        const snapshot = ctx?.lists.get(query), location = snapshot?.location
+        const row = location?.row
+        const stable = unchanged && snapshot?.state === query.state && row && stableTaskTransition(row, detail, state)
+        if (stable) stableProject = true
+        if (stable && query.queryKey.length === 3 && stableTransitionList(query.queryKey[2] as TaskListParams, row, ctx?.userId)) {
+          qc.setQueryData<TaskPages>(query.queryKey, current => {
+            if (!current || !location) return current
+            const pages = current.pages.slice(), page = pages[location.pageIndex]!
+            const items = page.items.slice()
+            items[location.rowIndex] = taskListRow(row, detail)
+            pages[location.pageIndex] = { ...page, items }
+            return { ...current, pages }
+          }, { updatedAt: snapshot!.state.dataUpdatedAt })
+        } else {
+          const currentDetail = qc.getQueryData<TaskDetail>(taskKeys.detail(id))
+          if (ctx?.token.editOverlap && !ctx.token.overlapping && row && (!currentDetail || currentDetail.updated_at <= detail.updated_at)) {
+            qc.setQueryData<TaskPages>(query.queryKey, data => data && ({ ...data, pages: data.pages.map(page => ({
+              ...page, items: page.items.map(item => item.id === id ? mergeTransitionState(item, row, detail) : item),
+            })) }), { updatedAt: snapshot!.state.dataUpdatedAt })
+          }
+          refresh({ queryKey: query.queryKey, exact: true })
+        }
+      }
+      refresh({ queryKey: ['tasks', 'summary'] })
+      refresh({ queryKey: ['tasks', 'attention'] })
+      refresh({ queryKey: taskKeys.timeline(id) })
+      if (stableProject) {
+        const projectIds = detail.project ? new Set([detail.project.id]) : undefined
+        const changedFields = new Set(['state'])
+        refresh({ queryKey: projectKeys.all, predicate: query => isTaskDependentProjectKey(query.queryKey, projectIds, changedFields) })
+      } else refresh({ queryKey: projectKeys.all })
+      const reconciliation = Promise.allSettled(effects).then(results => {
+        if (!ctx || !stableProject || results.some(result => result.status === 'rejected')
+          || ctx.token.overlapping || ctx.token.editOverlap || ctx.owner !== ctx.token.currentOwner()
+          || taskAcknowledgements.get(qc) !== ctx.token.acknowledgements || !PRECISE_TASK_REVISION.test(detail.updated_at)) return
+        const ledger = ctx.token.acknowledgements
+        ledger.set(`${ctx.owner}:${id}:${detail.updated_at}`, { id, revision: detail.updated_at,
+          fields: TRANSITION_TASK_FIELDS, owner: ctx.owner, currentOwner: ctx.token.currentOwner })
+        while (ledger.size > ACKNOWLEDGEMENT_LIMIT) ledger.delete(ledger.keys().next().value!)
+      })
+      if (ctx) ctx.reconciliation = reconciliation
+    },
+    onSettled: (_detail, _error, { id }, ctx) => {
+      if (!ctx) return
+      void (ctx.reconciliation ?? Promise.resolve()).then(() => {
+        ctx.token.complete = true
+        ctx.token.finish()
+        ctx.active.delete(ctx.token)
+        if (!ctx.active.size && taskTransitions.get(qc)?.get(id) === ctx.active) taskTransitions.get(qc)?.delete(id)
+      })
     },
   })
 }

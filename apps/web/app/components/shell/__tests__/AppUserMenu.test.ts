@@ -9,7 +9,7 @@ const file = resolve(import.meta.dirname, '../AppUserMenu.vue')
 const messages: Record<string, string> = {
   'nav.userMenu.accountServices': 'حسابي وخدماتي',
   'nav.userMenu.security': 'الأمان وكلمة المرور',
-  'nav.userMenu.feedback': 'ملاحظة أو مشكلة',
+  'nav.userMenu.feedback': 'طلب دعم فني',
   'nav.logout': 'تسجيل الخروج',
 }
 
@@ -54,8 +54,8 @@ describe('AppUserMenu feedback row', () => {
   it('offers the feedback page right after security while the product has a desk', () => {
     const items = menuItems(true)
     const labels = items.map(item => item.label)
-    expect(items.find(item => item.to === '/account/feedback')).toMatchObject({ label: 'ملاحظة أو مشكلة', icon: 'i-lucide-message-square-text' })
-    expect(labels.indexOf('ملاحظة أو مشكلة')).toBe(labels.indexOf('الأمان وكلمة المرور') + 1)
+    expect(items.find(item => item.to === '/account/feedback')).toMatchObject({ label: 'طلب دعم فني', icon: 'i-lucide-message-square-text' })
+    expect(labels.indexOf('طلب دعم فني')).toBe(labels.indexOf('الأمان وكلمة المرور') + 1)
   })
 
   it('leaves the row out when no desk is configured, and keeps the rest', () => {

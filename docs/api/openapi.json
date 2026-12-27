@@ -197422,12 +197422,27 @@
     "/api/v1/helpdesk/reference": {
       "get": {
         "operationId": "liwan_helpdesk.HelpdeskSettingsController.reference.get",
+        "parameters": [
+          {
+            "description": "Serve the lists of the company that owns this ticket, with the stages its team may use; absent serves the session company.",
+            "in": "query",
+            "name": "ticket_id",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success (serializer-whitelisted shape)."
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "422": {
             "$ref": "#/components/responses/Invalid"

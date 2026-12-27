@@ -152,7 +152,7 @@ export async function sample(context,origin,route,admin,cache,mobile,repeatNavig
   if(mobile)await cdp.send('Emulation.setCPUThrottlingRate',{rate:4})
   await cdp.send('Performance.enable')
   const requests=[],pageErrors=[],responses=[],apiResponses=[]
-  page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/'))requests.push(safeRequest(request.url()))})
+  page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/'))requests.push({...safeRequest(request.url()),method:request.method()})})
   page.on('pageerror',error=>pageErrors.push({name:error.name}))
   page.on('response',response=>{
     if(new URL(response.url()).pathname.startsWith('/api/')) {
@@ -208,6 +208,48 @@ function validSample(sample) {
 export function reportFailed(report) {
   return !report.samples.length || report.samples.some(sample=>!validSample(sample)) || Object.values(report.summary).some(summary=>!summary.compressionParity)
 }
+function initialRequestCounts(sample) {
+  if (!Array.isArray(sample.initialApiRequests) || sample.initialApiRequests.some(request=>!request || typeof request.fingerprint!=='string' || !request.fingerprint)) return null
+  const counts=new Map()
+  for (const request of sample.initialApiRequests) {
+    // Older reports omit methods. They remain comparable to one another, but
+    // cannot silently match a capture that distinguishes GET from POST.
+    const key=createHash('sha256').update(JSON.stringify([request.method??null,request.fingerprint])).digest('hex')
+    counts.set(key,(counts.get(key)||0)+1)
+  }
+  return counts
+}
+function summarizeRequestBudget(samples) {
+  const pairs=[]
+  for (const run of new Set(samples.map(sample=>sample.run))) {
+    const pair={run,comparable:false,reasons:[]},counts={}
+    for (const version of ['base','candidate']) {
+      const matches=samples.filter(sample=>sample.run===run&&sample.version===version)
+      if(matches.length!==1){pair.reasons.push(`${matches.length?'duplicate':'missing'}-${version}`);continue}
+      if(!validSample(matches[0])){pair.reasons.push(`invalid-${version}`);continue}
+      counts[version]=initialRequestCounts(matches[0])
+      if(!counts[version]){pair.reasons.push(`missing-initial-requests-${version}`);continue}
+      const requestCount=[...counts[version].values()].reduce((sum,count)=>sum+count,0)
+      pair[version]={requestCount,uniqueCount:counts[version].size,duplicateCount:requestCount-counts[version].size}
+    }
+    if(!pair.reasons.length) {
+      const base=samples.find(sample=>sample.run===run&&sample.version==='base'),candidate=samples.find(sample=>sample.run===run&&sample.version==='candidate')
+      if(base.documents?.[0]?.encoding!==candidate.documents?.[0]?.encoding)pair.reasons.push('compression-mismatch')
+      pair.workload=compareRequests([...counts.base.keys()],[...counts.candidate.keys()])
+      if(!pair.workload.equal)pair.reasons.push('workload-mismatch')
+      pair.requests=[...new Set([...counts.base.keys(),...counts.candidate.keys()])].sort().map(fingerprint=>{
+        const baseCount=counts.base.get(fingerprint)||0,candidateCount=counts.candidate.get(fingerprint)||0
+        return {fingerprint,baseCount,candidateCount,delta:candidateCount-baseCount}
+      })
+      pair.comparable=!pair.reasons.length
+      if(pair.comparable)pair.deltas=Object.fromEntries(Object.keys(pair.base).map(metric=>[metric,pair.candidate[metric]-pair.base[metric]]))
+    }
+    pairs.push(pair)
+  }
+  const matched=pairs.filter(pair=>pair.comparable)
+  const summarize=version=>Object.fromEntries(['requestCount','uniqueCount','duplicateCount'].map(metric=>[metric,distribution(matched.map(pair=>pair[version][metric]))]))
+  return {scope:'initial-browser-api',comparable:!!pairs.length&&matched.length===pairs.length,pairs,base:summarize('base'),candidate:summarize('candidate'),deltas:summarize('deltas')}
+}
 export function summarizeSamples(samples) {
   const groups={}
   for(const s of samples.filter(validSample)) {
@@ -221,6 +263,7 @@ export function summarizeSamples(samples) {
     row.compressionParity=versions.base.every(a=>{const b=versions.candidate.find(b=>b.run===a.run);return !!b&&a.documents?.[0]?.encoding===b.documents?.[0]?.encoding})
     row.apiParity=versions.base.map(a=>{const b=versions.candidate.find(b=>b.run===a.run);return {run:a.run,...compareRequests(a.apiRequests.map(r=>r.fingerprint),b?.apiRequests.map(r=>r.fingerprint)||[])}})
     row.regressions=Object.fromEntries(Object.keys(row.base).map(metric=>{const a=row.base[metric].median,b=row.candidate[metric].median;return [metric,{delta:a===null||b===null?null:b-a,percent:!a||b===null?null:(b-a)/a*100}]}))
+    row.requestBudget=summarizeRequestBudget(samples.filter(sample=>[sample.application,sample.viewport,sample.route,sample.cache].join(':')===key))
     return [key,row]
   }))
 }
