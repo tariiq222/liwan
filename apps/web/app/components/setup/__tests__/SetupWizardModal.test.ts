@@ -61,7 +61,11 @@ function mountInteractive(comp: Vue.Component, props: Record<string, unknown>, s
   const app = renderer.createApp({ render: () => Vue.h(comp, props) })
   for (const [tag, stub] of Object.entries(stubs)) app.component(tag, stub)
   app.mount(makeNode('root'))
-  const byTestId = (id: string) => nodes.find(node => node.props['data-testid'] === id)
+  const byTestId = (id: string) => nodes.find(node => {
+    let root = node
+    while (root.parent) root = root.parent
+    return root.tag === 'root' && node.props['data-testid'] === id
+  })
   return { nodes, byTestId, unmount: () => app.unmount() }
 }
 
@@ -87,14 +91,6 @@ const UInput = Vue.defineComponent({
   props: { modelValue: { type: String, default: '' }, disabled: { type: Boolean, default: false } },
   emits: ['update:modelValue'],
   setup: (props, { attrs, emit }) => () => Vue.h('input', { ...attrs, value: props.modelValue, disabled: props.disabled, onInput: (e: { target: { value: string } }) => emit('update:modelValue', e.target.value) }),
-})
-const UInputNumber = Vue.defineComponent({
-  props: { modelValue: { type: Number, default: 1 }, min: { type: Number, default: 0 }, disabled: { type: Boolean, default: false } },
-  setup: props => () => Vue.h('input', { type: 'number', value: props.modelValue, min: props.min, disabled: props.disabled }),
-})
-const USelect = Vue.defineComponent({
-  props: { modelValue: { type: [Number, String], default: '' }, items: { type: Array, default: () => [] }, disabled: { type: Boolean, default: false } },
-  setup: props => () => Vue.h('select', { value: props.modelValue, disabled: props.disabled }, (props.items as Array<{ value: unknown; label: string }>).map(item => Vue.h('option', { value: item.value }, item.label))),
 })
 const UFormField = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
 const UAvatar = Vue.defineComponent({ setup: () => () => Vue.h('span') })
@@ -142,6 +138,7 @@ async function renderModal(opts: {
   activeStep?: SetupStepKey
   progress?: ReturnType<typeof makeProgress> | null
   isPending?: boolean
+  onStepLoad?: (step: SetupStepKey) => void
 } = {}) {
   const wizard = {
     open: Vue.ref(opts.open ?? true),
@@ -164,6 +161,7 @@ async function renderModal(opts: {
       useHydrated: () => Vue.ref(true),
     },
     modules: {
+      '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: SharedErrorState },
       '@liwan/contracts': { SETUP_STEP_KEYS },
       '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => opts.allowed ?? true },
       '@/composables/setup/useSetupProgress': {
@@ -173,19 +171,56 @@ async function renderModal(opts: {
       '@/composables/setup/useSetupWizard': { useSetupWizard: () => wizard, isSetupSaas: () => true },
       '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
       '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
-      '@/components/setup/SetupCompanyStep.vue': { __esModule: true, default: Marker('step-company-stub') },
-      '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
-      '@/components/setup/SetupCapacityStep.vue': { __esModule: true, default: Marker('step-capacity-stub') },
-      '@/components/setup/SetupAccessStep.vue': { __esModule: true, default: Marker('step-access-stub') },
-      '@/components/setup/SetupTeamStep.vue': { __esModule: true, default: Marker('step-team-stub') },
-      '@/components/setup/SetupChannelsStep.vue': { __esModule: true, default: Marker('step-channels-stub') },
-      '@/components/setup/SetupContactsStep.vue': { __esModule: true, default: Marker('step-contacts-stub') },
+      get ['@/components/setup/SetupCompanyStep.vue']() { opts.onStepLoad?.('company'); return { __esModule: true, default: Marker('step-company-stub') } },
+      get ['@/components/setup/SetupAppsStep.vue']() { opts.onStepLoad?.('apps'); return { __esModule: true, default: Marker('step-apps-stub') } },
+      get ['@/components/setup/SetupCapacityStep.vue']() { opts.onStepLoad?.('capacity'); return { __esModule: true, default: Marker('step-capacity-stub') } },
+      get ['@/components/setup/SetupAccessStep.vue']() { opts.onStepLoad?.('access'); return { __esModule: true, default: Marker('step-access-stub') } },
+      get ['@/components/setup/SetupTeamStep.vue']() { opts.onStepLoad?.('team'); return { __esModule: true, default: Marker('step-team-stub') } },
+      get ['@/components/setup/SetupChannelsStep.vue']() { opts.onStepLoad?.('channels'); return { __esModule: true, default: Marker('step-channels-stub') } },
+      get ['@/components/setup/SetupContactsStep.vue']() { opts.onStepLoad?.('contacts'); return { __esModule: true, default: Marker('step-contacts-stub') } },
     },
   })
   return { html, wizard }
 }
 
 describe('SetupWizardModal', () => {
+  it('does not load step bodies while closed, unauthorized, or setup is finished', async () => {
+    const onStepLoad = vi.fn()
+    for (const opts of [
+      { open: false },
+      { allowed: false },
+      { progress: makeProgress(['done'], '2026-12-18T10:00:00Z') },
+    ]) {
+      await renderModal({ ...opts, onStepLoad })
+    }
+    expect(onStepLoad).not.toHaveBeenCalled()
+  })
+
+  it('loads only the active step body and preserves the full navigation rail', async () => {
+    const onStepLoad = vi.fn()
+    const { html } = await renderModal({ activeStep: 'capacity', onStepLoad })
+    expect(onStepLoad.mock.calls.map(([step]) => step)).toEqual(['capacity'])
+    expect(html).toContain('step-capacity-stub')
+    for (const key of SETUP_STEP_KEYS) expect(html).toContain(`setup-rail-${key}`)
+    expect(html).not.toContain('step-company-stub')
+  })
+
+  it('warms only the first unfinished body during welcome without rendering it', async () => {
+    const onStepLoad = vi.fn()
+    const { html } = await renderModal({ view: 'welcome', onStepLoad })
+    expect(onStepLoad.mock.calls.map(([step]) => step)).toEqual(['apps'])
+    expect(html).toContain('welcome-stub')
+    expect(html).not.toContain('step-apps-stub')
+  })
+
+  it('does not preload steps from the complete view or when all steps are handled', async () => {
+    const onStepLoad = vi.fn()
+    const progress = makeProgress(SETUP_STEP_KEYS.map(() => 'done'))
+    await renderModal({ view: 'complete', progress, onStepLoad })
+    await renderModal({ view: 'welcome', progress, onStepLoad })
+    expect(onStepLoad).not.toHaveBeenCalled()
+  })
+
   it('renders nothing when the user cannot use setup or the wizard is closed', async () => {
     expect((await renderModal({ allowed: false })).html).not.toContain('setup-wizard-modal')
     expect((await renderModal({ progress: makeProgress(['done'], '2026-12-18T10:00:00Z') })).html).not.toContain('setup-wizard-modal')
@@ -206,6 +241,98 @@ describe('SetupWizardModal', () => {
     expect(positions).toEqual([...positions].sort((a, b) => a - b))
     expect(html).toContain('data-testid="step-capacity-stub"')
     expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="setup-rail-company"|<button[^>]*data-testid="setup-rail-company"[^>]*disabled/)
+  })
+
+  it('renders shared failure feedback when an active step import rejects during SSR', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { html } = await renderModal({ onStepLoad: () => { throw new Error('chunk unavailable') } })
+      expect(html).toContain('shared-error-state')
+      expect(html).toContain('setup-wizard-rail')
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it.each([false, true])('shows and retries a rejected step load without recording progress (navigate before rejection: %s)', async (navigateBeforeRejection) => {
+    const mutate = vi.fn()
+    const activeStep = Vue.ref<SetupStepKey>('company')
+    let rejectLoad!: (error: Error) => void
+    const pendingLoad = Object.assign(new Promise<never>((_resolve, reject) => { rejectLoad = reject }), { __esModule: true })
+    const companyLoad = vi.fn()
+      .mockReturnValueOnce(pendingLoad)
+      .mockReturnValue({ __esModule: true, default: Marker('step-company-stub') })
+    const ErrorState = Vue.defineComponent({
+      emits: ['retry'],
+      setup: (_, { attrs, emit }) => () => Vue.h('button', {
+        ...attrs, role: 'alert', onClick: () => emit('retry'),
+      }, 'إعادة المحاولة'),
+    })
+    const stubs = { ...DEFAULT_STUBS, UModal, UButton, SharedProgress, SharedErrorState: ErrorState }
+    const comp = loadShared(modalFile, {
+      messages: modalMessages,
+      stubs,
+      globals: {
+        useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, commercial: { mode: 'saas' } }) }),
+        useBranding: () => ({ branding: Vue.ref(null) }),
+        useRoute: () => ({ path: '/', fullPath: '/' }),
+        useHydrated: () => Vue.ref(true),
+      },
+      modules: {
+        '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: ErrorState },
+        '@liwan/contracts': { SETUP_STEP_KEYS },
+        '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => true },
+        '@/composables/setup/useSetupProgress': {
+          useSetupProgress: () => ({ data: Vue.ref(makeProgress([])) }),
+          useChangeSetupProgress: () => ({ mutate, reset: vi.fn(), isPending: Vue.ref(false), isError: Vue.ref(false) }),
+        },
+        '@/composables/setup/useSetupWizard': {
+          useSetupWizard: () => ({
+            open: Vue.ref(true), view: Vue.ref('step'), activeStep,
+            closeWizard: vi.fn(), startWizard: vi.fn(),
+            goToStep: (step: SetupStepKey) => { activeStep.value = step },
+            goNext: vi.fn(), goPrev: vi.fn(), maybeAutoOpen: vi.fn(),
+          }),
+          isSetupSaas: () => true,
+        },
+        '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
+        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
+        get ['@/components/setup/SetupCompanyStep.vue']() { return companyLoad() },
+        '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
+      },
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const mounted = mountInteractive(comp, {}, stubs)
+    const settle = async () => { for (let tick = 0; tick < 20; tick++) await Vue.nextTick() }
+    try {
+      await settle()
+      expect(companyLoad).toHaveBeenCalledTimes(1)
+      if (navigateBeforeRejection) {
+        ;(mounted.byTestId('setup-rail-apps')!.props.onClick as () => void)()
+        await settle()
+      }
+      rejectLoad(new Error('chunk unavailable'))
+      await settle()
+      if (navigateBeforeRejection) {
+        expect(activeStep.value).toBe('apps')
+        expect(mounted.byTestId('step-apps-stub')).toBeDefined()
+        expect(mounted.byTestId('setup-step-load-error')).toBeUndefined()
+        ;(mounted.byTestId('setup-rail-company')!.props.onClick as () => void)()
+        await settle()
+      }
+      expect(mounted.byTestId('setup-step-load-error')?.props.role).toBe('alert')
+      for (const step of SETUP_STEP_KEYS) expect(mounted.byTestId(`setup-rail-${step}`)).toBeDefined()
+      ;(mounted.byTestId('setup-step-load-error')!.props.onClick as () => void)()
+      await settle()
+      expect(companyLoad).toHaveBeenCalledTimes(2)
+      expect(mounted.byTestId('setup-step-load-error')).toBeUndefined()
+      expect(mounted.byTestId('step-company-stub')).toBeDefined()
+      expect(activeStep.value).toBe('company')
+      expect(mutate).not.toHaveBeenCalled()
+    } finally {
+      mounted.unmount()
+      log.mockRestore()
+    }
   })
 
   it('calls markAndAdvance, finishSetup, and change.reset() when switching steps or closing', async () => {
@@ -252,6 +379,7 @@ describe('SetupWizardModal', () => {
         useHydrated: () => Vue.ref(true),
       },
       modules: {
+        '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: SharedErrorState },
         '@liwan/contracts': { SETUP_STEP_KEYS },
         '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => true },
         '@/composables/setup/useSetupProgress': {
@@ -386,6 +514,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
   const capacityMessages: Record<string, string> = {
     'setup.steps.capacity.title': 'السعة والموارد',
     'setup.steps.capacity.purpose': 'حدّد السعة',
+    'setup.steps.capacity.action': 'افتح إعدادات الاشتراك',
     'setup.steps.capacity.holder': 'مسؤول الاشتراك',
     'setup.notes.permissionHolder': 'يكملها {holder}',
     'setup.capacity.nonSaasTitle': 'السعة تُدار محليًا',
@@ -399,18 +528,19 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
     'subscription.change.empty': 'لا توجد باقات',
     'subscription.change.users': 'المستخدمون',
     'subscription.change.included': 'مضمَّن {count}',
-    'subscription.change.usersCapNote': 'حد 100',
     'subscription.change.storage': 'التخزين',
     'subscription.change.gib': 'جيجابايت',
-    'subscription.change.storageIncluded': 'مضمَّن',
     'subscription.change.perStorageNone': 'ضمن المشمول',
     'subscription.change.branches': 'الفروع الإضافية',
     'subscription.change.includedBranches': 'لا فروع | فرع واحد | فرعان | {count} فروع | {count} فرعًا | {count} فرع',
     'setup.capacity.perExtraUserMonth': '/ مستخدم شهريًا',
     'setup.capacity.perExtraUserYear': '/ مستخدم سنويًا',
+    'setup.capacity.usersValue': '{count} مستخدم',
     'setup.capacity.storageIncludedHint': 'مضمَّن: {gb} {unit}',
+    'setup.capacity.storageValue': '{gb} {unit}',
     'setup.capacity.perExtraBranchMonth': '/ فرع شهريًا',
     'setup.capacity.perExtraBranchYear': '/ فرع سنويًا',
+    'setup.capacity.branchesValue': '{count} فرع',
     'setup.capacity.summaryTitle': 'ملخص التطبيقات والسعة',
     'setup.capacity.editApps': 'تعديل التطبيقات',
     'setup.capacity.noSelectedApps': 'لا تطبيقات مختارة',
@@ -528,7 +658,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
   it('renders non-SaaS calm informational card on SetupCapacityStep with zero pricing (R8)', async () => {
     const html = await renderShared(capacityFile, {}, {}, {
       messages: capacityMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedErrorState },
+      stubs: { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge, SharedErrorState },
       globals: { useHydrated: () => Vue.ref(true) },
       modules: {
         '@/utils/subscription': subscriptionUtils,
@@ -546,11 +676,6 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             failed: Vue.ref(false),
             refetch: vi.fn(),
           }),
-          useSetupWizard: () => ({
-            requestedUsers: Vue.ref(null),
-            requestedStorageMb: Vue.ref(null),
-            requestedExtraBranches: Vue.ref(null),
-          }),
           findCadencePrice: () => null,
         },
         '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
@@ -565,7 +690,7 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
     for (const failed of [true, false]) {
       const html = await renderShared(capacityFile, {}, {}, {
         messages: capacityMessages,
-        stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedErrorState },
+        stubs: { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge, SharedErrorState },
         globals: { useHydrated: () => Vue.ref(true) },
         modules: {
           '@/utils/subscription': subscriptionUtils,
@@ -583,11 +708,6 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
               failed: Vue.ref(failed),
               refetch: vi.fn(),
             }),
-            useSetupWizard: () => ({
-              requestedUsers: Vue.ref(null),
-              requestedStorageMb: Vue.ref(null),
-              requestedExtraBranches: Vue.ref(null),
-            }),
             findCadencePrice: () => null,
           },
           '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
@@ -598,10 +718,10 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
     }
   })
 
-  it('includes applied bundle_revision_ids in totals when a subscription is already applied', async () => {
+  it('shows applied subscription values as read-only, totals them with applied add-ons, and keeps the billing link as the only subscription button', async () => {
     const html = await renderShared(capacityFile, {}, {}, {
       messages: capacityMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedErrorState },
+      stubs: { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge, SharedErrorState },
       globals: { useHydrated: () => Vue.ref(true) },
       modules: {
         '@/utils/subscription': subscriptionUtils,
@@ -615,12 +735,12 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             subscription: Vue.ref({
               id: 'sub-1',
               revision: 2,
-              state: 'trialing',
+              state: 'active',
               applied: {
                 plan_revision_id: 'plan-1',
                 bundle_revision_ids: ['bundle-crm'],
-                extra_branch_count: 0,
-                entitlement: { features: { 'users.limit': 5, 'storage.limit_mb': 20 * 1024 } },
+                extra_branch_count: 2,
+                entitlement: { features: { 'users.limit': 8, 'storage.limit_mb': 30 * 1024 } },
               },
             }),
             plan: Vue.ref(livePlan),
@@ -629,11 +749,6 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             failed: Vue.ref(false),
             refetch: vi.fn(),
           }),
-          useSetupWizard: () => ({
-            requestedUsers: Vue.ref(null),
-            requestedStorageMb: Vue.ref(null),
-            requestedExtraBranches: Vue.ref(null),
-          }),
           findCadencePrice: (prices: Array<{ cadence: { unit: string; count: number }; amount: unknown }> | undefined, unit: string) => (
             prices?.find(p => p.cadence.unit === unit && p.cadence.count === 1) ?? null
           ),
@@ -641,16 +756,27 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
         '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
       },
     })
+    expect(html).not.toContain('<input')
+    expect(html).not.toContain('<select')
+    expect(html).toContain('data-testid="setup-capacity-users-value">8 مستخدم</p>')
+    expect(html).toContain('data-testid="setup-capacity-storage-value">30 جيجابايت</p>')
+    expect(html).toContain('data-testid="setup-capacity-branches-value">2 فرع</p>')
     expect(html).toContain('data-testid="setup-capacity-bundles"')
     expect(html).toContain('إدارة العملاء')
-    expect(html).toContain('data-sar-minor="14900"')
-    expect(html).toContain('data-sar-minor="149000"')
+    // 14900 (bundle) + 3*2900 (extra users) + 10*500 (extra storage) + 2*9900 (extra branches) = 48400
+    expect(html).toContain('data-sar-minor="48400"')
+    expect(html).toContain('data-sar-minor="484000"')
+    expect(html).toContain('data-testid="setup-capacity-open-billing"')
+    expect(html).toContain('href="/subscription/change"')
+    expect(html).not.toContain('setup-capacity-open-subscription')
+    expect(html).not.toContain('href="/subscription"')
   })
 
-  it('offers no trial start to a workspace without a subscription: continue is the only forward action', async () => {
+  it('shows real applied user and extra branch counts without raising them to the plan included counts', async () => {
+    const planWithBranches = { ...livePlan, included_users: 5, included_extra_branches: 3 }
     const html = await renderShared(capacityFile, {}, {}, {
       messages: capacityMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedErrorState },
+      stubs: { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge, SharedErrorState },
       globals: { useHydrated: () => Vue.ref(true) },
       modules: {
         '@/utils/subscription': subscriptionUtils,
@@ -660,18 +786,23 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
             canRead: Vue.ref(true),
             canManage: Vue.ref(true),
             vendorSupport: Vue.ref(false),
-            catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
-            subscription: Vue.ref(null),
-            plan: Vue.ref(livePlan),
-            hasAppliedSubscription: Vue.ref(false),
+            catalog: Vue.ref({ plans: [planWithBranches], bundles: [liveBundle] }),
+            subscription: Vue.ref({
+              id: 'sub-2',
+              revision: 1,
+              state: 'active',
+              applied: {
+                plan_revision_id: 'plan-1',
+                bundle_revision_ids: [],
+                extra_branch_count: 1,
+                entitlement: { features: { 'users.limit': 2, 'storage.limit_mb': 20 * 1024 } },
+              },
+            }),
+            plan: Vue.ref(planWithBranches),
+            hasAppliedSubscription: Vue.ref(true),
             loading: Vue.ref(false),
             failed: Vue.ref(false),
             refetch: vi.fn(),
-          }),
-          useSetupWizard: () => ({
-            requestedUsers: Vue.ref(null),
-            requestedStorageMb: Vue.ref(null),
-            requestedExtraBranches: Vue.ref(null),
           }),
           findCadencePrice: (prices: Array<{ cadence: { unit: string; count: number }; amount: unknown }> | undefined, unit: string) => (
             prices?.find(p => p.cadence.unit === unit && p.cadence.count === 1) ?? null
@@ -680,10 +811,72 @@ describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscripti
         '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
       },
     })
+    expect(html).toContain('data-testid="setup-capacity-users-value">2 مستخدم</p>')
+    expect(html).toContain('data-testid="setup-capacity-branches-value">1 فرع</p>')
+    expect(html).toContain('data-sar-minor="0"')
+  })
+
+  it('shows plan included values as read-only when there is no applied subscription, with a /subscription button that emits navigate', async () => {
+    const capacityModules = {
+      '@/utils/subscription': subscriptionUtils,
+      '@/composables/setup/useSetupWizard': {
+        useSetupCatalog: () => ({
+          isSaas: Vue.ref(true),
+          canRead: Vue.ref(true),
+          canManage: Vue.ref(true),
+          vendorSupport: Vue.ref(false),
+          catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
+          subscription: Vue.ref(null),
+          plan: Vue.ref(livePlan),
+          hasAppliedSubscription: Vue.ref(false),
+          loading: Vue.ref(false),
+          failed: Vue.ref(false),
+          refetch: vi.fn(),
+        }),
+        findCadencePrice: (prices: Array<{ cadence: { unit: string; count: number }; amount: unknown }> | undefined, unit: string) => (
+          prices?.find(p => p.cadence.unit === unit && p.cadence.count === 1) ?? null
+        ),
+      },
+      '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
+    }
+    const stubs = { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge, SharedErrorState }
+    const html = await renderShared(capacityFile, {}, {}, {
+      messages: capacityMessages,
+      stubs,
+      globals: { useHydrated: () => Vue.ref(true) },
+      modules: capacityModules,
+    })
+    expect(html).not.toContain('<input')
+    expect(html).not.toContain('<select')
+    expect(html).toContain('data-testid="setup-capacity-users-value">5 مستخدم</p>')
+    expect(html).toContain('data-testid="setup-capacity-storage-value">20 جيجابايت</p>')
+    expect(html).toContain('data-testid="setup-capacity-branches-value">0 فرع</p>')
     expect(html).toContain('data-testid="setup-capacity-recurring-totals"')
-    // Every button or link the step offers: editing the apps, skipping and continuing.
+    expect(html).toContain('data-sar-minor="0"')
+    expect(html).toContain('data-testid="setup-capacity-open-subscription"')
+    expect(html).toContain('href="/subscription"')
+    expect(html).not.toContain('setup-capacity-open-billing')
+    // Every button or link the step offers: editing the apps, opening subscription settings, skipping and continuing.
     const actions = [...html.matchAll(/<(?:button|a)\b[^>]*>([^<]*)</g)].map(match => match[1])
-    expect(actions).toEqual(['تعديل التطبيقات', 'تخطَّ', 'حفظ والمتابعة'])
+    expect(actions).toEqual(['تعديل التطبيقات', 'افتح إعدادات الاشتراك', 'تخطَّ', 'حفظ والمتابعة'])
+
+    const onNavigate = vi.fn()
+    const comp = loadShared(capacityFile, {
+      messages: capacityMessages,
+      stubs,
+      globals: { useHydrated: () => Vue.ref(true) },
+      modules: capacityModules,
+    })
+    const mounted = mountInteractive(comp, { onNavigate }, stubs)
+    await Vue.nextTick()
+    try {
+      const btn = mounted.byTestId('setup-capacity-open-subscription')!
+      expect(btn.props.href).toBe('/subscription')
+      ;(btn.props.onClick as () => void)()
+      expect(onNavigate).toHaveBeenCalledTimes(1)
+    } finally {
+      mounted.unmount()
+    }
   })
 })
 
@@ -693,7 +886,7 @@ describe('the purchase steps for the vendor support account', () => {
   const addon = { bundleId: 'bundle-crm', appId: 'crm', icon: 'i-lucide-briefcase', labelKey: null, descriptionKey: null, nameAr: 'إدارة العملاء', nameEn: 'CRM', fallbackDescription: '', primaryPrice: price('month'), secondaryPrice: null }
   const SubscriptionSupportNotice = Vue.defineComponent({ setup: () => () => Vue.h('i', { 'data-support-notice': '' }) })
   const step = (file: string, vendorSupport: boolean, applied = false) => renderShared(file, {}, {}, {
-    stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedErrorState, SubscriptionSupportNotice },
+    stubs: { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge, SharedErrorState, SubscriptionSupportNotice },
     globals: { useHydrated: () => Vue.ref(true) },
     modules: {
       '@/utils/subscription': subscriptionUtils,
@@ -705,7 +898,6 @@ describe('the purchase steps for the vendor support account', () => {
           isSaas: Vue.ref(true), canRead: Vue.ref(true), canManage: Vue.ref(false), vendorSupport: Vue.ref(vendorSupport), catalog: Vue.ref({ plans: [plan], bundles: [] }),
           subscription: Vue.ref(null), plan: Vue.ref(plan), hasAppliedSubscription: Vue.ref(applied), loading: Vue.ref(false), failed: Vue.ref(false), refetch: vi.fn(),
         }),
-        useSetupWizard: () => ({ requestedUsers: Vue.ref(null), requestedStorageMb: Vue.ref(null), requestedExtraBranches: Vue.ref(null) }),
         findCadencePrice: () => null,
       },
       '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SharedSubCard },
@@ -723,8 +915,10 @@ describe('the purchase steps for the vendor support account', () => {
     const support = await step(capacityFile, true, applied)
     expect(support).toContain('data-support-notice'); expect(support).not.toContain('setup.capacity.existingSubDescription')
     expect(support).not.toContain('setup-capacity-open-billing'); expect(support).toContain('data-testid="setup-capacity-summary"')
+    expect(support).not.toContain('setup-capacity-open-subscription')
     const reader = await step(capacityFile, false, applied)
     expect(reader).not.toContain('data-support-notice')
+    expect(reader).not.toContain('setup-capacity-open-subscription')
     for (const buying of ['setup.steps.capacity.purpose', 'setup.capacity.noSelectedApps']) { expect(support).not.toContain(buying); expect(reader).toContain(buying) }
     expect(support).not.toContain('setup.capacity.editApps'); expect(reader.includes('setup.capacity.editApps')).toBe(!applied)
   })

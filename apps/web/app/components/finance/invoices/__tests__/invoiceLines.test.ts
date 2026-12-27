@@ -99,14 +99,25 @@ describe('editor state', () => {
     date: '2026-04-02', invoice_date: '2026-04-01', invoice_date_due: null, payment_term: null, ref: 'R1',
     currency: 'SAR', amount_untaxed: 30, amount_tax: 4.5, amount_total: 34.5, amount_residual: 34.5,
     fiscal_position: null,
-    zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
+    zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, delivery: { status: 'not_sent', at: null, to: null, with_document: null }, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
     lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   }
+
+  it.each(['out_invoice', 'in_invoice', 'out_refund', 'in_refund'] as const)('preserves each stored analytic percentage through header and tax-only edits of %s', (moveType) => {
+    const distribution = [{ account: { id: 8, name: 'Riyadh', code: 'R' }, percent: 65 }, { account: { id: 9, name: 'Jeddah', code: 'J' }, percent: 35 }]
+    const draft = invoiceDraftFromRecord({ ...record, move_type: moveType, lines: [{ ...record.lines[0]!, analytic_distribution: distribution }] })
+    draft.ref = 'changed header'
+    expect(FinanceInvoicePatchSchema.parse(buildInvoicePatch(draft)).lines?.[0]?.analytic_distribution).toEqual({ 8: 65, 9: 35 })
+    draft.lines[0]!.taxIds = [7]
+    const payload = FinanceInvoicePatchSchema.parse(buildInvoicePatch(draft))
+    expect(payload.lines?.[0]).toMatchObject({ tax_ids: [7], analytic_distribution: { 8: 65, 9: 35 } })
+    expect(distribution[0]!.percent).toBe(65)
+  })
 
   it('loads a record with its taxes and account so a patch keeps them', () => {
     const draft = invoiceDraftFromRecord(record)
     expect(draft).toMatchObject({ partnerId: 5, invoiceDate: '2026-04-01', invoiceDateDue: null, ref: 'R1' })
-    expect(buildLinePayload(draft.lines[0]!)).toEqual({ name: 'Item', quantity: 3, price_unit: 10, discount: 0, tax_ids: [2], account_id: 40 })
+    expect(buildLinePayload(draft.lines[0]!)).toEqual({ name: 'Item', quantity: 3, price_unit: 10, discount: 0, tax_ids: [2], account_id: 40, analytic_distribution: {} })
   })
 
   it('reopens a line whose only tax is withholding as a no-VAT line that still carries it', () => {
@@ -233,7 +244,7 @@ describe('a product on a line', () => {
     const invoice: FinanceInvoiceDetail = {
       id: 1, name: '', move_type: 'out_invoice', state: 'draft', payment_state: 'not_paid', partner: { id: 5, name: 'P' }, journal: { id: 1, name: 'J' },
       date: '2026-04-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 0, amount_tax: 0, amount_total: 0, amount_residual: 0, zatca_environment: null,
-      ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, zatca: null, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
+      ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, delivery: { status: 'not_sent', at: null, to: null, with_document: null }, zatca: null, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
       lines: [{
         id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }],
         price_subtotal: 100, price_total: 115, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null,

@@ -3,7 +3,8 @@
 
 The operator creates it with the workspace. Everything support may and may not do follows from its one group,
 ``liwan_core.group_vendor_support``. It has no password, email or token, and never gets one: whoever is signed in as it
-is a visitor. Only the system identity changes the account or its contact; the account itself keeps its preferences.
+is a visitor. Its login is an email address, yet no code or link is mailed there (``_liwan_account_address``). Only the
+system identity changes the account or its contact; the account itself keeps its preferences.
 ``LiwanSupportAccountFence`` refuses the rest in one place, under the routes, the services and ``sudo()``.
 """
 from odoo import api, models
@@ -76,6 +77,16 @@ class LiwanTenantProfile(models.Model):
         ])
         self.env.registry.clear_cache()
         return account.with_env(self.env)
+
+
+class ResUsers(models.Model):
+    _inherit = 'res.users'
+
+    def _liwan_account_address(self):
+        """The team account has nothing to sign in with, so none of its mail has an address."""
+        if self.id == self.env['liwan.tenant.profile']._liwan_support_account_ids()[0]:
+            return ''
+        return super()._liwan_account_address()
 
 
 class ResCompany(models.Model):

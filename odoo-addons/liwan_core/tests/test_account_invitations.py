@@ -450,6 +450,30 @@ class TestAccountInvitations(TransactionCase):
         token.invalidate_recordset()
         self.assertEqual(token.delivery, 'failed')
 
+    def test_a_reset_link_goes_to_the_account_address(self):
+        self.patch(type(self.env['liwan.account.mail']), '_liwan_send', self.real_send)
+        self.env['ir.config_parameter'].set_param('web.base.url', 'https://tenant.example.com')
+        self.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@liwanos.com>')
+        captured = []
+        self.patch(
+            type(self.env['ir.mail_server']), 'send_email',
+            lambda server, message, *args, **kwargs: captured.append(message['To']),
+        )
+        for login, email, recipients, delivery in (
+            ('reset.login@example.com', 'contact@example.com', ['reset.login@example.com'], 'sent'),
+            ('reset_login', 'contact@example.com', ['contact@example.com'], 'sent'),
+            ('reset_nowhere', False, [], 'failed'),
+        ):
+            with self.subTest(login=login):
+                captured.clear()
+                user = new_test_user(self.env, login=login, groups='base.group_user')
+                user.email = email
+                self.service._liwan_send_reset_link(user.with_user(self.admin), self._version(user))
+                self._run_postcommit()
+                token = self.env['liwan.account.token'].sudo().search([('user_id', '=', user.id)])
+                token.invalidate_recordset()
+                self.assertEqual((captured, token.delivery), (recipients, delivery))
+
     def test_sent_mail_carries_link_in_both_languages_and_marks_sent(self):
         self.patch(type(self.env['liwan.account.mail']), '_liwan_send', self.real_send)
         self.env['ir.config_parameter'].set_param('web.base.url', 'https://tenant.example.com/')

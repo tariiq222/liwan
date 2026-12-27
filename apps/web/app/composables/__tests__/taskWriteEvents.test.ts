@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { QueryClient, QueryObserver } from '@tanstack/vue-query'
 import { useUpdateTask } from '../useTasks'
 import { setBusQueryClient, useBus } from '../useBus'
+import { BUS_COLLECTION_REFETCH_MS } from '../busRefetchThrottle'
 const state = vi.hoisted(() => ({ qc: null as any, mutation: null as any }))
 vi.mock('@tanstack/vue-query', async original => ({ ...await original<any>(), useQueryClient: () => state.qc, useMutation: (options: any) => { state.mutation = options; return options } }))
 const revision = '2026-11-06T10:00:00.123456Z'
@@ -22,7 +23,7 @@ beforeEach(async () => {
   vi.stubGlobal('WebSocket', class { onopen?: () => void; onmessage?: (event: { data: string }) => void; constructor() { socket = this }; send() {}; close() {} })
   setBusQueryClient(state.qc); await useBus().connect(); socket.onopen?.()
 })
-afterEach(() => { useBus().disconnect(); stops.splice(0).forEach(stop => stop()); state.qc.clear(); vi.unstubAllGlobals() })
+afterEach(() => { useBus().disconnect(); stops.splice(0).forEach(stop => stop()); state.qc.clear(); vi.useRealTimers(); vi.unstubAllGlobals() })
 function observe() {
   const starts = vi.fn(async () => ({ pages: [{ items: initial, total: 2 }], pageParams: [0] }))
   stops.push(new QueryObserver(state.qc, { queryKey: list, queryFn: starts }).subscribe(() => {}))
@@ -113,13 +114,19 @@ it('bounds completed acknowledgements and refreshes evicted revisions conservati
   send({ id: 1 }); await vi.waitFor(() => expect(starts).toHaveBeenCalledTimes(1))
 })
 it('handles unrelated remote changes while another task in that frame awaits its response', async () => {
+  vi.useFakeTimers()
+  const detail = ['tasks', 'detail', 1]
+  state.qc.setQueryData(detail, initial[0])
   const starts = observe(), a = await edit(1)
   socket.onmessage!({ data: JSON.stringify([
     { id: 1, message: { type: 'liwan/task', payload: { id: 1, event: 'updated', source: 'write', updated_at: revision, changed_fields: ['priority'] } } },
     { id: 2, message: { type: 'liwan/task', payload: { id: 2, event: 'updated' } } },
   ]) })
-  await vi.waitFor(() => expect(starts).toHaveBeenCalledTimes(1))
-  a.finish(); await new Promise(r => setTimeout(r, 10))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(starts).toHaveBeenCalledTimes(1)
+  expect(state.qc.getQueryState(detail).isInvalidated).toBe(false)
+  // An unacknowledged event would read the list again only once the interval of the first read ends.
+  a.finish(); await vi.advanceTimersByTimeAsync(BUS_COLLECTION_REFETCH_MS)
   expect(starts).toHaveBeenCalledTimes(1)
 })
 it('discards completed acknowledgements across socket/session disconnect', async () => {

@@ -17,10 +17,16 @@ class LiwanHrExpenseCategory(models.Model):
     def _check_finance_records(self):
         for category in self:
             company = category.company_id
-            if category.account_id and company not in category.account_id.company_ids:
+            if not category.account_id._liwan_usable_by(company):
                 raise ValidationError(self.env._('The expense account must belong to the company.'))
             if category.analytic_account_id.company_id and category.analytic_account_id.company_id != company:
                 raise ValidationError(self.env._('The cost center must belong to the company.'))
+
+    @api.constrains('account_id')
+    def _check_account_active(self):
+        """Checked when the account is chosen only: a category that already names an archived one keeps its other fields editable."""
+        if any(category.account_id and not category.account_id.active for category in self):
+            raise ValidationError(self.env._('The expense account is archived.'))
 
     def _liwan_finance_view(self):
         """The accounts of this category for those who configure or book expenses; the others see none."""

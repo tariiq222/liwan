@@ -58,7 +58,7 @@ const baseRows = computed<ShellNavigationLink[]>(() =>
 const footerTools = computed<ShellFooterTool[]>(() => [
   ...(props.surface === 'sidebar' ? [{ id: 'apps', label: t('nav.allAppsCaption'), tip: t('nav.allApps'), icon: 'i-lucide-layout-grid', to: '/apps', active: onAppsPage.value }] : []),
   ...(settings.value ? [{ id: settings.value.id, label: t(settings.value.labelKey), icon: settings.value.icon, to: settings.value.to, active: navigation.activeId.value === settings.value.id }] : []),
-  { id: 'help', label: t('nav.helpCaption'), tip: t('nav.helpSoon'), icon: 'i-lucide-circle-help', disabled: true },
+  { id: 'help', label: t('nav.helpCaption'), tip: t('help.title'), icon: 'i-lucide-circle-help', to: '/help', active: route.path === '/help' },
 ])
 const app = computed(() => navigation.item.value)
 const switchItems = computed(() => {

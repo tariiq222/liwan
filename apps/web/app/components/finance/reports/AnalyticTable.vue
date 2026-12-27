@@ -4,7 +4,7 @@ import type { FinanceAnalyticReport, FinanceAnalyticReportLine } from '@liwan/co
 import Money from '../invoices/Money.vue'
 import { amountColumn } from './reportColumns'
 import { accountToggleTo } from './reportLinks'
-import { analyticRows, type AnalyticRow } from './reportRows'
+import { analyticLineExpense, analyticRows, type AnalyticRow } from './reportRows'
 import ReportMobileRow from './ReportMobileRow.vue'
 import ReportTotals from './ReportTotals.vue'
 
@@ -31,9 +31,9 @@ const totals = computed(() => [
 ])
 
 const accountTo = (id: number) => accountToggleTo(route, id, props.selectedId)
-// An item is income (a positive amount) or expense (negative); the table shows each in its own column as a positive figure.
+// Reverse the analytic expense direction while preserving refunds as expense reductions.
 const lineIncome = (line: FinanceAnalyticReportLine) => line.kind === 'income' ? line.amount : 0
-const lineExpense = (line: FinanceAnalyticReportLine) => line.kind === 'expense' ? Math.abs(line.amount) : 0
+const lineExpense = analyticLineExpense
 const lineLabel = (line: FinanceAnalyticReportLine) => line.name || line.ref
 const accountFigures = (row: Extract<AnalyticRow, { kind: 'account' }>) => [
   { label: t('financeReports.columns.income'), amount: row.row.income },

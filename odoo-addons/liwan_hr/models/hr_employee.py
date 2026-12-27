@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
@@ -58,7 +58,8 @@ EMPLOYEE_HISTORY_MODELS = (
 
 class LiwanHrEmployee(models.Model):
     _inherit = 'hr.employee'
-    # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
+    # The link to an account and what stock keeps in step with that account's contact, whose email gets the sign-in codes
+    # of an account whose login is no email address.
     # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
     _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
     # Who approves the employee's requests, and the address an account made for the employee later would sign in with,
@@ -183,6 +184,21 @@ class LiwanHrEmployee(models.Model):
         to move, and the write that names the manager marked the account.
         """
         return self._liwan_marking_new_leave_managers([vals]) if self.ids else nullcontext()
+
+    @contextmanager
+    def _liwan_telling_leave_deciders(self, vals):
+        """Tell whoever decides the waiting leave requests of the employees a write of VALS gives another time-off approver.
+
+        Stock also changes the approver with the manager, whom the department gives.
+        """
+        if not {'leave_manager_id', 'parent_id', 'department_id'} & vals.keys():
+            yield
+            return
+        before = {employee.id: employee.leave_manager_id for employee in self}
+        yield
+        changed = self.filtered(lambda employee: employee.leave_manager_id != before[employee.id])
+        if changed:
+            self.env['hr.leave']._liwan_notify_waiting([('employee_id', 'in', changed.ids)])
 
     @api.model
     def _search(
@@ -342,7 +358,7 @@ class LiwanHrEmployee(models.Model):
         if 'company_id' in vals:
             self._liwan_refuse_company_move_with_records(vals['company_id'])
         vals = self._liwan_without_unchanged_manager(vals)
-        with self._liwan_marking_leave_managers(vals):
+        with self._liwan_marking_leave_managers(vals), self._liwan_telling_leave_deciders(vals):
             return super().write(vals)
 
     def _liwan_refuse_company_move_with_records(self, company_id):
@@ -393,7 +409,7 @@ class LiwanHrEmployee(models.Model):
         if 'user_id' in vals or 'active' in vals:
             raise LiwanHrRule(INVALID_FIELD_CODE, 'user access is managed by the access actions', field='user_id')
         vals = self._liwan_without_unchanged_manager(vals)
-        with self.env.cr.savepoint(), self._liwan_marking_leave_managers(vals):
+        with self.env.cr.savepoint(), self._liwan_marking_leave_managers(vals), self._liwan_telling_leave_deciders(vals):
             return super().write(vals)
 
     def _liwan_exit_blockers(self):

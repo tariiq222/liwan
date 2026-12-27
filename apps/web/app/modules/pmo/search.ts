@@ -1,23 +1,22 @@
-import { ProjectRefSchema, TaskListSchema } from '@liwan/contracts'
+import { TaskListSchema } from '@liwan/contracts'
 import type { AppSearchProvider } from '../types'
+import { fetchProjectOptions } from './projectOptions'
 
-const PROJECTS_CAP = 200
 const TASKS_PAGE = 20
 
-/** Projects: one unfiltered fetch (minimal), filtered by name on the client. */
+/** Project suggestions share the bounded, server-filtered minimal query with record pickers. */
 export const projectsSearch: AppSearchProvider = {
   id: 'pmo-projects',
   labelKey: 'nav.projects',
   capability: 'pmo.projects.read',
   icon: 'i-lucide-folder',
-  serverSearch: false,
-  queryKey: () => ['search', 'projects'],
-  truncatedKey: 'projects.capped',
-  async search(api) {
-    const projects = await api('/api/v1/projects', { query: { minimal: 1 }, schema: ProjectRefSchema.array() })
+  serverSearch: true,
+  queryKey: q => ['search', 'projects', q],
+  async search(api, q, offset) {
+    const { items: projects, hasMore } = await fetchProjectOptions(api, q, offset)
     return {
       rows: projects.map(project => ({ id: project.id, label: project.name, to: `/projects/${project.id}` })),
-      truncated: projects.length >= PROJECTS_CAP,
+      nextOffset: hasMore ? offset + projects.length : undefined,
     }
   },
 }

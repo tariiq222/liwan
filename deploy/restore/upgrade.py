@@ -120,7 +120,8 @@ NO_PROXY = {'HTTP_PROXY': '', 'HTTPS_PROXY': '', 'http_proxy': '', 'https_proxy'
 # Every way out each service knows of, closed a second time behind the network: `NO_PROXY=*` also beats a proxy the Docker client adds.
 ISOLATED_ENVIRONMENT = {
     ODOO_SERVICE: {**NO_PROXY, 'ODOO_SMTP_SERVER': 'smtp.invalid',
-                   'LIWAN_SENTRY_DSN': '', 'LIWAN_TIKTOK_RELAY_URL': '', 'LIWAN_AUTHENTICA_API_KEY': ''},
+                   'LIWAN_SENTRY_DSN': '', 'LIWAN_TIKTOK_RELAY_URL': '', 'LIWAN_AUTHENTICA_API_KEY': '',
+                   'LIWAN_TWILIO_VERIFY_SERVICE_SID': '', 'LIWAN_TWILIO_VERIFY_API_KEY_SID': '', 'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': ''},
     AI_SERVICE: {**NO_PROXY, 'AI_PLATFORM_PROVIDER_FILE': '', 'AI_EMBEDDING_PROVIDER': '', 'AI_SENTRY_DSN': '', 'AI_SENTRY_ENVIRONMENT': ''},
 }
 # What an operator has to know before a copy whose migrations ran takes the place of a workspace.

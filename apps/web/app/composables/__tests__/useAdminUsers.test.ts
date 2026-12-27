@@ -5,15 +5,13 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ACCESS_MUTATION_GC_TIME,
   adminUserKeys,
-  beginAccessRefreshInFlight,
-  drainAccessRefreshInFlight,
   invalidateAdminUserCaches,
   nextAdminUserSecuritySuccess,
   refreshMeInNuxtContext,
-  type AccessRefreshInFlightState,
   type AdminUserDetail,
   type NuxtContextRunner,
 } from '../useAdminUsers'
+import { beginAccessRefreshInFlight, drainAccessRefreshInFlight, type AccessRefreshInFlightState } from '../../lib/accessRefreshInFlight'
 
 const source = readFileSync(join(import.meta.dirname, '../useAdminUsers.ts'), 'utf8')
 const formSource = readFileSync(join(import.meta.dirname, '../../components/access/users/UserSecurityForm.vue'), 'utf8')

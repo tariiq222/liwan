@@ -90,8 +90,8 @@ class LiwanSubscriptionsPrivacyService(models.AbstractModel):
     _inherit = 'liwan.customers.privacy.service'
 
     @api.model
-    def _liwan_erase(self, customer_id, token, confirmation, reason):
+    def _liwan_erase(self, customer_id, token, confirmation, reason, received_on=None):
         """The hold around the whole erase, so it also covers what a hook outside this application's writes to the
         customer, whatever its place in the chain of hooks."""
         with revision_hold.held(self.env):
-            return super()._liwan_erase(customer_id, token, confirmation, reason)
+            return super()._liwan_erase(customer_id, token, confirmation, reason, received_on=received_on)

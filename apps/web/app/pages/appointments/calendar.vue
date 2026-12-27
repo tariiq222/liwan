@@ -209,7 +209,7 @@ function stateDot(value: AppointmentBookingState) {
   return STATE_DOT[appointmentStateTone(value)] ?? 'bg-accented'
 }
 
-const createTo = computed(() => can('appointments.bookings.manage')
+const createTo = computed(() => can('appointments.bookings.write')
   ? { path: '/appointments/new', query: { ...returnToQuery(route.fullPath), day: selectedDay.value } }
   : undefined)
 
@@ -286,7 +286,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
       <SharedPageState :loading="bookings.isLoading.value" :error="bookings.error.value" @retry="bookings.refetch()">
         <div class="@container min-w-0">
           <!-- Mobile agenda or Day scale -->
-          <div :class="scale === 'day' ? '' : '@xl:hidden'">
+          <div :class="scale === 'day' || state === 'pending' ? '' : '@xl:hidden'">
             <div v-if="!agenda.length" class="p-(--liwan-card-pad-dense)">
               <SharedEmptyState icon="i-lucide-calendar-days" :title="t('appointments.calendar.empty')" />
             </div>
@@ -304,6 +304,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
                     <SharedRecordNumber :value="row.reference ?? row.id" />
                     <span>{{ row.type_name }}</span>
                     <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ localTime(row.start) }}</bdi>
+                    <span v-else>{{ t('appointments.list.unscheduled') }}</span>
                   </div>
                 </NuxtLink>
               </li>
@@ -311,7 +312,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
           </div>
 
           <!-- Week scale desktop -->
-          <div v-if="scale === 'week'" class="hidden @xl:grid grid-cols-7" data-testid="appointments-calendar-week">
+          <div v-if="scale === 'week' && state !== 'pending'" class="hidden @xl:grid grid-cols-7" data-testid="appointments-calendar-week">
             <div
               v-for="col in weekDays"
               :key="col.key"
@@ -341,7 +342,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
           </div>
 
           <!-- Month scale desktop -->
-          <div v-if="scale === 'month'" class="hidden @xl:grid @4xl:grid-cols-[minmax(0,1fr)_18rem]" data-testid="appointments-calendar-month">
+          <div v-if="scale === 'month' && state !== 'pending'" class="hidden @xl:grid @4xl:grid-cols-[minmax(0,1fr)_18rem]" data-testid="appointments-calendar-month">
             <div class="min-w-0 overflow-x-auto">
               <div class="min-w-[calc(var(--liwan-row-h)*14)]">
                 <div class="grid grid-cols-7 border-b border-default bg-muted text-center text-xs font-medium text-muted">

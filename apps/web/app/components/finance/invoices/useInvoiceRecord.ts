@@ -8,6 +8,7 @@ import {
   useDeleteFinanceInvoice,
   useFinanceInvoice,
   useFinanceInvoiceTransition,
+  useSendFinanceInvoice,
   useFinanceZatcaSubmit,
   type FinanceInvoiceTransition,
 } from '@/composables/finance/useFinanceInvoices'
@@ -22,7 +23,7 @@ import { INVOICE_KINDS, invoiceKindOf, invoiceRecordPath, invoiceTitle, reversed
 import { INVOICE_STATE_TONE, PAYMENT_STATE_TONE, ZATCA_STATE_TONE } from './invoiceTones'
 import { zatcaRetryWaitSeconds } from './zatcaRetryWait'
 
-export type Confirmation = 'delete' | 'cancel' | 'reset' | 'debit' | 'credit' | null
+export type Confirmation = 'delete' | 'cancel' | 'reset' | 'debit' | 'credit' | 'send' | null
 
 /**
  * The state of one document's record page: the loaded record, the heading props of SharedRecordPage (state tags, back
@@ -74,6 +75,11 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     if (blocked) editing.value = false
   })
   const confirming = ref<Confirmation>(null)
+  // A document mailed once, or whose mail failed, is mailed again only as an explicit resend, which lives in the menu.
+  const mailed = computed(() => invoice.value?.delivery.status === 'sent' || invoice.value?.delivery.status === 'failed')
+  watch(() => actions.value?.can('send'), (allowed) => {
+    if (!allowed && confirming.value === 'send') confirming.value = null
+  })
   const debitReason = ref('')
   const debitCopyLines = ref(true)
   const creditReason = ref('')
@@ -92,7 +98,8 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   const debitNote = useCreateFinanceDebitNote()
   const creditNote = useCreateFinanceCreditNote()
   const zatcaSubmit = useFinanceZatcaSubmit()
-  const busy = computed(() => transition.isPending.value || removal.isPending.value || debitNote.isPending.value || creditNote.isPending.value || zatcaSubmit.isPending.value)
+  const sending = useSendFinanceInvoice()
+  const busy = computed(() => transition.isPending.value || removal.isPending.value || debitNote.isPending.value || creditNote.isPending.value || zatcaSubmit.isPending.value || sending.isPending.value)
 
   const failure = (cause: unknown) => financeErrorMessage(cause, financeErrorKey, t)
   async function attempt(work: () => Promise<unknown>) {
@@ -114,6 +121,11 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     const saved = await transition.mutateAsync({ id: id.value, action })
     if (action === 'post' && saved.warnings.includes('credit_limit_exceeded')) creditWarning.value = true
   })
+  // A refusal can mean the page is behind (already sent, still waiting): read the document again.
+  async function send() {
+    const resend = mailed.value
+    if (!await attempt(() => sending.mutateAsync({ id: id.value, resend }))) void query.refetch()
+  }
   async function remove() {
     if (await attempt(() => removal.mutateAsync(id.value))) await navigateTo(backTo.value, { replace: true })
   }
@@ -147,6 +159,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     if (!served) return []
     const set = retryWait.value > 0 ? { ...served, can: (action: Parameters<typeof served.can>[0]) => action !== 'zatca_retry' && action !== 'zatca_submit' && served.can(action) } : served
     return offeredMenuItems(set, [
+      ...(mailed.value ? [['send', { label: t('financeDocuments.actions.resend'), icon: 'i-lucide-mail', onSelect: () => { confirming.value = 'send' } }] as const] : []),
       ['debit_note', { label: t('financeDocuments.actions.debitNote'), icon: 'i-lucide-file-plus-2', onSelect: () => { confirming.value = 'debit' } }],
       ['credit_note', { label: t('financeDocuments.actions.creditNote'), icon: 'i-lucide-file-minus-2', onSelect: () => { confirming.value = 'credit' } }],
       ['zatca_submit', { label: t('financeDocuments.actions.zatcaSubmit'), icon: 'i-lucide-send', onSelect: () => { void sendToZatca(false) } }],
@@ -177,6 +190,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     hydrated,
     editing,
     confirming,
+    mailed,
     debitReason,
     debitCopyLines,
     creditReason,
@@ -201,10 +215,12 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     removing: removal.isPending,
     creatingDebitNote: debitNote.isPending,
     creatingCreditNote: creditNote.isPending,
+    sending: sending.isPending,
     change,
     remove,
     createDebitNote,
     createCreditNote,
+    send,
   })
 }
 
