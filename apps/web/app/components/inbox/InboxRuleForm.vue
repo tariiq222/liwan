@@ -7,6 +7,7 @@ import { PRIORITIES } from '@/composables/inbox/inboxPresentation'
 import { useInboxAgents, useInboxTags } from '@/composables/inbox/useInbox'
 import { useInboxAutomationChannels, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
+import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
@@ -19,6 +20,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const { mutateAsync: save, isPending } = useSaveInboxRule()
+const flowsOn = useInboxFlowsEnabled()
 const channels = useInboxAutomationChannels()
 const departments = useInboxDepartments()
 const tags = useInboxTags()
@@ -42,7 +44,7 @@ const isText = computed(() => TEXT_MATCH_KINDS.includes(draft.matchKind))
 const ANY = 'any'
 const NONE = 'none'
 const ANY_ANSWER = '__any__'
-const selectedFlow = useInboxFlow(() => (draft.matchKind === 'flow' ? draft.flowId : null))
+const selectedFlow = useInboxFlow(() => (flowsOn.value && draft.matchKind === 'flow' ? draft.flowId : null))
 const inputFields = computed(() => flowInputFields(selectedFlow.data.value))
 const selectedField = computed(() => inputFields.value.find(field => field.key === draft.flowFieldKey) ?? null)
 
@@ -87,13 +89,14 @@ const departmentItems = computed(() => [{ value: NONE, label: t('inbox.automatio
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
 const catalogOn = useInboxCatalogEnabled()
 // The cart match belongs to the catalog feature; a stored cart rule keeps its kind.
-const matchItems = computed(() => RULE_MATCH_KINDS.filter(value => value !== 'order' || catalogOn.value || draft.matchKind === 'order').map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
+const matchItems = computed(() => RULE_MATCH_KINDS.filter(value => (value !== 'order' || catalogOn.value || draft.matchKind === 'order') && (value !== 'flow' || flowsOn.value || draft.matchKind === 'flow')).map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
 const hoursItems = computed(() => RULE_HOURS.map(value => ({ value, label: t(`inbox.automation.rules.hours.${value}`) })))
 const tagItems = computed(() => tags.data.value?.items ?? [])
 
 const nameError = computed(() => attempted.value && !draft.name.trim() ? t('inbox.settings.requiredName') : undefined)
 const matchError = computed(() => {
   if (!attempted.value) return undefined
+  if (draft.matchKind === 'flow' && !flowsOn.value) return t('errors.codes.feature_not_included')
   if (isText.value && !draft.keywords.some(word => word.trim())) return t('inbox.automation.rules.keywordsRequired')
   if (draft.matchKind === 'option' && !draft.optionId.trim()) return t('inbox.automation.rules.optionRequired')
   if (draft.matchKind === 'flow' && draft.flowId === null) return t(draft.channelId === null ? 'inbox.automation.rules.flowNeedsChannel' : 'inbox.automation.rules.flowRequired')
@@ -117,7 +120,7 @@ async function submit() {
   attempted.value = true
   serverError.value = null
   const body = write.value
-  if (off.value || !body || nameError.value) return
+  if (off.value || !body || nameError.value || matchError.value) return
   try {
     const rule = await save({ id: props.rule?.id, body })
     saved.value = true
@@ -166,7 +169,7 @@ async function submit() {
       </UFormField>
       <template v-else-if="draft.matchKind === 'flow'">
         <UFormField :label="t('inbox.automation.rules.flow')" :description="t('inbox.automation.rules.flowHint')" required :error="matchError ?? fieldError('flow_id')">
-          <InboxFlowPicker v-model="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow" :disabled="off" :invalid="!!matchError" data-testid="inbox-rule-flow" />
+          <InboxFlowPicker v-if="flowsOn" v-model="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow" :disabled="off" :invalid="!!matchError" data-testid="inbox-rule-flow" />
         </UFormField>
         <div v-if="draft.flowId !== null && (inputFields.length > 0 || draft.flowFieldKey !== null)" class="liwan-card-grid">
           <UFormField :label="t('inbox.automation.rules.flowField')" :description="t('inbox.automation.rules.flowFieldHint')" :error="fieldError('flow_field_key')">

@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:routeState': [ChatListRoute]; denied: [] }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
+const writable = useChatWritable()
 const { data, isLoading, isError, refetch, error } = useChatConversations(() => props.routeState)
 const items = computed(() => data.value?.items ?? [])
 const total = computed(() => data.value?.total ?? 0)
@@ -87,7 +88,7 @@ function conversationTo(id: number) {
             </template>
           </UInput>
         </form>
-        <UDropdownMenu :items="createItems" :content="{ align: 'end' }">
+        <UDropdownMenu v-if="writable" :items="createItems" :content="{ align: 'end' }">
           <UButton type="button" color="neutral" variant="soft" icon="i-lucide-plus" :label="t('chat.newAction')" :disabled="!hydrated" class="shrink-0" />
         </UDropdownMenu>
       </div>
@@ -104,7 +105,7 @@ function conversationTo(id: number) {
     </header>
     <!-- With no conversations at all, the thread column carries the single empty state (with its start action); below 768px the list is the only column, so it carries it. -->
     <EmptyState icon="i-lucide-messages-square" v-if="showStartEmpty" class="m-4" :title="t('chat.empty')" :description="t('chat.emptyDescription')">
-      <template #action>
+      <template v-if="writable" #action>
         <UButton :to="{ path: '/chat/new', query: listQuery }" icon="i-lucide-message-square-plus" :label="t('chat.start')" />
       </template>
     </EmptyState>

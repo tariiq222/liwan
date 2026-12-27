@@ -25,6 +25,7 @@ const props = defineProps<{
   peerSeenMessageId?: number | null
   direct?: boolean
   q?: string
+  starred?: boolean
   /** False for a read-only tenant: no write action is offered and nothing is marked read. */
   writable?: boolean
 }>()
@@ -40,7 +41,7 @@ watch(chatDeletedBatch, (batch) => {
     if (event.conversationId === props.conversationId) items.value = dropMessage(items.value, event.messageId)
   }
 })
-const { data, dataUpdatedAt, isFetching, isError, error, refetch } = useChatMessages(() => props.conversationId, {}, () => props.q || '')
+const { data, dataUpdatedAt, isFetching, isError, error, refetch } = useChatMessages(() => props.conversationId, {}, () => props.q || '', () => props.starred === true)
 const { mutateAsync: markRead } = useMarkChatRead(() => props.conversationId)
 let historyGeneration = 0
 const readContext = () => `${props.conversationId}:${me.value?.company.id}:${me.value?.id}`
@@ -88,7 +89,7 @@ const rows = computed(() => {
   return out
 })
 
-watch([() => props.conversationId, () => props.q, () => me.value?.id, () => me.value?.company.id], () => {
+watch([() => props.conversationId, () => props.q, () => props.starred, () => me.value?.id, () => me.value?.company.id], () => {
   acknowledgeRead.dispose()
   historyGeneration++
   historyRequest?.abort()
@@ -182,7 +183,7 @@ async function loadOlder() {
   try {
     const page = await $api(`/api/v1/chat/conversations/${conversationId}/messages`, {
       signal: controller.signal,
-      query: { limit: CHAT_PAGE_SIZE, before: oldest.id, q: props.q || undefined },
+      query: { limit: CHAT_PAGE_SIZE, before: oldest.id, q: props.q || undefined, ...(props.starred ? { starred: '1' } : {}) },
       schema: ChatMessageListSchema,
     })
     if (ownGeneration !== historyGeneration || sealed.value) return
@@ -219,7 +220,7 @@ async function pollNewer(): Promise<boolean> {
     for (;;) {
       const page = await $api(`/api/v1/chat/conversations/${conversationId}/messages`, {
         signal: controller.signal,
-        query: { limit: CHAT_PAGE_SIZE, after, q: props.q || undefined },
+        query: { limit: CHAT_PAGE_SIZE, after, q: props.q || undefined, ...(props.starred ? { starred: '1' } : {}) },
         schema: ChatMessageListSchema,
       })
       if (controller.signal.aborted || ownGeneration !== historyGeneration || sealed.value) return false
@@ -283,7 +284,7 @@ function jumpToLatest() {
 }
 
 async function applyMessage(next: ChatMessage) {
-  items.value = items.value.map(item => item.id === next.id ? next : item)
+  items.value = items.value.flatMap(item => item.id !== next.id ? [item] : props.starred && !next.starred ? [] : [next])
 }
 
 async function runMessageAction(item: ChatMessage, work: () => Promise<ChatMessage>) {
@@ -320,7 +321,7 @@ function onEditKeydown(event: KeyboardEvent, item: ChatMessage) {
 
 function messageMenuItems(item: ChatMessage) {
   const primary = [
-    { label: t('chat.star'), icon: 'i-lucide-star', onSelect: () => { void runMessageAction(item, () => starMessage(item.id)) } },
+    { label: t(item.starred ? 'chat.unstar' : 'chat.star'), icon: 'i-lucide-star', onSelect: () => { void runMessageAction(item, () => starMessage(item.id)) } },
     { label: item.pinned ? t('chat.unpin') : t('chat.pin'), icon: 'i-lucide-pin', onSelect: () => { void runMessageAction(item, () => pinMessage({ messageId: item.id, pinned: !item.pinned })) } },
   ]
   if (item.author.id !== me.value?.id) return [primary]
@@ -427,6 +428,7 @@ watch(() => props.denied, (value) => { if (value) seal() })
               <template v-else>
                 {{ row.item.body }}
                 <span v-if="row.item.edited" class="ms-1 text-xs opacity-70">{{ t('chat.edited') }}</span>
+                <span v-if="row.item.starred" class="ms-1 text-xs opacity-70" data-testid="chat-message-starred">{{ t('chat.filterStarred') }}</span>
                 <span v-if="row.item.pinned" class="ms-1 text-xs opacity-70">{{ t('chat.pinned') }}</span>
               </template>
               <div v-if="row.item.attachments.length" class="mt-2 flex flex-col gap-1">

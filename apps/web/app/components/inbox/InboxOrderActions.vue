@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasFeature } from '@/modules/registry'
 import type { CustomerCandidate, InboxOrderCheckout, InboxOrderPaymentStatus, InboxOrderState } from '@liwan/contracts'
 import InboxOrderCustomerStep from '@/components/inbox/InboxOrderCustomerStep.vue'
 import InboxOrderEditor from '@/components/inbox/InboxOrderEditor.vue'
@@ -22,6 +23,8 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const { can } = useAccess()
+const { me } = useMe()
+const canCheckout = computed(() => can('inbox.orders.manage') && hasFeature(me.value, 'payments.enabled', true))
 type Step = 'edit' | 'checkout' | 'customer' | 'cancel'
 const step = ref<Step | null>(null)
 const body = ref('')
@@ -45,10 +48,12 @@ const failureText = (e: unknown) => {
 const fail = (e: unknown) => toast.add({ title: failureText(e), color: 'error' })
 
 function open(next: Step) {
+  if ((next === 'checkout' || next === 'customer') && !canCheckout.value) return
   step.value = step.value === next ? null : next
 }
 const linkBody = (): InboxOrderCheckout => (props.windowOpen ? (body.value.trim() ? { body: body.value.trim() } : {}) : { template_id: templateId.value ?? undefined })
 async function sendCheckout(extra: Partial<InboxOrderCheckout> = {}) {
+  if (!canCheckout.value) return
   try {
     await checkout({ id: props.orderId, body: { ...linkBody(), ...extra } })
     toast.add({ title: t('inbox.orders.linkSent'), color: 'success' })
@@ -84,7 +89,7 @@ function confirmCancel() {
   <div v-if="manage && (isCart || unpaid)" class="flex flex-col gap-2" data-testid="inbox-order-actions">
     <div class="flex flex-wrap items-center gap-2">
       <UButton v-if="isCart" type="button" size="sm" color="neutral" variant="outline" icon="i-lucide-pencil" :label="t('inbox.orders.edit')" :aria-pressed="step === 'edit'" :disabled="busy" data-testid="inbox-order-edit" @click="open('edit')" />
-      <UButton type="button" size="sm" :icon="isCart ? 'i-lucide-send' : 'i-lucide-link'" :label="isCart ? t('inbox.orders.checkout') : t('inbox.orders.resendLink')" :aria-pressed="step === 'checkout' || step === 'customer'" :disabled="busy" data-testid="inbox-order-checkout" @click="open('checkout')" />
+      <UButton v-if="canCheckout" type="button" size="sm" :icon="isCart ? 'i-lucide-send' : 'i-lucide-link'" :label="isCart ? t('inbox.orders.checkout') : t('inbox.orders.resendLink')" :aria-pressed="step === 'checkout' || step === 'customer'" :disabled="busy" data-testid="inbox-order-checkout" @click="open('checkout')" />
       <UButton type="button" size="sm" color="error" variant="ghost" :icon="isCart ? 'i-lucide-x' : 'i-lucide-ban'" :label="isCart ? t('inbox.orders.dismiss') : t('inbox.orders.cancel')" :disabled="busy || step === 'cancel'" data-testid="inbox-order-cancel" @click="step = 'cancel'" />
     </div>
     <SharedInlineConfirm
@@ -96,8 +101,8 @@ function confirmCancel() {
       @confirm="confirmCancel"
       @cancel="step = null"
     />
-    <InboxOrderCustomerStep v-else-if="step === 'customer'" :candidates="candidates" :pending="checkingOut" @choose="chooseCustomer" @cancel="step = 'checkout'" />
-    <SharedSubCard v-else-if="step === 'checkout'" tone="tinted" class="flex flex-col gap-2" data-testid="inbox-order-checkout-form">
+    <InboxOrderCustomerStep v-else-if="canCheckout && step === 'customer'" :candidates="candidates" :pending="checkingOut" @choose="chooseCustomer" @cancel="step = 'checkout'" />
+    <SharedSubCard v-else-if="canCheckout && step === 'checkout'" tone="tinted" class="flex flex-col gap-2" data-testid="inbox-order-checkout-form">
       <UFormField v-if="props.windowOpen" :label="t('inbox.orders.linkMessage')" :description="t('inbox.orders.linkMessageHint')" :hint="`${body.length}/${COMMERCE_LIMITS.body}`">
         <UTextarea v-model="body" class="w-full" :rows="2" autoresize :maxrows="6" :maxlength="COMMERCE_LIMITS.body" :disabled="busy" data-testid="inbox-order-link-body" />
       </UFormField>

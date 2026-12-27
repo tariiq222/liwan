@@ -251,6 +251,7 @@ export function canReachPath(identity: AccessIdentity, path: string): boolean {
   if (normalized === '/settings/team/branches') {
     return (canReach(identity, 'access.users.assign_roles', normalized) && hasCapability(identity, 'access.roles.read')) || canReach(identity, 'settings.company.manage', normalized)
   }
+  if (normalized === '/settings/integrations/communications') return ['integrations.read', 'integrations.log.read'].some(key => canReach(identity, key, normalized))
   const rule = ownedRouteRule(normalized)
   const feature = requiredFeatureForPath(normalized)
   // A rule's keys are read as the server reads them (`liwan_api` `requires_capability`): with `match: 'any'` holding

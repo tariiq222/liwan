@@ -141,13 +141,6 @@ const kindOptions = computed<OptionCard[]>(() => {
       disabled: lockedMode === 'a',
       disabledReason: lockedMode === 'a' ? modeLockedReason : undefined,
     },
-    {
-      value: 'existing_pbx',
-      label: t('telephony.settings.lineKindExistingPbx'),
-      description: t('telephony.settings.lineKindExistingPbxHint'),
-      disabled: true,
-      disabledReason: t('telephony.settings.lineKindExistingPbxSoon'),
-    },
   ]
 })
 

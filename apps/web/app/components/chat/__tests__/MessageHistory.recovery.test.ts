@@ -10,6 +10,7 @@ import MessageHistory from '../MessageHistory.vue'
 const apps: Array<() => void> = []
 afterEach(() => { apps.splice(0).forEach(stop => stop()); vi.unstubAllGlobals() })
 type HistorySetup = {
+  messageMenuItems: (message: any) => Array<Array<{ label: string }>>
   items: Array<{ id: number }>
   acknowledgeRead: (id: number) => Promise<void>
   onScroll: () => void
@@ -238,4 +239,10 @@ it('tracks hasOlder accurately and surfaces loadOlder errors instead of swallowi
   await history.setup.loadOlder()
   expect(history.setup.olderError).toBe('chat.loadOlderFailed')
   expect(history.toast.add).toHaveBeenCalledWith({ title: 'chat.loadOlderFailed', color: 'error' })
+})
+
+it('offers Unstar for an already starred message', async () => {
+  const history = await mount(vi.fn(), { writable: true })
+  const message = { ...messages(1, 1)[0]!, starred: true }
+  expect(history.setup.messageMenuItems(message)[0]?.[0]?.label).toBe('chat.unstar')
 })

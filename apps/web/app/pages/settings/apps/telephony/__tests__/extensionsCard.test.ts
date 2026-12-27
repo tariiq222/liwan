@@ -175,7 +175,7 @@ function server(list: { items: ExtensionWire[]; total: number }) {
     if (options.method === 'PATCH') {
       const id = Number(path.split('/').pop())
       const found = list.items.find(item => item.id === id)!
-      return { ...found, active: Boolean(options.body?.active) } satisfies ExtensionWire
+      return { ...found, ...(options.body?.active !== undefined ? { active: options.body.active } : {}), ...('userId' in (options.body ?? {}) ? { user: options.body?.userId ? { id: options.body.userId, name: 'سارة' } : null } : {}) } satisfies ExtensionWire
     }
     if (options.method !== 'POST') return list
     const userId = options.body!.userId ?? null
@@ -350,4 +350,20 @@ describe('the telephony extensions card', () => {
     expect(text(field(editor.root, 'telephony-extension-toggle-error'))).toBe(LIMIT)
     editor.app.unmount()
   })
+})
+
+it('reassigns and unassigns an existing extension without changing its active flag', async () => {
+  const api = server(LIST([ahmed]))
+  const screen = loadCard(api, true)
+  await settle(screen)
+  const picker = byTestId(screen.root, 'telephony-extension-user-1')
+  expect(picker).toBeDefined()
+  picker!.props.onPick(9)
+  await settle(screen)
+  expect(patches(api)[0]).toEqual(['/api/v1/telephony/extensions/1', { method: 'PATCH', body: { userId: 9 }, schema: TelephonyExtensionSchema }])
+  field(screen.root, 'telephony-extension-user-clear-1').props.onClick()
+  await settle(screen)
+  expect(patches(api)[1][1].body).toEqual({ userId: null })
+  expect(text(field(screen.root, 'telephony-extensions'))).toContain('telephony.settings.extensionNoUser')
+  screen.app.unmount()
 })

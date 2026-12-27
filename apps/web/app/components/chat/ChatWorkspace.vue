@@ -58,7 +58,7 @@ function closeMessageSearch() {
   showMessageSearch.value = false
   messageQuery.value = ''
 }
-const listQuery = computed(() => serializeChatListRoute(routeState.value))
+const listQuery = computed(() => ({ ...serializeChatListRoute(routeState.value), ...(route.query.starred === '1' ? { starred: '1' } : {}) }))
 const composerOpen = computed(() => Boolean(props.conversationId) && !denied.value)
 const conversationPending = computed(() => Boolean(props.conversationId) && !denied.value && !data.value && conversationLoading.value)
 const infoOpen = computed(() => Boolean(props.infoOpen) && composerOpen.value)
@@ -199,6 +199,7 @@ function updateRoute(next: ChatListRoute) {
             :peer-seen-message-id="data?.peer_seen_message_id"
             :direct="data?.type === 'direct'"
             :q="debouncedMessageQuery"
+            :starred="route.query.starred === '1' || routeState.filter === 'starred'"
             @denied="onDenied"
             @reply="replyTo = $event"
           />
@@ -238,7 +239,7 @@ function updateRoute(next: ChatListRoute) {
             :title="hasConversations ? t('chat.select') : t('chat.empty')"
             :description="hasConversations ? t('chat.description') : t('chat.emptyDescription')"
           >
-            <template #action>
+            <template v-if="writable" #action>
               <UButton :to="{ path: '/chat/new', query: listQuery }" icon="i-lucide-message-square-plus" :label="t('chat.start')" />
             </template>
           </EmptyState>

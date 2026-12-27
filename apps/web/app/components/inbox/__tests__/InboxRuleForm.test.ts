@@ -31,6 +31,7 @@ function mountForm(
   saveImpl?: () => Promise<unknown>,
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
   channels: { id: number; name: string; provider?: 'twilio'; has_meta?: boolean }[] = [],
+  flowsOn = true,
 ) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -43,7 +44,7 @@ function mountForm(
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
     ...helpers, PRIORITIES, InboxAutoContentEditor: {}, InboxFlowPicker: {},
     useSaveInboxRule: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    useInboxCatalogEnabled: () => Vue.ref(true),
+    useInboxCatalogEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(flowsOn),
     useInboxFlow: (id: Vue.MaybeRefOrGetter<number | null>) => ({
       data: Vue.computed(() => {
         const value = Vue.toValue(id)
@@ -215,4 +216,15 @@ describe('InboxRuleForm', () => {
     expect(state.dirty).toBe(false)
     expect(state.flowFieldItems).toContainEqual({ value: 'service', label: 'service' })
   })
+})
+
+it('does not offer a form-answer match when forms are unavailable', () => {
+  const { state } = mountForm({}, undefined, {}, [], false)
+  expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('flow')
+})
+
+it('does not submit a stored form match while the forms feature is unavailable', async () => {
+  const { state, save } = mountForm({ rule: { ...STORED, match_kind: 'flow', flow: { id: 9, name: 'Form' } } }, undefined, {}, [], false)
+  await state.submit()
+  expect(save).not.toHaveBeenCalled()
 })

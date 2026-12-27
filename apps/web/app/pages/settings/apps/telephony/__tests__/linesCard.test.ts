@@ -555,7 +555,7 @@ describe('the telephony line create and edit form', () => {
     resetNuxtGlobals()
   })
 
-  it('shows disabled existing_pbx option, displays static IP for IP auth, and creates a mode b gateway with scoped one-time provisioning', async () => {
+  it('offers supported line kinds, displays static IP for IP auth, and creates a mode b gateway with scoped one-time provisioning', async () => {
     const created: TelephonyLineWrite = {
       ...GATEWAY,
       id: 9,
@@ -572,10 +572,9 @@ describe('the telephony line create and edit form', () => {
     const screen = loadLineForm($api)
     await settle(screen)
 
-    // existing_pbx option is disabled with a reason
+    // Unsupported line kinds are not offered.
     const existingPbxBtn = all(screen.root).find(el => el.props['data-option'] === 'existing_pbx')
-    expect(existingPbxBtn?.props.disabled).toBe(true)
-    expect(existingPbxBtn?.props['data-disabled-reason']).toBe('telephony.settings.lineKindExistingPbxSoon')
+    expect(existingPbxBtn).toBeUndefined()
 
     // Switching SIP trunk auth to IP reveals the static address from host-info
     byTestId(screen.root, 'telephony-line-auth-method')!.props.onPick('ip')

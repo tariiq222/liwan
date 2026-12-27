@@ -48,6 +48,7 @@
     "typing": "{name} is typing…",
     "typingMany": "{name} are typing…",
     "reply": "Reply",
+    "unstar": "Unstar",
     "star": "Star",
     "pin": "Pin",
     "unpin": "Unpin",

@@ -15,7 +15,7 @@ import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 import { isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { inboxAgentOptionName } from '@/composables/inbox/inboxAgents'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
-import { useInboxWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CONVERSATION_STATES, PRIORITIES } from '@/composables/inbox/inboxPresentation'
 
 // The contact and the conversation controls. Assignment and department need the assign capability (`can_assign`), the
@@ -27,6 +27,8 @@ const toast = useToast()
 const { me } = useMe()
 const { can } = useAccess()
 const campaignsOn = useInboxCampaignsEnabled()
+const flowsOn = useInboxFlowsEnabled()
+const canWriteMarketing = computed(() => writable.value && (props.conversation.can_reply || can('inbox.campaigns.manage')))
 const writable = useInboxWritable()
 const { save, patching } = useInboxConversationSave(() => props.conversation)
 const { mutate: patchContact, isPending: savingContact } = usePatchInboxContact(() => props.conversation.contact.id)
@@ -209,8 +211,8 @@ function saveContact() {
 
     <InboxTicketsCard :conversation-id="props.conversation.id" />
 
-    <InboxContactMarketing v-if="campaignsOn" :contact-id="props.conversation.contact.id" :can-write="props.conversation.can_reply" />
+    <InboxContactMarketing v-if="campaignsOn" :contact-id="props.conversation.contact.id" :can-write="canWriteMarketing" />
 
-    <InboxFlowSubmissionsSection v-if="isWhatsAppChannel(props.conversation.channel.kind)" :conversation-id="props.conversation.id" />
+    <InboxFlowSubmissionsSection v-if="flowsOn && isWhatsAppChannel(props.conversation.channel.kind)" :conversation-id="props.conversation.id" />
   </div>
 </template>

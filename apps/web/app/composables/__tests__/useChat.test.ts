@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { applyChatAccessFailure, chatKeys } from '../useChat'
+import { computed, toValue } from 'vue'
+vi.mock('@tanstack/vue-query', () => ({ useQuery: (options: unknown) => options, useQueryClient: () => ({}) }))
+import { applyChatAccessFailure, chatKeys, useChatMessages } from '../useChat'
 import { ApiError } from '../useApi'
 import { CHAT_POLL_MS, chatCacheScope, chatListQuery, chatPollInterval } from '../../utils/chatState'
 
@@ -29,4 +31,14 @@ describe('useChat cache and polling contract', () => {
     expect(applyChatAccessFailure(qc, 7, new ApiError(500, 'http_error', 'x'))).toBe(false)
     expect(chatPollInterval(404)).toBe(false)
   })
+})
+
+it('scopes and sends the starred-message filter in the existing query', async () => {
+  const api = vi.fn()
+  vi.stubGlobal('computed', computed); vi.stubGlobal('toValue', toValue)
+  vi.stubGlobal('useMe', () => ({ me: { value: { id: 7 } } })); vi.stubGlobal('useApi', () => ({ $api: api }))
+  const query = useChatMessages(42, {}, '', true) as unknown as { queryKey: { value: unknown[] }; queryFn: (ctx: unknown) => Promise<unknown> }
+  await query.queryFn({ queryKey: query.queryKey.value, signal: undefined })
+  expect(api.mock.calls[0]?.[1].query.starred).toBe('1')
+  vi.unstubAllGlobals()
 })

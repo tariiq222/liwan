@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { refDebounced } from '@vueuse/core'
 import ConversationList from '@/components/chat/ConversationList.vue'
 import { owningListBack } from '@/utils/recordListOrigin'
 import { ApiError } from '@/composables/useApi'
@@ -36,6 +37,19 @@ function updateList(next: ChatListRoute) {
   void router.replace({ path: route.path, query: { ...route.query, ...serializeChatListRoute(next) } })
 }
 const selected = ref<{ id: number; name: string }[]>([])
+const recipientSearch = ref('')
+const debouncedRecipientSearch = refDebounced(recipientSearch, 250)
+const recipients = useChatRecipients(debouncedRecipientSearch)
+const recipientItems = computed(() => {
+  const people = new Map(selected.value.map(person => [person.id, person.name]))
+  for (const person of recipients.data.value?.items ?? []) people.set(person.id, person.name)
+  return [...people].map(([value, label]) => ({ value, label }))
+})
+function selectRecipients(value: unknown) {
+  const ids = value === undefined || value === null ? [] : Array.isArray(value) ? value as number[] : [value as number]
+  const names = new Map(recipientItems.value.map(person => [person.value, person.label]))
+  setSelected(ids.flatMap(id => names.has(id) ? [{ id, name: names.get(id)! }] : []))
+}
 const groupName = ref('')
 const submitError = ref('')
 const errorField = ref<'recipient' | 'name' | null>(null)
@@ -134,16 +148,22 @@ async function submit() {
             <UAlert v-if="submitError" role="alert" color="error" variant="subtle" :title="submitError" />
             <SharedFormSection v-if="kind !== 'channel'" :title="t('chat.recipients')" class="space-y-4">
               <UFormField :label="t('chat.recipientSearch')" name="recipientSearch" required :error="errorField === 'recipient' ? submitError : undefined">
-                <SharedPersonPicker
+                <USelectMenu
                   id="chat-recipient-search"
+                  v-model:search-term="recipientSearch"
+                  :items="recipientItems"
+                  value-key="value"
+                  ignore-filter
+                  :loading="recipients.isFetching.value"
+                  :disabled="!hydrated"
+                  class="w-full"
                   :model-value="kind === 'group' ? selectedIds : selectedIds[0] ?? null"
                   :multiple="kind === 'group'"
-                  value-key="user_id"
-                  :known="selected"
                   :placeholder="t('chat.recipientSearch')"
-                  @resolve="setSelected"
+                  @update:model-value="selectRecipients"
                 />
               </UFormField>
+              <UAlert v-if="recipients.error.value" role="alert" color="error" variant="subtle" :title="t('errors.generic')" />
               <ul v-if="selected.length" class="flex flex-wrap gap-2" :aria-label="t('chat.selected')">
                 <li v-for="person in selected" :key="person.id">
                   <UBadge color="neutral" variant="subtle" size="lg" class="gap-1">

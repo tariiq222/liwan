@@ -7,6 +7,7 @@ import {
   IntegrationCommunicationSettingsSchema,
   IntegrationLookupResultSchema,
   IntegrationMessageListSchema,
+  IntegrationMessageTemplateListSchema,
   IntegrationMessageStateViewSchema,
   IntegrationSenderListSchema,
   IntegrationSenderSchema,
@@ -75,6 +76,44 @@ export function useIntegrationSenders(filters: MaybeRefOrGetter<SenderFilters>, 
       const { channel, connection_id, active, page } = toValue(filters)
       return $api('/api/v1/integrations/senders', { query: { channel, connection_id, active, ...paging(page) }, schema: IntegrationSenderListSchema })
     },
+    retry: false,
+  })
+}
+
+/** All active sender choices for filters and tests; directory cards retain their paginated list. */
+export function useIntegrationSenderOptions(filters: MaybeRefOrGetter<Omit<SenderFilters, 'page'>>, enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => [...communicationKeys.senders, 'options', toValue(filters)] as const),
+    enabled,
+    queryFn: async ({ signal }) => {
+      const items: IntegrationSender[] = []
+      let total = 0
+      do {
+        const page = await $api('/api/v1/integrations/senders', {
+          query: { ...toValue(filters), limit: COMMUNICATION_PAGE_SIZE, offset: items.length },
+          schema: IntegrationSenderListSchema,
+          signal,
+        })
+        items.push(...page.items)
+        total = page.total
+        if (!page.items.length) break
+      } while (items.length < total)
+      return { items, total: items.length }
+    },
+    retry: false,
+  })
+}
+
+/** Templates belong to the selected sender's provider account; this call contacts that provider. */
+export function useIntegrationMessageTemplates(connectionId: MaybeRefOrGetter<number | null>, enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => ['integrations', 'message-templates', toValue(connectionId)] as const),
+    enabled: () => toValue(enabled) && toValue(connectionId) !== null,
+    queryFn: ({ signal }) => $api('/api/v1/integrations/messaging/templates', {
+      query: { connection_id: toValue(connectionId) }, schema: IntegrationMessageTemplateListSchema, signal,
+    }),
     retry: false,
   })
 }
@@ -190,6 +229,7 @@ export function useIntegrationMessages(filters: MaybeRefOrGetter<MessageFilters>
       return $api('/api/v1/integrations/messaging/messages', {
         query: { channel, state, sender_id, date_from: from, date_to: to_date, q: q || undefined, ...paging(page) },
         schema: IntegrationMessageListSchema,
+  IntegrationMessageTemplateListSchema,
       })
     },
     retry: false,

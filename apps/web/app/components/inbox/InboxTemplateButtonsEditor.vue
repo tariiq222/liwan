@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
 import InboxFlowPicker from '@/components/inbox/InboxFlowPicker.vue'
 import {
   TEMPLATE_LIMITS, buttonProblems, canAddButton, emptyButton, moveItem,
@@ -11,13 +12,14 @@ import {
 const buttons = defineModel<ButtonDraft[]>({ required: true })
 const props = defineProps<{ disabled?: boolean; channelId?: number | null }>()
 const { t } = useI18n()
-const KINDS: readonly ButtonKind[] = ['quick_reply', 'url', 'phone_number', 'copy_code', 'flow']
+const flowsOn = useInboxFlowsEnabled()
+const KINDS = computed(() => (['quick_reply', 'url', 'phone_number', 'copy_code', 'flow'] as const).filter(kind => kind !== 'flow' || flowsOn.value))
 const ICON: Record<ButtonKind, string> = { quick_reply: 'i-lucide-reply', url: 'i-lucide-external-link', phone_number: 'i-lucide-phone', copy_code: 'i-lucide-copy', flow: 'i-lucide-file-pen-line' }
 const problems = computed(() => buttonProblems(buttons.value))
 const hasVariable = (button: ButtonDraft) => button.url.trim().endsWith('{{1}}')
 
 function add(kind: ButtonKind) {
-  if (props.disabled || !canAddButton(buttons.value, kind)) return
+  if (props.disabled || (kind === 'flow' && !flowsOn.value) || !canAddButton(buttons.value, kind)) return
   buttons.value = [...buttons.value, emptyButton(kind)]
 }
 function remove(index: number) {
@@ -71,7 +73,7 @@ function addUrlVariable(button: ButtonDraft) {
             <template #hint><span class="text-xs text-muted">{{ button.text.length }}/{{ TEMPLATE_LIMITS.buttonText }}</span></template>
           </UFormField>
           <UFormField :label="t('inbox.templates.button.flow')" required>
-            <InboxFlowPicker v-model="button.flowId" :channel-id="props.channelId ?? null" :disabled="props.disabled" :data-testid="`inbox-template-button-${index}-flow`" />
+            <InboxFlowPicker v-if="flowsOn" v-model="button.flowId" :channel-id="props.channelId ?? null" :disabled="props.disabled" :data-testid="`inbox-template-button-${index}-flow`" />
           </UFormField>
         </template>
         <template v-else-if="button.type === 'copy_code'">

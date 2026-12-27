@@ -62,12 +62,13 @@ async function mount(senderList: IntegrationSender[], options: MountOptions = {}
         }),
       },
       '@/composables/useIntegrationCommunications': {
-        useIntegrationSenders: () => ({
+        useIntegrationSenderOptions: () => ({
           data: Vue.ref(sendersData),
           isLoading: Vue.ref(false),
           error: Vue.ref(options.sendersError ?? null),
           refetch: async () => { sendersRefetchCalls += 1 },
         }),
+        useIntegrationMessageTemplates: () => ({ data: Vue.ref({ items: [{ sid: 'HX' + 'b'.repeat(32), name: 'Approved welcome', language: 'ar', variables: ['1'], types: ['twilio/text'] }], total: 1 }), isFetching: Vue.ref(false), error: Vue.ref(null), refetch: async () => undefined }),
         useSendTestMessage: () => ({
           isPending: Vue.ref(false),
           mutateAsync: async (body: IntegrationMessagingTest) => {
@@ -97,6 +98,7 @@ async function mount(senderList: IntegrationSender[], options: MountOptions = {}
     has: (testId: string) => byTestId(root, testId) !== undefined,
     modeItems: () => values(byTestId(root, 'communication-test-mode')!.props.items),
     mode: () => byTestId(root, 'communication-test-mode')?.props.modelValue,
+    templateChoices: () => byTestId(root, 'communication-test-template-choice')?.props.items,
     pageError: () => byTestId(root, 'page-state-error')?.props.error,
     sendersRefetched: () => sendersRefetchCalls,
     providersRefetched: () => providersRefetchCalls,
@@ -203,4 +205,10 @@ describe('CommunicationTestCard template mode by provider capability', () => {
     expect(card.has('communication-test-sender')).toBe(true)
     expect(card.has('communication-test-mode')).toBe(true)
   })
+})
+
+it('offers provider account templates inside the existing template test mode', async () => {
+  const view = await mount([twilioSender])
+  await view.choose('communication-test-mode', 'template')
+  expect(view.templateChoices()).toEqual([{ value: 'HX' + 'b'.repeat(32), label: 'Approved welcome · ar' }])
 })

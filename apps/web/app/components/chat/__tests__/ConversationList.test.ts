@@ -17,7 +17,7 @@ const script = compileScript(descriptor, { id: 'conversation-list' }).content
 const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
 const render = new Function('Vue', transpile(compileTemplate({ source: descriptor.template!.content, filename, id: 'conversation-list', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } }).code))(Vue)
 
-function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 }) {
+function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 }, writable = true) {
   const props = Vue.reactive({ routeState: { ...initial } })
   const emitted: ChatListRoute[] = []
   const bindings = {
@@ -26,7 +26,7 @@ function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 })
     ApiError, avatarProps: () => ({}), chatListTime: () => '', EmptyState: {},
     CHAT_PAGE_SIZE, isFatalChatStatus, nextListOffset, serializeChatListRoute,
     useI18n: () => ({ t: (k: string) => k, locale: Vue.ref('ar') }),
-    useHydrated: () => Vue.ref(true),
+    useHydrated: () => Vue.ref(true), useChatWritable: () => Vue.ref(writable),
     useChatConversations: () => ({ data: Vue.ref({ items: [], total: 0 }), isLoading: Vue.ref(false), isError: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
@@ -52,6 +52,12 @@ function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 })
 }
 
 describe('ConversationList', () => {
+  it('offers no conversation creation actions in a read-only workspace', async () => {
+    const list = mountList(undefined, false)
+    expect(await list.html()).not.toContain('label="chat.newAction"')
+    list.stop()
+  })
+
   it('wraps the 5-tab filter bar in a horizontal scroll container so tabs do not clip in narrow panes', async () => {
     const list = mountList()
     const markup = await list.html()
