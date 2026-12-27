@@ -130,17 +130,70 @@ describe('login page UX behaviors', () => {
   })
 
   it('does not auto-send when two channels are offered so the user picks SMS or email', async () => {
-    const fetch = vi.fn((url: string) => {
+    let cooling = false
+    const fetch = vi.fn((url: string, opts?: { body?: { channel?: string } }) => {
       if (url === '/api/auth/login') return Promise.resolve({ ok: false, mfa: 'code' })
       if (url === '/api/auth/device') return Promise.reject({ statusCode: 401 })
       if (url === '/api/auth/channels') return Promise.resolve({ channels: ['sms', 'email'], sms_available: true, has_mobile: true, has_email: true })
+      if (url === '/api/auth/code') {
+        if (cooling) return Promise.reject({ statusCode: 429, data: { code: 'resend_cooldown', details: { resend_after: 42 } } })
+        const ch = opts?.body?.channel ?? 'sms'
+        return Promise.resolve({ channel: ch, destination: ch === 'sms' ? '***011' : 's***@acme.sa', resend_after: 60 })
+      }
       return Promise.resolve({})
     })
     const { state } = mountLogin(fetch)
+    expect(state.formTitle.value).toBe('auth.signInTitle')
+    expect(state.formSubtitle.value).toBe('auth.signInToContinue')
+
     await state.submit()
     expect(state.step.value).toBe('code')
     expect(state.sent.value).toBeNull()
     expect(fetch).not.toHaveBeenCalledWith('/api/auth/code', expect.anything())
+    expect(state.formTitle.value).toBe('auth.channelTitle')
+    expect(state.formSubtitle.value).toBe('auth.codeSub.choose')
+
+    await state.sendCode()
+    expect(state.formTitle.value).toBe('auth.enterCodeTitle')
+    expect(state.formSubtitle.value).toBe('auth.codeSub.sms')
+
+    const codeCallsBeforeSwitch = fetch.mock.calls.filter(([url]) => url === '/api/auth/code').length
+    state.chooseChannel('email')
+    expect(state.channel.value).toBe('email')
+    expect(state.sent.value).toBeNull()
+    expect(state.formTitle.value).toBe('auth.channelTitle')
+    expect(state.formSubtitle.value).toBe('auth.codeSub.choose')
+    expect(fetch.mock.calls.filter(([url]) => url === '/api/auth/code').length).toBe(codeCallsBeforeSwitch)
+
+    // The server's cooldown is per account: inside it the other channel is refused too.
+    cooling = true
+    await state.sendCode()
+    expect(state.sent.value).toBeNull()
+    expect(state.wait.value).toEqual({ seconds: 42 })
+
+    cooling = false
+    await state.sendCode()
+    expect(state.formTitle.value).toBe('auth.enterCodeTitle')
+    expect(state.formSubtitle.value).toBe('auth.codeSub.email')
+  })
+
+  it('keeps the resend wait across a channel switch and a switch back', async () => {
+    const fetch = vi.fn((url: string) => {
+      if (url === '/api/auth/login') return Promise.resolve({ ok: false, mfa: 'code' })
+      if (url === '/api/auth/device') return Promise.reject({ statusCode: 401 })
+      if (url === '/api/auth/channels') return Promise.resolve({ channels: ['sms', 'email'], sms_available: true, has_mobile: true, has_email: true })
+      if (url === '/api/auth/code') return Promise.resolve({ channel: 'sms', destination: '***011', resend_after: 60 })
+      return Promise.resolve({})
+    })
+    const { state } = mountLogin(fetch)
+    await state.submit()
+    await state.sendCode()
+    const running = state.wait.value
+
+    state.chooseChannel('email')
+    expect(state.wait.value).toBe(running)
+    state.chooseChannel('sms')
+    expect(state.wait.value).toBe(running)
   })
 
   it('shows auth.noChannelsAvailable when the account has zero usable channels', async () => {
