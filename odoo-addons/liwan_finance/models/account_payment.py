@@ -99,12 +99,19 @@ class AccountPayment(models.Model):
 
     def _liwan_require_postable(self):
         for payment in self:
-            if payment._liwan_posting_kind().system:
+            kind = payment._liwan_posting_kind()
+            gateway_refund = (kind.name == 'gateway_payment' and payment.payment_type == 'outbound'
+                              and payment.payment_transaction_id.operation == 'refund')
+            if kind.system and not gateway_refund:
                 continue
-            if is_period_locked(payment.date, payment.journal_id, company=payment.company_id):
+            # A gateway refund respects fiscal and hard locks; a sales lock may leave only its credit note waiting.
+            journal = None if gateway_refund else payment.journal_id
+            if is_period_locked(payment.date, journal, company=payment.company_id):
                 raise PostingRefused(
                     self.env._('The accounting period is locked for %(date)s.', date=payment.date), 'period_locked', 'date',
                 )
+            if kind.system:
+                continue
             if payment.state != 'draft':
                 raise PostingRefused(self.env._('Only draft payments can be posted.'), 'not_draft')
             if payment.liwan_is_cheque:
@@ -251,11 +258,12 @@ class AccountPayment(models.Model):
 
     def _liwan_records_money_of(self, transaction, customer):
         """Whether this is the recorded payment of all of ``transaction`` on the account of ``customer``, whoever the payer is
-        now: a contact that paid and then left stays the payer, its payment stays with the former customer. No record proves
-        nothing."""
+        now: a contact that paid and then left stays the payer, its payment stays with the former customer. A payment is booked
+        on the company of a contact, so the two are compared by their commercial partner. No record proves nothing."""
         control.lock(self)
         return (
-            self.payment_transaction_id == transaction and self.partner_id == customer and self.payment_type == 'inbound'
+            self.payment_transaction_id == transaction and self.payment_type == 'inbound'
+            and self.partner_id.commercial_partner_id == customer.commercial_partner_id
             and self.state in ('in_process', 'paid') and self.currency_id == transaction.currency_id
             and self.currency_id.compare_amounts(self.amount, transaction.amount) == 0
         )

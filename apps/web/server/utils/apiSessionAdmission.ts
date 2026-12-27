@@ -5,6 +5,7 @@ import { createError, getHeader, setResponseHeader, type H3Event } from 'h3'
 import { createKeyedBudget } from './apiSessionBudget'
 import { createFairQueue, hasObservableOutput, readBoundedInteger } from './bufferAdmission.mjs'
 import { CLIENT_ADDRESS_HEADER, clientAddressKey } from './clientAddress'
+import { tenantUpstreamHeaders } from './tenantRequest'
 import { admissionTenant } from './tenantTransport'
 import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
@@ -35,9 +36,9 @@ const DEFAULT_BUDGET_PER_MINUTE = 300
 const BUDGET_PER_MINUTE = readBoundedInteger(process.env, { name: 'NUXT_SESSION_BUDGET_PER_MINUTE', fallback: DEFAULT_BUDGET_PER_MINUTE, min: DEFAULT_BUDGET_PER_MINUTE, max: 60_000 })
 if (BUDGET_PER_MINUTE !== DEFAULT_BUDGET_PER_MINUTE) console.warn(`[session-admission] per-session request budget raised to ${BUDGET_PER_MINUTE} a minute (default ${DEFAULT_BUDGET_PER_MINUTE})`)
 const budget = createKeyedBudget({ capacity: BUDGET_PER_MINUTE, refillPerSecond: BUDGET_PER_MINUTE / 60, maxKeys: MAX_VERIFIED })
-// A probe costs Odoo a request before anything proves the caller signed in, and session cookies can be collected without
-// an account. So the probes are charged to the client address, whatever cookies, tenants or paths it presents. An office
-// behind one address re-checks each session once per TTL: the refill carries about 135 sessions, the burst a web restart.
+// A probe costs Odoo a request before anything proves the caller signed in: a sealed cookie passes the guard for up to an
+// hour (24 on a demo) after its session ended, and the dedicated edge passes any value. So probes are charged to the client
+// address, whatever cookies, tenants or paths it presents. An office behind one address re-checks each session once per TTL: the refill carries about 135 sessions, the burst a web restart.
 const checkBudget = createKeyedBudget({ capacity: 60, refillPerSecond: 3, maxKeys: 4_096 })
 const BUDGET_RETRY_SECONDS = 1
 const TTL_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TTL_MS', fallback: 45_000, min: 1_000, max: 60_000 })
@@ -178,6 +179,23 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
   const identity = await verifySession(event, { key: digest([upstream, identityBinding, id]), session, upstream, binding, identityHeaders })
   if (budgetKey && !budget.charge(budgetKey)) throw overBudget(event)
   return identity
+}
+
+// One request is one admission, however often it asks and however long it lives: a run that outlives the TTL is not checked again.
+const admissions = new WeakMap<H3Event, Promise<void>>()
+
+/** Admits a request of the web server's own routes that ask Odoo about its session, from the same cache and budgets as the
+ * `/api/v1` proxy. It answers nothing about the caller: the route still asks Odoo itself, and a refusal is thrown as it is. */
+export function requireRequestSession(event: H3Event): Promise<void> {
+  const known = admissions.get(event)
+  if (known) return known
+  const admission = admitRequest(event)
+  admissions.set(event, admission)
+  return admission
+}
+
+async function admitRequest(event: H3Event): Promise<void> {
+  await requireApiSession(event, useRuntimeConfig(event).odooUrl, tenantUpstreamHeaders(event))
 }
 
 type SessionCheck = { key: string, session: string, upstream: string, binding: Record<string, string>, identityHeaders?: Record<string, string> }

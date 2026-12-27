@@ -23,6 +23,9 @@ export const MAPPING: BillingSourceMapping = billingSourceMappingSchema.parse({
   },
 })
 
+/** For a fixture that creates a release of its own: no line of the shared database has an application, so only a feature removed from `core` can refuse it (`setup` of the commercial helpers ends the leftover rows). */
+export const NO_PRODUCTS: BillingSourceMapping = { ...MAPPING, products: {} }
+
 /** A valid snapshot: the created fixture with the given keys replaced. */
 export function snapshotOf(over: Partial<SubscriptionSnapshot>): SubscriptionSnapshot {
   return subscriptionSnapshotSchema.parse({ ...fixture('subscription.created').event.data, ...over })

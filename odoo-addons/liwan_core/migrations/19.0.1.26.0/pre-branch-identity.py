@@ -4,8 +4,9 @@
 ``end-branch-identity.py`` gives both to every branch. Two cases need an operator first:
 
 * The branch holds another number or country. It may be a second legal entity, which needs a workspace of its own.
-* The branch has no country and its currency or price mode differs from the root's, with journal items booked. Stock compares
-  these settings with the root's when it writes the country, and lets none of them change any more.
+* The branch has no country and its currency or price mode differs from its parent's, with journal items booked. Stock compares
+  these settings with the parent's when it writes the country, and lets none of them change any more. A parent that is about to
+  change its own settings is checked with the journal items of every branch below it.
 
 The check runs before the module loads: Odoo stores the new version before the ``end-`` scripts, so the next upgrade would
 never repeat a refusal made there. docs/migrations.md holds the same query, to run before the release.
@@ -20,6 +21,7 @@ BRANCHES = """
            own.country_id IS NULL AND main.country_id IS NOT NULL AND (%s)
       FROM res_company branch
       JOIN res_partner own ON own.id = branch.partner_id
+      JOIN res_company parent ON parent.id = branch.parent_id
       JOIN res_company root ON root.id = split_part(branch.parent_path, '/', 1)::int
       JOIN res_partner main ON main.id = root.partner_id
      WHERE branch.parent_id IS NOT NULL
@@ -27,16 +29,16 @@ BRANCHES = """
 """
 # Stock refuses a new currency once the establishment has a journal item, and a new price mode once the branch has one.
 LOCKED_SETTINGS = """
-    branch.currency_id <> root.currency_id AND EXISTS (
+    branch.currency_id <> parent.currency_id AND EXISTS (
         SELECT 1 FROM account_move_line line JOIN res_company booked ON booked.id = line.company_id
          WHERE booked.parent_path LIKE root.parent_path || '%'
-    ) OR branch.account_price_include IS DISTINCT FROM root.account_price_include AND EXISTS (
+    ) OR branch.account_price_include IS DISTINCT FROM parent.account_price_include AND EXISTS (
         SELECT 1 FROM account_move_line line JOIN res_company booked ON booked.id = line.company_id
          WHERE booked.parent_path LIKE branch.parent_path || '%'
     )
 """
 PROBLEMS = (
-    'its own VAT number', 'its own country', 'no country, and a currency or price mode other than the root with journal items booked',
+    'its own VAT number', 'its own country', 'no country, and a currency or price mode other than its parent company, with journal items booked',
 )
 
 

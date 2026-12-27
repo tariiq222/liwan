@@ -11,7 +11,8 @@ The last line is ``RESULT: bringup ok`` (exit 0) or ``RESULT: bringup incomplete
 A8.2a to A8.8 (after the first release). The tool never prints a secret, a file content or a command output.
 
 The items are a flat registry (``REGISTRY``); the runner knows none of them, so a new item is one more entry. Every host
-access goes through ``Host``. The environment name only selects the release config; all differences come from that file.
+access goes through ``Host``. The environment name only selects the release config; all differences come from that file, with
+one exception: which environments may issue ZATCA test documents (``ZATCA_TEST_ENVIRONMENTS``).
 """
 from __future__ import annotations
 
@@ -148,8 +149,19 @@ REQUIRED_SHARED_KEYS = (
 # The values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
 # restore and demo registries are the control plane's own directories under LIWAN_CONTROL_STATE_DIR.
 AUTHENTICA_TEMPLATE_KEY = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
+TWILIO_VERIFY_FIELDS = {
+    'LIWAN_TWILIO_VERIFY_SERVICE_SID': r'VA[0-9a-fA-F]{32}',
+    'LIWAN_TWILIO_VERIFY_API_KEY_SID': r'SK[0-9a-fA-F]{32}',
+    'LIWAN_TWILIO_VERIFY_API_KEY_SECRET': r'[!-~]+',
+}
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
 CONTROL_REGISTRY_DIRS = {'LIWAN_RESTORE_REGISTRY_DIR': 'restore-registry', 'LIWAN_DEMO_REGISTRY_DIR': 'demo-registry'}
+# Test installations only: with it a link to a ZATCA test environment issues tax documents that ZATCA never receives. This is
+# the one decision taken from the environment name: no value of the release config tells a test installation from a real one
+# (``production-liwan`` follows the highest tag as staging does), and a wrong answer lets a real company issue void invoices.
+# Every other name is refused.
+ZATCA_TEST_DOCUMENTS_KEY = 'LIWAN_ZATCA_TEST_DOCUMENTS'
+ZATCA_TEST_ENVIRONMENTS = re.compile(r'staging(-.+)?')
 # A3.6, A6.1: the units and where systemd reads them.
 SYSTEMD_DIR = Path('/etc/systemd/system')
 FIREWALL_UNIT = 'liwan-firewall.service'
@@ -1941,6 +1953,12 @@ def required_value_problem(shared: dict[str, str]) -> str:
     template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
     if template and not (template.isascii() and template.isdigit()):
         problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
+    # Optional as a group. Never print any of the values, even on malformed input.
+    if any(shared.get(key, '').strip() for key in TWILIO_VERIFY_FIELDS):
+        for key, pattern in TWILIO_VERIFY_FIELDS.items():
+            value = shared.get(key, '')
+            if value.upper().startswith(PLACEHOLDER_PREFIX) or not re.fullmatch(pattern, value):
+                problems.append(f'{key} is missing or invalid for the Twilio Verify fallback')
     state = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/')
     for key, name in CONTROL_REGISTRY_DIRS.items():
         registry = shared.get(key, '').strip().rstrip('/')
@@ -1950,14 +1968,22 @@ def required_value_problem(shared: dict[str, str]) -> str:
 
 
 def check_required_values(ctx: Context) -> Status:
-    """A4.16 to A4.23: every operator value of the served stack holds a real one (the values are never printed)."""
+    """A4.16 to A4.24: every operator value of the served stack holds a real one, and the switch for ZATCA test documents is
+    empty outside staging (the values are never printed)."""
     shared = ctx.shared_env()
     if shared is None:
         return missing('the shared env file does not exist')
     # Compose gives the release process environment and release configuration priority over the shared file.
-    overrides = {**os.environ, **(ctx.config() or {})}
-    effective = {**shared, **{key: overrides[key] for key in (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID) if key in overrides}}
-    problem = required_value_problem(effective)
+    config = ctx.config() or {}
+    overrides = {**os.environ, **config}
+    keys = (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, *TWILIO_VERIFY_FIELDS)
+    effective = {**shared, **{key: overrides[key] for key in keys if key in overrides}}
+    problems = [required_value_problem(effective)]
+    if not ZATCA_TEST_ENVIRONMENTS.fullmatch(ctx.environment) and any(
+        source.get(ZATCA_TEST_DOCUMENTS_KEY, '').strip() for source in (shared, config, os.environ)
+    ):
+        problems.append(f'{ZATCA_TEST_DOCUMENTS_KEY} is set, and only a staging environment issues ZATCA test documents')
+    problem = '; '.join(filter(None, problems))
     return missing(problem) if problem else OK
 
 
@@ -2239,7 +2265,8 @@ REGISTRY: list[Item] = [
          'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_SECRET_KEYS and '
          'LIWAN_SECRET_KEY_ID (use the original master key as k1 on upgrade), the '
          '`odoo-mail` relay (sender, reserved domains, upstream host and credentials), the Authentica pair (the template '
-         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and demo-registry, and AI_TOKEN_KEY (A4.16 to A4.23)'),
+         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and demo-registry, and AI_TOKEN_KEY (A4.16 to A4.23); '
+         f'take {ZATCA_TEST_DOCUMENTS_KEY} out of the shared env file, the release config and the environment outside staging (A4.24)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',
          apply_worker_unit),
     Item('alert-channel', check_alert_channel,

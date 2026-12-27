@@ -9,7 +9,6 @@ from odoo.tools import (
 
 from .access_service import DISCOUNTS_APPROVE, QUOTATIONS_MANAGE
 from .sale_order import (
-    ANSWER_RESET,
     DISCOUNT_BOUNDS,
     LINE_KINDS,
     valid_discount,
@@ -230,12 +229,15 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_move(self, order, action):
         """Move ``order`` by ``action`` once the caller's checks have passed: the one path a staff move and the
-        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer."""
+        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer. What the
+        order received before a confirmation is billed after it."""
         if action == 'confirm':
             self._liwan_require_product_line(order)
         getattr(order, TRANSITIONS[action])()
+        if action == 'confirm':
+            order._liwan_bill_receipts()
         if action == 'reopen':
-            order.write(ANSWER_RESET)
+            order._liwan_forget_answer()
         return order
 
     @api.model
@@ -268,7 +270,7 @@ class LiwanSalesService(models.AbstractModel):
             raise LiwanAccessRule(code, 'no sender address is configured, the quotation cannot be mailed', status=503)
         order = order.with_context(**QUIET)
         order._liwan_renew_link()
-        order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+        order._liwan_forget_answer(self._liwan_answer_snapshot())
         if order.state == 'draft':
             order.action_quotation_sent()
         order._portal_ensure_token()
@@ -298,7 +300,7 @@ class LiwanSalesService(models.AbstractModel):
                 _invalid_code('quotation_expired', 'the quotation has expired; extend its validity date before sharing')
             self._liwan_require_product_line(order)
             order._liwan_renew_link()
-            order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+            order._liwan_forget_answer(self._liwan_answer_snapshot())
             order.action_quotation_sent()
         elif not order.liwan_answer_mode:
             order._liwan_renew_link()
