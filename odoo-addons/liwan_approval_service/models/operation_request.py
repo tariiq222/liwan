@@ -245,6 +245,12 @@ class OperationRequest(models.Model):
         """Owning applications without an Operations link can opt out of its notifications."""
         return True
 
+    def _operations_open_stages(self):
+        """The snapshot entries of the stages still to be decided, the current one first."""
+        self.ensure_one()
+        reviews = self.review_ids.filtered(lambda review: review.status in ('pending', 'waiting')).sorted('sequence')
+        return [self.stage_snapshot[review.sequence - 1] for review in reviews]
+
     def _notify_current_reviewers(self):
         # Delivery belongs to the installed notification integration.
         return

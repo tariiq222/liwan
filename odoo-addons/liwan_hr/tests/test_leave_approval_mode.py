@@ -4,13 +4,14 @@ from datetime import date, timedelta
 from psycopg2.errors import SerializationFailure
 
 from odoo import SUPERUSER_ID, api
+from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
-from .common import LiwanHrCase, set_hr_feature
-from .leave_approval_case import LeaveApprovalCase
+from .common import LiwanHrCase, set_hr_feature, use_hr_decision_path
+from .leave_approval_case import APPROVE_ONLY, LeaveApprovalCase
 from odoo.addons.liwan_api.controllers.common import REPLAYED_BY_ODOO, ApiError
-from odoo.addons.liwan_api.tests.common import WorkingCompanyCase
+from odoo.addons.liwan_api.tests.common import CompanyIsolationCase, WorkingCompanyCase
 
 LEAVES = '/api/v1/hr/leave/requests'
 FIRST = 'hr.leave_awaits_first_approval'
@@ -207,6 +208,54 @@ class TestLeaveApprovalMode(LiwanHrCase):
         self.assertEqual(self._bells(self.hr, FINAL), [leave_id])
         self._decide(self.boss, leave_id, 'approve', 403)
         self.assertEqual(self._decide(self.hr, leave_id, 'approve')['state'], 'validate')
+
+    def _give_custom_role(self, user, keys):
+        role = self.env['liwan.access.role'].create({
+            'name_ar': 'معتمد إجازات', 'type': 'custom', 'company_id': self.env.company.id,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', keys)]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [
+            {'role_id': role_id, 'company_id': self.env.company.id}
+            for role_id in (self.env.ref('liwan_core.role_employee').id, role.id)
+        ])
+
+    def _decide_cold(self, user, leave_id, action, status=200):
+        """A decision that reads everything again: a warm cache hides what the caller may not read."""
+        self.env.flush_all()
+        self.env.invalidate_all()
+        return self._decide(user, leave_id, action, status)
+
+    def test_a_manager_who_cannot_settle_for_hr_gives_the_first_approval_only(self):
+        """``hr.leave.approve`` alone cannot run the stock approval, which reads the employee's working calendar."""
+        self._give_custom_role(self.boss, APPROVE_ONLY)
+        approved, refused = self._file(), self._file(weeks=1)
+        self.assertCountEqual(self._approver_bells(self.boss)[0], [approved, refused])
+        self.assertEqual(self._approver_bells(self.boss)[1], [])
+        self.assertEqual(self._flags(self.boss, approved), (True, True))
+        self.assertEqual(self._decide_cold(self.boss, approved, 'approve')['state'], 'validate1')
+        self.assertNotIn(BOTH, self._chatter(approved))
+        self.assertEqual(self._bells(self.hr, FINAL), [approved])
+        self.assertEqual(self._bells(self.boss, FINAL), [])
+        self.assertEqual(self._flags(self.boss, approved), (False, True))
+        self._decide_cold(self.boss, approved, 'approve', 403)
+        self.assertEqual(self._decide_cold(self.hr, approved, 'approve')['state'], 'validate')
+        self.assertEqual(self._decide_cold(self.boss, refused, 'refuse')['state'], 'refuse')
+
+    def test_an_hr_officer_who_cannot_settle_the_leave_only_refuses(self):
+        self._give_custom_role(self.stranger, APPROVE_ONLY)
+        self.staff.leave_manager_id = False
+        leave_id = self._file()
+        self.assertEqual(self._approver_bells(self.stranger), ([], []))
+        self.assertEqual(self._approver_bells(self.hr), ([], [leave_id]))
+        self.assertEqual(self._flags(self.stranger, leave_id), (False, True))
+        self._decide_cold(self.stranger, leave_id, 'approve', 403)
+        self.assertEqual(self._decide_cold(self.stranger, leave_id, 'refuse')['state'], 'refuse')
+
+    def test_leave_approval_with_employee_management_settles_the_leave(self):
+        self._give_custom_role(self.boss, (*APPROVE_ONLY, 'hr.employees.manage'))
+        leave_id = self._file()
+        self.assertEqual(self._approver_bells(self.boss), ([], [leave_id]))
+        self.assertEqual(self._decide_cold(self.boss, leave_id, 'approve')['state'], 'validate')
 
     def test_a_manager_named_while_in_hr_counts_as_no_manager_once_out_of_it(self):
         """Stock gives no group of its own to an approver who has it through HR, so leaving HR ends their right to decide."""
@@ -691,15 +740,98 @@ class TestLeaveApprovalModePerCompany(WorkingCompanyCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
+class TestLeaveApprovalInheritedBranch(CompanyIsolationCase):
+    """A branch whose HR sits at the head office: P1 inherits the HR role ``iso_user`` holds in P alone."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        use_hr_decision_path(cls)
+        set_hr_feature(cls, 'hr.leave')
+        cls.hr_role = cls.env.ref('liwan_hr.role_hr_manager')
+        cls.env['liwan.access.assignment'].create({
+            'user_id': cls.iso_user.id, 'company_id': cls.company_p.id, 'role_id': cls.hr_role.id,
+        })
+        cls.company_p.liwan_branch_access_mode = 'inherited'
+        cls.rule = cls.env['liwan.access.branch.rule'].create({
+            'company_id': cls.company_p.id, 'branch_id': cls.company_p1.id,
+            'inherit': True, 'role_ids': [Command.set(cls.hr_role.ids)],
+        })
+        cls.kind = cls.env['hr.leave.type'].create({
+            'name': 'Branch leave', 'company_id': False, 'country_id': False, 'requires_allocation': False,
+        })
+        cls.member = new_test_user(
+            cls.env, login='lab_member', password='lab_member_pass_123', name='lab_member', groups='liwan_core.group_employee',
+            company_id=cls.company_p1.id, company_ids=[Command.set(cls.company_p1.ids)],
+        )
+        cls.env['liwan.access.service'].with_company(cls.company_p1)._liwan_replace_assignments(cls.member, [
+            {'role_id': cls.env.ref('liwan_core.role_employee').id, 'company_id': cls.company_p1.id},
+        ])
+        cls.staff = cls.env['hr.employee'].with_company(cls.company_p1).create({
+            'name': 'Branch member', 'user_id': cls.member.id, 'company_id': cls.company_p1.id,
+        })
+
+    def _file(self, weeks=0):
+        self.authenticate('lab_member', 'lab_member_pass_123')
+        day = date.today() + timedelta(days=30 + 7 * weeks)
+        day += timedelta(days=(0 - day.weekday()) % 7)
+        response = self.api('POST', LEAVES, json={
+            'leave_type_id': self.kind.id, 'date_from': day.isoformat(), 'date_to': day.isoformat(), 'notes': '',
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        return self.env['hr.leave'].browse(response.json()['id'])
+
+    def _told(self, leave):
+        messages = self.env['mail.message'].search([
+            ('model', '=', 'hr.leave'), ('res_id', '=', leave.id), ('liwan_notification_kind', 'in', (FIRST, FINAL)),
+        ])
+        return messages.mapped('liwan_notification_kind'), messages.partner_ids
+
+    def _approve(self, leave, status=200):
+        self.env.flush_all()
+        self.env.invalidate_all()
+        response = self.api('POST', f'{LEAVES}/{leave.id}/approve', json={'expected_state': leave.state})
+        self.assertEqual(response.status_code, status, response.text)
+        leave.invalidate_recordset()
+        return leave.state
+
+    def test_only_a_role_in_the_branch_itself_is_asked_to_approve(self):
+        self.assertEqual(self._told(self._file()), ([], self.env['res.partner']))
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.iso_user.id, 'company_id': self.company_p1.id, 'role_id': self.hr_role.id,
+        })
+        self.assertEqual(self._told(self._file(weeks=2)), ([FINAL], self.iso_user.partner_id))
+
+    def test_the_hr_right_is_the_same_whoever_asks_and_wherever_they_work(self):
+        leave = self._file()
+        for user, companies in (
+            (self.member, self.company_p1), (self.iso_user, self.company_p | self.company_p1),
+            (self.iso_user, self.company_p1), (self.env.user, self.env.company),
+        ):
+            asked = leave.with_user(user).with_context(allowed_company_ids=companies.ids)
+            self.assertTrue(asked._liwan_is_hr_approver(self.iso_user))
+            self.assertTrue(asked._liwan_completes_approval(self.iso_user, self.company_p1))
+            self.assertFalse(asked._liwan_is_hr_approver(self.member))
+
+    def test_a_branch_manager_with_the_head_office_hr_role_settles_it_in_the_branch(self):
+        self.staff.leave_manager_id = self.iso_user
+        leave = self._file()
+        self.assertEqual(self._told(leave), ([FINAL], self.iso_user.partner_id))
+        self.env_in(self.company_p1)
+        self.assertEqual(self._approve(leave), 'validate')
+
+
+@tagged('post_install', '-at_install', 'liwan')
 class TestLeaveApprovalModeGoverned(LeaveApprovalCase):
 
-    def test_a_governed_request_sends_no_mode_bell_and_stays_governed_in_hr_only(self):
+    def test_a_governed_request_asks_its_own_stages_and_stays_governed_in_hr_only(self):
         self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
         leave = self.file_leave()
         self.assertTrue(leave.liwan_approval_request_ids)
-        self.assertFalse(self.env['mail.message'].search_count([
+        asked = self.env['mail.message'].search([
             ('model', '=', 'hr.leave'), ('res_id', '=', leave.id), ('liwan_notification_kind', 'in', (FIRST, FINAL)),
-        ]))
+        ])
+        self.assertEqual((asked.mapped('liwan_notification_kind'), asked.partner_ids), ([FIRST], self.manager_user.partner_id))
         for user, status in ((self.manager_user, 403), (self.officer, 409)):
             self.login_as(user)
             for action in ('approve', 'refuse'):

@@ -158,7 +158,8 @@ DECLARED = {
         AT_SOURCE, guard='_liwan_alert_recipients'),
     'liwan_hr/models/leave_approver_recipients.py::HrLeave.message_notify': Declared(AT_CALL),
     'liwan_hr/models/leave_notifications.py::HrLeave._liwan_notify_approvers': Declared(
-        AT_SOURCE, 'the HR approvers come from _liwan_hr_approvers, which leaves support out too',
+        AT_SOURCE, 'the HR approvers come from _liwan_hr_approvers and the reviewers of a stage from the approval engine, '
+                   'which leave support out too',
         guard='_liwan_direct_manager', where='liwan_hr/models/hr_leave.py', count=2),
     'liwan_hr/models/leave_notifications.py::HrLeave._liwan_notify_decision': Declared(
         NOT_SUPPORT, 'tells the account of an employee, and linking one to a support account is refused. The stock employee of '

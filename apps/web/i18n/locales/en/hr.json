@@ -460,6 +460,8 @@
       "managerOnlyHint": "Employees cannot initiate cancellation. An authorized manager can cancel another employee’s eligible approved leave.",
       "approvalTitle": "Who approves a leave request",
       "approvalHint": "This choice applies when the company has no published leave approval process.",
+      "publishedProcess": "The company has a published leave approval process, and it applies now. This choice applies if the process is turned off.",
+      "editProcess": "Edit process",
       "approvalReference": "Approval path",
       "managerThenHr": "Direct manager, then HR",
       "managerThenHrHint": "The default: the direct manager approves first, then HR. One approval is enough when no direct manager can approve, or when the manager also approves for HR.",

@@ -4,9 +4,10 @@
 An email leaves the workspace, so it carries the dates and, for an approver, the employee's name in the body. The leave
 type, the notes, a refusal reason and who decided stay in the application. Nothing is elevated here.
 """
-from odoo import models
+from odoo import api, models
+from odoo.fields import Domain
 
-from .leave_approval_constants import LEAVE_APPROVE
+from .leave_approval_constants import EMPLOYEES_MANAGE, LEAVE_APPROVE
 from .notification_types import DECISION_KINDS, FINAL_APPROVAL_KIND, FIRST_APPROVAL_KIND
 from odoo.addons.liwan_core.models.mail_layout import Heading, Text
 
@@ -33,34 +34,57 @@ DECISION_TEXTS = {
 class HrLeave(models.Model):
     _inherit = 'hr.leave'
 
-    def _liwan_notify_new_request(self):
-        """Tell the direct manager that a new request waits for them, or HR when it decides alone.
+    @api.model
+    def _liwan_notify_waiting(self, domain):
+        """Tell whoever now decides the undecided requests in ``domain``, after a change of who that is.
 
-        A manager who also approves for HR settles the request, so theirs is the final approval.
+        Only the requests the caller reads as leave staff, and none that an approval workflow governs.
+        """
+        if not self.env['liwan.entitlement.service']._liwan_leave_writable() or not self.has_access('read'):
+            return
+        domain = Domain(domain) & Domain('state', 'in', ('confirm', 'validate1'))
+        if not self.env.su:
+            readable = self.env['liwan.access.service']._liwan_operation_capability_company_ids('hr.leave.read')
+            domain &= Domain('company_id', 'in', readable)
+        for leave in self.search(domain):
+            if not leave._liwan_approval_governed():
+                leave._liwan_notify_deciders()
+
+    def _liwan_notify_deciders(self):
+        """Tell the direct manager that the request waits for them, or HR when it decides now.
+
+        A manager who can settle the request for HR too gives the final approval.
         """
         self.ensure_one()
         if not self._liwan_awaits_first_approval():
-            self._liwan_notify_approvers(FINAL_APPROVAL_KIND, self._liwan_hr_approvers())
+            self._liwan_notify_approvers(FINAL_APPROVAL_KIND, self.state, self._liwan_hr_approvers())
             return
         manager = self._liwan_direct_manager()
-        kind = FINAL_APPROVAL_KIND if self._liwan_is_hr_approver(manager) else FIRST_APPROVAL_KIND
-        self._liwan_notify_approvers(kind, manager)
+        kind = FINAL_APPROVAL_KIND if self._liwan_completes_approval(manager, self.company_id) else FIRST_APPROVAL_KIND
+        self._liwan_notify_approvers(kind, self.state, manager)
 
     def _liwan_hr_approvers(self):
+        """The active members who can settle this request for HR by a role in its own company.
+
+        A head office role the branch inherits does not count: its holder works in the head office, where the approval
+        reads the account of an employee of the branch alone and is refused.
+        """
         self.ensure_one()
-        return self.env['liwan.access.service'].with_company(self.company_id)._liwan_users_with_capability(
-            self.company_id, LEAVE_APPROVE,
+        # An employee write may come with archived records shown; an archived account is never asked.
+        service = self.env['liwan.access.service'].with_company(self.company_id).with_context(active_test=True)
+        return service._liwan_users_with_capability(self.company_id, LEAVE_APPROVE).filtered(
+            lambda user: service._liwan_has_capability(user, EMPLOYEES_MANAGE, company=self.company_id),
         )
 
-    def _liwan_notify_approvers(self, kind, users):
-        """One bell row and one email per approver, never for the caller or the employee the request is for."""
+    def _liwan_notify_approvers(self, kind, stage, users):
+        """One bell row and one email per approver and stage, never for the caller or the employee the request is for."""
         self.ensure_one()
         texts = [APPROVER_TEXT, HR_FOLLOWS_TEXT] if kind == FIRST_APPROVAL_KIND else [APPROVER_TEXT]
         for user in users - self.env.user - self.employee_id.user_id:
             delivered = self.env['liwan.notify.service']._liwan_deliver(
                 self._name, self.id, kind, user.partner_id,
                 self.env._('A leave request of %(employee)s waits for your approval', employee=self.employee_id.name),
-                key=f'{kind}:{self.id}:{user.partner_id.id}',
+                key=f'{kind}:{stage}:{self.id}:{user.partner_id.id}',
                 values={'subject': f'{self.employee_id.name}: {self.request_date_from} - {self.request_date_to}'},
             )
             if delivered:

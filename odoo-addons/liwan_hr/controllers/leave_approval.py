@@ -82,7 +82,10 @@ class HrLeaveApprovalController(http.Controller):
             raise ApiError(409, 'conflict', 'the company already has a leave approval process')
         values, steps = processes._hr_leave_default_process()
         process = processes.create({'name': values['name'], 'execution_kind': KIND})
-        process.action_configure(0, values['name'], values['description'], KIND, steps, purpose=values['purpose'])
+        process.action_configure(
+            0, values['name'], values['description'], KIND, steps, purpose=values['purpose'],
+            stage_approval_mode=values['stage_approval_mode'],
+        )
         process.action_publish(process.revision)
         return request.make_json_response(dump_approval_process(process, request.env), status=201)
 

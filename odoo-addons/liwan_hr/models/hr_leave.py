@@ -1,14 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import Command, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError, LockError, UserError, ValidationError
 from odoo.fields import Domain
 
 from .leave_approval_constants import (
+    EMPLOYEES_MANAGE,
     LEAVE_APPROVAL_CONTEXT,
     LEAVE_APPROVAL_TOKEN,
     LEAVE_APPROVE,
 )
-from .notification_types import FINAL_APPROVAL_KIND
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_approval_service.models.common import EXTERNAL_CLOSE
 
@@ -40,7 +40,7 @@ class HrLeave(models.Model):
         if not process:
             if processes._hr_leave_is_being_edited(self.company_id):
                 raise ValidationError(self.env._('The leave approval process is being edited. Request leave again once it is published.'))
-            self._liwan_notify_new_request()
+            self._liwan_notify_deciders()
             return
         requests = self.env['liwan.operation.request'].with_company(self.company_id).with_context(**{LEAVE_APPROVAL_CONTEXT: LEAVE_APPROVAL_TOKEN})
         record = requests.create({'name': self._hr_leave_summary(), 'process_id': process.id, 'target_id': self.id})
@@ -107,18 +107,47 @@ class HrLeave(models.Model):
         """Whether the request waits for its direct manager to approve before HR; without one HR decides alone."""
         return self._liwan_mode_asks_manager() and bool(self._liwan_direct_manager())
 
+    @api.model
+    def _liwan_user_holds(self, user, company, *keys):
+        """Whether ``user`` holds every one of ``keys`` for the requests of ``company``.
+
+        A role held there counts, and so does one a parent company hands down to it, which only a session of that parent
+        knows. It is asked as the user, in a session of each of those companies they belong to, so the answer is the same
+        whoever asks and whichever company they work in.
+        """
+        service = self.env['liwan.access.service'].with_user(user).with_context(allowed_company_ids=[])
+        memberships = service._liwan_membership_company_ids()
+        # Unfiltered: the active test reads each parent, which an employee of the branch alone may not.
+        parents = company.with_context(active_test=False).parent_ids
+        return company.id in memberships and any(
+            all(session._liwan_has_capability(session.env.user, key, company=company) for key in keys)
+            for session in (
+                service.with_context(allowed_company_ids=(parent | company).ids)
+                for parent in parents if parent.id in memberships
+            )
+        )
+
     def _liwan_is_hr_approver(self, user):
-        """Whether ``user`` approves leave for HR in the company of this request."""
+        """Whether ``user`` decides leave for HR in the company of this request; enough to refuse it."""
         self.ensure_one()
-        return self.env['liwan.access.service']._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id)
+        return self._liwan_user_holds(user, self.company_id, LEAVE_APPROVE)
+
+    @api.model
+    def _liwan_completes_approval(self, user, company):
+        """Whether an approval by ``user`` can settle a request of ``company`` for HR.
+
+        The stock approval also reads the employee's working calendar, which the employee management capability opens.
+        """
+        return self._liwan_user_holds(user, company, LEAVE_APPROVE, EMPLOYEES_MANAGE)
 
     def _liwan_decision_rights(self):
         """Whether the caller may approve and may refuse this request now, as ``(approve, refuse)``.
 
-        The one rule of a leave no approval workflow governs. HR (``hr.leave.approve``) decides; in the
-        ``manager_then_hr`` mode the direct manager gives the first approval, or refuses, by relationship, and HR may
-        only refuse until then. One approval settles the request, as in ``hr_only``, when there is no direct manager
-        or when that manager also approves for HR. Nobody decides their own request, and vendor support decides none.
+        The one rule of a leave no approval workflow governs. HR (``hr.leave.approve``) refuses, and approves when it
+        can also settle the request (``_liwan_completes_approval``); in the ``manager_then_hr`` mode the direct manager
+        gives the first approval, or refuses, by relationship, and HR may only refuse until then. One approval settles
+        the request, as in ``hr_only``, when there is no direct manager or when that manager can settle it for HR.
+        Nobody decides their own request, and vendor support decides none.
         The stock flags stay a ceiling, so this narrows stock and never widens it.
         """
         self.ensure_one()
@@ -128,12 +157,13 @@ class HrLeave(models.Model):
                 or not service._liwan_may_decide() or self._liwan_approval_governed():
             return False, False
         is_hr = self._liwan_is_hr_approver(user)
+        completes = is_hr and self._liwan_completes_approval(user, self.company_id)
         if self._liwan_awaits_first_approval():
             is_manager = self._liwan_direct_manager() == user
-            approve = is_manager and (self.can_validate if is_hr else self.can_approve)
+            approve = is_manager and (self.can_validate if completes else self.can_approve)
             refuse = is_manager or is_hr
         else:
-            approve = is_hr and self.state != 'validate' and self.can_validate
+            approve = completes and self.state != 'validate' and self.can_validate
             refuse = is_hr
         return bool(approve), bool(refuse and self.can_refuse)
 
@@ -155,7 +185,7 @@ class HrLeave(models.Model):
     def _liwan_approve(self):
         """One approval by the caller: a direct manager's first of two (confirm to validate1), or the one that settles it.
 
-        A direct manager who also approves for HR settles the request in both capacities.
+        A direct manager who can also settle it for HR does so in both capacities.
         """
         self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
@@ -165,7 +195,7 @@ class HrLeave(models.Model):
         note = ''
         if self._liwan_awaits_first_approval():
             self.liwan_manager_decider_id = self.env.user
-            if not self._liwan_is_hr_approver(self.env.user):
+            if not self._liwan_completes_approval(self.env.user, self.company_id):
                 self._liwan_give_first_approval()
                 return
             note = self.env._('The direct manager also approved for HR.')
@@ -182,7 +212,7 @@ class HrLeave(models.Model):
         self.with_context(
             **{MANAGER_STEP_CONTEXT: (LEAVE_APPROVAL_TOKEN, self.employee_id.id)},
         ).action_approve(check_state=False)
-        self._liwan_notify_approvers(FINAL_APPROVAL_KIND, self._liwan_hr_approvers())
+        self._liwan_notify_deciders()
 
     def _liwan_refuse(self, reason=''):
         """Refuse a pending or approved request as the caller's own decision.

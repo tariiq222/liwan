@@ -58,8 +58,14 @@ class HrOperationsProcess(models.Model):
 
     @api.model
     def _hr_leave_default_process(self):
-        """Values and stages of the default process: the direct manager, then HR."""
-        values = {'name': self.env._('Leave approval'), 'description': '', 'execution_kind': KIND, 'purpose': 'employee'}
+        """Values and stages of the default process: the direct manager, then HR.
+
+        One approval covers both stages of a manager who also approves for HR; the editor offers one per stage.
+        """
+        values = {
+            'name': self.env._('Leave approval'), 'description': '', 'execution_kind': KIND, 'purpose': 'employee',
+            'stage_approval_mode': 'single',
+        }
         steps = [
             {'name': self.env._('Direct manager'), 'reviewer_ids': [], 'resolver': APPROVER},
             {'name': self.env._('HR'), 'reviewer_ids': [], 'resolver': OFFICERS},
