@@ -19,6 +19,8 @@ services:
       dockerfile: deploy/proxy/Dockerfile
     restart: unless-stopped
     mem_limit: ${LIWAN_PROXY_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Equal to mem_limit so an overflow ends in an OOM kill and Docker's own restart instead of a swap-thrashing hang.
+    memswap_limit: ${LIWAN_PROXY_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     ports:
       # Required, no default: the edge address and ports differ per environment and come from its env file
@@ -26,6 +28,8 @@ services:
       - "${LIWAN_EDGE_BIND:?set LIWAN_EDGE_BIND}:${LIWAN_EDGE_HTTPS_PORT:?set LIWAN_EDGE_HTTPS_PORT}:443"
       - "${LIWAN_EDGE_BIND}:${LIWAN_EDGE_HTTP_PORT:?set LIWAN_EDGE_HTTP_PORT}:80"
     environment:
+      # Go heap soft limit just under mem_limit (7/8), computed from the Caddyfile rate zones by deploy/odoo_sizing.py.
+      GOMEMLIMIT: ${LIWAN_PROXY_GOMEMLIMIT:?set by render.py from deploy/odoo_sizing.py}
       DOMAIN: "${DOMAIN}"
       # Give Caddy a reserved address when the TikTok host is unset or empty.
       LIWAN_TIKTOK_RELAY_HOST: ${LIWAN_TIKTOK_RELAY_HOST:-invalid.invalid}
@@ -109,6 +113,13 @@ services:
       - control_edge
       - admin_edge
       # @endif
+    # Answered by Caddy itself on container loopback: spends no rate zone, reaches no upstream, and port 2019 is not published.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:2019/reverse_proxy/upstreams"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     depends_on:
       web: { condition: service_healthy }
       odoo: { condition: service_healthy }
@@ -305,6 +316,15 @@ services:
       # an incomplete pair or a non-digit id (A4.21). See deploy/shared/README.md, "Sign-in SMS (Authentica)".
       LIWAN_AUTHENTICA_API_KEY: "${LIWAN_AUTHENTICA_API_KEY:-}"
       LIWAN_AUTHENTICA_TEMPLATE_ID: "${LIWAN_AUTHENTICA_TEMPLATE_ID:-}"
+      # Exactly 1 on a test installation (staging) only: a sales journal linked to a ZATCA test environment then counts as
+      # linked and issues test documents. Empty everywhere else, where the bring-up refuses any value (A4.24).
+      LIWAN_ZATCA_TEST_DOCUMENTS: "${LIWAN_ZATCA_TEST_DOCUMENTS:-}"
+      # Exactly 1 on a test installation (staging) only: a payment gateway in test mode then takes payments, and a test card
+      # settles a real invoice. Empty everywhere else, where the bring-up refuses any value (A4.25).
+      LIWAN_PAYMENTS_TEST_CHECKOUT: "${LIWAN_PAYMENTS_TEST_CHECKOUT:-}"
+      LIWAN_TWILIO_VERIFY_SERVICE_SID: "${LIWAN_TWILIO_VERIFY_SERVICE_SID:-}"
+      LIWAN_TWILIO_VERIFY_API_KEY_SID: "${LIWAN_TWILIO_VERIFY_API_KEY_SID:-}"
+      LIWAN_TWILIO_VERIFY_API_KEY_SECRET: "${LIWAN_TWILIO_VERIFY_API_KEY_SECRET:-}"
       # The TikTok app (D1). A shared tenant registers its connected TikTok account with the relay (D13) and exchanges
       # codes with the platform app; a deployment without these keeps its own direct webhook, so an
       # empty value must render instead of stopping the stack.
@@ -494,7 +514,7 @@ services:
     tmpfs: ["/run:uid=13,gid=13,mode=0750", "/var/spool/squid:uid=13,gid=13,mode=0750", "/var/log/squid:uid=13,gid=13,mode=0750"]
     expose: ["3128"]
     environment:
-      AI_EGRESS_HOSTS: "${ODOO_EGRESS_HOSTS:-api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,challenges.cloudflare.com,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com}${LIWAN_OBJECT_STORAGE_COMPAT_HOST:+,${LIWAN_OBJECT_STORAGE_COMPAT_HOST}}"
+      AI_EGRESS_HOSTS: "${ODOO_EGRESS_HOSTS:-api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,verify.twilio.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,challenges.cloudflare.com,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com}${LIWAN_OBJECT_STORAGE_COMPAT_HOST:+,${LIWAN_OBJECT_STORAGE_COMPAT_HOST}}"
       EGRESS_DENY_PRIVATE: "yes"
       # No tenant host files: nothing writes a tenant's own hosts for Odoo.
       AI_TENANT_EGRESS_DIR: ""

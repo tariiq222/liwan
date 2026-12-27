@@ -288,6 +288,12 @@
       ]
     },
     {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the re-encoded logo of one subscription's customer, for the workspace the control plane founds.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:read_logo"
+      ]
+    },
+    {
       "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope finance.paid_invoices.read, run as the machine identity with ACL rows only (no sudo), feature-gated on finance.enabled, every refusal the single 404. A machine holds no session capability. It returns the stored paid-invoice announcements a receiver repairs lost finance.invoice.paid events with.",
       "routes": [
         "liwan_finance/controllers/integration.py:pull_paid_invoices"

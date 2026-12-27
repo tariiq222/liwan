@@ -4,7 +4,7 @@ import http from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sessionCodec, requestPlan, prospectPlan, createGuard, readRegistries, isIntegrationApiRequest } from './guard.mjs'
+import { hopCookies, sessionCodec, requestPlan, prospectPlan, createGuard, readRegistries, isIntegrationApiRequest } from './guard.mjs'
 import { validateRegistry, mutateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 const targets = Array.from({ length: 10 }, (_, i) => ({ host: `t${i}.example.test`, tenantId: `tenant_${i}`, database: `db_${i}`, filestore: `db_${i}`, enabled: true, registryRevision: 1 }))
 const registry = { schemaVersion: 1, snapshotRevision: 1, targets }
@@ -68,6 +68,46 @@ test('a session or device cookie planted without the __Host- prefix never reache
   const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
   assert.equal(requestPlan(req(0, { ...trusted, cookie: sealed }), registry, token, codec).headers.cookie, 'session_id=sid_a')
   assert.equal(requestPlan(req(0, { ...trusted, cookie: `__Host-${sealed}` }), registry, token, codec).headers.cookie, '')
+})
+// Every spelling of a guarded name but the exact `__Host-` one. Header bytes arrive as latin1, so a no-break space is one byte or its two UTF-8 bytes.
+const lookalikes = name => [name, `${name} `, `${name}\t`, `${name}\u00a0`, `${name}\u00c2\u00a0`, `\u00a0${name}`, `"${name}"`, name.replace('_', '\t_'), name.replace('_', ' _'),
+  ...[`__Host-${name} `, `__Host-${name}\u00c2\u00a0`, `\u00a0__Host-${name}`, `\u00c2\u00a0__Host-${name}`, `"__Host-${name}"`, `__Host-\t${name}`]]
+test('a look-alike spelling of the session or device cookie reaches no hop and never locks a valid pair sent with it', () => {
+  const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  const plan = (url, method, headers) => requestPlan({ ...req(0, headers, url), method }, registry, token, codec)
+  const sealed = `session_id=${codec.seal('sid_a', targets[0])}`
+  const device = 'liwan_device=synthetic-device-token-0123456789'
+  const avatar = '/web/image/hr.employee/9/avatar_128'
+  // The planted values would be accepted under the real names: only the spelling refuses them.
+  const planted = [...lookalikes('session_id').map(name => `${name}=${codec.seal('sid_planted', targets[0])}`), 'session_id', '__Host-session_id',
+    ...lookalikes('liwan_device').map(name => `${name}=planted-device-token-0123456789`), 'liwan_device', '__Host-liwan_device']
+  for (const pair of planted) {
+    const label = JSON.stringify(pair)
+    const alone = plan('/login', 'GET', { cookie: `${pair}; locale=ar` })
+    assert.deepEqual([alone.headers.cookie, alone.signedIn, alone.clearSession], ['locale=ar', false, false], label)
+    assert.equal(plan(avatar, 'GET', { cookie: pair }).headers.cookie, '', label)
+    for (const cookie of [`${pair}; __Host-${sealed}; __Host-${device}`, `__Host-${sealed}; __Host-${device}; ${pair}`]) {
+      assert.deepEqual(hopCookies(cookie, false), [sealed, device], label)
+      assert.equal(plan('/dashboard', 'GET', { cookie }).headers.cookie, sealed, label)
+      assert.equal(plan('/api/auth/device', 'POST', { cookie }).headers.cookie, `${sealed}; ${device}`, label)
+      assert.equal(plan(avatar, 'GET', { cookie }).headers.cookie, 'session_id=sid_a', label)
+    }
+  }
+  // Odoo's hop is rebuilt from the exact names, so a look-alike the web server would forward stops there too.
+  for (const pair of planted.filter(value => !/^(?:session_id|liwan_device)=/.test(value))) {
+    assert.equal(plan('/api/v1/auth/device', 'POST', { ...trusted, cookie: pair }).headers.cookie, '', JSON.stringify(pair))
+    assert.equal(plan('/api/v1/auth/device', 'POST', { ...trusted, cookie: `${pair}; ${sealed}; ${device}` }).headers.cookie, `session_id=sid_a; ${device}`, JSON.stringify(pair))
+  }
+})
+test('a guarded name in another letter case is an ordinary cookie: no parser behind the guard reads it as the session or the device', () => {
+  const envelope = codec.seal('sid_planted', targets[0])
+  for (const pair of [`Session_ID=${envelope}`, `SESSION_ID=${envelope}`, `__host-session_id=${envelope}`, 'Liwan_Device=planted-device-token-0123456789']) {
+    // werkzeug (Odoo) and cookie-es (Nuxt) compare names exactly, so the Nuxt hop may carry the pair; the Odoo hop is rebuilt without it.
+    const web = requestPlan({ ...req(0, { cookie: pair }, '/api/auth/device'), method: 'POST' }, registry, token, codec)
+    assert.deepEqual([web.headers.cookie, web.signedIn], [pair, false])
+    const image = requestPlan({ ...req(0, { cookie: pair }, '/web/image/hr.employee/9/avatar_128'), method: 'GET' }, registry, token, codec)
+    assert.deepEqual([image.headers.cookie, image.signedIn], ['', false])
+  }
 })
 test('rejected sessions recover only on exact public auth routes without forwarding identity', () => {
   const current = { ...registry, targets: [{ ...targets[0], registryRevision: 2 }] }
@@ -255,6 +295,104 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
   writeFileSync(path, JSON.stringify({ ...registry, targets: targets.map((x, i) => i ? x : { ...x, enabled: false, registryRevision: 2 }) }))
   result = await call(url, '/api/v1/me', { host: targets[0].host, cookie: browserCookie })
   assert.equal(result.status, 403)
+})
+/** A running guard whose one upstream answers every request, as Odoo does, with a session of its own beside the reply `answer` writes. */
+async function serveIssuing(t, issued, answer = (_req, res) => res.end('ok')) {
+  const path = join(mkdtempSync(join(tmpdir(), 'liwan-guard-seal-')), 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  const seen = []
+  const backend = http.createServer((req, res) => { seen.push(req.url); req.resume(); res.setHeader('set-cookie', issued); answer(req, res) })
+  backend.on('upgrade', (req, socket) => { seen.push(req.url); socket.on('error', () => {}); socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${issued.map(cookie => `Set-Cookie: ${cookie}\r\n`).join('')}\r\n`) })
+  const backendUrl = await listen(backend)
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  return { url, seen }
+}
+const issuedSession = 'session_id=issued_sid; Path=/; HttpOnly; Max-Age=604800'
+const trustedJson = { host: targets[0].host, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'content-type': 'application/json' }
+const browserJson = { host: targets[0].host, 'content-type': 'application/json' }
+const companyLogo = '/web/binary/company_logo?company=1&v=abcdef123456'
+/** The session id each session cookie of a reply opens to, by the name its caller sees. */
+const openedSessions = reply => (reply.headers['set-cookie'] ?? []).filter(cookie => cookie.includes('session_id=')).map(cookie => {
+  const [name, value] = cookie.split(';')[0].split('=')
+  return [name, codec.open(value, targets[0])]
+})
+test('an Odoo reply to a request without a session carries no session cookie, whatever its status', async t => {
+  for (const status of [200, 401]) {
+    const { url, seen } = await serveIssuing(t, [issuedSession], (_req, res) => { res.statusCode = status; res.end('ok') })
+    const requests = [[companyLogo, 'GET'], ...['channels', 'code', 'verify', 'device'].map(action => [`/api/v1/auth/${action}`, 'POST']), ['/api/v1/me', 'GET']]
+    for (const headers of [browserJson, trustedJson]) for (const [path, method] of requests) {
+      const reply = await call(url, path, headers, method === 'POST' ? '{}' : undefined, method)
+      assert.deepEqual([reply.status, reply.headers['set-cookie']], [status, undefined], path)
+    }
+    // A planted raw id is no session either.
+    assert.equal((await call(url, companyLogo, { ...browserJson, cookie: 'session_id=planted' })).headers['set-cookie'], undefined)
+    assert.equal(seen.length, requests.length * 2 + 1)
+  }
+})
+test('the session Odoo rotates is sealed again on every kind of request that held one', async t => {
+  const { url } = await serveIssuing(t, [issuedSession])
+  const sealed = `session_id=${codec.seal('sid_a', targets[0])}`
+  const browser = { host: targets[0].host, cookie: `__Host-${sealed}` }
+  for (const path of [companyLogo, '/web/image/res.company/7/logo/32x32?v=abcdef123456', '/web/image/hr.employee/9/avatar_128', '/api/v1/admin/tenant-export/7/download']) {
+    const reply = await call(url, path, browser)
+    assert.equal(reply.status, 200, path)
+    assert.deepEqual(openedSessions(reply), [['__Host-session_id', 'issued_sid']], path)
+  }
+  for (const [path, body] of [[companyLogo], ['/api/v1/me'], ['/api/v1/auth/verify', '{}'], ['/api/v1/auth/device', '{}']]) {
+    assert.deepEqual(openedSessions(await call(url, path, { ...trustedJson, cookie: sealed }, body)), [['session_id', 'issued_sid']], path)
+  }
+  const upgraded = await new Promise((resolve, reject) => {
+    const ws = http.request(new URL('/websocket', url), { headers: { ...browser, origin: `https://${targets[0].host}`, connection: 'Upgrade', upgrade: 'websocket' } })
+    ws.on('upgrade', (reply, socket) => { socket.on('error', () => {}); socket.destroy(); resolve(reply) }); ws.on('error', reject); ws.end()
+  })
+  assert.equal(upgraded.statusCode, 101)
+  assert.deepEqual(openedSessions(upgraded), [['__Host-session_id', 'issued_sid']])
+})
+test('without a session only the trusted hop\'s POST of the exact sign-in route gets one sealed', async t => {
+  const { url } = await serveIssuing(t, [issuedSession])
+  const signIn = '/web/session/authenticate'
+  assert.deepEqual(openedSessions(await call(url, signIn, trustedJson, '{}')), [['session_id', 'issued_sid']])
+  const held = `session_id=${codec.seal('sid_a', targets[0])}`
+  assert.deepEqual(openedSessions(await call(url, signIn, { ...trustedJson, cookie: held }, '{}')), [['session_id', 'issued_sid']])
+  for (const [path, headers, method, status] of [
+    [signIn, trustedJson, 'GET', 200], [signIn, trustedJson, 'PUT', 200], [`${signIn}?x=1`, trustedJson, 'POST', 200],
+    [`${signIn}/`, trustedJson, 'POST', 403], ['/web/session/Authenticate', trustedJson, 'POST', 403], [signIn, browserJson, 'POST', 403],
+  ]) {
+    const reply = await call(url, path, headers, method === 'GET' ? undefined : '{}', method)
+    assert.deepEqual([reply.status, reply.headers['set-cookie']], [status, undefined], `${method} ${path}`)
+  }
+  // An alias a URL parser folds into the route is not the exact target.
+  for (const alias of [`${signIn}?`, '/web/./session/authenticate', '/web/x/../session/authenticate', `${signIn}#x`]) {
+    assert.equal(requestPlan({ ...req(0, trustedJson, alias), method: 'POST' }, registry, token, codec).sealSession, false, alias)
+  }
+})
+test('an encoded alias of the sign-in route is refused or goes to the web server, never a session starter', () => {
+  const trusted = { host: targets[0].host, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  for (const alias of ['/web/session%2fauthenticate', '/web/session%2Fauthenticate', '/web/session/%61uthenticate', '/web%2fsession/authenticate', '/WEB/session/authenticate', '/web/session/authenticate%3F', '/web/session/authenticate;x', '/web/session/authenticate%00']) {
+    let admitted
+    try { admitted = requestPlan({ ...req(0, trusted, alias), method: 'POST' }, registry, token, codec) } catch (error) { assert.equal(error.message, 'forbidden_route', alias); continue }
+    assert.equal(admitted.sealSession, false, alias)
+  }
+})
+test('sign-out answers only the cleared cookie, and one with a rejected envelope never reaches Odoo', async t => {
+  const { url, seen } = await serveIssuing(t, [issuedSession, 'other=value'])
+  const signOut = '/web/session/destroy'
+  const cleared = ['session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0']
+  for (const headers of [trustedJson, { ...trustedJson, cookie: `session_id=${codec.seal('sid_a', targets[0])}` }]) {
+    const reply = await call(url, signOut, headers, '{}')
+    assert.deepEqual([reply.status, reply.headers['set-cookie']], [200, cleared])
+  }
+  assert.equal(seen.length, 2)
+  for (const envelope of [sessionCodec(keys, 'test', () => 0).seal('sid_a', targets[0]), codec.seal('sid_b', targets[1])]) {
+    assert.equal((await call(url, signOut, { ...trustedJson, cookie: `session_id=${envelope}` }, '{}')).status, 403)
+  }
+  assert.equal(seen.length, 2)
+})
+test('a session Odoo clears is cleared for a caller without one too', async t => {
+  const { url } = await serveIssuing(t, ['session_id=; Path=/; Max-Age=0'])
+  assert.deepEqual((await call(url, companyLogo, browserJson)).headers['set-cookie'], ['__Host-session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'])
+  assert.deepEqual((await call(url, '/api/v1/me', trustedJson)).headers['set-cookie'], ['session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'])
 })
 test('the bus admits only a signed-in session\'s GET upgrade', () => {
   const cookie = `__Host-session_id=${codec.seal('sid_a', targets[0])}`
@@ -446,26 +584,67 @@ test('the UI language header passes only on the trusted hop with ar or en and re
   for (const value of ['fr', 'ar_001', '', 'AR']) assert.throws(() => requestPlan(req(0, { ...trusted, 'x-liwan-ui-locale': value }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-ui-locale': 'ar' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
-test('the visitor address header passes on the invitation check and accept routes and the payment return, on no sibling route, and only as an IP address', () => {
-  for (const path of ['/api/invitations/accept', '/api/invitations/check', '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x']) {
-    const plan = requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
-    assert.equal(plan.odoo, false)
-    assert.equal(plan.headers['x-liwan-client-ip'], '203.0.113.7')
-    assert.equal(requestPlan(req(0, {}, path), registry, token, codec).headers['x-liwan-client-ip'], undefined)
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
+test('the visitor address the edge sets reaches the web server on every route, unchanged', () => {
+  const cookie = `__Host-session_id=${codec.seal('sid_a', targets[0])}`
+  const signedIn = ['/api/v1/me', '/api/v1/leads?q=x', '/api/v1/integrations/x', '/dashboard', '/']
+  const open = ['/login', '/api/auth/login', '/api/v1/public/account/x', '/api/invitations/check', '/api/invitations/accept', '/api/commercial/payment-callback?attempt=x', '/api/commercial/v1/deletion/request']
+  for (const [paths, headers] of [[signedIn, { cookie }], [open, {}]]) for (const path of paths) {
+    for (const address of ['203.0.113.7', '2001:db8::7', '::ffff:203.0.113.7']) {
+      const plan = requestPlan(req(0, { ...headers, 'x-liwan-client-ip': address }, path), registry, token, codec)
+      assert.deepEqual([plan.odoo, plan.headers['x-liwan-client-ip']], [false, address], path)
+    }
+    const without = requestPlan(req(0, headers, path), registry, token, codec)
+    assert.deepEqual([without.odoo, 'x-liwan-client-ip' in without.headers], [false, false], path)
   }
-  for (const sibling of ['/api/invitations/find-workspace', '/api/invitations/check/x', '/api/commercial/payment-callbacks'])
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, sibling), registry, token, codec), /forbidden_header/)
-  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
-test('the visitor address header also passes on the three workspace-deletion steps, and on no other commercial route', () => {
-  for (const step of ['request', 'confirm', 'withdraw']) {
-    const path = `/api/commercial/v1/deletion/${step}`
-    assert.equal(requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec).headers['x-liwan-client-ip'], '203.0.113.7')
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
+test('no hop to Odoo carries the visitor address, the integration namespace excepted', () => {
+  const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  const sealed = `session_id=${codec.seal('sid_a', targets[0])}`
+  const browser = { cookie: `__Host-${sealed}` }
+  const hops = [
+    ['/api/v1/me', { ...trusted, cookie: sealed }], ['/api/v1/public/account/x', trusted], ['/api/v1/integrations/x', trusted], ['/web/session/authenticate', trusted],
+    ['/api/v1/admin/tenant-export/7/download', browser], ['/web/binary/company_logo?company=1&v=0123456789ab', browser],
+    ['/web/image/res.company/1/logo/32x32?v=0123456789ab', browser], ['/web/image/hr.employee/1/avatar_128', browser],
+    ['/websocket', { ...browser, upgrade: 'websocket', origin: `https://${targets[0].host}` }],
+  ]
+  for (const [path, headers] of hops) {
+    const plan = requestPlan(req(0, { ...headers, 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
+    assert.deepEqual([plan.odoo, 'x-liwan-client-ip' in plan.headers], [true, false], path)
   }
-  for (const path of ['/api/commercial/v1/deletion', '/api/commercial/v1/deletion/shorten', '/api/commercial/v1/subscription/cancel'])
-    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec), /forbidden_header/)
+  const integration = requestPlan(req(0, { ...trusted, 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/integration/crm/leads'), registry, token, codec)
+  assert.deepEqual([integration.odoo, integration.headers['x-liwan-client-ip']], [true, '203.0.113.7'])
+})
+test('a visitor address that is not one plain address is refused on the wire, in every spelling of the header, and reaches no hop', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-address-'))
+  const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  const seen = []
+  const backend = http.createServer((request, res) => { seen.push(request.headers); res.end('ok') })
+  const backendUrl = await listen(backend)
+  const guard = createGuard({ registryPath: path, proxyToken: token, prospectHost: 'app.liwan.test', keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, wsUrl: backendUrl })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close(); rmSync(root, { recursive: true }) })
+  const address = '203.0.113.7'
+  const refused = [
+    ...['', 'not-an-ip', `${address}:443`, '[2001:db8::7]', `${address}, 127.0.0.1`, `${address} 127.0.0.1`, '203.0.113.07', '203.0.113.0/24', 'fe80::1%eth0', `fe80::1%${'a'.repeat(4096)}`, '1'.repeat(4096)]
+      .map(value => ({ 'X-Liwan-Client-Ip': value })),
+    { 'X-Liwan-Client-Ip': [address, address] }, { 'X-LIWAN-CLIENT-IP': [address, '127.0.0.1'] },
+    ...['X_Liwan_Client_Ip', 'x-liwan_client-ip', 'X_LIWAN-CLIENT-IP', 'X-Liwan-Client-Ip-2', 'X-Liwan-Client'].map(name => ({ 'X-Liwan-Client-Ip': address, [name]: '127.0.0.1' })),
+  ]
+  for (const headers of refused) for (const target of ['/api/v1/me', '/dashboard', '/web/image/hr.employee/1/avatar_128']) {
+    const response = await call(url, target, { host: targets[0].host, ...headers })
+    assert.deepEqual([response.status, response.text], [403, 'tenant_boundary_rejected'], `${target} ${JSON.stringify(headers).slice(0, 120)}`)
+  }
+  assert.equal(seen.length, 0)
+  // Any casing of the one real header is the same header.
+  assert.equal((await call(url, '/api/v1/me', { host: targets[0].host, 'X-LIWAN-CLIENT-IP': address })).status, 200)
+  assert.equal(seen.pop()['x-liwan-client-ip'], address)
+  // The common host: a page takes no address, so it answers without one; a lookalike name is refused there as well.
+  for (const value of [address, 'not-an-ip', [address, address]]) {
+    assert.equal((await call(url, '/find-workspace', { host: 'app.liwan.test', 'X-Liwan-Client-Ip': value })).status, 200)
+    assert.equal('x-liwan-client-ip' in seen.pop(), false)
+  }
+  assert.equal((await call(url, '/find-workspace', { host: 'app.liwan.test', X_Liwan_Client_Ip: address })).status, 403)
+  assert.equal(seen.length, 0)
 })
 test('the expected user and company headers pass as plain bounded ids and reach Odoo only on /api/v1/', () => {
   const expected = { 'x-liwan-expected-user-id': '7', 'x-liwan-expected-company-id': '9007199254740991' }
@@ -642,9 +821,11 @@ test('the public host drops client forwarding headers and refuses the other forg
       assert.throws(() => prospectPlan(prospect(url, { ...edge, ...forged }, method), 'app.liwan.test', token), /forbidden_header/, `${url} ${Object.keys(forged)}`)
     }
   }
-  // Each edge address header belongs to its own routes: on any other it is forged.
-  assert.throws(() => prospectPlan(prospect('/payment-done', { 'x-liwan-client-ip': '192.0.2.9' }), 'app.liwan.test', token), /forbidden_header/)
-  assert.throws(() => prospectPlan(prospect('/api/commercial/public/human-check', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
+  // The edge sets the visitor address on every request: a route that takes none drops it and still answers.
+  for (const [url, method] of [['/payment-done', 'GET'], ['/login', 'GET'], ['/_nuxt/entry.abc.js', 'GET'], ['/api/commercial/public/human-check', 'POST']]) {
+    const plan = prospectPlan(prospect(url, { 'x-liwan-client-ip': '192.0.2.9' }, method), 'app.liwan.test', token)
+    assert.deepEqual([plan.path, 'x-liwan-client-ip' in plan.headers], [url, false])
+  }
   // The retired sign-up client header is a forgery everywhere, on the routes that took it before and on the ones that never did.
   for (const [url, method, edge] of [['/api/invitations/find-workspace', 'POST', { 'x-liwan-client-ip': '192.0.2.9' }], ['/api/commercial/public/human-check', 'POST', {}], ['/payment-done', 'GET', {}]]) {
     assert.throws(() => prospectPlan(prospect(url, { ...edge, 'x-liwan-signup-client': '192.0.2.77' }, method), 'app.liwan.test', token), /forbidden_header/, url)
@@ -847,7 +1028,7 @@ test('the common host serves the marketing site contact form with the address th
   const form = prospectPlan(prospect(contact, { 'x-liwan-client-ip': '192.0.2.9', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
   assert.equal(form.headers['x-liwan-client-ip'], '192.0.2.9')
   assert.equal(form.headers.cookie, undefined)
-  // The browser's preflight carries no body and needs no address: the edge sets none, and one that arrives anyway is dropped, not refused.
+  // The browser's preflight carries no body and needs no address: the one the edge sets is dropped.
   for (const edge of [{}, { 'x-liwan-client-ip': '192.0.2.9' }]) {
     const preflight = prospectPlan(prospect(contact, { origin: 'https://site.example', ...edge }, 'OPTIONS'), 'app.liwan.test', token)
     assert.equal(preflight.path, contact)
@@ -1052,9 +1233,6 @@ test('the integration key is stripped on every other path and hop shape', () => 
       }
     }
   }
-  // The visitor address stays off every other API path, whatever the hop.
-  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.9' }, '/api/v1/integrations/x'), registry, token, codec), /forbidden_header/)
-  assert.throws(() => requestPlan(req(0, { ...hopTrust, 'x-liwan-client-ip': '203.0.113.9' }, '/api/v1/leads'), registry, token, codec), /forbidden_header/)
 })
 test('a lookalike of the integration namespace is refused and never forwards a key', () => {
   for (const target of ['/api/v1/integration/../auth/x', '/api/v1/integration//x', '/api/v1/integration/%2e%2e/x', '/api/v1/integration/%2F', '/api/v1/integration/x%00', '/api/v1/integration/.', '/api/v1/integration/x\\y',

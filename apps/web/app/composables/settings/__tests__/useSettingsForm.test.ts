@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { createSSRApp, h, nextTick, ref } from 'vue'
+import { renderToString } from '@vue/server-renderer'
+import { QueryClient, VueQueryPlugin, dehydrate, hydrate, useQuery } from '@tanstack/vue-query'
 import { ApiError } from '../../useApi'
+import { settleServerQueries } from '../../../lib/vueQuerySsr'
 
 const { useSettingsForm } = await import('../useSettingsForm')
 
@@ -87,5 +90,71 @@ describe('useSettingsForm', () => {
     await nextTick()
     expect(card.draft.value.name).toBe('C')
     expect(card.state.value.dirty).toBe(false)
+  })
+
+  it('adopts settled async server query data during SSR instead of rendering the unread fallback', async () => {
+    const unread = { timezone: 'UTC' }
+    const Card = {
+      setup() {
+        const query = useQuery({
+          queryKey: ['settings-form-ssr-timezone'],
+          queryFn: async () => {
+            await new Promise(resolve => setTimeout(resolve, 5))
+            return { timezone: 'Asia/Riyadh' }
+          },
+        })
+        const { draft } = useSettingsForm({
+          source: () => query.data.value ?? unread,
+          read: value => ({ timezone: value.timezone }),
+          save: async value => value,
+          reload: async () => unread,
+        })
+        return () => h('span', { 'data-testid': 'timezone' }, draft.value.timezone)
+      },
+    }
+
+    const serverClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const serverApp = createSSRApp(Card)
+    serverApp.use(VueQueryPlugin, { queryClient: serverClient })
+    serverApp.mixin({ serverPrefetch: () => settleServerQueries(serverClient) })
+
+    const ssrHtml = await renderToString(serverApp)
+    expect(ssrHtml).toContain('Asia/Riyadh')
+    expect(ssrHtml).not.toContain('UTC')
+
+    const clientClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    hydrate(clientClient, dehydrate(serverClient))
+    const hydratedApp = createSSRApp(Card)
+    hydratedApp.use(VueQueryPlugin, { queryClient: clientClient })
+    expect(await renderToString(hydratedApp)).toBe(ssrHtml)
+  })
+
+  it('contains SSR query failures and renders the fallback value without throwing', async () => {
+    const unread = { timezone: 'UTC' }
+    const Card = {
+      setup() {
+        const query = useQuery({
+          queryKey: ['settings-form-ssr-error'],
+          queryFn: async () => {
+            throw new ApiError(500, 'server_error', 'boom')
+          },
+        })
+        const { draft } = useSettingsForm({
+          source: () => query.data.value ?? unread,
+          read: value => ({ timezone: value.timezone }),
+          save: async value => value,
+          reload: async () => unread,
+        })
+        return () => h('span', { 'data-testid': 'timezone' }, draft.value.timezone)
+      },
+    }
+
+    const serverClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const serverApp = createSSRApp(Card)
+    serverApp.use(VueQueryPlugin, { queryClient: serverClient })
+    serverApp.mixin({ serverPrefetch: () => settleServerQueries(serverClient) })
+
+    const ssrHtml = await renderToString(serverApp)
+    expect(ssrHtml).toContain('UTC')
   })
 })

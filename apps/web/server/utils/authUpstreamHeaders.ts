@@ -1,13 +1,6 @@
-import { isIP } from 'node:net'
 import { createError, getHeader, type H3Event } from 'h3'
+import { CLIENT_ADDRESS_HEADER, isPlainIp } from './clientAddress'
 import { tenantRequest, tenantUpstreamHeaders } from './tenantRequest'
-
-const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-
-/** A plain IP address: no padding, no zone id. */
-function isPlainIp(value: string | undefined): value is string {
-  return !!value && value === value.trim() && !value.includes('%') && isIP(value) !== 0
-}
 
 /** Dedicated edge opt-in only. The operator must expose Caddy alone and let
  * it overwrite these private fields from its socket peer on every Nuxt hop. */

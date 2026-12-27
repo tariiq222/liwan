@@ -1,12 +1,26 @@
 import http from 'node:http'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiUsageServiceBatchSchema } from '@liwan/contracts'
 import { usageBearer } from '../recorder'
 import { appendResponseHeader, createApp, createError, createEventStream, defineEventHandler, getCookie, getHeader, getQuery, getRequestHeader, getRouterParam, readBody, setResponseHeader, toNodeListener } from 'h3'
 
+// Every charge to a budget of the session admission; no client address is attested here, so each one is a session's own.
+const charges = vi.hoisted(() => [] as string[])
+vi.mock('../../apiSessionBudget', async (original) => {
+  const { createKeyedBudget } = await original<typeof import('../../apiSessionBudget')>()
+  return { createKeyedBudget: (options: Parameters<typeof createKeyedBudget>[0]) => {
+    const budget = createKeyedBudget(options)
+    return { ...budget, charge: (key: string) => { charges.push(key); return budget.charge(key) } }
+  } }
+})
+
 let odoo: http.Server, service: http.Server, deadService: http.Server, app: http.Server
 let odooUrl: string, serviceUrl: string, url: string
 let odooCalls: { method: string; url: string; cookie?: string; authorization?: string; body?: string; company?: string }[] = []
+/** The admission's session checks, kept apart from the calls a route makes itself: a warm session has none. */
+let sessionChecks: http.IncomingHttpHeaders[] = []
+/** Runs when the fake Odoo receives a call of a route, before it answers. */
+let onOdooCall: ((path: string) => void) | null = null
 let serviceCalls: { method: string; url: string; headers: http.IncomingHttpHeaders; body: string; at: number }[] = []
 let scenario: 'read' | 'draft' | 'limit' | 'unknown' | 'draft_as_read' | 'write_request' | 'write_light' | 'bogus_draft' | 'draft_wrong_kind' | 'abort' | 'read_slow_done' | 'error_only' | 'usage' | 'usage_cut' | 'usage_gone' | 'wrong_run' | 'malformed_usage' | 'echo' = 'read'
 let pending: Record<string, unknown> | null = null
@@ -45,6 +59,7 @@ let usageInvalid: string[] = []
 let companyAuthorizeStatus = 200
 let conversationModes: Record<string, string> = {}
 let taskName = 'تقرير'
+let taskState = 'done' // what the fake Odoo answers a transition with
 let previewMode: 'ok' | 'refused' | 'destroy' = 'ok'
 let draftInput: Record<string, unknown> = { name: 'بوابة' } // what the fake service's draft request carries
 
@@ -86,6 +101,13 @@ beforeAll(async () => {
     let body = ''
     for await (const chunk of req) body += chunk
     const stated = req.headers['x-liwan-expected-company-id'] as string | undefined
+    // The check is the one call that asks for an unencoded body.
+    if (req.headers['accept-encoding'] === 'identity') {
+      sessionChecks.push(req.headers)
+      res.setHeader('content-type', 'application/json')
+      return res.end(JSON.stringify(ME))
+    }
+    onOdooCall?.(req.url!)
     odooCalls.push({ method: req.method!, url: req.url!, cookie: req.headers.cookie, authorization: req.headers.authorization, body, company: stated })
     res.setHeader('content-type', 'application/json')
     if (switchCompanyOn && req.url?.split('?')[0] === switchCompanyOn) sessionCompany = 2
@@ -134,7 +156,7 @@ beforeAll(async () => {
     if (req.url?.startsWith('/api/v1/tasks?') && odooMode === 'destroy_reads') return req.socket.destroy()
     if (req.url === '/api/v1/tasks/7/transition') {
       if (req.headers.cookie !== 'session_id=s1') { res.statusCode = 403; return res.end(JSON.stringify({ code: 'forbidden', message: 'no' })) }
-      return res.end(JSON.stringify({ id: 7, state: 'done', secret: 'x' }))
+      return res.end(JSON.stringify({ id: 7, state: taskState, secret: 'x' }))
     }
     if (req.url?.startsWith('/api/v1/tasks')) {
       if (req.headers.cookie !== 'session_id=s1') { res.statusCode = 403; return res.end(JSON.stringify({ code: 'forbidden', message: 'no' })) }
@@ -290,7 +312,7 @@ beforeAll(async () => {
 afterAll(() => { odoo.close(); service.close(); deadService.close(); app.close() })
 const DRAFT_PENDING = { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } }
 const WRITE_PENDING = { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' } }
-beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; tokenKey = TOKEN_KEY; companyNoteList = { items: [], total: 0 }; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; previewMode = 'ok'; draftInput = { name: 'بوابة' }; ME.platform.state = 'active' })
+beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; sessionChecks = []; charges.length = 0; onOdooCall = null; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; tokenKey = TOKEN_KEY; companyNoteList = { items: [], total: 0 }; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; taskState = 'done'; previewMode = 'ok'; draftInput = { name: 'بوابة' }; ME.platform.state = 'active' })
 
 const post = (path: string, body: unknown, cookie = 'session_id=s1') => fetch(`${url}${path}`, {
   method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: url, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify(body),
@@ -423,6 +445,27 @@ describe('POST /api/ai/runs', () => {
     expect(started.message).toMatch(/^هويتي \[national_id withheld\] وبريدي \[email:[A-Za-z0-9_-]+\]، ما مهام أحمد؟$/)
     const resumed = JSON.parse(serviceCalls.find(c => c.url === '/v1/runs/r_1/resume')!.body)
     expect(resumed.result.data.items[0].name).toMatch(/^اتصل بأحمد على \[phone:[A-Za-z0-9_-]+\]$/)
+  })
+
+  it('withholds a sentence with a sensitive term from the message and the tool result, and tells the browser where', async () => {
+    taskName = 'متابعة العقد. الموظف لديه إعاقة.'
+    const list = await events(await post('/api/ai/runs', { message: 'أحمد مريض اليوم. ما مهامه؟' }))
+    expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs')!.body).message).toBe('[sensitive text withheld] ما مهامه؟')
+    expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs/r_1/resume')!.body).result.data.items[0].name).toBe('متابعة العقد. [sensitive text withheld]')
+    expect(serviceCalls.some(c => c.body.includes('مريض') || c.body.includes('إعاقة'))).toBe(false)
+    expect(list.map(([n]) => n)).toEqual(['withheld', 'run', 'tool_request', 'tool_result', 'withheld', 'token', 'answer', 'done'])
+    expect(list.filter(([n]) => n === 'withheld').map(([, data]) => data)).toEqual([{ source: 'message' }, { source: 'tool' }])
+  })
+
+  it.each([
+    ['an identity number', 'هويتي 1000000008', ['message']],
+    ['an IBAN', 'آيباني SA0380000000608010167519', ['message']],
+    ['a card number', 'بطاقتي 4111 1111 1111 1111', ['message']],
+    ['a phone number and an email, which come back', 'جوالي 0551234567 وبريدي a@b.sa', []],
+    ['nothing covered', 'هلا', []],
+  ])('tells the browser that %s was withheld from the message, or stays silent', async (_name, message, sources) => {
+    const list = await events(await post('/api/ai/runs', { message }))
+    expect(list.filter(([n]) => n === 'withheld').map(([, data]) => data.source)).toEqual(sources)
   })
 
   it('shows the browser the real values the model only knew as tokens, even split across streamed pieces', async () => {
@@ -810,6 +853,21 @@ describe('resume and status', () => {
     expect(JSON.parse(serviceCalls.find(c => c.url.endsWith('/claim'))!.body)).toEqual({ call_id: 'c_3' })
   })
 
+  it.each([
+    ['ok', ['withheld', 'run', 'token', 'answer', 'done']],
+    ['http500', ['withheld', 'error', 'done']],
+  ] as const)('tells the browser when something of a write\'s result was withheld (service resume: %s)', async (mode, names) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    pending = WRITE_PENDING
+    resumeMode = mode
+    taskState = 'بانتظار تشخيص الطبيب'
+    const list = await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_3', decision: 'approved' }))
+    spy.mockRestore()
+    expect(list.map(([n]) => n)).toEqual(names)
+    expect(list[0]![1]).toEqual({ source: 'tool' })
+    expect(JSON.parse(serviceCalls.at(-1)!.body).result.data).toEqual({ id: 7, state: '[sensitive text withheld]' })
+  })
+
   it('reports a denied write_light as a failed real result', async () => {
     pending = WRITE_PENDING
     await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_3', decision: 'approved' }, 'session_id=other'))
@@ -861,6 +919,15 @@ describe('resume and status', () => {
       expect(odooCalls.filter(c => c.url === '/api/v1/ai/audit').map(c => JSON.parse(c.body!)).map(a => [a.kind, a.result])).toEqual([['read', 'ok']])
       expect(lastResume()).toEqual({ call_id: 'c_1', policy: POLICY, result: { ok: true, data: { items: [{ id: 5, name: 'تقرير' }], total: 1 } } })
       expect(serviceCalls.some(c => c.url.endsWith('/claim'))).toBe(false)
+    })
+    it('tells the browser when something of its result was withheld', async () => {
+      pending = READ_PENDING
+      runStatus = 'waiting_tool'
+      taskName = 'الموظف لديه إعاقة'
+      const list = await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_1', decision: 'approved' }))
+      expect(list.map(([n]) => n)).toEqual(['tool_result', 'withheld', 'run', 'token', 'answer', 'done'])
+      expect(list[1]![1]).toEqual({ source: 'tool' })
+      expect(JSON.parse(serviceCalls.at(-1)!.body).result.data.items[0].name).toBe('[sensitive text withheld]')
     })
     it('answers 409 to a rejection and executes nothing', async () => {
       pending = READ_PENDING
@@ -1442,6 +1509,38 @@ describe('a failed service resume after the write ran', () => {
     const response = await post('/api/ai/runs/r_1/resume', { call_id: 'c_2', decision: 'approved', data: { id: 42 } })
     expect(response.status).toBe(503)
     await response.text()
+  })
+})
+
+describe('a request that outlives the verified session entry', () => {
+  // The longest lifetime an entry can be given (NUXT_SESSION_CHECK_TTL_MS).
+  const LIFETIME_MS = 60_000
+  // Only ever forward, over both cases: they share the session, and an entry of the first must be expired in the second.
+  let clock = Date.now()
+  const later = () => { vi.setSystemTime(clock += LIFETIME_MS + 1) }
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it.each([
+    ['a start that executes a read', '/api/ai/runs', { message: 'هلا' }, '/api/v1/tasks?filter=mine'],
+    ['a resume that executes a claimed write', '/api/ai/runs/r_1/resume', { call_id: 'c_3', decision: 'approved' }, '/api/v1/tasks/7/transition'],
+  ])('admits and charges %s once', async (_what, path, body, tool) => {
+    pending = WRITE_PENDING
+    later()
+    // The entry expires while the run loads its catalog; the tool, its audit and a claimed write's shielded calls come after.
+    onOdooCall = (called) => { if (called === '/api/v1/ai/tools') later() }
+    const response = await post(path, body)
+    expect(response.status).toBe(200)
+    expect((await events(response)).at(-1)).toEqual(['done', { status: 'done' }])
+    const called = odooCalls.map(call => call.url)
+    expect(called.indexOf(tool)).toBeGreaterThan(called.indexOf('/api/v1/ai/tools'))
+    expect(called.lastIndexOf('/api/v1/ai/audit')).toBeGreaterThan(called.indexOf(tool))
+    expect([sessionChecks.length, charges.length]).toEqual([1, 1])
+    expect(sessionChecks[0]).not.toHaveProperty('x-liwan-expected-company-id')
+    // The entry really had expired: the next request is checked again.
+    onOdooCall = null
+    await (await post(path, body)).text()
+    expect([sessionChecks.length, charges.length]).toEqual([2, 2])
   })
 })
 

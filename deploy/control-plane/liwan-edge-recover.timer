@@ -1,0 +1,14 @@
+# Starts liwan-edge-recover.service every minute, so an unhealthy edge proxy container is restarted within about
+# two minutes of Docker marking it unhealthy. Not Persistent: a missed tick while the host was off must not fire
+# immediately on boot. See the service file for the install steps.
+[Unit]
+Description=Liwan edge proxy recovery, every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=10s
+Persistent=false
+Unit=liwan-edge-recover.service
+
+[Install]
+WantedBy=timers.target

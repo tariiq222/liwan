@@ -238,7 +238,7 @@ function updateRoute(next: ChatListRoute) {
             :title="hasConversations ? t('chat.select') : t('chat.empty')"
             :description="hasConversations ? t('chat.description') : t('chat.emptyDescription')"
           >
-            <template #action>
+            <template v-if="writable" #action>
               <UButton :to="{ path: '/chat/new', query: listQuery }" icon="i-lucide-message-square-plus" :label="t('chat.start')" />
             </template>
           </EmptyState>

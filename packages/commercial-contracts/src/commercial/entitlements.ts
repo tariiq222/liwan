@@ -3,7 +3,7 @@ import { canonicalJson } from './calendar.js'
 import { AI_ENTITLEMENT_KEYS } from './ai-topup.js'
 import { admitsRequiredAdmin, USERS_LIMIT_KEY, usersWithinCap } from './schemas.js'
 import { CommercialError } from './types.js'
-import type { CapacityMap, CatalogApplication, CatalogRelease, EntitlementSnapshot } from './types.js'
+import type { CapacityMap, CatalogApplication, CatalogFeature, CatalogRelease, EntitlementSnapshot } from './types.js'
 
 export { CommercialError }
 /** /2: modules are the whole release (every application is installed in every tenant) and
@@ -43,6 +43,44 @@ export function assertQuantities(quantities: { users: number; storage_mb: number
     throw new CommercialError('invalid_quantity', 'quantities')
 }
 
+/** Why a choice of modules is refused. */
+export type ModuleChoiceRefusal = 'module_unknown' | 'module_of_other_app' | 'feature_not_module' | 'module_parent_missing' | 'module_requirement_missing'
+  | 'module_choice_without_app' | 'module_choice_mixed' | 'module_choice_withdrawn'
+/** What the refusal is about: the application, the key at fault and the key it needs. The billing archive names each of these. */
+export const MODULE_CHOICE_FAULT_KEYS = ['app', 'feature', 'needs'] as const
+export type ModuleChoiceFault = Partial<Record<typeof MODULE_CHOICE_FAULT_KEYS[number], string>>
+
+/** A choice of modules that cannot be granted as it was made. It is refused, never repaired: what was sold is what is delivered. */
+export class ModuleChoiceError extends CommercialError {
+  readonly fault: ModuleChoiceFault
+  constructor(code: ModuleChoiceRefusal, fault: ModuleChoiceFault) {
+    super(code, 'modules')
+    this.name = 'ModuleChoiceError'
+    this.fault = fault
+  }
+}
+
+/** A module is a part of an application that can be sold or left out: a boolean that names its parent. */
+export const isModuleFeature = (feature: CatalogFeature) => feature.kind === 'boolean' && feature.parent !== undefined
+
+/**
+ * The modules among the keys chosen for one application, each key proven to be one of its booleans. A boolean that is not a
+ * module is granted anyway, so naming it changes nothing: a seller may list it before a later catalog makes it a module.
+ */
+function chosenModules(release: CatalogRelease, app: CatalogApplication, keys: readonly string[]): Set<string> {
+  const modules = new Set<string>()
+  for (const key of keys) {
+    const own = app.features.find(f => f.key === key)
+    if (own?.kind === 'boolean') {
+      if (isModuleFeature(own)) modules.add(key)
+      continue
+    }
+    const known = own || release.applications.some(a => a.features.some(f => f.key === key))
+    throw new ModuleChoiceError(own ? 'feature_not_module' : known ? 'module_of_other_app' : 'module_unknown', { app: app.id, feature: key })
+  }
+  return modules
+}
+
 /**
  * What an entitlement is compiled from: the release, the applications the customer owns, what they chose and the
  * limits set explicitly. It knows nothing of how those were agreed (plans, bundles or customer terms): whoever
@@ -52,6 +90,9 @@ export type EntitlementInput = {
   release: CatalogRelease
   /** Ids of the applications bought, besides the core ones every release installs. */
   apps: string[]
+  /** The modules chosen per application, by application id: the full choice, so an empty list is the base alone. An
+   * application without an entry is granted whole. */
+  modules?: ReadonlyMap<string, readonly string[]>
   /** Users and storage are chosen quantities. `extra_branches` is the extra-branch limit, null for unlimited. */
   quantities: { users: number; storage_mb: number; extra_branches: number | null }
   /** Every limit that is set explicitly: each non-derived platform limit must be present, an application limit left out keeps the catalog value. */
@@ -76,11 +117,18 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
     if (!(input.unsold ? app.selectable : isSellable(app))) throw new CommercialError('app_not_selectable', 'selections')
     selectedApps.add(app.id)
   }
-  // Selecting an application grants every selectable boolean it owns (spec §4.2.7): the
-  // customer buys the application whole, so its internal feature keys must not be a second
-  // purchasing decision stored beside it.
-  for (const id of selectedApps) for (const f of (apps.get(id) as CatalogApplication).features)
-    if (f.kind === 'boolean' && f.selectable) booleanFeatures.add(f.key)
+  const choices = new Map<string, Set<string>>()
+  for (const [id, keys] of input.modules ?? []) {
+    if (!selectedApps.has(id)) throw new ModuleChoiceError('module_choice_without_app', { app: id })
+    choices.set(id, chosenModules(release, apps.get(id) as CatalogApplication, keys))
+  }
+  // Selecting an application grants every selectable boolean it owns (spec §4.2.7), except the modules a choice leaves out.
+  const closedModules = new Set<string>()
+  for (const id of selectedApps) for (const f of (apps.get(id) as CatalogApplication).features) {
+    const chosen = isModuleFeature(f) ? choices.get(id) : undefined
+    if (chosen && !chosen.has(f.key)) closedModules.add(f.key)
+    else if (chosen || (f.kind === 'boolean' && f.selectable)) booleanFeatures.add(f.key)
+  }
 
   // Dependency cycles across selected apps' requires graph
   const state = new Map<string, number>()
@@ -100,6 +148,11 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
     for (const other of app.conflicts_with_apps) if (selectedApps.has(other)) throw new CommercialError('app_conflict', 'selections')
   }
   const knownBool = new Set([...booleanFeatures, ...coreApps.flatMap(a => a.features.filter(f => f.kind === 'boolean').map(f => f.key))])
+  for (const [id, chosen] of choices) for (const f of (apps.get(id) as CatalogApplication).features) {
+    if (!chosen.has(f.key)) continue
+    if (f.parent !== undefined && !knownBool.has(f.parent)) throw new ModuleChoiceError('module_parent_missing', { app: id, feature: f.key, needs: f.parent })
+    for (const r of f.requires) if (!knownBool.has(r)) throw new ModuleChoiceError('module_requirement_missing', { app: id, feature: f.key, needs: r })
+  }
   for (const id of selectedApps) for (const f of (apps.get(id) as CatalogApplication).features)
     if (booleanFeatures.has(f.key)) for (const r of f.requires) if (!knownBool.has(r)) throw new CommercialError('dependency_missing', 'selections')
 
@@ -119,6 +172,8 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
 
   const features: Record<string, boolean | number | null> = {}
   for (const k of booleanFeatures) features[k] = true
+  // Named closed, not left out: the completion before a delivery opens only a key the map does not name.
+  for (const k of closedModules) features[k] = false
   Object.assign(features, limits, { [USERS_LIMIT_KEY]: quantities.users, 'storage.limit_mb': quantities.storage_mb })
   // The snapshot carries the AI keys closed: the control plane overlays the live values on every delivery (deliveredEntitlement),
   // so a value frozen here could only ever be stale, and an open default (null is unlimited) must never be what a tenant gets.

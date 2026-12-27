@@ -16,11 +16,12 @@ from .integration_registry import EVENT_CREATED
 from .periods import CYCLE_MONTHS, CYCLES, next_period
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
 from .subscription_timers import SETTLE_FREE
+from .subscription_workspace import clean_workspace_slug
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
-# What the administrator's name and login say about a person: kept out of the append-only log.
-PERSONAL_FIELDS = ('admin_name', 'admin_login')
+# What may name a person or the customer (an address often is the company's name): kept out of the append-only log.
+PERSONAL_FIELDS = ('admin_name', 'admin_login', 'workspace_slug')
 
 
 def _shown(value):
@@ -94,7 +95,7 @@ class LiwanSubscriptionActions(models.Model):
     def _liwan_create_subscription(self, values):
         """A new founding subscription. ``values``: ``customer_id``, ``lines`` (``product_id`` of the product service,
         ``quantity``, optional ``unit_price`` and ``free_until``), ``admin_name``, ``admin_login``, and optionally
-        ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
+        ``workspace_slug``, ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
         can pick; the first billing day is not before today; with the setting on, a customer has one live subscription."""
         customers = self.env['liwan.customers.service']
         customers._liwan_require_pick()
@@ -124,12 +125,10 @@ class LiwanSubscriptionActions(models.Model):
         external_ref = clean_text(values.get('external_ref'), 'external_ref', REF_MAX)
         self._liwan_check_external_ref(external_ref, company)
         lines = self._liwan_line_values(values['lines'], partner, company)
-        seller = self._liwan_seller(values.get('user_id'), company)
+        seller = self._liwan_seller(values.get('user_id'), company, partner=partner)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
-            'user_id': seller.id, 'external_ref': external_ref,
-            'admin_name': clean_text(values.get('admin_name'), 'admin_name', NAME_MAX, required=True),
-            'admin_login': clean_login(values.get('admin_login')),
+            'user_id': seller.id, 'external_ref': external_ref, **self._liwan_clean_workspace_terms(values),
             'cycle': cycle, 'founding_ends_on': founding_ends_on,
         })
         with gate.opened('liwan.subscription.line'):
@@ -141,15 +140,27 @@ class LiwanSubscriptionActions(models.Model):
         return subscription
 
     @api.model
-    def _liwan_seller(self, user_id, company):
-        """The salesperson: the caller, or the internal user ``user_id`` names when they belong to ``company`` and read
-        its subscriptions (422 on ``user_id`` otherwise)."""
-        if user_id is None:
-            return self.env.user
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1)
-        if not user or not self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
-            invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
-        return user
+    def _liwan_valid_seller(self, user_id, company):
+        """The internal user ``user_id`` names when they belong to ``company`` and read its subscriptions, else empty."""
+        user = self.env['res.users'].search(
+            [('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1,
+        )
+        if user and self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
+            return user
+        return self.env['res.users']
+
+    @api.model
+    def _liwan_seller(self, user_id, company, partner=None):
+        """The salesperson: when ``user_id`` is given, that internal user in ``company`` who reads its subscriptions
+        (422 on ``user_id`` otherwise); when omitted, the customer's responsible user if they pass the same rule,
+        otherwise the caller."""
+        if user_id is not None:
+            user = self._liwan_valid_seller(user_id, company)
+            if not user:
+                invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
+            return user
+        responsible = self._liwan_valid_seller(partner.user_id.id, company) if partner and partner.user_id else None
+        return responsible or self.env.user
 
     # ---- the state ----
 
@@ -271,7 +282,8 @@ class LiwanSubscriptionActions(models.Model):
     # ---- the content ----
 
     def _liwan_edit(self, values, reason):
-        """Change the administrator, the external reference or the salesperson. Never the customer."""
+        """Change the administrator, the chosen address, the external reference or the salesperson. Never the customer. A login
+        sent back as it is stored is no change, so one from before the email rule does not stop the others."""
         reason = clean_reason(reason)
         self._liwan_begin()
         if self.status == 'ended':
@@ -281,8 +293,10 @@ class LiwanSubscriptionActions(models.Model):
         vals = {}
         if 'admin_name' in values:
             vals['admin_name'] = clean_text(values['admin_name'], 'admin_name', NAME_MAX, required=True)
-        if 'admin_login' in values:
+        if 'admin_login' in values and (values['admin_login'] or '').strip() != self.admin_login:
             vals['admin_login'] = clean_login(values['admin_login'])
+        if 'workspace_slug' in values:
+            vals['workspace_slug'] = clean_workspace_slug(values['workspace_slug'])
         if 'external_ref' in values:
             vals['external_ref'] = clean_text(values['external_ref'], 'external_ref', REF_MAX)
             self._liwan_check_external_ref(vals['external_ref'], self.company_id, exclude=self)

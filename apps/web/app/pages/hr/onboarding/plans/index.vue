@@ -45,8 +45,8 @@ const kpiTiles = computed(() => hrPlanKpiTiles(kpiCounts.value, t, NAMESPACE, '/
 const kpiLoading = computed(() => query.isLoading.value || activeCount.isLoading.value || inactiveCount.isLoading.value)
 
 const activeOptions = computed(() => [
-  { value: 'true', label: t(`hrOnboarding.form.active`) },
-  { value: 'false', label: t(`hrOnboarding.plans.activate`) },
+  { value: 'true', label: t(`hrOnboarding.plans.statusActive`) },
+  { value: 'false', label: t(`hrOnboarding.plans.statusInactive`) },
   { value: 'all', label: t(`hrOnboarding.plans.everyState`) },
 ])
 const listQuery = computed(() => {
@@ -121,8 +121,8 @@ function askToggle(plan: { id: number, name: string, active: boolean }) {
       <SharedInlineConfirm
         v-if="pendingToggle"
         class="m-(--liwan-card-pad-dense)"
-        :title="t(`hrOnboarding.plans.deactivateTitle`)"
-        :description="toggleError ? t(`hrOnboarding.form.saveError`) : t(`hrOnboarding.plans.deactivateDescription`)"
+        :title="pendingToggle.active ? t(`hrOnboarding.plans.deactivateTitle`) : t(`hrOnboarding.plans.activateTitle`)"
+        :description="toggleError ? t(`hrOnboarding.form.saveError`) : pendingToggle.active ? t(`hrOnboarding.plans.deactivateDescription`) : t(`hrOnboarding.plans.activateDescription`)"
         :confirm-label="pendingToggle.active ? t(`hrOnboarding.plans.deactivate`) : t(`hrOnboarding.plans.activate`)"
         :pending="toggling === pendingToggle.id"
         @confirm="confirmToggle(pendingToggle)"

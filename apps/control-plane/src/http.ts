@@ -523,7 +523,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       const invitationResponse = await invitationVendorHttp(pool, commercialInput)
       if (invitationResponse) return respond(res, invitationResponse.status, invitationResponse.data)
       let commercialResponse: { status: number; data: unknown; file?: ReceiptFile } | null
-      try { commercialResponse=await commercialHttp(pool,commercialInput) }
+      try { commercialResponse=await commercialHttp(pool,commercialInput,config.billingSource?.mapping) }
       catch(e){if(!(e instanceof CommercialHttpError)||e.code!=='not_found')throw e;commercialResponse=await routesB(pool,commercialInput,url,paymentRuntime);if(!commercialResponse)throw e}
       if (commercialResponse?.file) return respondFile(res, commercialResponse.file)
       if (commercialResponse) return respond(res,commercialResponse.status,commercialResponse.data)

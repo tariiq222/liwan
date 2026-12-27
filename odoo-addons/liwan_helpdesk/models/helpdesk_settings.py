@@ -154,10 +154,14 @@ class LiwanHelpdeskSettings(models.Model):
         rows = super().create(vals_list)
         for row in rows:
             row._liwan_apply_sequence()
+        if any('visibility' in vals for vals in vals_list):
+            self.env['liwan.helpdesk.visibility']._liwan_forget()
         return rows
 
     def write(self, vals):
         result = super().write(vals)
+        if 'visibility' in vals:
+            self.env['liwan.helpdesk.visibility']._liwan_forget()
         if 'reference_prefix' in vals:
             for row in self:
                 row._liwan_apply_sequence()

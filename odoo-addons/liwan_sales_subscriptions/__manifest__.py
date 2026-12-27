@@ -2,7 +2,7 @@
 {
     'name': 'liwan Sales and Subscriptions',
     'summary': 'liwan platform: a confirmed quotation with subscription terms opens the subscription it sells',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

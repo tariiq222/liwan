@@ -9,15 +9,6 @@ export type SubscriptionReasonAction = Exclude<SubscriptionAction, 'foundingEnd'
 export type SubscriptionSettleAction = Extract<SubscriptionReasonAction, 'activate' | 'cover'>
 export type SubscriptionActionAvailability = Record<SubscriptionAction, boolean>
 
-/** The company's day for a form that has no subscription yet (Riyadh unless the company says otherwise); a record carries the server's own `today`. */
-const COMPANY_TIME_ZONE = 'Asia/Riyadh'
-const DAY_FORMAT = new Intl.DateTimeFormat('en-CA', { timeZone: COMPANY_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
-
-/** `YYYY-MM-DD` of the company's day at `now`. */
-export function companyDay(now: Date = new Date()): string {
-  return DAY_FORMAT.format(now)
-}
-
 /**
  * Which moves the server would accept now, from the legal-actions table of the addon: the status and the facts the page
  * already holds (an invoiced first charge, a stopped renewal, an overdue payment) and the caller's capabilities. A move

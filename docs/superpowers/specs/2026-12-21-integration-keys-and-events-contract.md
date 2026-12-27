@@ -221,7 +221,8 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 ## 7. `SubscriptionSnapshot`
 
 Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC with
-`Z`. Every key is always present; "or null" means present with `null`, never absent.
+`Z`. Every key is always present, except `options` of a line while its bridge lasts and the snapshot's `workspace_slug`,
+absent when no address was chosen; "or null" means present with `null`, never absent.
 
 | Key | Type |
 | --- | --- |
@@ -229,10 +230,12 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 | `revision` | integer, at least 1, strictly increasing per subscription; bumped on every change. The ordering rule for receivers: an older or equal revision is ignored |
 | `external_ref` | string or null |
 | `customer` | `{ id: integer, external_ref: string or null }` |
-| `company_profile` | `{ name: string, legal_name, tax_number, commercial_registration, address, phone, email, logo_url }`; every member except `name` is string or null, except `address` |
+| `company_profile` | `{ name: string, legal_name, tax_number, commercial_registration, address, phone, email, logo_url }`; every member except `name` is string or null, except `address`. `logo_url` is null when the customer has no PNG or JPEG image, else exactly the logo route of section 10 for this subscription under the instance's public base URL, with no query |
 | `company_profile.address` | object or null: `{ street, city, postal_code, country_code }`, each string or null; `country_code` is ISO 3166-1 alpha-2 |
-| `admin` | `{ name: string, login: string }` |
+| `admin` | `{ name: string, login: string }`; a login set since the address was added is an email of at most 100 characters |
+| `workspace_slug` | string; the workspace address the seller chose: 3 to 30 of `a-z`, `0-9` and single hyphens between them, not digits alone. The key is absent when none was chosen (the control plane generates one), and null only in an event redacted after an erasure. The control plane answers a reserved or taken name with a delivery reason (`workspace_slug_unavailable`, `workspace_slug_invalid`) and holds the founding until it changes. A change after the workspace is reserved is not applied: the team is told |
 | `lines` | `[{ product_code: string, quantity: integer >= 1, free_until: date or null }]`; `free_until` is always present, null when the line has no trial |
+| `lines[].options` | `[string]`, never null: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. Optional during the bridge: a line without the key buys the application whole, and a sender that sent the key keeps sending it (a delivered choice whose key disappears is held, never widened). The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
 | `cycle` | `monthly`, `quarterly`, `yearly` |
 | `status` | `founding`, `active`, `suspended`, `ended` |
 | `founding_ends_on` | date or null |
@@ -256,7 +259,7 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 
 ### Read shape
 
-`IntegrationKeySchema`: `{ id, company_id, name, kind, prefix, scopes[], bound_record, customer_id,
+`IntegrationKeySchema`: `{ id, company_id, name, kind, prefix, scopes[], bound_record, customer,
 rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotated_at }`.
 
 | Key | Rule |
@@ -264,7 +267,7 @@ rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotate
 | `company_id` | fixed at create to the creator's current company; never part of a create or update body |
 | `scopes` | at least one scope of the v1 list below |
 | `bound_record` | null or `{ model: string, id: integer }`, a record of the key's company |
-| `customer_id` | null or a `res.partner` id of the key's company: the customer whose tickets the key creates. Required for a key holding `helpdesk.tickets.create` and refused on any other key (so never on a publishable key) |
+| `customer` | null or `{ id: integer, name: string or null }`: the customer (`res.partner`) whose tickets the key creates: an active registered customer of the key's company, or one shared by the companies. A key whose customer is archived, moved to another company or no longer registered is refused like an unknown key. `name` is given to a holder of `integrations.manage` whose own access reads that customer, and is null for anyone else, a holder of `integrations.read` only included. Set by `customer_id` at create: required for a key holding `helpdesk.tickets.create` and refused on any other key (so never on a publishable key) |
 | `rate_limit_per_minute` | integer 1 to 600, default 60 |
 | `allowed_origins` | publishable: 1 to 20 exact origins `https://host[:port]`, lowercase host, no path, no trailing slash, no wildcard. Secret: null |
 | `last_used_at` | null until first use; computed from the key's usage rows (below), at most once a minute |
@@ -282,7 +285,7 @@ server answers 422 for a secret key) and `active`.
 | --- | --- | --- |
 | `crm.leads.create` | `POST /api/v1/integration/crm/leads` | yes |
 | `helpdesk.tickets.create` | `POST /api/v1/integration/helpdesk/tickets` | no |
-| `subscriptions.read` | `GET /api/v1/integration/subscriptions` | no |
+| `subscriptions.read` | `GET /api/v1/integration/subscriptions`, `GET /api/v1/integration/subscriptions/{id}/logo` | no |
 | `subscriptions.delivery.write` | `PUT /api/v1/integration/subscriptions/{id}/delivery` | no |
 | `subscriptions.usage.write` | `PUT /api/v1/integration/subscriptions/{id}/usage` | no |
 | `crm.leads.reference.write` | `PUT /api/v1/integration/crm/leads/{id}/reference` | no |
@@ -296,13 +299,21 @@ The owning applications register their scopes through the registry of
 Checked by the zod (create and read) and again by the server:
 
 - A publishable key holds browser-safe scopes only (`crm.leads.create`), has `allowed_origins`, has a
-  `bound_record`, and has `customer_id: null`.
+  `bound_record`, and names no customer.
 - A secret key has `allowed_origins: null`.
-- A key holding `helpdesk.tickets.create` has a `customer_id`, and a key without that scope has `customer_id: null`.
+- A key holding `helpdesk.tickets.create` names a customer, and a key without that scope names none.
 
 Checked by the server on create (422 `invalid`):
 
-- A `bound_record` or `customer_id` outside the creator's current company is refused.
+- A `bound_record` outside the creator's current company is refused.
+- For `helpdesk.tickets.create`, `customer_id` is an active customer of the customers service, of the creator's current
+  company or shared by the companies: exactly the customers `customer-options` lists. Any other id is refused.
+
+`GET /api/v1/integrations/key-scopes/{scope}/customer-options?q=` lists the customers a key of a scope that needs one
+may name (at most 50; `total` counts every match). A scope that needs no customer answers 404. Decision, recorded as is:
+a holder of `integrations.manage` may search customers here without any customers capability, because naming the customer
+is part of making the key. It returns the `id` and the `name` of a customer and no other field, and opens nothing else
+of the customers service. A holder of `integrations.read` only is refused (403).
 
 - A key that holds `crm.leads.create` is bound to one CRM intake record. The model name is P5's choice
   (for example `crm.lead.intake`); the zod accepts any non-empty model string.
@@ -399,6 +410,9 @@ every log line, error message and delivery-log `error`.
 | `PUT /api/v1/integration/subscriptions/{id}/usage` | `subscriptions.usage.write` | `{ lines: [{ product_code, used: number >= 0, limit?: number >= 0 }], reported_at: UTC timestamp }` | same |
 | `GET /api/v1/integration/subscriptions?updated_since=<UTC timestamp>&after_id=<int, default 0>&limit=<1..200, default 100>` | `subscriptions.read` | | `{ items: SubscriptionSnapshot[], total }` |
 
+- `GET /api/v1/integration/subscriptions/{id}/logo` (scope `subscriptions.read`) answers the logo of the subscription's customer: the
+  image itself, written again as `image/png` or `image/jpeg`, scaled down until it is at most 512 KiB, with `nosniff` and
+  `no-store`. A customer without a PNG or JPEG image, or with one that cannot be decoded, is the same 404 as every refusal.
 - Both writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
   one is ignored and answered `{ applied: false }`. A `reported_at` more than 300 seconds ahead of the server's clock
   is refused with 422 `invalid`, `field: "reported_at"`.

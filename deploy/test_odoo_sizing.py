@@ -167,6 +167,11 @@ class TestWorkerCountIsComputed(unittest.TestCase):
         assumptions = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()['assumptions']
         for service in odoo_sizing.PLAN_SERVICES:
             self.assertIn(service.field, assumptions)
+        self.assertEqual(assumptions['proxy_address_budget'], odoo_sizing.DEFAULT_PROXY_ADDRESS_BUDGET)
+        report = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()
+        self.assertEqual(report['proxy'], {
+            'address_budget': 1000, 'bytes_per_address': 273780, 'zones': 18, 'limit_mib': 320, 'gomemlimit_mib': 280,
+        })
         for field in odoo_sizing.OPTIONAL_SERVICES.values():
             self.assertIn(field, assumptions)
         self.assertEqual(assumptions['one_off_slot_mib'], 800)
@@ -370,6 +375,7 @@ class TestMemoryBudget(unittest.TestCase):
                     variables = odoo_sizing.compose_variables(sizing)
                     written = (_mem_limit_mib(variables['LIWAN_DB_MEM_RESERVATION'])
                                + _mem_limit_mib(variables['LIWAN_ODOO_MEM_RESERVATION'])
+                               + _mem_limit_mib(variables[odoo_sizing.PROXY_MEM_LIMIT_KEY])
                                + sum(_mem_limit_mib(variables[service.variable]) for service in odoo_sizing.PLAN_SERVICES
                                      if odoo_sizing.plan_service_runs(assumptions, service))
                                + odoo_sizing.one_off_slot_mib(assumptions)
@@ -685,7 +691,7 @@ class TestStackPinsThePlan(unittest.TestCase):
     def test_every_plan_set_container_is_limited_to_its_plan_line_and_the_kill_order_holds(self):
         sizing, services = self.sizing, self.services
         assumptions = sizing.assumptions
-        expected = {'web': assumptions.web_rss_mib, 'proxy': assumptions.proxy_mib, 'guard': assumptions.guard_mib,
+        expected = {'web': assumptions.web_rss_mib, 'proxy': sizing.proxy_mib, 'guard': assumptions.guard_mib,
                     'ai': assumptions.ai_mib, 'pgbouncer': assumptions.pgbouncer_mib,
                     'odoo-egress': assumptions.egress_mib, 'ai-egress': assumptions.egress_mib,
                     'tenant-storage-egress': assumptions.egress_mib, 'tiktok-relay': assumptions.tiktok_relay_mib,
@@ -693,6 +699,8 @@ class TestStackPinsThePlan(unittest.TestCase):
         for name, mib in expected.items():
             with self.subTest(service=name):
                 self.assertEqual(int(services[name]['mem_limit']), mib * 1024 * 1024)
+        self.assertEqual(int(services['proxy']['memswap_limit']), int(services['proxy']['mem_limit']))
+        self.assertEqual(services['proxy']['environment']['GOMEMLIMIT'], f'{sizing.proxy_gomemlimit_mib}MiB')
         db, odoo = services['db'], services['odoo']
         self.assertEqual(int(db['mem_reservation']), int(db['mem_limit']))
         self.assertEqual(int(odoo['mem_reservation']), sizing.odoo_reservation_mib * 1024 * 1024)
@@ -817,6 +825,11 @@ class TestEveryContainerIsClassified(unittest.TestCase):
             with self.subTest(service=service.name):
                 self.assertIn(f'mem_limit: ${{{service.variable}:?', block)
                 self.assertTrue(hasattr(odoo_sizing.Assumptions(), service.field))
+        proxy_block = re.search(r'(?ms)^  proxy:\n(.*?)(?=^  [\w-]+:\n|^\S)', text).group(1)
+        self.assertIn(f'mem_limit: ${{{odoo_sizing.PROXY_MEM_LIMIT_KEY}:?', proxy_block)
+        self.assertIn(f'memswap_limit: ${{{odoo_sizing.PROXY_MEM_LIMIT_KEY}:?', proxy_block)
+        self.assertIn(f'GOMEMLIMIT: ${{{odoo_sizing.PROXY_GOMEMLIMIT_KEY}:?', proxy_block)
+        self.assertFalse(hasattr(odoo_sizing.Assumptions(), 'proxy_mib'))
 
     def test_the_retryable_services_are_killed_before_odoo_in_every_case(self):
         text = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
@@ -954,9 +967,256 @@ class TestOperationsRecord(unittest.TestCase):
                        odoo_sizing.SIZING_SERVICES_KEY, 'job-loop.ts',
                        'liwan-effect.socket', 'set_limit_memory_hard',
                        odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY, odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY,
+                       odoo_sizing.PROXY_GOMEMLIMIT_KEY, '273,780', 'reverse_proxy/upstreams',
+                       'deploy/control-plane/Caddyfile.snippet', 'deploy/vendor-admin/Caddyfile.snippet',
+                       'deploy/control-plane/Caddyfile.platform.snippet',
                        '2026-12-25', '1.25 vCPU'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
+
+
+class TestProxySizing(unittest.TestCase):
+    def test_caddyfile_rate_zones_parse_to_expected_bytes_per_address(self):
+        snippets = odoo_sizing.compose_commercial_caddy_snippets()
+        self.assertEqual(
+            [path.relative_to(ROOT).as_posix() for path in snippets],
+            [
+                'deploy/control-plane/Caddyfile.snippet',
+                'deploy/vendor-admin/Caddyfile.snippet',
+                'deploy/control-plane/Caddyfile.platform.snippet',
+            ],
+        )
+        zones = odoo_sizing.caddyfile_rate_zones()
+        self.assertEqual(len(zones), 18)
+        by_name = {zone.name: zone for zone in zones}
+        self.assertEqual(by_name['liwan_payment_events'].events, 120)
+        self.assertEqual(by_name['liwan_admin'].events, 600)
+        self.assertEqual(by_name['liwan_admin_auth'].events, 20)
+        self.assertEqual(by_name['liwan_platform'].events, 1200)
+        for zone in zones:
+            with self.subTest(zone=zone.name):
+                self.assertTrue(zone.name)
+                self.assertGreater(zone.events, 0)
+                self.assertTrue(zone.window)
+        self.assertEqual(odoo_sizing.proxy_bytes_per_address(zones), 273780)
+
+    def test_rate_limit_blocks_with_matchers_are_parsed_alongside_plain_blocks(self):
+        text = (
+            'example.test {\n'
+            '\troute {\n'
+            '\t\trate_limit {\n'
+            '\t\t\tzone plain_zone {\n'
+            '\t\t\t\tkey {client_ip}\n'
+            '\t\t\t\tevents 100\n'
+            '\t\t\t\twindow 1m\n'
+            '\t\t\t}\n'
+            '\t\t}\n'
+            '\t\trate_limit @api_matcher {\n'
+            '\t\t\tzone named_matcher_zone {\n'
+            '\t\t\t\tkey {client_ip}\n'
+            '\t\t\t\tevents 200\n'
+            '\t\t\t\twindow 1m\n'
+            '\t\t\t}\n'
+            '\t\t}\n'
+            '\t\trate_limit /webhooks/* {\n'
+            '\t\t\tzone path_matcher_zone {\n'
+            '\t\t\t\tkey {client_ip}\n'
+            '\t\t\t\tevents 300\n'
+            '\t\t\t\twindow 5m\n'
+            '\t\t\t}\n'
+            '\t\t}\n'
+            '\t}\n'
+            '}\n'
+        )
+        zones = odoo_sizing.parse_rate_zones(text)
+        self.assertEqual(zones, (
+            odoo_sizing.RateZone(name='plain_zone', events=100, window='1m'),
+            odoo_sizing.RateZone(name='named_matcher_zone', events=200, window='1m'),
+            odoo_sizing.RateZone(name='path_matcher_zone', events=300, window='5m'),
+        ))
+
+    def test_mounted_commercial_snippets_deduplicate_identical_zones_and_refuse_conflicts_or_missing_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'stack').mkdir()
+            (root / 'extra').mkdir()
+            main_caddy = root / 'stack' / 'Caddyfile'
+            main_caddy.write_text(
+                'example.test {\n'
+                '\trate_limit {\n'
+                '\t\tzone shared_zone {\n'
+                '\t\t\tevents 100\n'
+                '\t\t\twindow 1m\n'
+                '\t\t}\n'
+                '\t}\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            snippet = root / 'extra' / 'extra.snippet'
+            snippet.write_text(
+                'extra.test {\n'
+                '\trate_limit {\n'
+                '\t\tzone shared_zone {\n'
+                '\t\t\tevents 100\n'
+                '\t\t\twindow 1m\n'
+                '\t\t}\n'
+                '\t\tzone extra_zone {\n'
+                '\t\t\tevents 50\n'
+                '\t\t\twindow 1m\n'
+                '\t\t}\n'
+                '\t}\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            compose = root / 'stack' / 'compose.yml'
+            compose.write_text(
+                'services:\n'
+                '  proxy:\n'
+                '    volumes:\n'
+                '      - ./stack/Caddyfile:/etc/caddy/Caddyfile:ro\n'
+                '      - type: bind\n'
+                '        source: ./extra/extra.snippet\n'
+                '        target: /etc/caddy/commercial/extra.caddy\n'
+                '        read_only: true\n',
+                encoding='utf-8',
+            )
+            zones = odoo_sizing.caddyfile_rate_zones(main_caddy, compose)
+            self.assertEqual(zones, (
+                odoo_sizing.RateZone(name='shared_zone', events=100, window='1m'),
+                odoo_sizing.RateZone(name='extra_zone', events=50, window='1m'),
+            ))
+            # Conflicting events for the same zone name is an explicit error.
+            snippet.write_text(
+                'extra.test {\n'
+                '\trate_limit {\n'
+                '\t\tzone shared_zone {\n'
+                '\t\t\tevents 200\n'
+                '\t\t\twindow 1m\n'
+                '\t\t}\n'
+                '\t}\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            with self.assertRaisesRegex(odoo_sizing.SizingError, "zone 'shared_zone' declared with conflicting"):
+                odoo_sizing.caddyfile_rate_zones(main_caddy, compose)
+            # A mounted snippet path that does not exist is an explicit error.
+            snippet.unlink()
+            with self.assertRaisesRegex(odoo_sizing.SizingError, 'mounted commercial Caddy snippet does not exist'):
+                odoo_sizing.caddyfile_rate_zones(main_caddy, compose)
+
+    def _proxy_snippets(self, volumes):
+        """The snippets counted for a compose file whose ``proxy`` has these ``volumes`` lines."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'stack').mkdir()
+            (root / 'extra.snippet').write_text('', encoding='utf-8')
+            compose = root / 'stack' / 'compose.yml'
+            compose.write_text('services:\n  proxy:\n' + volumes + '    restart: always\n', encoding='utf-8')
+            return [path.name for path in odoo_sizing.compose_commercial_caddy_snippets(compose)]
+
+    def test_a_mount_of_the_whole_commercial_directory_is_refused(self):
+        for target in ('/etc/caddy/commercial', '/etc/caddy/commercial/'):
+            for volume in (
+                f'      - ./commercial:{target}\n',
+                f'      - ./commercial:{target}:ro\n',
+                f'      - "./commercial:{target}:ro"\n',
+                f'      - snippets:{target}:ro  # every snippet\n',
+                f'      - type: bind\n        source: ./commercial\n        target: {target}\n',
+                f'      - type: bind\n        target: "{target}"  # every snippet\n        source: ./commercial\n',
+                f'      - target: {target}\n        type: volume\n        source: snippets\n',
+                f'      - {{ type: bind, source: ./commercial, target: {target} }}\n',
+            ):
+                with self.subTest(volume=volume), \
+                        self.assertRaisesRegex(odoo_sizing.SizingError, 'rate_limit zones cannot be counted'):
+                    self._proxy_snippets('    volumes:\n' + volume)
+
+    def test_an_inline_volumes_list_on_the_proxy_is_refused(self):
+        for value in ('[./extra.snippet:/etc/caddy/commercial/extra.caddy]', '["caddy_data:/data"]', '[]', '['):
+            with self.subTest(value=value), \
+                    self.assertRaisesRegex(odoo_sizing.SizingError, 'volumes inline .* cannot be counted'):
+                self._proxy_snippets(f'    volumes: {value}\n')
+
+    def test_other_volume_shapes_of_the_proxy_are_still_read(self):
+        self.assertEqual(self._proxy_snippets(
+            '    volumes:  # one per line\n'
+            '      - caddy_data:/data\n'
+            '      - ./extra.snippet:/etc/caddy/commercial/extra.caddy:ro\n'), ['extra.snippet'])
+        # Another service's volumes do not carry the edge's rate zones.
+        self.assertEqual(self._proxy_snippets(
+            '    restart: always\n  web:\n    volumes: ["./x:/etc/caddy/commercial"]\n'), [])
+
+    def test_adding_a_zone_raises_bytes_per_address_by_key_plus_event_cost(self):
+        base_text = odoo_sizing.STACK_CADDYFILE.read_text(encoding='utf-8')
+        base_bytes = odoo_sizing.proxy_bytes_per_address(odoo_sizing.parse_rate_zones(base_text))
+        extra_events = 250
+        added = base_text + (
+            '\nexample.invalid {\n'
+            '\troute {\n'
+            '\t\trate_limit {\n'
+            '\t\t\tzone liwan_extra {\n'
+            '\t\t\t\tmatch {\n'
+            '\t\t\t\t\tpath /extra/*\n'
+            '\t\t\t\t}\n'
+            '\t\t\t\tkey {client_ip}\n'
+            f'\t\t\t\tevents {extra_events}\n'
+            '\t\t\t\twindow 1m\n'
+            '\t\t\t}\n'
+            '\t\t}\n'
+            '\t}\n'
+            '}\n'
+        )
+        updated_bytes = odoo_sizing.proxy_bytes_per_address(odoo_sizing.parse_rate_zones(added))
+        self.assertEqual(updated_bytes - base_bytes, 760 + 30 * extra_events)
+        self.assertEqual(
+            updated_bytes - base_bytes,
+            odoo_sizing.PROXY_ZONE_KEY_BYTES + odoo_sizing.PROXY_ZONE_EVENT_BYTES * extra_events,
+        )
+
+    def test_formula_and_three_box_profiles(self):
+        self.assertEqual(odoo_sizing.PROXY_ZONE_KEY_BYTES, 760)
+        self.assertEqual(odoo_sizing.PROXY_ZONE_EVENT_BYTES, 30)
+        self.assertEqual(odoo_sizing.PROXY_BASE_MIB, 16)
+        self.assertEqual((odoo_sizing.PROXY_GOMEMLIMIT_SHARE.numerator, odoo_sizing.PROXY_GOMEMLIMIT_SHARE.denominator), (7, 8))
+        self.assertEqual(odoo_sizing.PROXY_LIMIT_STEP_MIB, 64)
+        self.assertEqual(odoo_sizing.compute_proxy_memory(750, 273780), (256, 224))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(1000, 273780), (320, 280))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(4000, 273780), (1216, 1064))
+
+        cases = (
+            ('e5_6ocpu_48g', 40, 4000, 1216, 1064),
+            ('jeddah_a1', 40, 1000, 320, 280),
+            ('staging_12g', 10, 750, 256, 224),
+        )
+        for name, tenants, budget, limit_mib, gomemlimit_mib in cases:
+            with self.subTest(profile=name):
+                sizing = odoo_sizing.plan_for_profile(name, tenants=tenants)
+                self.assertEqual(sizing.assumptions.proxy_address_budget, budget)
+                self.assertEqual(sizing.proxy_bytes_per_address, 273780)
+                self.assertEqual(sizing.proxy_mib, limit_mib)
+                self.assertEqual(sizing.proxy_gomemlimit_mib, gomemlimit_mib)
+                self.assertTrue(all(item['holds'] for item in sizing.invariants))
+                variables = odoo_sizing.compose_variables(sizing)
+                self.assertEqual(variables[odoo_sizing.PROXY_MEM_LIMIT_KEY], f'{limit_mib}m')
+                self.assertEqual(variables[odoo_sizing.PROXY_GOMEMLIMIT_KEY], f'{gomemlimit_mib}MiB')
+
+    def test_caddyfile_parse_errors_and_invalid_proxy_inputs(self):
+        bad_caddyfiles = (
+            ('no rate_limit block', 'example.test {\n\trespond 200\n}\n', 'no rate_limit zone'),
+            ('empty rate_limit block', 'rate_limit {\n}\n', 'no rate_limit zone'),
+            ('zone without events', 'rate_limit {\n\tzone z {\n\t\twindow 1m\n\t}\n}\n', 'no events'),
+            ('zone without window', 'rate_limit {\n\tzone z {\n\t\tevents 10\n\t}\n}\n', 'no window'),
+            ('zone with zero events', 'rate_limit {\n\tzone z {\n\t\tevents 0\n\t\twindow 1m\n\t}\n}\n', 'invalid events'),
+            ('zone with non-numeric events', 'rate_limit {\n\tzone z {\n\t\tevents ten\n\t\twindow 1m\n\t}\n}\n', 'invalid events'),
+            ('zone with duplicate events', 'rate_limit {\n\tzone z {\n\t\tevents 10\n\t\tevents 20\n\t\twindow 1m\n\t}\n}\n', 'more than once'),
+            ('unclosed zone', 'rate_limit {\n\tzone z {\n\t\tevents 10\n\t\twindow 1m\n}\n', 'unclosed'),
+        )
+        for label, text, pattern in bad_caddyfiles:
+            with self.subTest(case=label), self.assertRaisesRegex(odoo_sizing.SizingError, pattern):
+                odoo_sizing.parse_rate_zones(text)
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'proxy address budget'):
+            odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(proxy_address_budget=0))
+        with self.assertRaisesRegex(odoo_sizing.SizingError, 'rate_limit zone'):
+            odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(proxy_rate_zones=()))
 
 
 class TestWebAdmission(unittest.TestCase):

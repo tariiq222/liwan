@@ -64,12 +64,11 @@ class LiwanTrackingHistory(models.AbstractModel):
         page = Message.search(domain, order=NEWEST_FIRST, limit=limit, offset=offset)
         return records.env['mail.message'].browse(page.ids), Message.search_count(domain)
 
-    def _liwan_tracked_values(self, message, fields=None):
-        """The elevated tracking values of ``message`` whose field the user may read and, when given, ``fields`` names."""
+    def _liwan_tracked_values(self, message):
+        """The elevated tracking values of ``message`` whose field the user may read."""
         _refuse_elevated(message)
         elevated = self._liwan_elevated_messages().browse(message.id).with_prefetch(message._prefetch_ids)
-        tracked = elevated.tracking_value_ids._filter_has_field_access(message.env)
-        return tracked if fields is None else tracked.filtered(lambda tracking: tracking.field_id.name in fields)
+        return elevated.tracking_value_ids._filter_has_field_access(message.env)
 
     @api.model
     def _liwan_changes(self, message):
@@ -96,7 +95,7 @@ class LiwanTrackingHistory(models.AbstractModel):
                 'at': iso(message.date),
                 'changes': [
                     {**_change(tracking), **_record_ids(tracking)}
-                    for tracking in self._liwan_tracked_values(message, readable)
+                    for tracking in self._liwan_tracked_values(message) if tracking.field_id.name in readable
                 ],
             } for message in messages],
             'total': total,

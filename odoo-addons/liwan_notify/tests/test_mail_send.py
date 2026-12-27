@@ -24,6 +24,7 @@ from odoo.addons.liwan_notify.models.mail_mail import (
 from odoo.addons.liwan_notify.models.mail_send import (
     deliverable_email,
     document_mail_address,
+    same_mail_address,
 )
 
 SENDER = 'no-reply@liwanos.example'
@@ -538,6 +539,14 @@ class TestMailSend(TransactionCase):
             self.assertTrue(deliverable_email(text), text)
         for text in (None, False, '', 'ali@', '@example.com', 'ali', 'a@b@c', 'a@example.com, b@example.com'):
             self.assertFalse(deliverable_email(text), text)
+
+    def test_letter_case_a_name_and_spaces_do_not_make_another_address(self):
+        for text in ('ali@example.com', 'Ali@Example.com', ' ali@example.com ', 'Ali <ali@example.com>'):
+            self.assertTrue(same_mail_address(text, 'ali@example.com'), text)
+        self.assertTrue(same_mail_address(False, ' '))
+        self.assertTrue(same_mail_address(' Not an address', 'not an address'))
+        for text in (None, False, '', 'sara@example.com', 'not an address', 'ali@example.com, sara@example.com'):
+            self.assertFalse(same_mail_address(text, 'ali@example.com'), text)
 
     def test_the_mail_of_a_document_goes_to_its_contact_else_to_its_booked_customer(self):
         booked, present = self.env['res.partner'].create([

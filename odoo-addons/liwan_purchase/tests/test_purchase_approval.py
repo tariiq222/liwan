@@ -294,6 +294,7 @@ class TestPurchaseApproval(LiwanPurchaseApprovalCase):
 
     def test_an_approval_mode_needs_a_published_process(self):
         self.archive_process()
+        self.manage_every_branch(self.manager)
         response = self.api_as(self.manager, 'PATCH', SETTINGS, {'revision': 1, 'order_approval': 'above_threshold', 'order_threshold': 5})
         self.assert_refused(response, 422, 'approval_process_missing', 'order_approval')
         self.assertEqual((self.settings().order_approval, self.settings().revision), ('always', 1))
@@ -301,7 +302,7 @@ class TestPurchaseApproval(LiwanPurchaseApprovalCase):
 
     def test_the_settings_carry_the_process_and_whether_it_can_decide(self):
         body = self.api_as(self.reader, 'GET', SETTINGS).json()
-        self.assertEqual(body['approval'], {'process': {'id': self.process.id, 'name': self.process.name}, 'ready': True})
+        self.assertEqual(body['approval'], {'process': {'id': self.process.id, 'name': self.process.name}, 'ready': True, 'blocked_companies': None})
         self.archive_process()
         self.seed_approval_process([self.approver])
         self.assertTrue(self.api_as(self.reader, 'GET', SETTINGS).json()['approval']['ready'])

@@ -10,6 +10,9 @@ on the Subscriptions side.
 from odoo import Command, fields, models
 from odoo.exceptions import AccessError, UserError
 
+from .subscription import BILLING_CRON
+from odoo.addons.liwan_subscriptions.models.subscription_billing import APPLIED
+
 SUBSCRIPTION_MOVE = 'out_invoice'
 PAID_STATES = ('in_process', 'paid')
 SETTLED_STATES = ('paid', 'in_payment')
@@ -231,10 +234,12 @@ class AccountMove(models.Model):
 
     def _liwan_report_settled(self):
         """Report this invoice paid, then refunded when its credit notes were paid back in money before the payment
-        counted: Subscriptions ignores the refund of a charge that is not paid."""
+        counted: Subscriptions ignores the refund of a charge that is not paid. The first report asks for the hourly run,
+        which mails the invoice to the customer: no PDF is made here, under the subscription's lock."""
         self.ensure_one()
         Subscription = self.env['liwan.subscription']
-        Subscription._liwan_report_invoice_paid(self.id)
+        if Subscription._liwan_report_invoice_paid(self.id) == APPLIED:
+            self.env.ref(BILLING_CRON)._trigger()
         if any(note._liwan_refunded_invoice() for note in self.reversal_move_ids):
             Subscription._liwan_report_invoice_refunded(self.id)
 

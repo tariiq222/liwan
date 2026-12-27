@@ -48,6 +48,12 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         ended = self.events(subscription)[-1]['data']
         self.assertEqual(shape_problems(ended, self.fixture('subscription.ended')['data']), [])
 
+    def test_the_snapshot_with_an_address_has_the_shape_of_the_fixture_that_carries_one(self):
+        subscription = self.make_dressed(cycle='yearly', workspace_slug='rowad')
+        subscription._liwan_edit({'admin_name': 'Mona'}, 'handover')
+        updated = self.events(subscription)[-1]['data']
+        self.assertEqual(shape_problems(updated, self.fixture('subscription.updated')['data']), [])
+
     def test_the_customer_portal_address_comes_from_the_hook(self):
         self.patch(type(self.env['liwan.subscription']), '_liwan_customer_portal_url', lambda record: 'https://billing.example.sa/t/abc')
         subscription = self.make()

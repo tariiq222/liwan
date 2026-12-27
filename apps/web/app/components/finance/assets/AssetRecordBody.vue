@@ -54,6 +54,7 @@ const { t } = useI18n()
       v-if="record.editing && record.actions?.can('edit')"
       :record-id="record.asset.id"
       :initial="assetDraftFromRecord(record.asset)"
+      :initial-partner="record.asset.partner"
       :bill-linked="record.asset.bill_linked"
       :back-to="record.backTo"
       @saved="record.editing = false"

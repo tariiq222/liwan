@@ -10,7 +10,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     msw: { handlers: { api: [feedbackConfig(true), feedbackAccepted] } },
-    ...storyContext('apps/web/app/pages/account/feedback.vue:16', 'نموذج ملاحظة أو مشكلة إلى فريق المنتج: النوع والعنوان والتفاصيل بعدّاد، والإرسال معطّل حتى يكتمل. بعد الإرسال يحلّ الرد محل النموذج: رقم الطلب ورابط المتابعة ونص «ماذا بعد؟».'),
+    ...storyContext('apps/web/app/pages/account/feedback.vue:22', 'نموذج طلب دعم فني إلى فريق المنتج: النوع والعنوان والتفاصيل بعدّاد، والإرسال معطّل حتى يكتمل. بعد الإرسال يحلّ الرد محل النموذج: رقم الطلب ورابط المتابعة ونص «ماذا بعد؟».'),
   },
 } satisfies Meta<typeof FeedbackForm>
 export default meta

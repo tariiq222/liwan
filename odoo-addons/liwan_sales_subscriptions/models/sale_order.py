@@ -5,9 +5,10 @@ from odoo import api, fields, models
 
 from odoo.addons.liwan_subscriptions.models.periods import CYCLES
 
-# The workspace administrator, kept on the order only until the subscription holds them or the order is cancelled.
 ADMIN_FIELDS = ('liwan_subscription_admin_name', 'liwan_subscription_admin_login')
-TERMS_FIELDS = ('liwan_subscription_cycle', 'liwan_founding_ends_on', *ADMIN_FIELDS)
+# The workspace administrator and address, kept on the order only until the subscription holds them or the order is cancelled.
+WORKSPACE_FIELDS = (*ADMIN_FIELDS, 'liwan_subscription_workspace_slug')
+TERMS_FIELDS = ('liwan_subscription_cycle', 'liwan_founding_ends_on', *WORKSPACE_FIELDS)
 
 
 class SaleOrder(models.Model):
@@ -18,6 +19,7 @@ class SaleOrder(models.Model):
     liwan_founding_ends_on = fields.Date(copy=False, readonly=True)
     liwan_subscription_admin_name = fields.Char(copy=False, readonly=True)
     liwan_subscription_admin_login = fields.Char(copy=False, readonly=True)
+    liwan_subscription_workspace_slug = fields.Char(copy=False, readonly=True)
     # The subscription this order opened and is the contract of.
     liwan_subscription_id = fields.Many2one('liwan.subscription', copy=False, readonly=True, ondelete='restrict')
     # Whether the subscription ended free and unbilled. Computed elevated: a salesperson may not read Subscriptions.
@@ -49,9 +51,9 @@ class SaleOrder(models.Model):
         return actions
 
     def _action_cancel(self):
-        """A cancelled or declined quotation keeps no personal data of the administrator it named."""
+        """A cancelled or declined quotation keeps neither the administrator it named nor the address."""
         result = super()._action_cancel()
-        self.filtered(lambda order: any(order[name] for name in ADMIN_FIELDS)).write(dict.fromkeys(ADMIN_FIELDS, False))
+        self.filtered(lambda order: any(order[name] for name in WORKSPACE_FIELDS)).write(dict.fromkeys(WORKSPACE_FIELDS, False))
         return result
 
     @api.depends(

@@ -3668,6 +3668,34 @@
       "handler": "get_status",
       "no_capability_reason": null
     },
+    "GET /api/v1/healthcare/branch-strictness": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "get_healthcare_strictness",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/healthcare/records/branch-strictness": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "get_records_strictness",
+      "no_capability_reason": null
+    },
     "GET /api/v1/helpdesk/intakes": {
       "addon": "liwan_helpdesk",
       "auth": "user",
@@ -5903,6 +5931,20 @@
       "handler": "list_conversations",
       "no_capability_reason": null
     },
+    "GET /api/v1/inbox/conversations/counts": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.conversations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "conversation_counts",
+      "no_capability_reason": null
+    },
     "GET /api/v1/inbox/conversations/export.csv": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -6352,6 +6394,18 @@
       "handler": "pull_subscriptions",
       "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with."
     },
+    "GET /api/v1/integration/subscriptions/{subscription_id}/logo": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_logo",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the re-encoded logo of one subscription's customer, for the workspace the control plane founds."
+    },
     "GET /api/v1/integrations/communication-settings": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -6454,7 +6508,7 @@
       "addon": "liwan_integrations_sa",
       "auth": "user",
       "capability_keys": [
-        "integrations.read"
+        "integrations.manage"
       ],
       "capability_match": "all",
       "capability_source": "decorator",
@@ -6462,6 +6516,20 @@
         "integrations.enabled"
       ],
       "handler": "list_binding_options",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/key-scopes/{scope}/customer-options": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_customer_options",
       "no_capability_reason": null
     },
     "GET /api/v1/integrations/keys": {
@@ -6714,6 +6782,20 @@
         "inventory.enabled"
       ],
       "handler": "get_picking",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/products/pick": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "pick_products",
       "no_capability_reason": null
     },
     "GET /api/v1/inventory/scraps": {
@@ -9960,6 +10042,34 @@
         "finance.enabled"
       ],
       "handler": "patch_tax",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/healthcare/branch-strictness": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "patch_healthcare_strictness",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/healthcare/records/branch-strictness": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "patch_records_strictness",
       "no_capability_reason": null
     },
     "PATCH /api/v1/helpdesk/intakes/{intake_id}": {
@@ -13865,6 +13975,20 @@
         "finance.enabled"
       ],
       "handler": "reset_invoice_to_draft",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/invoices/{invoice_id}/send": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "send_invoice",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/invoices/{invoice_id}/zatca/retry": {

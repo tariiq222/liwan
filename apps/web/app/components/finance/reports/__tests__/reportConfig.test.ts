@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { REPORT_SLUGS, REPORTS, reportCurrency, reportSlug, type LoadedReport } from '../reportConfig'
+import { REPORT_SLUGS, REPORTS, firstAllowedReport, reportCurrency, reportSlug, type LoadedReport } from '../reportConfig'
 
 describe('the report config', () => {
   it('knows the thirteen reports and refuses any other slug', () => {
@@ -74,4 +74,13 @@ describe('the report config', () => {
     expect(REPORTS['vat-return'].schema.parse(vatReturn)).toEqual({ slug: 'vat-return', data: vatReturn })
     expect(() => REPORTS['vat-return'].schema.parse({ ...vatReturn, filed: true })).toThrow()
   })
+})
+
+
+it('skips disabled tenant sections when choosing the report landing page', () => {
+  const can = (capability: string) => ['finance.analytic.read', 'finance.budgets.read', 'finance.zakat.read'].includes(capability)
+  expect(firstAllowedReport(can, {})).toBe('analytic')
+  expect(firstAllowedReport(can, { 'finance.analytic': false })).toBe('zakat-base')
+  const budgetsOnly = (capability: string) => capability === 'finance.budgets.read'
+  expect(firstAllowedReport(budgetsOnly, { 'finance.budgets': false })).toBeNull()
 })

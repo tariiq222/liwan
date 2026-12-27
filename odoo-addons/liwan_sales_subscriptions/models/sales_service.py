@@ -5,11 +5,6 @@ from odoo.exceptions import LockError
 from .sale_order import TERMS_FIELDS
 from odoo.addons.liwan_sales.models.sales_service import QUIET
 from odoo.addons.liwan_subscriptions.models.errors import conflict, invalid
-from odoo.addons.liwan_subscriptions.models.subscription import (
-    NAME_MAX,
-    clean_login,
-    clean_text,
-)
 
 
 class LiwanSalesService(models.AbstractModel):
@@ -17,15 +12,15 @@ class LiwanSalesService(models.AbstractModel):
 
     @api.model
     def _liwan_set_subscription_terms(self, order_id, values):
-        """Write the subscription terms ``values`` (``cycle``, ``founding_ends_on``, ``admin_name``, ``admin_login``, parsed)
-        on the caller's draft ``order_id``, once they could open: 422 otherwise, and nothing is saved."""
+        """Write the subscription terms ``values`` (``cycle``, ``founding_ends_on``, ``admin_name``, ``admin_login``,
+        ``workspace_slug``, parsed) on the caller's draft ``order_id``, once they could open: 422 otherwise, and nothing is saved."""
         order = self._liwan_writable(order_id, 'edit')
         if values['founding_ends_on'] < self.env['liwan.subscription']._liwan_today(order.company_id):
             invalid('founding_ends_on', 'the first billing day is not before today')
+        workspace = self.env['liwan.subscription']._liwan_clean_workspace_terms(values)
         order.with_context(**QUIET).write({
             'liwan_subscription_cycle': values['cycle'], 'liwan_founding_ends_on': values['founding_ends_on'],
-            'liwan_subscription_admin_name': clean_text(values['admin_name'], 'admin_name', NAME_MAX, required=True),
-            'liwan_subscription_admin_login': clean_login(values['admin_login']),
+            **{f'liwan_subscription_{name}': value for name, value in workspace.items()},
         })
         order._liwan_check_subscription(order.user_id, needs_lines=False)
         return order

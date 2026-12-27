@@ -15,11 +15,24 @@ SNAPSHOT_PERSONAL = {
         'phone': None, 'email': None, 'logo_url': None,
     },
     'admin': {'name': 'Erased', 'login': 'erased'},
+    'workspace_slug': None,
     'customer_portal_url': None,
 }
 SCOPE_READ, SCOPE_DELIVERY_WRITE, SCOPE_USAGE_WRITE = (
     'subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write',
 )
+
+
+class LiwanSubscriptionsIntegrationEvent(models.Model):
+    _inherit = 'liwan.integration.event'
+
+    @api.model
+    def _liwan_check_personal(self, definition, data, partners):
+        """A snapshot leaves ``workspace_slug`` out when no address was chosen: then there is nothing of it to declare."""
+        if definition['type'] in EVENT_TYPES and 'workspace_slug' not in data:
+            personal = {key: value for key, value in definition['personal'].items() if key != 'workspace_slug'}
+            definition = {**definition, 'personal': personal}
+        return super()._liwan_check_personal(definition, data, partners)
 
 
 class LiwanSubscriptionsIntegrationRegistry(models.AbstractModel):

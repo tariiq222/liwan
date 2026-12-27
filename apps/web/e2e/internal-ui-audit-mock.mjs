@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import http from 'node:http'
+import { searchFolded } from '../app/utils/searchFold.ts'
 import { projectsPreviewData } from './projects-ui-preview-data.mjs'
 import { pmoPreviewData } from './pmo-ui-preview-data.mjs'
 import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-data.mjs'
 import { hrPayrollPreviewWrite } from './hr-payroll-ui-preview-data.mjs'
 import { financeGapsPreview } from './finance-documents-ui-preview-data.mjs'
-import { capabilitiesForRequest, featuresOffForRequest, opsDeskForRequest } from './mock-capabilities.mjs'
+import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
 import { hrInsurancePreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
 import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
@@ -716,18 +717,18 @@ async function handle(req, res) {
       const closedPlatform = platform && off.length
         ? { ...platform, readable_features: without(platform.readable_features), writable_features: without(platform.writable_features) }
         : platform
-      // `mock_caps=ops_desk` also switches on the three staff applications the audit photographs, for that request only.
-      const opsDesk = opsDeskForRequest(cookie)
-      const staffFeatures = opsDesk ? Object.fromEntries(opsDesk.features.map(feature => [feature, true])) : {}
-      const staffPlatform = closedPlatform && opsDesk
+      // An opt-in `mock_caps` grant also switches on its applications, for that request only.
+      const grant = optInGrantForRequest(cookie)
+      const grantFeatures = grant ? Object.fromEntries(grant.features.map(feature => [feature, true])) : {}
+      const grantPlatform = closedPlatform && grant
         ? {
             ...closedPlatform,
-            readable_features: [...new Set([...closedPlatform.readable_features, ...Object.keys(staffFeatures)])],
-            writable_features: [...new Set([...closedPlatform.writable_features, ...Object.keys(staffFeatures)])],
+            readable_features: [...new Set([...closedPlatform.readable_features, ...Object.keys(grantFeatures)])],
+            writable_features: [...new Set([...closedPlatform.writable_features, ...Object.keys(grantFeatures)])],
           }
         : closedPlatform
-      const withStaff = { ...base, entitlements: { ...base.entitlements, ...staffFeatures }, modules: opsDesk ? [...base.modules, 'liwan_operations', 'liwan_helpdesk', 'liwan_appointments'] : base.modules }
-      return json(res, 200, { ...withStaff, ...(noPolicy ? {} : { platform: staffPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
+      return json(res, 200, { ...withGrant, ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)
@@ -850,7 +851,15 @@ async function handle(req, res) {
   }
   if (method === 'GET' && path === '/api/v1/projects') {
     if (url.searchParams.get('minimal') === '1') {
-      return json(res, 200, PROJECTS.map(p => ({ id: p.id, name: p.name })))
+      const q = (url.searchParams.get('q') ?? '').trim()
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? 200) || 200, 200)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const items = PROJECTS
+        .filter(p => projectMatchesFilters(p, url.searchParams) && searchFolded(p.name, q))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+        .slice(offset, offset + limit)
+        .map(p => ({ id: p.id, name: p.name }))
+      return json(res, 200, items)
     }
     // charter_review=1 is the sponsor's "waiting for me" list: charters submitted and reviewable by the caller.
     const items = url.searchParams.get('charter_review') === '1'

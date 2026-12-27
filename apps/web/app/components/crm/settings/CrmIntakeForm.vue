@@ -146,7 +146,7 @@ async function submit() {
           <USelect :id="fieldId('source_id')" :model-value="draft.sourceId ?? undefined" :items="sourceItems" :loading="sources.isLoading.value" :placeholder="t('crm.settings.intakes.form.chooseSource')" class="w-full" :disabled="busy" data-testid="crm-intake-source" @update:model-value="value => { draft.sourceId = typeof value === 'number' ? value : null }" />
         </UFormField>
         <UFormField :label="t('crm.settings.intakes.form.owner')" :description="(ownerLocked && supportReason) || t('crm.settings.intakes.form.ownerHint')" name="user_id" :error="fieldErrors.user_id">
-          <SharedPersonPicker :id="fieldId('user_id')" :model-value="draft.userId" value-key="user_id" :known="knownOwner" :disabled="busy || ownerLocked" :aria-label="t('crm.settings.intakes.form.owner')" @update:model-value="value => { draft.userId = typeof value === 'number' ? value : null }" />
+          <SharedPersonPicker :id="fieldId('user_id')" :model-value="draft.userId" value-key="user_id" endpoint="/api/v1/crm/agents" :known="knownOwner" :disabled="busy || ownerLocked" :aria-label="t('crm.settings.intakes.form.owner')" @update:model-value="value => { draft.userId = typeof value === 'number' ? value : null }" />
         </UFormField>
         <SharedSettingRow v-if="base?.team_name || base?.tags.length" :label="t('crm.settings.intakes.form.assigned')">
           <span class="text-sm text-highlighted" data-testid="crm-intake-assigned">{{ [base?.team_name, ...(base?.tags.map(tag => tag.name) ?? [])].filter(Boolean).join(t('crm.settings.intakes.separator')) }}</span>

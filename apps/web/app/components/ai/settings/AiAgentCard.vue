@@ -11,6 +11,8 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ agent: AiAgentSetting; roles: RoleSummary[] | null; reloadAgents: () => Promise<AiAgentSettings> }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutateAsync: saveAgent } = useSaveAiAgent()
@@ -21,23 +23,28 @@ const read = (agent: AiAgentSetting): Draft => ({
   tools: Object.fromEntries(agent.tools.map(tool => [tool.name, tool.mode])),
 })
 const current = (agents: AiAgentSettings) => agents.items.find(item => item.key === props.agent.key) ?? props.agent
+const editable = computed(() => canWrite.value && !(supportLocked.value && props.agent.memory_fixed))
 const { draft, state, save, revert, reload } = useSettingsForm<AiAgentSetting, Draft>({
   source: () => props.agent,
   read,
   save: async (values, latest) => {
     // A locked save sends the memory alone: the server judges every tool and role again.
+    // Agents with fixed memory (such as `ai_help`) reject `memory` in PATCH payloads, so omit it whenever
+    // `memory_fixed` is true (and return early if support-locked leaves no editable fields).
     // Roles are sent only when changed: a manager without the role catalog, or an agent kept on a role archived since,
     // still saves its other choices.
-    const { role_ids: roleIds, ...rest } = values
+    if (!editable.value) return latest
+    const { role_ids: roleIds, memory, ...withoutRolesAndMemory } = values
     const rolesChanged = JSON.stringify([...roleIds].sort()) !== JSON.stringify([...props.agent.role_ids].sort())
-    const changes = supportLocked.value ? { memory: values.memory } : props.roles !== null && rolesChanged ? values : rest
+    const base = props.agent.memory_fixed ? withoutRolesAndMemory : { ...withoutRolesAndMemory, memory }
+    const changes = supportLocked.value ? { memory } : (props.roles !== null && rolesChanged ? { ...base, role_ids: roleIds } : base)
     const saved = await saveAgent({ key: props.agent.key, patch: { ...changes, revision: latest.revision } })
     toast.add({ title: t('ai.settings.saved'), color: 'success' })
     return current(saved)
   },
   reload: async () => current(await props.reloadAgents()),
 })
-const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
+const locked = computed(() => !canWrite.value || !hydrated.value || state.value.saving || state.value.reloading)
 // Everything but the memory decides who the agent serves and what waits for an approval.
 const approvalLocked = computed(() => locked.value || supportLocked.value)
 const text = (value: { ar: string; en: string }) => (locale.value === 'en' ? value.en : value.ar)
@@ -48,7 +55,7 @@ const toolDisabled = (kind: string) => approvalLocked.value || !draft.value.enab
 </script>
 
 <template>
-  <SharedSettingsCard :id="`agent-${agent.key}`" v-bind="state" :title="text(agent.name)" :description="text(agent.description)" :can-edit="true" :data-testid="`ai-agent-${agent.key}`" @save="save" @revert="revert" @reload="reload">
+  <SharedSettingsCard :id="`agent-${agent.key}`" v-bind="state" :title="text(agent.name)" :description="text(agent.description)" :can-edit="editable" :data-testid="`ai-agent-${agent.key}`" @save="save" @revert="revert" @reload="reload">
     <SharedSettingRow :label="t('ai.settings.agents.enabled')" :name="`${agent.key}-enabled`" :disabled-reason="supportReason">
       <USwitch v-model="draft.enabled" :disabled="approvalLocked" :aria-label="t('ai.settings.agents.enabled')" />
     </SharedSettingRow>

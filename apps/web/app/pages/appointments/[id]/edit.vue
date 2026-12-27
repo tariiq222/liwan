@@ -12,7 +12,7 @@ const route = useRoute()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
-const canManage = computed(() => can('appointments.bookings.manage'))
+const canManage = computed(() => can('appointments.bookings.write'))
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null

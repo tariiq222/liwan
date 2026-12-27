@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { SalesSubscriptionProblemReasonSchema } from '@liwan/contracts'
 import { ApiError } from '../../useApi'
-import { isSalesDiscountAboveLimit, salesFieldRef, salesFormField, salesInvoiceErrorKey, salesInvoiceField, salesRefundErrorKey, salesRefundField, salesRefusalKey, salesRefusalParams } from '../salesErrors'
+import { isSalesDiscountAboveLimit, salesFieldRef, salesFormField, salesInvoiceErrorKey, salesInvoiceField, salesRefundErrorKey, salesRefundField, salesRefusalKey, salesRefusalParams, salesSubscriptionErrorKey, salesSubscriptionField, salesSubscriptionProblemReason } from '../salesErrors'
 
 describe('salesFormField', () => {
   it('reads a header field and a line field of a 422', () => {
@@ -90,5 +91,40 @@ describe('salesInvoiceErrorKey', () => {
     expect(salesInvoiceField(new ApiError(422, 'invalid', 'bad', 'customer_id'))).toBeNull()
     expect(salesInvoiceErrorKey(new ApiError(500, 'internal', 'no'))).toBeNull()
     expect(salesInvoiceErrorKey(new ApiError(403, 'forbidden', 'no'))).toBeNull()
+  })
+})
+
+describe('salesSubscriptionErrorKey and subscription action refusals', () => {
+  it('maps every contract refusal reason on 422 invalid and subscription_not_opened', () => {
+    for (const reason of SalesSubscriptionProblemReasonSchema.options) {
+      const invalid = new ApiError(422, 'invalid', 'raw english', undefined, { reason })
+      const held = new ApiError(422, 'subscription_not_opened', 'raw english', undefined, { reason })
+      expect(salesSubscriptionProblemReason(invalid)).toBe(reason)
+      expect(salesSubscriptionProblemReason(held)).toBe(reason)
+      expect(salesSubscriptionErrorKey(invalid)).toBe(`sales.subscription.reasons.${reason}`)
+      expect(salesSubscriptionErrorKey(held)).toBe(`sales.subscription.reasons.${reason}`)
+      expect(salesRefusalKey(invalid)).toBe(`sales.subscription.reasons.${reason}`)
+      expect(salesRefusalKey(held)).toBe(`sales.subscription.reasons.${reason}`)
+    }
+  })
+
+  it('maps being_confirmed on 409 conflict and fallback subscription_not_opened without a known reason', () => {
+    const raced = new ApiError(409, 'conflict', 'raw english', undefined, { reason: 'being_confirmed' })
+    expect(salesRefusalKey(raced)).toBe('sales.subscription.errors.beingConfirmed')
+    expect(salesSubscriptionErrorKey(raced)).toBe('sales.subscription.errors.beingConfirmed')
+
+    const unknownHeld = new ApiError(422, 'subscription_not_opened', 'raw english', undefined, { reason: 'refused' })
+    expect(salesRefusalKey(unknownHeld)).toBe('sales.subscription.errors.notOpened')
+    expect(salesSubscriptionErrorKey(unknownHeld)).toBe('sales.subscription.errors.notOpened')
+  })
+
+  it('maps 422 field refusals of the subscription terms form', () => {
+    for (const field of ['cycle', 'founding_ends_on', 'admin_name', 'admin_login', 'workspace_slug'] as const) {
+      const error = new ApiError(422, 'invalid', 'raw english', field)
+      expect(salesSubscriptionField(error)).toBe(field)
+      expect(salesSubscriptionErrorKey(error)).toBe(`sales.subscription.errors.${field}`)
+    }
+    expect(salesSubscriptionField(new ApiError(422, 'invalid', 'bad', 'customer_id'))).toBeNull()
+    expect(salesSubscriptionField(new ApiError(409, 'conflict', 'no', 'founding_ends_on'))).toBeNull()
   })
 })

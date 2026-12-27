@@ -12,16 +12,15 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
-// The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
-// read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
+// The visitor's address. It is trusted because the edge derives it from the connection and writes it on every request (deploy/stack/Caddyfile):
+// a client's own copy is refused there, and here anything but one plain address is. The web server gets it on every hop, to key its budgets
+// and to sign it for the control plane; Odoo gets it on the integration namespace alone, and the common host on the routes that take one.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation, the
-// workspace-deletion steps and a demo workspace's entry and quote request (the web server signs the address for the control plane), and the
-// payment return (the web server keys its own budget on it).
+/** One plain IP address. Node joins repeated header lines with a comma, so two copies never pass; an IPv6 zone is free text of any length. */
+const isVisitorAddress = value => typeof value === 'string' && isIP(value) !== 0 && !value.includes('%')
 const paymentCallbackApi = '/api/commercial/payment-callback'
 const demoEnterApi = '/api/commercial/demo/enter'
 const demoQuoteApi = '/api/commercial/demo/quote'
-const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw', demoEnterApi, demoQuoteApi])
 // The integration namespace (singular; `/api/v1/integrations/` is the session settings API). Its callers are servers and browsers on
 // other origins holding a publishable key: they send `Authorization: Bearer <key>` and no cookie, and the edge sets the visitor address.
 const INTEGRATION_PREFIX = '/api/v1/integration/'
@@ -54,11 +53,13 @@ const resemblesExportDownload = rawUrl => resolvedPaths(rawUrl).some(path => /^\
 /** One `Authorization` header (a repeated one is dropped, as its joined value never matches) of the bearer shape an integration key has. */
 export const isIntegrationBearer = req => typeof req.headers.authorization === 'string' && integrationBearer.test(req.headers.authorization) &&
   (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'authorization').length <= 1
-const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0]) || isIntegrationApiRequest(url)
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
+const SIGN_IN_ROUTE = '/web/session/authenticate'
+const SIGN_OUT_ROUTE = '/web/session/destroy'
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
-export const ODOO_SESSION_ROUTES = ['/web/session/authenticate', '/web/session/destroy']
-const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
+export const ODOO_SESSION_ROUTES = [SIGN_IN_ROUTE, SIGN_OUT_ROUTE]
+// `X_Liwan_...` too: a CGI-style reader folds `_` into `-` and would take it for the real header.
+export const forbidden = /^(x-odoo-|x-openerp-|x[-_]liwan[-_]|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
 const browserHeaders = new Set(['x-liwan-csrf'])
 // The UI language the web proxy forwards on its trusted hop; any other value, or any other sender, is refused.
@@ -70,18 +71,36 @@ const EXPECTED_ID_HEADERS = new Set(['x-liwan-expected-user-id', 'x-liwan-expect
 const expectedId = value => typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value) && Number(value) <= Number.MAX_SAFE_INTEGER
 // The browser holds the session and device cookies under the `__Host-` prefix (Secure, Path=/, no Domain), which no
 // sibling or parent domain can set. The hops behind the guard keep Odoo's own names, so the guard is the one place
-// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read.
+// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read. So is a look-alike
+// of either spelling: the cookie parsers of Odoo and Nuxt trim a name (Odoo's a no-break space too) and would read it as the real cookie.
 const HOST_PREFIX = '__Host-'
-const sessionCookieName = 'session_id='
+export const sessionCookieName = 'session_id='
 const deviceCookieName = 'liwan_device='
 const guardedCookie = value => value.startsWith(sessionCookieName) || value.startsWith(deviceCookieName)
-/** The cookies one hop receives: a trusted hop's as they are, a browser's with the prefixed pairs under Odoo's names and no unprefixed one. */
-export function hopCookies(header, internal) {
-  const cookies = (header ?? '').split(';').map(value => value.trim()).filter(Boolean)
-  if (internal) return cookies
-  return cookies.filter(value => !guardedCookie(value))
-    .map(value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length)) ? value.slice(HOST_PREFIX.length) : value)
+const hostCookie = value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length))
+/** Whether a browser's pair may not pass: its name is a guarded one, prefixed or not, once every character outside a plain name is ignored, and is not spelled exactly with the prefix. */
+const plantedCookie = value => {
+  const canonical = `${value.split('=')[0].replace(/[^\w-]/g, '')}=`
+  return !hostCookie(value) && (guardedCookie(canonical) || hostCookie(canonical))
 }
+// Before a name only the separator's blanks go: `trim()` would also drop a no-break space there and make the name an exact `__Host-` one.
+const trimPair = value => value.replace(/^[ \t]+/, '').trimEnd()
+/** The cookies one hop receives: a trusted hop's as they are, a browser's with the exact prefixed pairs under Odoo's names and no planted one. */
+export function hopCookies(header, internal) {
+  const cookies = (header ?? '').split(';').map(trimPair).filter(Boolean)
+  if (internal) return cookies
+  return cookies.filter(value => !plantedCookie(value))
+    .map(value => hostCookie(value) ? value.slice(HOST_PREFIX.length) : value)
+}
+/** The session pairs among one hop's cookies. More than one is ambiguous: neither guard picks between them. */
+export const sessionPairs = cookies => cookies.filter(value => value.startsWith(sessionCookieName))
+/** The device pair among one hop's cookies, or null unless there is exactly one and it is well formed. */
+export function devicePair(cookies) {
+  const devices = cookies.filter(value => value.startsWith(deviceCookieName))
+  return devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length)) ? devices[0] : null
+}
+/** The cookie header of a hop to Odoo: the session and device pairs alone. Odoo's parser reads a quoted value across `;`, so any other pair could hide them. */
+export const odooCookieHeader = (session, device) => [session, device].filter(Boolean).join('; ')
 /** One Set-Cookie of a guarded name as a browser must hold it: the `__Host-` name with the attributes that prefix
  * requires and the lifetime the cookie came with. Any other cookie passes unchanged. */
 export function hostPrefixedCookie(cookie) {
@@ -142,7 +161,7 @@ export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() 
 }
 /**
  * The prospect origin belongs to no tenant. Only the listed public flows and built assets reach Nuxt.
- * Caddy sets the visitor address on the routes that need it, from the socket peer. The guard is on the private network.
+ * Of the visitor address the edge sets on every request, only the routes that take one see it. The guard is on the private network.
  */
 // "Find my workspace" (the page, the common host's /login that leads to it, its relay, which needs the visitor address, and the
 // widget settings the page reads, which need none).
@@ -174,23 +193,22 @@ export function prospectPlan(req, prospectHost, token) {
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   const demo = publicDemoApi.test(url.pathname)
-  const siteForm = demo || url.pathname === publicContactApi
-  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (siteForm && method === 'POST')
+  // A site form's preflight takes no address, its POST does.
+  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || ((demo || url.pathname === publicContactApi) && method === 'POST')
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) {
     if (!forbidden.test(key)) continue
     // Forwarding headers are dropped silently (owner decision 2026-12-08: TLS-inspection proxies add them).
     if (forwardingHeader.test(key)) { delete headers[key]; continue }
-    // Any other routing header the edge did not set for this route is a forgery: refused.
-    // A site form's preflight needs no address: one that arrives with it is dropped with the rest.
-    if (!browserHeaders.has(key) && !((addressed || siteForm) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    // The visitor address is dropped here and set again below on the routes that take one. Any other routing header is a forgery: refused.
+    if (!browserHeaders.has(key) && key !== CLIENT_ADDRESS_HEADER) throw Error('forbidden_header')
     delete headers[key]
   }
   if ((demo || url.pathname === humanCheckApi) && url.search) throw Error('forbidden_route')
   if (addressed) {
     const ip = req.headers[CLIENT_ADDRESS_HEADER]
     // The payment return names its attempt in the query; the other addressed routes take none.
-    if ((url.search && url.pathname !== paymentCallbackApi) || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
+    if ((url.search && url.pathname !== paymentCallbackApi) || !isVisitorAddress(ip)) throw Error('forbidden_route')
     headers[CLIENT_ADDRESS_HEADER] = ip
   }
   delete headers.authorization
@@ -396,14 +414,14 @@ export function requestPlan(req, registry, token, codec) {
   for (const name of Object.keys(req.headers)) {
     // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
     if (forwardingHeader.test(name)) continue
-    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && clientAddressRoute(req.url) && isIP(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
+    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && isVisitorAddress(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
   }
   if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
   if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
   const integration = isIntegrationApiRequest(req.url)
   if (!integration && resemblesIntegrationApi(req.url)) throw Error('invalid_path')
   // The edge always sets the visitor address on this namespace; a request without one lost it to a Connection-header nomination, so it is refused. The trusted hop's is optional.
-  if (integration && !internal && !isIP(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
+  if (integration && !internal && !isVisitorAddress(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
   const url = new URL(req.url, 'http://boundary.invalid')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   if (url.pathname === '/websocket') {
@@ -426,7 +444,7 @@ export function requestPlan(req, registry, token, codec) {
   if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
   // The namespace never takes a cookie: a stale session cookie on it neither throws nor reaches a hop.
   const cookies = integration ? [] : hopCookies(headers.cookie, internal)
-  const sessions = cookies.filter(v => v.startsWith(sessionCookieName))
+  const sessions = sessionPairs(cookies)
   let rawSid = null
   let clearSession = false
   if (sessions.length) {
@@ -457,12 +475,10 @@ export function requestPlan(req, registry, token, codec) {
     || (method === 'DELETE' && url.pathname === forgetPath))
   // The one-time link into a demo workspace signs in on both hops at once, so its answer carries the device cookie too.
   const writeDevice = exact && method === 'POST' && ([devicePath, verifyPath].includes(url.pathname) || (demo && !internal && url.pathname === demoEnterApi))
-  const devices = cookies.filter(value => value.startsWith(deviceCookieName))
-  const device = readDevice && devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length))
-    ? devices[0] : null
+  const device = readDevice ? devicePair(cookies) : null
   // Keep the signed envelope on the Nuxt hop; unwrap ONLY at the Odoo hop.
   if (odoo) {
-    headers.cookie = [rawSid && `${sessionCookieName}${rawSid}`, device].filter(Boolean).join('; ')
+    headers.cookie = odooCookieHeader(rawSid && `${sessionCookieName}${rawSid}`, device)
   } else {
     headers.cookie = cookies.filter(value =>
       !(clearSession && value.startsWith(sessionCookieName)) && (device || !value.startsWith(deviceCookieName))).join('; ')
@@ -470,18 +486,24 @@ export function requestPlan(req, registry, token, codec) {
   }
   if (integration) delete headers.cookie
   headers.host = odoo ? tenant.database : host
-  if ((!odoo || integration) && clientAddressRoute(req.url) && isIP(req.headers[CLIENT_ADDRESS_HEADER])) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
+  // Validated above. Of the hops to Odoo only the integration namespace reads it, for its per-client limit.
+  if ((!odoo || integration) && req.headers[CLIENT_ADDRESS_HEADER] !== undefined) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
   if (!odoo) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
   }
-  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn: Boolean(rawSid), headers, path: url.pathname + url.search, clearSession, writeDevice }
+  const signedIn = Boolean(rawSid)
+  // Odoo answers any request with a session of its own, an anonymous one too. Only a request that already held a session, or the
+  // trusted hop's sign-in on its exact target, gets it sealed: an anonymous visitor cannot collect envelopes.
+  const sealSession = signedIn || (internal && method === 'POST' && req.url === SIGN_IN_ROUTE)
+  const signOut = odoo && url.pathname === SIGN_OUT_ROUTE
+  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn, sealSession, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice }
 }
-/** The Set-Cookie list of one reply: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
-function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = false, internal = false } = {}) {
+/** The Set-Cookie list of the reply to one planned request: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
+function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice, sealSession, signOut }) {
   const prefix = internal ? '' : HOST_PREFIX
-  const deviceCount = (cookies ?? []).filter(cookie => cookie.startsWith(deviceCookieName)).length
-  return (cookies ?? []).map(cookie => {
+  const deviceCount = cookies.filter(cookie => cookie.startsWith(deviceCookieName)).length
+  return cookies.map(cookie => {
     const first = cookie.split(';')[0]
     if (first.startsWith(deviceCookieName)) {
       if (!writeDevice || deviceCount !== 1) return null
@@ -494,8 +516,9 @@ function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = 
     if (!odoo && !session) return cookie
     if (!session) return null // no unreviewed Odoo cookie scope
     const value = first.slice(sessionCookieName.length)
-    if (!value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
-    if (odoo) return sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant))
+    // Sign-out answers with a fresh anonymous session: the caller only loses the one it had.
+    if (signOut || !value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
+    if (odoo) return sealSession ? sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant)) : null
     // The web server relays the envelope this guard sealed on its Odoo hop; anything else it sets under that name is not a session.
     try { codec.open(value, tenant) } catch { return null }
     return sessionCookie(prefix, value, sessionTtl(tenant))
@@ -586,7 +609,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
   }
   /** A reply's headers with its cookies as the caller must hold them. */
   const browserReplyHeaders = (headers, p) => headers['set-cookie']
-    ? { ...headers, 'set-cookie': cookiesForBrowser(headers['set-cookie'], codec, p.tenant, p) } : { ...headers }
+    ? { ...headers, 'set-cookie': cookiesForBrowser(headers['set-cookie'], codec, p) } : { ...headers }
   const refuse = (req, res, error) => {
     auditRefusal(req, error)
     const refusal = refusalResponse(error)
@@ -668,7 +691,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
           const inspect = (value, path = '') => {
             if (!value || typeof value !== 'object') return
             for (const [key, val] of Object.entries(value)) {
-              const allowed = (namesDemoSession && value === json && key === 'session_id') || (p.internal && p.path === '/web/session/authenticate' && path === 'params' && key === 'db' && val === p.tenant.database)
+              const allowed = (namesDemoSession && value === json && key === 'session_id') || (p.internal && p.path === SIGN_IN_ROUTE && path === 'params' && key === 'db' && val === p.tenant.database)
               if (selectors.test(key) && !allowed) throw Error()
               inspect(val, path ? `${path}.${key}` : key)
             }
@@ -720,7 +743,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     upstream.on('upgrade', (reply, remote, remoteHead) => {
       // The browser left during the Odoo handshake: there is no peer to pair this socket with.
       if (socket.destroyed || socket.readableEnded) { remote.destroy(); return }
-      const headers = { ...reply.headers }; headers['set-cookie'] = cookiesForBrowser(headers['set-cookie'], codec, p.tenant)
+      const headers = browserReplyHeaders(reply.headers, p)
       socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(headers).flatMap(([k,v]) => (Array.isArray(v) ? v : [v]).map(x => `${k}: ${x}\r\n`)).join('')}\r\n`)
       if (remoteHead.length) socket.write(remoteHead)
       if (head.length) remote.write(head)

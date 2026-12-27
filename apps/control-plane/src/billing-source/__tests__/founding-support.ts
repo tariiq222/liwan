@@ -18,7 +18,7 @@ import { runFoundingPass } from '../founding.js'
 import type { FoundingContext } from '../founding-state.js'
 import { applySnapshot } from '../snapshot-store.js'
 import { stubClient } from './source-support.js'
-import { MAPPING, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, snapshotOf } from './support.js'
 
 export const TEAM = { name: 'Liwan support', login: 'team@liwan.test' }
 let counter = 0
@@ -46,7 +46,7 @@ export async function foundingHarness(name: string) {
   await asAdmin(`CREATE DATABASE ${database}`)
   const pool = new Pool({ connectionString: at(database), max: 12 })
   const { version } = await setup(pool)
-  await createRelease(pool, { issuer: 'founding-test', actorUid: 7 }, { catalog_version: version, reason: 'founding tests' })
+  await createRelease(pool, { issuer: 'founding-test', actorUid: 7 }, { catalog_version: version, reason: 'founding tests' }, NO_PRODUCTS)
   await pool.query("UPDATE billing_source_pull_state SET last_success_started_at=now() WHERE feed='subscriptions'")
   const root = await realpath(await mkdtemp(join(tmpdir(), 'liwan-founding-')))
   const runtime = { schemaVersion: 1, projectName: 'liwan-saas-founding', composeFile: join(root, 'compose.yml'), envFile: join(root, 'runtime.env'), stateDir: root, domainSuffix: 'founding.test' }

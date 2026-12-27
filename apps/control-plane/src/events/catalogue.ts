@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { calendarDateSchema, utcTimestampSchema } from './envelope.js'
 
 // The `data` schemas of catalogue v1 that the control plane handles (contract sections 6 and 7), proven on the shared fixtures.
-// Every key is always present; "or null" means present with null.
+// Every key is always present, except a line's `options` and the snapshot's `workspace_slug`; "or null" means present with null.
 
 const text = z.string()
 const nullableText = z.string().nullable()
@@ -32,7 +32,12 @@ export const subscriptionSnapshotSchema = z.strictObject({
     logo_url: nullableText,
   }),
   admin: z.strictObject({ name: text, login: text }),
-  lines: z.array(z.strictObject({ product_code: text, quantity: z.int().min(1), free_until: calendarDateSchema.nullable() })),
+  lines: z.array(z.strictObject({
+    product_code: text, quantity: z.int().min(1), free_until: calendarDateSchema.nullable(),
+    // The modules chosen for the line's application, as feature keys: the full choice, so an empty list is the base alone.
+    // Optional only until the sender always sends it; a line without the key buys the application whole.
+    options: z.array(text).optional(),
+  })),
   cycle: z.enum(['monthly', 'quarterly', 'yearly']),
   status: z.enum(['founding', 'active', 'suspended', 'ended']),
   founding_ends_on: calendarDateSchema.nullable(),

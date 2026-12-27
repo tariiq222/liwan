@@ -23,13 +23,15 @@ class TestAdministratorPrivacy(DealCase):
         return self.env['liwan.customers.privacy.hooks'].with_user(self.admin)
 
     def test_a_decline_and_a_cancel_drop_the_administrator_and_keep_the_terms(self):
-        declined, cancelled, draft = self.deal(), self.deal(), self.draft_deal()
+        chosen = {'liwan_subscription_workspace_slug': 'rowad'}
+        declined, cancelled, draft = self.deal(**chosen), self.deal(**chosen), self.draft_deal(**chosen)
         response = self.anon('POST', f'{PUBLIC}/{declined.id}/decline', {'access_token': declined.access_token})
         self.assertEqual(response.status_code, 200, response.text)
         for order in (cancelled, draft):
             self.act(self.seller, order.id, 'cancel')
         for order in (declined, cancelled, draft):
             self.assertEqual(self.named(order), (False, False))
+            self.assertFalse(order.liwan_subscription_workspace_slug)
             self.assertEqual((order.state, order.liwan_subscription_cycle), ('cancel', 'monthly'))
 
     def test_a_reopened_quotation_says_the_administrator_is_missing_until_the_terms_are_saved_again(self):
@@ -66,13 +68,13 @@ class TestAdministratorPrivacy(DealCase):
                 self.assertEqual(self.named(order), (False, False))
 
     def test_the_customer_export_carries_the_open_terms_alone(self):
-        draft = self.draft_deal()
+        draft = self.draft_deal(liwan_subscription_workspace_slug='rowad')
         plain = self.quotation()
         plain.partner_id = draft.partner_id
         for order, rows in (
-            (draft, [[draft.id, draft.name, 'monthly', draft.liwan_founding_ends_on, *NAMED]]), (self.accepted(self.deal()), []),
+            (draft, [[draft.id, draft.name, 'monthly', draft.liwan_founding_ends_on, *NAMED, 'rowad']]), (self.accepted(self.deal()), []),
         ):
             sheet = next(
                 sheet for sheet in self.hooks()._liwan_subject_export(order.partner_id) if sheet['key'] == 'sales_subscription_terms'
             )
-            self.assertEqual((sheet['rows'], len(sheet['header'])), (rows, 6))
+            self.assertEqual((sheet['rows'], len(sheet['header'])), (rows, 7))

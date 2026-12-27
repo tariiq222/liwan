@@ -65,7 +65,8 @@ describe('event fixtures', () => {
   it('carries exactly the SubscriptionSnapshot keys of the spec in the subscription events', () => {
     for (const type of ['subscription.created', 'subscription.updated', 'subscription.ended']) {
       const data = fixtures[type]!.event.data as Record<string, Record<string, unknown> & unknown[]>
-      expect(Object.keys(data).sort()).toEqual(SNAPSHOT_KEYS)
+      // One fixture has a chosen workspace address; without one the key is left out.
+      expect(Object.keys(data).sort()).toEqual([...SNAPSHOT_KEYS, ...(type === 'subscription.updated' ? ['workspace_slug'] : [])].sort())
       for (const [key, keys] of Object.entries(NESTED_KEYS)) expect(Object.keys(data[key]!).sort()).toEqual(keys)
       expect(Object.keys(data.company_profile!.address as object).sort()).toEqual(ADDRESS_KEYS)
       for (const line of data.lines!) expect(Object.keys(line as object).sort()).toEqual(LINE_KEYS)
@@ -184,7 +185,7 @@ describe('endpoints and delivery log', () => {
 const VALUE = `liwan_pk_${'A'.repeat(43)}`
 const PUBLISHABLE = {
   id: 7, company_id: 1, name: 'Website form', kind: 'publishable', prefix: 'AAAAAAAAAAAA', scopes: ['crm.leads.create'],
-  bound_record: { model: 'crm.lead.intake', id: 3 }, customer_id: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
+  bound_record: { model: 'crm.lead.intake', id: 3 }, customer: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
   active: true, created_at: '2026-12-21T09:00:00Z', last_used_at: null, rotated_at: null,
 }
 const SECRET = { ...PUBLISHABLE, id: 8, name: 'Control plane', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, allowed_origins: null }
@@ -228,11 +229,12 @@ describe('integration keys', () => {
   })
 
   it('requires a customer on a ticket key and refuses one on any other key', () => {
-    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer_id: 318 }
-    expect(IntegrationKeySchema.safeParse(ticketKey).success).toBe(true)
-    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer_id: null }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer_id: 318 }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer_id: 318 }).success).toBe(false)
+    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer: { id: 318, name: 'Customer Co' } }
+    expect(IntegrationKeySchema.parse(ticketKey)).toEqual(ticketKey)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: { id: 318, name: null } }).success).toBe(true)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: null }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer: ticketKey.customer }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer: ticketKey.customer }).success).toBe(false)
   })
 
   it('shows the company on a read and takes none on create', () => {

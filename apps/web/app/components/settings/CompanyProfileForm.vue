@@ -214,7 +214,7 @@ async function onLogo(event: Event) {
             <USwitch id="company-vat-registered" v-model="vatRegistered" :aria-label="t('settings.company.vatRegistered')" :aria-describedby="vatHelpId" data-testid="company-vat-registered" :disabled="vatLocked" />
           </div>
         </UFormField>
-        <UFormField v-if="showVatNumber" name="vat" :label="t('settings.company.vat')" :help="branchSession ? vatReason : t('settings.company.vatHint')" :required="registrationOn" :error="fieldErrors.vat">
+        <UFormField v-if="showVatNumber" name="vat" :label="t('settings.company.vat')" :help="(vatEditable ? undefined : vatReason) ?? t('settings.company.vatHint')" :required="registrationOn" :error="fieldErrors.vat">
           <UInput id="company-vat" v-model="fields.vat.value" class="w-full scroll-mt-24" dir="ltr" inputmode="numeric" :required="registrationOn" data-testid="company-vat" :disabled="vatLocked" />
         </UFormField>
       </div>

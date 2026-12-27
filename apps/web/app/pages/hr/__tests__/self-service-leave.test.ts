@@ -20,7 +20,7 @@ function load(path: string, personal: boolean, capabilities = ['hr.leave.read', 
   const bindings = {
     RecordNumber: {}, hrLeaveBadge: () => ({}), recordNumberHeader: () => ({}), _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, h: Vue.h,
     useRoute: () => route, useRouter: () => ({ replace: vi.fn() }),
-    useI18n: () => ({ t: (key: string) => key, n: String }), useHrLeaveFormat: () => ({ period: String, days: String }),
+    useI18n: () => ({ t: (key: string) => key, n: String }), useToast: () => ({ add: vi.fn() }), useHrLeaveFormat: () => ({ period: String, days: String }),
     useHydrated: () => Vue.ref(true), useKpiVisibility: () => ({shown: Vue.ref(true)}),
     useAccess: () => ({can: (capability: string) => capabilities.includes(capability), mayDecide: Vue.ref(mayDecide)}),
     useHrLeaveRequests: (params: any, enabled: any) => { if (Vue.toValue(params).limit === 1) tileQueries.push({params, enabled}); else requested = params; return response() },

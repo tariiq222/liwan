@@ -9,8 +9,10 @@ import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import { useHrCompensation } from '@/composables/useHrPayrollCompensation'
 import { useArchiveHrEmployee, useHrEmployee, useUnarchiveHrEmployee } from '@/composables/useHrEmployees'
+import { useEmployeeAccountBridge } from '@/composables/useEmployeeAccounts'
 const route = useRoute()
 const sourcePaths = useRecordListPaths(EMPLOYEE_LIST_PATHS); const { t } = useI18n(); const { can, mayDecide } = useAccess(); const { me } = useMe(); const hydrated = useHydrated()
+const employeeAccounts = useEmployeeAccountBridge()
 const id = computed(() => Number(route.params.employeeId))
 const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
 const isDetail = computed(() => route.path === `/hr/employees/${route.params.employeeId}`)
@@ -75,7 +77,7 @@ const menuActions = computed<RowAction[]>(() => {
   >
     <template v-if="query.data.value" #actions>
       <UButton v-if="can('hr.employees.manage')" color="primary" icon="i-lucide-pencil" :disabled="!hydrated" :to="recordChildTo(`/hr/employees/${id}/edit`, route.query, sourcePaths, route.hash)" :label="t('app.edit')" @click="!hydrated && $event.preventDefault()" />
-      <UButton v-if="!query.data.value.user_id && can('access.users.grant')" color="neutral" variant="outline" icon="i-lucide-key-round" :disabled="!hydrated" :to="recordChildTo(`/hr/employees/${id}/access`, route.query, sourcePaths, route.hash)" :label="t('hr.employee.grantAccess')" data-testid="hr-employee-grant-access" @click="!hydrated && $event.preventDefault()" />
+      <UButton v-if="!query.data.value.user_id && employeeAccounts.available.value" color="neutral" variant="outline" icon="i-lucide-key-round" :disabled="!hydrated" :to="recordChildTo(`/hr/employees/${id}/access`, route.query, sourcePaths, route.hash)" :label="t('hr.employee.grantAccess')" data-testid="hr-employee-grant-access" @click="!hydrated && $event.preventDefault()" />
       <SharedRowActions :actions="menuActions" :label="t('hr.directory.rowActions', { name: query.data.value.name })" :disabled="archivePending" />
     </template>
     <UAlert

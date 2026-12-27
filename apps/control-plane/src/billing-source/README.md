@@ -32,6 +32,33 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 6. `events/catalogue.ts` uses strict objects: a key Liwan adds to the snapshot makes every event `rejected`
    (`invalid_data`, answered 2xx, never retried) and every pulled item unparsable. The pull then records no success, so
    nothing restrictive applies (section 8). For the coordinator: a new snapshot key needs this schema changed first.
+   `lines[].options` was added that way: accepted here before Liwan sends it. Liwan must raise a subscription's `revision`
+   when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`). A bound row keeps the
+   stored snapshot, which grants the application whole; an unbound row takes the pulled body (section 16).
+   The same holds after Liwan is rolled back and forward again: each subscription
+   edited in between needs another `revision` bump, because the key that returns at an unchanged revision is a
+   `revision_conflict` and the `module_choice_withdrawn` hold stays. The catalog that declares the modules (`parent`) must be
+   published before any `options` are sent, not only `[]`: against one without `parent` keys an application has no modules,
+   so `['hr.leave']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
+   `catalog-sync` publishes the catalog before `control-api` starts (`deploy/release/README.md`, steps 7 and 8). A catalog
+   that turns a base feature into a module closes it for every subscription whose `options` for that application do not
+   list it. So releasing one is safe only when they already list the key: Liwan lists it first, with a revision
+   bump, then the release is created. `assertReleaseCompatible` (`publication-gate.ts`) enforces it inside `createRelease`, the
+   one place that writes the release tenants are compiled against, so `catalog-sync` and `POST /v1/commercial/catalog/releases`
+   both pass through it. It compares the new release with the newest one and refuses with 422 `module_declaration_blocked`,
+   naming the application, the module and how many subscriptions lack it. A subscription blocks when it has not ended, its
+   lines of the application carry `options`, and the union of those options leaves the key out; an application none of whose
+   lines carries `options` is granted whole and never blocks. A line whose code the mapping does not name is not judged; with
+   no mapping at all, stored options make the release answer 409 `billing_source_mapping_missing` (`catalog-sync` prints a
+   message that names `LIWAN_BILLING_SOURCE_MAPPING`). The version of a refused `catalog-sync` stays published without a
+   release, so nothing is compiled from it, and a rerun tries the release again. A boolean key that leaves an application (deleted,
+   moved to another application, or gone with the whole application) is the second rule of the same function: 409
+   `catalog_feature_removed` with the number of subscriptions that have not ended and have a mapped line of that application,
+   with or without `options`; the message names each application and key. The base application (`core`, not selectable) is
+   included for every subscription whatever its lines, so a boolean removed from it is refused while any subscription has not
+   ended, with or without a mapping. With no mapping, any other removal answers `billing_source_mapping_missing` while such a
+   row is stored. The removal rule is evaluated first and wins when both rules apply. Applications are matched by id, so
+   renaming an application and removing one of its features belong in separate releases.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -43,7 +70,8 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 ## 1. Model
 
 - One row per Liwan subscription (`billing_source_subscriptions`, key `snapshot.id`) holds the latest full snapshot and
-  its `revision`. A higher revision replaces it; an older or equal one changes nothing.
+  its `revision`. A higher revision replaces it; an older or equal one changes nothing,
+  except that a pulled body at an equal revision replaces that of an unbound row (section 16).
 - One function, `evaluateSubscription`, turns the stored snapshot into seam writes. Events, the pull, a pack credit, a
   handover, a manual activation and the periodic pass all end in that call; a second run changes nothing.
 - Permissive changes (activate, extend, add) apply at once. Restrictive changes (suspend, end) wait for a
@@ -59,10 +87,11 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 
 | File | Responsibility (one owner each) |
 | --- | --- |
-| `mapping.ts` | zod schema of the operator mapping file, `loadMapping`, `mapLines`, `packOf` |
+| `mapping.ts` | zod schema of the operator mapping file, `loadMapping`, `mapLines`, `optionsByApp` (the union of an application's options, for the compiler and the gate), `packOf` |
 | `snapshot-store.ts` | `applySnapshot`: lock the row, compare revisions, store, call `evaluateSubscription` |
 | `lifecycle.ts` | pure: `wantedLifecycle`, `restrictiveConfirmed` (the gate) |
 | `release-compiler.ts` | `compileRelease`: mapped lines and credits into `compileEntitlements` of `@liwan/commercial-contracts/server` |
+| `publication-gate.ts` | `assertReleaseCompatible`: refuses a release that takes a boolean away from an application a stored subscription has a line of or from the base application, or turns a base boolean into a module the stored options do not list (contradiction 6); `blockedRemovals` and `blockedModules`, the two pure rules |
 | `releases.ts` | `authorRelease` (revoke unapplied, insert, queue the delivery), `closeRefusedJobs` |
 | `evaluate.ts` | `evaluateSubscription`: the ordered steps of section 6; writes `hold`, opens and resolves issues |
 | `handlers.ts` | the four `EventHandler`s, `billingSourceHandlers(context)` |
@@ -307,6 +336,40 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
   published, apps, quantities: { users, storage_mb: base + lines + credited storage packs, extra_branches }, limits:
   platform_limits })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
   compiler is not copied.
+- Modules of an application. `lines[].options` is an optional array of feature keys: the full choice of modules for the
+  line's application. A module is a boolean of the catalog release that names a `parent`.
+  - Key absent: the application is granted whole, every selectable boolean. This is a bridge for a sender that does not
+    send the key yet; delete it, and make the key required, once Liwan always sends it.
+  - The bridge is one-way. While the applied release of this source names a module of the application closed, a line without
+    the key never opens it: `module_choice_withdrawn`, with the `app` and one such `feature`. The applied release stays, a
+    status change in the same revision still applies, and a revision that carries `options` clears the hold. While the hold
+    is open no new release is authored for the subscription, so its other changes, such as added users or a paid storage
+    pack, wait until it clears. A line that is gone closes the application with no hold. A choice of every module closes
+    none, so it is no different from the whole application. The guard reads the applied release and not a record of the
+    choice, which leaves four residuals:
+    - Compiles whole: a choice that was never delivered.
+    - Compiles whole: an application whose line was removed, that release applied, and the line then added again without
+      the key. This also happens when the removal is still queued as the line comes back: that revision is held, but the
+      queued release stays authorized, and once it is applied the next evaluation authors the application whole.
+    - Compiles whole: a delivered choice, then a manual grant that is applied, then the tenant handed back while the stored
+      snapshot has no key. The applied release is the manual writer's, so the guard ignores it.
+    - Held without a choice: a later catalog moves a key of an application the customer did not buy under one they own
+      whole, so the applied release shows the parent open and the key closed. Nothing opens or closes; a revision that
+      carries `options` clears it.
+
+    This rule, its residuals, its guard (`assertChoiceKept`) and its code are deleted with the bridge.
+  - Key present: the root and the other booleans that are not modules are granted as before, listed or not (naming one has
+    no effect and leaves the digest as it was), exactly the listed modules are granted, and every other module of the
+    application is an explicit `false` in the release. `[]` is the base alone.
+  - Two lines of one application grant the union of their options. When only some of them carry the key the choice is
+    refused: the whole application and a part of it cannot both be what was sold.
+  - Nothing is completed or dropped. A choice that cannot be granted as made is a refusal of section 6 step 5, with the
+    code and the `app`, `feature` and `needs` it is about in the issue: `module_unknown` (not a key of the release),
+    `module_of_other_app`, `feature_not_module` (a limit of the application), `module_parent_missing`,
+    `module_requirement_missing`, `module_choice_without_app` (non-empty options on a line that buys no
+    application), `module_choice_mixed`, `module_choice_withdrawn`.
+  - The step that completes a release at sending (`entitlements/required-features.ts`) opens only keys the release does
+    not name. A later catalog that makes a granted module require a closed one fails the delivery with `features_invalid`.
 - A pack code on a subscription line grants nothing and counts as unmapped there.
 - An unmapped code is never dropped and never granted. On a subscription: the entitlement of that snapshot is not
   authored (the tenant keeps what it runs), `hold='unmapped_code'`, issue `unmapped_code` with subject `code:<code>`.
@@ -356,8 +419,8 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
    is not active yet stops here too (section 16).
 3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
-5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit) sets
-   `hold='compile_refused'` with its code in the issue, stop.
+5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit, a refused
+   choice of modules) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
    - it is the digest of the tenant's applied release (of this source): revoke any unapplied release, fail its queued
      jobs, clear the hold, stop;
@@ -623,6 +686,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | `shared/subscription-reconcile.ts` | `reconcileAfterRestore` returns `{ ready: false, reason: 'commercial_reconcile_failed' }` when `sourceOf(tenant) <> 'billing'`, which quarantines the restore job (`job-worker.ts`) |
 | `commercial/ai-ledger.ts` | `grantedUnits` adds `packCreditTotal(db, customerId, 'ai')` |
 | `commercial/vendor-alerts.ts` | one `EVENTS` entry `billing_source_issue` and one loop in `factCandidates` over issues opened since the lookback |
+| `commercial/catalog-releases.ts` | `createRelease` takes the mapping and calls `assertReleaseCompatible` before it inserts; `commercial/http.ts`, `http.ts` and `admin.ts` pass the mapping down |
 | `shared-worker-main.ts`, `config.ts`, `admin.ts` | runner registration; the config of section 10; one command `billing-source-adopt <tenant-id> <subscription-id> <reason>` calling `handOver` |
 
 ## 12. Acceptance tests
@@ -645,6 +709,8 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | One paid pack credits once | the invoice fixture under two envelope ids, then `resolveHeldCredits` again: one `credited` row, `grantedUnits` rises once, one AI push that is delivered, not superseded |
 | Paid event before its subscription | `held/customer_unknown`, credited after binding |
 | Unmapped code | a line outside the mapping: no release, a hold and one issue; after the mapping names it: a release, the issue resolved |
+| Module declared too early | with stored `options` that lack the key, the release route answers 422 `module_declaration_blocked` and creates no release, and `catalog-sync` fails with the version published and no release; once the options list the key both create it. Without a mapping it answers 409 `billing_source_mapping_missing`. An ended subscription never blocks, and publishing the version is never refused by this rule (`publication-gate.live.test.ts`) |
+| Feature removed from an application | with a stored line of the application, options or none, or any stored line when the application is `core`, the release route answers 409 `catalog_feature_removed` with `affected_count` and creates no release, and `catalog-sync` fails with the version published, no release and a `catalog.sync_failed` audit; once the subscription ended both create it (`publication-gate.live.test.ts`) |
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
 | Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |

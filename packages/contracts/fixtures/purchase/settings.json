@@ -1,18 +1,30 @@
 {
   "approval": {
+    "blocked_companies": [
+      {
+        "id": 3,
+        "name": "Purchase branch",
+        "reason": "no_process"
+      },
+      {
+        "id": 4,
+        "name": "Second purchase branch",
+        "reason": "no_process"
+      }
+    ],
     "process": {
       "id": 2,
       "name": "Purchase approval"
     },
-    "ready": false
+    "ready": true
   },
-  "can_manage": false,
+  "can_manage": true,
   "currency": {
     "id": 1,
     "name": "SAR",
     "symbol": "SR"
   },
-  "order_approval": "always",
+  "order_approval": "off",
   "order_threshold": 0.0,
   "receipt_mode": "manual",
   "receipt_mode_effective": "manual",

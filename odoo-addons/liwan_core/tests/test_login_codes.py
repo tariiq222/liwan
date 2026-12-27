@@ -115,6 +115,46 @@ class TestLoginCodeIssue(LoginCodeCase):
         self.assertFalse(outcome.record)
         self.assertEqual(self.sent, [])
 
+    def email_login_user(self, email):
+        user = new_test_user(
+            self.env, login='Code.Login@example.test', password=PASSWORD, name='Email Login',
+            groups='liwan_core.group_employee',
+        )
+        user.email = email
+        return user
+
+    def test_an_email_login_gets_its_code_at_the_login_when_the_contact_has_no_email(self):
+        user = self.email_login_user(False)
+        outcome = self.issue(channel='email', user=user)
+        self.assertEqual((outcome.error, outcome.record.destination), ('', user.login))
+        self.assertEqual(self.sent[-1][1], user.login)
+        self.assertEqual(outcome.destination, 'C***@example.test')
+        self.assertFalse(user.email)
+
+    def test_the_contact_email_never_moves_the_code_of_an_email_login(self):
+        user = self.email_login_user('contact@example.test')
+        for email in ('contact@example.test', 'moved@example.test', 'one@example.test, two@example.test'):
+            with self.subTest(email=email):
+                user.email = email
+                self.clear_cooldown(user)
+                self.assertEqual(self.issue(channel='email', user=user).error, '')
+                self.assertEqual(self.sent[-1][1], user.login)
+
+    def test_only_a_login_that_is_one_plain_address_is_the_account_address(self):
+        self.user.email = 'contact@example.test'
+        for login, address in (
+            ('person@example.test', 'person@example.test'),
+            ('code_user', 'contact@example.test'),
+            ('Name <person@example.test>', 'contact@example.test'),
+            ('one@example.test, two@example.test', 'contact@example.test'),
+        ):
+            with self.subTest(login=login):
+                self.user.login = login
+                self.assertEqual(self.user._liwan_account_address(), address)
+        self.user.write({'login': 'code_user', 'email': False})
+        self.assertEqual(self.user._liwan_account_address(), '')
+        self.assertEqual(self.issue(channel='email').error, 'channel_unavailable')
+
     def test_a_channel_without_a_destination_is_refused(self):
         self.user.liwan_mobile = False
         outcome = self.issue(channel='sms')
