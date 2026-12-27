@@ -26,6 +26,8 @@ AUTHENTICA_ENDPOINT = 'https://api.authentica.sa/api/v2/send-otp'
 AUTHENTICA_BALANCE_ENDPOINT = 'https://api.authentica.sa/api/v2/balance'
 # Connect and read seconds. Each call is made once: a send retried after a read timeout could deliver two codes.
 AUTHENTICA_TIMEOUT = (3, 5)
+# Shorter: the balance read sits between two sends inside one sign-in request.
+AUTHENTICA_BALANCE_TIMEOUT = (1, 2)
 # An invalid recipient or input, and a rate limit: refusals that an empty balance never explains.
 AUTHENTICA_FINAL_REFUSALS = (422, 429)
 # Backup-only transport: complete dedicated credentials opt in, independently of the primary provider selection.
@@ -195,7 +197,7 @@ class LiwanSmsGateway(models.AbstractModel):
             response = requests.get(
                 AUTHENTICA_BALANCE_ENDPOINT,
                 headers={'X-Authorization': key, 'Accept': 'application/json'},
-                timeout=AUTHENTICA_TIMEOUT,
+                timeout=AUTHENTICA_BALANCE_TIMEOUT,
                 allow_redirects=False,
                 stream=True,
                 hooks={'response': _authentica_balance_response},

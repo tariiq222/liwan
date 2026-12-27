@@ -331,7 +331,7 @@ class SmsGatewayCase(TransactionCase):
                 kwargs = get.call_args.kwargs
                 self.assertEqual(kwargs['headers'], {'X-Authorization': KEY, 'Accept': 'application/json'})
                 self.assertFalse(kwargs['allow_redirects'])
-                self.assertEqual(kwargs['timeout'], sms_gateway.AUTHENTICA_TIMEOUT)
+                self.assertEqual(kwargs['timeout'], (1, 2))
                 self.assertNotIn('verify', kwargs, 'TLS certificate validation stays enabled')
 
     def test_only_a_confirmed_number_at_or_below_zero_is_an_empty_balance(self):

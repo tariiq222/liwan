@@ -133,7 +133,8 @@ Use separate credentials per environment and keep production credentials out of 
 A connection outage, timeout, HTTP 408 or 5xx from Authentica permits one Twilio Verify SMS attempt to a Saudi
 mobile. So does an empty Authentica balance: after any other refusal except HTTP 422 and 429, Odoo reads the balance
 once and uses the backup only when the answer confirms zero or less. The same code can arrive twice if the primary
-accepted it before timing out. A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
+accepted it before timing out, or accepted it with an unreadable answer and spent the last credit on it, because the
+balance then reads zero. A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
 limit), a refusal with a positive or unreadable balance, a certificate error or a missing primary configuration does
 not trigger a second provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS
 after acceptance.
