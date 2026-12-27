@@ -16,6 +16,7 @@ from odoo.addons.liwan_core.models import sms_gateway
 from odoo.addons.liwan_core.models.login_code import HOURLY_SENDS
 from odoo.addons.liwan_core.models.sms_gateway import (
     AUTHENTICA,
+    AUTHENTICA_BALANCE_ENDPOINT,
     AUTHENTICA_ENDPOINT,
     AUTHENTICA_KEY_ENV,
     AUTHENTICA_TEMPLATE_ENV,
@@ -46,6 +47,10 @@ def twilio_response(http_status=201, **changes):
     return response(http_status, body)
 
 
+def balance_response(balance, **changes):
+    return response(200, {'success': True, 'data': {'balance': balance}, 'message': 'ok', **changes})
+
+
 def response(status=200, body=None):
     reply = requests.Response()
     reply.status_code = status
@@ -55,7 +60,7 @@ def response(status=200, body=None):
 
 
 @contextmanager
-def mock_post(**kwargs):
+def mock_call(method, **kwargs):
     """Mock the external call while preserving requests response-hook semantics."""
     recorded = MagicMock(**kwargs)
 
@@ -64,8 +69,24 @@ def mock_post(**kwargs):
         hook = options.get('hooks', {}).get('response')
         return hook(result) if hook else result
 
-    with patch.object(sms_gateway.requests, 'post', side_effect=deliver):
+    with patch.object(sms_gateway.requests, method, side_effect=deliver):
         yield recorded
+
+
+def mock_post(**kwargs):
+    return mock_call('post', **kwargs)
+
+
+def mock_get(**kwargs):
+    return mock_call('get', **kwargs)
+
+
+def broken_response(status, error):
+    """A response whose body fails with ERROR when it is read."""
+    reply = requests.Response()
+    reply.status_code = status
+    reply.raw = FailingBody(error)
+    return reply
 
 
 class FailingBody:
@@ -278,18 +299,151 @@ class SmsGatewayCase(TransactionCase):
             self.gateway._liwan_send('sms', MOBILE, '012345')
         post.assert_called_once()
 
-    def test_non_outage_failures_never_use_the_backup(self):
+    def test_failures_an_empty_balance_cannot_explain_never_read_it_or_use_the_backup(self):
         self.configure()
         self.configure_backup()
-        failures = [response(400), response(401), response(403), response(429), response(307),
-                    response(body={'success': False}), response(body={}), response(body=[]),
-                    ValueError('bad json'), requests.exceptions.SSLError('bad TLS'), requests.RequestException('other')]
+        failures = [response(422), response(429), ValueError('bad value'), requests.exceptions.SSLError('bad TLS'),
+                    requests.RequestException('other')]
         for failure in failures:
-            with self.subTest(failure=type(failure).__name__):
-                with mock_post(side_effect=[failure, twilio_response()]) as post:
+            with self.subTest(failure=type(failure).__name__, status=getattr(failure, 'status_code', None)):
+                with mock_post(side_effect=[failure, twilio_response()]) as post, mock_get(return_value=balance_response(0)) as get:
                     with self.assertRaises(sms_gateway.SmsDeliveryError):
                         self.gateway._liwan_send('sms', MOBILE, '012345')
                 post.assert_called_once()
+                get.assert_not_called()
+
+    def test_a_refusal_with_an_empty_balance_uses_twilio_once_with_the_same_code(self):
+        self.configure()
+        self.configure_backup()
+        not_json = response()
+        not_json._content = b'<html>'
+        refusals = [response(400), response(401), response(402), response(403), response(307),
+                    response(body={'success': False}), response(body={}), response(body=[]), not_json]
+        for refusal in refusals:
+            with self.subTest(status=refusal.status_code, body=refusal._content):
+                with mock_post(side_effect=[refusal, twilio_response()]) as post, mock_get(return_value=balance_response(0)) as get:
+                    self.gateway._liwan_send('sms', MOBILE, '012345')
+                self.assertEqual(post.call_count, 2)
+                self.assertEqual(post.call_args_list[0].kwargs['json']['otp'], '012345')
+                self.assertEqual(post.call_args.kwargs['data']['CustomCode'], '012345')
+                get.assert_called_once()
+                self.assertEqual(get.call_args.args, (AUTHENTICA_BALANCE_ENDPOINT,))
+                kwargs = get.call_args.kwargs
+                self.assertEqual(kwargs['headers'], {'X-Authorization': KEY, 'Accept': 'application/json'})
+                self.assertFalse(kwargs['allow_redirects'])
+                self.assertEqual(kwargs['timeout'], (1, 2))
+                self.assertNotIn('verify', kwargs, 'TLS certificate validation stays enabled')
+
+    def test_only_a_confirmed_number_at_or_below_zero_is_an_empty_balance(self):
+        self.configure()
+        self.configure_backup()
+        for balance in (0, 0.0, -1, -0.5):
+            with self.subTest(balance=balance):
+                with mock_post(side_effect=[response(401), twilio_response()]) as post, mock_get(return_value=balance_response(balance)):
+                    self.gateway._liwan_send('sms', MOBILE, '012345')
+                self.assertEqual(post.call_count, 2)
+        not_json = response()
+        not_json._content = b'<html>'
+        unproven = {
+            'positive': balance_response(21934),
+            'fraction': balance_response(0.5),
+            'boolean': balance_response(False),
+            'string': balance_response('0'),
+            'null': balance_response(None),
+            'success false': balance_response(0, success=False),
+            'success not boolean': balance_response(0, success=1),
+            'no data': response(body={'success': True}),
+            'data not an object': response(body={'success': True, 'data': [0]}),
+            'not an object': response(body=[]),
+            'not json': not_json,
+            'other success status': response(202, {'success': True, 'data': {'balance': 0}}),
+            'redirect': response(307, {'success': True, 'data': {'balance': 0}}),
+            'unauthorized': response(401),
+            'server error': response(500),
+            'timeout': requests.Timeout('slow'),
+            'connection': requests.ConnectionError('down'),
+            'tls': requests.exceptions.SSLError('bad TLS'),
+        }
+        for label, answer in unproven.items():
+            with self.subTest(label):
+                with mock_post(side_effect=[response(401), twilio_response()]) as post, mock_get(side_effect=[answer]) as get:
+                    with self.assertRaises(sms_gateway.SmsDeliveryError):
+                        self.gateway._liwan_send('sms', MOBILE, '012345')
+                post.assert_called_once()
+                get.assert_called_once()
+
+    def test_an_outage_and_a_missing_backup_never_read_the_balance(self):
+        self.configure()
+        with mock_post(return_value=response(401)) as post, mock_get(return_value=balance_response(0)) as get:
+            with self.assertRaises(sms_gateway.SmsDeliveryError):
+                self.gateway._liwan_send('sms', MOBILE, '012345')
+        post.assert_called_once()
+        get.assert_not_called()
+        self.configure_backup()
+        with mock_post(side_effect=[response(503), twilio_response()]), mock_get(return_value=balance_response(0)) as get:
+            self.gateway._liwan_send('sms', MOBILE, '012345')
+        get.assert_not_called()
+
+    def test_an_empty_balance_with_a_failing_backup_revokes_the_code_and_keeps_email_open(self):
+        self.configure()
+        self.configure_backup()
+        with (
+            mock_post(side_effect=[response(401), requests.Timeout('slow')]) as post,
+            mock_get(return_value=balance_response(0)),
+            self.assertLogs(LOGGER, 'WARNING'),
+        ):
+            outcome = self.codes._liwan_issue(self.user, 'sms')
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(outcome.error, 'channel_unavailable')
+        self.assertTrue(outcome.record.revoked_at)
+        self.assertEqual(self.codes._liwan_resend_after(self.user), 0)
+        self.assertEqual(self.codes._liwan_issue(self.user, 'email').error, '')
+
+    def test_the_balance_path_logs_no_credential_phone_code_or_answer(self):
+        self.configure()
+        self.configure_backup()
+        echo = f'{KEY} {API_SECRET} {MOBILE} 012345 provider-answer'
+        answers = {
+            'empty': balance_response(-98765, message=echo),
+            'refused': response(403, {'message': echo}),
+            'failed': requests.ConnectionError(echo),
+        }
+        for label, answer in answers.items():
+            with self.subTest(label):
+                with (
+                    mock_post(side_effect=[response(401, {'message': echo}), requests.Timeout(echo)]),
+                    mock_get(side_effect=[answer]),
+                    self.assertLogs(LOGGER, 'WARNING') as logs,
+                    self.assertRaises(sms_gateway.SmsDeliveryError),
+                ):
+                    self.gateway._liwan_send('sms', MOBILE, '012345')
+                text = '\n'.join(logs.output)
+                for secret in (KEY, API_SECRET, MOBILE, '012345', 'provider-answer', '98765'):
+                    self.assertNotIn(secret, text)
+                self.assertEqual(text.count('balance exhausted'), 1 if label == 'empty' else 0)
+
+    def test_the_balance_response_is_always_closed(self):
+        self.configure()
+        self.configure_backup()
+        for balance in (0, 21934):
+            with self.subTest(balance=balance):
+                answer = balance_response(balance)
+                answer.close = MagicMock()
+                with mock_get(return_value=answer):
+                    self.assertEqual(self.gateway._liwan_authentica_exhausted(), balance == 0)
+                answer.close.assert_called()
+        for status, is_read in ((200, True), (307, False)):
+            with self.subTest(status=status):
+                answer = broken_response(status, ReadTimeoutError(None, None, 'stalled body'))
+                answer.headers['Location'] = 'https://example.test/balance'
+                with (
+                    patch.object(requests.adapters.HTTPAdapter, 'send', side_effect=[answer]) as send,
+                    patch.object(requests.sessions.Session, 'send', _super_send),
+                ):
+                    self.assertFalse(self.gateway._liwan_authentica_exhausted())
+                self.assertEqual(send.call_count, 1)
+                self.assertEqual(answer.raw.read, is_read)
+                self.assertTrue(answer.raw.closed)
 
     def test_the_backup_is_opt_in_and_cannot_replace_missing_primary_configuration(self):
         self.configure()
@@ -381,40 +535,35 @@ class SmsGatewayCase(TransactionCase):
         self.assertEqual(outcome.error, '')
         self.assertIsNone(self.codes._liwan_verify(self.user, post.call_args.kwargs['data']['CustomCode']))
 
-    def test_client_refusal_or_redirect_with_a_stalled_body_never_falls_back(self):
+    def test_a_refusal_with_a_stalled_body_is_not_read_and_does_not_count_as_an_outage(self):
         self.configure()
         self.configure_backup()
-        for status in (429, 307):
+        for status, balance_reads in ((429, 0), (307, 1)):
             with self.subTest(status=status):
-                raw = FailingBody(ReadTimeoutError(None, None, 'stalled body'))
-                primary = requests.Response()
-                primary.status_code = status
-                primary.raw = raw
+                primary = broken_response(status, ReadTimeoutError(None, None, 'stalled body'))
                 primary.headers['Location'] = 'https://example.test/refused'
+                answers = [primary, *[balance_response(21934)] * balance_reads, twilio_response()]
                 with (
-                    patch.object(requests.adapters.HTTPAdapter, 'send', side_effect=[primary, twilio_response()]) as send,
+                    patch.object(requests.adapters.HTTPAdapter, 'send', side_effect=answers) as send,
                     patch.object(requests.sessions.Session, 'send', _super_send),
                 ):
                     with self.assertRaises(sms_gateway.SmsDeliveryError):
                         self.gateway._liwan_send('sms', MOBILE, '012345')
-                self.assertEqual(send.call_count, 1)
-                self.assertFalse(raw.read)
-                self.assertTrue(raw.closed)
+                self.assertEqual(send.call_count, 1 + balance_reads)
+                self.assertFalse(primary.raw.read)
+                self.assertTrue(primary.raw.closed)
 
     def test_a_success_status_with_a_broken_body_qualifies_once_and_closes_the_response(self):
         self.configure()
         self.configure_backup()
         for error in (ReadTimeoutError(None, None, 'stalled body'), ProtocolError('premature EOF')):
             with self.subTest(error=type(error).__name__):
-                raw = FailingBody(error)
-                primary = requests.Response()
-                primary.status_code = 200
-                primary.raw = raw
+                primary = broken_response(200, error)
                 with (
                     patch.object(requests.adapters.HTTPAdapter, 'send', side_effect=[primary, twilio_response()]) as send,
                     patch.object(requests.sessions.Session, 'send', _super_send),
                 ):
                     self.gateway._liwan_send('sms', MOBILE, '012345')
                 self.assertEqual(send.call_count, 2)
-                self.assertTrue(raw.read)
-                self.assertTrue(raw.closed)
+                self.assertTrue(primary.raw.read)
+                self.assertTrue(primary.raw.closed)
