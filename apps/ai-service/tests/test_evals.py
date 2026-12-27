@@ -104,6 +104,13 @@ def test_a_case_that_cannot_be_judged_is_reported(fields, problem):
     assert problem in found
 
 
+def test_a_tool_result_production_would_not_send_is_refused():
+    result = {"ok": True, "data": {"items": [{"id": 31, "name": "Call 0501234567"}], "total": 1}}
+    [found] = case_problems(case(tool_result=result), CATALOG)
+    assert "the outbound scan would change the tool_result" in found
+    assert "0501234567" not in found
+
+
 def test_expected_arguments_may_omit_required_keys():
     write = next(tool for tool in CATALOG.tools if tool.name == WRITE)
     assert argument_problems({"state": "done"}, write) == []

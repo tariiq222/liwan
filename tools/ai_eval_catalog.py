@@ -4,7 +4,8 @@
 The descriptors are the ones the Odoo addons register: every module under ``odoo-addons/*/models`` that extends
 ``liwan.ai.agent.registry`` or ``liwan.ai.tool.registry`` is executed with Odoo stubbed out, the registry methods are
 composed through ``super()`` as Odoo composes them, and the result is written in the wire shape of
-``liwan_ai/serializers/tool.py``. A module those import is not executed: only the constants they take from it are
+``liwan_ai/serializers/tool.py``. A file that defines a registry method but contributes no class fails the build, and
+so does a name the build could not resolve that ends up in the output. A module those import is not executed: only the constants they take from it are
 evaluated from its source, so no Odoo, server library or newer Python is needed. Everything is offered, as for a
 tenant with every application and module enabled.
 
@@ -22,6 +23,7 @@ import importlib
 import importlib.abc
 import importlib.util
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -32,6 +34,8 @@ OUTPUT = REPO / 'apps/ai-service/tests/evals/catalog.json'
 SOURCE = 'snapshot of the Odoo AI registries, written by tools/ai_eval_catalog.py'
 ADDONS_PACKAGE = 'odoo.addons'
 WIRE_MODULE = f'{ADDONS_PACKAGE}.liwan_ai.serializers.tool'
+# How a stubbed name prints: text built from one would carry it into the snapshot.
+STUB_MARKER = '<unresolved odoo name>'
 REGISTRIES = {
     'liwan.ai.agent.registry': '_liwan_ai_agent_definitions',
     'liwan.ai.tool.registry': '_liwan_ai_tool_definitions',
@@ -45,6 +49,9 @@ class _AnyMeta(type):
         if name.startswith('__'):
             raise AttributeError(name)
         return _Any
+
+    def __repr__(cls):
+        return STUB_MARKER
 
     def __call__(cls, *args, **kwargs):
         # A decorator hands the function or class back.
@@ -141,12 +148,21 @@ def _stubbed_odoo(executed):
                 del sys.modules[name]
 
 
+def _defines(path, method):
+    return re.search(rf'\bdef {method}\(', Path(path).read_text(encoding='utf-8')) is not None
+
+
+def _inherited(value):
+    inherit = vars(value).get('_inherit') or []
+    return [inherit] if isinstance(inherit, str) else list(inherit)
+
+
 def _registry_modules():
     """The dotted names of the addon modules that declare agents or tools."""
     return [
         '.'.join([ADDONS_PACKAGE, *path.relative_to(ADDONS).with_suffix('').parts])
-        for path in sorted(ADDONS.glob('*/models/*.py'))
-        if any(f'def {method}(' in path.read_text(encoding='utf-8') for method in REGISTRIES.values())
+        for path in sorted(ADDONS.glob('*/models/**/*.py'))
+        if any(_defines(path, method) for method in REGISTRIES.values())
     ]
 
 
@@ -156,9 +172,15 @@ def _definitions(modules, registry):
     classes = [
         value for module in modules for value in vars(module).values()
         if isinstance(value, type) and value.__module__ == module.__name__ and method in vars(value)
-        and registry in (vars(value).get('_name'), vars(value).get('_inherit'))
+        and registry in (vars(value).get('_name'), *_inherited(value))
     ]
-    classes.sort(key=lambda value: '_name' in vars(value))  # the base is last in the method resolution order
+    missed = sorted(
+        module.__name__ for module in modules
+        if _defines(module.__file__, method) and module.__name__ not in {value.__module__ for value in classes}
+    )
+    if missed:
+        raise RuntimeError(f'{", ".join(missed)}: defines {method} but no class of it extends {registry}')
+    classes.sort(key=lambda value: registry not in _inherited(value))  # the base is last in the method resolution order
     composed = type('Composed', tuple(classes), {})()
     composed.env = {'liwan.entitlement.service': _Leave()}
     return getattr(composed, method)()
@@ -181,7 +203,11 @@ def snapshot():
 
 
 def render():
-    return json.dumps(snapshot(), ensure_ascii=False, indent=2) + '\n'
+    text = json.dumps(snapshot(), ensure_ascii=False, indent=2) + '\n'
+    if STUB_MARKER in text:
+        line = next(line.strip() for line in text.splitlines() if STUB_MARKER in line)
+        raise RuntimeError(f'the snapshot holds a name the build could not resolve: {line}')
+    return text
 
 
 def main(argv=None):

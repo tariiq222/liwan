@@ -65,6 +65,9 @@ IMAGE_BUILD_INPUTS = ('deploy/ci/image.sh', 'deploy/odoo/requirements-python312-
 # so the migrations path also covers a bump. The control-plane `schema_*.sql` files are not part of it; the `control-plane`
 # stage runs on every change under `apps/control-plane/` and applies them to a fresh scratch database.
 UPGRADE_INPUTS = ('odoo-addons/*/migrations/*',)
+# The outbound scan the `ai-service` tests load from the platform addon to refuse an evaluation case (apps/ai-service/tests/evals).
+AI_SERVICE_ADDON_INPUTS = ('odoo-addons/liwan_platform/outbound_terms.py', 'odoo-addons/liwan_platform/outbound_scan.py',
+                           'odoo-addons/liwan_platform/data/sensitive_terms.json')
 # The web and vendor-admin images build from these packages, so `image` is selected with them.
 SHARED_PACKAGE_STAGES = ('control-plane', 'vendor-admin', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
 # apps/web templates, styles, locale JSON and static assets: the image bundles them and the mock build and Storybook
@@ -201,6 +204,11 @@ def feeds_upgrade(path: str) -> bool:
     return any(fnmatchcase(path, pattern) for pattern in UPGRADE_INPUTS)
 
 
+def feeds_ai_service(path: str) -> bool:
+    """True for an addon file the `ai-service` stage reads."""
+    return path in AI_SERVICE_ADDON_INPUTS
+
+
 def pull_request_stages(paths: list[str], affected: list[str] | None) -> tuple[str, ...]:
     """Keep nondeferred stages and run the Odoo test stages only when they have work.
 
@@ -216,6 +224,8 @@ def pull_request_stages(paths: list[str], affected: list[str] | None) -> tuple[s
         selected.add('image')
     if any(feeds_upgrade(path) for path in paths):
         selected.add('upgrade')
+    if any(feeds_ai_service(path) for path in paths):
+        selected.add('ai-service')
     if affected is not None:
         runs = {'odoo': affected,
                 'odoo-app-standalone': app_isolation.matrix('apps', only=affected),

@@ -8,8 +8,8 @@
 
 Only pull requests and merge-queue entries enable pass reuse.
 ``key`` prints the cache key a stage job saves when it passes: a hash of the tracked files the stage can
-read (the ``RULES`` of ``tools/ci_scope.py``, where an addon file reaches only the Odoo stages, as in
-``ci_scope.pull_request_stages``) and the matrix entry (``--extra``). ``plan`` prints the stages and matrix jobs still required, plus the
+read (the ``RULES`` of ``tools/ci_scope.py``, where an addon file reaches only the Odoo stages and the stage that
+reads it by name, as in ``ci_scope.pull_request_stages``) and the matrix entry (``--extra``). ``plan`` prints the stages and matrix jobs still required, plus the
 jobs whose results are reused. A shard retains its original total even when other shards are omitted.
 ``static`` is never cached: ``ci-result`` requires it.
 
@@ -62,6 +62,8 @@ def is_input(path: str, stage: str) -> bool:
         return True
     if stage not in rule_stages(path):
         return False
+    if stage == 'ai-service' and ci_scope.feeds_ai_service(path):
+        return True
     return not (is_addon_file(path) and stage not in ADDON_STAGES)
 
 

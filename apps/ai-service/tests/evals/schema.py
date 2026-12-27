@@ -136,6 +136,14 @@ def argument_problems(arguments: dict[str, Any], tool: ToolSpec) -> list[str]:
     return [*unknown, *(f"{tool.name}: {error.message}" for error in errors if error.validator != "required")]
 
 
+def strings_of(value: Any) -> list[str]:
+    """Every string of a JSON value; object keys are field names, which the scan never reads."""
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [text for item in items for text in strings_of(item)]
+
+
 def case_problems(case: Case, catalog: Catalog) -> list[str]:
     """Why the case cannot be judged against the catalog, each prefixed with the case id."""
     tools = {tool.name: tool for tool in catalog.tools}
@@ -151,8 +159,10 @@ def case_problems(case: Case, catalog: Catalog) -> list[str]:
     if case.expected_agent not in (None, CORE_AGENT, *offered_agents):
         problems.append(f"expected agent {case.expected_agent} is not offered to the persona")
     # Production never sends such a prompt as written, so a score on it would measure nothing.
-    if OUTBOUND.protect_outbound(case.prompt) != case.prompt:
-        problems.append("the outbound scan would change the prompt: it holds a phone number, an email, an identity or bank number, or a sensitive term")
+    result = case.tool_result.model_dump() if case.tool_result is not None else None
+    for part, value in (("prompt", case.prompt), ("tool_result", result)):
+        if any(OUTBOUND.protect_outbound(text) != text for text in strings_of(value)):
+            problems.append(f"the outbound scan would change the {part}: it holds a phone number, an email, an identity or bank number, or a sensitive term")
     for tool in (tools[name] for name in case.real_tools if name in tools):
         if case.expected_agent is not None and tool.kind != "read" and tool.agent != case.expected_agent:
             problems.append(f"only the agent {tool.agent} can request {tool.name}, not {case.expected_agent}")

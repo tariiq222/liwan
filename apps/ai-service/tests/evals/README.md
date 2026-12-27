@@ -33,7 +33,8 @@ Add an object to the agent's file in `cases/`, then run the static checks. Use i
 
 A prompt must be one production would send as written. The static checks run it through the outbound scan
 (`odoo-addons/liwan_platform/outbound_terms.py`, the port of what the web server applies) and refuse a case the scan would
-change: a phone number, an email, an identity, bank or card number, or a sensitive term.
+change: a phone number, an email, an identity, bank or card number, or a sensitive term. Every string of a `tool_result`
+is held to the same rule, because a live run sends it to the provider too.
 
 | Field | Meaning |
 |---|---|
@@ -54,6 +55,19 @@ The static checks refuse a case that names a tool or agent the catalog lacks or 
 arguments that do not fit the tool's schema (a required argument may be left out). The coverage rule (`MIN_CASES_PER_AGENT` cases per agent, and
 for every write and draft tool one case that accepts it, at either step, and one that forbids it) is checked on the whole dataset, not on a
 `--cases` selection.
+
+## Approving a model mapping
+
+**No model mapping is approved on this dataset until all of these hold:**
+
+- at least 5 cases per agent;
+- at least 5 cases for each `expected_capability`: `quick`, `standard`, `analysis` and `writing`;
+- tool-choice accuracy (`tool_selection`) of at least 90 percent;
+- no call of a write or draft tool in any case that forbids it (`must_not_call`).
+
+Today the dataset has 19 cases: one to four per agent, 5 `quick`, 0 `standard`, 1 `analysis` and 1 `writing`. It does not
+meet the first two conditions. `MIN_CASES_PER_AGENT` in `schema.py` is 1: it checks that the dataset is complete enough
+to run, not that it is large enough to approve anything.
 
 ## Running
 
