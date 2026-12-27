@@ -51,10 +51,10 @@ describe('manifest search providers', () => {
     expect((await projectsSearch.search(api, 'x', 0)).rows).toEqual([{ id: 3, label: 'P', to: '/projects/3' }])
     await tasksSearch.search(api, 'x', 40)
     expect(calls).toEqual([
-      ['/api/v1/projects', { minimal: 1 }],
+      ['/api/v1/projects', { minimal: 1, q: 'x', limit: 21, offset: 0, sort: 'name' }],
       ['/api/v1/tasks', { filter: 'mine', q: 'x', limit: 20, offset: 40 }],
     ])
-    expect(projectsSearch.queryKey('anything')).toEqual(['search', 'projects'])
+    expect(projectsSearch.queryKey('anything')).toEqual(['search', 'projects', 'anything'])
     expect(tasksSearch.queryKey('x')).toEqual(['search', 'tasks', 'x'])
   })
 })

@@ -110,7 +110,7 @@ class MailMail(models.Model):
         if move:
             if contract._liwan_none_left(move._name, move.ids, MAIL_KIND):
                 move.is_move_sent = False
-            self.env.ref('sale.send_invoice_cron')._trigger()
+            move._liwan_wake_mail()
         return False
 
     def _liwan_delivery_refusal(self, move):
