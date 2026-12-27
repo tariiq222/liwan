@@ -45,11 +45,16 @@ def _list_runs(area):
     employee_id = args.get('employee_id')
     if employee_id not in (None, ''):
         domain.append(('employee_id', '=', parse_positive_int(employee_id, 'employee_id')))
-    runs = request.env['liwan.hr.plan.run'].search(domain, order='plan_date desc, id desc')
-    # The state is derived from the checklist, so it is filtered after the read.
+    Run = request.env['liwan.hr.plan.run']
+    if state in (None, 'cancelled'):
+        if state:
+            domain.append(('state', '=', state))
+        runs = Run.search(domain, order='plan_date desc, id desc', limit=limit, offset=offset)
+        return {'items': [dump_run(run) for run in runs], 'total': Run.search_count(domain)}
+    # Open/done are derived from the checklist, so those filters precede pagination.
+    runs = Run.search(domain, order='plan_date desc, id desc')
     items = [dump_run(run) for run in runs]
-    if state:
-        items = [item for item in items if item['state'] == state]
+    items = [item for item in items if item['state'] == state]
     return {'items': items[offset:offset + limit], 'total': len(items)}
 
 
