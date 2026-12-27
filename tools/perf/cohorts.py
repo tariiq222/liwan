@@ -52,10 +52,15 @@ def validate_manifest(value):
     users = value['users']
     if not isinstance(users, list) or not 1 <= len(users) <= 64:
         fail('invalid_manifest')
-    logins, ids = set(), set()
+    logins, ids, tokens = set(), set(), set()
     for user in users:
-        if not isinstance(user, dict) or set(user) != {'login', 'password', 'uid', 'company_id'}:
+        if not isinstance(user, dict) or set(user) - {'device_token'} != {'login', 'password', 'uid', 'company_id'}:
             fail('invalid_manifest')
+        if 'device_token' in user:
+            token = user['device_token']
+            if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token) or token in tokens:
+                fail('invalid_device_fixture')
+            tokens.add(token)
         if not all(isinstance(user[key], str) and 0 < len(user[key]) <= 256 for key in ('login', 'password')):
             fail('invalid_manifest')
         if not integer(user['uid']) or not integer(user['company_id']):
@@ -122,10 +127,14 @@ class Client:
         self.port = port
         self.timeout = timeout
         self.session = None
+        self.session_history = set()
+        self.reserved_sessions = set()
+        self._device_token = None
 
     def call(self, path, payload=None):
         if not ((path in ROUTES and payload is None)
-                or (path == '/web/session/authenticate' and isinstance(payload, dict))):
+                or (path == '/web/session/authenticate' and isinstance(payload, dict))
+                or (path == '/api/v1/auth/device' and payload == {} and self._device_token and self.session)):
             fail('route_not_allowed')
         data = json.dumps(payload).encode() if payload is not None else None
         headers = {
@@ -133,6 +142,8 @@ class Client:
         }
         if self.session:
             headers['Cookie'] = 'session_id=' + self.session
+        if path == '/api/v1/auth/device':
+            headers['Cookie'] += '; liwan_device=' + self._device_token
         started = time.monotonic()
         end = started + self.timeout
         connection = None
@@ -192,9 +203,12 @@ class Client:
                         session = cookies['session_id'].value
                         if not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', session):
                             fail('login_session')
-                        if self.session and session != self.session:
+                        if session in self.reserved_sessions:
+                            fail('shared_session')
+                        if self.session and session != self.session and path != '/api/v1/auth/device':
                             fail('session_changed')
                         self.session = session
+                        self.session_history.add(session)
         except TimeoutError:
             fail('timeout')
         except (OSError, http.client.HTTPException):
@@ -212,13 +226,35 @@ class Client:
         return time.monotonic() - started, status, len(body), parsed
 
     def login(self, database, user):
+        login_end = time.monotonic() + self.timeout
+
+        def budget():
+            self.timeout = login_end - time.monotonic()
+            if self.timeout <= 0:
+                fail('timeout')
+
+        budget()
         body = self.call('/web/session/authenticate', {
             'jsonrpc': '2.0', 'method': 'call',
             'params': {'db': database, 'login': user['login'], 'password': user['password']},
         })[3]
-        if not isinstance(body, dict) or not isinstance(body.get('result'), dict):
+        if not isinstance(body, dict) or 'error' in body or not isinstance(body.get('result'), dict):
             fail('login_failed')
-        if not integer(body['result'].get('uid')) or body['result']['uid'] != user['uid']:
+        result = body['result']
+        if 'uid' in result and result['uid'] is None and self.session and user.get('device_token'):
+            pending = self.session
+            self._device_token = user['device_token']
+            try:
+                budget()
+                identity = self.call('/api/v1/auth/device', {})[3]
+            finally:
+                self._device_token = None
+            validate_body(ROUTES[0], identity, user)
+            if self.session == pending:
+                fail('login_session')
+            budget()
+            validate_body(ROUTES[0], self.get(ROUTES[0])[3], user)
+        elif not integer(result.get('uid')) or result['uid'] != user['uid']:
             fail('login_identity')
         if not self.session:
             fail('login_session')
@@ -280,10 +316,12 @@ def run(manifest, *, port, steps, runs, timeout, deadline, max_concurrency=10):
     try:
         for user in manifest['users'][:max(steps)]:
             client = Client(port, remaining())
+            client.reserved_sessions = sessions
             session = client.login(manifest['database'], user)
-            if session in sessions:
+            history = getattr(client, 'session_history', {session})
+            if history & sessions:
                 fail('shared_session')
-            sessions.add(session)
+            sessions.update(history)
             client.timeout = remaining()
             validate_body(ROUTES[0], client.get(ROUTES[0])[3], user)
             remaining()

@@ -11,17 +11,24 @@ Create a private JSON file (`chmod 600`) owned by the invoking user:
 {
   "database": "liwan_scratch_example",
   "users": [
-    {"login": "synthetic_employee_1", "password": "test-only", "uid": 100, "company_id": 20}
+    {"login": "synthetic_employee_1", "password": "test-only", "uid": 100, "company_id": 20, "device_token": "<that-persons-product-issued-token>"}
   ]
 }
 ```
 
 Supply at least as many distinct fixture users as the largest concurrency step.
 Each user must have the intended ordinary roles, features and working company
-already provisioned. The login must complete through `/web/session/authenticate`;
-an unfinished MFA login fails the run. This tool never bypasses MFA or issues
-device tokens. Passwords and session cookies stay in memory and never enter the
-report. Keep fixture files outside version control.
+already provisioned. `device_token` is optional: for normal two-step accounts,
+the parent provisions a remembered device through the product fixture, using
+`liwan.login.device._liwan_issue` (as in `tools/e2e_seed.py`). The raw token must
+be the distinct 43-character URL-safe value issued for that person. This tool
+never issues tokens or bypasses MFA. A valid pending password response is followed
+by `POST /api/v1/auth/device` with `{}` and only that person's `liwan_device`
+cookie; the cookie is never sent to measured reads or another login. The device
+response must match the expected user/company, rotate the pending session, and
+pass a fresh `/me` check. Missing/invalid tokens or malformed pending responses
+fail closed. Passwords, tokens and session cookies stay in memory and never enter
+the report. Keep fixture files outside version control.
 
 ```sh
 python3 -B tools/perf/cohorts.py --manifest /private/path/fixture.json \
@@ -30,11 +37,12 @@ python3 -B tools/perf/cohorts.py --manifest /private/path/fixture.json \
 ```
 
 The target is fixed to `127.0.0.1`, with a numeric unprotected port. Redirects and
-ambient HTTP proxies are refused. The only POST is fixture authentication; all
+ambient HTTP proxies are refused. POSTs are limited to fixture authentication
+and its remembered-device completion; all
 measured requests are fixed GETs: identity, own tasks, own task summary and minimal
 project options. A client/session belongs to one worker and is never used by two
 workers concurrently. Setup checks each expected user/company marker and rejects
-duplicate sessions. GETs retain normal Odoo authentication, capabilities and
+duplicate pending/final sessions, including before device completion. GETs retain normal Odoo authentication, capabilities and
 record rules. Response shape checks and repeated identity checks detect obvious
 fixture/session mistakes; they are not a complete record-isolation audit.
 

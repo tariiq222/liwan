@@ -56,6 +56,55 @@ class FixtureTests(unittest.TestCase):
 
 
 class WireTests(unittest.TestCase):
+    def test_device_auth_uses_only_own_token_rotates_and_verifies_identity(self):
+        user = {**fixture()['users'][0], 'device_token': 'a' * 43}
+        cohorts.validate_manifest({**fixture(1), 'users': [user]})
+        client = cohorts.Client(8196, 1)
+        connections = [
+            self.connection(b'{"result":{"uid":null}}', cookie='session_id=pending; Path=/'),
+            self.connection(b'{"id":1,"company":{"id":17}}', cookie='session_id=final; Path=/'),
+            self.connection(b'{"id":1,"company":{"id":17}}'),
+        ]
+        with mock.patch.object(cohorts.http.client, 'HTTPConnection', side_effect=connections):
+            self.assertEqual(client.login('liwan_scratch_cohorts', user), 'final')
+        self.assertNotIn('Cookie', connections[0].request.call_args.kwargs['headers'])
+        self.assertEqual(connections[1].request.call_args.args[:2], ('POST', '/api/v1/auth/device'))
+        self.assertEqual(connections[1].request.call_args.kwargs['headers']['Cookie'], 'session_id=pending; liwan_device=' + 'a' * 43)
+        self.assertEqual(connections[2].request.call_args.kwargs['headers']['Cookie'], 'session_id=final')
+
+    def test_device_auth_refuses_malformed_pending_wrong_identity_and_unrotated_cookie(self):
+        user = {**fixture()['users'][0], 'device_token': 'a' * 43}
+        for pending, final_body, final_cookie in (
+            (b'{"result":{}}', b'{}', 'session_id=final'),
+            (b'{"result":{"uid":false}}', b'{}', 'session_id=final'),
+            (b'{"result":{"uid":null}}', b'{"id":2,"company":{"id":17}}', 'session_id=final'),
+            (b'{"result":{"uid":null}}', b'{"id":1,"company":{"id":99}}', 'session_id=final'),
+            (b'{"result":{"uid":null}}', b'{"id":1,"company":{"id":17}}', 'session_id=pending'),
+        ):
+            with self.subTest(pending=pending, final_cookie=final_cookie):
+                client = cohorts.Client(8196, 1)
+                responses = [self.connection(pending, cookie='session_id=pending'), self.connection(final_body, cookie=final_cookie)]
+                with mock.patch.object(cohorts.http.client, 'HTTPConnection', side_effect=responses):
+                    with self.assertRaises(cohorts.CohortError):
+                        client.login('liwan_scratch_cohorts', user)
+
+    def test_manifest_refuses_duplicate_or_malformed_device_tokens(self):
+        for token in ('', 'has;cookie=injection', 'a' * 42, 'a' * 44):
+            with self.assertRaises(cohorts.CohortError):
+                cohorts.validate_manifest({**fixture(1), 'users': [{**fixture()['users'][0], 'device_token': token}]})
+        users = [{**user, 'device_token': 'a' * 43} for user in fixture()['users']]
+        with self.assertRaises(cohorts.CohortError):
+            cohorts.validate_manifest({**fixture(), 'users': users})
+
+    def test_pending_session_used_by_another_identity_is_refused_before_device_step(self):
+        client = cohorts.Client(8196, 1)
+        client.reserved_sessions = {'pending'}
+        response = self.connection(b'{"result":{"uid":null}}', cookie='session_id=pending')
+        with mock.patch.object(cohorts.http.client, 'HTTPConnection', return_value=response) as transport:
+            with self.assertRaises(cohorts.CohortError):
+                client.login('liwan_scratch_cohorts', {**fixture()['users'][0], 'device_token': 'a' * 43})
+        self.assertEqual(transport.call_count, 1)
+
     def connection(self, body, status=200, cookie=None):
         response = mock.Mock()
         response.status = status
