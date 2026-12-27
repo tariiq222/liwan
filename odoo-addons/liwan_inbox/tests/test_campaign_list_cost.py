@@ -111,6 +111,11 @@ class TestCampaignListCost(CampaignCase):
             self.actual_can(draft)
         with self.assertRaises(AccessError):
             self.actual_can(running | draft)
+        paused = self.make_campaign(state='paused').with_user(self.outsider)
+        with self.assertRaises(AccessError):
+            self.expected_can(draft | paused)
+        with self.assertRaises(AccessError):
+            self.actual_can(draft | paused)
 
     def test_parent_read_rules_do_not_make_dispatched_campaigns_deletable(self):
         visible = self.make_campaign()
