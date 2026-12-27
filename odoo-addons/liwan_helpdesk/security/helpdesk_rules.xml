@@ -80,11 +80,12 @@
         </record>
 
         <!-- Global intersection prevents another group rule from widening an authenticated helpdesk key's one
-             customer. Other integration scopes keep their existing company-contact policy. -->
+             customer: the bound one while it is in the set of _liwan_key_customer_domain (models/key_scopes.py). Other
+             integration scopes keep their existing company-contact policy. -->
         <record id="rule_res_partner_helpdesk_key_binding" model="ir.rule">
             <field name="name">Authenticated helpdesk key: only its active bound customer</field>
             <field name="model_id" ref="base.model_res_partner"/>
-            <field name="domain_force">[('id', '=', liwan_helpdesk_key_customer_id), ('active', '=', True), '|', ('company_id', '=', company_id), '&amp;', ('company_id', '=', False), ('liwan_party', '=', True)] if liwan_helpdesk_key_customer_id else [(1, '=', 1)]</field>
+            <field name="domain_force">[('id', '=', liwan_helpdesk_key_customer_id), ('liwan_party', '=', True), ('active', '=', True), ('company_id', 'in', [False, company_id])] if liwan_helpdesk_key_customer_id else [(1, '=', 1)]</field>
         </record>
 
         <!-- A settings manager writes the ticket sequence of its company and no other sequence. Reading is left out: a group

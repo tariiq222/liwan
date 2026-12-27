@@ -43,8 +43,11 @@ class LiwanIntegrationKeyRegistry(models.AbstractModel):
 
     @api.model
     def _liwan_key_customer_options(self, scope_key, query):
-        """The scope owner supplies only customers authorized for creating this key, as id/name references."""
-        return []
+        """``([{'id', 'name'}], total)`` of the customers a new key with ``scope_key`` may name, matching ``query``.
+
+        The scope owner answers in the ordinary caller environment; it may cap the list, and ``total`` counts every match.
+        """
+        return [], 0
 
     @api.model
     def _liwan_key_customer_selected(self, scopes, customer_id):

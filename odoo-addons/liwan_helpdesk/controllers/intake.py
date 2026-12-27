@@ -7,7 +7,6 @@ belongs to the key's own, and a key whose customer is gone or archived is refuse
 three things the sender shows its user and nothing else of the ticket.
 """
 from odoo import http
-from odoo.exceptions import AccessError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
@@ -43,21 +42,10 @@ def json_body():
 
 
 def key_customer(key):
-    """The key's active customer: a company-local contact or its explicitly bound shared commercial party.
-
-    A customer moved to another company is outside the machine identity's contact rule, so reading it
-    raises an access error: that is the same refusal.
-    """
-    customer = key._liwan_customer()
-    try:
-        usable = customer.active and (
-            customer.company_id == key.company_id or (not customer.company_id and customer.liwan_party)
-        )
-    except AccessError as error:
-        raise IntegrationRefused() from error
-    if not usable:
+    """The key's customer, or the single refusal once the key may no longer be bound to it."""
+    if not request.env['liwan.integration.registry']._liwan_key_customer_allowed(key):
         raise IntegrationRefused()
-    return customer
+    return key._liwan_customer()
 
 
 class HelpdeskIntakeController(http.Controller):

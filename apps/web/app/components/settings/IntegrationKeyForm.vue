@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { IntegrationKeyKind, IntegrationKeyScope, IntegrationKeyScopeOption, IntegrationKeyWithValue } from '@liwan/contracts'
+import type { IntegrationKeyBindingOption, IntegrationKeyKind, IntegrationKeyScope, IntegrationKeyScopeOption, IntegrationKeyWithValue } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useCreateIntegrationKey, useIntegrationKeyBindingOptions, useIntegrationKeyCustomerOptions } from '@/composables/useIntegrationKeys'
 import { integrationErrorText } from '@/utils/integrationLabels'
@@ -23,7 +23,8 @@ const name = ref('')
 const kind = ref<IntegrationKeyKind>('secret')
 const chosen = ref<IntegrationKeyScope[]>([])
 const boundRecordId = ref<number | undefined>(undefined)
-const customerId = ref<number | undefined>(undefined)
+// The chosen customer with its name, which stays visible while a search hides its row.
+const customer = ref<IntegrationKeyBindingOption | null>(null)
 const customerSearch = ref('')
 const rateLimit = ref('60')
 const originsText = ref('')
@@ -38,10 +39,10 @@ const bindingModel = computed(() => chosenBindingModel(props.scopes, chosen.valu
 const bindingScope = computed(() => (bindingModel.value && bindingModel.value !== 'conflict' ? props.scopes.find(option => chosen.value.includes(option.key) && option.binding_model)?.key ?? null : null))
 const bindings = useIntegrationKeyBindingOptions(bindingScope)
 const bindingItems = computed(() => (bindings.data.value?.items ?? []).map(item => ({ label: item.name, value: item.id })))
-const needsCustomer = computed(() => props.scopes.some(option => chosen.value.includes(option.key) && option.needs_customer))
 const customerScope = computed(() => props.scopes.find(option => chosen.value.includes(option.key) && option.needs_customer)?.key ?? null)
 const customers = useIntegrationKeyCustomerOptions(customerScope, customerSearch)
-const customerItems = computed(() => (customers.data.value?.items ?? []).map(item => ({ label: item.name, value: item.id })))
+const customerItems = computed(() => customers.data.value?.items ?? [])
+const customerHidden = computed(() => customer.value !== null && !customerItems.value.some(item => item.id === customer.value?.id))
 const scopeItems = computed(() => offered.value.map(option => ({ value: option.key, label: integrationKeyScopeLabel(option.key, t, te) })))
 const kindItems = computed(() => (['secret', 'publishable'] as const).map(value => ({ value, label: t(`integrations.keys.kind.${value}`), description: t(`integrations.keys.kindHint.${value}`) })))
 const busy = computed(() => !hydrated.value || create.isPending.value)
@@ -55,7 +56,10 @@ watch(kind, () => {
 })
 // A binding belongs to the scope that named it; another scope starts with none chosen.
 watch(bindingScope, () => { boundRecordId.value = undefined })
-watch(needsCustomer, (needed) => { if (!needed) customerId.value = undefined })
+watch(customerScope, () => {
+  customer.value = null
+  customerSearch.value = ''
+})
 // The value is held here only: it is cleared when the form closes, and the mutation's own copy is dropped at once.
 onBeforeUnmount(() => { created.value = null })
 
@@ -69,7 +73,7 @@ async function submit() {
   if (busy.value) return
   failure.value = ''
   fieldErrors.value = {}
-  const checked = createBodyFor({ name: name.value, kind: kind.value, scopes: chosen.value, boundRecordId: boundRecordId.value ?? null, customerId: customerId.value ?? null, rateLimit: rateLimit.value, originsText: originsText.value }, props.scopes)
+  const checked = createBodyFor({ name: name.value, kind: kind.value, scopes: chosen.value, boundRecordId: boundRecordId.value ?? null, customerId: customer.value?.id ?? null, rateLimit: rateLimit.value, originsText: originsText.value }, props.scopes)
   if ('errors' in checked) {
     fieldErrors.value = Object.fromEntries(Object.entries(checked.errors).map(([field, key]) => [field, t(`integrations.keys.errors.${key}`)]))
     await focusField(Object.keys(checked.errors)[0] ?? 'name')
@@ -114,9 +118,32 @@ async function submit() {
         <UFormField v-if="bindingScope" :label="t('integrations.keys.form.bound')" :description="t('integrations.keys.form.boundHint')" name="bound_record" required :error="fieldErrors.bound_record">
           <USelect :id="fieldId('bound_record')" v-model="boundRecordId" :items="bindingItems" :loading="bindings.isLoading.value" :placeholder="bindings.data.value && !bindingItems.length ? t('integrations.keys.form.noBindings') : t('integrations.keys.form.chooseBound')" class="w-full" :disabled="busy" data-testid="integration-key-bound" />
         </UFormField>
-        <UFormField v-if="needsCustomer" :label="t('integrations.keys.form.customer')" :description="t('integrations.keys.form.customerHint')" name="customer_id" required :error="fieldErrors.customer_id">
-          <USelectMenu v-model="customerId" v-model:search-term="customerSearch" :items="customerItems" value-key="value" :loading="customers.isLoading.value" :disabled="busy" :aria-label="t('integrations.keys.form.customer')" class="w-full" data-testid="integration-key-customer-picker" />
-          <UAlert v-if="customers.error.value" color="error" variant="subtle" :title="integrationErrorText(customers.error.value, t)" />
+        <UFormField v-if="customerScope" :label="t('integrations.keys.form.customer')" :description="t('integrations.keys.form.customerHint')" name="customer_id" required :error="fieldErrors.customer_id">
+          <SharedPickList
+            :model-value="customer?.id ?? null"
+            :items="customerItems"
+            :loading="customers.isLoading.value"
+            :error="customers.error.value"
+            :disabled="busy"
+            test-id="integration-key-customer-picker"
+            :search-label="t('app.customerPicker.search')"
+            :list-label="t('app.customerPicker.listLabel')"
+            :empty-text="t('app.customerPicker.empty')"
+            :aria-label="t('integrations.keys.form.customer')"
+            @resolve="customer = $event"
+            @update:search="customerSearch = $event"
+            @retry="customers.refetch()"
+          >
+            <template #notice>
+              <p v-if="customer && customerHidden" class="flex items-center gap-2 text-sm text-highlighted" data-testid="integration-key-customer-selected">
+                <UIcon name="i-lucide-circle-check" class="size-4 text-primary" aria-hidden="true" />
+                {{ t('app.customerPicker.selected', { name: customer.name }) }}
+              </p>
+            </template>
+            <template #row="{ item }">
+              <span class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">{{ item.name }}</span>
+            </template>
+          </SharedPickList>
         </UFormField>
       </div>
     </SharedFormSection>

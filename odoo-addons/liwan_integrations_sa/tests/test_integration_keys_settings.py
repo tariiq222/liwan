@@ -7,7 +7,7 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 
 BASE = '/api/v1/integrations'
 KEY_FIELDS = {
-    'id', 'company_id', 'name', 'kind', 'scopes', 'bound_record', 'customer_id', 'rate_limit_per_minute',
+    'id', 'company_id', 'name', 'kind', 'scopes', 'bound_record', 'customer', 'rate_limit_per_minute',
     'allowed_origins', 'prefix', 'active', 'created_at', 'last_used_at', 'rotated_at',
 }
 VALUE = r'^liwan_(sk|pk)_[A-Za-z0-9_-]{43}$'
@@ -135,6 +135,7 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.assertEqual(self.api('GET', f'{BASE}/keys').status_code, 200)
         self.assertEqual(self.api('GET', f'{BASE}/key-scopes').status_code, 200)
         self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.bound/binding-options'), 403, 'forbidden')
+        self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.ticket/customer-options'), 403, 'forbidden')
         for method, path, body in (
             ('POST', f'{BASE}/keys', {'name': 'x', 'kind': 'secret', 'scopes': ['test_keys.echo']}),
             ('PATCH', f'{BASE}/keys/{key_id}', {'name': 'x'}),
@@ -161,6 +162,22 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.unknown/binding-options'), 404, 'not_found')
         set_probe_feature(self, enabled=False)
         self.assertNotIn('test_keys.bound', {item['key'] for item in self.api('GET', f'{BASE}/key-scopes').json()['items']})
+
+    def test_customer_options_answer_only_a_scope_that_needs_a_customer(self):
+        options = self.api('GET', f'{BASE}/key-scopes/test_keys.ticket/customer-options')
+        self.assertEqual(options.json(), {'items': [], 'total': 0}, options.text)
+        for scope in ('test_keys.bound', 'test_keys.echo', 'test_keys.unknown'):
+            with self.subTest(scope):
+                self.assertError(self.api('GET', f'{BASE}/key-scopes/{scope}/customer-options'), 404, 'not_found')
+
+    def test_a_key_names_its_customer_only_to_a_reader_of_that_customer(self):
+        customer = self.env['res.partner'].create({'name': 'Named customer', 'company_id': self.env.company.id})
+        created = self.create(scopes=['test_keys.ticket'], customer_id=customer.id)
+        self.assertEqual(created.json()['key']['customer'], {'id': customer.id, 'name': 'Named customer'}, created.text)
+        customer.company_id = self.other
+        listed = self.api('GET', f'{BASE}/keys')
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual([key['customer'] for key in listed.json()['items']], [{'id': customer.id, 'name': None}])
 
     def test_the_key_value_is_not_logged_by_the_settings_routes(self):
         with self.assertLogs(level='INFO') as captured:

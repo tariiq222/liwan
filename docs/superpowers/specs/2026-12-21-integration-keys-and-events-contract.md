@@ -259,7 +259,7 @@ absent when no address was chosen; "or null" means present with `null`, never ab
 
 ### Read shape
 
-`IntegrationKeySchema`: `{ id, company_id, name, kind, prefix, scopes[], bound_record, customer_id,
+`IntegrationKeySchema`: `{ id, company_id, name, kind, prefix, scopes[], bound_record, customer,
 rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotated_at }`.
 
 | Key | Rule |
@@ -267,7 +267,7 @@ rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotate
 | `company_id` | fixed at create to the creator's current company; never part of a create or update body |
 | `scopes` | at least one scope of the v1 list below |
 | `bound_record` | null or `{ model: string, id: integer }`, a record of the key's company |
-| `customer_id` | null or a `res.partner` id of the key's company: the customer whose tickets the key creates. Required for a key holding `helpdesk.tickets.create` and refused on any other key (so never on a publishable key) |
+| `customer` | null or `{ id: integer, name: string or null }`: the customer (`res.partner`) whose tickets the key creates: an active registered customer of the key's company, or one shared by the companies. A key whose customer is archived, moved to another company or no longer registered is refused like an unknown key. `name` is null when the reader's own access does not reach that customer. Set by `customer_id` at create: required for a key holding `helpdesk.tickets.create` and refused on any other key (so never on a publishable key) |
 | `rate_limit_per_minute` | integer 1 to 600, default 60 |
 | `allowed_origins` | publishable: 1 to 20 exact origins `https://host[:port]`, lowercase host, no path, no trailing slash, no wildcard. Secret: null |
 | `last_used_at` | null until first use; computed from the key's usage rows (below), at most once a minute |
@@ -299,13 +299,21 @@ The owning applications register their scopes through the registry of
 Checked by the zod (create and read) and again by the server:
 
 - A publishable key holds browser-safe scopes only (`crm.leads.create`), has `allowed_origins`, has a
-  `bound_record`, and has `customer_id: null`.
+  `bound_record`, and names no customer.
 - A secret key has `allowed_origins: null`.
-- A key holding `helpdesk.tickets.create` has a `customer_id`, and a key without that scope has `customer_id: null`.
+- A key holding `helpdesk.tickets.create` names a customer, and a key without that scope names none.
 
 Checked by the server on create (422 `invalid`):
 
-- A `bound_record` or `customer_id` outside the creator's current company is refused.
+- A `bound_record` outside the creator's current company is refused.
+- For `helpdesk.tickets.create`, `customer_id` is an active customer of the customers service, of the creator's current
+  company or shared by the companies: exactly the customers `customer-options` lists. Any other id is refused.
+
+`GET /api/v1/integrations/key-scopes/{scope}/customer-options?q=` lists the customers a key of a scope that needs one
+may name (at most 50; `total` counts every match). A scope that needs no customer answers 404. Decision, recorded as is:
+a holder of `integrations.manage` may search customers here without any customers capability, because naming the customer
+is part of making the key. It returns the `id` and the `name` of a customer and no other field, and opens nothing else
+of the customers service. A holder of `integrations.read` only is refused (403).
 
 - A key that holds `crm.leads.create` is bound to one CRM intake record. The model name is P5's choice
   (for example `crm.lead.intake`); the zod accepts any non-empty model string.

@@ -2,8 +2,20 @@
 from odoo.addons.liwan_api.serializers.common import iso
 
 
+def dump_keys(keys):
+    """Whitelist keys as `IntegrationKeySchema`; the value and its hash never appear.
+
+    A customer is named only to a caller whose own access reads it; to anyone else its name is null.
+    """
+    names = {customer.id: customer.name or None for customer in keys.customer_id._filtered_access('read')}
+    return [_dump(key, names) for key in keys]
+
+
 def dump_key(key):
-    """Whitelist one key as `IntegrationKeySchema`; the value and its hash never appear."""
+    return dump_keys(key)[0]
+
+
+def _dump(key, names):
     return {
         'id': key.id,
         'company_id': key.company_id.id,
@@ -11,7 +23,7 @@ def dump_key(key):
         'kind': key.kind,
         'scopes': list(key.scopes),
         'bound_record': {'model': key.bound_model, 'id': key.bound_res_id} if key.bound_model else None,
-        'customer_id': key.customer_id.id or None,
+        'customer': {'id': key.customer_id.id, 'name': names.get(key.customer_id.id)} if key.customer_id else None,
         'rate_limit_per_minute': key.rate_limit_per_minute,
         'allowed_origins': list(key.allowed_origins) if key.allowed_origins else None,
         'prefix': key.prefix,

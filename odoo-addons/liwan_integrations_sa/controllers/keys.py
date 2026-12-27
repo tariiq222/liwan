@@ -32,6 +32,7 @@ from odoo.addons.liwan_integrations_sa.models.constants import (
 from odoo.addons.liwan_integrations_sa.serializers.key import (
     dump_key,
     dump_key_with_value,
+    dump_keys,
     dump_scope,
 )
 
@@ -150,7 +151,7 @@ class IntegrationKeyController(http.Controller):
         keys = request.env['liwan.integration.key'].with_context(active_test=False).search(
             [('company_id', '=', request.env.company.id)],
         )
-        return {'items': [dump_key(key) for key in keys], 'total': len(keys)}
+        return {'items': dump_keys(keys), 'total': len(keys)}
 
     @http.route(f'{BASE}/keys', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -222,6 +223,5 @@ class IntegrationKeyController(http.Controller):
         query = request.httprequest.args.get('q', '').strip()
         if len(query) > TEXT_MAX:
             reject('search text is too long', 'q')
-        options = request.env['liwan.integration.registry']._liwan_key_customer_options(scope, query)
-        items = [{'id': option['id'], 'name': option['name']} for option in options]
-        return {'items': items, 'total': len(items)}
+        options, total = request.env['liwan.integration.registry']._liwan_key_customer_options(scope, query)
+        return {'items': [{'id': option['id'], 'name': option['name']} for option in options], 'total': total}
