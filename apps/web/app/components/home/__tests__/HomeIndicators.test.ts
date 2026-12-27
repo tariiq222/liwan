@@ -78,6 +78,13 @@ describe('HomeIndicators', () => {
     expect(partial).not.toContain('data-slot="indicator-skeleton"')
   })
 
+  it('keeps one figure slot of the figure size as the skeleton becomes the count or the dash', async () => {
+    for (const state of [{ pending: true }, {}, { failed: true }]) {
+      const html = await render(state)
+      expect(html.match(/<div data-slot="indicator-figure" class="[^"]*h-\(--liwan-fs-display\)/g)).toHaveLength(3)
+    }
+  })
+
   it('is hidden entirely when the user has no work page or no provider', async () => {
     expect(await render({ available: false })).not.toContain('home-indicators')
   })

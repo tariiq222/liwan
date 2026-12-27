@@ -3,7 +3,7 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import AnalyticAccountEditor from '@/components/finance/analytic/AnalyticAccountEditor.vue'
 import { useFinanceAnalyticAccount, useFinanceAnalyticPlans } from '@/composables/finance/useFinanceAnalytic'
 
-const DEFAULT_BACK_TO = '/settings/apps/finance?tab=accounting#analytic'
+const DEFAULT_BACK_TO = '/settings/apps/finance?tab=accounts#analytic'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
