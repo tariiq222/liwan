@@ -3033,6 +3033,25 @@
       "line": 299,
       "class": "SaleOrder",
       "model": "sale.order",
+      "method": "_create_upsell_activity",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order.py",
+          "line": 1981,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "ee416cf0eedd6ade"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/sale_order.py",
+      "line": 304,
+      "class": "SaleOrder",
+      "model": "sale.order",
       "method": "_action_cancel",
       "stock": [
         {

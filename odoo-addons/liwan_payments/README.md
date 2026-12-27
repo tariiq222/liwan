@@ -25,7 +25,10 @@ An online order has no salesperson, whoever is responsible for its customer (`re
 Sales sees it. When it is made, an invoice from an order takes the order's salesperson, or none when the order has none;
 any other invoice takes the user who made it (`_compute_invoice_default_sale_person`). If Finance later changes the customer
 of an invoice that has no salesperson, the user who makes the change takes it, never the employee responsible for the
-customer. Stock would name that employee, and its personal rule for the salesman group would open Finance's invoices to them.
+customer. A final invoice that comes out negative, which stock turns into a credit note and computes again, keeps the order's
+salesperson; when the order has none it takes the user who made it, never the employee responsible for the customer. Stock
+would name that employee, and its personal rule for the salesman group would open Finance's invoices to them. An order without
+a salesperson gets no upsell activity either (`_create_upsell_activity`): stock would assign it to that employee.
 
 A line keeps the taxes stock computed for the product in the order's company, so stock's one establishment-wide
 tax mode (`res.company.account_price_include`) decides whether the price the seller typed is charged whole or has
