@@ -23,8 +23,11 @@ AUTHENTICA = 'authentica'
 AUTHENTICA_KEY_ENV = 'LIWAN_AUTHENTICA_API_KEY'
 AUTHENTICA_TEMPLATE_ENV = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
 AUTHENTICA_ENDPOINT = 'https://api.authentica.sa/api/v2/send-otp'
-# Connect and read seconds. The call is made once: a retry after a read timeout could deliver two codes.
+AUTHENTICA_BALANCE_ENDPOINT = 'https://api.authentica.sa/api/v2/balance'
+# Connect and read seconds. Each call is made once: a send retried after a read timeout could deliver two codes.
 AUTHENTICA_TIMEOUT = (3, 5)
+# An invalid recipient or input, and a rate limit: refusals that an empty balance never explains.
+AUTHENTICA_FINAL_REFUSALS = (422, 429)
 # Backup-only transport: complete dedicated credentials opt in, independently of the primary provider selection.
 TWILIO_SERVICE_ENV = 'LIWAN_TWILIO_VERIFY_SERVICE_SID'
 TWILIO_KEY_ENV = 'LIWAN_TWILIO_VERIFY_API_KEY_SID'
@@ -40,7 +43,11 @@ class SmsDeliveryError(Exception):
 
 
 class SmsProviderUnavailable(SmsDeliveryError):
-    """A transport outage permits one backup attempt; policy and recipient refusals do not."""
+    """A transport outage: the configured backup gets one attempt."""
+
+
+class SmsProviderRefused(SmsDeliveryError):
+    """A refusal that does not state its cause: the configured backup gets one attempt only if the balance is empty."""
 
 
 def _authentica_response(response, **_kwargs):
@@ -52,12 +59,31 @@ def _authentica_response(response, **_kwargs):
         _logger.warning('liwan sms authentica: delivery unavailable (HTTP %s)', response.status_code)
         raise SmsProviderUnavailable
     _logger.warning('liwan sms authentica: delivery refused (HTTP %s)', response.status_code)
+    raise SmsDeliveryError if response.status_code in AUTHENTICA_FINAL_REFUSALS else SmsProviderRefused
+
+
+def _authentica_balance_response(response, **_kwargs):
+    """Reject anything but the documented status before requests consumes even a redirect body."""
+    if response.status_code == 200:
+        return response
+    response.close()
+    _logger.warning('liwan sms authentica: balance unavailable (HTTP %s)', response.status_code)
     raise SmsDeliveryError
+
+
+def _json_object(response):
+    """The JSON object of RESPONSE, or {} for any other body."""
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 class LiwanSmsGateway(models.AbstractModel):
     """The delivery of a sign-in code: one seam (``_liwan_send``), email through the tenant's mail server,
-    and SMS through the configured primary with an optional outage backup, or the simulator outside production.
+    and SMS through the configured primary with an optional backup for its outage or empty balance, or the
+    simulator outside production.
 
     For SMS the message is the bare code: the provider's approved template supplies the wording. A provider
     that is a separate addon is added by naming it in ``_liwan_providers`` and handling it in ``_liwan_send``;
@@ -136,8 +162,8 @@ class LiwanSmsGateway(models.AbstractModel):
             if (self._liwan_provider() or SIMULATOR) == AUTHENTICA:
                 try:
                     self._liwan_send_authentica(destination, body)
-                except SmsProviderUnavailable:
-                    if not self._liwan_twilio_config():
+                except SmsDeliveryError as failure:
+                    if not self._liwan_backup_applies(failure):
                         raise
                     # A timeout may already have delivered the primary copy. Both copies carry our one local code.
                     self._liwan_send_twilio(destination, body)
@@ -146,6 +172,50 @@ class LiwanSmsGateway(models.AbstractModel):
         else:
             msg = 'invalid_channel'
             raise ValidationError(msg)
+
+    @api.model
+    def _liwan_backup_applies(self, failure):
+        """Whether the backup is configured and FAILURE is an Authentica outage or a refusal for an empty balance."""
+        if not self._liwan_twilio_config():
+            return False
+        if isinstance(failure, SmsProviderUnavailable):
+            return True
+        return isinstance(failure, SmsProviderRefused) and self._liwan_authentica_exhausted()
+
+    @api.model
+    def _liwan_authentica_exhausted(self):
+        """Read the Authentica balance once: True only for a confirmed number at or below zero.
+
+        Authentica documents no status or body for a refusal caused by the balance, so the balance itself is the
+        only evidence. A failed or malformed read proves nothing and leaves the refusal a refusal.
+        """
+        key, _template_id = self._liwan_authentica_config()
+        response = None
+        try:
+            response = requests.get(
+                AUTHENTICA_BALANCE_ENDPOINT,
+                headers={'X-Authorization': key, 'Accept': 'application/json'},
+                timeout=AUTHENTICA_TIMEOUT,
+                allow_redirects=False,
+                stream=True,
+                hooks={'response': _authentica_balance_response},
+            )
+            body = _json_object(response)
+        except SmsDeliveryError:
+            return False
+        except (requests.RequestException, ValueError) as error:
+            _logger.warning('liwan sms authentica: balance unavailable (%s)', type(error).__name__)
+            return False
+        finally:
+            if response is not None:
+                response.close()
+        data = body.get('data')
+        balance = data.get('balance') if isinstance(data, dict) else None
+        is_number = isinstance(balance, (int, float)) and not isinstance(balance, bool)
+        exhausted = body.get('success') is True and is_number and balance <= 0
+        if exhausted:
+            _logger.warning('liwan sms authentica: balance exhausted')
+        return exhausted
 
     @api.model
     def _liwan_send_authentica(self, mobile, code):
@@ -170,7 +240,7 @@ class LiwanSmsGateway(models.AbstractModel):
                 stream=True,
                 hooks={'response': _authentica_response},
             )
-            acknowledged = response.json().get('success') is True
+            acknowledged = _json_object(response).get('success') is True
         except requests.exceptions.SSLError:
             # Certificate/handshake validation failures must never be converted into an alternate delivery path.
             _logger.warning('liwan sms authentica: TLS validation failed')
@@ -178,7 +248,7 @@ class LiwanSmsGateway(models.AbstractModel):
         except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as error:
             _logger.warning('liwan sms authentica: delivery failed (%s)', type(error).__name__)
             raise SmsProviderUnavailable from None
-        except (requests.RequestException, ValueError, AttributeError) as error:
+        except (requests.RequestException, ValueError) as error:
             _logger.warning('liwan sms authentica: delivery failed (%s)', type(error).__name__)
             raise SmsDeliveryError from None
         finally:
@@ -186,7 +256,7 @@ class LiwanSmsGateway(models.AbstractModel):
                 response.close()
         if not acknowledged:
             _logger.warning('liwan sms authentica: delivery refused (HTTP %s)', response.status_code)
-            raise SmsDeliveryError
+            raise SmsProviderRefused
 
     @api.model
     def _liwan_send_twilio(self, mobile, code):

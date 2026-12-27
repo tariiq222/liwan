@@ -131,9 +131,12 @@ Use separate credentials per environment and keep production credentials out of 
 | `LIWAN_TWILIO_VERIFY_API_KEY_SECRET` | Secret for that key. Never use the Main key or the tenant's WhatsApp credentials. |
 
 A connection outage, timeout, HTTP 408 or 5xx from Authentica permits one Twilio Verify SMS attempt to a Saudi
-mobile. The same code can arrive twice if the primary accepted it before timing out. A successful primary send,
-invalid request, rejection, rate limit, certificate error or missing primary configuration does not trigger a second
-provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS after acceptance.
+mobile. So does an empty Authentica balance: after any other refusal except HTTP 422 and 429, Odoo reads the balance
+once and uses the backup only when the answer confirms zero or less. The same code can arrive twice if the primary
+accepted it before timing out. A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
+limit), a refusal with a positive or unreadable balance, a certificate error or a missing primary configuration does
+not trigger a second provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS
+after acceptance.
 An operator overriding `ODOO_EGRESS_HOSTS` must include `verify.twilio.com`. After deployment, verify on a
 consenting Saudi test handset using a test environment and controlled primary failure. Check that one code works
 only once and that email remains available after a double failure within the limits. To roll back, clear all three variables and
