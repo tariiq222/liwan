@@ -49,7 +49,7 @@ const NESTED_KEYS: Record<string, string[]> = {
   admin: ['login', 'name'],
 }
 const ADDRESS_KEYS = ['city', 'country_code', 'postal_code', 'street']
-const LINE_KEYS = ['free_until', 'product_code', 'quantity']
+const LINE_KEYS = ['free_until', 'options', 'product_code', 'quantity']
 
 describe('event fixtures', () => {
   it('has one fixture per catalogue v1 type, and each parses with EventV1Schema', () => {

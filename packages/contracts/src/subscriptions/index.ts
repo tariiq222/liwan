@@ -10,7 +10,7 @@ const HttpsUrl = z.url({ protocol: /^https$/ })
 const Count = z.number().int().nonnegative()
 const Money = z.number()
 
-export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200 } as const
+export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200, optionKey: 64, options: 50 } as const
 
 export const SubscriptionCycleSchema = z.enum(['monthly', 'quarterly', 'yearly'])
 export const SubscriptionStatusSchema = z.enum(['founding', 'active', 'suspended', 'ended'])
@@ -24,12 +24,18 @@ export const WorkspaceSlugSchema = z.string().trim().toLowerCase().min(3).max(30
 /** A new or changed administrator login. Older rows may hold a login that is not an email, so answers stay plain strings. */
 export const AdminLoginSchema = z.string().trim().pipe(z.email().max(100))
 
+/** The modules chosen for a line's application, as feature keys such as `hr.payroll`; `[]` is the base alone. The server stores them sorted and unique. */
+export const SubscriptionLineOptionsSchema = z.array(
+  z.string().min(1).max(SUBSCRIPTION_LIMITS.optionKey).refine((key) => key === key.trim()),
+).max(SUBSCRIPTION_LIMITS.options).refine((keys) => new Set(keys).size === keys.length)
+
 // ---- The snapshot (spec section 7): strict, every key always present ----
 
 const SnapshotLineSchema = z.object({
   product_code: z.string().min(1),
   quantity: z.number().int().min(1),
   free_until: IsoDay.nullable(),
+  options: SubscriptionLineOptionsSchema,
 }).strict()
 
 const SnapshotAddressSchema = z.object({
@@ -123,6 +129,7 @@ export const SubscriptionLineSchema = z.object({
   free_until: IsoDay.nullable(),
   usage_used: z.number().min(0),
   usage_limit: z.number().min(0),
+  options: SubscriptionLineOptionsSchema,
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -240,12 +247,16 @@ export const SubscriptionListQuerySchema = z.object({
 
 const Reason = z.string()
 
-/** A line of a write: price and trial end are optional (the server prices from the product when it is absent). */
+/**
+ * A line of a write: price and trial end are optional (the server prices from the product when it is absent).
+ * `options` left out keeps what is stored for an existing product and is `[]` (the base alone) for a new line.
+ */
 export const SubscriptionLineWriteSchema = z.object({
   product_id: Id,
   quantity: z.number().int().min(1).max(SUBSCRIPTION_LIMITS.quantity),
   unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price).nullish(),
   free_until: IsoDay.nullish(),
+  options: SubscriptionLineOptionsSchema.optional(),
 }).strict()
 
 export const SubscriptionCreateSchema = z.object({
