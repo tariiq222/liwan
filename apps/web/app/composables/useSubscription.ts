@@ -1,4 +1,4 @@
-import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type BranchQuoteRequest, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { isRootCompanySession, isVendorSupportSession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
@@ -70,7 +70,7 @@ export function useSubscriptionApi() {
     trialEndPreview: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/end-preview')),
     retryTrialEnd: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/retry', { method: 'POST', body: {} })),
     convertTrial: () => request<{ order: NonNullable<SubscriptionView['pending_order']> | null; pending: boolean }>('trial/convert', { method: 'POST', body: {} }),
-    branchQuote: (body: unknown) => request<Quote & { branches?: Branch[] }>('branch-quotes', { method: 'POST', body }),
+    branchQuote: (body: BranchQuoteRequest) => request<Quote>('branch-quotes', { method: 'POST', body }),
     /** Accepting reuses the stored key for `action` until `done()` so refresh/retry cannot create a second order. */
     accept: (action: string, body: { quote_id: string; expected_subscription_revision: number }) =>
       request<CustomerOrderResult>('orders', { method: 'POST', body: { ...body, idempotency_key: idempotencyKey(store(), action) } }),

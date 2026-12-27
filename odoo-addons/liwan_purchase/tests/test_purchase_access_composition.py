@@ -48,7 +48,7 @@ class TestPurchaseAccessComposition(TransactionCase):
         for xmlid, key, expected in (
             ('liwan_purchase.role_purchase_buyer', 'purchase_buyer', {'purchase.orders.read', 'purchase.orders.manage'}),
             ('liwan_purchase.role_purchase_receiver', 'purchase_receiver', {'purchase.orders.read', 'purchase.receipts.manage'}),
-            ('liwan_purchase.role_purchase_manager', 'purchase_manager', FIVE),
+            ('liwan_purchase.role_purchase_manager', 'purchase_manager', FIVE | {'customers.read', 'customers.manage'}),
         ):
             role = self.env.ref(xmlid)
             self.assertEqual((role.key, role.type, role.protected), (key, 'built_in', True))

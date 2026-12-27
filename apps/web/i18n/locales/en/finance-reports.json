@@ -215,7 +215,8 @@
       "credential": "Your credential",
       "credentialHelp": "For example your SOCPA licence number. LiwanOS does not verify it.",
       "confirmReview": "Record the review",
-      "disclaimerBody": "A simplified Zakat base for management information only. The formula is not a ZATCA filing computation and must be reviewed by a Saudi certified public accountant (CPA) before it is relied on. The rate is 2.5% scaled by 365/354 for a Gregorian fiscal year."
+      "disclaimerBody": "A simplified Zakat base for management information only. The formula is not a ZATCA filing computation and must be reviewed by a Saudi certified public accountant (CPA) before it is relied on. The rate is 2.5% scaled by 365/354 for a Gregorian fiscal year.",
+      "reviewPostedOnly": "Reviews cover posted entries only. Select posted entries to review the displayed computation."
     },
     "mis": {
       "profitLoss": {

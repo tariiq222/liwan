@@ -36,9 +36,10 @@ class LiwanAiEntitlementService(models.AbstractModel):
         return {
             **allowances,
             'plumbing': allowances['plumbing'] | PLUMBING_READ_ONLY_MODELS,
-            # Two writes a read-only tenant, seat or branch keeps, each admitted by its own model before it sets its token:
-            # the free help run's trail (`liwan.ai.audit.create`) and the one-way withdrawal of the tenant's AI
-            # acknowledgement with the knowledge index reset it causes (`liwan.ai.consent.write`). The acknowledgement is
-            # tenant-wide, so any manager withdraws it, not only the signer; a signature is never covered.
+            # Two writes a read-only tenant, seat or branch keeps, each admitted by its own model before its token is set:
+            # the free help run's trail (`liwan.ai.audit.create`), whose token the bridge `liwan_ai_notify` also sets around
+            # the limit warning that trail triggers, and the one-way withdrawal of the tenant's AI acknowledgement with the
+            # knowledge index reset it causes (`liwan.ai.consent.write`). The acknowledgement is tenant-wide, so any manager
+            # withdraws it, not only the signer; a signature is never covered.
             'seed': {**allowances['seed'], HELP_TRAIL_CONTEXT: HELP_TRAIL_TOKEN, REVOCATION_CONTEXT: REVOCATION_TOKEN},
         }

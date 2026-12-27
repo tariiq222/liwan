@@ -113,7 +113,8 @@
       "executed": "Completed request",
       "execution_failed": "Could not complete request",
       "stage_skipped": "Skipped a stage with no reviewer",
-      "updated": "Updated request"
+      "updated": "Updated request",
+      "closed_externally": "Request closed by an external decision"
     },
     "errors": {
       "required": "This field is required",
@@ -187,6 +188,8 @@
     },
     "archivedNotEditable": "An archived procedure cannot be edited.",
     "ineligibleReviewers": "Lacks the review capability: {names}",
-    "createAndSubmit": "Create and submit"
+    "createAndSubmit": "Create and submit",
+    "draftCreated": "Request saved as a draft",
+    "draftCreatedHelp": "You can edit the name and description and retry submission. The process and linked record are fixed for this saved draft."
   }
 }

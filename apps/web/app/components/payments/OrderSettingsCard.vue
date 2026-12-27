@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { PAYMENT_ORDER_EXPIRY_MINUTES, type PaymentSettings } from '@liwan/contracts'
-import { draftOfSettings, isValidExpiry, refusesExpiry, type OrderSettingsDraft, settingsUpdate } from '@/composables/paymentSettings'
+import { draftOfSettings, isValidExpiry, refusesExpiry, type OrderSettingsDraft, settingsErrorKey, settingsUpdate } from '@/composables/paymentSettings'
 import { useSavePaymentSettings } from '@/composables/usePaymentSettings'
 import { ApiError } from '@/composables/useApi'
 import { saveErrorMessage } from '@/utils/formFeedback'
@@ -32,6 +32,8 @@ const { draft, state, save, revert, reload } = useSettingsForm<PaymentSettings, 
       toast.add({ title: t('payments.orders.saved'), color: 'success' })
       return saved
     } catch (error) {
+      const key = settingsErrorKey(error)
+      if (key && error instanceof ApiError) throw new ApiError(error.status, error.code, t(key), error.field, error.details)
       if (!refusesExpiry(error)) throw error
       // The refusal is shown under the expiry input, so the card says only that the save failed.
       expiryRefusal.value = saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))

@@ -195,7 +195,7 @@ DECLARED = {
         Declared(AT_CALL),
     # paid invoices
     'liwan_payments_notify/models/invoice_mail.py::AccountMove._liwan_queue_mail': Declared(NOT_SUPPORT, CUSTOMER_ADDRESS),
-    'liwan_payments_notify/models/missing_address.py::AccountMove._liwan_tell_missing_address': Declared(AT_CALL),
+    'liwan_payments_notify/models/unmailed_notice.py::AccountMove._liwan_tell_unmailed': Declared(AT_CALL),
     # AI, CRM, support desk and calls
     'liwan_ai_notify/models/limit_warning.py::LiwanAiLimitAudit._liwan_deliver_warnings': Declared(AT_CALL),
     'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_assigned': Declared(

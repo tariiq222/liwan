@@ -18,6 +18,12 @@ describe('operation form and route behavior', () => {
       expect(safeOperationReturnTo(destination, '/operations')).toBe('/operations')
     }
   })
+  it('preserves the current process-settings list and rejects the removed route', () => {
+    expect(safeOperationReturnTo('/settings/apps/operations/processes?q=review&page=2#row', '/operations')).toBe('/settings/apps/operations/processes?q=review&page=2#row')
+    for (const path of ['/operations/processes', '/settings/apps/operations/processes/3', '/settings/apps/operations/processes/../team']) {
+      expect(safeOperationReturnTo(path, '/operations')).toBe('/operations')
+    }
+  })
   it('requires the request name and a real selected published process', () => {
     expect(requestFormErrors({ name: ' ', process_id: null }, false)).toEqual({ name: 'required', process_id: 'required' })
     expect(requestFormErrors({ name: 'طلب', process_id: 9 }, false)).toEqual({})

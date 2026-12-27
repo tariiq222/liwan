@@ -81,9 +81,7 @@ def _plan(company, year):
         year_lines.append(('move_id', '!=', closing_entry.id))
     balances = _pnl_balances(company, year_lines)
     lock = company.fiscalyear_lock_date
-    retained_earnings = request.env['account.account'].search([
-        ('company_ids', 'parent_of', company.id), ('account_type', '=', 'equity_unaffected'),
-    ], limit=1)
+    retained_earnings = request.env['account.account']._liwan_retained_earnings(company)[:1]
     locked = bool(lock) and lock >= dates['date_to']
     return {
         'year': year, **dates, 'currency': company.currency_id, 'balances': balances, 'closing_entry': closing_entry,

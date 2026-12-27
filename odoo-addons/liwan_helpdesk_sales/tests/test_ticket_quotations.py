@@ -56,6 +56,18 @@ class TicketQuotationTest(SalesWriteCase):
         self.assertEqual(listing['total'], 1)
         self.assertEqual(listing['items'][0]['name'], order.name)
 
+    def test_quotation_terms_follow_the_sales_wire_contract(self):
+        self.as_user(self.agent)
+        ticket = self.ticket()
+        url = f'/api/v1/helpdesk/tickets/{ticket.id}/quotations'
+        lines = [{'kind': 'product', 'product_id': self.plain.id, 'quantity': 1}]
+        created = self.api('POST', url, json={'lines': lines, 'terms': 'Pay within 30 days.'})
+        self.assertEqual(created.status_code, 200, created.text)
+        order = self.env['sale.order'].browse(created.json()['id'])
+        self.assertIn('Pay within 30 days.', order.note)
+        refused = self.api('POST', url, json={'lines': lines, 'note': 'Old field'})
+        self.assertEqual((refused.status_code, refused.json()['code']), (422, 'invalid'))
+
     @classmethod
     def make_support(cls):
         """The vendor support account, while the tenant keeps support access on."""

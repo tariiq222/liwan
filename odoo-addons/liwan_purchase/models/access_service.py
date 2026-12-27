@@ -1,6 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from odoo.addons.liwan_customers.models.access_service import (
+    CUSTOMERS_MANAGE,
+    CUSTOMERS_READ,
+)
+
 READ = 'purchase.orders.read'
 ORDERS_MANAGE = 'purchase.orders.manage'
 ORDERS_APPROVE = 'purchase.orders.approve'
@@ -10,6 +15,9 @@ SETTINGS_MANAGE = 'purchase.settings.manage'
 BUYER_PERMISSIONS = frozenset({READ, ORDERS_MANAGE})
 RECEIVER_PERMISSIONS = frozenset({READ, RECEIPTS_MANAGE})
 PERMISSIONS = BUYER_PERMISSIONS | RECEIVER_PERMISSIONS | {ORDERS_APPROVE, SETTINGS_MANAGE}
+# The manager also adds and edits vendors, which are parties of the customers service, so the right covers customers too
+# (owner decision 2026-12-27). Neither the buyer, the receiver nor vendor support holds it through this application.
+MANAGER_GRANTS = PERMISSIONS | {CUSTOMERS_READ, CUSTOMERS_MANAGE}
 PERMISSION_DEPENDENCIES = {
     key: {READ} for key in (ORDERS_MANAGE, ORDERS_APPROVE, RECEIPTS_MANAGE, SETTINGS_MANAGE)
 }
@@ -42,7 +50,7 @@ class LiwanPurchaseAccessService(models.AbstractModel):
         for role_xmlid, keys in (
             ('liwan_purchase.role_purchase_buyer', BUYER_PERMISSIONS),
             ('liwan_purchase.role_purchase_receiver', RECEIVER_PERMISSIONS),
-            ('liwan_purchase.role_purchase_manager', PERMISSIONS),
+            ('liwan_purchase.role_purchase_manager', MANAGER_GRANTS),
             ('liwan_core.role_vendor_support', PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys

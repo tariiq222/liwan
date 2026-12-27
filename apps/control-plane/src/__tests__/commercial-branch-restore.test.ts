@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import type { Principal } from '@liwan/commercial-contracts'
+import { BRANCH_NAME_MAX_LENGTH, type Principal } from '@liwan/commercial-contracts'
 import { setup, client, money, monthly, url } from './commercial-helpers.js'
 import { acceptQuote, cancelOrder } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -87,6 +87,14 @@ suite('restoring an archived branch is a priced order, end to end', () => {
     const t = await scenario()
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state) VALUES($1,$2,$3,'Third','extra','paid','active')", [randomUUID(), t.subscription, t.tenant])
     await expect(quoteRestore(t, [t.archived.id])).rejects.toMatchObject({ code: 'branch_limit_exceeded' })
+  })
+
+  it('accepts a 120-character branch name and refuses 121 characters or control characters at the customer branch-quotes route', async () => {
+    const s = await scenario()
+    const accepted = await route(s, '/v1/customer/branch-quotes', { add: [{ name: 'a'.repeat(BRANCH_NAME_MAX_LENGTH) }] })
+    expect(accepted.status).toBe(201)
+    await expect(route(s, '/v1/customer/branch-quotes', { add: [{ name: 'a'.repeat(BRANCH_NAME_MAX_LENGTH + 1) }] })).rejects.toMatchObject({ status: 422, code: 'invalid' })
+    await expect(route(s, '/v1/customer/branch-quotes', { add: [{ name: 'Riyadh\tNorth' }] })).rejects.toMatchObject({ status: 422, code: 'invalid' })
   })
 
   it('accepting the quote creates a branch_restore order, pins the restore in the snapshot and reserves the branch', async () => {

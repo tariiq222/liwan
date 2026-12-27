@@ -57,6 +57,19 @@ describe('applyEvent', () => {
     expect(items.at(-2)).toMatchObject({ kind: 'assistant', streaming: false })
     expect(items.at(-1)).toEqual({ kind: 'agent', agent: 'hr', nameAr: 'وكيل الموارد البشرية', nameEn: 'HR agent' })
   })
+  it('notices a withheld sentence under the user message', () => {
+    let items = applyEvent(start(), { event: 'token', data: { text: 'لحظة' } })
+    items = applyEvent(items, { event: 'withheld', data: { source: 'message' } })
+    expect(items.map(item => item.kind)).toEqual(['user', 'withheld', 'assistant'])
+    expect(items[1]).toEqual({ kind: 'withheld', source: 'message' })
+  })
+  it('notices a withheld value right after the read it concerns', () => {
+    let items = applyEvent(start(), { event: 'tool_request', data: { call_id: 'c_7', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'أ', summary_en: 'a' } })
+    items = applyEvent(items, { event: 'tool_result', data: { call_id: 'c_7', tool: 'pmo.list_my_tasks', kind: 'read', ok: true } })
+    items = applyEvent(items, { event: 'withheld', data: { source: 'tool' } })
+    expect(items.map(item => item.kind)).toEqual(['user', 'tool', 'withheld'])
+    expect(items.at(-1)).toEqual({ kind: 'withheld', source: 'tool' })
+  })
   it('marks a successful read as ok', () => {
     let items = start()
     items = applyEvent(items, { event: 'tool_request', data: { call_id: 'c_4', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'أ', summary_en: 'a' } })
@@ -113,6 +126,19 @@ describe('useAiRun', () => {
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({ message: 'هلا', context: { page: 'project', id: 12 } })
   })
 
+  it('places the streamed withheld notice and shows it again when the conversation is reloaded', async () => {
+    fetchMock.mockResolvedValueOnce(streamResponse(sse(['run', { run_id: 'r_1' }], ['withheld', { source: 'message' }], ['done', { status: 'done' }])))
+    const ai = useAiRun()
+    await ai.send('هلا')
+    expect(ai.items.value).toEqual([{ kind: 'user', text: 'هلا' }, { kind: 'withheld', source: 'message' }])
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {
+      run_id: 'r_1', status: 'done', mode: 'assistant', pending: null,
+      messages: [{ role: 'user', content: '[sensitive text withheld] هلا' }, { role: 'assistant', content: 'أهلا' }, { role: 'user', content: 'شكرا' }],
+    }))
+    await ai.load('r_1')
+    expect(ai.items.value.map(item => item.kind)).toEqual(['user', 'withheld', 'assistant', 'user'])
+  })
+
   it('states the company the tab was loaded for on a send and on a decision, and none before me is known', async () => {
     fetchMock.mockImplementation(async () => streamResponse(sse(['run', { run_id: 'r_1' }], ['done', { status: 'waiting_user' }])))
     await useAiRun().send('هلا')
@@ -124,6 +150,20 @@ describe('useAiRun', () => {
     await ai.decide('call_1', 'approved')
     expect(fetchMock.mock.calls[2]![0]).toContain('/resume')
     expect(fetchMock.mock.calls[2]![1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '4' })
+  })
+
+  it('states the loaded company when reopening a run', async () => {
+    companyMe = { company: { id: 4 } }
+    fetchMock.mockResolvedValue(jsonResponse(404, { code: 'not_found' }))
+    await useAiRun().load('r_9')
+    expect(fetchMock.mock.calls[0]![1].headers).toEqual({ 'X-Liwan-Expected-Company-Id': '4' })
+  })
+
+  it.each(['../other', 'bad/id', 'bad%2fid', '.'])('forwards no company identity to encoded or traversal run identifier %s', async (id) => {
+    companyMe = { company: { id: 4 } }
+    fetchMock.mockResolvedValue(jsonResponse(404, { code: 'not_found' }))
+    await useAiRun().load(id)
+    expect(fetchMock.mock.calls[0]![1].headers).toEqual({})
   })
 
   it('reloads the identity and says the company changed when the server refuses a stale tab', async () => {

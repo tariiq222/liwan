@@ -120,6 +120,7 @@ policies() {
   fi
   # Every deploy/shared/*.test.mjs runs (a new one is picked up by the glob); the isolation acceptance files that need a
   # built Nuxt server (isolation-matrix, operational-ssr, build-mode) run in the e2e-mock stage (deploy/ci/lib/tenancy-isolation.sh).
+  node --test tools/test_frontend_benchmark.mjs
   node --test deploy/shared/*.test.mjs \
     tools/shared_isolation_acceptance/ssr-boundary.test.mjs tools/shared_isolation_acceptance/acceptance.test.mjs \
     tools/shared_isolation_acceptance/known-regressions.test.mjs tools/shared_isolation_acceptance/t17-image-negative.test.mjs
@@ -154,7 +155,7 @@ policies() {
   NODE_OPTIONS=--max-old-space-size=12288 npm -w apps/web run lint
 }
 
-# `npm test`: the tools tests and every workspace's unit tests. Two web tests drive Chromium, so only this part installs it.
+# `npm test` and the contracts type check: the tools tests and every workspace's unit tests. Two web tests drive Chromium, so only this part installs it.
 tests() {
   install_dependencies
   npm -w apps/web run postinstall
@@ -164,6 +165,7 @@ tests() {
     # tools/test_addon_readme_rst.py (run by npm test) renders the addon READMEs the way Odoo does; the version is the pin of deploy/odoo/requirements-python312-linux.txt.
     python3 -m pip install --quiet docutils==0.23.1
   fi
+  npm -w packages/contracts run build
   npm test
 }
 

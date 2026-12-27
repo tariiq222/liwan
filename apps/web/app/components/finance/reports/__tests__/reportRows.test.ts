@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FinanceAgedPartnerBalance, FinanceAnalyticReport, FinanceAnalyticReportLine, FinanceGeneralLedger, FinancePartnerStatement, FinanceVatSummary } from '@liwan/contracts'
-import { agedRows, analyticRows, ledgerRows, misRows, misValue, selectedLedgerLines, statementRows, vatRows, ZAKAT_RESULT_CODES } from '../reportRows'
+import { agedRows, analyticLineExpense, analyticRows, ledgerRows, misRows, misValue, selectedLedgerLines, statementRows, vatRows, ZAKAT_RESULT_CODES } from '../reportRows'
 
 const buckets = { current: 1, days_1_30: 0, days_31_60: 0, days_61_90: 0, days_91_120: 0, days_over_120: 0, total: 1 }
 const line = (id: number) => ({ id, date: '2026-10-01', entry: `E${id}`, journal: 'BNK1', partner: null, label: '', debit: 1, credit: 0, balance: 1 })
@@ -70,4 +70,11 @@ describe('MIS report rows', () => {
     expect(misValue(lines, 'gross_profit')).toBe(300)
     expect(misValue(lines, 'depreciation')).toBeUndefined()
   })
+})
+
+
+it('keeps expense refund signs in analytic drill-down figures', () => {
+  expect(analyticLineExpense({ kind: 'expense', amount: -100 })).toBe(100)
+  expect(analyticLineExpense({ kind: 'expense', amount: 30 })).toBe(-30)
+  expect(analyticLineExpense({ kind: 'income', amount: 100 })).toBe(0)
 })

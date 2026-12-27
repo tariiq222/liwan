@@ -85,6 +85,8 @@
 		route {
 			import maintenance_gate
 			rate_limit {
+				# The module's metrics keep one series per client address and never drop it: unbounded edge memory.
+				disable_metrics
 				zone liwan_admin {
 					key {client_ip}
 					# One budget for the console's documents, API answers and build assets. The customer UI's own zone

@@ -182,7 +182,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         payable = owed.account_id
         currency = run.company_id.currency_id
         if (not owed or len(payable) != 1 or not payable.reconcile or not payable.active
-                or run.company_id not in payable.company_ids or (payable.currency_id and payable.currency_id != currency)
+                or not payable._liwan_usable_by(run.company_id) or (payable.currency_id and payable.currency_id != currency)
                 or any(line.credit <= 0 or line.debit or line.currency_id != currency or line.amount_residual > 0 for line in owed)):
             raise ApiError(422, 'invalid', 'the run has invalid salary provenance', field='state')
         amount = money(-sum((Decimal(str(line.amount_residual)) for line in owed), Decimal(0)))

@@ -83,14 +83,26 @@ function reset() {
   if (balancesFromFile.value) Object.assign(draft, { balanceStart: '', balanceEnd: '' })
   balancesFromFile.value = false
 }
+let filePick = 0
 async function chooseFile(event: Event) {
+  const pick = ++filePick
   const file = (event.target as HTMLInputElement).files?.[0]
+  draft.fileName = ''
+  draft.content = ''
   error.value = ''
   reset()
   if (!file) return
   if (file.size > IMPORT_MAX_BYTES) { error.value = t('financeBank.import.tooLarge'); return }
-  const decoded = decodeStatementFile(await file.arrayBuffer())
-  if (decoded.lossy) { draft.content = ''; error.value = t('financeBank.import.unreadableText'); return }
+  let buffer: ArrayBuffer
+  try {
+    buffer = await file.arrayBuffer()
+  } catch {
+    if (pick === filePick) error.value = t('financeBank.import.unreadableText')
+    return
+  }
+  if (pick !== filePick) return
+  const decoded = decodeStatementFile(buffer)
+  if (decoded.lossy) { error.value = t('financeBank.import.unreadableText'); return }
   draft.fileName = file.name
   draft.content = decoded.text
 }

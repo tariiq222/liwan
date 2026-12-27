@@ -3,6 +3,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_finance.models.account_account import WITH_ARCHIVED, AccountUse
 
 SETTINGS = 'liwan.hr.expense.settings'
 FINANCE_FIELDS = ('journal_id', 'employee_payable_account_id', 'custody_account_id')
@@ -26,9 +27,8 @@ class LiwanHrExpenseSettings(models.Model):
             journal = settings.journal_id
             if journal and (journal.company_id != company or (journal.currency_id and journal.currency_id != company.currency_id)):
                 raise ValidationError(self.env._('The expense journal must belong to the company and use its currency.'))
-            for account in settings.employee_payable_account_id | settings.custody_account_id:
-                if company not in account.company_ids:
-                    raise ValidationError(self.env._('Every account must belong to the company.'))
+            if not (settings.employee_payable_account_id | settings.custody_account_id)._liwan_usable_by(company):
+                raise ValidationError(self.env._('Every account must belong to the company.'))
             if settings.employee_payable_account_id and not settings.employee_payable_account_id.reconcile:
                 raise ValidationError(self.env._('The employee payable account must allow reconciliation.'))
 
@@ -48,6 +48,17 @@ class LiwanHrExpenseSettings(models.Model):
         if moved and self.env['liwan.hr.custody']._liwan_exists_in(self.env.company, ('issued',)):
             raise ApiError(409, 'custody_open', 'close the issued custody before changing the custody account')
         return row
+
+
+class AccountAccount(models.Model):
+    _inherit = 'account.account'
+
+    def _liwan_account_uses(self):
+        return (
+            *super()._liwan_account_uses(),
+            AccountUse(SETTINGS, ('employee_payable_account_id', 'custody_account_id'), (), 'account_expenses', 'the account is used by the expense settings'),
+            AccountUse('liwan.hr.expense.category', ('account_id',), WITH_ARCHIVED, 'account_expenses', 'the account is used by an expense category'),
+        )
 
 
 class LiwanHrAuditEvent(models.Model):
