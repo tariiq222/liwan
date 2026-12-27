@@ -66,6 +66,21 @@ class TestPaymentLinks(LiwanPayerCase):
         self.assertIn('finance.invoices.read', body['message'])
         self.assertEqual(body['details'], {'capability': 'finance.invoices.read'})
 
+    def test_the_owner_of_a_customer_gets_no_access_to_the_invoices_made_for_it(self):
+        # The stock salesman group, which reading quotations implies, opens the invoices of the salesperson.
+        seller = self.env['res.users'].browse(self.admin.id)
+        seller.group_ids -= self.env.ref('base.group_system') | self.env.ref('account.group_account_invoice')
+        seller.group_ids |= self.env.ref('sales_team.group_sale_salesman')
+        self.customer.user_id = seller
+        contact = self.env['res.partner'].create({'name': 'Contact of the payer', 'parent_id': self.customer.id})
+        contact.user_id = False
+        invoice = self.customer_invoice()
+        named = self.env['account.move'].create({'move_type': 'out_invoice', 'partner_id': contact.id})
+        self.assertEqual((invoice | named).invoice_user_id, self.env.user)
+        self.login_admin()
+        response = self.create_link(invoice.id)
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'link_access_required'), response.text)
+
     def without_invoice_access(self, allow):
         """The system administrator holds no invoice access; the company setting says whether that is enough."""
         self.env['res.users'].browse(self.admin.id).group_ids -= self.env.ref('base.group_system') | self.env.ref('account.group_account_invoice')

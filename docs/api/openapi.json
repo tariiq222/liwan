@@ -197431,6 +197431,162 @@
         }
       }
     },
+    "/api/v1/healthcare/branch-strictness": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcareBranchStrictnessController.get_healthcare_strictness.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_healthcare_strictness",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcareBranchStrictnessController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_healthcare_strictness",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcareBranchStrictnessController.patch_healthcare_strictness.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_healthcare_strictness",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcareBranchStrictnessController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_healthcare_strictness",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/records/branch-strictness": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcareBranchStrictnessController.get_records_strictness.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_records_strictness",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcareBranchStrictnessController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_records_strictness",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcareBranchStrictnessController.patch_records_strictness.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_records_strictness",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcareBranchStrictnessController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_records_strictness",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/helpdesk/intakes": {
       "get": {
         "operationId": "liwan_helpdesk.HelpdeskIntakeSettingsController.list_intakes.get",
@@ -239793,6 +239949,7 @@
     "liwan_document_service",
     "liwan_documents",
     "liwan_finance",
+    "liwan_healthcare",
     "liwan_helpdesk",
     "liwan_helpdesk_crm",
     "liwan_helpdesk_inbox",

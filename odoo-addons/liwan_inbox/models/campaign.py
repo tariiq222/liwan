@@ -94,11 +94,29 @@ class LiwanInboxCampaign(models.Model):
     @api.depends('state')
     def _compute_can(self):
         Recipient = self.env['liwan.inbox.campaign.recipient']
+        candidates = self.filtered(lambda campaign: campaign.id and campaign.state != 'running')
+        readable = self.browse()
+        if len(candidates) > 1 and self.browse().has_access('read'):
+            readable = self.search([('id', 'in', candidates.ids)])
+        readable_ids = set(readable.ids)
+        dispatched_ids = set()
+        if readable:
+            dispatched_ids = set(self.search([
+                ('id', 'in', readable.ids),
+                ('recipient_ids', 'any', [('dispatched_at', '!=', False)]),
+            ]).ids)
         for campaign in self:
             campaign.can_edit = campaign.state in EDITABLE_STATES
-            campaign.can_delete = campaign.state != 'running' and not Recipient.search_count(
-                [('campaign_id', '=', campaign.id), ('dispatched_at', '!=', False)], limit=1,
-            )
+            if campaign.state == 'running':
+                campaign.can_delete = False
+            elif campaign.id in readable_ids:
+                campaign.can_delete = campaign.id not in dispatched_ids
+            else:
+                # A parent excluded by read rules is not evidence that no recipient
+                # was dispatched. Keep the original predicate for it and NewIds.
+                campaign.can_delete = not Recipient.search_count(
+                    [('campaign_id', '=', campaign.id), ('dispatched_at', '!=', False)], limit=1,
+                )
 
     # statistics
 

@@ -631,6 +631,9 @@
       },
       "subscriptions": {
         "description": "Customer subscriptions: lines and prices, the founding period, the cycle, renewal, suspension and ending."
+      },
+      "healthcare": {
+        "description": "Patient files, visits and clinical records."
       }
     }
   }
