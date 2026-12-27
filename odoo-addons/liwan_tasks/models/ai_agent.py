@@ -13,6 +13,10 @@ from odoo.addons.liwan_api.models.ai_tool_registry import (
     clip_text,
     read_tool,
 )
+from odoo.addons.liwan_tasks.models.my_task_service import (
+    CREATE_FIELDS,
+    MAX_NAME_LENGTH,
+)
 
 OWNER = 'liwan_tasks'
 FEATURE = 'tasks.enabled'
@@ -66,8 +70,12 @@ TASKS_AI_TOOLS = (
         ('ينشئ مهمة شخصية للمستخدم بعد تأكيده', 'Create a personal task for the user after they confirm'),
         '/api/v1/my-tasks',
         {
-            # The name is no longer than the card shows, so the user confirms all of it.
-            'properties': {'name': {'type': 'string', 'minLength': 1, 'maxLength': PREVIEW_TEXT_LIMIT}, 'date_deadline': DATE_SCHEMA},
+            # The route's own limit here: the AI service checks this schema while a phone number or an email is still a longer
+            # token. The preview holds the real name to what the card shows.
+            'properties': {
+                'name': {'type': 'string', 'minLength': 1, 'maxLength': MAX_NAME_LENGTH, 'description': f'At most {PREVIEW_TEXT_LIMIT} characters'},
+                'date_deadline': DATE_SCHEMA,
+            },
             'required': ['name'],
         },
         {'body': {'name': '$name', 'date_deadline': '$date_deadline'}},
@@ -103,8 +111,12 @@ class LiwanTasksAiTools(models.AbstractModel):
 
     @api.model
     def _liwan_tasks_preview_create_task(self, tool_input):
-        """The card of ``tasks.create_task``: the name and, when given, the deadline; the two inputs the tool sends."""
-        name = clip_text(tool_input['name'])
+        """The card of ``tasks.create_task``: the name and, when given, the deadline; the two inputs the tool sends. No card for
+        input the route refuses (its own validation), or for a name the card cannot show whole."""
+        values = self.env['liwan.my.task.service']._clean_vals(tool_input, CREATE_FIELDS, creating=True)
+        if len(values['name']) > PREVIEW_TEXT_LIMIT:
+            raise ApiError(422, 'invalid', f'name is at most {PREVIEW_TEXT_LIMIT} characters', field='name')
+        name = clip_text(values['name'])
         ar, en = (f'سأنشئ مهمة شخصية باسم «{name}»', f'I will create a personal task named "{name}"') if name else (
             'سأنشئ مهمة شخصية بلا اسم قابل للعرض', 'I will create a personal task with no displayable name',
         )
@@ -117,12 +129,18 @@ class LiwanTasksAiTools(models.AbstractModel):
     def _liwan_tasks_preview_complete_task(self, tool_input):
         """The card of ``tasks.complete_task``: the task by its name and number, read as the caller through the task detail's own
         lookup. A task that lookup refuses (missing, unreadable, of another company, not a personal one), or whose name shows
-        nothing, is named by its number only and the sentence says so, revealing nothing."""
+        nothing, is named by its number only and the sentence says so, revealing nothing. No card for a task the caller reads
+        that cannot be marked done (closed or archived)."""
         task_id = tool_input['task_id']
+        service = self.env['liwan.my.task.service']
         try:
-            name = clip_text(self.env['liwan.my.task.service']._get_personal(task_id).name)
+            task = service._get_personal(task_id)
         except ApiError:
             name = ''
+        else:
+            if not service._allowed_actions(task)['done']:
+                raise ApiError(422, 'invalid', 'the task cannot be marked done', field='task_id')
+            name = clip_text(task.name)
         if not name:
             return {
                 'ar': f'سأنهي المهمة رقم {task_id} وتصبح منجزة (تعذّر عرض اسمها)',

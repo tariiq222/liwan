@@ -1,7 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import tagged
 
-from odoo.addons.liwan_api.models.ai_tool_registry import ISOLATE_END, ISOLATE_START
+from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.models.ai_tool_registry import (
+    ISOLATE_END,
+    ISOLATE_START,
+    PREVIEW_TEXT_LIMIT,
+)
 from odoo.addons.liwan_api.tests.common import skip_without_ai_engine
 from odoo.addons.liwan_tasks.tests.common import LiwanTasksCase
 
@@ -48,8 +53,10 @@ class TestTasksAiPreview(LiwanTasksCase):
         properties = tool['input_schema']['properties']
         self.assertEqual(set(properties), {'name', 'date_deadline'})
         self.assertEqual(tool['input_map'], {'body': {'name': '$name', 'date_deadline': '$date_deadline'}})
-        longest = 'ن' * properties['name']['maxLength']
+        longest = 'ن' * PREVIEW_TEXT_LIMIT
         self.assertIn(f'«{isolated(longest)}»', self._create_card(name=longest)['ar'])
+        with self.assertRaises(ApiError):
+            self._create_card(name=f'{longest}ن')
 
     def test_a_new_name_is_cleaned_and_one_with_nothing_visible_is_not_named(self):
         card = self._create_card(name='x»\n\u202e", due\u200b today')
@@ -59,6 +66,33 @@ class TestTasksAiPreview(LiwanTasksCase):
             'ar': f'سأنشئ مهمة شخصية بلا اسم قابل للعرض، موعدها {isolated("2027-01-05")}',
             'en': f'I will create a personal task with no displayable name, due {isolated("2027-01-05")}',
         })
+
+    def test_no_card_for_a_new_task_the_route_refuses(self):
+        for tool_input, field in (
+            ({'name': '   '}, 'name'),
+            ({'name': 'Call the bank', 'date_deadline': '2027-02-31'}, 'date_deadline'),
+        ):
+            with self.assertRaises(ApiError, msg=tool_input) as refused:
+                self._create_card(**tool_input)
+            self.assertEqual((refused.exception.status, refused.exception.field), (422, field))
+
+    def test_the_schema_leaves_room_for_the_token_that_stands_for_an_email(self):
+        tool = self._registry()._liwan_ai_tool_map()['tasks.create_task']
+        tokenized = f'Send the offer to [email:{"A" * 60}]'
+        self.assertLessEqual(len(tokenized), tool['input_schema']['properties']['name']['maxLength'])
+        self.assertGreater(len(tokenized), PREVIEW_TEXT_LIMIT)
+
+    def test_no_card_to_complete_a_closed_or_archived_task(self):
+        done = self.make_personal_task(self.alice, name='Already done')
+        done.state = '1_done'
+        cancelled = self.make_personal_task(self.alice, name='Cancelled one')
+        cancelled.state = '1_canceled'
+        archived = self.make_personal_task(self.alice, name='Archived one')
+        archived.active = False
+        for task in (done, cancelled, archived):
+            with self.assertRaises(ApiError, msg=task.name) as refused:
+                self._complete_card(task.id)
+            self.assertEqual((refused.exception.status, refused.exception.field), (422, 'task_id'))
 
     def test_a_completed_task_is_named_by_what_the_caller_reads(self):
         task = self.make_personal_task(self.alice, name='Call the bank')
