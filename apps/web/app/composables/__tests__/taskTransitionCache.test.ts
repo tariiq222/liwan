@@ -338,6 +338,38 @@ it('settles the transition immediately while its summary and precise acknowledge
   release({ total: 50, open: 50, overdue: 0, done: 0 })
   await expect(event).resolves.toBe(true)
 })
+it.each([
+  { first: 'accepted', second: 'accepted', expected: 'C' },
+  { first: 'accepted', second: 'refused', expected: 'B' },
+  { first: 'late refusal', second: 'accepted', expected: 'C' },
+])('composes consecutive conflicted name edits while a summary is pending ($first / $second)', async ({ first, second, expected }) => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress', updated_at: '2026-12-26T00:00:00.000000Z' }))
+  const summary = taskKeys.summary({ closed: false })
+  state.qc.setQueryData(summary, { total: 50, open: 50, overdue: 0, done: 0 })
+  let release!: (value: unknown) => void
+  const pending = new Promise(resolve => { release = resolve })
+  stops.push(new QueryObserver(state.qc, { queryKey: summary, staleTime: Infinity, queryFn: () => pending }).subscribe(() => {}))
+  useUpdateTask(); const update = state.mutation, b = { id: 1, patch: { name: 'B' } }, c = { id: 1, patch: { name: 'C' } }
+  const bctx = await update.onMutate(b)
+  const m = transition(), ctx = await begin(m); await succeed(m, ctx)
+  const finish = (input: any, context: any, accepted: boolean) => {
+    if (accepted) {
+      const response = detail({ name: input.patch.name })
+      update.onSuccess(response, input, context); update.onSettled(response, null, input, context)
+    } else {
+      const error = new Error('refused'); update.onError(error, input, context); update.onSettled(undefined, error, input, context)
+    }
+  }
+  try {
+    if (first === 'accepted') finish(b, bctx, true)
+    const cctx = await update.onMutate(c)
+    expect(state.qc.getQueryData(key).pages[0].items[0].name).toBe('C')
+    finish(c, cctx, second === 'accepted')
+    if (first === 'late refusal') finish(b, bctx, false)
+    expect(state.qc.getQueryData(key).pages[0].items[0]).toMatchObject({ name: expected, state: 'changes_requested' })
+    expect(state.qc.getQueryData(taskKeys.detail(1))).toMatchObject({ name: expected, state: 'changes_requested' })
+  } finally { release({ total: 50, open: 50, overdue: 0, done: 0 }) }
+})
 it.each(['before', 'after'])('acknowledges only the reconciled exact state write event arriving %s the response', async when => {
   seed(undefined, row, 3)
   const m = transition(), ctx = await begin(m)
@@ -346,6 +378,29 @@ it.each(['before', 'after'])('acknowledges only the reconciled exact state write
   await succeed(m, ctx)
   await expect(result ?? reconcileTaskWriteEvent(state.qc, stateEvent())).resolves.toBe(true)
   await expect(reconcileTaskWriteEvent(state.qc, stateEvent())).resolves.toBe(false)
+})
+it('composes accepted fields without importing unrelated stale fields from another PATCH response', async () => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress' }))
+  const summary = taskKeys.summary({ closed: false })
+  state.qc.setQueryData(summary, { total: 50, open: 50, overdue: 0, done: 0 })
+  let release!: (value: unknown) => void
+  const pending = new Promise(resolve => { release = resolve })
+  stops.push(new QueryObserver(state.qc, { queryKey: summary, staleTime: Infinity, queryFn: () => pending }).subscribe(() => {}))
+  useUpdateTask(); const update = state.mutation, priority = { id: 1, patch: { priority: '2' } }
+  const accepted = await update.onMutate(priority)
+  const m = transition(), ctx = await begin(m); await succeed(m, ctx)
+  try {
+    const result = detail({ priority: '2' })
+    update.onSuccess(result, priority, accepted); update.onSettled(result, null, priority, accepted)
+    const name = { id: 1, patch: { name: 'B' } }, named = await update.onMutate(name)
+    const stale = detail({ name: 'B', priority: '0' })
+    update.onSuccess(stale, name, named); update.onSettled(stale, null, name, named)
+    const next = { id: 1, patch: { priority: '3' } }, rejected = await update.onMutate(next)
+    expect(state.qc.getQueryData(key).pages[0].items[0].priority).toBe('3')
+    const error = new Error('refused'); update.onError(error, next, rejected); update.onSettled(undefined, error, next, rejected)
+    expect(state.qc.getQueryData(key).pages[0].items[0]).toMatchObject({ name: 'B', priority: '2', state: 'changes_requested' })
+    expect(state.qc.getQueryData(taskKeys.detail(1))).toMatchObject({ name: 'B', priority: '2', state: 'changes_requested' })
+  } finally { release({ total: 50, open: 50, overdue: 0, done: 0 }) }
 })
 it.each([
   { changed_fields: ['state', 'name'] }, { changed_fields: ['state', 'project_id'] },

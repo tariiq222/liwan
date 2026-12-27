@@ -248,16 +248,27 @@ const TASK_PATCH_RESULT_FIELDS: Record<keyof TaskPatch, readonly (keyof TaskDeta
 }
 
 function settleConflictedTaskLayer(qc: ReturnType<typeof useQueryClient>, id: number, edit: TaskEdit, layer: TaskLayer) {
+  const fields = (entry: TaskLayer) => Object.keys(entry.patch)
+    .flatMap(key => entry.patch[key as keyof TaskPatch] === undefined ? [] : TASK_PATCH_RESULT_FIELDS[key as keyof TaskPatch])
+  const preceding = edit.layers.slice(0, edit.layers.indexOf(layer))
   const merge = <T extends Task>(current: T, base: T): T => {
-    const optimistic = applyPatchToTask(base, layer.patch, layer.resolved)
-    const confirmed = edit.layers.reduce((row, entry) => entry.failed ? row
-      : entry.result ? taskListRow(row, entry.result) as T : applyPatchToTask(row, entry.patch, entry.resolved), base)
+    const apply = (row: T, entry: TaskLayer): T => {
+      if (entry.failed) return row
+      if (!entry.result) return applyPatchToTask(row, entry.patch, entry.resolved)
+      const next = { ...row }
+      for (const field of fields(entry)) {
+        if (field in row) Object.assign(next, { [field]: entry.result[field] })
+      }
+      return next
+    }
+    const prior = preceding.reduce(apply, base)
+    const optimistic = applyPatchToTask(prior, layer.patch, layer.resolved)
+    const confirmed = edit.layers.reduce(apply, base)
     const next = { ...current }
-    const fields = Object.keys(layer.patch).flatMap(key => layer.patch[key as keyof TaskPatch] === undefined ? [] : TASK_PATCH_RESULT_FIELDS[key as keyof TaskPatch])
-    for (const field of fields) {
+    for (const field of fields(layer)) {
       if (!(field in current)) continue
       const key = field as keyof T
-      if (hashKey([current[key]]) === hashKey([optimistic[key]]) || hashKey([current[key]]) === hashKey([base[key]])) next[key] = confirmed[key]
+      if (hashKey([current[key]]) === hashKey([optimistic[key]]) || hashKey([current[key]]) === hashKey([prior[key]])) next[key] = confirmed[key]
     }
     return next
   }
