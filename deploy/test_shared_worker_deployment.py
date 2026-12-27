@@ -40,6 +40,9 @@ EFFECT_UNIT = CONTROL / 'liwan-effect@.service'
 NETWORK_SOCKET = CONTROL / 'liwan-effect-network.socket'
 NETWORK_UNIT = CONTROL / 'liwan-effect-network@.service'
 NETWORK_ENV_EXAMPLE = CONTROL / 'effect-network.env.example'
+BACKUP_SOCKET = CONTROL / 'liwan-tenant-backup-now.socket'
+BACKUP_UNIT = CONTROL / 'liwan-tenant-backup-now@.service'
+SCHEDULED_BACKUP_UNIT = CONTROL / 'liwan-tenant-backup.service'
 ENTRYPOINT = CONTROL / 'run-shared-worker.sh'
 WORKER_MAIN = ROOT / 'apps' / 'control-plane' / 'src' / 'shared-worker-main.ts'
 MAIL_ADAPTER = ROOT / 'apps' / 'control-plane' / 'src' / 'commercial' / 'mail-adapter.ts'
@@ -336,6 +339,8 @@ class EffectBoundaryUnits(unittest.TestCase):
         cls.effect = _parse_unit(EFFECT_UNIT)
         cls.network_socket = _parse_unit(NETWORK_SOCKET)
         cls.network = _parse_unit(NETWORK_UNIT)
+        cls.backup_socket = _parse_unit(BACKUP_SOCKET)
+        cls.backup = _parse_unit(BACKUP_UNIT)
 
     @staticmethod
     def values(section: list[tuple[str, str]], key: str) -> list[str]:
@@ -423,6 +428,39 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual(['any'], self.values(service, 'IPAddressDeny'))
         self.assertEqual(['localhost'], self.values(service, 'IPAddressAllow'))
 
+    def test_the_backup_socket_belongs_to_the_worker_group_and_takes_one_connection_at_a_time(self):
+        self.assertEqual([('ListenStream', '/run/liwan-tenant-backup-now.sock'), ('SocketUser', 'root'), ('SocketGroup', 'liwan-worker'),
+                          ('SocketMode', '0660'), ('Accept', 'yes'), ('MaxConnections', '1')], self.backup_socket['Socket'])
+        self.assertEqual([('WantedBy', 'sockets.target')], self.backup_socket['Install'])
+
+    def test_the_backup_service_runs_the_same_gate_in_the_backup_scope_with_the_scheduled_backups_files(self):
+        service, scheduled = dict(self.backup['Service']), dict(_parse_unit(SCHEDULED_BACKUP_UNIT)['Service'])
+        self.assertEqual(dict(self.effect['Service'])['ExecStart'].replace('--scope local', '--scope backup'), service['ExecStart'])
+        for key in ('UMask', 'StandardInput', 'StandardOutput', 'StandardError', 'WorkingDirectory', 'KillMode', 'TimeoutStopSec', 'RuntimeMaxSec'):
+            self.assertEqual(dict(self.effect['Service'])[key], service[key], key)
+        for key in ('EnvironmentFile', 'StateDirectory', 'RuntimeDirectory', 'RuntimeDirectoryMode', 'RuntimeDirectoryPreserve'):
+            self.assertEqual(scheduled[key], service[key], key)
+        self.assertNotIn('Install', self.backup, 'a template instance is started by its socket, never enabled')
+        # The prune key of that shared file never reaches the gate, and no other line sets a lock directory of its own.
+        self.assertEqual({'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY'}, set(service['UnsetEnvironment'].split()))
+        self.assertNotIn('Environment', service)
+
+    def test_the_backup_service_is_root_without_docker_in_the_common_sandbox(self):
+        service = self.backup['Service']
+        self.assertFalse({'User', 'Group', 'SupplementaryGroups'} & {key for key, _ in service})
+        self.assertEqual(['-/run/docker.sock -/run/containerd'], self.values(service, 'InaccessiblePaths'))
+        self.assertEqual(['CAP_DAC_READ_SEARCH'], self.values(service, 'CapabilityBoundingSet'))  # other accounts' files, to read only
+        for entry in COMMON_SANDBOX:
+            if entry[0] != 'CapabilityBoundingSet':
+                with self.subTest(directive=entry):
+                    self.assertIn(entry, service)
+        for key, value in _parse_unit(SCHEDULED_BACKUP_UNIT)['Service']:  # at least as tight as the scheduled backup
+            if key in ('NoNewPrivileges', 'PrivateTmp', 'ProtectHome'):
+                self.assertIn((key, value), service)
+        self.assertEqual([], self.values(service, 'ReadWritePaths'))  # the state and lock directories only: no report directory
+        self.assertNotIn('MemoryDenyWriteExecute', dict(service), 'node reads the registry and needs writable executable memory')
+        self.assertEqual(['AF_UNIX AF_INET AF_INET6'], self.values(service, 'RestrictAddressFamilies'))
+
     def test_the_hidden_state_directories_are_every_gate_state_directory_but_the_ones_the_network_instance_uses(self):
         # The gate's own values, not a pattern over its source: a name added to EFFECT_STATE_DIRS (a constant or a literal) must be hidden here too.
         # `restore-registry` and `demo-registry` are checked by the gate apart from that list (registry_checked).
@@ -494,6 +532,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertNotRegex(worker, r'LIWAN_BACKUP_S3_')
         for path in (EFFECT_UNIT, NETWORK_UNIT):
             self.assertNotRegex(path.read_text(encoding='utf-8').split('[Unit]')[1], r'(?m)^[^#\n]*LIWAN_BACKUP_S3_PRUNE')
+        self.assertNotRegex(BACKUP_UNIT.read_text(encoding='utf-8'), r'(?m)^(?!UnsetEnvironment=)[^#\n]*LIWAN_BACKUP_S3_PRUNE')
 
     def test_tenant_storage_is_off_by_default_in_the_worker_environment_example(self):
         for name in ('shared-worker.env.example', 'env.production.example'):
@@ -524,6 +563,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertNotIn('MemoryDenyWriteExecute', dict(service), 'the V8 JIT needs writable executable memory')
         self.assertIn('Environment=LIWAN_EFFECT_SOCKET=/run/liwan-effect.sock', [f'{k}={v}' for k, v in service])
         self.assertIn('Environment=LIWAN_EFFECT_NETWORK_SOCKET=/run/liwan-effect-network.sock', [f'{k}={v}' for k, v in service])
+        self.assertIn('Environment=LIWAN_BACKUP_SOCKET=' + dict(self.backup_socket['Socket'])['ListenStream'], [f'{k}={v}' for k, v in service])
         # Kept as before.
         self.assertIn(('User', 'liwan-worker'), service)
         self.assertIn(('Group', 'liwan-worker'), service)
@@ -535,13 +575,15 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertIn(('Requires', 'liwan-effect.socket'), unit)
         self.assertIn('liwan-effect.socket', ' '.join(self.values(unit, 'After')))
         self.assertNotIn('docker', ' '.join(v for k, v in unit if k in ('After', 'Requires', 'Wants', 'BindsTo')))
-        # The network socket is wanted, not required: a host without it still runs everything but the two purges, which then fail closed.
-        self.assertIn('liwan-effect-network.socket', ' '.join(self.values(unit, 'After')))
-        self.assertIn('liwan-effect-network.socket', ' '.join(self.values(unit, 'Wants')))
-        self.assertNotIn('liwan-effect-network.socket', ' '.join(self.values(unit, 'Requires')))
+        # The other two sockets are wanted, not required: a host without one still runs everything but what that instance serves, which then fails closed.
+        for socket in ('liwan-effect-network.socket', 'liwan-tenant-backup-now.socket'):
+            with self.subTest(socket=socket):
+                self.assertIn(socket, ' '.join(self.values(unit, 'After')))
+                self.assertIn(socket, ' '.join(self.values(unit, 'Wants')))
+                self.assertNotIn(socket, ' '.join(self.values(unit, 'Requires')))
 
     def test_docker_access_exists_only_on_the_effect_service(self):
-        for path in (UNIT, EFFECT_SOCKET, NETWORK_SOCKET, NETWORK_UNIT):
+        for path in (UNIT, EFFECT_SOCKET, NETWORK_SOCKET, NETWORK_UNIT, BACKUP_SOCKET, BACKUP_UNIT):
             directives = [(k, v) for section in _parse_unit(path).values() for k, v in section]
             with self.subTest(file=path.name):
                 self.assertNotIn('SupplementaryGroups', [k for k, _ in directives])
@@ -559,8 +601,10 @@ class EffectBoundaryUnits(unittest.TestCase):
             self.assertIn(name, header)
         self.assertIn('systemctl enable --now liwan-effect.socket liwan-effect-network.socket', header)
 
-    def test_the_effect_socket_is_documented_where_the_code_reads_it(self):
-        self.assertIn('LIWAN_EFFECT_SOCKET', (CONTROL / 'shared-worker.env.example').read_text(encoding='utf-8'))
+    def test_the_effect_sockets_are_documented_where_the_code_reads_them(self):
+        example = (CONTROL / 'shared-worker.env.example').read_text(encoding='utf-8')
+        for name in ('LIWAN_EFFECT_SOCKET', 'LIWAN_EFFECT_NETWORK_SOCKET', 'LIWAN_BACKUP_SOCKET'):
+            self.assertRegex(example, rf'(?m)^# {name}=/run/')  # named, and left to the unit
 
 
 class RunbookNamesTheRealMechanism(unittest.TestCase):

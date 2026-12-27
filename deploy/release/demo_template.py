@@ -6,10 +6,10 @@ bootstrapped with the ``liwan_ai`` schema, and sealed so neither ``odoo`` nor ``
 disposable demo database is cloned from it.
 
 One implementation, two callers: ``tools/shared_saas_lifecycle/demo_effect.py`` builds the template lazily when
-missing (never the base template) and clones it; the command line below pre-builds and prunes demo templates across
-releases. Both take the same lock (``build_lock``, a ``flock`` on the classification directory), which waits
-at most ``DEMO_BUILD_WORST_CASE_SECONDS``. ``deploy/release/release.py`` does not call this file yet, so ``prune`` and
-``build`` have no production caller until the later release step of the demo work::
+missing (never the base template) and clones it; ``deploy/release/release.py`` runs the command line below to build the
+template of the release it applies and to drop the templates of releases it no longer keeps. Both builders take the same
+lock (``build_lock``, a ``flock`` on the file ``deploy/control-plane/init-host.sh`` creates), which waits at most
+``DEMO_BUILD_WORST_CASE_SECONDS``::
 
     python3 -B deploy/release/demo_template.py build --project P --compose-file F --env-file E \\
         --classification-dir D --modules a,b,c [--seed-script S]
@@ -23,6 +23,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import sys
 import time
 from contextlib import contextmanager
@@ -65,24 +66,31 @@ DEMO_BUILD_WORST_CASE_SECONDS = (
 
 # One golden template build at a time, across the effect and the command line: both drop ``<name>_build`` first and seal
 # it by name, so a second build would drop the first one's database and the first would then seal an unseeded one.
-# The lock is an advisory ``flock`` on the classification directory itself: neither the effect account nor root creates a
-# file for it, so no owner or mode can lock the other out, and every path to the same directory shares it. The kernel
-# drops the lock when its holder dies.
+# The lock is an advisory ``flock`` on a file beside the classification directory, in the control state directory. Only
+# ``deploy/control-plane/init-host.sh`` creates it (effect account, worker group, 0640), so an account outside that group
+# cannot open it and therefore cannot hold it. The kernel drops the lock when its holder dies.
+TEMPLATE_LOCK_FILE = 'demo-template.lock'
 TEMPLATE_LOCK_POLL_SECONDS = 10
 LOCK_UNAVAILABLE = 'template_lock_unavailable'
 
 
 @contextmanager
 def build_lock(classification_dir: Path, progress=lambda: None):
-    """Hold the build lock on the absolute directory ``classification_dir``; wait for it at most one worst-case build,
-    calling ``progress`` on every poll so a waiting caller is never silent."""
+    """Hold the build lock file beside the absolute directory ``classification_dir``; wait for it at most one worst-case
+    build, calling ``progress`` on every poll so a waiting caller is never silent. A lock file that is missing, is no
+    regular file or is open to other accounts is refused, never created or repaired here."""
     if not Path(classification_dir).is_absolute():
         raise TemplateError(LOCK_UNAVAILABLE)
+    path = Path(classification_dir).parent / TEMPLATE_LOCK_FILE
     try:
-        fd = os.open(classification_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        # O_NONBLOCK: opening a FIFO that took the file's place must be a refusal, not a wait.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
-        raise TemplateError(LOCK_UNAVAILABLE) from None
+        raise TemplateError(LOCK_UNAVAILABLE, f'{path} is missing or cannot be opened; run init-host.sh') from None
     try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & stat.S_IRWXO:
+            raise TemplateError(LOCK_UNAVAILABLE, f'{path} is not a regular file closed to other accounts')
         deadline = time.monotonic() + DEMO_BUILD_WORST_CASE_SECONDS
         while True:
             try:

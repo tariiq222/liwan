@@ -73,6 +73,28 @@ class BackupHeldError(BackupError):
         self.database = database
 
 
+class BackupBusyError(NamedRefusalError):
+    """Another capture of this database runs now: this one yields, writes nothing, and a later run captures it.
+
+    The command line reports it with the exit code of a held database, :data:`deploy.backup.cli.EXIT_HELD`, and this word.
+    """
+
+    CODE = 'backup_in_progress'
+
+
+class RestoreBusyError(NamedRefusalError):
+    """Another run prepares, upgrades or discards the restored copy of this database, or prepares or upgrades another one on this
+    host, or a process one left behind is still running: this one changes nothing."""
+
+    CODE = 'restore_in_progress'
+
+
+class ReleaseUnfinishedError(NamedRefusalError):
+    """A release of this host was started and is not over, or it halted: nothing may keep its next step waiting."""
+
+    CODE = 'release_in_progress'
+
+
 class TenantRetiredError(Exception):
     """The registry marks the tenant retired: its workspace is being or has been deleted.
 
@@ -80,6 +102,10 @@ class TenantRetiredError(Exception):
     and its artifacts are purged, so neither a capture nor the freshness check may raise
     an alert.
     """
+
+
+class TenantUnboundError(BackupError):
+    """The registry was read, and it does not bind the tenant: it was never here, or its deletion is over."""
 
 
 class PurgeIncompleteError(BackupError):

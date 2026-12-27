@@ -10,8 +10,10 @@ import contextlib
 import dataclasses
 import hashlib
 import http.client
+import inspect
 import io
 import json
+import shutil
 import ssl
 import subprocess
 import tempfile
@@ -23,9 +25,9 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import alerts, host_checks
-from deploy.backup import artifact, cli
+from deploy.backup import artifact, cli, schedule
 from deploy.backup.errors import BackupError
-from deploy.release import tenant_postgres, tenant_template
+from deploy.release import demo_state, demo_template, tenant_postgres, tenant_template
 from deploy.s3_client import FilesystemStore
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
@@ -465,6 +467,7 @@ class TestWhatIsRemembered(HostRunCase):
 
 
 STRAY = 'cap_tpl'
+DEMO_BUILD = 'liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
 UNBOUND_COMMAND = ['database_unbound', '--host', 'app-1', '--databases', STRAY]
 PROVISIONING = timedelta(seconds=host_checks.PROVISIONING_WORST_CASE_SECONDS)
 AGED = NOW + PROVISIONING + timedelta(seconds=1)  # a database first seen at NOW is older than any provisioning by now
@@ -632,14 +635,16 @@ class TestTheUnboundQuery(unittest.TestCase):
         self.assertTrue(host_checks.is_template_build(build))
         self.assertFalse(host_checks.is_template_build(build.removesuffix('_build')))
         self.assertFalse(host_checks.is_template_build('liwan_template_x_build'))
+        self.assertTrue(host_checks.is_template_build(DEMO_BUILD))
+        self.assertFalse(host_checks.is_template_build(DEMO_BUILD.removesuffix('_build')))
+        self.assertFalse(host_checks.is_template_build(DEMO))
 
     def test_a_template_build_is_not_filtered_by_the_query_and_it_needs_no_file_time(self):
         build = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
         seen: list[str] = []
         names = host_checks.unbound_databases('psql', [], self.probes(f'{build}\ncap_tpl\n', seen))
         self.assertEqual(names, sorted([build, 'cap_tpl']))
-        self.assertEqual(len(seen), 1)
-        self.assertNotIn('pg_stat_file', seen[0])
+        self.assertNotIn('pg_stat_file', ''.join(seen))
 
 
     def test_an_answer_that_is_not_a_list_of_names_is_a_failed_check(self):
@@ -683,6 +688,13 @@ class TestStrayDatabasesMemory(StateCase):
         self.assertEqual(self.sight(NOW + self.PROVISIONING + timedelta(seconds=1), self.BUILD, STRAY), [STRAY])
         self.assertEqual(self.sight(NOW + self.WORST_CASE, self.BUILD, STRAY), [STRAY])
         self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(seconds=1), self.BUILD, STRAY), [STRAY, self.BUILD])
+
+    def test_a_demo_template_build_has_its_own_longer_worst_case(self):
+        worst_case = timedelta(seconds=demo_template.DEMO_BUILD_WORST_CASE_SECONDS)
+        self.assertGreater(worst_case, self.WORST_CASE)
+        self.assertEqual(self.sight(NOW, DEMO_BUILD), [])
+        self.assertEqual(self.sight(NOW + worst_case, DEMO_BUILD), [])
+        self.assertEqual(self.sight(NOW + worst_case + timedelta(seconds=1), DEMO_BUILD), [DEMO_BUILD])
 
     def test_a_build_that_disappeared_starts_its_clock_again(self):
         self.sight(NOW, self.BUILD)
@@ -733,6 +745,168 @@ class TestRegisteredDatabases(unittest.TestCase):
             host_checks.registered_databases()
         self.registry.unlink()
         self.assertEqual(host_checks.registered_databases(), [])
+
+
+HEX, OTHER_HEX = '0123456789ab', 'fedcba987654'
+DEMO, ORPHAN_DEMO = f'liwan_demo_{HEX}', f'liwan_demo_{OTHER_HEX}'
+
+
+def demo_target(hex12: str = HEX, **changes: object) -> dict[str, object]:
+    return {'host': f'demo-{hex12}.example.test', 'tenantId': f'demo_{hex12}', 'database': f'liwan_demo_{hex12}',
+            'filestore': f'liwan_demo_{hex12}', 'enabled': True, 'registryRevision': 1, **changes}
+
+
+def demo_snapshot(*targets: dict[str, object], revision: int = 4) -> str:
+    return json.dumps({'schemaVersion': 1, 'snapshotRevision': revision, 'targets': list(targets)})
+
+
+@unittest.skipUnless(shutil.which('node'), 'node reads the tenant registry')
+class TestDemoDatabases(HostRunCase):
+    """The live 24-hour demos on a host with one paying tenant, read from the two registry files the control plane publishes."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.state.parent
+        self.tenant_registry = root / 'registry.json'
+        self.tenant_registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [
+            {'host': 'a.example', 'tenantId': 'acme', 'database': 'liwan_acme', 'filestore': 'liwan_acme', 'enabled': True,
+             'registryRevision': 1}]}), encoding='utf-8')
+        self.demo_registry = root / 'demo-registry' / 'registry.json'
+        self.demo_registry.parent.mkdir()
+        self.demo_registry.write_text(demo_snapshot(demo_target()), encoding='utf-8')
+        patcher = mock.patch.dict('os.environ', {cli.REGISTRY_ENVIRONMENT_VARIABLE: str(self.tenant_registry),
+                                                 host_checks.ENV_DEMO_REGISTRY: str(self.demo_registry)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_registries(self, now: datetime, served: tuple[str, ...]):
+        """One run on the real registry readers; PostgreSQL answers that the runtime role is served ``served``."""
+        recorder = Telling()
+        probes = alerts.Probes(query=lambda psql, database, sql: '\n'.join(name for name in served if f"'{name}'" not in sql))
+        memory = self.memory(now)
+        code, stderr = self.quietly(lambda: host_checks.run(
+            CONFIG, recorder, memory, unbound=lambda psql, bound: host_checks.unbound_databases(psql, bound, probes),
+            heartbeat=lambda url: None))
+        return code, recorder.calls, stderr
+
+    def test_a_live_demo_joins_the_bound_databases_and_never_the_tenants(self):
+        self.assertEqual(host_checks.registered_databases(), ['liwan_acme', DEMO])
+        self.assertEqual(host_checks.registered_tenants(), ['acme'])
+
+    def test_a_live_demo_raises_nothing_and_an_orphan_one_is_a_stray(self):
+        served = ('liwan_acme', DEMO, ORPHAN_DEMO)
+        self.assertEqual(self.run_registries(NOW, served)[0], host_checks.EXIT_OK)
+        code, calls, _ = self.run_registries(AGED, served)
+        self.assertEqual(code, host_checks.EXIT_OK)
+        self.assertEqual(calls[-1], ['database_unbound', '--host', 'app-1', '--databases', ORPHAN_DEMO])
+        self.assertEqual([call[2] for call in calls if call[0] in TENANT_COMMANDS], ['liwan_acme'] * 3)
+        self.assertNotIn(DEMO, json.dumps(calls))
+
+    def test_an_orphan_whose_drop_stopped_after_it_was_closed_and_revoked_is_still_a_stray(self):
+        def closed(psql, database, sql):  # no rule of the runtime role names it any more; only the list of databases does
+            sealed = 'liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16
+            return f'{DEMO}\n{ORPHAN_DEMO}\n{sealed}\nliwan_demo_manual\n' if sql == demo_state.DEMO_DATABASES_SQL else ''
+
+        def stray_calls(now):
+            recorder = Recorder()
+            self.quietly(lambda: host_checks.run(
+                CONFIG, recorder, self.memory(now), heartbeat=lambda url: None,
+                unbound=lambda psql, bound: host_checks.unbound_databases(psql, bound, alerts.Probes(query=closed))))
+            return [call for call in recorder.calls if call[0] == 'database_unbound']
+
+        self.assertEqual(stray_calls(NOW), [])  # a drop that is running now looks the same
+        self.assertEqual(stray_calls(AGED), [['database_unbound', '--host', 'app-1', '--databases', ORPHAN_DEMO]])
+
+    def test_an_unset_path_a_missing_file_an_empty_snapshot_and_a_pending_publication_name_no_demo(self):
+        pending = self.demo_registry.with_name('registry.json.pending')
+        pending.touch()
+        self.assertEqual(host_checks.registered_databases(), ['liwan_acme'])
+        pending.unlink()
+        self.demo_registry.write_text(demo_snapshot(revision=0), encoding='utf-8')
+        self.assertEqual(host_checks.registered_databases(), ['liwan_acme'])
+        self.demo_registry.unlink()
+        self.assertEqual(host_checks.registered_databases(), ['liwan_acme'])
+        self.demo_registry.parent.rmdir()  # a host whose control state has no demo registry directory yet
+        self.assertEqual(host_checks.registered_databases(), ['liwan_acme'])
+        with mock.patch.dict('os.environ', {host_checks.ENV_DEMO_REGISTRY: ''}):
+            self.assertEqual(host_checks.registered_demos(), [])
+
+    def test_a_target_that_does_not_bind_one_demo_makes_the_registry_untrusted(self):
+        for label, body in {
+            'not JSON': '{',
+            'not an object': '[]',
+            'another schema': json.dumps({'schemaVersion': 2, 'snapshotRevision': 1, 'targets': []}),
+            'an extra key': json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [], 'x': 1}),
+            'a tenant database': demo_snapshot(demo_target(database='liwan_acme', filestore='liwan_acme')),
+            'a sealed template': demo_snapshot(demo_target(database='liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16)),
+            'another demo database': demo_snapshot(demo_target(database=ORPHAN_DEMO)),
+            'another filestore': demo_snapshot(demo_target(filestore=ORPHAN_DEMO)),
+            'another tenant id': demo_snapshot(demo_target(tenantId=f'demo_{OTHER_HEX}')),
+            'another host': demo_snapshot(demo_target(host=f'demo-{OTHER_HEX}.example.test')),
+            'a host that is no demo': demo_snapshot(demo_target(host='acme.example.test')),
+            'a disabled target': demo_snapshot(demo_target(enabled=False)),
+            'another revision': demo_snapshot(demo_target(registryRevision=2)),
+            'a boolean revision': demo_snapshot(demo_target(registryRevision=True)),
+            'a target twice': demo_snapshot(demo_target(), demo_target()),
+            'one bad target beside a good one': demo_snapshot(demo_target(), demo_target(OTHER_HEX, enabled=1)),
+        }.items():
+            with self.subTest(label):
+                self.demo_registry.write_text(body, encoding='utf-8')
+                with self.assertRaises(demo_state.DemoRegistryError):
+                    host_checks.registered_demos()
+                self.assertEqual(host_checks.registered_databases(), ['liwan_acme'])
+
+    def test_an_untrusted_demo_registry_is_its_own_failed_check_and_every_paying_tenant_check_still_runs(self):
+        def planted_link():
+            elsewhere = self.state.parent / 'elsewhere.json'
+            elsewhere.write_text(demo_snapshot(demo_target()), encoding='utf-8')
+            self.demo_registry.symlink_to(elsewhere)
+
+        for label, plant in (('garbage', lambda: self.demo_registry.write_text('{', encoding='utf-8')), ('link', planted_link),
+                             ('directory', self.demo_registry.mkdir)):
+            with self.subTest(label):
+                self.demo_registry.unlink()
+                plant()
+                self.state.unlink(missing_ok=True)
+                self.run_registries(NOW, ('liwan_acme', 'cap_tpl'))
+                code, calls, stderr = self.run_registries(AGED, ('liwan_acme', 'cap_tpl'))
+                self.assertEqual(code, host_checks.EXIT_FAILED)
+                self.assertIn('demo_registry demo-registry', stderr)
+                self.assertEqual([call[0] for call in calls], ['tls_expiring', 'inodes_high', 'db_connections_high', *TENANT_COMMANDS,
+                                                               'check_failed', 'database_unbound'])
+                self.assertEqual(calls[-2][:5], ['check_failed', '--check', 'demo_registry', '--target', 'demo-registry'])
+                self.assertEqual(calls[-1][-1], 'cap_tpl')
+            if label == 'directory':
+                self.demo_registry.rmdir()
+
+    def test_the_owner_receives_the_untrusted_demo_registry_through_the_real_alerts(self):
+        self.demo_registry.write_text('{', encoding='utf-8')
+        sent: list[str] = []
+
+        def dispatch(argv, gate):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return alerts.dispatch(argv, env=ENV, transports=alerts.Transports(telegram=sent.append), now=NOW,
+                                       probes=healthy_probes(), gate=gate)
+
+        self.quietly(lambda: host_checks.run(CONFIG, dispatch, self.memory(), unbound=lambda psql, bound: [],
+                                             heartbeat=lambda url: None))
+        self.assertEqual(len(sent), 1)
+        self.assertIn('demo-registry', sent[0])
+
+    def test_no_backup_path_can_select_a_demo_database(self):
+        """The timer, its daily pass and the release capture take their sources from the tenant registry; the watcher takes them from
+        a copy of it. Not one of them reads the demo registry, and a demo's id names no source."""
+        self.assertEqual(cli.registry_tenants(), ['acme'])
+        self.assertIs(inspect.signature(schedule.run).parameters['tenants'].default, cli.registry_tenants)
+        self.assertEqual(sorted(host_checks.expected_backup_sources(self.tenant_registry)), ['acme', 'control-plane'])
+        self.assertEqual(cli.registry_databases(self.tenant_registry), ['liwan_acme'])
+        with self.assertRaises(BackupError):
+            cli.registry_binding(f'demo_{HEX}')
+        for module in sorted((Path(cli.__file__).parent).glob('*.py')):
+            with self.subTest(module=module.name):
+                text = module.read_text(encoding='utf-8')
+                self.assertNotIn(host_checks.ENV_DEMO_REGISTRY, text)
+                self.assertNotRegex(text, r'SELECT\s+datname')  # no backup module lists the databases of the server
 
 
 class TestTheWatcher(StateCase):
@@ -985,7 +1159,7 @@ class TestUnits(unittest.TestCase):
         wanted = {
             'host-checks.env.example': (host_checks.ENV_HOST, host_checks.ENV_TLS_HOST, host_checks.ENV_TLS_PORT,
                                         host_checks.ENV_INODES_PATH, host_checks.ENV_PSQL, host_checks.ENV_HEARTBEAT_URL,
-                                        host_checks.ENV_STATE_FILE, 'LIWAN_TENANT_REGISTRY_PATH', 'PGPASSFILE'),
+                                        host_checks.ENV_STATE_FILE, host_checks.ENV_DEMO_REGISTRY, 'LIWAN_TENANT_REGISTRY_PATH', 'PGPASSFILE'),
             'host-watch.env.example': (host_checks.ENV_WATCH_NAME, host_checks.ENV_WATCH_URLS,
                                        host_checks.ENV_WATCH_SOURCES, host_checks.ENV_WATCH_STATE_FILE,
                                        'LIWAN_BACKUP_S3_BUCKET', 'LIWAN_BACKUP_S3_ACCESS_KEY'),
@@ -996,6 +1170,14 @@ class TestUnits(unittest.TestCase):
                 with self.subTest(file=name, variable=variable):
                     self.assertIn(variable, text)
             self.assertNotRegex(text, r'(?m)^[A-Z_0-9]*(PASSWORD|TOKEN|SECRET_KEY|HEARTBEAT_URL)=\S')
+
+    def test_the_example_names_the_registries_the_staging_stack_mounts(self):
+        def values(path):
+            return dict(line.split('=', 1) for line in path.read_text(encoding='utf-8').splitlines() if '=' in line and not line.startswith('#'))
+
+        example, staging = values(HERE / 'host-checks.env.example'), values(HERE.parent / 'environments/staging.env.example')
+        self.assertEqual(example['LIWAN_TENANT_REGISTRY_PATH'], staging['LIWAN_TENANT_REGISTRY_DIR'] + '/registry.json')
+        self.assertEqual(example[host_checks.ENV_DEMO_REGISTRY], staging['LIWAN_DEMO_REGISTRY_DIR'] + '/registry.json')
 
 
 if __name__ == '__main__':

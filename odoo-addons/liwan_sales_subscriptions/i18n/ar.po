@@ -1,0 +1,54 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* liwan_sales_subscriptions
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-23 09:00+0000\n"
+"PO-Revision-Date: 2026-12-23 09:00+0000\n"
+"Last-Translator: LiwanOS\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 "
+"&& n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+#. module: liwan_sales_subscriptions
+#: model_terms:ir.ui.view,arch_db:liwan_sales_subscriptions.report_saleorder_document
+msgid "<strong>Billing Cycle</strong>"
+msgstr "<strong>دورة الفوترة</strong>"
+
+#. module: liwan_sales_subscriptions
+#: model_terms:ir.ui.view,arch_db:liwan_sales_subscriptions.report_saleorder_document
+msgid "<strong>First Billing Day</strong>"
+msgstr "<strong>أول يوم فوترة</strong>"
+
+#. module: liwan_sales_subscriptions
+#: model_terms:ir.ui.view,arch_db:liwan_sales_subscriptions.report_saleorder_document
+msgid "Founding period: free before this day"
+msgstr "الفترة التأسيسية: مجانية قبل هذا اليوم"
+
+#. module: liwan_sales_subscriptions
+#: model_terms:ir.ui.view,arch_db:liwan_sales_subscriptions.report_saleorder_document
+msgid "Monthly"
+msgstr "شهري"
+
+#. module: liwan_sales_subscriptions
+#: model_terms:ir.ui.view,arch_db:liwan_sales_subscriptions.report_saleorder_document
+msgid "Quarterly"
+msgstr "ربع سنوي"
+
+#. module: liwan_sales_subscriptions
+#. odoo-python
+#: code:addons/liwan_sales_subscriptions/models/subscription.py:0
+msgid "The prepayment of this subscription is on another receivable account than its invoice."
+msgstr "الدفعة المقدمة لهذا الاشتراك على حساب ذمم مدينة غير حساب فاتورته."
+
+#. module: liwan_sales_subscriptions
+#: model_terms:ir.ui.view,arch_db:liwan_sales_subscriptions.report_saleorder_document
+msgid "Yearly"
+msgstr "سنوي"

@@ -40,6 +40,12 @@ describe('gateway callback relay', () => {
     expect(h3.deleteCookie).toHaveBeenCalledWith(expect.anything(), 'liwan_pay_return', { path: '/payment' })
   })
 
+  it('sends a payer who paid from a statement portal back to that invoice in it', async () => {
+    forward.mockResolvedValue(new Response(null, { status: 204 }))
+    await relay('paymob', 'return', { method: 'GET', cookie: 'liwan_pay_return=statement.3.tok_en-1.7' })
+    expect(h3.sendRedirect).toHaveBeenCalledWith(expect.anything(), '/pay/statement/3/invoices/7?access_token=tok_en-1&returned=1', 303)
+  })
+
   it('sends a payer without a valid return cookie to the generic page', async () => {
     forward.mockResolvedValue(new Response(null, { status: 204 }))
     for (const cookie of [undefined, 'liwan_pay_return=7', 'liwan_pay_return=7.tok_en', 'liwan_pay_return=refund.7.tok_en', 'liwan_pay_return=order.7.tok%3Bevil']) {

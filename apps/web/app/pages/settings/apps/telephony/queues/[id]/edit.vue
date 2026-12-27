@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { TelephonyQueueDeleteSchema, type TelephonyQueueList } from '@liwan/contracts'
 import TelephonyQueueForm from '@/components/telephony/TelephonyQueueForm.vue'
 import { removeQueueFromList, TELEPHONY_QUEUES_KEY, useTelephonyQueuesQuery } from '@/composables/telephony/queuePresentation'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { ApiError } from '@/composables/useApi'
 
 /** Full edit page for one call queue: its configuration form and inline-confirmed deletion. */
@@ -15,6 +16,7 @@ const { can } = useAccess()
 const { me } = useMe()
 const callbackAvailable = computed(() => hasFeature(me.value, 'telephony.ivr', true))
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const queryClient = useQueryClient()
 
@@ -28,6 +30,8 @@ const id = computed(() => {
 
 const query = useTelephonyQueuesQuery(computed(() => canManage.value && id.value !== null))
 const queue = computed(() => query.data.value?.items.find(item => item.id === id.value) ?? null)
+// Deleting a queue with its own recording rule drops that rule, which support may not change.
+const deleteLocked = computed(() => supportLocked.value && queue.value !== null && queue.value.recording !== 'policy')
 const loading = computed(() => id.value !== null && query.isPending.value)
 const pageError = computed(() => {
   if (id.value === null) return new ApiError(404, 'not_found', t('errors.generic'))
@@ -45,7 +49,7 @@ function retry() {
 }
 
 async function confirmDelete() {
-  if (!hydrated.value || deleting.value || !queue.value) return
+  if (!hydrated.value || deleting.value || !queue.value || deleteLocked.value) return
   const targetId = queue.value.id
   deleting.value = true
   deleteError.value = null
@@ -85,13 +89,13 @@ function onSaved() {
           <div class="grid gap-(--liwan-gap-card)">
             <UAlert v-if="deleteError" role="alert" color="error" variant="subtle" :description="deleteError" data-testid="telephony-queue-delete-error" />
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <p class="min-w-0 flex-1 text-sm text-muted">{{ t('telephony.queue.deleteHint') }}</p>
+              <p class="min-w-0 flex-1 text-sm text-muted">{{ deleteLocked ? supportReason : t('telephony.queue.deleteHint') }}</p>
               <UButton
                 type="button"
                 color="error"
                 variant="outline"
                 icon="i-lucide-trash-2"
-                :disabled="!hydrated || deleting || confirmingDelete"
+                :disabled="!hydrated || deleting || confirmingDelete || deleteLocked"
                 :label="t('telephony.queue.delete')"
                 data-testid="telephony-queue-delete"
                 @click="confirmingDelete = true"

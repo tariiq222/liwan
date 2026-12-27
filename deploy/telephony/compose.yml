@@ -67,6 +67,8 @@ services:
     volumes:
       - telephony_cell_db:/var/lib/postgresql/data
       - ./postgres/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    # The log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     expose: ["5432"]
     networks: [telephony_internal]
     healthcheck:

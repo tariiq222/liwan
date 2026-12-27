@@ -19,6 +19,7 @@ const CONFIG_KEYS: readonly string[] = [
   ...NETWORK_EFFECT_SECRETS,
   'LIWAN_EFFECT_SOCKET',
   'LIWAN_EFFECT_NETWORK_SOCKET',
+  'LIWAN_BACKUP_SOCKET',
   'CONTROL_INSTALLATION_ID',
   'CONTROL_SERVICE_KEY',
   'CONTROL_DATABASE_URL',
@@ -48,6 +49,7 @@ const CONFIG_KEYS: readonly string[] = [
   'INTERNAL_EFFECT_PORT',
   'INTERNAL_EFFECT_TLS_KEY',
   'INTERNAL_EFFECT_TLS_CERT',
+  'LIWAN_FOUNDING_ENABLED',
 ]
 
 const REQUIRED_KEYS: readonly string[] = [
@@ -117,6 +119,17 @@ describe('payment token credentials', () => {
   })
 })
 
+describe('founding from a subscription', () => {
+  it('stops a process whose flag is on without what founding needs, and leaves no trace while it is off', () => {
+    applyEnv({ LIWAN_FOUNDING_ENABLED: 'true' })
+    expect(() => getConfig()).toThrow(/^LIWAN_BILLING_SOURCE_MAPPING is required when LIWAN_FOUNDING_ENABLED is true$/)
+    for (const LIWAN_FOUNDING_ENABLED of [undefined, 'false']) {
+      applyEnv({ LIWAN_FOUNDING_ENABLED })
+      expect(getConfig()).not.toHaveProperty('founding')
+    }
+  })
+})
+
 describe('required configuration', () => {
   for (const name of REQUIRED_KEYS) {
     it(`rejects a missing ${name}`, () => {
@@ -147,6 +160,15 @@ describe('required configuration', () => {
     expect(getConfig()).toMatchObject({ effectSocket: '/run/liwan-effect.sock', effectNetworkSocket: '/run/liwan-effect-network.sock' })
     applyEnv({ LIWAN_EFFECT_NETWORK_SOCKET: 'run/relative.sock' })
     expect(() => getConfig()).toThrowError('operator paths must be absolute')
+  })
+
+  it('reads the backup socket as an absolute path, and has none when it is unset', () => {
+    applyEnv({ LIWAN_BACKUP_SOCKET: '/run/liwan-tenant-backup-now.sock' })
+    expect(getConfig()).toMatchObject({ backupSocket: '/run/liwan-tenant-backup-now.sock' })
+    applyEnv({ LIWAN_BACKUP_SOCKET: 'run/relative.sock' })
+    expect(() => getConfig()).toThrowError('operator paths must be absolute')
+    applyEnv()
+    expect(getConfig()).not.toHaveProperty('backupSocket')
   })
 
   it('treats an empty required value as missing', () => {

@@ -311,14 +311,17 @@ class LiwanHrExpenseClaim(models.Model):
         return 'process'
 
     def _liwan_manager_deciders(self):
-        """The users who decide a claim in manager mode: the direct manager, or the approve holders when there is none."""
+        """The users who decide a claim in manager mode: the direct manager, or the approve holders when there is none.
+
+        Vendor support decides none: an employee it is named the manager of has no manager here.
+        """
         self.ensure_one()
         service = self.env['liwan.access.service']
         claimant = self.employee_user_id
 
         def eligible(users, *keys):
             return users.filtered(lambda user: (
-                user != claimant and user.active and not user.share
+                user != claimant and user.active and not user.share and not service._liwan_is_vendor_support(user)
                 and any(service._liwan_has_capability(user, key, company=self.company_id) for key in keys)
             ))
 
@@ -373,6 +376,7 @@ class LiwanHrExpenseClaim(models.Model):
         return claim
 
     def action_approve(self, revision):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_manager_decision(revision)._liwan_decide(True)
         return self
 
@@ -385,9 +389,12 @@ class LiwanHrExpenseClaim(models.Model):
         return self.liwan_staged
 
     def _liwan_can_refuse_approved(self):
-        """An approve holder other than the claimant may still refuse a claim that is approved and not yet posted."""
+        """An approve holder of the customer other than the claimant may still refuse a claim that is approved and not yet posted."""
         self.ensure_one()
-        return self.employee_user_id != self.env.user and self._liwan_can('hr.expenses.approve', self.company_id)
+        return (
+            self.employee_user_id != self.env.user and self.env['liwan.access.service']._liwan_may_decide()
+            and self._liwan_can('hr.expenses.approve', self.company_id)
+        )
 
     def action_refuse(self, revision, reason):
         """Refuse a submitted claim as its decider, or an approved one as an approve holder while no entry of it waits
@@ -395,6 +402,7 @@ class LiwanHrExpenseClaim(models.Model):
 
         Anyone else meets the claim as it stands for the direct manager: a decided claim is a conflict.
         """
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         if self.state == 'approved' and self._liwan_can_refuse_approved():
             claim = self._liwan_begin(revision, 'approved')
@@ -409,6 +417,7 @@ class LiwanHrExpenseClaim(models.Model):
 
     def action_decide(self, revision, approved, reason=False):
         """A reviewer of the approval process decides a claim in ``process`` mode, through its approval request."""
+        self.env['liwan.access.service']._liwan_require_decider()
         self.ensure_one()
         claim = self._liwan_begin(revision, 'submitted')
         request = claim._liwan_approval_request()

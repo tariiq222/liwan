@@ -10,6 +10,8 @@
     "./platform/read": "./src/platform/read/index.ts",
     "./platform/server": "./src/platform/server.ts",
     "./canonical-json": "./src/canonical-json.ts",
+    "./support-entry": "./src/support-entry.ts",
+    "./support-entry/server": "./src/support-entry-server.ts",
     "./shared": "./src/shared/provisioning.ts"
   },
   "scripts": {

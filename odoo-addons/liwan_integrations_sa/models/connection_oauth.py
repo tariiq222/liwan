@@ -32,6 +32,8 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         return self._liwan_oauth_config_of(self.provider)
 
     def _liwan_oauth_config_of(self, provider):
+        # Every oauth exchange (authorization, token, refresh) starts from these keys.
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         config = providers.MODULES[provider].app_config(os.environ)
         if config is None:
             code = 'integration_not_configured'

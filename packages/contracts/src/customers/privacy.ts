@@ -7,7 +7,7 @@ import { z } from 'zod'
 /** The longest reason the server keeps in its privacy log. */
 export const CUSTOMER_PRIVACY_REASON_MAX = 500
 
-/** `erase` clears the data, `retain` is kept by law, `unhandled` is an application model that has no hook yet. */
+/** `erase` clears the data, `retain` is kept (by law, or not this customer's alone), `unhandled` is an application model that has no hook yet. */
 export const CustomerPrivacyActionSchema = z.enum(['erase', 'retain', 'unhandled'])
 
 export const CustomerPrivacyItemSchema = z.object({
@@ -43,6 +43,8 @@ export const CustomerEraseSchema = z.object({
   // The customer's name, compared exactly by the server.
   confirmation: z.string().min(1),
   reason: z.string().min(1).max(CUSTOMER_PRIVACY_REASON_MAX),
+  // The day the customer's request was received; today when absent or null, never a later day.
+  received_on: z.iso.date().nullish(),
 }).strict()
 
 /** `erased` is false for a no-op on a customer that was already erased. */
@@ -51,6 +53,10 @@ export const CustomerEraseResultSchema = z.object({
   erased: z.boolean(),
   request_id: z.number().int().positive().nullable(),
   items: z.array(z.object({ key: z.string().min(1), count: z.number().int().nonnegative() }).strict()),
+  // Both dates are null on a no-op. `retained` lists the keys of what the erase left in place.
+  received_on: z.iso.date().nullable(),
+  reply_due: z.iso.date().nullable(),
+  retained: z.array(z.string().min(1)),
 }).strict()
 
 export const CustomerPrivacyExportSchema = z.object({

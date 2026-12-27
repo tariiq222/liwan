@@ -11,38 +11,57 @@ The agent reloads a trunk's gateway only when the trunk's definition changed, a 
 lost the gateway, so sending an unchanged line again is harmless.
 
 The agent holds the audio; Odoo holds the policy and the row's state. A daily run reads the database's one recording
-policy and asks the agent to delete one bounded batch of the recordings whose retention window has passed, then marks
-``expired`` exactly the calls the agent reported deleted or missing. A recording the agent still considers active stays
-``available`` and is reported, so the next run asks again rather than claiming a file the disk still holds. The
-recording of a finished anonymised call is asked for whatever its age, ahead of the rest. An anonymised call whose
-hang-up event was lost is asked about once no call can still be up.
+policy and asks the agent, one small request after the other, to delete the recordings whose retention window has
+passed, then marks ``expired`` exactly the calls the agent reported deleted or missing. The recording of a finished
+anonymised call is asked for whatever its age, ahead of the rest. An anonymised call whose hang-up event was lost is
+asked about once no call can still be up.
 
-A file no call row points at is never named by that batch, so each run also asks the agent to sweep every recording
-written before the same retention cutoff.
+Every request's result is committed before the next one is sent. A run out of time leaves the rest to the next one,
+which Odoo starts as soon as the other due jobs had their turn.
 
-One row never stops the run: the agent refuses a whole delete request for one call id outside its call-id rule, so a
-row stored under such an id is logged and skipped, and the rest of the batch is still asked about.
+One row never stops the run. ``recording_ask_after`` on the call says when to ask about it again. A recording the agent
+still holds stays ``available`` and is asked about again after ``HELD_DELAY`` rather than claiming a file the disk still
+holds. So is a row stored under a call id the agent's call-id rule refuses, because the agent refuses the whole request
+for it. A request that fails is repeated with half its calls until the one that fails is alone, and that one is asked
+about again after ``RETRY_DELAY``. When nothing else is answered either, the agent is down, not the recording bad: no
+call is marked and the run is repeated after ``RETRY_DELAY``. Every run plans the next one for the first call that
+waits, so none depends on when the daily run comes.
+
+A file no call row points at is never named by those requests, so every run ends by asking the agent to sweep the
+recordings written before the same retention cutoff, whatever the requests answered. Only a run out of time leaves that
+to the run right after it.
 
 The recording's honest timestamp is the call's end: the file exists once the call's legs ended. A finished call that
 never recorded an end time falls back to the row's creation, never to a guess.
 """
 import logging
+import random
 from datetime import timedelta, timezone
 
 from odoo import api, fields, models
 from odoo.fields import Domain
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_telephony.models.agent_client import AGENT_TIMEOUT_SECONDS
 from odoo.addons.liwan_telephony.models.feature_registry import QUEUES_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_call import (
     LINKEDID_PATTERN,
+    RETENTION_CRON,
     TERMINAL_STATES,
 )
 
 _logger = logging.getLogger(__name__)
 
-# The most calls one agent request asks about: a bounded batch keeps a request and its answer small.
-RETENTION_BATCH = 200
+# Assumed, not measured: what one recording in bucket storage costs an agent that opens a connection for the look-up
+# and another for the deletion, as the releases before connection reuse do.
+RECORDING_DELETE_SECONDS = 0.25
+# The most calls one agent request asks about: a full batch takes half the time Odoo waits for the answer.
+RETENTION_BATCH = int(AGENT_TIMEOUT_SECONDS / 2 / RECORDING_DELETE_SECONDS)
+# After this many failed requests in a row the agent or its storage is taken to be down: isolating one call of a full
+# batch takes four, and the others are single calls from anywhere among the due ones.
+FAILED_REQUESTS_LIMIT = 8
+RETRY_DELAY = timedelta(hours=1)
+HELD_DELAY = timedelta(days=1)
 DELETE_RECORDINGS_PATH = '/recordings/delete'
 SWEEP_RECORDINGS_PATH = '/recordings/sweep'
 # No real call is still up this long after its first event: twice the silence after which the agent drops a leg
@@ -50,6 +69,8 @@ SWEEP_RECORDINGS_PATH = '/recordings/sweep'
 LOST_END_GRACE = timedelta(hours=24)
 NO_AGENT = 'liwan_telephony: no agent is configured; recordings past retention stay available and are asked again'
 NO_SETTINGS = 'liwan_telephony: the recording settings record is missing; the retention run is skipped'
+FAILED_ALONE = 'liwan_telephony: deleting the recording(s) of %s failed; asked again in %s'
+NO_ANSWER = 'liwan_telephony: the last %s recording deletion(s) failed and none was answered since; repeated in %s'
 NO_QUEUE_SETTINGS = 'liwan_telephony: the settings record is missing; the queue settings are not sent to the agent'
 
 
@@ -115,77 +136,187 @@ class LiwanTelephonyCron(models.AbstractModel):
             return 0
         now = fields.Datetime.now()
         cutoff = now - timedelta(days=settings.recording_retention_days)
+        expired, finished = self._liwan_expire_calls(self._liwan_due_queues(now, cutoff), now)
+        if finished:
+            expired += self._liwan_sweep(cutoff)
+            self._liwan_commit_progress(remaining=0)
+        return expired
+
+    @api.model
+    def _liwan_due_queues(self, now, cutoff):
+        """The calls to ask about at ``now``, as ``(domain, order)`` in the order they are asked about.
+
+        An erased customer's recordings come first, the oldest erasure ahead, so the retention backlog never delays
+        them. The erased calls no recording was reported for are a queue of their own behind them.
+        """
         lost_end_cutoff = min(cutoff, now - LOST_END_GRACE)
+        available = Domain('recording_state', '=', 'available')
+        anonymised = Domain('anonymised_at', '!=', False)
+        ended = Domain('state', 'in', TERMINAL_STATES)
+        open_ended = Domain('state', 'not in', TERMINAL_STATES)
         past_retention = (
             (Domain('ended_at', '!=', False) & Domain('ended_at', '<', cutoff))
             | (Domain('ended_at', '=', False) & Domain('create_date', '<', cutoff))
         )
-        lost_end_recorded = (
-            Domain('state', 'not in', TERMINAL_STATES)
-            & (
-                (Domain('started_at', '!=', False) & Domain('started_at', '<=', lost_end_cutoff))
-                | (Domain('started_at', '=', False) & Domain('create_date', '<=', lost_end_cutoff))
-            )
+        lost_end_recorded = open_ended & (
+            (Domain('started_at', '!=', False) & Domain('started_at', '<=', lost_end_cutoff))
+            | (Domain('started_at', '=', False) & Domain('create_date', '<=', lost_end_cutoff))
         )
-        finished = (
-            Domain('recording_state', '=', 'available')
-            & (
-                (Domain('state', 'in', TERMINAL_STATES) & (Domain('anonymised_at', '!=', False) | past_retention))
-                | lost_end_recorded
-            )
-        )
-        abandoned = (
-            Domain('anonymised_at', '!=', False)
-            & Domain('recording_state', '!=', 'expired')
-            & Domain('state', 'not in', TERMINAL_STATES)
-            & Domain('create_date', '<', now - LOST_END_GRACE)
-        )
+        abandoned = open_ended & Domain('create_date', '<', now - LOST_END_GRACE)
+        askable = Domain('recording_ask_after', '=', False) | Domain('recording_ask_after', '<=', now)
         return (
-            # An empty ``anonymised_at`` sorts last, so an erasure never waits behind the retention backlog.
-            self._liwan_expire_calls(finished, 'anonymised_at, ended_at, id')
-            # Its own request: a call never recorded is asked about every run and takes no slot of the batch above.
-            + self._liwan_expire_calls(abandoned, 'anonymised_at desc, id desc')
-            + self._liwan_sweep(cutoff)
+            (askable & anonymised & available & (ended | lost_end_recorded | abandoned), 'anonymised_at, id'),
+            (askable & anonymised & Domain('recording_state', '=', 'none') & abandoned, 'anonymised_at, id'),
+            (
+                askable & Domain('anonymised_at', '=', False) & available
+                & ((ended & past_retention) | lost_end_recorded),
+                'id',
+            ),
         )
 
     @api.model
-    def _liwan_expire_calls(self, due, order):
-        """Ask the agent to delete the recordings of one batch of the ``due`` calls and expire those it held one for.
+    def _liwan_expire_calls(self, queues, now):
+        """Ask the agent about the due calls until none is left, the cron's time is used or the agent does not answer.
 
-        A call is expired when its file was deleted, or when it is gone already and the row said it existed: a call
-        that never had a recording is not called expired. A call whose id the agent's call-id rule refuses is reported
-        and skipped: its row stays as it was, and the batch it was selected in still runs.
+        Returns how many rows were expired and whether the run is over rather than out of time. An answered call is
+        expired or waits for its ``recording_ask_after``, so it is not due again in this run. The calls that failed alone
+        are kept aside until an answer proves that the agent is up, and only then wait too. The time is not looked at
+        within a row of failures: the next run would start over with a full batch and never reach the call that fails.
         """
-        calls = self.env['liwan.telephony.call'].search(due, limit=RETENTION_BATCH, order=order)
-        if not calls:
-            return 0
-        askable = calls.filtered(lambda call: LINKEDID_PATTERN.fullmatch(call.linkedid))
-        refused = calls - askable
+        batch, failures, expired = RETENTION_BATCH, 0, 0
+        failed_alone = self.env['liwan.telephony.call']
+        seconds_left = self._liwan_commit_progress(remaining=self._liwan_count_due(queues))
+        while calls := self._liwan_next_calls(queues, batch, failed_alone):
+            if seconds_left <= 0 and not failures:
+                self._liwan_commit_progress(remaining=self._liwan_count_due(queues))
+                return expired, False
+            asked = self._liwan_set_refused_aside(calls, now)
+            settled = calls - asked
+            answer = self._liwan_delete(asked) if asked else None
+            if answer is not None:
+                batch, failures = min(batch * 2, RETENTION_BATCH), 0
+                self._liwan_wait_after_failure(failed_alone, now)
+                failed_alone = failed_alone.browse()
+                confirmed = self._liwan_expire_confirmed(asked, answer)
+                (asked - confirmed).write({'recording_ask_after': now + HELD_DELAY})
+                expired += len(confirmed)
+                settled = calls
+            elif asked:
+                batch, failures = max(len(asked) // 2, 1), failures + 1
+                if len(asked) == 1:
+                    failed_alone |= asked
+                    settled = calls
+            if failures >= FAILED_REQUESTS_LIMIT:
+                break
+            seconds_left = self._liwan_commit_progress(len(settled))
+        if failures:
+            # The limit is reached, or no call is left that could prove the agent is up.
+            _logger.warning(NO_ANSWER, failures, RETRY_DELAY)
+        self._liwan_plan_next_run(now, agent_down=bool(failures))
+        return expired, True
+
+    @api.model
+    def _liwan_next_calls(self, queues, limit, failed_alone):
+        """The next calls to ask about; none once nothing is due.
+
+        After a call failed alone it is one call drawn from the other due ones instead: its neighbours may fail for the
+        same reason, and a row of them must not pass for an agent that is down.
+        """
+        Call = self.env['liwan.telephony.call']
+        if failed_alone:
+            others = Domain.OR(due for due, _order in queues) & Domain('id', 'not in', failed_alone.ids)
+            count = Call.search_count(others)
+            return Call.search(others, order='id', offset=self._liwan_draw(count), limit=1) if count else Call
+        for due, order in queues:
+            if calls := Call.search(due, order=order, limit=limit):
+                return calls
+        return Call
+
+    @api.model
+    def _liwan_draw(self, count):
+        """Which of ``count`` calls to ask about next. A test replaces this method, so none relies on chance."""
+        return random.randrange(count)
+
+    @api.model
+    def _liwan_count_due(self, queues):
+        return self.env['liwan.telephony.call'].search_count(Domain.OR(due for due, _order in queues))
+
+    @api.model
+    def _liwan_wait_after_failure(self, calls, now):
+        if calls:
+            _logger.warning(FAILED_ALONE, ', '.join(calls.mapped('linkedid')), RETRY_DELAY)
+            calls.write({'recording_ask_after': now + RETRY_DELAY})
+
+    @api.model
+    def _liwan_plan_next_run(self, now, *, agent_down):
+        """Have the cron run when the first call that waits is due again, or after ``RETRY_DELAY`` when the agent is
+        down. One such run is planned at a time: it plans the one after it."""
+        moments = self.env['liwan.telephony.call'].search(
+            [('recording_ask_after', '>', now)], order='recording_ask_after', limit=1,
+        ).mapped('recording_ask_after')
+        if agent_down:
+            moments.append(now + RETRY_DELAY)
+        if not moments:
+            return
+        moment = min(moments)
+        cron = self.env.ref(RETENTION_CRON)
+        planned = self.env['ir.cron.trigger'].search([
+            ('cron_id', '=', cron.id), ('call_at', '>', fields.Datetime.now()),
+        ])
+        if any(trigger.call_at <= moment for trigger in planned):
+            return
+        planned.unlink()
+        cron._trigger(moment)
+
+    @api.model
+    def _liwan_commit_progress(self, processed=0, *, remaining=None):
+        """Commit what is done through the cron's progress; returns the seconds left for this run.
+
+        Called outside the cron, the run belongs to its caller's transaction: nothing is committed and no time limit
+        applies.
+        """
+        if not self.env.context.get('ir_cron_progress_id'):
+            return float('inf')
+        return self.env['ir.cron']._commit_progress(processed, remaining=remaining)
+
+    @api.model
+    def _liwan_set_refused_aside(self, calls, now):
+        """The ``calls`` whose id the agent's call-id rule accepts; the others are reported and wait."""
+        accepted = calls.filtered(lambda call: LINKEDID_PATTERN.fullmatch(call.linkedid))
+        refused = calls - accepted
         if refused:
             _logger.warning(
                 'liwan_telephony: the agent cannot delete %s recording(s) whose call id it refuses; skipped: %s',
                 len(refused), ', '.join(refused.mapped('linkedid')),
             )
-        if not askable:
-            return 0
-        answer = self._liwan_delete(askable)
-        if answer is None:
-            return 0
+            refused.write({'recording_ask_after': now + HELD_DELAY})
+        return accepted
+
+    @api.model
+    def _liwan_expire_confirmed(self, calls, answer):
+        """Expire those of ``calls`` the agent's ``answer`` confirms and return them.
+
+        A call is expired when its file was deleted, or when it is gone already and the row said it existed: a call
+        that never had a recording is not called expired.
+        """
         self._liwan_report_failed(answer)
-        deleted, missing = self._liwan_confirmed(answer, askable)
-        expired = askable.filtered(
+        deleted, missing = self._liwan_confirmed(answer, calls)
+        expired = calls.filtered(
             lambda call: call.linkedid in deleted
             or (call.linkedid in missing and call.recording_state == 'available'),
         )
-        if expired:
-            expired.write({'recording_state': 'expired'})
-        still_active = askable.filtered(lambda call: call.linkedid not in deleted | missing)
+        self._liwan_mark_expired(expired)
+        still_active = calls.filtered(lambda call: call.linkedid not in deleted | missing)
         if still_active:
             _logger.warning(
                 'liwan_telephony: the agent still holds %s recording(s) due for deletion: %s',
                 len(still_active), ', '.join(still_active.mapped('linkedid')),
             )
-        return len(expired)
+        return expired
+
+    @api.model
+    def _liwan_mark_expired(self, calls):
+        calls.write({'recording_state': 'expired', 'recording_ask_after': False})
 
     @api.model
     def _liwan_sweep(self, cutoff):
@@ -207,16 +338,15 @@ class LiwanTelephonyCron(models.AbstractModel):
             ('linkedid', 'in', [linkedid for linkedid in deleted if isinstance(linkedid, str)]),
             ('recording_state', '=', 'available'),
         ])
-        if calls:
-            calls.write({'recording_state': 'expired'})
+        self._liwan_mark_expired(calls)
         return len(calls)
 
     @api.model
     def _liwan_delete(self, calls):
         """The agent's answer to deleting ``calls``' recordings, or None when it could not be read.
 
-        A failed request leaves every one of them ``available``: the next run asks again, and nothing claims a
-        deletion that did not happen.
+        A failed request leaves every one of them as it was: they are asked about again, and nothing claims a deletion
+        that did not happen.
         """
         try:
             return self.env['liwan.telephony.agent']._liwan_request('POST', DELETE_RECORDINGS_PATH, {

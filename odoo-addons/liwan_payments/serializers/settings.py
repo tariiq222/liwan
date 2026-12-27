@@ -2,6 +2,7 @@
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_payments.models.payments_settings import (
     DEFAULT_EXPIRY_MINUTES,
+    DEFAULT_STATEMENT_OPTIONS,
     EXPIRY_RANGE,
 )
 from odoo.addons.liwan_payments.models.refund_policy import (
@@ -11,18 +12,19 @@ from odoo.addons.liwan_payments.models.refund_policy import (
     REFUND_AMOUNTS,
 )
 
-WRITABLE = {'revision', 'unpaid_order_expiry_minutes', 'invoice_when_paid', 'refund_policy', 'refund_amounts', 'system_admin_links'}
+WRITABLE = {'revision', 'unpaid_order_expiry_minutes', 'invoice_when_paid', 'refund_policy', 'refund_amounts', 'system_admin_links', *DEFAULT_STATEMENT_OPTIONS}
 CHOICES = {
     'refund_policy': {value for value, _label in COMPANY_POLICIES},
     'refund_amounts': {value for value, _label in REFUND_AMOUNTS},
 }
 
 
-def dump_settings(row, invoice_when_paid):
+def dump_settings(row, invoice_when_paid, statement_options):
     """The company's saved settings, or the defaults (revision 0) while it has no row.
 
     Whether the establishment charges tax and whether a typed price includes it are the establishment's own tax
     choice (``liwan_vat_registered`` on the root company, stock's ``account_price_include``), not payments settings.
+    ``statement_options`` are the root company's, shown to its branches too.
     """
     return {
         'unpaid_order_expiry_minutes': row.unpaid_order_expiry_minutes if row else DEFAULT_EXPIRY_MINUTES,
@@ -30,6 +32,7 @@ def dump_settings(row, invoice_when_paid):
         'refund_policy': row.refund_policy if row else DEFAULT_POLICY,
         'refund_amounts': row.refund_amounts if row else DEFAULT_AMOUNTS,
         'system_admin_links': row.system_admin_links if row else False,
+        **statement_options,
         'revision': row.revision if row else 0,
     }
 
@@ -58,8 +61,9 @@ def parse_settings(payload):
             parsed['values'][field] = payload[field]
     if 'invoice_when_paid' in payload:
         parsed['invoice_when_paid'] = _boolean(payload, 'invoice_when_paid')
-    if 'system_admin_links' in payload:
-        parsed['values']['system_admin_links'] = _boolean(payload, 'system_admin_links')
+    for field in ('system_admin_links', *DEFAULT_STATEMENT_OPTIONS):
+        if field in payload:
+            parsed['values'][field] = _boolean(payload, field)
     return parsed
 
 

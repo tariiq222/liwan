@@ -13,6 +13,14 @@ export const isFindWorkspacePage = (pathname: string) => /^\/find-workspace\/?$/
 export const isProspectLogin = (pathname: string) => /^\/login\/?$/.test(pathname)
 /** The browser reporter's tunnel: the public pages report through it too, and it needs no tenant (its events carry no tenant tag there). */
 const isErrorReportPost = (request: { method?: string; pathname: string }) => request.method === 'POST' && request.pathname === ERROR_REPORT_PATH
+/** The marketing site's demo form: the public demo calls, made cross-origin (so with a CORS preflight), on the common host only. */
+const PUBLIC_DEMO_API = /^\/api\/commercial\/demo\/(?:start|resend|verify|status)$/
+const isPublicDemoCall = (request: { method?: string; pathname: string }) => ['POST', 'OPTIONS'].includes(request.method ?? '') && PUBLIC_DEMO_API.test(request.pathname)
+/** The pages and calls that exist inside a demo workspace only, in any spelling a router may still match. */
+const DEMO_HOST_PATH = /^\/+(?:api\/+commercial\/+)?demo\/+(?:enter|quote)\/*$/i
+export function isDemoHostPath(pathname: string): boolean {
+  try { return DEMO_HOST_PATH.test(decodeURIComponent(pathname)) } catch { return false }
+}
 const PROSPECT_PATHS = [/^\/payment-done\/?$/, /^\/api\/commercial\/payment-callback$/, /^\/_nuxt\//, PUBLIC_SITE_API, FIND_WORKSPACE_API, HUMAN_CHECK_API]
 
 /** The `x-liwan-tenant` value signed for a payment return that arrives on the LiwanOS public host. */
@@ -34,6 +42,6 @@ export function isProspectRequest(request: { host?: string; method?: string; pro
   const supplied = request.proxyToken ?? ''
   if (token.length < 32 || Buffer.byteLength(token) !== Buffer.byteLength(supplied) || !timingSafeEqual(Buffer.from(token), Buffer.from(supplied))) return false
   if (isFindWorkspacePage(request.pathname) || isProspectLogin(request.pathname)) return true
-  if (isErrorReportPost(request)) return true
+  if (isErrorReportPost(request) || isPublicDemoCall(request)) return true
   return PROSPECT_PATHS.some(pattern => pattern.test(request.pathname))
 }

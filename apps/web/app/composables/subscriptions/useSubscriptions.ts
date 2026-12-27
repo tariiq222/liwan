@@ -11,16 +11,18 @@ import {
   SubscriptionReasonBodySchema,
   SubscriptionSchema,
   SubscriptionSetLinesSchema,
+  SubscriptionSettleBodySchema,
   type Subscription,
   type SubscriptionCreate,
   type SubscriptionCycleChange,
   type SubscriptionFoundingEnd,
   type SubscriptionSetLines,
   type SubscriptionReasonBody,
+  type SubscriptionSettleBody,
 } from '@liwan/contracts'
 import { subscriptionsKeys } from './subscriptionsKeys'
 import { subscriptionsApiQuery, type SubscriptionsListState } from './subscriptionsListParams'
-import type { SubscriptionAction, SubscriptionReasonAction } from './subscriptionsActions'
+import type { SubscriptionAction, SubscriptionReasonAction, SubscriptionSettleAction } from './subscriptionsActions'
 
 export const SUBSCRIPTION_LOG_PAGE_SIZE = 20
 
@@ -86,8 +88,8 @@ const ACTION_ROUTES: Record<SubscriptionAction, { method: 'POST' | 'PUT'; path: 
   resumeRenewal: { method: 'POST', path: 'renewal/resume', body: SubscriptionReasonBodySchema },
   cycle: { method: 'POST', path: 'cycle', body: SubscriptionCycleChangeSchema },
   lines: { method: 'PUT', path: 'lines', body: SubscriptionSetLinesSchema },
-  activate: { method: 'POST', path: 'activate', body: SubscriptionReasonBodySchema },
-  cover: { method: 'POST', path: 'cover', body: SubscriptionReasonBodySchema },
+  activate: { method: 'POST', path: 'activate', body: SubscriptionSettleBodySchema },
+  cover: { method: 'POST', path: 'cover', body: SubscriptionSettleBodySchema },
   end: { method: 'POST', path: 'end', body: SubscriptionReasonBodySchema },
 }
 
@@ -95,7 +97,8 @@ export type SubscriptionActionRequest =
   | { id: number; action: 'foundingEnd'; body: SubscriptionFoundingEnd }
   | { id: number; action: 'cycle'; body: SubscriptionCycleChange }
   | { id: number; action: 'lines'; body: SubscriptionSetLines }
-  | { id: number; action: SubscriptionReasonAction; body: SubscriptionReasonBody }
+  | { id: number; action: SubscriptionSettleAction; body: SubscriptionSettleBody }
+  | { id: number; action: Exclude<SubscriptionReasonAction, SubscriptionSettleAction>; body: SubscriptionReasonBody }
 
 /** One of the seller's moves on a subscription, with the reason it needs, answering the subscription as saved. */
 export const useSubscriptionAction = () => useSubscriptionWrite<SubscriptionActionRequest>((api, { id, action, body }) => {

@@ -12,7 +12,7 @@ const sourcePaths = useRecordListPaths(EMPLOYEE_LIST_PATHS); const { t } = useI1
 const backTo = computed(() => recordParentTo(`/hr/employees/${id.value}`, {
   ...route.query, listOrigin: route.query.listOrigin ?? route.query.returnTo ?? null,
 }, sourcePaths.value, route.hash))
-const departments = useHrDepartments(); const employees = useHrEmployees({})
+const departments = useHrDepartments(); const employees = useHrEmployees({ managers: true })
 const canManage = computed(() => can('hr.employees.manage'))
 const initialDataReady = computed(() => Boolean(query.data.value && departments.data.value && employees.data.value))
 const dependencyError = computed(() => query.error.value || departments.error.value || employees.error.value)

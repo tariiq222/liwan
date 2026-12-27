@@ -31,7 +31,7 @@ async function mountPanel(contact: Record<string, unknown>, detail: Record<strin
     useInboxCampaignsEnabled: () => Vue.ref(false), usePatchInboxContact: () => ({ mutate: patchContact, isPending: Vue.ref(false) }),
     useInboxConversationSave: () => ({ save: vi.fn(), patching: Vue.ref(false) }), useInboxAgents: () => query, useInboxDepartments: () => query, useInboxTags: () => query,
     inboxContactName: (c: { id: number; name: string; erased: boolean }, t: (key: string, values?: object) => string) => c.erased ? t('inbox.erasedContact', { id: c.id }) : c.name,
-    useAccess: () => ({ can: () => true }), useInboxContact: () => ({ data: Vue.ref(detail) }),
+    useAccess: () => ({ can: () => true }), useInboxWritable: () => Vue.ref(true), useInboxContact: () => ({ data: Vue.ref(detail) }),
     useLinkInboxContactCustomer: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
     useCustomerConflict: () => ({ candidates: Vue.ref(null), offer: () => false, choose: vi.fn(), clear: vi.fn() }), isCustomerAlreadyLinked: () => false, CustomerLinkBlock: null, InboxOpportunityCard: null, InboxTicketsCard: null,
     CONVERSATION_STATES: [], PRIORITIES: [], InboxFlowSubmissionsSection: null, isWhatsAppChannel, InboxContactMarketing: null,

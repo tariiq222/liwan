@@ -147,7 +147,7 @@ class Runs:
             if names[index] in ('sh', 'bash') and tokens[index + 1] == '-c' and index + 2 < len(tokens):
                 self.scan_text(tokens[index + 2], cwd, shell_arrays, depth)
         if 'unittest' in tokens and tokens[tokens.index('unittest') - 1:tokens.index('unittest')] == ['-m']:
-            self.unittest(tokens[tokens.index('unittest') + 1:], cwd)
+            self.unittest(tokens[tokens.index('unittest') + 1:], cwd, shell_arrays)
         if 'node' in names and '--test' in tokens:
             for argument in tokens[tokens.index('--test') + 1:]:
                 if re.search(r'\.(?:mjs|js|ts)\Z', argument):
@@ -161,7 +161,7 @@ class Runs:
         if 'npm' in names:
             self.npm(tokens[names.index('npm') + 1:], cwd, depth)
 
-    def unittest(self, args: list[str], cwd: str):
+    def unittest(self, args: list[str], cwd: str, shell_arrays: dict):
         if args[:1] == ['discover']:
             options = dict(zip(args[1::2], args[2::2]))
             start, pattern = join(cwd, options.get('-s', '.')), options.get('-p', 'test*.py')
@@ -175,6 +175,14 @@ class Runs:
             return
         for argument in args:
             if argument.startswith('-'):
+                continue
+            reference = re.fullmatch(r'\$\{(\w+)\[@\]\}', argument)
+            if reference:
+                # Reads the list as written, not what the script removes from it later: that each deploy/test_*.py file really
+                # runs, and in one part, is guarded by DeployTestSplitTest in tools/test_ci_workflow.py.
+                kind, *listed = shell_arrays.get(reference.group(1), ('literal', []))
+                if kind == 'literal':
+                    self.unittest(listed[0], cwd, shell_arrays)
                 continue
             if argument.endswith('.py'):
                 self.mark(self.expand(cwd, argument))
@@ -351,6 +359,13 @@ class InventoryLogicTest(unittest.TestCase):
             'deploy/ci/static.sh': 'PYTHONPATH=deploy python3 -B -m unittest deploy/test_*.py tools.test_c.Case\n',
             'deploy/test_a.py': '', 'deploy/sub/test_b.py': '', 'tools/test_c.py': ''})
         self.assertEqual(run, {'deploy/test_a.py', 'tools/test_c.py'})
+
+    def test_unittest_arrays_with_globs(self):
+        run = self.run_of({
+            'deploy/ci/static.sh': 'SLOW=(\n  deploy/slow/test_a.py\n)\nALL=(deploy/test_*.py)\n'
+                                   'python3 -B -m unittest "${ALL[@]}"\npython3 -B -m unittest "${SLOW[@]}" "${UNKNOWN[@]}"\n',
+            'deploy/test_a.py': '', 'deploy/slow/test_a.py': '', 'deploy/slow/test_b.py': ''})
+        self.assertEqual(run, {'deploy/test_a.py', 'deploy/slow/test_a.py'})
 
     def test_node_test_follows_continuations_and_globs(self):
         run = self.run_of({

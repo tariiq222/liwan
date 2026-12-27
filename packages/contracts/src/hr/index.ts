@@ -165,11 +165,14 @@ export type HrEmployee = z.infer<typeof HrEmployeeSchema>
 export const HrLeaveStateSchema = z.enum(['confirm', 'validate1', 'validate', 'refuse', 'cancel'])
 
 export const HrLeaveCancellationPolicySchema = z.enum(['manager_approval', 'direct_employee', 'manager_only'])
+export const HrLeaveApprovalModeSchema = z.enum(['manager_then_hr', 'hr_only'])
 export const HrLeaveSettingsSchema = z.object({
   cancellation_policy: HrLeaveCancellationPolicySchema,
+  approval_mode: HrLeaveApprovalModeSchema,
   revision: z.number().int().nonnegative(),
 }).strict()
-export const HrLeaveSettingsPatchSchema = HrLeaveSettingsSchema
+/** An omitted `approval_mode` keeps the stored one. */
+export const HrLeaveSettingsPatchSchema = HrLeaveSettingsSchema.partial({ approval_mode: true })
 export const HrLeaveCancellationSchema = z.object({
   id: z.number().int().positive(), state: z.enum(['pending', 'approved', 'refused']),
   revision: z.number().int().positive(), reason: z.string(), requested_at: z.string(),
@@ -181,6 +184,12 @@ export type HrLeaveCancellationPolicy = z.infer<typeof HrLeaveCancellationPolicy
 export type HrLeaveSettings = z.infer<typeof HrLeaveSettingsSchema>
 export type HrLeaveSettingsPatch = z.infer<typeof HrLeaveSettingsPatchSchema>
 export type HrLeaveCancellation = z.infer<typeof HrLeaveCancellationSchema>
+
+/** A decision names the state the caller saw; the server answers 409 when the leave has moved on. */
+export const HrLeaveApproveSchema = z.object({ expected_state: HrLeaveStateSchema.extract(['confirm', 'validate1', 'validate']) }).strict()
+export const HrLeaveRefuseSchema = HrLeaveApproveSchema.extend({ reason: z.string().optional() }).strict()
+export type HrLeaveApprove = z.infer<typeof HrLeaveApproveSchema>
+export type HrLeaveRefuse = z.infer<typeof HrLeaveRefuseSchema>
 
 export const HrLeaveTypeSchema = z.object({
   id: z.number().int().positive(),

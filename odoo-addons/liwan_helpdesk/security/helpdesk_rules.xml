@@ -59,7 +59,7 @@
 
         <!-- The machine identity of the integration keys opens tickets and reads back the ones it opened, and no
              others. Its other reads (intake, request type, settings, team, category, stage, SLA) carry the company
-             rules of their models; it reads only the contacts of the company its key belongs to. -->
+             rules of their models; it reads only the explicitly bound active customer of its authenticated key, including a shared party. -->
         <record id="rule_helpdesk_ticket_integration_key" model="ir.rule">
             <field name="name">liwan Support tickets: those an integration key opened</field>
             <field name="model_id" ref="helpdesk_mgmt.model_helpdesk_ticket"/>
@@ -73,18 +73,30 @@
             <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids + [False])]</field>
         </record>
         <record id="rule_res_partner_helpdesk_integration_key" model="ir.rule">
-            <field name="name">Contacts: the company of an integration key</field>
+            <field name="name">Integration key: contacts of the key's company, and the bound shared customer</field>
             <field name="model_id" ref="base.model_res_partner"/>
             <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
-            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+            <field name="domain_force">['|', ('company_id', 'in', company_ids), '&amp;', ('id', '=', liwan_helpdesk_key_customer_id), ('liwan_party', '=', True)]</field>
         </record>
 
-        <!-- A settings manager writes the ticket sequence of its company and no other sequence. -->
+        <!-- Global intersection prevents another group rule from widening an authenticated helpdesk key's one
+             customer: the bound one while it is in the set of _liwan_key_customer_domain (models/key_scopes.py). Other
+             integration scopes keep their existing company-contact policy. -->
+        <record id="rule_res_partner_helpdesk_key_binding" model="ir.rule">
+            <field name="name">Authenticated helpdesk key: only its active bound customer</field>
+            <field name="model_id" ref="base.model_res_partner"/>
+            <field name="domain_force">[('id', '=', liwan_helpdesk_key_customer_id), ('liwan_party', '=', True), ('active', '=', True), ('company_id', 'in', [False, company_id])] if liwan_helpdesk_key_customer_id else [(1, '=', 1)]</field>
+        </record>
+
+        <!-- A settings manager writes the ticket sequence of its company and no other sequence. Reading is left out: a group
+             rule narrows its holder on every other grant too, and the other applications number their records by reading
+             theirs. The vendor support account is an Odoo administrator, so it keeps writing every sequence. -->
         <record id="rule_ir_sequence_helpdesk" model="ir.rule">
             <field name="name">Support ticket sequence: the application's own code</field>
             <field name="model_id" ref="base.model_ir_sequence"/>
             <field name="groups" eval="[Command.link(ref('group_cap_helpdesk_settings_manage'))]"/>
-            <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids)]</field>
+            <field name="domain_force">[(1, '=', 1)] if user.has_group('base.group_system') else [('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids)]</field>
+            <field name="perm_read" eval="False"/>
         </record>
     </data>
 </odoo>

@@ -4,14 +4,16 @@ import { canReachPath } from '@/utils/accessPolicy'
 import { ApiError } from '@/composables/useApi'
 import { useHrLeaveFormat } from '@/composables/useHrLeaveFormat'
 import { joinList } from '@/utils/listFormat'
-import { useHrLeaveApproval, useHrLeaveRequest, useMyHrLeaveRequest, useLeaveDecision, useLeaveApprovalDecision, useCancellationDecision, useWithdrawLeaveRequest, type HrLeaveDecision } from '@/composables/useHrLeave'
+import { useHrLeaveApproval, useHrLeaveRequest, useMyHrLeaveRequest, useLeaveDecision, useLeaveApprovalDecision, useCancellationDecision, useWithdrawLeaveRequest, type HrLeave, type HrLeaveDecision } from '@/composables/useHrLeave'
 import type { LeaveConfirmKind } from '@/components/hr/LeaveDecisionConfirm.vue'
 import { hrLeaveBadge } from '@/utils/hrLeaveBadge'
+import { hrLeaveDecisionFeedback } from '@/utils/hrLeaveDecisionFeedback'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 
 const props = defineProps<{ personal?: boolean }>()
 const route = useRoute()
 const { t } = useI18n()
+const toast = useToast()
 const { can } = useAccess()
 const { me } = useMe()
 const hydrated = useHydrated()
@@ -53,14 +55,17 @@ const decisionError = ref('')
 // Refuse, cancel and withdraw each ask inline first; only one confirmation is open at a time.
 const confirming = ref<LeaveConfirmKind | null>(null)
 const confirmationRevision = ref<number | null>(null)
+// The state shown when the confirmation opened, so a refetch cannot move a refusal to a stage nobody reviewed.
+const confirmationState = ref<HrLeave['state'] | null>(null)
 function beginConfirm(kind: LeaveConfirmKind) {
   confirming.value = kind
   confirmationRevision.value = leave.value?.cancellation?.revision ?? null
+  confirmationState.value = leave.value?.state ?? null
 }
 watch(id, () => { confirming.value = null; confirmationRevision.value = null; decisionError.value = '' })
 const writing = computed(() => decision.isPending.value || approvalDecision.isPending.value || withdrawal.isPending.value || cancellationDecision.isPending.value)
-const canApprove = computed(() => !props.personal && !!leave.value?.can_approve && can('hr.leave.approve'))
-const canRefuse = computed(() => !props.personal && !!leave.value?.can_refuse && can('hr.leave.approve'))
+const canApprove = computed(() => !props.personal && !!leave.value?.can_approve)
+const canRefuse = computed(() => !props.personal && !!leave.value?.can_refuse)
 const canCancel = computed(() => !!leave.value?.can_cancel)
 const canRequestCancellation = computed(() => !!leave.value?.can_request_cancellation)
 const canApproveCancellation = computed(() => !props.personal && !!leave.value?.can_approve_cancellation && can('hr.leave.approve'))
@@ -71,17 +76,27 @@ async function decide(kind: HrLeaveDecision, reason?: string) {
   if (!leave.value || !hydrated.value || writing.value) return
   decisionError.value = ''
   try {
+    let feedbackKey: ReturnType<typeof hrLeaveDecisionFeedback> = null
     if (canReview.value && approval.value && (kind === 'approve' || kind === 'refuse')) {
-      await approvalDecision.mutateAsync({ id: leave.value.id, action: kind === 'approve' ? 'approve' : 'reject', revision: approval.value.revision, comment: reason })
+      const updated = await approvalDecision.mutateAsync({ id: leave.value.id, action: kind === 'approve' ? 'approve' : 'reject', revision: approval.value.revision, comment: reason })
+      feedbackKey = hrLeaveDecisionFeedback(updated.state)
     } else {
-      await decision.mutateAsync({ id: leave.value.id, decision: kind, reason, mine: !!props.personal })
+      // Approve acts on the record as shown now; the others act on what their confirmation opened with.
+      const state = kind === 'approve' ? leave.value.state : confirmationState.value ?? leave.value.state
+      const updated = await decision.mutateAsync({ id: leave.value.id, decision: kind, state, reason, mine: !!props.personal })
+      if (kind === 'approve' || kind === 'refuse') feedbackKey = hrLeaveDecisionFeedback(updated.state)
     }
     confirming.value = null
+    if (feedbackKey) toast.add({ title: t(feedbackKey), color: 'success' })
   } catch (cause) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 && !canReview.value
       ? t('hr.leave.cancellationConflict')
       : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) await Promise.all([query.value.refetch(), approvalQuery.refetch()])
+    if (cause instanceof ApiError && (cause.status === 409 || cause.status === 403)) {
+      await Promise.all([query.value.refetch(), approvalQuery.refetch()])
+      // A reviewer who may still review keeps the open confirmation and the comment typed in it.
+      if (cause.status === 403 || !canReview.value) confirming.value = null
+    }
   }
 }
 

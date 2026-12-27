@@ -98,6 +98,7 @@ describe('ticketBridgeErrorMessage', () => {
     expect(ticketBridgeErrorMessage({ status: 403 }, t)).toBe('helpdeskLinks.errors.forbidden')
     expect(ticketBridgeErrorMessage({ status: 422, field: 'ticket_id' }, t)).toBe('helpdeskLinks.errors.closed')
     expect(ticketBridgeErrorMessage({ status: 422, field: 'customer_id' }, t)).toBe('helpdeskLinks.errors.noCustomer')
+    expect(ticketBridgeErrorMessage({ status: 422, field: 'assignees' }, t)).toBe('helpdeskLinks.errors.assignees')
     expect(ticketBridgeErrorMessage({ status: 404 }, t)).toBe('helpdeskLinks.errors.missing')
     expect(ticketBridgeErrorMessage(new Error('x'), t)).toBe('errors.generic')
   })

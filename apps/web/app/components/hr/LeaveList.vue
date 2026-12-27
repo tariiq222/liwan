@@ -17,16 +17,18 @@ import {
 import { useHrLeaveFormat } from '@/composables/useHrLeaveFormat'
 import { hrLeaveKpiQueries, hrLeaveKpiTiles } from '@/utils/hrKpis'
 import { hrLeaveBadge } from '@/utils/hrLeaveBadge'
+import { hrLeaveDecisionFeedback } from '@/utils/hrLeaveDecisionFeedback'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 
 const props = defineProps<{ personal?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const { t, n } = useI18n()
+const toast = useToast()
 const { period, days } = useHrLeaveFormat()
 const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
-const { can, canPersonal } = useAccess()
+const { can, canPersonal, mayDecide } = useAccess()
 
 const LIMIT = 25
 const isListRoute = computed(() => {
@@ -37,6 +39,7 @@ const isListRoute = computed(() => {
 })
 const canApprove = computed(() => !props.personal && can('hr.leave.approve'))
 const canAllocate = computed(() => !props.personal && can('hr.leave.manage'))
+const canGrant = computed(() => canAllocate.value && mayDecide.value)
 
 function scopeFrom(value: unknown): HrLeaveScope {
   if (props.personal) return 'mine'
@@ -135,12 +138,16 @@ async function decide(leave: HrLeave, kind: HrLeaveDecision, reason?: string) {
   if (!hydrated.value || writing.value) return
   decisionError.value = ''
   try {
-    await decision.mutateAsync({ id: leave.id, decision: kind, reason, mine: !!props.personal })
+    const updated = await decision.mutateAsync({ id: leave.id, decision: kind, state: leave.state, reason, mine: !!props.personal })
     cancelling.value = null
     refusing.value = null
+    if (kind === 'approve' || kind === 'refuse') {
+      const feedbackKey = hrLeaveDecisionFeedback(updated.state)
+      if (feedbackKey) toast.add({ title: t(feedbackKey), color: 'success' })
+    }
   } catch (cause) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 ? t('hr.leave.cancellationConflict') : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) { cancelling.value = null; refusing.value = null; await requests.refetch() }
+    if (cause instanceof ApiError && (cause.status === 409 || cause.status === 403)) { cancelling.value = null; refusing.value = null; await requests.refetch() }
   }
 }
 
@@ -153,13 +160,13 @@ async function withdraw(leave: HrLeave) {
     withdrawing.value = null
   } catch (cause) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 ? t('hr.leave.cancellationConflict') : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) { cancelling.value = null; refusing.value = null; await requests.refetch() }
+    if (cause instanceof ApiError && cause.status === 409) { withdrawing.value = null; await requests.refetch() }
   }
 }
 function rowActions(leave: HrLeave) {
   return [
-    ...(canApprove.value && leave.can_approve ? [{ label: t('hr.leave.approve'), icon: 'i-lucide-check' as const, onSelect: () => decide(leave, 'approve') }] : []),
-    ...(canApprove.value && leave.can_refuse ? [{ label: t('hr.leave.refuse'), icon: 'i-lucide-x' as const, onSelect: () => { refusing.value = leave } }] : []),
+    ...(!props.personal && leave.can_approve ? [{ label: t('hr.leave.approve'), icon: 'i-lucide-check' as const, onSelect: () => decide(leave, 'approve') }] : []),
+    ...(!props.personal && leave.can_refuse ? [{ label: t('hr.leave.refuse'), icon: 'i-lucide-x' as const, onSelect: () => { refusing.value = leave } }] : []),
     ...(leave.can_withdraw
       ? [{ label: t('hr.leave.withdraw'), icon: 'i-lucide-undo-2' as const, destructive: true, onSelect: () => { withdrawing.value = leave } }]
       : []),
@@ -202,7 +209,7 @@ const allocationsTo = { path: '/hr/leave/allocations' }
     </template>
     <template v-if="canAllocate" #actions>
       <UButton color="neutral" variant="ghost" icon="i-lucide-wallet" :to="allocationsTo" :disabled="!hydrated" :label="t('hr.leave.allocation.listTitle')" data-testid="hr-leave-allocations" />
-      <UButton color="neutral" variant="outline" icon="i-lucide-calendar-plus" :to="allocateTo" :disabled="!hydrated" :label="t('hr.leave.allocate')" data-testid="hr-leave-allocate" />
+      <UButton v-if="canGrant" color="neutral" variant="outline" icon="i-lucide-calendar-plus" :to="allocateTo" :disabled="!hydrated" :label="t('hr.leave.allocate')" data-testid="hr-leave-allocate" />
     </template>
 
     <div class="liwan-page-stack">

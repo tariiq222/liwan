@@ -3,17 +3,22 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_case  # noqa: E402 (the path is set just above)
 
 DEPLOY = Path(__file__).resolve().parent
 STACK = DEPLOY / 'stack' / 'compose.yml'
 KEY = 'ab12' * 10
 
 
-def write_secret(env_file, value, name='LIWAN_AI_USAGE_KEY'):
-    return subprocess.run(['sh', str(DEPLOY / 'ai' / 'write_env_secret.sh'), str(env_file), name], input=value, text=True, capture_output=True, check=False)
+def write_secret(env_file, value, name='LIWAN_AI_USAGE_KEY', shell='sh', env=None):
+    return subprocess.run([shell, str(DEPLOY / 'ai' / 'write_env_secret.sh'), str(env_file), name], input=value, text=True, encoding='utf-8',
+                          env={**os.environ, **(env or {})}, capture_output=True, check=False)
 
 
 class WriteEnvSecretTest(unittest.TestCase):
@@ -56,6 +61,23 @@ class WriteEnvSecretTest(unittest.TestCase):
                 self.assertNotIn(value.strip() or 'never', done.stdout + done.stderr) if value.strip() else None
         self.assertNotEqual(write_secret(self.env_file, KEY, name='bad name').returncode, 0)
         self.assertNotEqual(write_secret(Path(self.dir.name) / 'missing.env', KEY).returncode, 0)
+        self.assertEqual(self.env_file.read_text(), 'A=1\n')
+
+    # Run with bash: `sh` is dash on Debian and Ubuntu, which widens nothing.
+    @needs_widening_case
+    def test_a_utf8_locale_does_not_widen_the_value_check(self):
+        self.env_file.write_text('A=1\n')
+        for value in ('AB12', 'ab\u00e912', 'ab\u0665'):
+            with self.subTest(value=value):
+                self.assertNotEqual(write_secret(self.env_file, value, shell='bash', env=UTF8_ENV).returncode, 0)
+        self.assertEqual(self.env_file.read_text(), 'A=1\n')
+
+    @needs_widening_case
+    def test_a_utf8_locale_does_not_widen_the_name_check(self):
+        self.env_file.write_text('A=1\n')
+        for name in ('LIWAN_key', 'LIWAN_\u00c9', 'LIWAN_\u0665'):  # not 'a': it sorts before 'A', so no collation puts it in [A-Z]
+            with self.subTest(name=name):
+                self.assertNotEqual(write_secret(self.env_file, KEY, name=name, shell='bash', env=UTF8_ENV).returncode, 0)
         self.assertEqual(self.env_file.read_text(), 'A=1\n')
 
 

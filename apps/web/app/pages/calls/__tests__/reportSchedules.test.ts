@@ -137,11 +137,14 @@ describe('schedule route authorization', () => {
   })
   it('removes access as soon as use, supervision, or the queues feature is withdrawn', async () => {
     const { useReportScheduleAccess } = await import('../../../composables/telephony/useReportSchedules')
-    const me = Vue.ref({ capabilities: ['telephony.use', 'telephony.supervise'], platform: { readable_features: ['telephony.enabled', 'telephony.queues'], writable_features: ['telephony.enabled', 'telephony.queues'] } })
+    const me = Vue.ref<{ role?: string; capabilities: string[]; platform: { readable_features: string[]; writable_features: string[] } }>({ capabilities: ['telephony.use', 'telephony.supervise'], platform: { readable_features: ['telephony.enabled', 'telephony.queues'], writable_features: ['telephony.enabled', 'telephony.queues'] } })
     vi.stubGlobal('computed', Vue.computed)
     vi.stubGlobal('useMe', () => ({ me }))
     const access = useReportScheduleAccess()
     expect(access.value).toBe(true)
+    me.value.role = 'vendor'
+    expect(access.value, 'vendor support keeps no schedule').toBe(false)
+    me.value.role = 'employee'
     me.value.capabilities = ['telephony.supervise']
     expect(access.value).toBe(false)
     me.value.capabilities = ['telephony.use']

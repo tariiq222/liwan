@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from . import whatsapp_payloads as wa
 from .common import BUSINESS_ACCOUNT_ID, LiwanInboxCase
@@ -20,6 +20,7 @@ from .health_common import (
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import whatsapp
+from odoo.addons.liwan_inbox.models.access_service import MANAGE_CHANNELS
 
 HOOK = '/api/v1/inbox/hooks/whatsapp'
 OTHER_ACCOUNT_SECRET = 'sibling-secret-0123456789abcdef'
@@ -117,6 +118,20 @@ class TestHealthWebhook(LiwanInboxCase):
         (alert,) = self.alerts()
         self.assertEqual((alert.severity, alert.previous_messaging_limit, alert.messaging_limit), ('warning', 'tier_10k', 'tier_2k'))
         self.assertIn(self.manager.partner_id, health_bell_partners(self))
+
+    def test_a_health_bell_never_reaches_vendor_support(self):
+        support = new_test_user(self.env, login='inbox_health_support', groups='liwan_core.group_vendor_support')
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, MANAGE_CHANNELS))
+        self.channel._liwan_notify_event_failed()
+        told = health_bell_partners(self)
+        self.assertIn(self.manager.partner_id, told)
+        self.assertNotIn(support.partner_id, told)
+        # Support alone manages the channels: the alert is still on the timeline, and nobody is told.
+        self.manager.active = False
+        self.channel.messaging_limit = 'tier_10k'
+        process(self, self.channel, account_event('business_capability_update', {'max_daily_conversations_per_business': 2000}))
+        self.assertEqual(self.alerts().kind, 'messaging_limit_changed')
+        self.assertNotIn(support.partner_id, health_bell_partners(self))
 
     def test_a_restriction_stores_its_expiry(self):
         value = {'event': 'ACCOUNT_RESTRICTION', 'restriction_info': [

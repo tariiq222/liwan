@@ -91,9 +91,12 @@ else describe('sealed value keyring', () => {
   })
   afterAll(async () => { await pool.end() })
 
+  // Never resealed: their one key is derived from LIWAN_DEMO_SECRET, not from a ring, and a CHECK of the table keeps them only while an entry
+  // link is `sealed` or `ready`. That secret is rotated after `demo-drain`, which wipes every open link.
+  const NOT_RESEALED = ['demo_handoffs.credentials_box', 'demo_handoffs.enter_token_box']
   it('lists every sealed column of the schema', async () => {
     const found = await pool.query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema=current_schema() AND data_type='bytea' AND (column_name LIKE '%box%' OR column_name LIKE '%sealed%' OR column_name LIKE '%cipher%' OR column_name='provider_token')")
-    expect(found.rows.map(row => `${row.table_name}.${row.column_name}`).sort()).toEqual(SEALED_COLUMNS.filter(column => !column.outboxToken).map(column => `${column.table}.${column.column}`).sort())
+    expect(found.rows.map(row => `${row.table_name}.${row.column_name}`).sort()).toEqual([...SEALED_COLUMNS.filter(column => !column.outboxToken).map(column => `${column.table}.${column.column}`), ...NOT_RESEALED].sort())
   })
 
   it('labels the boxes written before the keyring as k1, leaves absent keys null, and opens them under the ring', async () => {

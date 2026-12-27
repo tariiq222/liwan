@@ -6,6 +6,7 @@ from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_tasks.tests.common import LiwanTasksCase
 from odoo.addons.liwan_tasks_pmo.models.project_task_personal import (
@@ -341,10 +342,7 @@ class TestMyTaskConvert(LiwanTasksCase):
 
     def test_allowed_actions_convert_flag_false_when_pmo_feature_is_off(self):
         task = self.make_personal_task(self.alice, 'flag off')
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        retained = [key for key in (profile.retained_read_features or []) if key != 'pmo.enabled']
-        profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**profile.features, 'pmo.enabled': False}, 'retained_read_features': retained})
+        set_probe_feature(self, key='pmo.enabled', enabled=False)
         self.assertFalse(self._service(self.alice)._allowed_actions(task)['convert'])
 
     # targets
@@ -396,10 +394,7 @@ class TestMyTaskConvert(LiwanTasksCase):
         self._error(self.api('GET', TARGETS_URL), 403, 'forbidden')
 
     def test_convert_targets_feature_gate_pmo_disabled_403(self):
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        retained = [key for key in (profile.retained_read_features or []) if key != 'pmo.enabled']
-        profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**profile.features, 'pmo.enabled': False}, 'retained_read_features': retained})
+        set_probe_feature(self, key='pmo.enabled', enabled=False)
         self._login(self.alice)
         response = self.api('GET', TARGETS_URL)
         self._error(response, 403, 'feature_not_included')

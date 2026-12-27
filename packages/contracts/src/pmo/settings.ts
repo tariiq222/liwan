@@ -66,7 +66,9 @@ export const ProjectSettingsPatchSchema = ProjectSettingsSchema.omit({ extension
 export const ProjectCreateDefaultsSchema = z.object({
   require_manager_on_create: z.boolean(),
   require_end_date_on_create: z.boolean(),
-  default_manager_id: z.number().int().positive(),
+  default_completion_approval: DefaultCompletionApprovalSchema,
+  // Null for vendor support where the manager decides completion: the creator chooses one.
+  default_manager_id: z.number().int().positive().nullable(),
 }).strict()
 
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>

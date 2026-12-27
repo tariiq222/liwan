@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   IntegrationKeyBindingOptionListSchema,
   IntegrationKeyListSchema,
@@ -18,6 +18,7 @@ export const integrationKeyKeys = {
   all: ['integrations', 'keys'] as const,
   scopes: ['integrations', 'key-scopes'] as const,
   bindings: (scope: IntegrationKeyScope | null) => ['integrations', 'key-scopes', scope, 'binding-options'] as const,
+  customers: (scope: IntegrationKeyScope | null, q: string) => ['integrations', 'key-scopes', scope, 'customer-options', q] as const,
 }
 
 export function useIntegrationKeys(enabled: MaybeRefOrGetter<boolean> = true) {
@@ -48,6 +49,18 @@ export function useIntegrationKeyBindingOptions(scope: MaybeRefOrGetter<Integrat
     queryKey: computed(() => integrationKeyKeys.bindings(toValue(scope))),
     enabled: () => toValue(enabled) && toValue(scope) !== null,
     queryFn: () => $api(`/api/v1/integrations/key-scopes/${toValue(scope)}/binding-options`, { schema: IntegrationKeyBindingOptionListSchema }),
+    retry: false,
+  })
+}
+
+/** Scope-owned customer references for key managers; this grants no access to the customer directory. */
+export function useIntegrationKeyCustomerOptions(scope: MaybeRefOrGetter<IntegrationKeyScope | null>, search: MaybeRefOrGetter<string>) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => integrationKeyKeys.customers(toValue(scope), toValue(search).trim())),
+    placeholderData: keepPreviousData,
+    enabled: () => toValue(scope) !== null,
+    queryFn: () => $api(`/api/v1/integrations/key-scopes/${toValue(scope)}/customer-options`, { query: { q: toValue(search).trim() || undefined }, schema: IntegrationKeyBindingOptionListSchema }),
     retry: false,
   })
 }

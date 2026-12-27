@@ -3,6 +3,7 @@ import { CommercialHttpError } from './lifecycle.js'
 import { assertReturnOrigin } from './payments.js'
 import { originAllowed } from './payment-adapter.js'
 import type { MailBlock } from './mail-layout.js'
+import { routeStandsSql } from '../shared/workspace-maintenance-read.js'
 
 /** The origin one customer's payment returns come back to; throws 422 `return_url_forbidden` when none is usable. */
 export type ReturnOrigin = ((customerId: string) => Promise<string>) & {
@@ -23,6 +24,7 @@ export function fixedReturnOrigin(origin: string): ReturnOrigin {
  * Shared mode: a customer returns to its own tenant host, read from the enabled registry binding (never from
  * a request). The host must also fall under the configured allowlist (exact origins or `scheme://*.suffix`);
  * a customer with no enabled binding or an unlisted host is refused, never given another tenant's origin.
+ * A workspace closed for maintenance keeps its host: mails, renewals and card charges go on, and the address works again after it.
  * The one exception is a prospect, a customer with no tenant yet (its first order is not paid, so no workspace
  * exists): it returns to the LiwanOS public origin, which must be configured and fall under the allowlist.
  */
@@ -30,7 +32,7 @@ export function tenantReturnOrigin(pool: Pool, allowed: readonly string[], prosp
   const schemes = [...new Set(allowed.map(entry => /^https?:\/\//.exec(entry)?.[0]).filter((s): s is string => !!s))]
   const publicOrigin = (() => { try { return prospectOrigin ? assertReturnOrigin(prospectOrigin) : undefined } catch { return undefined } })()
   const resolve: ReturnOrigin = async customerId => {
-    const row = (await pool.query(`SELECT c.tenant_id,b.host FROM customers c LEFT JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled
+    const row = (await pool.query(`SELECT c.tenant_id,b.host FROM customers c LEFT JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND ${routeStandsSql('b')}
       WHERE c.id=$1`, [customerId])).rows[0] as { tenant_id: string | null; host: string | null } | undefined
     if (row && row.tenant_id === null) {
       if (!prospectOrigin) throw forbidden()

@@ -58,4 +58,5 @@ export const AnnualCadence: Story = {
   },
 }
 export const ReadOnly: Story = { name: 'عرض فقط (بلا صلاحية إدارة)', args: { canManage: false } }
+export const VendorSupport: Story = { name: 'حساب دعم المورّد', args: { canManage: false, vendorSupport: true } }
 export const ActionPending: Story = { name: 'قبل جاهزية الصفحة', args: { actionPending: true } }

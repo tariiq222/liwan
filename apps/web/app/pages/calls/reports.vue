@@ -7,7 +7,8 @@ import { reportCompanyContext, reportCsv, reportFilters } from '@/components/tel
 import TelephonyQueueReportTable from '@/components/telephony/TelephonyQueueReportTable.vue'
 import TelephonyReportSchedulesCard from '@/components/telephony/TelephonyReportSchedulesCard.vue'
 import { TELEPHONY_QUEUES_FEATURE, useTelephonyQueuesQuery } from '@/composables/telephony/queuePresentation'
-import { canUse, hasFeature } from '@/modules/registry'
+import { hasFeature } from '@/modules/registry'
+import { canView } from '@/utils/accessPolicy'
 import { saveBlob } from '@/utils/saveBlob'
 
 const { t, n } = useI18n()
@@ -17,7 +18,7 @@ const route = useRoute()
 const router = useRouter()
 const hydrated = useHydrated()
 const today = formatDate(new Date(), me.value?.tz || 'Asia/Riyadh').slice(1, -1).split('/').reverse().join('-')
-const allowed = computed(() => canUse(me.value, 'telephony.supervise') && hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
+const allowed = computed(() => canView(me.value, 'telephony.supervise') && hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
 const companyContext = computed(() => reportCompanyContext(route.query.companyId, me.value?.company.id))
 const intendedCompany = computed(() => me.value?.companies.find(company => String(company.id) === route.query.companyId)?.name ?? String(route.query.companyId ?? ''))
 const companyBlocked = computed(() => companyContext.value === 'invalid' || companyContext.value === 'mismatch')

@@ -18,7 +18,7 @@ const RELEASE_FEATURES = {
   'ai.output_tokens.per_run': 2000, 'ai.balance.granted': 0, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0,
   'payments.enabled': true, 'integrations.enabled': true,
   'pmo.enabled': true, 'pmo.change_control': true, 'pmo.baselines': true, 'pmo.evm': true, 'projects.max_projects': 1,
-  'hr.enabled': true, 'hr.recruitment': true, 'hr.shifts': true, 'hr.onboarding': true, 'hr.offboarding': true,
+  'hr.enabled': true, 'hr.leave': true, 'hr.recruitment': true, 'hr.shifts': true, 'hr.onboarding': true, 'hr.offboarding': true,
   'hr.assets': true, 'hr.warnings': true, 'hr.insurance': true, 'hr.payroll': true, 'hr.expenses': true, 'hr.custody': true,
 }
 // The compiler fixture is the release catalog itself, narrowed to the core, projects and people applications so a
@@ -194,9 +194,9 @@ describe('application is the grant unit', () => {
   const release: CatalogRelease = { id: id(1), version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(solution, 'v1') }
   const bundle = (n: number, app: string): BundleRevision => ({ id: id(n), bundle_id: id(n + 20), version: 1, edit_revision: 1, name: app, description: app, audience: { kind: 'public' }, status: 'published', available: true, catalog_release_id: release.id, selections: [{ app_id: app, feature_keys: [] }], domain_limits: {}, prices: [] })
   const plan: PlanRevision = { id: id(4), plan_id: id(5), version: 1, edit_revision: 1, name: 'Plan', status: 'published', available: true, audience: { kind: 'public' }, term_months: 12, prices: [], platform_limits: AI_PLAN_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [id(2), id(3)], included_extra_branches: 1, extra_branch_prices: [], extra_branches_limit: 8, included_users: 20, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [], storage_prices: [], policy_revision_id: id(6), currency: 'SAR', trial_days: 0, grace_days: 0, auto_suspend: false, auto_renew_allowed: false }
-  it('grants all eleven HR features when the people application is selected', () => {
+  it('grants all twelve HR features when the people application is selected', () => {
     const snap = compilePlanEntitlements({ release, plan, bundles: [bundle(3, 'people')], terms: null, quantities: { users: 20, storage_mb: 0 } })
-    for (const k of ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'])
+    for (const k of ['hr.enabled', 'hr.leave', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'])
       expect(snap.features[k]).toBe(true)
   })
   it('does not grant a feature of an application that was not selected', () => {

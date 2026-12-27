@@ -32,6 +32,7 @@ const DELETION_CODES = [
   'binding_changed',
   'binding_found',
   'binding_unavailable',
+  'captures_draining',
   'card_delete_failed',
   'card_not_deleted',
   'control_plane_restored',
@@ -113,6 +114,7 @@ const DELETION_CHECKS = [
   'no_shared_job',
   'no_transfer_pending',
   'no_unfulfilled_order',
+  'no_workspace_maintenance',
 ] as const
 /** `check` is the locale key of the unmet check, `code` the raw code of an unknown cause; the caller translates the key and passes both as named parameters. */
 export type DeletionCodeText = { key: string; check?: string; code?: string }

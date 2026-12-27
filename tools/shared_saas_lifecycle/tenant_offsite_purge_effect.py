@@ -4,7 +4,8 @@
 
 The final deletion of a workspace ends with this stage (`docs/operations/tenant-deletion-effects.md`, "Off-site backups"). It is the
 backup package's own purge (`deploy.backup.capture.purge_tenant`): list the `<tenant id>/` prefix, delete what is listed, wait
-`settleSeconds` for a capture that was still uploading, delete again, then list once more and refuse unless the prefix is empty.
+`settleSeconds`, delete what landed meanwhile, then list once more and refuse unless the prefix is empty. That short wait does not cover a
+capture that was already running when access was stopped: the control plane calls the purge only once those are over (25 hours).
 
 It runs only behind the effect gate, which refuses a real purge unless the flag in the gate's own unit is set, and which is the only
 process that holds the bucket and the separate prune key (the only key that can delete a completed object):

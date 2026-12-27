@@ -243,7 +243,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertEqual((self.tenant_profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
 
     def test_a_call_made_before_the_assistant_was_removed_is_still_charged(self):
-        item = self._started_then({'features': {**(self.tenant_profile.features or {}), 'ai.enabled': False}})
+        item = self._started_then({'features': {**(self.tenant_profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False}})
         self._assert_charged(self._report(item))
 
     def test_a_call_made_before_a_full_suspension_is_still_charged(self):
@@ -263,7 +263,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertEqual(self.tenant_profile.ai_paid_total, 0)
 
     def test_a_receipt_of_no_started_run_is_refused_in_every_tenant_state(self):
-        for change in ({}, {'features': {**(self.tenant_profile.features or {}), 'ai.enabled': False}}, {'status': 'suspended', 'suspension_reason': 'non_payment'}, {'status': 'suspended', 'suspension_reason': 'vendor'}):
+        for change in ({}, {'features': {**(self.tenant_profile.features or {}), 'ai.enabled': False, 'ai.knowledge': False}}, {'status': 'suspended', 'suspension_reason': 'non_payment'}, {'status': 'suspended', 'suspension_reason': 'vendor'}):
             with self.subTest(change=sorted(change)):
                 self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
                 # No message row names this conversation for this user: nothing proves the call was made.

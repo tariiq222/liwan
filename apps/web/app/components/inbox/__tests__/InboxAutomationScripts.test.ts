@@ -56,7 +56,7 @@ describe('InboxRulesSection', () => {
     const reorder = vi.fn(); const patch = vi.fn(); const remove = vi.fn(); const toast = vi.fn()
     const seenFlowIds: number[][] = []
     const state = run('InboxRulesSection.vue', {
-      ...helpers, INBOX_PRIORITY_TONE, useToast: () => ({ add: toast }),
+      ...helpers, INBOX_PRIORITY_TONE, useToast: () => ({ add: toast }), useAccess: () => ({ can: () => true }),
       useInboxRules: () => ({ data: Vue.ref({ items, total: items.length }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       useInboxFlowsEnabled: () => Vue.ref(flowsEnabled),
       useInboxFlowsByIds: (ids: Vue.MaybeRefOrGetter<readonly number[]>) => {

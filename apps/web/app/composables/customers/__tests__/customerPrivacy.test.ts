@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import ar from '../../../../i18n/locales/ar/customers.json'
+import en from '../../../../i18n/locales/en/customers.json'
 import { ApiError } from '../../useApi'
 import { customerPrivacyRefusal } from '../customerPrivacyErrors'
 import { blockedByOwner, canRunErase, distinctReasons, groupPrivacyItems, knownPrivacyReason } from '../customerPrivacyView'
@@ -46,6 +48,19 @@ describe('privacy view helpers', () => {
     ])
     expect(reasons).toEqual(['application_has_no_hook', 'caller_cannot_reach_all_records', 'brand_new'])
     expect(knownPrivacyReason('brand_new')).toBeNull()
+  })
+})
+
+describe('telephony calls in the preview', () => {
+  it('are named in both languages, with why the calls of a shared number stay', () => {
+    for (const { privacy } of [ar.customers, en.customers]) {
+      expect(privacy.items.telephony_calls).toBeTruthy()
+      expect(privacy.items.telephony_shared_calls).toBeTruthy()
+      expect(privacy.keptWhy.telephony_shared_calls).toBeTruthy()
+      // The counted item and the standing notice name the same calls the same way.
+      expect(privacy.notCoveredKeys.telephony_shared_calls).toBe(privacy.items.telephony_shared_calls)
+      expect(privacy.owners.liwan_telephony).toBeTruthy()
+    }
   })
 })
 

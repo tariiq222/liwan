@@ -44,10 +44,15 @@ export async function fetchHrCompensation($api: Api, employeeId: number): Promis
   }
 }
 
-/** The PUT answers with the full record: it replaces the cached one. */
+/**
+ * The PUT answers with the full record: it replaces the cached one. An older read still in flight is cancelled first,
+ * so it cannot bring the previous revision back over the answer.
+ */
 export async function saveHrCompensation($api: Api, qc: QueryClient, employeeId: number, body: HrCompensationWrite) {
   const record = await $api(compensationPath(employeeId), { method: 'PUT', body, schema: HrCompensationSchema })
-  qc.setQueryData(hrPayrollKeys.compensation(employeeId), record)
+  const queryKey = hrPayrollKeys.compensation(employeeId)
+  await qc.cancelQueries({ queryKey, exact: true })
+  qc.setQueryData(queryKey, record)
   return record
 }
 

@@ -7,6 +7,7 @@ import { useChatSettings } from '@/composables/useChatSettings'
 const { t } = useI18n()
 const { can } = useAccess()
 const { parts, shows } = useSettingsPage('chat')
+const domain = useSettingsDomain('messaging')
 const settings = useChatSettings(() => shows('messages'))
 async function reloadSettings() {
   const result = await settings.refetch()
@@ -18,7 +19,11 @@ async function reloadSettings() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('nav.chat')" />
+    <SharedPageHeader
+      :title="t('nav.chat')"
+      :back-to="domain.hasPage('messaging') ? { path: '/settings/messaging', query: { tab: 'settings' } } : undefined"
+      :back-label="domain.hasPage('messaging') ? t('settings.domains.messaging.title') : undefined"
+    />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
       <section v-if="shows('messages')" id="messages" class="liwan-settings-anchor">

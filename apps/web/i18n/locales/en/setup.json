@@ -36,7 +36,7 @@
       },
       "capacity": {
         "title": "Capacity",
-        "purpose": "Choose the user seats, storage, and extra branches that fit your team.",
+        "purpose": "Review the user seats, storage, and extra branches included in your current plan.",
         "action": "Open subscription settings",
         "holder": "The subscription manager"
       },
@@ -63,9 +63,6 @@
       }
     },
     "pricing": {
-      "trialBadge": "{days}-day free trial",
-      "monthly": "Monthly",
-      "yearly": "Yearly",
       "perMonth": "/ mo",
       "perYear": "/ yr"
     },
@@ -80,32 +77,27 @@
       "includedBadge": "Included",
       "noActiveApps": "No active apps right now.",
       "addonsTitle": "Available add-on apps",
-      "addonsSubtitle": "Select apps to include in your workspace trial",
-      "allAddonsActive": "All available add-on apps are already active in your workspace.",
-      "selectedCount": "{count} add-on selected | {count} add-ons selected",
-      "capacityNextHint": "In the next step you configure users, storage, and branches and review your total."
+      "addonsSubtitle": "Add the apps you need to your subscription",
+      "allAddonsActive": "All available add-on apps are already active in your workspace."
     },
     "capacity": {
       "nonSaasTitle": "Capacity is managed locally",
       "nonSaasDescription": "In this deployment, user seats, storage, and branches are managed by your workspace administrator without cloud subscription limits.",
       "existingSubTitle": "Your subscription is already active",
       "existingSubDescription": "You can adjust apps or capacity anytime from the subscription management page.",
-      "trialStartedTitle": "Free trial started",
-      "trialStartedDescription": "Your selected apps and capacity are now active in your free trial.",
       "openBilling": "Manage subscription",
       "perExtraUserMonth": "/ extra user monthly",
       "perExtraUserYear": "/ extra user yearly",
+      "usersValue": "{count} user | {count} users",
       "storageIncludedHint": "Included: {gb} {unit}",
+      "storageValue": "{gb} {unit}",
       "perExtraBranchMonth": "/ extra branch monthly",
       "perExtraBranchYear": "/ extra branch yearly",
+      "branchesValue": "{count} branch | {count} branches",
       "summaryTitle": "Apps & capacity summary",
       "editApps": "Edit apps",
       "noSelectedApps": "No paid add-on apps selected — you can add them now or later.",
-      "dueToday": "Due today",
-      "freeDuringTrial": "Free during your {days}-day trial",
-      "afterTrial": "Estimated total after trial",
-      "estimatedTotal": "Estimated total",
-      "startTrial": "Start {days}-day free trial"
+      "estimatedTotal": "Estimated total"
     },
     "access": {
       "builtIn": "Built-in",

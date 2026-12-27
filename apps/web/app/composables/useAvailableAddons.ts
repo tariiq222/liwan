@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { activeManifests } from '../modules/manifests'
 import type { AppIcon, AppManifest } from '../modules/types'
 import type { AccessIdentity } from '../utils/accessPolicy'
-import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
+import { isVendorSupportSession, sessionCustomerCapabilities } from '../utils/customerCapabilities'
 
 export interface CatalogMoney {
   currency: string
@@ -312,6 +312,7 @@ export function useAvailableAddons(): {
   addons: ComputedRef<AvailableAddonModel[]>
   planOverrides: ComputedRef<Map<string, 'included' | 'addon'>>
   canManage: ComputedRef<boolean>
+  vendorSupport: ComputedRef<boolean>
   loading: ComputedRef<boolean>
   failed: ComputedRef<boolean>
   refetch: () => Promise<unknown>
@@ -325,6 +326,7 @@ export function useAvailableAddons(): {
   const saas = computed(() => me.value !== null && commercialOn.value && me.value.commercial?.mode !== 'non_saas')
   const canRead = computed(() => saas.value && can('subscription.read'))
   const canManage = computed(() => saas.value && can('subscription.manage'))
+  const vendorSupport = computed(() => isVendorSupportSession(me.value))
 
   const query = useQuery({
     queryKey: computed(() => ['launcher', 'available-addons', me.value?.company.id ?? null, me.value?.id ?? null]),
@@ -364,5 +366,5 @@ export function useAvailableAddons(): {
   const failed = computed(() => hydrated.value && canRead.value && query.isError.value)
   const refetch = () => (hydrated.value && canRead.value ? query.refetch() : Promise.resolve())
 
-  return { addons, planOverrides, canManage, loading, failed, refetch }
+  return { addons, planOverrides, canManage, vendorSupport, loading, failed, refetch }
 }

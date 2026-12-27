@@ -27,6 +27,12 @@ describe('lockedApplicationView', () => {
     expect(view).toMatchObject({ cause: 'not_enabled', audience: 'non_saas' })
   })
 
+  it.each([['feature_not_included', true], ['tenant_read_only', false]] as const)('names a demo as the cause of every closed page (%s)', (code, canManage) => {
+    const demo = { capabilities: ['inbox.conversations.read', 'inbox.campaigns.manage'], platform: { ...platform('active', ['inbox.enabled']), is_demo: true } }
+    const view = lockedApplicationView(demo as never, '/inbox/campaigns/new', code, canManage)
+    expect(view).toMatchObject({ cause: 'demo', labelKey: 'inbox.title', dataPath: '/inbox' })
+  })
+
   it('gives a foundation path no application name', () => {
     expect(lockedApplicationView(crm() as never, '/account', 'feature_not_included', false).labelKey).toBeNull()
   })

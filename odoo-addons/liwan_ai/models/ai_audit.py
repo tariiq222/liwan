@@ -46,9 +46,10 @@ CONVERSATION_ID_MESSAGE = (
 # Whose account pays the calls of a run, stamped on the message row that starts it and named by each call's usage receipt:
 # the platform provider within the package, the tenant's own key, or the vendor's assistance budget of the free agents.
 BILLINGS = ('platform', 'tenant_key', 'setup')
-# Set by `create` alone, around the insert of the free help run's trail it admitted for a read-only tenant, seat or branch
-# (`_liwan_ai_require_help_trail`); `liwan.entitlement.service._liwan_read_only_allowances` lets that insert through. A row
-# that starts a paid or setup run never carries it, so the read-only fence refuses it like any business write.
+# Set by `create` around the insert of the free help run's trail it admitted for a read-only tenant, seat or branch
+# (`_liwan_ai_require_help_trail`), and by the bridge `liwan_ai_notify` around the limit warning those admitted rows trigger;
+# `liwan.entitlement.service._liwan_read_only_allowances` lets both through. A row that starts a paid or setup run never
+# carries it, so the read-only fence refuses it like any business write.
 HELP_TRAIL_CONTEXT = 'liwan_ai.help_trail'
 HELP_TRAIL_TOKEN = object()
 
@@ -434,11 +435,12 @@ class LiwanAiAudit(models.Model):
     def _liwan_ai_read_only(self):
         """The read-only state the caller is in, as the code that refuses a run they would start or resume, or None.
 
-        ``tenant_read_only`` while the tenant may not act outward, else the platform fence's own answer for a row of this
+        ``tenant_read_only`` while the tenant is not active, else the platform fence's own answer for a row of this
         trail in the current company: a read-only seat (``user_read_only``) or a read-only branch (``branch_read_only``).
+        A demo is active until it expires: it runs the assistant within its caps although it sends nothing outward.
         The run policy names it (``liwan.ai.tool.registry._liwan_ai_policy``), so apps/web refuses a resume the same way.
         """
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if self.env['liwan.entitlement.service']._liwan_effective_state() != 'active':
             return 'tenant_read_only'
         return write_refusal(self.browse(), 'create', vals_list=[{'company_id': self.env.company.id, 'user_id': self.env.uid}])
 
@@ -465,22 +467,35 @@ class LiwanAiAudit(models.Model):
     @api.model
     def _liwan_ai_check_mode(self, rows):
         """A conversation keeps the mode it started in: a setup or help conversation never takes a message of another
-        mode, nor an ordinary one theirs, so no budget can pay for another mode's conversation."""
+        mode, nor an ordinary one theirs, so no budget can pay for another mode's conversation.
+
+        A conversation is one object for its user in every company of theirs, so the guard is SQL on this table: the record
+        rule would hide the rows of the user's other companies from a search."""
+        self.flush_model(['conversation_id', 'user_id', 'kind'])
         for row in rows:
             if row['kind'] not in MESSAGE_KINDS:
                 continue
             others = [kind for kind in MESSAGE_KINDS if kind != row['kind']]
             self.env.cr.execute(
-                'SELECT 1 FROM liwan_ai_audit WHERE conversation_id = %s AND kind = ANY(%s) LIMIT 1', [row['conversation_id'], others],
+                'SELECT 1 FROM liwan_ai_audit WHERE conversation_id = %s AND user_id = %s AND kind = ANY(%s) LIMIT 1',
+                [row['conversation_id'], self.env.uid, others],
             )
             if self.env.cr.fetchone():
                 raise_invalid(self.env, 'kind', 'this conversation belongs to the other mode', code='mode_mismatch')
 
     @api.model
     def _liwan_ai_conversation_mode(self, conversation_id):
-        """``setup``, ``help``, ``assistant`` or None for a conversation of the caller, from their own message rows."""
-        rows = self.search([('conversation_id', '=', conversation_id), ('user_id', '=', self.env.uid), ('kind', 'in', MESSAGE_KINDS)], limit=1)
-        return None if not rows else (rows.kind if rows.kind in ASSIST_KINDS else 'assistant')
+        """``setup``, ``help``, ``assistant`` or None for a conversation of the caller, from their own message rows in every
+        company of theirs, as `_liwan_ai_check_mode` reads them."""
+        self.flush_model(['conversation_id', 'user_id', 'kind'])
+        self.env.cr.execute(
+            'SELECT kind FROM liwan_ai_audit WHERE conversation_id = %s AND user_id = %s AND kind = ANY(%s) ORDER BY id DESC LIMIT 1',
+            [conversation_id, self.env.uid, list(MESSAGE_KINDS)],
+        )
+        row = self.env.cr.fetchone()
+        if not row:
+            return None
+        return row[0] if row[0] in ASSIST_KINDS else 'assistant'
 
     @api.model
     def _liwan_ai_month_start(self):

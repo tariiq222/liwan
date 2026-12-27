@@ -7,7 +7,7 @@ run (opt-in through ``LIWAN_CONTRACT_FIXTURES``). The vitest suite in
 
     python3 -B tools/contract_fixtures.py            # regenerate the committed fixtures
     python3 -B tools/contract_fixtures.py --check    # fail when their structure differs from a fresh run
-    python3 -B tools/contract_fixtures.py --addons --shard k/N   # the fixture addons of shard k of N, comma-separated
+    python3 -B tools/contract_fixtures.py --tags --shard k/N     # the Odoo test tags of shard k of N, comma-separated
     python3 -B tools/contract_fixtures.py --mark k/N DIR         # write the shard marker into a recording directory
     python3 -B tools/contract_fixtures.py --compare DIR [DIR ...]  # merge the shard recordings, compare with the committed fixtures
 
@@ -24,7 +24,7 @@ and ids cannot make the check flaky. Writing refuses when the Odoo run fails.
 
 This runs the Odoo tests of the fixture addons on a scratch database (slow), so it is
 not part of ``npm test``. Full CI on main pushes and full dispatches (``deploy/ci/contract-fixtures.sh --shard k/N``) records
-the fixtures of its shard's addons (``--addons --shard``), one job per shard, and a final job
+the fixtures of its shard's test tags (``--tags --shard``), one job per shard, and a final job
 calls ``--compare`` with every shard's directory.
 """
 from __future__ import annotations
@@ -67,13 +67,14 @@ def fixture_addons():
     return sorted({entry['addon'] for entry in manifest_entries()})
 
 
-def shard_addons(selector):
-    """The fixture addons of shard ``selector`` (k/N), balanced by test weight; every addon is in exactly one shard."""
+def shard_tags(selector):
+    """The Odoo test tags of shard ``selector`` (k/N) over the fixture addons, dividing heavy addons by test file."""
     index, count = odoo_shards.parse_selector(selector)
-    shards = odoo_shards.split({addon: odoo_shards.weight(addon) for addon in fixture_addons()}, odoo_shards.require_count(count))
-    if not shards[index - 1]:
+    units = odoo_shards.planning_units(fixture_addons(), odoo_shards.require_count(count))
+    shard = odoo_shards.split(units, count)[index - 1]
+    if not shard:
         raise odoo_shards.ShardError('shard %s has no fixture addon to test' % selector)
-    return shards[index - 1]
+    return ['/' + unit for group in shard for unit in group]
 
 
 @functools.lru_cache(maxsize=1)
@@ -222,16 +223,16 @@ def main(argv=None):
     parser.add_argument('--check', action='store_true', help='fail when the regenerated fixture structure differs from the committed one')
     parser.add_argument('--compare', type=Path, nargs='+', metavar='DIR',
                         help='merge the shard recordings in the DIRs (exactly shards 1/N..N/N) and compare their structure with the committed fixtures; runs no tests')
-    parser.add_argument('--addons', action='store_true', help='with --shard: print the fixture addons of that shard, comma-separated, and exit')
-    parser.add_argument('--shard', metavar='k/N', help='the shard --addons prints')
+    parser.add_argument('--tags', action='store_true', help='with --shard: print the Odoo test tags of that shard, comma-separated, and exit')
+    parser.add_argument('--shard', metavar='k/N', help='the shard --tags prints')
     parser.add_argument('--mark', nargs=2, metavar=('k/N', 'DIR'), help='write the finished-shard marker of shard k/N into DIR and exit')
     parser.add_argument('--base', default='main', help='base ref passed to odoo_test.py (default: main)')
     args = parser.parse_args(argv)
-    if args.addons != bool(args.shard):
-        parser.error('--addons and --shard go together')
+    if args.tags != bool(args.shard):
+        parser.error('--tags and --shard go together')
     try:
-        if args.addons:
-            sys.stdout.write(','.join(shard_addons(args.shard)) + '\n')
+        if args.tags:
+            sys.stdout.write(','.join(shard_tags(args.shard)) + '\n')
             return 0
         if args.mark:
             mark(Path(args.mark[1]), args.mark[0])

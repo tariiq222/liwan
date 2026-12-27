@@ -55,7 +55,7 @@ describe('commercial input contracts', () => {
     }
     const schema = sharedJobSchema.options[0].shape
     // The policy is the job's only authority: nothing may sit above or inside it.
-    expect(Object.keys(schema)).toEqual(['schemaVersion', 'requestId', 'binding', 'operation', 'catalog', 'policy'])
+    expect(Object.keys(schema)).toEqual(['schemaVersion', 'requestId', 'binding', 'operation', 'catalog', 'policy', 'foundingSha256'])
     expect(Object.keys(schema.catalog.shape)).toEqual(['version', 'tier', 'sourceSha256'])
     expect(Object.keys(schema.policy.shape)).toEqual(['schema_version', 'channel', 'modules', 'features'])
     expect(sharedJobSchema.safeParse(provision).success).toBe(true)

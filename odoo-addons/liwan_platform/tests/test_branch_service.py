@@ -59,10 +59,19 @@ class TestBranchService(TransactionCase):
             self._apply(['b1'], 'op-3')
 
     def test_non_su_child_company_blocked(self):
+        root = self.tenant_profile.root_company_id
+        companies = self.env['res.company'].with_user(self.env.ref('base.user_admin'))
         with self.assertRaisesRegex(AccessError, 'branch_requires_subscription'):
-            self.env['res.company'].with_user(
-                self.env.ref('base.user_admin'),
-            ).create({'name': 'X', 'parent_id': self.tenant_profile.root_company_id.id})
+            companies.create({'name': 'X', 'parent_id': root.id})
+        defaulted = companies.with_context(default_parent_id=root.id)
+        with self.assertRaisesRegex(AccessError, 'branch_requires_subscription'):
+            defaulted.create({'name': 'Y'})
+        # The named parent wins over the default: whatever else refuses this caller, this guard does not.
+        try:
+            with self.cr.savepoint():
+                defaulted.create({'name': 'Z', 'parent_id': False})
+        except AccessError as error:
+            self.assertNotIn('branch_requires_subscription', str(error))
 
     def test_non_operator_rejected(self):
         with self.assertRaises(AccessError):
@@ -92,6 +101,44 @@ class TestBranchService(TransactionCase):
         # Idempotent: an active branch is left as it is.
         self._op()._liwan_restore_branch('op-3', 'b1')
         self.assertEqual(branch.state, 'active')
+
+    def test_a_restored_branch_carries_the_identity_its_root_took_meanwhile(self):
+        root = self.tenant_profile.root_company_id
+        saudi = self.env.ref('base.sa')
+        root.write({'country_id': saudi.id, 'vat': '300000000000003'})
+        branch = self.env['res.company'].browse(self._apply(['b1'])[0]['odoo_company_id'])
+        self.assertEqual((branch.vat, branch.country_id), (root.vat, saudi))
+        self.env.flush_all()
+        self._op()._liwan_archive_branch('op-2', 'b1')
+        self.env.flush_all()
+        root.vat = '310000000000003'
+        self._op()._liwan_restore_branch('op-3', 'b1')
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual((branch.vat, branch.partner_id.vat, branch.country_id), ('310000000000003', '310000000000003', saudi))
+
+    def test_a_read_only_branch_takes_only_the_values_of_its_root(self):
+        root = self.tenant_profile.root_company_id
+        saudi = self.env.ref('base.sa')
+        root.write({'country_id': saudi.id, 'vat': '300000000000003'})
+        branch = self.env['res.company'].browse(self._apply(['b1'])[0]['odoo_company_id'])
+        self._set_limit(0)
+        self.assertTrue(branch.liwan_read_only)
+        manager = new_test_user(self.env, login='branch_root_manager', groups='base.group_system')
+        root.with_user(manager).write({'vat': '310000000000003', 'city': 'Riyadh'})
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual(branch.vat, '310000000000003')
+        own = {'vat': root.vat, 'country_id': saudi.id}
+        for label, company, vals in (
+            ('a user, even with the value of the root', branch.with_user(manager), own),
+            ('another value', branch.with_user(manager).sudo(), {**own, 'vat': '300000000000003'}),
+            ('a field of the branch', branch.with_user(manager).sudo(), {**own, 'city': 'Jeddah'}),
+        ):
+            with self.subTest(label), self.assertRaises(LiwanAccessRule) as caught, self.cr.savepoint():
+                company.write(vals)
+            self.assertEqual(caught.exception.code, 'branch_read_only')
+        branch.with_user(manager).sudo().write(own)
 
     def test_paid_restore_reserves_the_freed_seat_before_automatic_reopening(self):
         self._apply(['full', 'extra', 'archived'])

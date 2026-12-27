@@ -66,6 +66,7 @@ const SETUP = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },
   ready: true,
   blockers: [],
+  warnings: [],
 }
 
 const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
@@ -166,6 +167,8 @@ function makeBill(id: number, over: { name: string | null; state: 'draft' | 'pos
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
+    delivery: { status: 'not_sent', at: null, to: null, with_document: null },
     zatca: null,
     schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     lines: over.lines ?? [],
@@ -312,7 +315,7 @@ function jsonFor(pathname: string): unknown {
   const paymentMatch = /^\/api\/v1\/finance\/payments\/(\d+)$/.exec(pathname)
   if (paymentMatch) return payments[Number(paymentMatch[1])] ?? null
   if (pathname === '/api/v1/finance/invoices') {
-    const summaryOf = ({ lines: _l, allowed_actions: _a, blocked_actions: _b, fiscal_position: _f, debit_origin: _d, credit_origin: _c, zatca: _z, ref: _r, approval, ...rest }: FinanceInvoiceDetail) => ({
+    const summaryOf = ({ lines: _l, allowed_actions: _a, blocked_actions: _b, fiscal_position: _f, debit_origin: _d, credit_origin: _c, reminder_email_missing: _reminder, delivery: _delivery, zatca: _z, ref: _r, approval, ...rest }: FinanceInvoiceDetail) => ({
       ...rest,
       approval: { required: approval.required, status: approval.status, frozen: approval.frozen, request_id: approval.request_id, revision: approval.revision, document_revision: approval.document_revision, allowed_actions: approval.allowed_actions, blocked_actions: approval.blocked_actions },
     })
@@ -517,7 +520,7 @@ const chooseOption = (root: Locator, label: string | RegExp) => root.locator('la
 const noSidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
 
 async function openSetup(page: Page, locale?: 'ar' | 'en') {
-  await openPage(page, '/settings/apps/finance', locale)
+  await openPage(page, '/settings/apps/finance?tab=compliance', locale)
   await expect(card(page)).toBeVisible({ timeout: 15_000 })
 }
 

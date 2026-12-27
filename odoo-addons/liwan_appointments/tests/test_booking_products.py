@@ -12,6 +12,7 @@ from odoo.addons.liwan_appointments.models.resource_booking_type import (
     PriceRequired,
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MODES = ('saas', 'non_saas')
 APPOINTMENTS = ('appointments.bookings.read', 'appointments.bookings.write', 'appointments.bookings.manage')
@@ -97,26 +98,26 @@ class TestBookingProductCapabilities(BookingProductsCase):
             self.env['product.template'].with_user(self.plain).create({'name': 'Mine', 'type': 'service'})
         self.assertFalse(self.fresh_type._liwan_product())
 
-    def test_the_vendor_support_role_cannot_price_or_link_a_booking_types_product(self):
-        """The role holds no appointments or product capability: it manages access, not a tenant's catalog."""
+    def test_vendor_support_creates_prices_and_links_a_booking_types_product(self):
+        """The support account reaches the product rights through its group, without any role assignment."""
         existing = self.service_product()
         root = self.root_company
-        # The built-in role is not assignable: a role holding exactly its permissions stands for it.
-        vendor = self.env.ref('liwan_core.role_vendor_support')
-        like_support = self._role('bp_test_vendor_support', *vendor.permission_ids.mapped('key'))
-        support = self._member(self.mail('bp_vendor_support'), root, [root], {root: like_support})
+        self._member(
+            self.mail('bp_vendor_support'), root, [root], {}, groups='base.group_user,liwan_core.group_vendor_support',
+        )
+        self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write({
+            'support_access_enabled': True,
+        })
         for mode in MODES:
             with self.subTest(mode=mode), self.undone():
                 self.set_mode(mode)
                 self.sign_in('bp_vendor_support')
-                for payload in ({'price': 80}, {'product_id': existing.id}):
-                    self.assertRefused(self.patch_booking_type(self.fresh_type, payload), 403, 'forbidden')
-                self.assertRefused(self.patch_booking_type(self.paid_type, {'price': 80}), 403, 'forbidden')
-        # Support cannot even read a booking type, so the access layer refuses before the payment rule runs.
-        with self.assertRaises(AccessError):
-            self.fresh_type.with_user(support)._liwan_set_payment(price=80)
-        self.assertFalse(self.fresh_type._liwan_product())
-        self.assertEqual(self.paid_type._liwan_product().list_price, 115.0)
+                created = self.patch_booking_type(self.fresh_type, {'price': 80})
+                self.assertEqual(created.status_code, 200, created.text)
+                self.assertEqual(self.fresh_type._liwan_product().list_price, 80.0)
+                other = self.env['resource.booking.type'].create({'name': 'Support linked', 'duration': 0.5})
+                linked = self.patch_booking_type(other, {'product_id': existing.id, 'price': 55})
+                self.assertEqual((linked.status_code, linked.json()['product_id']), (200, existing.id), linked.text)
 
     def test_a_product_created_through_the_payment_route_stays_purchasable_as_stock_defaults_it(self):
         """The product is a service product sold online; the route sets no purchase flag, so stock's default holds."""

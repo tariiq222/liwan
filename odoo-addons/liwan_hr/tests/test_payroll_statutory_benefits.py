@@ -256,11 +256,13 @@ class TestPayrollStatutoryBenefits(PayrollCase):
 
     def _save_settlement(self, leaver):
         self._login(self.officer)
-        return self.api('PUT', f'{EOS}/{leaver.id}/settlement', json={'case': 'resignation', 'open_deductions': 300})
+        return self.api('PUT', f'{EOS}/{leaver.id}/settlement', json={
+            'case': 'resignation', 'open_deductions': 300, 'revision': self.settlement_revision(leaver),
+        })
 
     def _confirm_settlement(self, leaver):
         self._login(self.approver)
-        return self.api('POST', f'{EOS}/{leaver.id}/settlement/confirm')
+        return self.api('POST', f'{EOS}/{leaver.id}/settlement/confirm', json={'revision': self.settlement_revision(leaver)})
 
     def test_an_excluded_leaver_has_no_award_but_keeps_encashment_and_deductions(self):
         counted = self._leaver('Stat Leaver On')

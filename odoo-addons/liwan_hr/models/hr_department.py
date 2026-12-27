@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import nullcontext
+
 from psycopg2.errors import ForeignKeyViolation
 
 from odoo import api, models
@@ -17,6 +19,40 @@ ACCESS_USER_WRITE_MARKER = 'liwan_core.access_user_write'
 
 class LiwanHrDepartment(models.Model):
     _inherit = 'hr.department'
+    # Stock hands the department's manager to its employees, who then approve their requests.
+    _liwan_approval_fields = frozenset({'manager_id'})
+    _liwan_approval_open = {'active': 'The employees of an archived department keep the manager they have.'}
+
+    def _liwan_approval_changes(self, vals):
+        """Stock moves a department to the company of its new parent without a write of the company."""
+        if vals and 'parent_id' in vals:
+            vals = {**vals, 'company_id': self._liwan_company_after(vals).id}
+        return super()._liwan_approval_changes(vals)
+
+    def _liwan_company_after(self, vals):
+        """The company this department has once VALS, which name its parent or its company, are written."""
+        if 'company_id' in vals:
+            return self._liwan_field_value(self._fields['company_id'], vals['company_id'])
+        return self._liwan_field_value(self._fields['parent_id'], vals['parent_id']).company_id or self.company_id
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Writing the parent or the company of a department, even the same one, makes stock give its company to every department
+        below it: the fence is asked about each of them as if that company were written."""
+        super()._liwan_fence_approvals(vals, deleted=deleted)
+        if not vals or not vals.keys() & {'parent_id', 'company_id'}:
+            return
+        companies = {department.id: department._liwan_company_after(vals) for department in self}
+        above = self
+        while above:
+            # bypass_access: stock moves the ones support cannot find too.
+            below = self.browse(self._search(
+                [('parent_id', 'in', above.ids), ('id', 'not in', list(companies))], active_test=False, bypass_access=True,
+            ))
+            for department in below:
+                company = companies[department.parent_id.id] or department.company_id
+                companies[department.id] = company
+                super(LiwanHrDepartment, department)._liwan_fence_approvals({'company_id': company.id})
+            above = below
 
     @api.model
     def _search(
@@ -119,8 +155,16 @@ class LiwanHrDepartment(models.Model):
         self._liwan_require_admin()
         self._liwan_validate_scope()
         self._liwan_validate_relations(vals)
-        with self.env.cr.savepoint():
+        with self.env.cr.savepoint(), self._liwan_marking_manager(vals):
             return super().write(vals)
+
+    def _liwan_marking_manager(self, vals):
+        """Mark the account of the manager VALS names on these departments, for the stock write that hands the manager to
+        their employees: it adds the account to the time-off responsible group even when there is no employee to move.
+        """
+        if not self.ids or not vals.get('manager_id'):
+            return nullcontext()
+        return self.env['hr.employee']._liwan_marking_new_leave_managers([{'parent_id': vals['manager_id']}])
 
     def _liwan_usage(self):
         self.ensure_one()
@@ -280,7 +324,8 @@ class LiwanHrDepartment(models.Model):
             if vals.get('company_id', self.env.company.id) != self.env.company.id:
                 raise AccessError(DEPARTMENT_SCOPE_ERROR)
             self._liwan_validate_relations(vals)
-        return super().write(vals)
+        with self._liwan_marking_manager(vals):
+            return super().write(vals)
 
     def unlink(self):
         if not self.env.is_superuser() and not self.env.user.has_group(

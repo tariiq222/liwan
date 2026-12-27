@@ -8,7 +8,7 @@ class HrHolidaysCancelLeave(models.TransientModel):
 
     def action_cancel_leave(self):
         self.ensure_one()
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         leave = self.leave_id
         model = self.env['liwan.hr.leave.cancellation']
         if (leave.company_id != self.env.company or leave.employee_id.user_id != self.env.user

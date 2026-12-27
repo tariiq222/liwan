@@ -43,6 +43,7 @@ function setup({
   addons = [] as Array<ReturnType<typeof sampleAddon>>,
   planOverrides = new Map<string, 'included' | 'addon'>(),
   canManage = false,
+  vendorSupport = false,
   loading = false,
   failed = false,
 } = {}) {
@@ -70,6 +71,7 @@ function setup({
           addons: Vue.computed(() => addons),
           planOverrides: Vue.computed(() => planOverrides),
           canManage: Vue.computed(() => canManage),
+          vendorSupport: Vue.computed(() => vendorSupport),
           loading: Vue.computed(() => loading),
           failed: Vue.computed(() => failed),
           refetch,
@@ -137,6 +139,14 @@ describe('apps page', () => {
     expect(withAddons).toContain('data-testid="apps-available"')
     expect(withAddons).toContain('متاحة للإضافة')
     expect(withAddons).toContain('data-addon="b-hr" data-can-manage="true" data-pending="true"')
+  })
+
+  it('offers vendor support no application to add to the subscription', async () => {
+    const addons = [sampleAddon('b-hr', 'hr', 'الموارد البشرية')]
+    const offer = 'تطبيقات إضافية يمكنك إضافتها إلى اشتراكك.'
+    expect(await renderShared(file, {}, {}, setup({ addons }).opts)).toContain(offer)
+    const support = await renderShared(file, {}, {}, setup({ addons, vendorSupport: true }).opts)
+    expect(support).toContain('data-addon="b-hr"'); expect(support).not.toContain(offer)
   })
 
   it('reclassifies active cards from live catalog plan overrides', async () => {

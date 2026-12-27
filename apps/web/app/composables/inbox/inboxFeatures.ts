@@ -6,6 +6,12 @@ export function useInboxFeature(feature: string) {
   return computed(() => hasFeature(me.value, feature))
 }
 
+/** Whether the tenant may change anything in Customer Messages; without it the screens show and offer no write. */
+export function useInboxWritable() {
+  const { me } = useMe()
+  return computed(() => hasFeature(me.value, 'inbox.enabled', true))
+}
+
 export const useInboxWhatsAppEnabled = () => useInboxFeature('inbox.whatsapp')
 export const useInboxTemplatesEnabled = () => useInboxFeature('inbox.templates')
 export const useInboxFlowsEnabled = () => useInboxFeature('inbox.flows')

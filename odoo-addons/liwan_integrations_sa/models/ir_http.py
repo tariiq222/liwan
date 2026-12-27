@@ -78,6 +78,9 @@ class IntegrationAuth:
     # A publishable key: this minute's requests from the client's bucket, this one included (0 for a secret key or
     # an address that is no client); None when the client was counted in the shared overflow row.
     client_requests: int | None = 0
+    # Non-secret binding of the authenticated route; JSON/context dictionaries never constitute decisions.
+    customer_id: int = 0
+    scope: str = ''
 
 
 REFUSAL = IntegrationAuth(REFUSED)
@@ -258,6 +261,7 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
         log_outcome(key.id, OK)
         return IntegrationAuth(
             OK, key.id, key.company_id.id, origin if publishable else '', client_requests=client_requests,
+            customer_id=key.customer_id.id or 0, scope=scope,
         )
 
     @classmethod

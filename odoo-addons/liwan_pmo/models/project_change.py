@@ -242,7 +242,7 @@ class LiwanProjectChange(models.Model):
 
     def _liwan_is_sponsor(self):
         """Only the sponsor named on the project decides; no capability, including the administrator's, replaces it."""
-        return self.project_id.liwan_sponsor_id == self.env.user
+        return self.project_id._liwan_deciding_sponsor() == self.env.user
 
     def _liwan_require_sponsor(self):
         if not self._liwan_is_sponsor():
@@ -256,7 +256,7 @@ class LiwanProjectChange(models.Model):
         return note
 
     def _liwan_check_sponsor_reachable(self):
-        sponsor = self.project_id.liwan_sponsor_id
+        sponsor = self.project_id._liwan_deciding_sponsor()
         service = self.env['liwan.access.service']
         if not sponsor or not sponsor.active or not service._liwan_has_capability(sponsor, 'pmo.projects.read'):
             raise ValidationError(self.env._("The project needs a sponsor who can open projects before a change is submitted."))
@@ -275,6 +275,7 @@ class LiwanProjectChange(models.Model):
         if action in ('submit', 'withdraw'):
             self._liwan_require_requester()
         elif action in ('approve', 'reject'):
+            self.env['liwan.access.service']._liwan_require_decider()
             self._liwan_require_sponsor()
         else:
             self.project_id._liwan_check_manage()
@@ -287,7 +288,7 @@ class LiwanProjectChange(models.Model):
         self._liwan_require_state('draft')
         user, now = self.env.user, fields.Datetime.now()
         project = self.project_id
-        if project.liwan_sponsor_id == user and project._liwan_can_manage():
+        if project._liwan_deciding_sponsor() == user and project._liwan_can_manage():
             # A manager who is also the sponsor decides directly: nobody else could.
             return self._liwan_apply({
                 'state': 'approved', 'decided_by_id': user.id, 'decided_at': now, 'decision_note': '',
@@ -304,6 +305,7 @@ class LiwanProjectChange(models.Model):
 
     def _liwan_approve(self, note=''):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_require_open()
         self._liwan_require_sponsor()
         self._liwan_require_state('submitted')
@@ -315,6 +317,7 @@ class LiwanProjectChange(models.Model):
 
     def _liwan_reject(self, note):
         self.ensure_one()
+        self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_require_open()
         self._liwan_require_sponsor()
         self._liwan_require_state('submitted')

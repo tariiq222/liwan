@@ -13,7 +13,7 @@ class LiwanOperationsAccessService(models.AbstractModel):
     @api.model
     def _liwan_builtin_role_grants(self):
         grants = super()._liwan_builtin_role_grants()
-        for role, keys in [('liwan_operations.role_operations_manager', MANAGER_PERMISSIONS), ('liwan_operations.role_operations_reviewer', REVIEWER_PERMISSIONS)]:
+        for role, keys in [('liwan_operations.role_operations_manager', MANAGER_PERMISSIONS), ('liwan_operations.role_operations_reviewer', REVIEWER_PERMISSIONS), ('liwan_core.role_vendor_support', MANAGER_PERMISSIONS)]:
             grants[role] = grants.get(role, set()) | keys
         return grants
 

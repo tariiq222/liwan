@@ -118,6 +118,7 @@ const manifest: AppManifest = {
   sections: FINANCE_SECTIONS,
   settings: {
     id: 'finance', labelKey: 'nav.finance', icon: 'i-lucide-landmark', to: '/settings/apps/finance',
+    domain: 'finance', tint: 'emerald',
     parts: [
       { id: 'setup', labelKey: 'finance.setup.title', icon: 'i-lucide-landmark', capability: 'finance.setup.read' },
       // The sections the tenant switches on or off, and the sector presets that set several of them at once (the manager's card).
@@ -140,14 +141,11 @@ const manifest: AppManifest = {
       { id: 'zatca', labelKey: 'finance.nav.zatca', icon: 'i-lucide-qr-code', capability: 'finance.zatca.read' },
       { id: 'audit', labelKey: 'finance.nav.audit', icon: 'i-lucide-history', capability: 'finance.audit.read', within: '/settings/apps/finance/audit' },
     ],
-    // The page's tabs; the account, journal, tax, payment-term, asset-profile and reconciliation-rule lists have pages of their own and stay
-    // in the sidebar.
+    // Three calm domain tabs ending with Settings: accounts & lists, compliance & operations, and settings.
     groups: [
-      { id: 'setup', labelKey: 'finance.settingsGroups.setup', parts: ['setup'] },
-      { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'approvals', 'presets', 'currency'] },
-      { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'credit-limits', 'closing'] },
-      { id: 'zatca', labelKey: 'finance.settingsGroups.zatca', parts: ['zatca'] },
-      { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
+      { id: 'accounts', labelKey: 'settings.domains.finance.tabs.accounts', parts: ['setup', 'accounts', 'journals', 'taxes', 'fiscal-positions', 'payment-terms', 'asset-profiles', 'reconcile-models', 'currencies', 'analytic'] },
+      { id: 'compliance', labelKey: 'settings.domains.finance.tabs.compliance', parts: ['zatca', 'closing', 'audit', 'approvals', 'credit-limits'] },
+      { id: 'settings', labelKey: 'settings.domains.finance.tabs.settings', parts: ['presets', 'modules', 'currency'] },
     ],
   },
   bell: {

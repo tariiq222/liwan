@@ -155,9 +155,6 @@ button.liwan-side-org:focus-visible, .liwan-drawer-app-grid :is(a, button):focus
 .liwan-core-app [data-slot="badge"] { position: absolute; inset-block-start: -8px; inset-inline-end: -6px; min-width: 16px; padding-inline: 4px; border-radius: 999px; background: var(--liwan-ink); box-shadow: 0 0 0 2px var(--ui-bg); color: var(--liwan-on-ink); font-size: max(var(--text-xs), 12px); font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .dark .liwan-core-app [data-slot="badge"] { box-shadow: 0 0 0 2px var(--ui-bg-muted); }
 .liwan-core-app[data-active="true"] [data-slot="badge"] { background: var(--liwan-on-ink); box-shadow: 0 0 0 2px var(--liwan-ink); color: var(--liwan-ink); }
-button.liwan-core-app { font-family: inherit; cursor: pointer; }
-button.liwan-core-app:disabled { cursor: default; opacity: .6; }
-.liwan-core-app[aria-disabled="true"] { color: var(--ui-text-toned); cursor: default; }
 .liwan-side-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .liwan-side-heading { display: flex; align-items: center; justify-content: space-between; padding: 18px 10px 6px; color: var(--ui-text-toned); font-size: max(var(--text-xs), 12px); font-weight: 600; }
 .liwan-side-heading h3 { margin: 0; font: inherit; }
@@ -251,7 +248,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
    Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { --core-size: calc(34px * var(--liwan-ui-scale)); padding: 14px 10px; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"]) { display: none; }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"], [data-testid="settings-search"]) { display: none; }
   .liwan-rail-menu { display: grid; flex: none; place-items: center; align-self: center; margin-block-end: calc(2 * var(--spacing)); border: 1px solid var(--ui-border); background: var(--ui-bg); color: var(--liwan-ink); cursor: pointer; }
   .liwan-rail-menu:hover { background: var(--ui-bg-muted); }
   .liwan-rail-menu:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

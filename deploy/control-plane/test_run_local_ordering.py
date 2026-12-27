@@ -4,9 +4,13 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 
 SCRIPT = Path(__file__).with_name('run-local.sh')
 ROOT = SCRIPT.parents[2].resolve()
@@ -90,6 +94,23 @@ esac
             self.assertEqual((home / 'observed-node-bin').read_text().strip(), str(bin_dir))
             self.assertEqual((state / 'generation').read_text(), '1234567890abcdef1234567890abcdef\n')
             self.assertEqual(list(home.glob('processes-archive-*')), [])
+
+    @needs_widening_bash
+    def test_a_utf8_locale_does_not_widen_the_reserved_generation_check(self):
+        with tempfile.TemporaryDirectory(prefix='liwan-run-locale-') as tmp:
+            home = Path(tmp); state = home / 'processes'; state.mkdir(mode=0o700)
+            for name in ('control-db-password', 'control-db-owner-password', 'control-db-app-password', 'control-service-key', 'control-database-url', 'control-migration-database-url', 'inventory-v2.json', 'runtime.env'):
+                (home / name).write_text('fake')
+            (state / 'generation').write_text('\u00e9' + '0' * 31 + '\n', encoding='utf-8')
+            bin_dir = home / 'fake-bin'; bin_dir.mkdir()
+            # The lock and the reservation succeed without doing anything; lsof then reports the API port busy.
+            for name, content in [('node', 'echo v22.0.0'), ('python3', 'exit 0'), ('lsof', 'exit 0')]:
+                (bin_dir / name).write_text(f'#!/bin/sh\n{content}\n'); (bin_dir / name).chmod(0o700)
+            env = {**os.environ, **UTF8_ENV, 'LIWAN_CONTROL_HOME': str(home), 'LIWAN_NODE_BIN': str(bin_dir),
+                   'LIWAN_PROCESS_LOCK_FD': '9', 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+            result = subprocess.run(['/bin/bash', str(SCRIPT), 'runtime'], env=env, capture_output=True, text=True, timeout=8)
+            self.assertEqual(result.returncode, 4, result.stderr)
+            self.assertIn('Invalid reserved generation', result.stderr)
 
 
 if __name__ == '__main__':

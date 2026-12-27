@@ -657,6 +657,16 @@ class TestHrInsurance(LiwanHrCase):
         Plan._liwan_run_expiry_alerts()
         self.assertEqual(len(self.bell(self.hr)), 2)
 
+    def test_the_expiry_cron_rings_nobody_while_the_module_is_off(self):
+        self.enroll(self.plan(name='Unheld plan', end=20))
+        Plan = self.env['liwan.hr.insurance.plan']
+        set_hr_feature(self, 'hr.insurance', False)
+        Plan._liwan_run_expiry_alerts()
+        self.assertFalse(self.env['mail.message'].search_count([('liwan_notification_kind', '=', 'hr.insurance_plan_expiring')]))
+        set_hr_feature(self, 'hr.insurance')
+        Plan._liwan_run_expiry_alerts()
+        self.assertEqual([row['title'] for row in self.bell(self.hr)], ['Unheld plan'])
+
     def test_the_alert_window_is_a_setting(self):
         self.enroll(self.plan(name='Mid plan', end=45))
         Plan = self.env['liwan.hr.insurance.plan']

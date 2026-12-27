@@ -7,7 +7,7 @@ from odoo import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import PASSWORD
-from .events_common import INVOICE, LEAD, URL, EventsCase
+from .events_common import INVOICE, LEAD, PROFILE, URL, EventsCase
 from odoo.addons.liwan_api.tests.common import MembershipCase, set_probe_feature
 
 BASE = '/api/v1/integrations'
@@ -229,8 +229,9 @@ class TestIntegrationEndpointsApi(EventsCase):
             'items': [
                 {'type': INVOICE, 'owner': 'liwan_integrations_sa'},
                 {'type': LEAD, 'owner': 'liwan_integrations_sa'},
+                {'type': PROFILE, 'owner': 'liwan_integrations_sa'},
             ],
-            'total': 2,
+            'total': 3,
         })
         set_probe_feature(self, enabled=False)
         self.assertEqual(self.api('GET', f'{BASE}/event-types').json(), {'items': [], 'total': 0})

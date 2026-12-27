@@ -12,7 +12,7 @@ const conflict = http.put('/api/v1/subscriptions/settings', () => HttpResponse.j
 const meta = {
   title: 'Subscriptions/SubscriptionsDefaultsCard',
   component: SubscriptionsDefaultsCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/subscriptions/index.vue:30', 'القيم الابتدائية للاشتراك الجديد: الدورة وأيام التأسيس واشتراك قائم واحد لكل عميل.'), msw: { handlers: { api: [manage, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/subscriptions/index.vue:65', 'القيم الابتدائية للاشتراك الجديد: الدورة وأيام التأسيس واشتراك قائم واحد لكل عميل.'), msw: { handlers: { api: [manage, save] } } },
   args: { settings: subscriptionsSettings, canEdit: true, reloadSettings: async () => ({ ...subscriptionsSettings, revision: 4 }) },
 } satisfies Meta<typeof SubscriptionsDefaultsCard>
 export default meta

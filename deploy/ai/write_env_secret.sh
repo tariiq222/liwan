@@ -5,6 +5,7 @@
 # line is appended. Unlike ensure_secrets.sh this REPLACES a value: it is how a rotated key reaches deploy/.env.
 set -eu
 umask 077
+export LC_ALL=C  # [A-Z] and [a-f] below mean ASCII only; a UTF-8 collation can widen them
 
 env_file="${1:?usage: write_env_secret.sh <path to .env> <NAME> (value on stdin)}"
 name="${2:?usage: write_env_secret.sh <path to .env> <NAME> (value on stdin)}"

@@ -99,6 +99,11 @@ describe('HR administration helpers', () => {
     })
   })
 
+  it('asks for the possible managers with managers=1 and leaves the key out otherwise', () => {
+    expect(hrEmployeeListQuery({ managers: true }).managers).toBe(1)
+    expect(hrEmployeeListQuery({}).managers).toBeUndefined()
+  })
+
   it('invalidates every employee list variant after an employee mutation', async () => {
     const queryClient = new QueryClient()
     const activeKey = ['hr', 'employees', { archived: false }]

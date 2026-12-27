@@ -48,6 +48,9 @@ no application.
   company scope (no company, or the channel's company) has that phone. Zero, or two or more, match nothing. It applies
   to contacts that arrive after the change. The reader is `liwan.customers.service._liwan_authenticated_single_match`,
   which runs only for the superuser (the events cron).
+- `liwan.customers.service._liwan_single_match(number, company)` is the one search behind it: the single active party
+  of the company scope with that E.164 number, or none when no party or more than one has it. It reads with the
+  caller's rights and does not depend on `auto_link_single_match`; Telephony names a caller with it.
 - Custom fields are stock `res.partner.properties`: one definition per database in `properties.base.definition`,
   written through `PATCH /api/v1/customers/settings` (`fields`, the whole definition in display order; a field left
   out is removed) and parsed by `liwan_api/serializers/properties.py`. Values are `properties` on the customer wire
@@ -64,8 +67,8 @@ no application.
   row (read for internal users, read and write for `group_cap_customers_settings_manage`, no create or unlink) and one
   record rule on `base.group_user` limited to the `res.partner.properties` row, so the settings manager writes the
   definition as the caller and no other model's definition is readable or writable through those rows. The route
-  checks the capability in the working and the root company. The one `sudo()` of the addon counts and clears values
-  that the company fence hides from the root manager (`_liwan_every_party`).
+  checks the capability in the working and the root company. The `sudo()` of `_liwan_every_party` counts and
+  clears values that the company fence hides from the root manager.
 - `GET /api/v1/customers/settings/countries` lists the countries (`{id, code, name}`, by name in the session's
   language, no paging) for the phone country setting and the country of a customer's address; it needs
   `customers.manage` or `customers.settings.manage` in the working company.
@@ -77,6 +80,8 @@ no application.
   tax number, commercial registration, address and state in the same write. A tax number refused by the stock VAT check (base_vat, when installed) is `422 invalid` on
   `tax_number`. The service writes them under its marker; liwan_finance may write the tax, registry and address
   fields under its own.
+- The company profile (`/api/v1/admin/company`) shows and edits the legal name of the tenant's own company as an extension:
+  `res.company.liwan_legal_name` is related to the same field of the company's partner, so the value is stored once.
 - A non-empty `external_ref` is unique among parties, archived included, of the same company or when either party is
   shared (`422 invalid` on `external_ref`). The service checks what the caller sees before writing, a constraint on
   `res.partner` checks every branch, and the unique index `res_partner_liwan_party_ref_unique` covers the same
@@ -114,8 +119,76 @@ contact's own values up onto a parent that lacks them. The service keeps that sy
   `contact` holds synced copies; an adopted delivery or invoice child address is its own data and is left alone.
 - The state follows its country: giving an address with a country that does not contain the stored state clears the
   state.
-- Detaching a contact (`parent_id` null) keeps the copies it holds as its own data. This is a documented rule, not a
-  bug: the values were the contact's own copy and the party now carries them as a commercial party's documents.
+- A contact that becomes a customer of its own (`parent_id` null, or `is_company` ticked) loses the tax number and the
+  commercial registration it held, because they are its former company's and its new invoices would carry them. A value
+  the same request gives wins over the clearing. The address stays as it is. The service does this in
+  `_liwan_document_values`, so every edit through `_liwan_update` follows it, the Finance partners route included; a
+  direct `res.partner` write does not.
 - Erasing a single contact clears its copies (address, tax number, commercial registration) while the company keeps
   its values. This works through the `_fields_sync` override in `models/res_partner.py`, which honours the context key
   `SKIP_UPSTREAM_SYNC`, set only by the erase in `models/privacy_hooks.py`.
+
+## When a contact leaves its customer
+
+`res.partner._liwan_contacts_left(former)` announces that contacts left their customer, so the addon that owns a
+document naming a contact can keep the document with that customer. `former` is `{contact: the res.partner that was its
+commercial partner before the write}`. This addon does nothing in it; another addon extends it through `super()`.
+
+- The `res.partner` write override calls it after `super().write()`, once per write and only when a contact left, in the
+  caller's own environment, superuser writes included.
+- A contact leaves when it gets a parent of another customer, loses its parent or becomes a company. The contacts under
+  it that follow it are in `former` too, archived ones and the ones a record rule hides from the caller included,
+  because stock moves them all. The map may hold contacts the caller cannot read, so an override reads their fields with
+  `sudo()`.
+- A rename, an archive and any other write never call it. Neither does a customer that becomes a contact, for itself or
+  for the contacts that follow it (next section).
+- Only an ORM write reaches it. Deleting the parent (the database clears `parent_id`) and the SQL updates of the stock
+  merge wizard do not.
+
+## When a customer becomes a contact
+
+A customer that has financial documents of its own is never attached to a company: stock would re-book them on the company
+silently (owner decision 2026-12-25). The write is refused with 422 `customer_has_documents`, whose message asks for a new
+contact under the company instead. A customer without documents is attached as any other.
+
+- It covers a customer that gets its first parent and a company under a parent whose `is_company` is unticked. Moving a
+  contact between companies, detaching it, renaming and archiving are not concerned.
+- `res.partner._liwan_owns_documents()` answers whether a customer of the recordset has such a document. This addon answers
+  no; the owner of a kind of document extends it through `super()`: `liwan_finance` for invoices, bills, credit notes,
+  receipts, payments and every other journal item (manual entries, bank statement lines), `liwan_payments_customers` for
+  quotations, sales orders and online transactions. A document made with a contact under the customer is the customer's, and
+  a cancelled one does not count. A received or authorized online transaction always counts; a pending one or an open
+  checkout only while it may still be paid, by the windows of `liwan_payments/models/payer_service.py`.
+- An answer looks with `sudo()` in every company, because the caller may not see the document. The message therefore names
+  no document, number or amount.
+- The `res.partner` write override refuses, superuser writes included, so every ORM write is covered (a company's
+  `child_ids` too). The service refuses before it asks for the company identity to be cleared. The SQL updates of the stock
+  merge wizard are not covered; no LiwanOS route opens it.
+- Not covered, so the customer is attached: a subscription that has no order or invoice yet; a vendor's purchase order that
+  has no bill yet; a document created at the same moment as the attach, which neither transaction sees in the other; a
+  document that is cancelled, then set back to draft after the attach; and an online payment the gateway captures on a
+  cancelled order after its window, or on a declined checkout that is still payable for a few minutes, which is booked on
+  the company because stock books it on the commercial customer.
+
+## Sealed models and the privacy log
+
+A sealed model holds records about a customer that the law requires to keep and whose existence the caller of an erase
+or an export must not learn. An application declares it in `liwan.customers.privacy.hooks` by overriding
+`_liwan_subject_sealed()`, which returns model names, composed as
+`[*super()._liwan_subject_sealed(), 'model.name']`. This addon declares none.
+A sealed model belongs to a first-party addon (a stock model and a model on the no-customer-data list are refused) and
+stores its own copies of what it has to keep: a stored `related` field through the partner link is refused, because an
+erase would rewrite it. A model that delegates to the partner (`_inherits` on `res.partner`) is refused too, because its
+name and contact fields live on the partner row that an erase clears. The log's dates are days of the company that logs
+the request: the customer's own company, or the tenant root for a shared customer.
+
+- A sealed model is skipped before any count: it never refuses an erase, is never listed, and its records stay.
+- While any model is sealed, the erase preview's `not_covered`, the export's "Not included" sheet and the log's
+  `retained` carry the fixed key `records_kept_by_law`, for every customer alike.
+- The declaration is validated when the plan is built (preview, erase and export). A model that does not exist, has no
+  stored link to a partner (abstract, transient and view models included), or is also named by a coverage item raises
+  `ValueError`.
+- The log (`liwan.customers.privacy.request`) holds `received_on` (the day the request was received: optional in the
+  erase body, today by default, never later; today for an export), `reply_due` (computed, 30 days after
+  `received_on`) and `retained` (the keys of what an erase left in place). The erase response returns all three; on a
+  no-op the dates are `null` and `retained` is empty.

@@ -32,6 +32,7 @@ async function load(file: string) {
   const bindings = {
     _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
     useI18n: () => ({ t }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }), useToast: () => ({ add: toast }),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
     refDebounced: (value: unknown) => value,
     useHrCountries: () => ({ data: Vue.ref({ items: [], total: 0 }), isFetching: Vue.ref(false) }),
     useCreateHrEmployee: mutationHook, useUpdateHrEmployee: mutationHook, useCreateDepartment: mutationHook, useUpdateDepartment: mutationHook,

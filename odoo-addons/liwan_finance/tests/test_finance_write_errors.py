@@ -5,6 +5,7 @@ from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
+from .common import zatca_test_documents
 from .write_common import INVOICES, LiwanFinanceWriteCase
 
 
@@ -30,6 +31,7 @@ class TestFinanceZatcaMapping(LiwanFinanceWriteCase):
             raise UserError(self.REFUSAL)
 
         with (
+            zatca_test_documents(),
             patch.object(journal, '_l10n_sa_ready_to_submit_einvoices', lambda records: ready),
             patch.object(move, 'action_post', refuse),
         ):

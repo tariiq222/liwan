@@ -9,7 +9,7 @@ import { useCreateInboxCatalogItem, usePatchInboxCatalogItem } from '@/composabl
 // Adds a product of the products list to the catalog, or edits how an item is listed. The product's own name, description,
 // price and image come from the products list and are only shown here; Meta needs an image, so the server refuses a
 // product without one. The retailer id (Meta's content id) is fixed once the item was synced.
-const props = defineProps<{ catalogId: number; backTo: string; item?: InboxCatalogItem }>()
+const props = defineProps<{ catalogId: number; backTo: string; item?: InboxCatalogItem; readonly?: boolean }>()
 const emit = defineEmits<{ saved: [item: InboxCatalogItem] }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
@@ -30,7 +30,7 @@ const serverError = ref<{ field?: string; message: string } | null>(null)
 
 const editing = computed(() => !!props.item)
 const synced = computed(() => !!props.item?.last_synced_at)
-const off = computed(() => !hydrated.value || pending.value)
+const off = computed(() => !hydrated.value || pending.value || props.readonly)
 const availabilityItems = computed(() => (['in_stock', 'out_of_stock'] as const).map(value => ({ value, label: t(`inbox.catalog.availability.${value}`) })))
 
 const common = computed(() => ({
@@ -101,7 +101,7 @@ async function submit() {
       <USwitch v-model="listed" :disabled="off" data-testid="inbox-item-listed" />{{ t('inbox.catalog.itemForm.listed') }}
     </label>
 
-    <div class="flex justify-end gap-2">
+    <div v-if="!props.readonly" class="flex justify-end gap-2">
       <UButton :to="props.backTo" color="neutral" variant="outline" :disabled="off" :label="t('app.cancel')" />
       <UButton type="submit" :disabled="off || (editing && !dirty)" :loading="pending" :label="editing ? t('app.save') : t('inbox.catalog.itemForm.add')" data-testid="inbox-item-submit" />
     </div>

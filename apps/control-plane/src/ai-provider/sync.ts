@@ -2,11 +2,14 @@ import { readFile } from 'node:fs/promises'
 import type { Pool } from 'pg'
 import type { AiProviderSetting } from '@liwan/commercial-contracts'
 import type { Config } from '../config.js'
+import type { Keyring } from '../shared/keyring.js'
 import { AI_PROVIDER_SAVE_LOCK, deliveryOf, isComplete, openKey, providerFileContent, readConfig, replaceProviderFile, withProviderFileLock, type StoredConfig } from './store.js'
 import { logText } from '../log-text.js'
 
 export type DeliveryOutcome = 'written' | 'unchanged'
 export type SyncOutcome = DeliveryOutcome | 'incomplete' | 'unconfigured' | 'failed'
+/** What a delivery needs: the ring that opens the sealed keys and the file the AI service reads. Either may be unconfigured. */
+export type DeliveryTarget = { keyring: Keyring | undefined; providerFilePath: string | undefined }
 
 /** Why the stored configuration was not delivered, as the stable code the route answers with. */
 export type DeliveryRefusal = 'provider_incomplete' | 'provider_file_unconfigured' | 'secret_key_unavailable' | 'provider_file_unavailable'
@@ -17,9 +20,9 @@ export class DeliveryError extends Error {
   }
 }
 /** A sealed key as plain text; one the control plane has no secret for, or cannot decrypt with it, is `secret_key_unavailable`. */
-function openSealedKey(config: Config, sealed: Buffer, revision: number | null, before: AiProviderSetting['delivery']): string {
-  if (!config.admin) throw new DeliveryError('secret_key_unavailable', revision, before)
-  try { return openKey(config.admin.keyring, sealed) } catch (error) { throw new DeliveryError('secret_key_unavailable', revision, before, error) }
+function openSealedKey(keyring: Keyring | undefined, sealed: Buffer, revision: number | null, before: AiProviderSetting['delivery']): string {
+  if (!keyring) throw new DeliveryError('secret_key_unavailable', revision, before)
+  try { return openKey(keyring, sealed) } catch (error) { throw new DeliveryError('secret_key_unavailable', revision, before, error) }
 }
 export type Delivered = { outcome: DeliveryOutcome; stored: StoredConfig; before: AiProviderSetting['delivery'] }
 
@@ -30,8 +33,7 @@ export type Delivered = { outcome: DeliveryOutcome; stored: StoredConfig; before
  * (including the provider carried forward from the single-provider table, uncharged) is delivered as it is, and nothing routed changes.
  * It throws a `DeliveryError`; the file is replaced atomically and a failed write leaves the previous file in place.
  */
-export async function deliverProviderFile(pool: Pool, config: Config): Promise<Delivered> {
-  const path = config.aiPlatformProviderPath
+export async function deliverProviderFile(pool: Pool, { keyring, providerFilePath: path }: DeliveryTarget): Promise<Delivered> {
   const client = await pool.connect()
   let broken = false
   try {
@@ -44,7 +46,7 @@ export async function deliverProviderFile(pool: Pool, config: Config): Promise<D
       if (!stored || !isComplete(stored)) throw new DeliveryError('provider_incomplete', revision, before)
       const keys = new Map<string, string | null>()
       for (const provider of stored.providers) {
-        keys.set(provider.id, provider.sealed ? openSealedKey(config, provider.sealed, revision, before) : null)
+        keys.set(provider.id, provider.sealed ? openSealedKey(keyring, provider.sealed, revision, before) : null)
       }
       const content = providerFileContent(stored, keys)
       try {
@@ -69,7 +71,7 @@ export async function deliverProviderFile(pool: Pool, config: Config): Promise<D
  */
 export async function syncProviderFile(pool: Pool, config: Config): Promise<SyncOutcome> {
   try {
-    return (await deliverProviderFile(pool, config)).outcome
+    return (await deliverProviderFile(pool, { keyring: config.admin?.keyring, providerFilePath: config.aiPlatformProviderPath })).outcome
   } catch (error) {
     if (error instanceof DeliveryError && error.code === 'provider_file_unconfigured') return 'unconfigured'
     if (error instanceof DeliveryError && error.code === 'provider_incomplete') return 'incomplete'

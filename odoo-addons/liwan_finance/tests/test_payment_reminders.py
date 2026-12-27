@@ -1,12 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Payment reminders: the schedule on the Finance settings route and the daily run that mails the pay link."""
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from odoo import Command
 from odoo.tests import tagged
 
-from .write_common import PASSWORD, LiwanFinanceWriteCase
+from .write_common import INVOICES, PASSWORD, LiwanFinanceWriteCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models.payment_reminder import DEFAULT_OFFSETS, MAIL_KIND
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
@@ -103,6 +103,121 @@ class TestPaymentReminders(LiwanFinanceWriteCase):
         self.assertIn('dir="rtl"', str(mail.body_html))
         log = self.logs(move)
         self.assertEqual((log.offset_days, log.due_date, log.mail_id, log.company_id), (0, TODAY, mail, self.company))
+
+    def email_missing(self, move):
+        result = self.api('GET', f'{INVOICES}/{move.id}')
+        self.assertEqual(result.status_code, 200, result.text)
+        return result.json()['reminder_email_missing']
+
+    def test_the_invoice_says_that_its_reminder_has_no_address(self):
+        silent = self.env['res.partner'].create({'name': 'Silent Customer', 'liwan_party': True})
+        unpaid = self.new_invoice(partner=silent)
+        self.assertIs(self.email_missing(unpaid), False)  # the schedule is off
+        self.enable()
+        self.assertIs(self.email_missing(unpaid), True)
+        self.run_reminders()
+        self.assertFalse(self.mails(unpaid))
+        self.pay(unpaid, 100)
+        self.assertEqual(unpaid.payment_state, 'partial')
+        self.assertIs(self.email_missing(unpaid), True)
+        silent.email = 'not an address'
+        self.assertIs(self.email_missing(unpaid), True)
+        silent.email = 'silent@example.com'
+        self.assertIs(self.email_missing(unpaid), False)
+        self.run_reminders()
+        self.assertEqual(self.mails(unpaid).email_to, 'silent@example.com')
+
+    def test_an_invoice_that_gets_no_reminder_never_asks_for_an_address(self):
+        self.enable()
+        silent = self.env['res.partner'].create({'name': 'Silent Customer', 'liwan_party': True})
+        paid = self.new_invoice(partner=silent)
+        self.pay(paid, paid.amount_total)
+        draft = self.new_invoice(partner=silent, post=False)
+        credit_note = self.new_invoice(partner=silent, move_type='out_refund')
+        bill = self.new_invoice(partner=silent, move_type='in_invoice', post=False)
+        bill.ref = 'BILL-1'
+        bill.action_post()
+        for move in (paid, draft, credit_note, bill):
+            self.assertIs(self.email_missing(move), False, move.display_name)
+
+    def test_a_contact_without_an_address_uses_the_one_of_its_company(self):
+        self.enable()
+        contact = self.env['res.partner'].create({'name': 'Contact', 'liwan_party': True, 'parent_id': self.customer.id, 'type': 'contact'})
+        invoice = self.new_invoice(partner=contact)
+        self.assertIs(self.email_missing(invoice), False)
+        self.customer.email = False
+        self.assertIs(self.email_missing(invoice), True)
+
+    def switch_unseen(self, mode):
+        """Put the company in another ZATCA environment as another transaction does: nothing cached here knows."""
+        self.env.cr.execute('UPDATE res_company SET l10n_sa_api_mode = %s WHERE id = %s', [mode, self.company.id])
+
+    def zatca_accepted(self, move):
+        """The document of ``move`` that the environment its company is in now accepted."""
+        return self.env['account.edi.document'].create({
+            'move_id': move.id, 'edi_format_id': self.env.ref('l10n_sa_edi.edi_sa_zatca').id, 'state': 'sent',
+        })
+
+    def deliver(self, mails, on_delivery=lambda: None):
+        """The subjects one run of the real delivery path gives to the transport."""
+        delivered = []
+
+        def transport(_server, message, **_kwargs):
+            delivered.append(str(message['Subject']))
+            on_delivery()
+            return '<reminder@liwanos.example>'
+        server = type(self.env['ir.mail_server'])
+        with patch.object(server, '_connect__', return_value=MagicMock()), \
+                patch.object(server, '_disable_send', return_value=False), \
+                patch.object(server, 'send_email', transport):
+            mails.sudo().send()
+        return delivered
+
+    def test_a_reminder_that_waited_never_leaves_after_the_company_switched_its_zatca_environment(self):
+        self.enable()
+        outside = self.new_invoice()  # no ZATCA document
+        waited = {
+            'a held domain': {'state': 'exception', 'failure_type': 'unknown', 'failure_reason': 'mail_paused'},
+            'a ceiling': {'scheduled_date': '2026-11-21 00:00:00'},
+        }
+        tests = [self.new_invoice() for _wait in waited]
+        for move in tests:
+            self.zatca_accepted(move)
+        self.run_reminders()
+        for move, values in zip(tests, waited.values(), strict=True):
+            self.mails(move).sudo().write(values)
+        self.switch_unseen('prod')
+        self.env['mail.mail'].sudo()._liwan_retry_failed()
+        queued = self.mails(outside).union(*(self.mails(move) for move in tests))
+        self.assertEqual(queued.mapped('state'), ['outgoing'] * 3)
+        self.assertEqual(self.deliver(queued), [self.mails(outside).subject])
+        self.assertEqual([self.mails(move).state for move in tests], ['cancel', 'cancel'])
+
+    def test_a_switch_in_the_middle_of_a_run_stops_the_reminders_not_sent_yet(self):
+        self.enable()
+        first, second = moves = [self.new_invoice(), self.new_invoice()]
+        for move in moves:
+            self.zatca_accepted(move)
+        self.run_reminders()
+        first_mail, second_mail = self.mails(first), self.mails(second)
+        delivered = self.deliver(first_mail | second_mail, on_delivery=lambda: self.switch_unseen('prod'))
+        self.assertEqual(delivered, [first_mail.subject])
+        self.assertEqual((first_mail.state, second_mail.state), ('sent', 'cancel'))
+
+    def test_an_invoice_of_another_zatca_environment_is_never_reminded(self):
+        self.enable()
+        silent = self.env['res.partner'].create({'name': 'Silent Customer', 'liwan_party': True})
+        for company_mode, document_mode in (('prod', 'sandbox'), ('sandbox', 'prod')):
+            with self.subTest(company=company_mode, document=document_mode):
+                self.switch_unseen(company_mode)
+                self.company.invalidate_recordset(['l10n_sa_api_mode'])
+                other, own, unreachable = self.new_invoice(), self.new_invoice(), self.new_invoice(partner=silent)
+                for move, mode in ((other, document_mode), (own, company_mode), (unreachable, document_mode)):
+                    self.zatca_accepted(move).liwan_zatca_environment = mode
+                self.run_reminders()
+                self.assertEqual((len(self.mails(other)), len(self.logs(other))), (0, 0))
+                self.assertEqual(len(self.mails(own)), 1)
+                self.assertIs(unreachable._liwan_reminder_email_missing(), False)
 
     def test_the_same_step_is_not_sent_twice(self):
         self.enable()

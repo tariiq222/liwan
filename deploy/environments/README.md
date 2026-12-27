@@ -61,8 +61,11 @@ Two other env files stay separate, because the services read them directly: the 
 - No code or compose file tests which environment it runs in. A difference between environments is a variable or a stack toggle.
 - Every long-running container carries a memory limit and the sizing plan reserves each one
   ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production and staging x86 server (`e5_6ocpu_48g`, 6 OCPU / 48 GB,
-  no swap) Odoo is limited to 10 GB and reserved 7.5 GB (nine workers, the most one instance runs), PostgreSQL gets 17 GB, and the
-  reservations leave 14.6 GB free (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md)). PostgreSQL and
+  no swap) Odoo is limited to 10 GB and reserved 7.5 GB (nine workers, the most one instance runs), PostgreSQL gets 17 GB, the edge
+  proxy gets 1216 MiB (`GOMEMLIMIT=1064MiB`, sized for 4,000 addresses from the 18 rate zones in `deploy/stack/Caddyfile` and the
+  three commercial snippets mounted under `/etc/caddy/commercial/` in `deploy/stack/compose.yml`:
+  `deploy/control-plane/Caddyfile.snippet`, `deploy/vendor-admin/Caddyfile.snippet` and
+  `deploy/control-plane/Caddyfile.platform.snippet`), and the reservations leave 13.5 GB free (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md)). PostgreSQL and
   the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); live Odoo is `500`, and `restore-db`,
   `restore-odoo`, `tenant-storage` and `tenant-storage-egress` (retryable work, `800`) are killed before it.
   Staging uses the same profile as production, so it behaves like it. The old Arm staging host (12 GB, 4 GB of swap, also hosting
@@ -95,7 +98,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_EDGE_BIND` | Address the stack's Caddy publishes on, required; the release's ingress probe connects to it directly, never through DNS or an outer edge | `127.0.0.1` | `127.0.0.1` | fixed | no |
 | `LIWAN_EDGE_HTTP_PORT` | Published HTTP port, required | `18080` | `18080` | fixed | no |
 | `LIWAN_EDGE_HTTPS_PORT` | Published HTTPS port, required | `18443` (loopback; nothing listens behind it) | `18443` (same) | fixed | no |
-| `LIWAN_EDGE_SUBNET` | Subnet of the pinned `edge` network. Docker gives its gateway the first address, which `LIWAN_TRUSTED_PROXIES` must name as a `/32`. A second stack from this compose file on the same Docker host needs a different value, or the pools overlap and the network fails to create | `172.29.50.0/24` | `172.29.50.0/24` | fixed | no |
+| `LIWAN_EDGE_SUBNET` | Subnet of the pinned `edge` network. Docker gives its gateway the first address, which `LIWAN_TRUSTED_PROXIES` must name as a `/32`. A second stack from this compose file on the same Docker host needs a different value, or the pools overlap and the network fails to create; `172.29.40.0/24` and `172.29.41.0/24` are taken by the control plane | `172.29.50.0/24` | `172.29.50.0/24` | fixed | no |
 | `LIWAN_TRUSTED_PROXIES` | Outer edge Caddy trusts for `X-Forwarded-For`, as the `edge` network gateway; empty trusts nothing | `172.29.50.1/32` | `172.29.50.1/32` | fixed | no |
 | `LIWAN_SITE_SCHEME` | Scheme prefix of the restore and relay site addresses (`DOMAIN` carries its own); `http://` puts them on :80 with the tenant sites | `http://` | `http://` | fixed | no |
 | `LIWAN_AUTO_HTTPS` | Caddy `auto_https` mode; `off` when an outer edge terminates TLS | `off` | `off` | fixed | no |
@@ -108,6 +111,8 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `CONTROL_WEBHOOK_DOMAIN` | Host of the payment webhook site; the edge forwards only `POST /v1/commercial/payment-events/moyasar` there. Empty (or unset) means the reserved name `control-webhook.invalid`: nothing is exposed | empty until its DNS and edge route exist (staging and production only) | empty until its DNS and edge route exist | owner | no |
 | `ADMIN_DOMAIN` | Host of the vendor console, served by the shared edge. Empty means the reserved name: nothing is exposed | empty until its DNS and edge route exist (staging and production only) | empty until its DNS and edge route exist | owner | no |
 | `LIWAN_ADMIN_ALLOW` | Operator allowlist (`client_ip` syntax: CIDRs or bare addresses, space separated, never commas; one malformed entry stops Caddy from loading its whole configuration, so validate before recreating `proxy`, see `docs/operations/environment-bringup.md` D4) for the vendor console host, on top of the console's own sign-in; empty answers 404 to everyone. Change it and recreate `proxy` | empty | empty | owner | no |
+| `CONTROL_PLATFORM_DOMAIN` | Host the Liwan instance calls this control plane through when it runs on a server of its own; the edge forwards only `POST /v1/liwan/events` and `POST /v1/platform/**` (without `/v1/platform/ai-provider*`) there. Empty (or unset) means the reserved name `control-platform.invalid`: nothing is exposed. The render refuses a value that is not one hostname or that another site of the edge already has | empty | empty until the Liwan host exists, then `platform.<base>` | owner | no |
+| `LIWAN_PLATFORM_ALLOW` | The Liwan host's public address, the only one that host answers (`client_ip` syntax: CIDRs or bare addresses, space separated, never commas); everyone else, and everyone while it is empty, gets 404. The render refuses a malformed, `/0` or non-public entry, because one bad entry stops Caddy for every tenant. It is not the value of the control plane's `PLATFORM_API_ALLOWED_ADDRESSES`, which names the edge network's container range ([control-plane-deployment.md](../../docs/operations/control-plane-deployment.md) "Reaching the control plane"). Change it and recreate `proxy` | empty | empty until the Liwan host exists | owner | no |
 | `DB_NAME` | Name of the base database | a test name (`liwan_staging`) | the production name | owner | yes |
 | `DB_PASSWORD` | Password of the `odoo` runtime role (no superuser; Odoo, its release run and pgbouncer connect as it); the `db` init script creates the role from it on a fresh volume | generated | generated | host | yes |
 | `DB_ADMIN_PASSWORD` | Password of the `postgres` admin role, the image bootstrap superuser used by release and lifecycle tooling only; it reaches the `db` and `restore-db` services and no other service | generated | generated | host | yes |
@@ -121,16 +126,25 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `AI_EGRESS_HOSTS` | Hosts `ai-egress` allows besides the platform chat providers, whose hosts the ai service publishes itself: an internal endpoint (a self-hosted Ollama), the embedding host when `AI_EMBEDDING_PROVIDER` is set, the Sentry host when a DSN is set. Comma separated `host`, `.domain` or `host:port` | empty | empty | owner | no |
 | `AI_SERVICE_TOKEN` | Shared token the web tier sends to the AI service (at least 24 characters); generated by `deploy/ai/ensure_secrets.sh` | generated | generated | host | yes |
 | `AI_TOKEN_KEY` | Key the web tier alone uses to open AI tokens that carry phone numbers and emails; generated by `ensure_secrets.sh` | generated | generated | host | yes |
-| `NUXT_FEEDBACK_INTAKE_URL` | The vendor's Helpdesk intake for the in-product feedback form, an `https` address on port 443 (the render refuses anything else); its host is the only one `feedback-egress` lets `web` reach; empty means the form is not offered and the proxy denies everything | empty, or the vendor's test intake | owner | owner | yes |
+| `NUXT_FEEDBACK_INTAKE_URL` | The vendor's Helpdesk intake for the in-product feedback form, an `https` address on port 443 (the render refuses anything else); its host is the only one `web-egress` lets `web` reach for it; empty means the form is not offered and the proxy does not allow the host | empty, or the vendor's test intake | owner | owner | yes |
 | `LIWAN_FEEDBACK_KEYS_DIR` | Host directory of the intake keys file, owned by uid 1000 and mounted read-only into `web` alone at `/etc/liwan-feedback`; unset mounts a directory inside the release checkout | `/srv/liwan-staging/state/feedback-keys` | `/srv/liwan/state/feedback-keys` | host | yes |
 | `NUXT_FEEDBACK_INTAKE_KEYS_FILE` | The keys file as `web` reads it: owned by uid 1000, mode 0400 | `/etc/liwan-feedback/keys.json` | `/etc/liwan-feedback/keys.json` | fixed | no |
+| `NUXT_PLATFORM_CENTER_CONTROL_URL` | On the Liwan instance only: the address of the customers' control plane, `https://<CONTROL_PLATFORM_DOMAIN of that host>`. Empty hides the platform center | empty | empty | owner | no |
+| `NUXT_PLATFORM_SERVICE_ISSUER`, `NUXT_PLATFORM_SERVICE_KEY` | On the Liwan instance only: the pair its platform center signs with, equal to `PLATFORM_SERVICE_ISSUER` and `PLATFORM_SERVICE_KEY` of that control plane; the key is a secret of at least 32 bytes | empty | empty | host | no |
+| `NUXT_PLATFORM_CENTER_PROXY_URL` | On the Liwan instance only: `http://web-egress:3128`, the way out of `web`. With it set, the render requires `NUXT_PLATFORM_CENTER_CONTROL_URL` to be an `https` address on port 443 and adds its host to the proxy's list. Empty means direct calls, for a control plane on the same host | empty | empty | owner | no |
 | `LIWAN_SECRET_KEYS` | Odoo master keyring: comma-separated `id:secret` pairs, each secret URL-safe base64 of at least 32 bytes. On upgrade, put the original master key under `k1`. | generated | generated | host | yes |
 | `LIWAN_SECRET_KEY_ID` | Ring entry used for new Odoo secrets. Keep old entries until every tenant database has been re-sealed and checked. | `k1` initially | `k1` initially | host | yes |
 | `ODOO_MAIL_SENDER` | The one platform sender address every tenant's mail leaves as ([odoo-mail.md](../../docs/operations/odoo-mail.md)); empty refuses all tenant mail | `no-reply@staging.liwanos.com` | owner | owner | yes |
 | `ODOO_MAIL_RESERVED_DOMAINS` | Comma-separated lower-case domains no tenant may send from; the sender's domain is always reserved | owner (platform domains) | owner (platform domains) | owner | yes |
 | `ODOO_MAIL_UPSTREAM_HOST`, `ODOO_MAIL_UPSTREAM_USER`, `ODOO_MAIL_UPSTREAM_PASSWORD` | Smarthost of the `odoo-mail` relay (OCI Email Delivery, Jeddah) and its credentials; the bring-up requires all three, because the platform smarthost authenticates ([odoo-mail.md](../../docs/operations/odoo-mail.md)) | owner | owner | owner | yes |
 | `LIWAN_AUTHENTICA_API_KEY`, `LIWAN_AUTHENTICA_TEMPLATE_ID` | Operator's Authentica SMS account for sign-in codes, never per tenant. The bring-up requires both: the gateway uses the account only for an all-digit template id, and an incomplete pair leaves the sign-in screen offering email only ([shared/README.md](../shared/README.md)) | test account | owner | owner | yes |
+| `LIWAN_ZATCA_TEST_DOCUMENTS` | `1` lets a sales journal linked to a ZATCA test environment (sandbox or simulation) issue test documents. The bring-up accepts it only for an environment named `staging` or `staging-…` ([zatca-production-readiness.md](../../docs/finance/zatca-production-readiness.md)) | `1` | empty | owner | no |
+| `LIWAN_PAYMENTS_TEST_CHECKOUT` | `1` lets a payment gateway in test mode take payments, so a test card settles a real invoice. The bring-up accepts it only for an environment named `staging` or `staging-…` ([liwan_payments](../../odoo-addons/liwan_payments/README.md#test-checkouts)) | `1` while test payments are run | empty | owner | no |
+| `LIWAN_TWILIO_VERIFY_SERVICE_SID`, `LIWAN_TWILIO_VERIFY_API_KEY_SID`, `LIWAN_TWILIO_VERIFY_API_KEY_SECRET` | Optional Saudi OTP backup, configured together. See [sign-in SMS](../shared/README.md#sign-in-sms-authentica). | blank | separate test service or blank | dedicated service or blank | yes |
 | `LIWAN_RESTORE_REGISTRY_DIR` | The control plane's restore registry, `<LIWAN_CONTROL_STATE_DIR>/restore-registry`; unset mounts a directory inside the release checkout | that path | that path | host | yes |
+| `LIWAN_DEMO_REGISTRY_DIR` | The control plane's demo registry, `<LIWAN_CONTROL_STATE_DIR>/demo-registry`, mounted read-only into `guard`, `web` and `ai` at `/etc/liwan-demo` ([shared/README.md](../shared/README.md) "Demo hosts"); unset mounts an empty directory inside the release checkout, so no demo host is served. `init-host.sh` creates the directory: run it before the variable is set, or Docker creates it for root and the effect gate refuses the whole state directory | that path | that path | host | yes |
+| `LIWAN_DEMO_SITE_URL` | The marketing site's demo page (absolute https URL), which `web` links to from the sign-in page of a demo; empty shows no link | owner | owner | owner | yes |
+| `LIWAN_DEMO_EXPIRED_URL` | The marketing site's page for an ended demo (absolute https URL). The guard sends a visit to an ended demo host there exactly as written, and `web` sends a signed-in visitor there when the time ends; empty, or not an absolute https URL (logged once as `demo_expired_url_invalid`), answers like any unknown host | owner | owner | owner | yes |
 | `AI_DB_PASSWORD` | Password of the `liwan_ai` database role; must be set before the first start of `db`, which creates the role only on a fresh volume; generated by `ensure_secrets.sh` | generated | generated | host | yes |
 | `AI_DATABASE_URL` | Control database URL of the AI service, `postgresql://liwan_ai:<AI_DB_PASSWORD>@db:5432/liwan_ai` | built from `AI_DB_PASSWORD` | built from `AI_DB_PASSWORD` | host | yes |
 | `AI_KEY_ENCRYPTION_KEYS`, `AI_KEY_ENCRYPTION_KEY_ID` | comma-separated `id:secret` pairs (secret of at least the length the service checks) that encrypt tenant provider keys, and the id new keys use; `ensure_secrets.sh` writes `k1:<64 hex characters>` | generated, `k1` | generated, `k1` | host | yes (pairs) |
@@ -139,7 +153,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_TENANT_REGISTRY_DIR` | Directory of the tenant registry | under that environment's root | under the production root | host | yes |
 | `LIWAN_COMMERCIAL_CONTROL_NETWORK` | External network joining web and the control API | prefixed `liwan_<name>_` | `liwan_` | host | yes |
 | `LIWAN_ADMIN_EDGE_NETWORK` | External network joining the edge and the vendor console | prefixed `liwan_<name>_` | `liwan_` | host | yes |
-| `LIWAN_CONTROL_EDGE_NETWORK` | Internal network joining the edge and the control API, so the edge and the web tier do not share the control network | prefixed `liwan_<name>_` | `liwan_` | host | yes |
+| `LIWAN_CONTROL_EDGE_NETWORK` | Internal network joining the edge and the control API, so the edge and the web tier do not share the control network; Docker's network carries this name with `-pinned` after it | prefixed `liwan_<name>_` | `liwan_` | host | yes |
 | `LIWAN_CONTROL_UID`, `LIWAN_CONTROL_GID` | Numeric account of the host `liwan-worker` user (`id -u liwan-worker`, `id -g liwan-worker`); the template holds a `REPLACE_WITH_WORKER_UID` placeholder | its ids | its ids | host | no |
 | `LIWAN_CONTROL_CONFIG_DIR` | Control-plane config directory | under that environment's root | under the production root | host | yes |
 | `LIWAN_CONTROL_STATE_DIR` | Control-plane state directory | same | same | host | yes |
@@ -148,7 +162,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_CONTROL_ENV_FILE` | Path of the control-plane env file | same | same | host | yes |
 | `LIWAN_CONTROL_MIGRATE_ENV_FILE` | Path of the env file of `control-migrate` alone, which holds the database owner role's URL (`deploy/control-plane/env.migrate.example`); no service reads it | same | same | host | yes |
 | `LIWAN_VENDOR_ADMIN_ENV_FILE` | Path of the vendor console env file | same | same | host | yes |
-| `LIWAN_STACK_COMMERCIAL_EDGE` | Stack toggle, exactly `true` or `false`: the public commercial host, the customer BFF and the vendor console host (the three control networks, the control CA mount and the two Caddy snippets) | `true` | `true` | fixed | no |
+| `LIWAN_STACK_COMMERCIAL_EDGE` | Stack toggle, exactly `true` or `false`: the public commercial host, the customer BFF and the vendor console host (the three control networks, the control CA mount and the three Caddy snippets) | `true` | `true` | fixed | no |
 | `LIWAN_STACK_DB_HOST_LINK` | Stack toggle, exactly `true` or `false`: the tenant database's loopback port and `db_host` network for the release path's `pg_dump` | `true` | `true` | fixed | no |
 | `LIWAN_RELEASE_TAG_POLICY` | `highest` follows the highest release tag; `explicit` applies only the tag it is given | `highest` | `explicit` | fixed | yes |
 | `LIWAN_ODOO_ADMIN_PASSWD` | The `$pbkdf2-sha512$...` hash of Odoo's master password, rendered into the Odoo config (`odoo.conf.template`) with `DB_PASSWORD`; never the plain password | generated | generated | host | yes |
@@ -165,11 +179,21 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 The feedback form reaches the vendor only with the commercial edge on. To switch it on: set the URL; create
 the keys directory and, in it, the keys file, both owned by uid 1000 (the `node` user of `web`), the file with mode 0400;
 the file is a JSON object `{"<tenant id>": "<key>"}` holding each tenant's intake key (a dedicated deployment without a
-tenant id uses the name `default`); then recreate `web` and `feedback-egress`. Replace the file atomically to change a
+tenant id uses the name `default`); then recreate `web` and `web-egress`. Replace the file atomically to change a
 key: `web` reads the new one on the next request. A tenant without an entry does not see the form, and a file `web` cannot
 use is logged once as `[feedback] keys file unusable: <reason>`.
 
 In hostnames `<env>` is `staging`; in paths, networks and database names `<name>` is `staging`.
 
-Optional variables with safe defaults (AI provider and tuning, TikTok, OCI mail, concurrency pools) are not in the templates. Add one
+Optional variables with safe defaults (AI provider and tuning, TikTok, OCI mail) are not in the templates. Add one
 to both files together, with the same name, when an environment needs it.
+
+Capacity keys owned by the sizing plan (`NUXT_ODOO_POOL_*`, `NUXT_ODOO_MAX_CONCURRENCY`,
+`NUXT_SESSION_CHECK_CONCURRENCY` and `LIWAN_PROXY_GOMEMLIMIT`) are not set by hand in an environment env file:
+`deploy/odoo_sizing.py` computes the `session` pool, `NUXT_SESSION_CHECK_CONCURRENCY` and `LIWAN_PROXY_GOMEMLIMIT`
+from `LIWAN_BOX_PROFILE` into `sizing.env`, while the other five pools and `NUXT_ODOO_MAX_CONCURRENCY` keep their code
+defaults. `deploy/stack/render.py` refuses any env file that sets one of these keys, naming it, because the release
+passes the shared env file after `sizing.env`. It refuses `NUXT_SESSION_BUDGET_PER_MINUTE` the same way: the
+per-session request budget is fixed in the web server and only test stacks without an edge raise it. Capacity key names may appear in an env file only on a plain comment line
+with no quote or apostrophe before the key name; inline comments after a value and comment lines with an earlier quote
+fail closed.

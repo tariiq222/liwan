@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { dispatchRestorePublication } from './shared/restore-publication.js'
 import type { Pool } from 'pg'
-import { getConfig } from './config.js'
+import { getConfig, requireInvoiceCutoff } from './config.js'
 import { createPool, requireServingDatabase } from './db.js'
 import { claimServiceNonce, startServiceNoncePruning } from './service-nonces.js'
 import { createOdooAdapter, reconcileOdooOnboardings } from './shared/odoo-adapter.js'
@@ -26,11 +26,16 @@ import { startWorkerHeartbeat, recordAvailability, type AvailabilityComponent } 
 import { telegramSenderFromEnv } from './commercial/telegram-adapter.js'
 import { createReleaseAdmission } from './shared/release-admission.js'
 import { createBillingSourceRunner } from './billing-source/runner.js'
+import { raiseDemoAlert } from './demo/alerts.js'
+import { createCrmClient } from './demo/crm-client.js'
+import { createLeadDelivery } from './demo/lead-delivery.js'
+import { createDemoEngine } from './demo/scheduler.js'
 
 export async function runSharedWorkerMain(): Promise<void> {
   const admission = createReleaseAdmission(process.env)
   if (!admission.check()) return
   const config = getConfig()
+  if (config.billingSource?.key) requireInvoiceCutoff(config.billingSource)
   if (!await sharedOnboardingEnabled(config)) throw Error('shared_adapter_unavailable')
   if (!admission.check()) return
   const pool = createPool(config.databaseUrl, { max: 8 })
@@ -97,11 +102,18 @@ export async function runSharedWorkerMain(): Promise<void> {
     // The Liwan instance as a billing source: off unless the operator sets its mapping (and, for this process, its key).
     billingSource = config.billingSource ? createBillingSourceRunner({ pool, config, signal, admission, log }) : undefined
     const billingSourceRunner = billingSource
+    // The disposable demos, in shared mode also when switched off: a demo already running is still ended and dropped.
+    const demo = createDemoEngine({
+      pool, config, runtime: loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!), settings: config.demo, signal: stopping, log,
+      leadDelivery: config.demo ? createLeadDelivery({ pool, crm: createCrmClient({ url: config.demo.crmUrl }), settings: config.demo }) : undefined,
+      raiseAlert: (code, detail) => raiseDemoAlert(pool, code, detail),
+    })
     const maintenance: MaintenanceStep[] = [
       { name: 'job-recoveries', run: () => processJobRecoveries(pool, adapter, { log }) },
       { name: 'job-abandonments', run: () => processJobAbandonments(pool, adapter, { log }) },
       { name: 'onboarding-reconcile', run: () => reconcileOdooOnboardings(pool, config, adapter, log) },
       { name: 'commercial-scheduler', run: () => commercial.tick() },
+      { name: 'demo', run: () => demo.tick() },
       ...(billingSourceRunner ? [{ name: 'billing-source', run: async () => billingSourceRunner.tick() }] : []),
       { name: 'restore-publication', run: () => dispatchRestorePublication(pool, loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!), adapter, { runner: adapter.observeRestoreSubscription }) },
     ]

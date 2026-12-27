@@ -105,13 +105,14 @@ def dump_order_item(order):
 
 
 def dump_order(order, user):
-    """The full order shape: the row, its lines in order, what ``user`` may do with it, and whether only the tenant's
-    resend setting keeps them from sending it."""
+    """The full order shape: the row, its lines in order, what ``user`` may do with it, whether only the tenant's
+    resend setting keeps them from sending it, and whether it is withheld from them as the vendor support account."""
     return {
         **dump_order_item(order),
         'lines': [_dump_line(line) for line in order._liwan_lines()],
         'actions': order._liwan_actions(user),
         'resend_refused': order._liwan_resend_blocked(user),
+        'support_refused': order._liwan_withheld_from(user),
         'payment': order._liwan_staff_payment(user),
         **order._liwan_staff_extras(user),
     }

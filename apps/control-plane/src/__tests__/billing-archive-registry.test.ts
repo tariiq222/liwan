@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { AUDIT_ACTIONS } from '@liwan/commercial-contracts'
+import { AUDIT_ACTIONS, catalogApplicationSchema, catalogFeatureSchema } from '@liwan/commercial-contracts'
+import { MODULE_CHOICE_FAULT_KEYS } from '@liwan/commercial-contracts/server'
 import { ArchiveAbort, checkJson, secretShape, serializeRow } from '../billing-archive/canonical.js'
 import { runCli } from '../billing-archive/cli.js'
 import { grantStatements } from '../billing-archive/grants.js'
@@ -44,6 +45,7 @@ describe('billing archive registry', () => {
     expect(withheld('payment_methods').map(w => w.column)).toEqual(expect.arrayContaining(['provider_token', 'token_fingerprint', 'exp_month', 'exp_year']))
     expect(withheld('customers').map(w => w.column)).toEqual(expect.arrayContaining(['admin_name', 'admin_login']))
     expect(withheld('tenant_deletion_requests').map(w => w.column)).toEqual(expect.arrayContaining(['code_hash', 'plan', 'requested_from', 'confirmed_from', 'withdrawn_from']))
+    expect(withheld('shared_onboardings').map(w => w.column)).toEqual(expect.arrayContaining(['admin_name', 'admin_login', 'founding', 'founding_sha256']))
     for (const table of TABLES) for (const w of table.withheld) expect(w.reason.length, `${table.name}.${w.column}`).toBeGreaterThan(10)
   })
 
@@ -54,7 +56,24 @@ describe('billing archive registry', () => {
     const placed = (kept: object, path: string) => [...Object.keys(kept), ...withheld.filter(w => w.startsWith(`${path}.`) && !w.slice(path.length + 1).includes('.')).map(w => w.slice(path.length + 1))].sort()
     expect(placed(tree, 'snapshot')).toEqual(Object.keys(subscriptionSnapshotSchema.shape).sort())
     expect(placed(tree.company_profile!, 'snapshot.company_profile')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.company_profile.shape).sort())
+    expect(placed(tree.customer!, 'snapshot.customer')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.customer.shape).sort())
+    expect(placed(tree.lines!, 'snapshot.lines')).toEqual(Object.keys(subscriptionSnapshotSchema.shape.lines.element.shape).sort())
     expect(withheld).toEqual(expect.arrayContaining(['snapshot.customer_portal_url', 'snapshot.admin']))
+  })
+
+  it('lets the modules a line chose and every key of a refused choice through', () => {
+    const treeOf = (table: string, column: string) => tableSpec(table).columns.find(c => c.name === column)!.json!.tree
+    const where = { table: 't', column: 'c', pk: 'k1' }
+    const lines = [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options: ['hr.leave', 'hr.payroll'] }, { product_code: 'APP-CRM', quantity: 1, free_until: null, options: [] }]
+    expect(() => checkJson(JSON.stringify({ lines }), treeOf('billing_source_subscriptions', 'snapshot'), where)).not.toThrow()
+    const detail = { hold: 'compile_refused', code: 'module_requirement_missing', ...Object.fromEntries(MODULE_CHOICE_FAULT_KEYS.map(key => [key, 'hr.leave'])) }
+    expect(() => checkJson(JSON.stringify(detail), treeOf('billing_source_issues', 'detail'), where)).not.toThrow()
+  })
+
+  it('names every key a stored catalog release may carry, so a key the contract gains cannot stop the export', () => {
+    const tree = tableSpec('catalog_releases').columns.find(c => c.name === 'applications')!.json!.tree as Record<string, Record<string, unknown>>
+    expect(Object.keys(tree).sort()).toEqual(Object.keys(catalogApplicationSchema.shape).sort())
+    expect(Object.keys(tree.features!).sort()).toEqual(Object.keys(catalogFeatureSchema.shape).sort())
   })
 
   it('refuses an unknown or denied JSON key by path and never names the value', () => {
@@ -82,7 +101,8 @@ describe('billing archive registry', () => {
   it('archives plan and bundle audit actions and keeps the payment ids of the audit metadata', () => {
     expect(BILLING_ACTION_PREFIXES).toEqual(expect.arrayContaining(['plan.', 'bundle.']))
     expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['plan.publish', 'bundle.withdraw']))
-    expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['entitlement.manual_granted', 'tenant.billing_source_adopted', 'tenant.vendor_suspended', 'tenant.vendor_resumed', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated']))
+    expect(BILLING_ACTIONS).toEqual(expect.arrayContaining(['entitlement.manual_granted', 'tenant.billing_source_adopted', 'tenant.vendor_suspended', 'tenant.vendor_resumed', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated',
+      'tenant.billing_source_founding_reserved', 'subscription.billing_source_founding_mode_changed']))
     expect(AUDIT_METADATA_KEYS).toEqual(expect.arrayContaining(['payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id']))
   })
 
@@ -95,7 +115,7 @@ describe('billing archive registry', () => {
     expect(sql).toMatch(/GRANT SELECT \([^)]*"provider_intent_ref"[^)]*\) ON "payment_attempts"/)
     expect(sql).toMatch(/GRANT SELECT \([^)]*"version"[^)]*\) ON "schema_migrations"/)
     // withheld and derived names are not database columns the role may read
-    for (const name of ['provider_token', 'callback_secret', 'redirect_url', 'token_fingerprint', 'admin_login', 'code_hash', 'token_present', 'seller_resolved', 'seller_source', 'evaluated_at', '"file"']) expect(sql, name).not.toContain(name.startsWith('"') ? name : `"${name}"`)
+    for (const name of ['provider_token', 'callback_secret', 'redirect_url', 'token_fingerprint', 'admin_login', 'code_hash', 'founding', 'founding_sha256', 'token_present', 'seller_resolved', 'seller_source', 'evaluated_at', '"file"']) expect(sql, name).not.toContain(name.startsWith('"') ? name : `"${name}"`)
     for (const bad of ['', 'Reader', '1reader', 'a-b', 'a b', 'x;DROP', 'a"b']) expect(() => grantStatements(bad), bad).toThrow(ArchiveAbort)
   })
 

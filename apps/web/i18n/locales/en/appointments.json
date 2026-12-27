@@ -147,6 +147,19 @@
           "optional": "Optional",
           "hidden": "Hidden"
         }
+      },
+      "cancellation": {
+        "title": "Cancellation",
+        "hint": "Policy for asking for a reason when cancelling a booking.",
+        "required": "Require a reason to cancel",
+        "requiredHint": "Staff and requesters must pick a reason when cancelling a booking.",
+        "needsReasonHint": "Takes effect after the first active cancel reason is added."
+      },
+      "cancelReasons": {
+        "title": "Cancel reasons",
+        "hint": "The list staff and requesters pick from when cancelling.",
+        "newName": "Cancel reason name",
+        "failed": "Could not save the cancel reason."
       }
     },
     "list": {
@@ -197,7 +210,9 @@
       "dayRequired": "Choose the appointment day.",
       "timeRequired": "Choose the appointment time.",
       "walkIn": "Walk-in",
-      "walkInHint": "Records an appointment for someone who arrived without booking."
+      "walkInHint": "Records an appointment for someone who arrived without booking.",
+      "fieldRequired": "{field} is required",
+      "visitReason": "Visit reason"
     },
     "record": {
       "notFound": "The appointment does not exist or you cannot read it.",
@@ -222,6 +237,8 @@
       "attendanceStatus": "Attendance",
       "visitReason": "Visit reason",
       "cancelReason": "Cancellation reason",
+      "cancelReasonPlaceholder": "Choose a cancel reason",
+      "noCancelReason": "No reason",
       "time": "Time",
       "confirmTitle": "Confirm the appointment? It joins the day schedule.",
       "cancelTitle": "Cancel the appointment? The requester is told.",
@@ -285,7 +302,9 @@
         "ownDeadlineInvalid": "Enter a whole number between 0 and 720 hours.",
         "location": "Location",
         "videocall": "Video call link",
-        "create": "Create appointment type"
+        "create": "Create appointment type",
+        "combinations": "Resource combinations",
+        "combinationsHelp": "Choose an available resource combination to enable booking for this type."
       },
       "actions": {
         "archive": "Archive",

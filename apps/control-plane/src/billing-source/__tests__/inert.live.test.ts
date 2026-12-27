@@ -53,7 +53,7 @@ suite('billing-source adapter with its keys unset', () => {
     const tables = (await pool.query(ASSERTED_TABLES)).rows.map(row => row.table_name as string)
     expect(tables).toContain('entitlement_releases')
     expect(tables.length).toBeGreaterThan(1)
-    // billing_source_pull_state is a seeded singleton (its cursor row), not a record of a received event.
+    // billing_source_pull_state holds one seeded row per feed (its cursor), not a record of a received event.
     for (const table of tables) expect((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, table).toBe(0)
   })
 })

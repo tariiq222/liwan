@@ -135,7 +135,7 @@ class LiwanMembershipService(models.AbstractModel):
         administers, or an addable account that belongs to the company already. On the root path the named branch
         is not the working company, so an archived, pending or unmanaged account homed there stays ``not_found``.
         """
-        user = self._liwan_membership_env()['res.users'].search([('login', '=', login)], limit=1)
+        user = self._liwan_account_of_login(self._liwan_membership_env()['res.users'], login)
         if self._liwan_membership_reserved(user):
             raise _not_found()
         if user.company_id == company == self.env.company:
@@ -264,7 +264,7 @@ class LiwanMembershipService(models.AbstractModel):
         The administrator then adds that account as a member instead of inviting a second person. Only an account
         that a membership would accept is named; any other login keeps the plain answer.
         """
-        user = self._liwan_membership_env()['res.users'].search([('login', '=', login)], limit=1)
+        user = self._liwan_account_of_login(self._liwan_membership_env()['res.users'], login)
         if user and user.company_id != self.env.company and self._liwan_membership_addable(user):
             msg = 'account_exists'
             raise LiwanAccessRule(msg, field='login', status=409, details={'existing_account': {

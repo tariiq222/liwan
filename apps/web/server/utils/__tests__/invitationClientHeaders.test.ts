@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
-import { INVITATION_CLIENT_HEADER, invitationClientHeaders } from '../customer-commercial'
+import { CLIENT_ADDRESS_HEADER } from '../clientAddress'
+import { invitationClientHeaders } from '../customer-commercial'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -14,7 +15,7 @@ describe('invitationClientHeaders', () => {
   }
 
   it('signs the edge address in the exact form the control plane verifies', () => {
-    expect(INVITATION_CLIENT_HEADER).toBe('x-liwan-client-ip')
+    expect(CLIENT_ADDRESS_HEADER).toBe('x-liwan-client-ip')
     for (const ip of ['203.0.113.7', '2001:db8::1']) {
       const headers = headersFor(ip)
       expect(headers['x-liwan-client-ip']).toBe(ip)

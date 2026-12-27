@@ -21,12 +21,14 @@ Guard and Odoo/web listener networks must be unreachable from customers. An inte
 header secret is defense in depth, NOT a replacement for this network boundary.
 `Caddyfile` uses the pinned rate-limit module in
 `deploy/proxy/Dockerfile` (not the unmodified official Caddy image). Limits are per
-edge socket client IP. Auth is 20/min, API 300/min, public site 30/min, and Odoo/web 600/min. WS remains exempt
-from HTTP rate counting. Immutable static assets (`/_nuxt/*`, `/_i18n/*`,
+client address (an IPv6 client counts by its `/64`): the edge socket peer unless `LIWAN_TRUSTED_PROXIES` names an outer edge. Auth is 20/min, `/api/v1`
+without the session cookie 300/min, `/api/v1` with it 750 per 15 seconds, public site 30/min, Odoo/web 600/min and
+`/websocket` 120/min in a zone of its own. The other zones and their paths are listed in
+[edge-rate-limit.md](../security/edge-rate-limit.md). Immutable static assets (`/_nuxt/*`, `/_i18n/*`,
 `/fonts/*`, `/favicon.ico`, `/robots.txt`) are exempt from the `liwan_web` zone so client
 asset requests do not exhaust the interactive web budget or cause 429 white-screens for
-tenants behind a shared client IP. No trusted proxy headers are enabled. Module execution
-and real rate-limit behavior under load are NOT RUN; `caddy adapt` structure is tested.
+tenants behind a shared client IP. `deploy/test_edge_rate_limit.py` runs the real module in
+a container; rate-limit behavior under load is not measured by it.
 
 F5 rate budget (per client IP/min). Odoo's own `/web/assets/*` and `/web/static/*` are
 not served through this edge (guard admits no such route), so nothing is exempted for
@@ -41,7 +43,12 @@ loads/min = 60 loads/min. Per load: 1 probe + ~2 logo/favicon + ~10 avatars (ass
 unmeasured) -> odoo 60 (<600), image 60x12=720 (<1200). Auth unchanged.
 Reject inbound `X-Liwan-Proxy-Token` and `X-Liwan-Tenant-Revision` at edge;
 do not merely forward it. Strip forwarding headers, do not trust client proxy IPs.
-Guard itself rejects DB/session/forwarding selection headers. TLS is terminated at
+Guard itself rejects DB/session/forwarding selection headers. The edge writes the visitor
+address, `X-Liwan-Client-Ip`, on every request and refuses a client's copy. The guard refuses
+(403) any value that is not one plain IP address and any `X_Liwan_*` spelling, and passes the
+address to Nuxt on every tenant route. Odoo gets it on `/api/v1/integration/*` alone. The common
+host keeps it on its lookup, contact, demo and payment-return calls and drops it elsewhere. A
+request without it is served, except on those calls and on the integration namespace. TLS is terminated at
 edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
 
 Odoo MUST have `proxy_mode=False`, `dbfilter=^%h$`, `list_db=False`. Guard sets Odoo
@@ -58,9 +65,11 @@ Environment:
   "Shared secrets and their reach".
 - guard: `LIWAN_SESSION_KEYS` JSON map key-id → >=32-byte random secret;
   `LIWAN_SESSION_ACTIVE_KID`, `LIWAN_GUARD_PORT` (default 8080),
-  `LIWAN_GUARD_ODOO_URL`, `LIWAN_GUARD_WEB_URL`, `LIWAN_GUARD_WS_URL`
+  `LIWAN_GUARD_ODOO_URL`, `LIWAN_GUARD_WEB_URL`, `LIWAN_GUARD_WS_URL` (Odoo's evented port; the guard refuses to start
+  without it, because a socket or an export download must never fall back to an HTTP worker)
 - guard + Nuxt, optional: `LIWAN_RESTORE_REGISTRY_PATH`; guard only: `LIWAN_GUARD_RESTORE_ODOO_URL`
-  (required with the path), `LIWAN_GUARD_RESTORE_WS_URL`. See "Restore hosts".
+  and `LIWAN_GUARD_RESTORE_WS_URL` (both required with the path). See "Restore hosts".
+- guard + Nuxt + ai service, optional: `LIWAN_DEMO_REGISTRY_PATH`; guard only, optional: `LIWAN_DEMO_EXPIRED_URL`. See "Demo hosts".
 - Nuxt: `NUXT_ODOO_URL=http://guard:8080`, public WS URL empty (same-origin).
   Remove Odoo routeRules and dev WS bypass in shared only. Do not expose keyring to Nuxt.
 - control-api + control-worker (invitation acceptance): control-api has no Docker access; it hands
@@ -107,8 +116,32 @@ means Authentica whenever both variables are set.
 Template: Odoo generates and verifies the 6-digit code itself and passes it in the `otp` field of
 `send-otp`, so the approved template must accept a caller-supplied OTP and
 the Authentica application must allow SMS delivery. The call has a 3 s connect and 5 s read timeout and is made
-once; a refusal or timeout tells the user the channel is unavailable so they can pick email. At most 5 codes per
-user or per number per hour, 10 per user per day and 50 per tenant per day (SMS and email together).
+once. A failed SMS leaves email available within the existing per-user limits. Both providers share one local
+code, expiry, verification attempt count and issuance budget. Failed requests count toward the limits.
+
+### Optional Saudi SMS backup
+
+Set all three variables on serving Odoo only. Leave all three empty to disable the backup.
+Use separate credentials per environment and keep production credentials out of development and restores.
+
+| Variable | Value |
+| --- | --- |
+| `LIWAN_TWILIO_VERIFY_SERVICE_SID` | Verify service SID beginning with `VA`. Enable Custom Verification Code, six digits, SMS to Saudi Arabia and Fraud Guard. |
+| `LIWAN_TWILIO_VERIFY_API_KEY_SID` | Dedicated restricted API key SID beginning with `SK`, with permission to create Verify verifications. |
+| `LIWAN_TWILIO_VERIFY_API_KEY_SECRET` | Secret for that key. Never use the Main key or the tenant's WhatsApp credentials. |
+
+A connection outage, timeout, HTTP 408 or 5xx from Authentica permits one Twilio Verify SMS attempt to a Saudi
+mobile. So does an empty Authentica balance: after any other refusal except HTTP 422 and 429, Odoo reads the balance
+once and uses the backup only when the answer confirms zero or less. The same code can arrive twice if the primary
+accepted it before timing out, or accepted it with an unreadable answer and spent the last credit on it, because the
+balance then reads zero. A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
+limit), a refusal with a positive or unreadable balance, a certificate error or a missing primary configuration does
+not trigger a second provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS
+after acceptance.
+An operator overriding `ODOO_EGRESS_HOSTS` must include `verify.twilio.com`. After deployment, verify on a
+consenting Saudi test handset using a test environment and controlled primary failure. Check that one code works
+only once and that email remains available after a double failure within the limits. To roll back, clear all three variables and
+recreate serving Odoo with the authorized release workflow.
 
 Odoo needs an outbound HTTPS route to `api.authentica.sa:443`. The shared Compose overlay attaches `odoo` to
 internal-only networks, so this route must be provided by the operator (for example an egress proxy set as
@@ -190,7 +223,8 @@ identities/resources reserved. The control-plane must never replace a snapshot f
 untrusted input or drop tombstones. Host/enabled changes bump per-tenant revision.
 
 Readers do not cache: disable affects next request and next WS handshake after
-publication. Already running HTTP requests may finish. WS connections forcibly close
+publication. Already running HTTP requests may finish; an export download is checked every 30 seconds (see
+"Export download"). WS connections forcibly close
 within 30 seconds of handshake, bounding reauthorization delay; this is not immediate
 revocation. Revise through registry writer; writing a static file manually bypasses
 CAS/audit and is not an authorized mutation protocol.
@@ -429,6 +463,45 @@ restore config. That is a server-side invariant, not advice in a reference file.
 Not verified: no shared stack was started for this change, so serving a restored tenant end to end (DNS, TLS, guard to
 `restore-odoo`, Nuxt login) is unproven until an operator runs it with the wildcard certificate in place.
 
+## Demo hosts
+
+A demo workspace ([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)) is a throwaway tenant on the
+shared Odoo. One random 12-hex id names all of it: host `demo-<id>.<domain>`, tenant id `demo_<id>`, database and filestore
+`liwan_demo_<id>`. The control plane publishes the live ones in a third registry file, `<stateDir>/demo-registry/registry.json`
+(the tenant registry's schema, `registryRevision` always 1, so a sibling that starts or ends never drops a session).
+
+`LIWAN_DEMO_REGISTRY_PATH` names that file for guard, Nuxt and the ai service. Only a request for a demo-shaped host (in the ai
+service, a demo tenant id) reads it, and only when the tenant registry does not name that host, so nothing about it can affect a
+paying tenant:
+
+- no path configured, or the file absent: no demos;
+- a `registry.json.pending` barrier, an unreadable or malformed file, a target that is not one demo identity, or a target whose host,
+  tenant id, database or filestore a tenant or a restore target also has: `demo_registry_unavailable`, a 403 for every demo host. Nuxt
+  answers 403 too, never the 503 of an unpublished tenant registry;
+- with release routing on, a live demo host is refused (`demo_release_routes_unsupported`), like a restore host.
+
+What differs from a tenant host:
+
+- the session envelope and its cookie live 24 hours instead of one, and so does the device cookie (one day instead of 30);
+- `/demo/enter` and `POST /api/commercial/demo/enter` work over a stale session cookie, like `/login`, and the call may write the
+  device cookie. `enter` and `quote` carry the visitor address and take at most 8 KiB. Nuxt answers 404 for them, and for the pages
+  `/demo/enter` and `/demo/quote`, on any host that is not a demo workspace;
+- a `GET` or `HEAD` to a demo-shaped host that no enabled target serves goes to `LIWAN_DEMO_EXPIRED_URL` (302, exactly the configured
+  value, `no-store`, not audited). The variable unset, or not an absolute https URL (logged once as `demo_expired_url_invalid`), keeps
+  the 403 of an unknown host, as does every other method, an internal hop, a websocket upgrade and an untrusted demo registry.
+
+The demo calls (`start`, `resend`, `verify` and `status` on the common host, `enter` and `quote` on a demo host) hold a body credit of
+their own guard queue until their relay ends, so slow ones never delay a tenant's sign-in. The queue has the size of the tenants' one
+(`NUXT_ODOO_POOL_SESSION_ACTIVE` and `_QUEUED`, computed from the box profile by `deploy/odoo_sizing.py` into `sizing.env`, giving 7 and 112 on
+`e5_6ocpu_48g`, and 4 and 64 on the two small profiles and as the code default when unset). A call that finds it full, or waits 15 seconds, gets the 502
+`tenant_upstream_unavailable`.
+
+An open bus socket of a demo ends at the first recheck (30 seconds) after its target leaves the registry.
+
+A provider callback (`/api/v1/inbox/hooks/*`, `/api/v1/public/integrations/hooks/*`) has no route of its own on a demo host: the edge
+and the guard pass it as on any tenant host, to Nuxt and then to that demo's own database, where Odoo's demo fences decide what it may
+do. Once the demo ends its `POST` is refused with the 403.
+
 ## Console backups (the effect's artifact)
 
 A backup started from the console is taken by `tools/shared_saas_lifecycle/odoo_backup.py`, the lifecycle effect; the
@@ -485,24 +558,85 @@ attempt's id after a failed backup or restore, removes those directories, and on
 
 Cookie name `session_id` replaces raw SID. Value is base64url(JSON array
 `[1,kid,tenantId,registryRevision,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
-integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry,
+integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry (24 hours on a demo host),
 constant-time MAC verification, 2048-character envelope limit. Key rotation: retain
-old verification key for <=1 hour; removal revokes old sessions. Changing tenant
+old verification key for <=1 hour (24 hours while demos run); removal revokes old sessions. Changing tenant
 revision invalidates its envelopes only. Raw legacy shared sessions fail closed and
 require a cookie-clear/relogin; there is no silent migration.
 
 Cookies emitted by Odoo are reduced to `session_id`, host-only, Path=/, Secure,
 HttpOnly, SameSite=Lax, bounded Max-Age. MFA pre-session uses the same envelope.
+Odoo answers anonymous requests with a session too, so the guard seals a session of an Odoo reply only when the request
+carried an envelope that opens (Odoo's rotation can land on any such request: API, logo, export file, bus) or is
+the web server's own `POST /web/session/authenticate`, exactly that method and target. Every other Odoo reply loses its
+session cookie. A cookie Odoo clears stays a clear, and `/web/session/destroy` answers only the clear, never the fresh
+anonymous session Odoo adds. Behind the shared guard a browser without a session therefore gets one from two calls only,
+both relayed by Nuxt:
+`POST /api/auth/login` with the right password and, by design, demo entry (`POST /api/commercial/demo/enter`), which has
+no password and is bounded by its one-time link and the demo admission.
+
+The browser holds `__Host-session_id` and `__Host-liwan_device`; the guard renames exactly those two for the hops
+behind it. Any other pair whose name is one of `session_id`, `liwan_device` or their `__Host-` forms once every character
+outside `A-Z a-z 0-9 _ -` is ignored (`session_id =x`, a no-break space, quotes, a tab) is dropped, and never counts
+as a second session. Letter case is not folded: neither werkzeug nor Nuxt's parser reads `Session_ID` as the session.
+
+The dedicated edge applies the same names and the same header pattern (`x-liwan-*`, also spelled `X_Liwan_*`) but has no
+envelope: the pair holds Odoo's raw id, and Odoo authenticates it. It has no seal rule either: it hands on whatever
+session Odoo sets, anonymous ones included, with only the cookie renamed. More than one session pair answers 403 on either hop
+before a lease is taken, on every route but the integration namespace, which takes no cookie; there is no recovery route,
+because a browser holds one `__Host-session_id` at most. Its Odoo hop gets the session pair and one well-formed device
+pair, never another cookie: werkzeug reads a quoted value across `;`, so planted halves (`a="x`, `b="`) would hide the
+session. Unlike the shared guard it sends the device pair on every Odoo route except the export download. The Nuxt hop
+keeps the other cookies.
+
 Nuxt keeps envelope unchanged and forwards it only to guard. Login BFF injects
 registry DB; guard permits matching `params.db` only on private authenticate call.
-Client query/body db/database/session_id/sid selectors are rejected; non-JSON Odoo
+Client query/body db/database/session_id/sid selectors are rejected (the one exception is the top-level `session_id` of
+`POST /api/commercial/demo/status` on the common host, which names a demo request, not a session); non-JSON Odoo
 writes denied. Body limit 16 MiB; this intentionally does not support generic Odoo
 multipart routes. Reviewed API attachment JSON remains supported.
 
-Allowed Odoo surface: `/api/v1/*`, `/websocket`, private BFF
+Allowed Odoo surface: `/api/v1/*` on the private BFF hop, `/websocket`, the browser's own export download
+(below), the image shapes of [IMAGE-ROUTES.md](IMAGE-ROUTES.md), the company logo, and private BFF
 `/web/session/authenticate` and `/web/session/destroy`. Generic RPC, DB manager,
 Odoo console, raw web login, reports/mail/bus routes are denied; customer UI stays
 Nuxt. WS upgrade copies handshake + bytes in both directions and rewraps cookies.
+
+## Export download
+
+`GET` and `HEAD` of `/api/v1/admin/tenant-export/<positive id>/download` are the one API route a browser reaches on Odoo
+without Nuxt, on both edges. The file has no size limit: Nuxt buffers at most 32 MiB, and Odoo kills an HTTP worker at its time
+limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL`, the pool's `wsUrl`), never to a worker.
+
+- **The exact raw target only.** A query, an encoded or repeated slash, a dot segment, a trailing slash, other letter case, another
+  method, a request body, a request another site started (`Sec-Fetch-Site`) and the web server's trusted hop get the 403 of any
+  refused route, so no spelling reaches an Odoo worker through Nuxt.
+- **Admission is every tenant request's:** host to tenant, maintenance barrier, release lease, header cleaning. Odoo gets the
+  session cookie and no other. No session cookie answers 401; a foreign or expired envelope keeps the 403.
+- **Limits:** 4 downloads at once per guard process and 2 per tenant, with no queue. One more answers 429 with `Retry-After: 60`.
+  A `HEAD` holds a place while it runs. A browser that fetches one file in parallel ranges uses a place per range.
+- **Progress:** there is no total deadline. A download is cut after 5 minutes without progress on either side: no byte from Odoo, and
+  no byte leaving the guard towards the caller. A caller that stops in the middle of a write can last one period more. What the guard
+  sees is its own kernel taking bytes, and Linux takes more only once a good part of the send buffer has left. The lowest
+  steady speed is therefore about 15 KB/s (0.12 Mbit/s): the default buffer limit of 4 MiB in 5 minutes, calculated and not yet
+  measured on a host. A slower line may be cut.
+- **No spooling in front:** 200 and 206 carry `X-Accel-Buffering: no`. An nginx edge would otherwise store about 1 GiB of the file and
+  then stop reading until the caller caught up, which looks like a caller that left.
+- **Rechecks:** the tenant is checked again every 30 seconds. A disabled or republished tenant, a maintenance barrier or a new route
+  generation cuts the download, so a release waits at most that long for its lease.
+- **Signing out or losing the role does not stop a download that is running.** Both are decided by Odoo when the download starts and
+  hold for that one file; the next request, a resumed range included, is refused. The guard cannot ask again: it knows the session
+  only as its envelope, which expires after an hour while a large file may take longer. To stop a running download, disable
+  the tenant or put it in maintenance.
+- **A cut connection never looks complete**, and the browser may resume with `Range` and `If-Range`.
+- **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 412, 416 and 429 keep their status, and
+  anything else but 200, 206 and 304 becomes 502 `export_download_unavailable`. Nothing of Odoo's page or headers passes. A replaced
+  or expired export answers 404: download the new one. The 412 `precondition_failed` answers a resume whose `If-Match` or
+  `If-Unmodified-Since` does not fit the file published under that id: start again.
+
+`node --test deploy/shared/export-download.test.mjs` covers both guards against loopback servers. Only a host proves a real evented
+Odoo, a file of many gigabytes over a slow line through the outer edge (that this edge honours `X-Accel-Buffering`, and the lowest
+steady speed above with that host's kernel buffers), and a release during a download.
 
 ## Evidence and remaining gates
 
@@ -618,17 +752,18 @@ by a real shared deployment.
 There is no self sign-up and no public price list: the team creates every customer. Add `deploy/stack/compose.yml` after the shared overlay to
 serve the few public pages on the prospect host: the "find my workspace" page (`/find-workspace`, with the widget settings it reads at
 `POST /api/commercial/public/human-check` and its relay `POST /api/invitations/find-workspace`), the payment return page and the marketing
-site's contact form (`POST /api/commercial/public/contact`). Include that host in Caddy's `DOMAIN`
+site's contact form (`POST /api/commercial/public/contact`) and demo form
+(`POST /api/commercial/demo/{start,resend,verify,status}`, at most 8 KiB each). Include that host in Caddy's `DOMAIN`
 and set `LIWAN_PROSPECT_HOST` to the exact host in
 `NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN`. Use HTTPS. The overlay connects the
 web container to a named operator-provisioned private network
 (`LIWAN_COMMERCIAL_CONTROL_NETWORK`) that also carries the control-plane HTTPS
 ingress. Set `NUXT_CUSTOMER_COMMERCIAL_CONTROL_URL` to that ingress with a
 certificate trusted by the web container. Keep the guard and Nuxt listeners
-private. Caddy overwrites the visitor address on the routes that carry one and the guard strips browser
+private. Caddy sets the visitor address on every request and the guard strips browser
 identity headers before forwarding.
 
-The edge (`proxy`) reaches the same ingress, for the payment webhook route only, on a network of its own
+The edge (`proxy`) reaches the same ingress, for the payment webhook and the Liwan instance's calls only, on a network of its own
 (`LIWAN_CONTROL_EDGE_NETWORK`), so `proxy` and `web` share no network and the guard stays the only path between them.
 The overlay also serves the vendor console on `ADMIN_DOMAIN` (network `LIWAN_ADMIN_EDGE_NETWORK`), only to the client
 addresses in `LIWAN_ADMIN_ALLOW` (`client_ip` syntax); unset or empty answers 404 for everyone, like `LIWAN_RESTORE_ALLOW`.

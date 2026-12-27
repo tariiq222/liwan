@@ -4,7 +4,7 @@ import { chatgpt } from 'e2e/oauth/chatgpt';
 import { jevJudge } from './e2e/jev-judge.ts';
 import { jevUltrafast } from './e2e/jev-ultrafast.ts';
 import { models } from './e2e/models.ts';
-import { PERSONA_KEYS } from './e2e/personas.ts';
+import { PERSONA_KEYS, personaLogin } from './e2e/personas.ts';
 
 // Jev (TypeSafe System One) gives the assert/waitFor verdicts from the text
 // observation; extract and screenshot-only judgments fall back to
@@ -27,11 +27,15 @@ export default {
           // The runner passes the child only PATH/HOME/temp vars plus
           // command.env, so forward NUXT_* vars explicitly; unset ones keep
           // the nuxt.config.ts defaults.
-          env: Object.fromEntries(
-            Object.entries(process.env).filter(
-              ([k, v]) => k.startsWith('NUXT_') && v !== undefined,
-            ),
-          ) as Record<string, string>,
+          env: {
+            // No edge here and the runner navigates far faster than a person: raise the per-session request budget.
+            NUXT_SESSION_BUDGET_PER_MINUTE: '60000',
+            ...Object.fromEntries(
+              Object.entries(process.env).filter(
+                ([k, v]) => k.startsWith('NUXT_') && v !== undefined,
+              ),
+            ) as Record<string, string>,
+          },
           // First Nuxt dev compile can exceed the 60s default.
           startupTimeout: 180_000,
           reuseExisting: true,
@@ -53,10 +57,10 @@ export default {
       username: 'e2e_employee',
       password: process.env.E2E_USER_EMPLOYEE_PASSWORD ?? 'liwan-e2e-employee-2026',
     },
-    // Demo-company personas (PERSONAS in tools/e2e_seed.py): login e2e_<key>.
+    // Demo-company personas (PERSONAS in tools/e2e_seed.py).
     ...Object.fromEntries(
       PERSONA_KEYS.map((key) => [key, {
-        username: `e2e_${key}`,
+        username: personaLogin(key),
         password: process.env[`E2E_USER_${key.toUpperCase()}_PASSWORD`] ?? `liwan-e2e-${key}-2026`,
       }]),
     ),

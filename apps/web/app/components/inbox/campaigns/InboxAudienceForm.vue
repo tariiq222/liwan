@@ -6,7 +6,7 @@ import { useSaveInboxAudience } from '@/composables/inbox/useInboxCampaigns'
 // An audience is a saved, typed segment: contacts that carry some (or all) of the chosen tags, without the excluded tags,
 // optionally only those who wrote in the last N days. It stores no members; the counts are taken live by the server and
 // shown for a saved audience.
-const props = defineProps<{ audience?: InboxAudience; backTo: string }>()
+const props = defineProps<{ audience?: InboxAudience; backTo: string; readonly?: boolean }>()
 const emit = defineEmits<{ saved: [audience: InboxAudience] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -30,7 +30,7 @@ const saved = ref(false)
 const dirty = computed(() => !saved.value && JSON.stringify(write()) !== initial)
 const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
-const off = computed(() => !hydrated.value || isPending.value)
+const off = computed(() => !hydrated.value || isPending.value || props.readonly)
 const tagItems = computed(() => tags.data.value?.items ?? [])
 const matchItems = computed(() => (['any', 'all'] as const).map(value => ({ value, label: t(`inbox.campaigns.audiences.match.${value}`) })))
 const nameError = computed(() => attempted.value && !draft.name.trim() ? t('inbox.settings.requiredName') : undefined)
@@ -75,7 +75,7 @@ async function submit() {
       <SharedMetricTile density="compact" icon="i-lucide-users" :label="t('inbox.campaigns.audiences.contacts')" :value="props.audience.contact_count" />
       <SharedMetricTile density="compact" icon="i-lucide-send" :label="t('inbox.campaigns.audiences.reachable')" :value="props.audience.reachable_count" :hint="t('inbox.campaigns.audiences.reachableHint')" tone="success" />
     </div>
-    <div class="flex justify-end gap-2">
+    <div v-if="!props.readonly" class="flex justify-end gap-2">
       <UButton :to="props.backTo" color="neutral" variant="outline" :disabled="off" :label="t('app.cancel')" />
       <UButton type="submit" :disabled="off" :loading="isPending" :label="props.audience ? t('app.save') : t('inbox.campaigns.audiences.create')" data-testid="inbox-audience-submit" />
     </div>

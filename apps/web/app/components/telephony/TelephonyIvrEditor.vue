@@ -7,7 +7,7 @@ import { destinationDraft, type DestinationDraft, type DestinationItem } from '.
 import TelephonyIvrDiagram from './TelephonyIvrDiagram.vue'
 import TelephonyDestinationField from './TelephonyDestinationField.vue'
 
-const props = defineProps<{ modelValue: TelephonyIvrConfig; active: TelephonyIvrConfig; lines: TelephonyLine[]; hours?: TelephonyBusinessHours; prompts: TelephonyPrompt[]; extensions: DestinationItem[]; queues: DestinationItem[]; disabled: boolean; view?: 'routing' | 'simulator' }>()
+const props = defineProps<{ modelValue: TelephonyIvrConfig; active: TelephonyIvrConfig; lines: TelephonyLine[]; hours?: TelephonyBusinessHours; prompts: TelephonyPrompt[]; extensions: DestinationItem[]; queues: DestinationItem[]; disabled: boolean; readonly?: boolean; view?: 'routing' | 'simulator' }>()
 const emit = defineEmits<{ 'update:modelValue': [value: TelephonyIvrConfig]; preview: [id: number]; routing: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -167,7 +167,7 @@ const simulation = computed(() => {
     <SharedRecordSection v-if="view !== 'simulator'" variant="panel">
       <div class="mb-4 flex min-w-0 flex-wrap items-end justify-between gap-2">
         <UFormField v-if="fullGraph.nodes.length" class="w-64 max-w-full" name="ivr-graph-scope" :label="t('telephony.ivr.graphScope')"><USelect :model-value="graphTarget" :items="graphItems" class="w-full" :disabled="!hydrated" data-testid="ivr-route-picker" @update:model-value="chooseTarget(String($event))" /></UFormField>
-        <UButton type="button" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('telephony.ivr.addMenu')" :disabled="locked || modelValue.menus.length >= 32" data-testid="ivr-add-menu" @click="addMenu" />
+        <UButton v-if="!readonly" type="button" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('telephony.ivr.addMenu')" :disabled="locked || modelValue.menus.length >= 32" data-testid="ivr-add-menu" @click="addMenu" />
       </div>
       <nav v-if="menuTrail.length" class="mb-4 flex flex-wrap items-center gap-2" :aria-label="t('telephony.ivr.menuTrail')">
         <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-right" class="ltr:[&_svg]:rotate-180" :label="t('telephony.ivr.previousMenu')" :disabled="!hydrated" data-testid="ivr-menu-back" @click="backMenu" />
@@ -185,19 +185,19 @@ const simulation = computed(() => {
               <UFormField name="ivr-binding" :label="t('telephony.ivr.menuForNumber')"><USelect :model-value="binding" :items="menuItems" class="w-full" :disabled="locked" data-testid="ivr-binding" @update:model-value="bind(String($event))" /></UFormField>
               <p class="text-xs text-muted">{{ t('telephony.ivr.directHint') }}</p>
               <p class="text-sm">{{ t(did?.followBusinessHours ? 'telephony.ivr.followsHours' : 'telephony.ivr.alwaysOpen') }}</p>
-              <UButton :to="`/settings/apps/telephony/lines/${node.lineId}/edit`" color="neutral" variant="link" :label="t('telephony.ivr.editNumber')" />
+              <UButton v-if="!readonly" :to="`/settings/apps/telephony/lines/${node.lineId}/edit`" color="neutral" variant="link" :label="t('telephony.ivr.editNumber')" />
             </template>
             <template v-else-if="node?.kind === 'hours' || node?.kind === 'closed'">
               <p class="text-sm text-muted">{{ t('telephony.ivr.hoursHint', { timezone: hours?.timezone ? isolate(hours.timezone) : '' }) }}</p>
               <UFormField v-if="node.kind === 'closed'" name="closed-prompt" :label="t('telephony.ivr.closedPrompt')"><USelect :model-value="modelValue.closedPromptId ?? 0" :items="[{ value: 0, label: t('telephony.ivr.noPrompt') }, ...promptItems]" class="w-full" :disabled="locked" @update:model-value="setClosedPrompt(Number($event))" /></UFormField>
               <p v-if="node.kind === 'closed'" class="text-sm">{{ destinationLabel(node.destination) }}</p>
-              <UButton v-if="node.kind === 'closed' && modelValue.closedPromptId" type="button" color="neutral" variant="outline" icon="i-lucide-play" :label="t('telephony.ivr.prompts.listen')" :disabled="locked" @click="emit('preview', modelValue.closedPromptId!)" />
-              <UButton to="/settings/apps/telephony#businessHours" color="neutral" variant="link" :label="t('telephony.ivr.editHours')" />
+              <UButton v-if="node.kind === 'closed' && modelValue.closedPromptId" type="button" color="neutral" variant="outline" icon="i-lucide-play" :label="t('telephony.ivr.prompts.listen')" :disabled="!hydrated" @click="emit('preview', modelValue.closedPromptId!)" />
+              <UButton v-if="!readonly" to="/settings/apps/telephony#businessHours" color="neutral" variant="link" :label="t('telephony.ivr.editHours')" />
             </template>
             <template v-else-if="menu">
               <UFormField name="ivr-menu-name" :label="t('telephony.ivr.menuName')"><UInput :model-value="menu.name" :maxlength="80" class="w-full" :disabled="locked" @update:model-value="patchMenu({ name: String($event) })" /></UFormField>
               <UFormField name="ivr-prompt" :label="t('telephony.ivr.welcomePrompt')"><USelect :model-value="menu.promptId || undefined" :items="promptItems" :placeholder="t('telephony.ivr.choosePrompt')" class="w-full" :disabled="locked" @update:model-value="patchMenu({ promptId: Number($event) })" /></UFormField>
-              <UButton v-if="menu.promptId" type="button" color="neutral" variant="outline" icon="i-lucide-play" :label="t('telephony.ivr.prompts.listen')" :disabled="locked" @click="emit('preview', menu.promptId)" />
+              <UButton v-if="menu.promptId" type="button" color="neutral" variant="outline" icon="i-lucide-play" :label="t('telephony.ivr.prompts.listen')" :disabled="!hydrated" @click="emit('preview', menu.promptId)" />
               <div class="grid grid-cols-2 gap-2">
                 <UFormField name="ivr-timeout" :label="t('telephony.ivr.timeout')"><UInput :model-value="menu.timeoutSeconds" type="number" dir="ltr" :min="2" :max="30" class="w-full" :disabled="locked" @update:model-value="patchMenu({ timeoutSeconds: Number($event) })" /></UFormField>
                 <UFormField name="ivr-attempts" :label="t('telephony.ivr.attempts')"><UInput :model-value="menu.attempts" type="number" dir="ltr" :min="1" :max="3" class="w-full" :disabled="locked" @update:model-value="patchMenu({ attempts: Number($event) })" /></UFormField>
@@ -211,13 +211,13 @@ const simulation = computed(() => {
                 </template>
                 <UFormField v-else-if="option.destination.type === 'extension'" :name="`ivr-option-${index}-extension`" :label="t('telephony.destination.extension')"><USelect :model-value="String(option.destination.extensionId || '')" :items="extensions" class="w-full" :disabled="locked" :data-testid="`ivr-option-extension-${index}`" @update:model-value="editOption(index, { destination: { type: 'extension', extensionId: Number($event) } })" /></UFormField>
                 <UFormField v-else :name="`ivr-option-${index}-queue`" :label="t('telephony.destination.queue')"><USelect :model-value="String(option.destination.queueId || '')" :items="queues" class="w-full" :disabled="locked" :data-testid="`ivr-option-queue-${index}`" @update:model-value="editOption(index, { destination: { type: 'queue', queueId: Number($event) } })" /></UFormField>
-                <UButton type="button" color="error" variant="ghost" :label="t('telephony.ivr.removeOption')" :disabled="locked || menu.options.length <= 1" @click="patchMenu({ options: menu.options.filter((_, position) => position !== index) })" />
+                <UButton v-if="!readonly" type="button" color="error" variant="ghost" :label="t('telephony.ivr.removeOption')" :disabled="locked || menu.options.length <= 1" @click="patchMenu({ options: menu.options.filter((_, position) => position !== index) })" />
               </SharedSubCard>
-              <UButton type="button" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('telephony.ivr.addOption')" :disabled="locked || menu.options.length >= 10" data-testid="ivr-add-option" @click="addOption" />
+              <UButton v-if="!readonly" type="button" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('telephony.ivr.addOption')" :disabled="locked || menu.options.length >= 10" data-testid="ivr-add-option" @click="addOption" />
               <TelephonyDestinationField :model-value="asDraft(menu.fallback)" :types="queues.length ? ['extension', 'queue', 'hangup'] : ['extension', 'hangup']" :extensions="extensions" :queues="queues" :label="t('telephony.ivr.fallback')" name="ivr-fallback" :disabled="locked" @update:model-value="patchMenu({ fallback: asDestination($event) })" />
               <p class="text-xs text-muted">{{ t('telephony.ivr.fallbackHint') }}</p>
               <template v-if="protectedMenu"><p class="text-xs text-muted">{{ t('telephony.ivr.menuInUse') }}</p><ul class="list-inside list-disc text-xs text-muted"><li v-for="number in menuReferences" :key="number" dir="ltr">{{ number }}</li><li v-for="key in submenuReferences" :key="key">{{ modelValue.menus.find(item => item.key === key)?.name ?? active.menus.find(item => item.key === key)?.name }}</li></ul></template>
-              <UButton type="button" color="error" variant="outline" :label="t('telephony.ivr.removeMenu')" :disabled="locked || protectedMenu" data-testid="ivr-remove-menu" @click="removeMenu" />
+              <UButton v-if="!readonly" type="button" color="error" variant="outline" :label="t('telephony.ivr.removeMenu')" :disabled="locked || protectedMenu" data-testid="ivr-remove-menu" @click="removeMenu" />
             </template>
           </div>
         </SharedSubCard>

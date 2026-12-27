@@ -1,9 +1,9 @@
 import { requestSharedJobAbandon, isAbandonableOperation, UnsupportedAbandonOperation } from '../shared/job-abandon.js'
 import { requireJobRequestAuthority } from '../shared/job-store.js'
+import { findOperation } from '../shared/operation-target.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
 import { transaction } from '../db.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
-import { findOperation } from './operation-support.js'
 
 /**
  * `operation-cancel <operation-id> --confirm <operation-id> --reason ...`: closes a stuck shared job as failed

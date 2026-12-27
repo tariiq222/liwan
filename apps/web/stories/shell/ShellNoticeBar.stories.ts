@@ -7,7 +7,7 @@ const meta = {
   component: ShellNoticeBar,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/layouts/default.vue:103', 'الإشعار الواحد للاشتراك أعلى المحتوى: يختاره useShellNotice، وهذا المكوّن يرسم نصه وزره الواحد وإغلاقه إن سمح به.'),
+    ...storyContext('apps/web/app/layouts/default.vue:103', 'الإشعار الواحد أعلى المحتوى، للاشتراك أو للتجربة: يختاره useShellNotice، وهذا المكوّن يرسم نصه وزره الواحد وإغلاقه إن سمح به.'),
   },
 } satisfies Meta<typeof ShellNoticeBar>
 
@@ -27,6 +27,15 @@ export const PaymentSuspendedMember: Story = {
   name: 'تعليق لعدم السداد لعضو بلا صلاحية الاشتراك',
   args: {
     notice: { key: 'payment_suspended', severity: 'error', params: {}, dismissible: false, messageKey: 'subscription.notice.paymentSuspended.member' },
+  },
+}
+export const TrialEndingVendorSupport: Story = {
+  name: 'اقتراب نهاية التجربة لحساب دعم المورّد',
+  args: {
+    notice: {
+      key: 'trial_ending', level: 'early', severity: 'info', params: { days: 6 }, messageKey: 'subscription.notice.support.trialEnding',
+      action: { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' }, dismissible: { hours: 24 },
+    },
   },
 }
 export const TrialEnding: Story = {
@@ -62,6 +71,24 @@ export const WorkspaceDeletionHold: Story = {
     notice: {
       key: 'workspace_deletion', level: 'hold', severity: 'error', params: { date: '2027-02-14' }, messageKey: 'subscription.notice.workspaceDeletion.hold',
       action: { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }, dismissible: false,
+    },
+  },
+}
+export const DemoActive: Story = {
+  name: 'تجربة جارية بالوقت المتبقي',
+  args: {
+    notice: {
+      key: 'demo_active', severity: 'info', params: { time: '23:45' }, messageKey: 'demo.notice.active',
+      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
+    },
+  },
+}
+export const DemoActiveReadOnlyApplication: Story = {
+  name: 'تجربة على وشك الانتهاء في تطبيق معروض للقراءة',
+  args: {
+    notice: {
+      key: 'demo_active', severity: 'warning', params: { time: '01:20' }, messageKey: 'demo.notice.activeReadOnly',
+      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
     },
   },
 }

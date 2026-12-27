@@ -5,3 +5,6 @@ UPDATE payment_provider
         liwan_paymob_api_key_enc = NULL,
         liwan_moyasar_secret_key_enc = NULL,
         liwan_moyasar_webhook_secret_enc = NULL;
+
+-- a link a customer holds must open nothing in a neutralized copy
+DELETE FROM liwan_payments_statement;

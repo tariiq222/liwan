@@ -823,6 +823,18 @@ class TestCommandLine(unittest.TestCase):
         self.assertNotIn(SMTP_SECRET, stdout)
         self.assertNotIn(BOT_SECRET, stdout)
 
+    def test_the_report_of_a_delivered_alert_survives_an_output_that_is_not_utf8(self):
+        for encoding in ('ascii', 'iso8859-1'):
+            with self.subTest(encoding):
+                printed = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+                with contextlib.redirect_stdout(printed):
+                    code = alerts.main(['check_failed', '--check', 'kept_copies', '--target', 'staging', '--reason', 'r'], env=full_environment(),
+                                       transports=Transports(email=FakeTransport(), telegram=FakeTransport()), now=NOW)
+                printed.flush()
+                report = printed.buffer.getvalue().decode(encoding)
+                self.assertEqual((code, report.count('"delivered": true')), (alerts.EXIT_OK, 2))
+                self.assertIn(AlertEvent.CHECK_FAILED.value.title, json.loads(report)['subject'])
+
     def test_an_undelivered_alert_exits_non_zero_and_names_the_channel(self):
         code, stdout, stderr = self.run_main(
             ['restore_drill_failed', '--database', TENANT_DATABASE, '--reason', 'verify exited 1'],

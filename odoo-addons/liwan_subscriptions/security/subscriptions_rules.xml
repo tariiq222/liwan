@@ -31,4 +31,17 @@
         <field name="model_id" ref="model_liwan_subscription_notice"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <!-- The machine identity of the integration keys reads the customers of the subscriptions its key may pull, whose
+         profile the snapshot carries, and no other contact. A group rule: what another application opens to the same
+         identity adds to it, and the company rule of contacts still applies on top. -->
+    <record id="rule_res_partner_subscriptions_integration_key" model="ir.rule">
+        <field name="name">liwan Subscriptions: the integration key reads the customers of its subscriptions</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
+        <field name="domain_force">[('liwan_subscription_ids.company_id', 'in', company_ids)]</field>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+    </record>
 </odoo>

@@ -4,6 +4,16 @@ from odoo import fields, models
 from .gated import GatedMixin
 
 SETTLEMENTS = ('paid', 'manual', 'free')
+# The automatic charge of a renewal (``subscription_autocharge.py``); a charge that is not a candidate has no state.
+AUTOCHARGE_STATES = DUE, REQUESTED, PENDING, PAID, FAILED, UNKNOWN, SKIPPED = (
+    'due', 'requested', 'pending', 'paid', 'failed', 'unknown', 'skipped',
+)
+# Why one did not end paid: the refusals of ``liwan.payments.service``, the ends of its attempt, and the invoice that is gone.
+AUTOCHARGE_REASONS = (
+    'no_card', 'not_supported', 'not_payable', 'already_paid', 'token_other_owner',
+    'declined', 'authentication_required', 'gateway_refused', 'not_resent', 'key_replaced',
+    'invoice_missing',
+)
 
 
 class LiwanSubscriptionCharge(GatedMixin, models.Model):
@@ -30,6 +40,9 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
     refunded_on = fields.Date()
     # The payment arrived after the subscription had ended, so it paid for nothing delivered and may be refunded.
     paid_on_ended = fields.Boolean()
+    autocharge_state = fields.Selection([(state, state) for state in AUTOCHARGE_STATES], index='btree_not_null')
+    autocharge_reason = fields.Selection([(reason, reason) for reason in AUTOCHARGE_REASONS])
+    autocharge_tx_id = fields.Many2one('payment.transaction', ondelete='set null', index='btree_not_null')
     line_ids = fields.One2many('liwan.subscription.charge.line', 'charge_id')
 
     _sequence_once = models.Constraint('UNIQUE(subscription_id, sequence)', 'a charge number appears once in a subscription')

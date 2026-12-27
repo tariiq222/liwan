@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import type { CrmSettings } from '@liwan/contracts'
 import { useCrmSettingsCard } from '@/composables/crm/useCrmSettingsCard'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
 const props = defineProps<{ settings: CrmSettings; canEdit: boolean; reloadSettings: () => Promise<CrmSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+const editable = computed(() => props.canEdit && !supportLocked.value)
 const { draft, state, save, revert, reload } = useCrmSettingsCard({
   settings: () => props.settings,
   read: ({ discount_allowed, discount_max_percent, price_above_list }) => ({ discount_allowed, discount_max_percent, price_above_list }),
@@ -17,11 +20,11 @@ const aboveListItems = computed(() => [
   { value: 'managers', label: t('crm.settings.pricing.aboveManagers') },
   { value: 'everyone', label: t('crm.settings.pricing.aboveEveryone') },
 ])
-const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
+const locked = computed(() => !hydrated.value || !editable.value || state.value.saving || state.value.reloading)
 </script>
 
 <template>
-  <SharedSettingsCard id="pricing" v-bind="state" :title="t('crm.settings.pricing.title')" :description="t('crm.settings.pricing.hint')" :can-edit="canEdit" @save="save" @revert="revert" @reload="reload">
+  <SharedSettingsCard id="pricing" v-bind="state" :title="t('crm.settings.pricing.title')" :description="supportReason ?? t('crm.settings.pricing.hint')" :can-edit="editable" @save="save" @revert="revert" @reload="reload">
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField :label="t('crm.settings.pricing.discountAllowed')" name="discount-allowed" :help="t('crm.settings.pricing.discountAllowedHint')">
         <div class="flex min-h-(--liwan-control-h) items-center">

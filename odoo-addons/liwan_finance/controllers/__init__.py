@@ -22,6 +22,7 @@ from . import (
     finance_entries,
     finance_fiscal_positions,
     finance_fx_revaluation,
+    finance_invoice_send,
     finance_invoices,
     finance_journals,
     finance_lookups,
@@ -39,4 +40,5 @@ from . import (
     finance_taxes,
     finance_zakat,
     finance_zatca,
+    integration,
 )

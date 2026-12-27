@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import time
@@ -28,7 +29,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     parse_gateway_name,
 )
 from pbx_agent.hours import BusinessHoursRow  # noqa: E402
-from pbx_agent.object_storage import ObjectStorageError  # noqa: E402
+from pbx_agent.object_storage import ObjectRefusedError, ObjectStorageError  # noqa: E402
 from pbx_agent.settings import Settings  # noqa: E402
 from pbx_agent.tenants import RecordingBucketConfig, TenantConfig, TenantRegistry  # noqa: E402
 
@@ -647,6 +648,7 @@ class FakeObjectStore:
 
     def __init__(self, *, fail_on: set[str] | None = None, chunk_size: int = 8) -> None:
         self.fail_on: set[str] = set(fail_on or ())
+        self.refused: set[str] = set()
         self._chunk_size = chunk_size
         self.objects: dict[tuple[str, str, str], bytes] = {}
         self.calls: list[dict[str, str]] = []
@@ -704,7 +706,12 @@ class FakeObjectStore:
     def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
         self._record("delete", bucket_cfg, call_id)
         self._check_fail("delete", bucket_cfg)
+        if call_id in self.refused:
+            raise ObjectRefusedError("simulated object under a retention lock")
         return self.objects.pop(self._key(bucket_cfg, call_id), None) is not None
+
+    def deletions(self) -> contextlib.AbstractContextManager[FakeObjectStore]:
+        return contextlib.nullcontext(self)
 
 
 def make_bucket(

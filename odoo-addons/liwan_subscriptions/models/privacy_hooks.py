@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
-from . import gate
+from . import gate, revision_hold
 from odoo.addons.liwan_customers.models.privacy_hooks import (
     ACTION_RETAIN,
     refuse_incomplete,
@@ -10,8 +10,8 @@ from odoo.addons.liwan_customers.models.privacy_hooks import (
 OWNER = 'liwan_subscriptions'
 KEY = 'subscriptions'
 EXPORT_HEADER = (
-    'id', 'reference', 'customer_id', 'status', 'cycle', 'external_ref', 'admin_name', 'admin_login', 'founding_ends_on',
-    'paid_until', 'ended_on', 'created',
+    'id', 'reference', 'customer_id', 'status', 'cycle', 'external_ref', 'admin_name', 'admin_login', 'workspace_slug',
+    'founding_ends_on', 'paid_until', 'ended_on', 'created',
 )
 
 
@@ -20,10 +20,10 @@ def subscription_domain(partners):
 
 
 class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
-    """What Subscriptions holds about a customer: its subscriptions, with the administrator's name and login.
+    """What Subscriptions holds about a customer: its subscriptions, with the administrator's name and login and the chosen address.
 
     An erase is refused (409 ``erase_incomplete``) while a customer has a live subscription, and for the ended ones it
-    clears the administrator's name and login and keeps the record, its charges and its log: they are billing records.
+    clears those three and keeps the record, its charges and its log: they are billing records.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -52,7 +52,7 @@ class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
                     [
                         subscription.id, subscription.reference, subscription.partner_id.id, subscription.status,
                         subscription.cycle, subscription.external_ref or None, subscription.admin_name,
-                        subscription.admin_login, subscription.founding_ends_on, subscription.paid_until or None,
+                        subscription.admin_login, subscription.workspace_slug or None, subscription.founding_ends_on, subscription.paid_until or None,
                         subscription.ended_on or None, subscription.create_date,
                     ]
                     for subscription in self._liwan_subscriptions_of(partners)
@@ -74,9 +74,24 @@ class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
             refuse_incomplete([{'key': KEY, 'owner': OWNER, 'reason': 'live_subscription'}])
         if subscriptions and not subscriptions.has_access('write'):
             refuse_incomplete([{'key': KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
-        counts = super()._liwan_subject_erase(partners)
-        with gate.opened('liwan.subscription', subscriptions.ids):
-            for subscription in subscriptions:
-                subscription.write({'admin_name': f'Erased {subscription.id}', 'admin_login': f'erased-{subscription.id}'})
+        # The customer is anonymised in several writes and the administrator last: no event may carry what is half erased.
+        with revision_hold.held(self.env):
+            counts = super()._liwan_subject_erase(partners)
+            with gate.opened('liwan.subscription', subscriptions.ids):
+                for subscription in subscriptions:
+                    subscription.write({
+                        'admin_name': f'Erased {subscription.id}', 'admin_login': f'erased-{subscription.id}', 'workspace_slug': False,
+                    })
         counts[KEY] = len(subscriptions)
         return counts
+
+
+class LiwanSubscriptionsPrivacyService(models.AbstractModel):
+    _inherit = 'liwan.customers.privacy.service'
+
+    @api.model
+    def _liwan_erase(self, customer_id, token, confirmation, reason, received_on=None):
+        """The hold around the whole erase, so it also covers what a hook outside this application's writes to the
+        customer, whatever its place in the chain of hooks."""
+        with revision_hold.held(self.env):
+            return super()._liwan_erase(customer_id, token, confirmation, reason, received_on=received_on)

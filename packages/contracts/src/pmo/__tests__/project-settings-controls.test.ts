@@ -77,8 +77,15 @@ describe('project settings controls contracts', () => {
     expect(ProjectCreateDefaultsSchema.parse({
       require_manager_on_create: true,
       require_end_date_on_create: true,
+      default_completion_approval: 'none',
       default_manager_id: 2,
     }).default_manager_id).toBe(2)
+    expect(ProjectCreateDefaultsSchema.parse({
+      require_manager_on_create: true,
+      require_end_date_on_create: true,
+      default_completion_approval: 'project_manager',
+      default_manager_id: null,
+    }).default_manager_id).toBeNull()
     expect(ProjectCreateSchema.parse({ name: 'P', date_end: '2030-01-01' }).date_end).toBe('2030-01-01')
     expect(() => ProjectCreateSchema.parse({ name: 'P', extra: true })).toThrow()
   })

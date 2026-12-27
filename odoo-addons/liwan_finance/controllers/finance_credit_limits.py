@@ -35,15 +35,13 @@ def _can_manage_partner_credit_limit():
 
 
 def _can_read_open_cheques():
-    """``open_cheque_amount`` covers the root company and all its branches, so only a holder of ``finance.payments.read``
-    in the root company itself (a member of it) sees it: the root's grant is read from the root's own session, as
-    ``_liwan_can_manage`` reads the parent's."""
-    root = request.env.company.root_id
-    if root not in request.env.user.company_ids:
-        return False
-    return bool(request.env['liwan.access.service'].with_company(root)._liwan_has_capability(
-        request.env.user, PAYMENTS_READ, company=root,
-    ))
+    """``open_cheque_amount`` covers the root company and all its branches, so only a holder of ``finance.payments.read`` in
+    the root company and in every active branch sees it. Anyone else gets no figure: a sum of some companies would pass for
+    the whole exposure and make the customer look safer than the credit check finds it. The amount includes the cheques of
+    archived branches, where nobody can hold a right: the exposure is one net."""
+    return request.env['liwan.access.service']._liwan_holds_in_every_branch(
+        lambda access, company: access._liwan_has_capability(access.env.user, PAYMENTS_READ, company=company),
+    )
 
 
 def _dump(partner, can_manage):

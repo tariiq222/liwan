@@ -18,7 +18,8 @@ source "$(dirname "$0")/runtime-tenancy.sh"
 # Seconds a child gets to exit after SIGTERM before the stop is reported as timed out
 # (nothing is ever killed). The variable exists so tests and operators can shorten it.
 STOP_SECONDS="${LIWAN_STOP_SECONDS:-30}"
-[[ "$STOP_SECONDS" =~ ^[1-9][0-9]*$ ]] || { printf 'LIWAN_STOP_SECONDS must be a positive integer.\n' >&2; exit 2; }
+# Each pattern check runs in a subshell: LC_ALL=C makes its ranges ASCII only without reaching ps, node or psql.
+( LC_ALL=C; [[ "$STOP_SECONDS" =~ ^[1-9][0-9]*$ ]] ) || { printf 'LIWAN_STOP_SECONDS must be a positive integer.\n' >&2; exit 2; }
 # A shared-worker stop waits for the scheduled mail in flight, which ends within
 # SCHEDULED_MAIL_SEND_TIMEOUT_MS (apps/control-plane/src/commercial/mail-adapter.ts, 60 s);
 # the scheduler starts no further message after SIGTERM. A deployment test keeps both equal.
@@ -61,14 +62,14 @@ close_lock_descriptors() {
 valid() {
  local n="$1" pid start actual command gen
  [[ -f "$state/$n.pid" && -f "$state/$n.start" ]] || return 1
- pid="$(<"$state/$n.pid")"; start="$(<"$state/$n.start")"; start="$(printf '%s' "$start" | xargs)"; [[ "$pid" =~ ^[0-9]+$ && -n "$start" ]] || return 1
+ pid="$(<"$state/$n.pid")"; start="$(<"$state/$n.start")"; start="$(printf '%s' "$start" | xargs)"; ( LC_ALL=C; [[ "$pid" =~ ^[0-9]+$ && -n "$start" ]] ) || return 1
  actual="$(proc_start "$pid")"; [[ "$actual" == "$start" ]] || return 1
  command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
  if [[ "$n" == runtime ]]; then runtime_command_ok "$command" || return 1
  else
    command_matches "$n" "$command" || return 1
    [[ -f "$state/$n.generation" && -f "$state/generation" ]] || return 1
-   gen="$(<"$state/$n.generation")"; [[ "$gen" == "$(<"$state/generation")" && "$gen" =~ ^[a-f0-9]{32}$ ]] || return 1
+   gen="$(<"$state/$n.generation")"; ( LC_ALL=C; [[ "$gen" == "$(<"$state/generation")" && "$gen" =~ ^[a-f0-9]{32}$ ]] ) || return 1
  fi
 }
 start_one() {
@@ -132,7 +133,7 @@ prevalidate_owners() {
  if [[ -f "$state/shared-worker.pid" || -f "$state/shared-worker.start" || -f "$state/shared-worker.generation" ]]; then names="$names shared-worker"; fi
  [[ -f "$state/generation" && -f "$state/api.generation" && -f "$state/worker.generation" ]] || { printf 'Generation records are incomplete; refusing partial stop.\n' >&2; return 1; }
  gen="$(<"$state/generation")"
- [[ "$gen" =~ ^[a-f0-9]{32}$ && "$(<"$state/api.generation")" == "$gen" && "$(<"$state/worker.generation")" == "$gen" ]] || { printf 'Generation records are incoherent; refusing partial stop.\n' >&2; return 1; }
+ ( LC_ALL=C; [[ "$gen" =~ ^[a-f0-9]{32}$ && "$(<"$state/api.generation")" == "$gen" && "$(<"$state/worker.generation")" == "$gen" ]] ) || { printf 'Generation records are incoherent; refusing partial stop.\n' >&2; return 1; }
  if [[ "$names" == *shared-worker* ]]; then
   [[ -f "$state/shared-worker.generation" && "$(<"$state/shared-worker.generation")" == "$gen" ]] || { printf 'Generation records are incoherent; refusing partial stop.\n' >&2; return 1; }
  fi
@@ -142,7 +143,7 @@ prevalidate_owners() {
    printf -v "OWNER_STATE_${n//-/_}" '%s' live
   else
    pid="$(<"$state/$n.pid")"
-   if [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$(owner_absent "$pid")" == absent ]]; then
+   if ( LC_ALL=C; [[ "$pid" =~ ^[0-9]+$ ]] ) && [[ "$(owner_absent "$pid")" == absent ]]; then
     printf -v "OWNER_STATE_${n//-/_}" '%s' dead
    else
     printf 'Owner %s is neither exactly owned nor provably gone; refusing signal.\n' "$n" >&2

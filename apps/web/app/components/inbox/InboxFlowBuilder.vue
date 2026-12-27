@@ -25,6 +25,11 @@ const dirty = computed(() => !props.readonly && JSON.stringify(flowWriteCandidat
 const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string; status?: number } | null>(null)
 const off = computed(() => !hydrated.value || isPending.value || !!props.readonly)
+// Why the form itself takes no edit. A draft locked only for the viewer (no right, or a read-only inbox) claims nothing.
+const readonlyReason = computed(() => {
+  if (!props.flow.supported) return t('inbox.flows.externalDescription')
+  return props.flow.editable ? undefined : t('inbox.flows.readonlyDescription')
+})
 const activeScreen = ref(0)
 
 const validation = computed(() => validateFlowDraft(draft))
@@ -75,7 +80,7 @@ defineExpose({ draft, submit, dirty, problems, validation, serverError, addScree
     <SharedUnsavedChanges :dirty="dirty" />
     <div class="min-w-0 space-y-(--liwan-gap-section)">
       <UAlert v-if="serverError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="serverError.status === 502 ? t('inbox.flows.metaUnreachableTitle') : t('inbox.flows.serverError')" :description="serverError.message" data-testid="inbox-flow-server-error" />
-      <UAlert v-if="props.readonly" color="info" variant="subtle" icon="i-lucide-lock" :title="t('inbox.flows.readonlyTitle')" :description="props.flow.supported ? t('inbox.flows.readonlyDescription') : t('inbox.flows.externalDescription')" data-testid="inbox-flow-readonly" />
+      <UAlert v-if="props.readonly" color="info" variant="subtle" icon="i-lucide-lock" :title="t('inbox.flows.readonlyTitle')" :description="readonlyReason" data-testid="inbox-flow-readonly" />
       <UAlert v-if="props.flow.version_warning" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('inbox.flows.versionWarning')" :description="props.flow.version_warning" data-testid="inbox-flow-version-warning" />
       <UAlert v-if="props.flow.validation_errors.length" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.flows.meta.title', { n: props.flow.validation_errors.length })" :description="t('inbox.flows.meta.hint')" data-testid="inbox-flow-meta-errors">
         <template v-if="meta.loose.length" #description>

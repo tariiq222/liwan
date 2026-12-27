@@ -44,10 +44,16 @@ export function useShellNavigation(identity: MaybeRefOrGetter<AccessIdentity>) {
  * A link is active on its `within` prefix, only on its own path when `exact`, else by `isContextPathActive`. A link
  * that scrolls to a card of its page (a hash target) is active there while that card is `activePart`.
  */
-export function isContextLinkActive(path: string, link: Pick<ShellContextLink, 'to' | 'exact' | 'within'>, activePart: string | null = null): boolean {
+export function isContextLinkActive(
+  path: string,
+  link: Pick<ShellContextLink, 'to' | 'exact' | 'within' | 'withinPaths' | 'excludeWithin'>,
+  activePart: string | null = null,
+): boolean {
   const anchor = anchorOf(link)
   const target = typeof link.to === 'string' ? link.to : link.to.path ?? ''
   if (anchor !== null) return (link.within !== undefined && isNavPathActive(path, link.within)) || ((path.replace(/\/+$/, '') || '/') === target && anchor === activePart)
+  if (link.excludeWithin?.some(prefix => isNavPathActive(path, prefix))) return false
+  if (link.withinPaths?.length) return link.withinPaths.some(prefix => isNavPathActive(path, prefix))
   if (link.within) return isNavPathActive(path, link.within)
   return link.exact ? (path.replace(/\/+$/, '') || '/') === target : isContextPathActive(path, link.to)
 }

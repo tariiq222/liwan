@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { EXPORT_POLL_MS, exportErrorKey, exportFailureKey, exportProgress, exportWaiting, exportInProgress, exportRefreshDelay, exportRowsTotal, exportStateTone, isBranchIdentity } from '../tenantExport'
+import ar from '../../../i18n/locales/ar/settings.json'
+import en from '../../../i18n/locales/en/settings.json'
+import { EXPORT_POLL_MS, exportDownloadErrorKey, exportErrorKey, exportFailureKey, exportProgress, exportWaiting, exportInProgress, exportRefreshDelay, exportRowsTotal, exportStateTone, isBranchIdentity } from '../tenantExport'
 
 describe('tenant export helpers', () => {
   it('polls only while a job is queued or running, and never faster than every 15 seconds', () => {
@@ -29,6 +31,12 @@ describe('tenant export helpers', () => {
     expect(exportErrorKey({ status: 403, code: 'forbidden' })).toBe('forbidden')
     expect(exportErrorKey({ status: 500, code: 'http_error' })).toBe('failed')
     expect(exportErrorKey(undefined)).toBe('failed')
+  })
+  it('explains a refused download by its status, never as the wait for a new export', () => {
+    const keys = [401, 403, 404, 429, 502, 0].map(status => exportDownloadErrorKey({ status, code: 'http_error' }))
+    expect(keys).toEqual(['signedOut', 'forbidden', 'fileGone', 'tooManyDownloads', 'failed', 'failed'])
+    expect(exportDownloadErrorKey(undefined)).toBe('failed')
+    for (const errors of [ar.settings.tenantExport.errors, en.settings.tenantExport.errors]) for (const key of keys) expect(errors[key]).toBeTruthy()
   })
   it('shows progress, the cooldown and the failure code without relying on new fields', () => {
     expect(exportProgress({ steps_done: 1, steps_total: 4 })).toBe(25)

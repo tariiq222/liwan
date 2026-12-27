@@ -6,9 +6,12 @@ from .gated import GatedMixin
 
 LOG_KINDS = (
     'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
-    'void', 'refund', 'invoice', 'alert',
+    'void', 'refund', 'invoice', 'alert', 'refund_due', 'delivery',
 )
 TRIGGERS = ('seller', 'timer', 'invoice_paid', 'system')
+# The detail of a ``payment`` row of money that arrived after the end and went to a period that was served: nothing of it was
+# owed back then, but an accountant may take it off that period, so the hourly run looks again (``_liwan_restore_late_marks``).
+SERVED_PERIOD_PAID = 'payment of a served period after the end'
 
 
 class LiwanSubscriptionLog(GatedMixin, models.Model):

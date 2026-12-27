@@ -119,6 +119,9 @@ class HrEmployeeController(http.Controller):
         q = args.get('q')
         department_id = args.get('department_id')
         archived_param = args.get('archived')
+        managers_param = args.get('managers')
+        if managers_param not in (None, '1'):
+            raise ApiError(422, 'invalid', "managers must be '1'", field='managers')
         if archived_param not in (None, '0', 'false', '1', 'true'):
             raise ApiError(422, 'invalid', "archived must be '0', 'false', '1' or 'true'", field='archived')
         archived = archived_param in ('1', 'true')
@@ -129,6 +132,10 @@ class HrEmployeeController(http.Controller):
         domain = [('company_id', 'in', request.env.companies.ids)]
         if q:
             domain.append(('name', 'ilike', q))
+        if managers_param:
+            # The manager pickers: a manager approves leaves and expenses, which vendor support never does.
+            support = request.env['liwan.access.service']._liwan_vendor_support_users()
+            domain.append(('user_id', 'not in', support.ids))
         if department_id not in (None, ''):
             try:
                 department_id = int(department_id)

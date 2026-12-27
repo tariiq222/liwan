@@ -18,7 +18,13 @@ describe('shared section hierarchy across applications', () => {
   }
   const finance = ['liwan.internal', 'finance.invoices.read', 'finance.partners.read', 'finance.entries.read', 'finance.accounts.read', 'finance.statements.read', 'finance.reports.read', 'finance.analytic.read', 'finance.budgets.read', 'finance.zakat.read']
   const hr = ['liwan.internal', 'hr.employees.read', 'hr.employees.manage', 'hr.departments.read', 'hr.recruitment.read', 'hr.leave.read', 'hr.leave.approve', 'hr.shifts.read', 'hr.onboarding.read', 'hr.offboarding.read', 'hr.assets.read']
-  const settings = ['liwan.internal', 'settings.company.read', 'settings.branding.manage', 'access.users.read', 'access.roles.read', 'access.users.assign_roles', 'access.audit.read']
+  const settings = [
+    'liwan.internal',
+    'settings.company.read', 'settings.branding.manage',
+    'access.users.read', 'access.roles.read', 'access.users.assign_roles', 'access.audit.read',
+    'integrations.read', 'settings.maintenance.manage',
+    'finance.setup.read', 'pmo.settings.manage', 'meetings.settings.manage',
+  ]
 
   it('builds unopened finance siblings from their own manifest sections without flattening or changing destinations', () => {
     const menu = buildModule('finance', '/finance', finance)
@@ -37,15 +43,28 @@ describe('shared section hierarchy across applications', () => {
     expect(rows.find(row => row.id === 'section-time')?.children?.map(child => child.to)).toEqual(['/hr/leave', '/hr/shifts'])
     expect(rows.some(row => row.id === 'employees' || row.id === 'section-pay')).toBe(false)
   })
-  it('keeps settings anchors while nesting user list presets below Users', () => {
+  it('renders a flat domain settings sidebar grouped under Platform and Applications with tint metadata and no nested sub-lists', () => {
     const menu = buildModule('settings', '/settings/team/users', settings, { status: 'stopped' })
-    const team = menu.sections.flatMap(section => section.items).find(row => row.id === 'settings-team')!
-    const users = team.children?.find(child => child.id === 'users')
-    expect(users?.to).toEqual({ path: '/settings/team', hash: '#users' })
-    expect(users?.children?.some(child => JSON.stringify(child.to) === JSON.stringify({ path: '/settings/team', hash: '#users' }))).toBe(true)
-    expect(users?.children?.find(child => child.id === 'stopped')).toMatchObject({ active: true, to: { path: '/settings/team/users', query: { status: 'stopped' } } })
-    const company = menu.sections.flatMap(section => section.items).find(row => row.id === 'settings-company')!
-    expect(company.children?.some(child => JSON.stringify(child.to) === JSON.stringify({ path: '/settings/company', hash: '#branding' }))).toBe(true)
+    expect(menu.sections.map(section => section.title)).toEqual([
+      'settings.domains.groups.platform',
+      'settings.domains.groups.apps',
+    ])
+    const platformRows = menu.sections[0]!.items
+    const appRows = menu.sections[1]!.items
+    expect(platformRows.map(row => [row.id, row.to, row.tint])).toEqual([
+      ['settings-company', '/settings/company', 'ink'],
+      ['settings-team', '/settings/team', 'indigo'],
+      ['settings-messaging', '/settings/messaging', 'emerald'],
+      ['settings-integrations', '/settings/integrations', 'amber'],
+      ['settings-system', '/settings/system', 'ink'],
+    ])
+    expect(appRows.map(row => [row.id, row.to, row.tint])).toEqual([
+      ['settings-finance', '/settings/apps/finance', 'emerald'],
+      ['settings-work-projects', '/settings/apps/projects', 'indigo'],
+    ])
+    const allRows = [...platformRows, ...appRows]
+    expect(allRows.every(row => row.children === undefined)).toBe(true)
+    expect(allRows.filter(row => row.active).map(row => row.id)).toEqual(['settings-team'])
   })
   it('retains a permitted child when its section parent is filtered out, without exposing that parent destination', () => {
     const menu = buildModule('finance', '/finance/sales/invoices', ['liwan.internal', 'finance.partners.read'])

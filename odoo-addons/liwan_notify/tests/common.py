@@ -13,12 +13,25 @@ from odoo.addons.liwan_api.tests.common import (
     register_probe_feature,
     set_probe_feature,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 PROBE_KINDS = (('probe_ping', 'Probe ping'), ('probe_live', 'Probe live'))
 PROBE_TYPES = (
     {'kind': 'probe_ping', 'owner': 'liwan_notify', 'model': 'res.partner', 'feature_key': PROBE_FEATURE},
     {'kind': 'probe_live', 'owner': 'liwan_notify', 'model': 'res.partner', 'feature_key': PROBE_FEATURE, 'live': True},
 )
+
+
+def make_demo(env, is_demo=True):
+    """Turn the tenant into a demo (always SaaS), or back, through the operator context."""
+    profile = env.ref('liwan_platform.tenant_profile')
+    env.cr.execute(
+        "UPDATE liwan_tenant_profile SET commercial_mode='saas', entitlement_source='control_plane', "
+        'valid_until=NULL WHERE id=%s', [profile.id],
+    )
+    profile.invalidate_recordset()
+    profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'is_demo': is_demo})
+    env.flush_all()
 
 
 class NotifyProbe:

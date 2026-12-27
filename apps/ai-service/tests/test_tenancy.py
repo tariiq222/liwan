@@ -127,9 +127,9 @@ def test_settings_dedicated_requires_tenant_database():
 def test_directory_for_uses_validated_settings_not_the_process_environment(tmp_path):
     from liwan_ai_service.tenancy import RegistryDirectory, directory_for
 
-    assert isinstance(directory_for(None, "shared", None, None), MemoryDirectory)
-    assert isinstance(directory_for("postgresql://ai@db/ai", "dedicated", "acme_db", None), DedicatedDirectory)
-    assert isinstance(directory_for("postgresql://ai@db/ai", "shared", None, str(tmp_path / "r.json")), RegistryDirectory)
+    assert isinstance(directory_for(None, "shared", None, None, None), MemoryDirectory)
+    assert isinstance(directory_for("postgresql://ai@db/ai", "dedicated", "acme_db", None, None), DedicatedDirectory)
+    assert isinstance(directory_for("postgresql://ai@db/ai", "shared", None, str(tmp_path / "r.json"), None), RegistryDirectory)
 
 
 def count_reads(monkeypatch):
@@ -226,3 +226,103 @@ def test_registry_cache_hit_denies_a_publication_finished_during_the_call(tmp_pa
     monkeypatch.setattr(tenancy, "_publication_pending", publish_between_checks)
     with pytest.raises(UnknownTenant):
         directory.database_for("t_1")
+
+
+DEMO_ID, OTHER_DEMO_ID = "0a1b2c3d4e5f", "ffffffffffff"
+
+
+def demo_target(demo_id=DEMO_ID, **over):
+    database = f"liwan_demo_{demo_id}"
+    return {"host": f"demo-{demo_id}.example.sa", "tenantId": f"demo_{demo_id}", "database": database, "filestore": database,
+            "enabled": True, "registryRevision": 1, **over}
+
+
+def demo_directory(tmp_path, demos, tenants=(TENANT,)):
+    (tmp_path / "demo").mkdir(exist_ok=True)
+    return RegistryDirectory(write_registry(tmp_path / "registry.json", list(tenants)), write_registry(tmp_path / "demo" / "registry.json", demos))
+
+
+def served(directory, tenant):
+    try:
+        return directory.database_for(tenant)
+    except UnknownTenant:
+        return None
+
+
+def test_a_demo_resolves_from_the_demo_registry_and_is_never_listed(tmp_path):
+    directory = demo_directory(tmp_path, [demo_target(), demo_target(OTHER_DEMO_ID, enabled=False)])
+    assert served(directory, f"demo_{DEMO_ID}") == f"liwan_demo_{DEMO_ID}"
+    assert served(directory, f"demo_{OTHER_DEMO_ID}") is None  # disabled
+    assert served(directory, "t_1") == "acme_db"
+    assert directory.databases() == ["acme_db"]
+
+
+def test_a_dropped_demo_stops_at_the_next_request_and_its_sibling_stays(tmp_path):
+    directory = demo_directory(tmp_path, [demo_target(), demo_target(OTHER_DEMO_ID)])
+    assert served(directory, f"demo_{DEMO_ID}") and served(directory, f"demo_{OTHER_DEMO_ID}")
+    write_registry(tmp_path / "demo" / "registry.json", [demo_target(OTHER_DEMO_ID)], snapshot_revision=2)
+    assert served(directory, f"demo_{DEMO_ID}") is None
+    assert served(directory, f"demo_{OTHER_DEMO_ID}") == f"liwan_demo_{OTHER_DEMO_ID}"
+
+
+@pytest.mark.parametrize(("tenant", "target"), [
+    ("t_9", demo_target(tenantId="t_9")),  # the demo file serves no tenant
+    (f"demo_{DEMO_ID}", demo_target(database="acme_db")),
+    (f"demo_{DEMO_ID}", demo_target(database=f"liwan_demo_{OTHER_DEMO_ID}")),  # the id of another demo
+    ("demo_short", demo_target(tenantId="demo_short", database="liwan_demo_short")),
+    (f"demo_{DEMO_ID}0", demo_target(tenantId=f"demo_{DEMO_ID}0", database=f"liwan_demo_{DEMO_ID}0")),
+    (f"demo_{DEMO_ID}\n", demo_target(tenantId=f"demo_{DEMO_ID}\n")),
+    (f"demo_{DEMO_ID.upper()}", demo_target(DEMO_ID.upper())),
+])
+def test_the_demo_registry_serves_only_the_exact_demo_pair(tmp_path, tenant, target):
+    directory = demo_directory(tmp_path, [target])
+    assert served(directory, tenant) is None
+    assert served(directory, "t_1") == "acme_db"
+
+
+@pytest.mark.parametrize("held", [
+    {"tenantId": f"demo_{DEMO_ID}", "enabled": False},
+    {"database": f"liwan_demo_{DEMO_ID}"},
+    {"filestore": f"liwan_demo_{DEMO_ID}", "enabled": False},
+])
+def test_a_demo_that_clashes_with_a_tenant_is_refused(tmp_path, held):
+    assert served(demo_directory(tmp_path, [demo_target()], [TENANT, {**TENANT, "tenantId": "t_2", "database": "beta_db", "filestore": "beta_db", **held}]),
+                  f"demo_{DEMO_ID}") is None
+
+
+def test_a_missing_pending_or_broken_demo_registry_serves_no_demo_and_every_tenant(tmp_path):
+    directory = demo_directory(tmp_path, [demo_target()])
+    path = tmp_path / "demo" / "registry.json"
+    barrier = tmp_path / "demo" / "registry.json.pending"
+    barrier.write_text("", encoding="utf-8")
+    assert (served(directory, f"demo_{DEMO_ID}"), served(directory, "t_1")) == (None, "acme_db")
+    barrier.unlink()
+    assert served(directory, f"demo_{DEMO_ID}") == f"liwan_demo_{DEMO_ID}"
+    path.write_text("{ not json", encoding="utf-8")
+    assert (served(directory, f"demo_{DEMO_ID}"), served(directory, "t_1")) == (None, "acme_db")
+    path.unlink()
+    assert (served(directory, f"demo_{DEMO_ID}"), served(directory, "t_1")) == (None, "acme_db")
+    assert served(RegistryDirectory(str(tmp_path / "registry.json")), f"demo_{DEMO_ID}") is None
+
+
+def test_no_demo_is_served_while_the_tenant_registry_cannot_be_compared(tmp_path):
+    directory = demo_directory(tmp_path, [demo_target()])
+    barrier = tmp_path / "registry.json.pending"
+    barrier.write_text("", encoding="utf-8")
+    assert served(directory, f"demo_{DEMO_ID}") is None
+    barrier.unlink()
+    (tmp_path / "registry.json").write_text("{ not json", encoding="utf-8")
+    assert served(directory, f"demo_{DEMO_ID}") is None
+    write_registry(tmp_path / "registry.json", [], snapshot_revision=0)  # the bootstrap snapshot: no tenant yet, and nothing to clash with
+    assert served(directory, f"demo_{DEMO_ID}") == f"liwan_demo_{DEMO_ID}"
+
+
+def test_settings_carry_the_demo_registry_in_shared_mode_only(tmp_path):
+    env = {**platform_env(), "AI_DATABASE_URL": "postgresql://ai@db/liwan_ai", "AI_SERVICE_TOKEN": "t" * 30, "LIWAN_TENANT_REGISTRY_PATH": "/etc/liwan/registry.json"}
+    shared = {**env, "LIWAN_TENANCY_MODE": "shared"}
+    assert Settings.from_env(shared).demo_registry_path is None
+    assert Settings.from_env({**shared, "LIWAN_DEMO_REGISTRY_PATH": "/etc/liwan-demo/registry.json"}).demo_registry_path == "/etc/liwan-demo/registry.json"
+    assert Settings.from_env({**env, "AI_TENANT_DATABASE": "acme_db", "LIWAN_DEMO_REGISTRY_PATH": "/etc/liwan-demo/registry.json"}).demo_registry_path is None
+    demo_directory(tmp_path, [demo_target()])
+    directory = directory_from_env({**shared, "LIWAN_TENANT_REGISTRY_PATH": str(tmp_path / "registry.json"), "LIWAN_DEMO_REGISTRY_PATH": str(tmp_path / "demo" / "registry.json")})
+    assert served(directory, f"demo_{DEMO_ID}") == f"liwan_demo_{DEMO_ID}"

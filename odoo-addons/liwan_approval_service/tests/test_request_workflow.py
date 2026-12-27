@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.exceptions import AccessError, ValidationError
 
 from .common import KIND, RESOLVER, ApprovalCase
@@ -178,6 +179,19 @@ class TestSubmission(ApprovalCase):
         record.with_user(self.reviewer).action_approve(record.revision)
         self.assertEqual(record.state, 'done')
 
+    def test_a_stage_that_resolves_to_vendor_support_alone_has_no_reviewer(self):
+        support = self.support_with_the_review_key()
+        self.resolved = support
+        process = self.published_process([{'name': 'Resolved', 'resolver': RESOLVER}, {'name': 'Fixed', 'reviewer_ids': [self.reviewer.id]}], kind=KIND)
+        with self.assertRaisesRegex(ValidationError, 'no eligible reviewer'):
+            self.draft_request(process).with_user(self.requester).action_submit(0)
+        self.skippable = True
+        record = self.pending_request(process)
+        self.assertEqual([(s['skipped'], s['reviewer_ids']) for s in record.stage_snapshot], [(True, []), (False, [self.reviewer.id])])
+        self.assertNotIn(support, record.participant_ids)
+        self.resolved = support | self.reviewer2
+        self.assertEqual(self.pending_request(process).stage_snapshot[0]['reviewer_ids'], [self.reviewer2.id])
+
     def test_a_process_whose_every_stage_is_skipped_is_refused(self):
         self.skippable = True
         self.resolved = self.requester
@@ -197,6 +211,32 @@ class TestDecisions(ApprovalCase):
     def _two_stages(self, mode, second=None, kind='approval'):
         steps = [{'name': 'One', 'reviewer_ids': [self.reviewer.id]}, {'name': 'Two', 'reviewer_ids': [(second or self.reviewer2).id]}]
         return self.pending_request(self.published_process(steps, mode=mode, kind=kind))
+
+    def test_a_snapshot_taken_earlier_lets_vendor_support_decide_nothing(self):
+        self.support_with_the_review_key()
+        record = self.pending_request(self.published_process([
+            {'name': 'Review', 'reviewer_ids': [self.reviewer.id, self.reviewer2.id]},
+        ]))
+        # The snapshot was taken while the account was a reviewer of the customer; it became the support account after.
+        support = self.reviewer2
+        group = self.env.ref('liwan_core.group_vendor_support')
+        support._liwan_access_write({'group_ids': [Command.link(group.id)]}, 'access.users.assign_roles')
+        self.service._liwan_clear_branch_cache()
+        self.env.invalidate_all()
+        self.assertTrue(self.service._liwan_has_capability(support, 'operations.requests.review', company=self.company))
+        self.assertIn(support.id, record.stage_snapshot[0]['reviewer_ids'])
+        as_support = record.with_user(support)
+        actions = as_support._operations_allowed_actions()
+        self.assertEqual([actions[key] for key in ('approve', 'reject', 'return')], [False, False, False])
+        self.assertFalse(as_support.can_review)
+        for decide, args in (('action_approve', ()), ('action_reject', ('No',)), ('action_return', ('Again',))):
+            with self.subTest(decide=decide), self.assertRaises(LiwanAccessRule) as caught:
+                getattr(as_support, decide)(record.revision, *args)
+            self.assertEqual((caught.exception.code, caught.exception.status), ('support_cannot_decide', 403))
+        self.assertEqual(record.state, 'pending')
+        self.assertTrue(record.with_user(self.reviewer)._operations_allowed_actions()['approve'])
+        record.with_user(self.reviewer).action_approve(record.revision)
+        self.assertEqual(record.state, 'done')
 
     def _fails(self, action, *args):
         # The harness's assertRaises rolls its savepoint back, which would also drop the failure audit row the test inspects.

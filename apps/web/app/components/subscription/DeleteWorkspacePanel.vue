@@ -34,6 +34,8 @@ function submitConfirm() {
       <p class="text-sm">{{ t('subscription.deletion.intro') }}</p>
       <ul class="list-disc space-y-1 ps-5 text-sm">
         <li>{{ t('subscription.deletion.deletes') }}</li>
+        <li>{{ t('subscription.deletion.snapshotCopy') }}</li>
+        <li>{{ t('subscription.deletion.accountBackups') }}</li>
         <li>{{ t('subscription.deletion.keeps') }}</li>
         <li>{{ t('subscription.deletion.window', { days: TENANT_DELETION_WINDOW_DAYS }, TENANT_DELETION_WINDOW_DAYS) }}</li>
         <li>{{ t('subscription.deletion.renewal') }}</li>
@@ -62,7 +64,7 @@ function submitConfirm() {
       <UAlert v-if="deletion.state === 'confirmed'" color="error" variant="subtle" icon="i-lucide-trash-2" data-testid="deletion-scheduled" :title="t('subscription.deletion.scheduledTitle', { date: dueDate })" :description="t('subscription.deletion.scheduledBody')" />
       <UAlert v-else color="warning" variant="subtle" icon="i-lucide-hourglass" data-testid="deletion-hold" :title="holdEnd ? t('subscription.deletion.holdTitle', { date: holdEnd }) : t('subscription.deletion.holdTitleNoDate', { date: dueDate })" :description="t('subscription.deletion.holdBody')" />
       <p v-if="deletion.state === 'confirmed' && daysLeft !== null" class="text-sm font-medium">{{ t('subscription.deletion.daysLeft', { count: daysLeft }) }}</p>
-      <p v-if="deletion.state === 'confirmed'" class="text-sm text-muted">{{ t('subscription.deletion.deletes') }} {{ t('subscription.deletion.keeps') }}</p>
+      <p v-if="deletion.state === 'confirmed'" class="text-sm text-muted">{{ t('subscription.deletion.deletes') }} {{ t('subscription.deletion.snapshotCopy') }} {{ t('subscription.deletion.accountBackups') }} {{ t('subscription.deletion.keeps') }}</p>
       <template v-if="deletion.can_withdraw">
         <UButton color="neutral" variant="outline" :disabled="blocked" :loading="pending" data-testid="withdraw-deletion" @click="emit('withdraw')">{{ t('subscription.deletion.withdraw') }}</UButton>
         <p class="text-sm text-muted">{{ t('subscription.deletion.withdrawNote') }}</p>

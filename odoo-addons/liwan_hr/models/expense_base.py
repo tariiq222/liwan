@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, fields, models
-from odoo.exceptions import LockError
+from odoo import api, models
 from odoo.tools import SQL
 
 from .expense_constants import WRITE_CONTEXT, WRITE_TOKEN
@@ -11,11 +10,8 @@ class LiwanHrExpenseRevisioned(models.AbstractModel):
     """What the expense and custody records share: a revision a writer must read before saving, and the capability test."""
 
     _name = 'liwan.hr.expense.revisioned'
+    _inherit = ['liwan.hr.revisioned']
     _description = 'LiwanOS HR expense record with a revision'
-
-    revision = fields.Integer(required=True, default=1)
-
-    _revision_positive = models.Constraint('CHECK(revision > 0)', 'a saved revision must be positive')
 
     @api.model
     def _liwan_can(self, key, company):
@@ -28,13 +24,9 @@ class LiwanHrExpenseRevisioned(models.AbstractModel):
         return self.env.is_superuser() or self.env.context.get(WRITE_CONTEXT) is WRITE_TOKEN
 
     def _liwan_lock(self):
-        """Lock this row and re-read it; a row another request holds answers 409."""
+        """Lock one saved row: an expense or custody action never runs on an empty record."""
         self.ensure_one()
-        try:
-            self.lock_for_update(allow_referencing=True)
-        except LockError:
-            raise ApiError(409, 'conflict', 'another change to this record is in progress; try again') from None
-        self.invalidate_recordset()
+        super()._liwan_lock()
 
     def _liwan_touch(self):
         """Lock this row and bump its revision, whatever the caller may write.

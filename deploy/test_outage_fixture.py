@@ -3,9 +3,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 
 ROOT = Path(__file__).resolve().parents[1]
 ENSURE_MASTER_PASSWORD = ROOT / 'deploy/control-plane-outage/ensure_master_password.py'
@@ -118,6 +121,81 @@ class OutageFixtureMasterPasswordTests(unittest.TestCase):
         start_write = restart.index('ps -p "$launcher" -o lstart= | xargs > "$STATE/odoo-launcher.starttime"')
         self.assertLess(pid_write, start_write)
         self.assertIn('chmod 600 "$STATE/odoo-launcher.pid" "$STATE/odoo-launcher.starttime"', restart)
+
+
+# Arabic-Indic digits, all below nine so that they sort inside [0-9].
+WIDE_PID = '\u0668\u0668\u0660\u0661'
+
+
+@needs_widening_bash
+class OutageFixtureLocaleTests(unittest.TestCase):
+    """The PID checks of the fixture scripts, run for real against stand-in commands in a temporary checkout."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='liwan-outage-locale-'); self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.fixture = self.root / 'deploy/control-plane-outage'; self.state = self.fixture / 'state'
+        for path in (self.state / 'logs', self.root / 'bin', self.root / 'odoo-addons/liwan_core', self.root / 'odoo'):
+            path.mkdir(parents=True)
+        (self.root / 'deploy/check_isolated.py').write_text('')
+        (self.root / 'odoo/odoo-bin').write_text('')
+        self.command('odoo-python', 'exit 0')
+        self.command('git', f'case "$*" in *show-toplevel*) echo "{self.root}";; *) echo codex/saas-outage-fixture;; esac')
+
+    def command(self, name, body):
+        path = self.root / 'bin' / name
+        path.write_text(f'#!/bin/sh\n{body}\n', encoding='utf-8'); path.chmod(0o700)
+
+    def run_fixture(self, script, *args):
+        env = {**os.environ, **UTF8_ENV, 'PATH': f'{self.root}/bin:{os.environ["PATH"]}', 'ODOO_ROOT': str(self.root / 'odoo'),
+               'ODOO_PYTHON': str(self.root / 'bin/odoo-python')}
+        return subprocess.run(['bash', str(ROOT / 'deploy/control-plane-outage' / script), *args], env=env,
+                              capture_output=True, text=True, encoding='utf-8', timeout=30, check=False)
+
+    def owned_pid(self):
+        """A process of this test's own: the only kind of PID the script may be given, because it signals the recorded one."""
+        owned = subprocess.Popen(['sleep', '60'])
+        threading.Thread(target=owned.wait, daemon=True).start()
+        self.addCleanup(owned.wait)
+        self.addCleanup(owned.kill)
+        return str(owned.pid)
+
+    def restart(self, recorded, parent='1', child=''):
+        """Runs restart-odoo with a recorded PID, a parent PID and, after the stop, the child PID of the new launcher."""
+        odoo = self.root / 'odoo'
+        expected = (f'{self.root}/bin/odoo-python {odoo}/odoo-bin -c {self.state}/odoo.conf --addons-path={odoo}/odoo/addons,{odoo}/addons,'
+                    f'{self.root}/odoo-addons -d liwan_scratch_p1outage --http-port 18179 --http-interface 127.0.0.1 --max-cron-threads 0 '
+                    f'--db-filter=^liwan_scratch_p1outage$')
+        wrapper = (f'{self.root}/bin/odoo-python {self.root}/deploy/check_isolated.py runtime --worktree {self.root} --addons-path '
+                   f'{self.root}/odoo-addons --stock-addons {odoo}/addons --python {self.root}/bin/odoo-python --odoo-bin {odoo}/odoo-bin '
+                   f'--odoo-conf {self.state}/odoo.conf --scratch-db liwan_scratch_p1outage --scratch-lifecycle CREATE_NEW_SCRATCH --http-port 18179')
+        for name, text in (('odoo.conf', ''), ('pg-password', 'x'), ('odoo.pid', recorded), ('odoo.starttime', 'started')):
+            (self.state / name).write_text(text + '\n', encoding='utf-8')
+        (self.fixture / 'outage-fixture').write_text('#!/bin/sh\nexit 0\n'); (self.fixture / 'outage-fixture').chmod(0o700)
+        self.command('lsof', f'case "$*" in *-t*) echo "{recorded}";; *) exit 1;; esac')
+        self.command('ps', f"""case "$*" in *lstart=*) echo started;; *ppid=*) echo '{parent}';;
+  "-p {recorded} "*) echo '{expected}';; *) echo '{wrapper}';; esac""")
+        self.command('pgrep', f"echo '{child}'")
+        self.command('curl', 'exit 0')
+        return self.run_fixture('restart-odoo')
+
+    def test_restart_refuses_a_non_ascii_recorded_pid(self):
+        result = self.restart(WIDE_PID)
+        self.assertIn('recorded Odoo PID is invalid', result.stderr)
+
+    def test_restart_refuses_a_non_ascii_parent_pid(self):
+        result = self.restart(self.owned_pid(), parent=WIDE_PID)
+        self.assertIn('Odoo parent PID invalid', result.stderr)
+
+    def test_restart_refuses_a_non_ascii_child_pid(self):
+        result = self.restart(self.owned_pid(), child=WIDE_PID)
+        self.assertIn('did not expose one direct runtime child', result.stderr)
+
+    def test_stop_refuses_a_non_ascii_launcher_pid(self):
+        (self.state / 'secrets.env').write_text('')
+        (self.state / 'nuxt-launcher.pid').write_text(WIDE_PID + '\n', encoding='utf-8')
+        result = self.run_fixture('outage-fixture', 'stop')
+        self.assertIn('nuxt launcher PID is invalid', result.stderr)
 
 
 if __name__ == '__main__':

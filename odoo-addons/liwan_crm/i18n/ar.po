@@ -78,3 +78,11 @@ msgstr "لا يمكن ربط سبب الخسارة إلا بنتيجة من نو
 #: code:addons/liwan_crm/models/call_outcome.py:0
 msgid "The lost reason of an outcome must be active."
 msgstr "يجب أن يكون سبب الخسارة في النتيجة مفعّلًا."
+
+#. module: liwan_crm
+#. odoo-python
+#: code:addons/liwan_crm/models/crm_lead.py:0
+msgid ""
+"The customer belongs to another branch and cannot be linked to this "
+"opportunity."
+msgstr "العميل تابع لفرع آخر ولا يمكن ربطه بهذه الفرصة."

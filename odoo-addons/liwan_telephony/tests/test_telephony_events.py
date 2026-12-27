@@ -148,6 +148,31 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
         self.assertFalse(self.call_of('1764050000.3').remote_number)
         self.assertFalse(self.call_of('1764050000.3').partner_id)
 
+    def test_an_event_names_the_customer_only_when_exactly_one_matches(self):
+        for index, (reason, number) in enumerate(self.create_numbers_naming_nobody().items()):
+            with self.subTest(reason=reason):
+                linkedid = f'1764050002.{index}'
+                response = self.post_event(self.make_envelope(f'nobody-{index}', linkedid=linkedid, caller_number=number))
+                self.assertEqual(response.status_code, 200, response.text)
+                call = self.call_of(linkedid)
+                self.assertEqual((call.remote_number, call.partner_id.name), (number, False))
+        # A contact that is no customer does not hide the one customer who has the number.
+        self.env['res.partner'].create({'name': 'Supplier', 'phone': self.partner.phone})
+        self.post_event(self.make_envelope('one-1', linkedid='1764050002.9', caller_number=self.partner.phone))
+        self.assertEqual(self.call_of('1764050002.9').partner_id, self.partner)
+
+    def test_a_national_number_is_read_in_the_companys_country_else_the_tenants(self):
+        """The machine identity holds no customer capability: it reads the tenant's phone country by its own ACL."""
+        self.company.country_id = self.env.ref('base.sa')
+        self.env['liwan.customers.settings']._liwan_current().phone_country_id = self.env.ref('base.ae')
+        self.post_event(self.make_envelope('national-1', linkedid='1764050003.1', caller_number='0501234567'))
+        self.assertEqual(self.call_of('1764050003.1').remote_number, '+966501234567')
+        self.company.country_id = False
+        response = self.post_event(
+            self.make_envelope('national-2', linkedid='1764050003.2', caller_number='0501234567'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.call_of('1764050003.2').remote_number, '+971501234567')
+
     def test_timezone_offset_is_converted_to_utc(self):
         res = self.post_event(self.make_envelope(
             'tz-1', linkedid='1764050000.11', state='ended',

@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 
 from . import approval_control as control
 from .account_payment_cheque import (
@@ -15,7 +15,11 @@ from .payment_intent import PAYMENT_FIELDS, REGISTER, WITHHOLDING_FIELDS
 from .payment_transaction import gateway_ids
 from .posting_gate import PostingRefused, is_period_locked
 from .posting_source import source_kind
-from .vendor_withholding import REGISTERED, check_advance_payment
+from .vendor_withholding import (
+    REGISTERED,
+    check_advance_payment,
+    default_outstanding_account,
+)
 from odoo.addons.liwan_core.models.protected_write import marked
 
 PAIR = 'paired_internal_transfer_payment_id'
@@ -70,6 +74,20 @@ class AccountPayment(models.Model):
             return kinds['gateway_payment']
         return source_kind(self) or kinds['payment']
 
+    def _get_outstanding_account(self, payment_type):
+        """Override reason: stock resolves the chart's outstanding account by switching ``allowed_company_ids`` to the
+        root company, which raises AccessError for a branch user who is not a member of the root, although the account
+        is one of the shared chart they read. A branch payment gets the same account by its reference; a root company
+        keeps stock. Remove when ``test_stock_still_switches_to_the_root_company`` fails: stock no longer needs the
+        root membership (docs/odoo-update-assessment.md, section 9)."""
+        company = self.company_id
+        if company == company.root_id:
+            return super()._get_outstanding_account(payment_type)
+        account = default_outstanding_account(company, payment_type)
+        if not account:
+            raise UserError(self.env._('No outstanding account could be found to make the payment'))
+        return account
+
     def _liwan_pair(self, inbound):
         self.ensure_one()
         inbound.ensure_one()
@@ -81,12 +99,19 @@ class AccountPayment(models.Model):
 
     def _liwan_require_postable(self):
         for payment in self:
-            if payment._liwan_posting_kind().system:
+            kind = payment._liwan_posting_kind()
+            gateway_refund = (kind.name == 'gateway_payment' and payment.payment_type == 'outbound'
+                              and payment.payment_transaction_id.operation == 'refund')
+            if kind.system and not gateway_refund:
                 continue
-            if is_period_locked(payment.date, payment.journal_id, company=payment.company_id):
+            # A gateway refund respects fiscal and hard locks; a sales lock may leave only its credit note waiting.
+            journal = None if gateway_refund else payment.journal_id
+            if is_period_locked(payment.date, journal, company=payment.company_id):
                 raise PostingRefused(
                     self.env._('The accounting period is locked for %(date)s.', date=payment.date), 'period_locked', 'date',
                 )
+            if kind.system:
+                continue
             if payment.state != 'draft':
                 raise PostingRefused(self.env._('Only draft payments can be posted.'), 'not_draft')
             if payment.liwan_is_cheque:
@@ -230,6 +255,18 @@ class AccountPayment(models.Model):
         if self.paired_internal_transfer_payment_id or self.liwan_intent_ids:
             raise AccessError(self.env._('Cancel the payment instead.'))
         return super().unlink()
+
+    def _liwan_records_money_of(self, transaction, customer):
+        """Whether this is the recorded payment of all of ``transaction`` on the account of ``customer``, whoever the payer is
+        now: a contact that paid and then left stays the payer, its payment stays with the former customer. A payment is booked
+        on the company of a contact, so the two are compared by their commercial partner. No record proves nothing."""
+        control.lock(self)
+        return (
+            self.payment_transaction_id == transaction and self.payment_type == 'inbound'
+            and self.partner_id.commercial_partner_id == customer.commercial_partner_id
+            and self.state in ('in_process', 'paid') and self.currency_id == transaction.currency_id
+            and self.currency_id.compare_amounts(self.amount, transaction.amount) == 0
+        )
 
     def _liwan_change_legs(self, method):
         control.lock_documents(self)

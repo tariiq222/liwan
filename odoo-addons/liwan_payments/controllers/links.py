@@ -11,6 +11,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_payments.controllers.payer import reject_unknown_fields
 from odoo.addons.liwan_payments.models.access_service import (
     INVOICES_READ,
     LINKS_MANAGE,
@@ -19,6 +20,7 @@ from odoo.addons.liwan_payments.models.order_service import (
     NoGateway,
     NotInvoiceable,
     NotPayable,
+    OrderHeld,
 )
 
 FEATURE = 'payments.enabled'
@@ -30,6 +32,8 @@ def payment_path(document):
         return request.env['liwan.payments.service']._liwan_payment_path(document)
     except NotInvoiceable as error:
         raise ApiError(422, 'not_invoiceable', str(error)) from error
+    except OrderHeld as error:
+        raise ApiError(422, 'order_held', str(error)) from error
     except NotPayable as error:
         raise ApiError(409, 'not_payable', str(error)) from error
     except NoGateway as error:
@@ -44,10 +48,7 @@ class PaymentLinkController(http.Controller):
     @requires_capability(LINKS_MANAGE)
     def create_link(self, **payload):
         """The pay-page path of a customer invoice the caller can read."""
-        unknown = set(payload) - {'invoice_id'}
-        if unknown:
-            field = sorted(unknown)[0]
-            raise ApiError(422, 'unknown_field', f"field {field!r} is not accepted", field=field)
+        reject_unknown_fields(payload, {'invoice_id'})
         invoice = self._readable_invoice(parse_positive_int(payload.get('invoice_id'), 'invoice_id'))
         if invoice.move_type != 'out_invoice':
             raise ApiError(422, 'invalid', "only a customer invoice can be paid by link", field='invoice_id')

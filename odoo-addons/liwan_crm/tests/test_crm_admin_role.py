@@ -75,16 +75,15 @@ class TestCrmAdminRole(LiwanCrmCase):
         self.assertNotIn('crm_manager', granted)
         self.assertNotIn('crm_manager', self._assigned(admin))
 
-    def test_vendor_support_holds_no_crm_key_after_the_role_exists(self):
+    def test_an_assigned_role_adds_nothing_to_vendor_support(self):
         support = new_test_user(
             self.env, login='crm_admin_support', groups='liwan_core.group_vendor_support',
             company_id=self.company.id,
         )
+        before = self.service._liwan_capability_keys(support, company=self.company)
         # The service refuses to assign roles to support, so the grant is written the way the enrolment grant does.
         self.env['liwan.access.assignment'].create({
             'user_id': support.id, 'role_id': self.env.ref('liwan_crm.role_crm_manager').id,
             'company_id': self.company.id,
         })
-        self.assertFalse(
-            self.service._liwan_capability_keys(support, company=self.company) & {'crm.leads.read', 'crm.settings.manage'},
-        )
+        self.assertEqual(self.service._liwan_capability_keys(support, company=self.company), before)

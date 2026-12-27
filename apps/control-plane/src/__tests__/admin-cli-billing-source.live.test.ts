@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Pool, type QueryResult } from 'pg'
 import { createRelease } from '../commercial/catalog-releases.js'
 import { migrate } from '../db.js'
-import { MAPPING, snapshotOf } from '../billing-source/__tests__/support.js'
+import { MAPPING, NO_PRODUCTS, snapshotOf } from '../billing-source/__tests__/support.js'
 import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 import { seedTenant } from '../billing-source/__tests__/support.js'
 import { setup } from './commercial-helpers.js'
@@ -33,7 +33,7 @@ suite('admin CLI billing-source commands (requires CONTROL_TEST_DATABASE_URL)', 
     runtimeUrl = await roleUrl(url!, RUNTIME_ROLE)
     writeFileSync(mappingPath, JSON.stringify(MAPPING))
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'cli billing source tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'cli billing source tests' }, NO_PRODUCTS)
   })
   afterAll(async () => { await pool.end() })
 
@@ -78,6 +78,19 @@ suite('admin CLI billing-source commands (requires CONTROL_TEST_DATABASE_URL)', 
       expect(refused.code).toBe(1); expect(refused.stderr).toBe('billing_source_handover_subscription_ended\n')
     }, 90_000)
 
+    it('refuses a workspace handed over to its own host, on a dry run too, and writes nothing', async () => {
+      const tenant = await seedTenant(pool, 'manual'), id = nextId()
+      await seedSubscription(pool, { id })
+      await pool.query("UPDATE tenants SET hosting_model='dedicated_managed' WHERE id=$1", [tenant])
+      const before = await totalAudits()
+      for (const rest of [[], ['--dry-run']]) expect(await runCli(['billing-source-adopt', tenant, String(id), '--reason', 'move to the Liwan instance', '--operator', 'alice', ...rest]))
+        .toEqual({ code: 1, stdout: '', stderr: 'tenant_hosted_elsewhere\n' })
+      expect(await sourceOfTenant(tenant)).toBe('manual')
+      expect((await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].control_tenant_id).toBeNull()
+      expect((await pool.query('SELECT 1 FROM entitlement_source_switches WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
+      expect(await totalAudits()).toBe(before)
+    }, 90_000)
+
     it('fails on a wrong id, an unconfigured source or a refused handover and writes nothing', async () => {
       const tenant = await seedTenant(pool, 'manual'), id = nextId(), ended = nextId()
       await seedSubscription(pool, { id }); await seedSubscription(pool, { id: ended, status: 'ended' })
@@ -93,6 +106,48 @@ suite('admin CLI billing-source commands (requires CONTROL_TEST_DATABASE_URL)', 
       expect(await sourceOfTenant(tenant)).toBe('manual')
       expect(await totalAudits()).toBe(before)
     }, 120_000)
+  })
+
+  describe('billing-source-founding', () => {
+    const founding = (id: number, ...more: string[]) => runCli(['billing-source-founding', String(id), '--reason', 'the customer wants a second workspace', '--operator', 'alice', ...more])
+    const modeOf = async (id: number) => (await pool.query('SELECT founding_mode FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].founding_mode as string
+    const audit = (mode: string) => ({ actor: 'cli:alice', action: 'subscription.billing_source_founding_mode_changed', reason: 'the customer wants a second workspace', metadata: { mode } })
+
+    it('confirms a row and keeps it by hand again, each with one audit row, and is a no-op the second time', async () => {
+      const id = nextId()
+      await seedSubscription(pool, { id })
+      expect(await founding(id, '--confirm')).toEqual({ code: 0, stderr: '', stdout: `set founding mode confirmed on subscription ${id}\n` })
+      expect(await modeOf(id)).toBe('confirmed')
+      expect(await founding(id, '--confirm')).toEqual({ code: 0, stderr: '', stdout: `already set: founding mode confirmed on subscription ${id}\n` })
+      expect(await audits(String(id))).toEqual([audit('confirmed')])
+      expect((await founding(id, '--by-hand')).stdout).toBe(`set founding mode by_hand on subscription ${id}\n`)
+      expect(await modeOf(id)).toBe('by_hand')
+      expect(await audits(String(id))).toEqual([audit('confirmed'), audit('by_hand')])
+    }, 90_000)
+
+    it('--dry-run runs the same checks and writes nothing', async () => {
+      const id = nextId(), before = await totalAudits()
+      await seedSubscription(pool, { id })
+      expect(await founding(id, '--confirm', '--dry-run')).toEqual({ code: 0, stderr: '', stdout: `dry run: would set founding mode confirmed on subscription ${id}\n` })
+      expect((await founding(nextId(), '--confirm', '--dry-run')).stderr).toBe('billing_source_founding_subscription_missing\n')
+      expect(await modeOf(id)).toBe('by_hand')
+      expect(await totalAudits()).toBe(before)
+    }, 60_000)
+
+    it('refuses a bound, an ended and an unknown subscription, a missing or double choice and an unconfigured source, and writes nothing', async () => {
+      const id = nextId(), bound = nextId(), ended = nextId()
+      await seedSubscription(pool, { id }); await seedSubscription(pool, { id: bound, tenantId: await seedTenant(pool) }); await seedSubscription(pool, { id: ended, status: 'ended' })
+      const before = await totalAudits()
+      for (const flag of ['--confirm', '--by-hand']) expect(await founding(bound, flag)).toEqual({ code: 1, stdout: '', stderr: 'billing_source_founding_subscription_bound\n' })
+      expect((await founding(ended, '--confirm')).stderr).toBe('billing_source_founding_subscription_ended\n')
+      expect((await founding(nextId(), '--confirm')).stderr).toBe('billing_source_founding_subscription_missing\n')
+      expect((await founding(id)).stderr).toBe('exactly one of --confirm or --by-hand required\n')
+      expect((await founding(id, '--confirm', '--by-hand')).stderr).toBe('exactly one of --confirm or --by-hand required\n')
+      const off = await runCli(['billing-source-founding', String(id), '--confirm', '--reason', 'the customer wants a second workspace', '--operator', 'alice'], {})
+      expect(off.code).toBe(1); expect(off.stderr).toBe('billing_source_unavailable: LIWAN_BILLING_SOURCE_MAPPING is not configured\n')
+      for (const subscription of [id, bound, ended]) expect(await modeOf(subscription)).toBe('by_hand')
+      expect(await totalAudits()).toBe(before)
+    }, 150_000)
   })
 
   describe('billing-source-activate and billing-source-deactivate', () => {

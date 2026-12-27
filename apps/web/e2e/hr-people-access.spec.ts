@@ -40,13 +40,13 @@ async function confirmSettlement(page: Page, employeeId: number) {
     data: {
       basic_wage: 9000, housing_allowance: 2250, transport_allowance: 450, other_allowance: 0,
       iban: null, bank_id: null, gosi_number: null, gosi_registration_date: null, relationship_type: 'employee',
-      statutory_benefits_apply: true,
+      statutory_benefits_apply: true, revision: 0,
     },
   })
   expect(compensation.status(), await compensation.text()).toBe(200)
-  const settlement = await page.request.put(`/api/v1/hr/payroll/eos/${employeeId}/settlement`, { data: { case: 'resignation', open_deductions: 0 } })
+  const settlement = await page.request.put(`/api/v1/hr/payroll/eos/${employeeId}/settlement`, { data: { case: 'resignation', open_deductions: 0, revision: 0 } })
   expect(settlement.status(), await settlement.text()).toBe(200)
-  const confirmed = await page.request.post(`/api/v1/hr/payroll/eos/${employeeId}/settlement/confirm`, { data: {} })
+  const confirmed = await page.request.post(`/api/v1/hr/payroll/eos/${employeeId}/settlement/confirm`, { data: { revision: (await settlement.json()).revision } })
   expect(confirmed.status(), await confirmed.text()).toBe(200)
   expect((await confirmed.json()).state).toBe('confirmed')
   await signIn(page)

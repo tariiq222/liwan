@@ -350,9 +350,11 @@ export const AuditActionSchema = z.enum([
   'user.branch_roles_changed', 'branch.policy_changed', 'access.policy_changed',
   'user.membership_added', 'user.membership_roles_changed', 'user.membership_removed',
   'company.profile_changed', 'company.branding_changed', 'company.vat_registration_changed',
-  'employee.archived_access_disabled', 'role.created',
+  'employee.archived_access_disabled', 'employee.archived_access_kept', 'role.created',
   'role.updated', 'role.disabled', 'role.enabled', 'role.deleted',
+  'support.approval_settings_changed', 'support.line_credentials_issued',
   'migration.legacy_admin_preserved',
+  'company.maintenance_changed', 'login_throttled', 'ai.agent.update', 'ai.setting.apply',
 ])
 export type AuditAction = z.infer<typeof AuditActionSchema>
 export const AuditActorSchema = z.object({ id: z.number().int().positive(), name: z.string(), login: z.string() }).strict().nullable()

@@ -6,7 +6,7 @@ import { categoriesFixture } from './fixtures'
 const meta = {
   title: 'HR/Expenses/ExpenseCategoriesCard',
   component: ExpenseCategoriesCard,
-  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:256', 'إدارة فئات المصروفات: إعادة التسمية والإيصال والأرشفة والإضافة، ومع المالية حساب المصروف والحساب التحليلي.'),
+  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:307', 'إدارة فئات المصروفات: إعادة التسمية والإيصال والأرشفة والإضافة، ومع المالية حساب المصروف والحساب التحليلي.'),
   args: { categories: categoriesFixture, canEdit: true, accounts: null, analyticAccounts: null, reloadCategories: async () => undefined },
 } satisfies Meta<typeof ExpenseCategoriesCard>
 

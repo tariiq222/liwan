@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AiAgentSetting, AiAgentSettings, AiToolMode, RoleSummary } from '@liwan/contracts'
 import { useSaveAiAgent } from '@/composables/ai/useAiSettings'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 
 // One specialist agent as the administrator narrows it (spec 2026-11-04 §6.7): on or off, read only, limited to some
@@ -10,6 +11,9 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ agent: AiAgentSetting; roles: RoleSummary[] | null; reloadAgents: () => Promise<AiAgentSettings> }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutateAsync: saveAgent } = useSaveAiAgent()
 
@@ -19,43 +23,51 @@ const read = (agent: AiAgentSetting): Draft => ({
   tools: Object.fromEntries(agent.tools.map(tool => [tool.name, tool.mode])),
 })
 const current = (agents: AiAgentSettings) => agents.items.find(item => item.key === props.agent.key) ?? props.agent
+const editable = computed(() => canWrite.value && !(supportLocked.value && props.agent.memory_fixed))
 const { draft, state, save, revert, reload } = useSettingsForm<AiAgentSetting, Draft>({
   source: () => props.agent,
   read,
   save: async (values, latest) => {
+    // A locked save sends the memory alone: the server judges every tool and role again.
+    // Agents with fixed memory (such as `ai_help`) reject `memory` in PATCH payloads, so omit it whenever
+    // `memory_fixed` is true (and return early if support-locked leaves no editable fields).
     // Roles are sent only when changed: a manager without the role catalog, or an agent kept on a role archived since,
     // still saves its other choices.
-    const { role_ids: roleIds, ...rest } = values
+    if (!editable.value) return latest
+    const { role_ids: roleIds, memory, ...withoutRolesAndMemory } = values
     const rolesChanged = JSON.stringify([...roleIds].sort()) !== JSON.stringify([...props.agent.role_ids].sort())
-    const changes = props.roles !== null && rolesChanged ? values : rest
+    const base = props.agent.memory_fixed ? withoutRolesAndMemory : { ...withoutRolesAndMemory, memory }
+    const changes = supportLocked.value ? { memory } : (props.roles !== null && rolesChanged ? { ...base, role_ids: roleIds } : base)
     const saved = await saveAgent({ key: props.agent.key, patch: { ...changes, revision: latest.revision } })
     toast.add({ title: t('ai.settings.saved'), color: 'success' })
     return current(saved)
   },
   reload: async () => current(await props.reloadAgents()),
 })
-const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
+const locked = computed(() => !canWrite.value || !hydrated.value || state.value.saving || state.value.reloading)
+// Everything but the memory decides who the agent serves and what waits for an approval.
+const approvalLocked = computed(() => locked.value || supportLocked.value)
 const text = (value: { ar: string; en: string }) => (locale.value === 'en' ? value.en : value.ar)
 const modes = computed(() => (['on', 'approval', 'off'] as const).map(value => ({ value, label: t(`ai.settings.agents.mode.${value}`) })))
 const roleItems = computed(() => (props.roles ?? []).filter(role => role.assignable && role.active).map(role => ({ value: role.id, label: locale.value === 'en' ? (role.name.en ?? role.name.ar) : role.name.ar })))
 // A read-only agent keeps its read tools only; its write and draft tools are shown as off.
-const toolDisabled = (kind: string) => locked.value || !draft.value.enabled || (draft.value.read_only && kind !== 'read')
+const toolDisabled = (kind: string) => approvalLocked.value || !draft.value.enabled || (draft.value.read_only && kind !== 'read')
 </script>
 
 <template>
-  <SharedSettingsCard :id="`agent-${agent.key}`" v-bind="state" :title="text(agent.name)" :description="text(agent.description)" :can-edit="true" :data-testid="`ai-agent-${agent.key}`" @save="save" @revert="revert" @reload="reload">
-    <SharedSettingRow :label="t('ai.settings.agents.enabled')" :name="`${agent.key}-enabled`">
-      <USwitch v-model="draft.enabled" :disabled="locked" :aria-label="t('ai.settings.agents.enabled')" />
+  <SharedSettingsCard :id="`agent-${agent.key}`" v-bind="state" :title="text(agent.name)" :description="text(agent.description)" :can-edit="editable" :data-testid="`ai-agent-${agent.key}`" @save="save" @revert="revert" @reload="reload">
+    <SharedSettingRow :label="t('ai.settings.agents.enabled')" :name="`${agent.key}-enabled`" :disabled-reason="supportReason">
+      <USwitch v-model="draft.enabled" :disabled="approvalLocked" :aria-label="t('ai.settings.agents.enabled')" />
     </SharedSettingRow>
     <SharedSettingRow :label="t('ai.settings.agents.readOnly')" :name="`${agent.key}-read-only`" :description="t('ai.settings.agents.readOnlyHint')">
-      <USwitch v-model="draft.read_only" :disabled="locked || !draft.enabled" :aria-label="t('ai.settings.agents.readOnly')" />
+      <USwitch v-model="draft.read_only" :disabled="approvalLocked || !draft.enabled" :aria-label="t('ai.settings.agents.readOnly')" />
     </SharedSettingRow>
     <UFormField v-if="!agent.memory_fixed" orientation="horizontal" :label="t('ai.settings.agents.memory')" :name="`${agent.key}-memory`" :description="t('ai.settings.agents.memoryHint')">
       <USwitch v-model="draft.memory" :disabled="locked || !draft.enabled" :aria-label="t('ai.settings.agents.memory')" />
     </UFormField>
     <div v-if="roles !== null" class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField :label="t('ai.settings.agents.roles')" :name="`${agent.key}-roles`" :help="t('ai.settings.agents.rolesHint')">
-        <USelectMenu v-model="draft.role_ids" multiple value-key="value" class="w-full" :items="roleItems" :disabled="locked || !draft.enabled" :placeholder="t('ai.settings.agents.allRoles')" :aria-label="t('ai.settings.agents.roles')" />
+        <USelectMenu v-model="draft.role_ids" multiple value-key="value" class="w-full" :items="roleItems" :disabled="approvalLocked || !draft.enabled" :placeholder="t('ai.settings.agents.allRoles')" :aria-label="t('ai.settings.agents.roles')" />
       </UFormField>
     </div>
     <div class="grid gap-3" role="group" :aria-label="t('ai.settings.agents.tools')">

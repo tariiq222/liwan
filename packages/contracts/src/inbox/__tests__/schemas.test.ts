@@ -6,6 +6,7 @@ import {
   InboxChannelSchema,
   InboxChannelWorkListSchema,
   InboxEventListSchema,
+  InboxConversationCountsSchema,
   InboxConversationListSchema,
   InboxConversationPatchSchema,
   InboxInteractiveSchema,
@@ -68,6 +69,20 @@ describe('InboxConversationListSchema', () => {
 
   it('requires UTC timestamps', () => {
     expect(() => InboxConversationListSchema.parse({ items: [{ ...CONVERSATION, last_message_at: '2026-10-28 09:00' }], total: 1 })).toThrow()
+  })
+})
+
+describe('InboxConversationCountsSchema', () => {
+  const COUNTS = { open: 5, pending: 2, unassigned: 3, mine: 1 }
+
+  it('accepts the four counts and rejects missing, extra, negative or fractional values', () => {
+    expect(InboxConversationCountsSchema.parse(COUNTS)).toEqual(COUNTS)
+    expect(InboxConversationCountsSchema.parse({ open: 0, pending: 0, unassigned: 0, mine: 0 })).toEqual({ open: 0, pending: 0, unassigned: 0, mine: 0 })
+    const { mine: _mine, ...missing } = COUNTS
+    expect(InboxConversationCountsSchema.safeParse(missing).success).toBe(false)
+    expect(InboxConversationCountsSchema.safeParse({ ...COUNTS, resolved: 1 }).success).toBe(false)
+    expect(InboxConversationCountsSchema.safeParse({ ...COUNTS, open: -1 }).success).toBe(false)
+    expect(InboxConversationCountsSchema.safeParse({ ...COUNTS, pending: 1.5 }).success).toBe(false)
   })
 })
 

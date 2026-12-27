@@ -7,6 +7,8 @@ import { AUDIT_PAGE_SIZE, BUSINESS_TIME_ZONE, type AuditEvent, type AuditList, t
 // The `from`/`to` days are calendar days in the business time zone, the one the console displays.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ACCOUNT = /^account:(\d{1,18})$/
+/** A disposable demo has no record of its own to name: its audit subject is its slug. */
+const DEMO_SLUG = /^demo-[a-f0-9]{12}$/
 export const contains = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`
 
 // Accounts, customers, workspaces, plans and bundles whose name matches, expressed as the subject/actor strings they appear under.
@@ -74,7 +76,7 @@ async function resolveSubjects(pool: Pool, subjects: string[], actors: string[])
   const byRef = new Map<string, Resolved>(records.rows.map(row => [row.ref, { kind: row.kind, name: row.name, customer_id: row.customer_id, tenant_id: row.tenant_id, invoice_id: row.invoice_id }]))
   const subjectRef = (subject: string): Resolved => ACCOUNT.test(subject)
     ? { kind: 'account', name: accountNames.get(subject) ?? null, customer_id: null, tenant_id: null, invoice_id: null }
-    : byRef.get(subject) ?? { kind: 'other', name: null, customer_id: null, tenant_id: null, invoice_id: null }
+    : byRef.get(subject) ?? { kind: DEMO_SLUG.test(subject) ? 'demo' : 'other', name: null, customer_id: null, tenant_id: null, invoice_id: null }
   return { subjectRef, actorName: (actor: string) => accountNames.get(actor) ?? null }
 }
 

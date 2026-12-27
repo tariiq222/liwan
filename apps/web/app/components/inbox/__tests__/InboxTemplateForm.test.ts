@@ -159,6 +159,14 @@ describe('InboxTemplateForm', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it('says why a template takes no edit only when the template itself is the reason', () => {
+    const reason = (template: Partial<InboxTemplate>, twilio = false) => mountForm({ template: { ...STORED, ...template }, readonly: true, twilio }).state.readonlyReason
+    expect(reason({})).toBeUndefined()
+    expect(reason({ editable: false })).toBe('inbox.templates.readonlyDescription')
+    expect(reason({ supported: false, editable: false })).toBe('inbox.templates.unsupportedDescription')
+    expect(reason({}, true)).toBe('inbox.settings.channels.twilio.templateReadOnly')
+  })
+
   it('previews an authentication draft instead of the standard fields', () => {
     const { state } = mountForm()
     state.draft.category = 'authentication'

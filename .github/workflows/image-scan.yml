@@ -1,7 +1,8 @@
 name: image-scan
 
 # Daily image build and Trivy scan of main with the publish gate: a fixable CRITICAL or HIGH advisory against an
-# unchanged base image fails this run (GitHub notifies the owner) before it stops a release.
+# unchanged base image fails this run before it stops a release. A failed run on main opens (or updates) the one
+# `Image scan is red on main` issue; a green one closes it.
 # Each run keeps the CycloneDX SBOM of every image it built as the `image-sbom` artifact.
 on:
   schedule:
@@ -11,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time per ref, never cancelled: two runs cannot open two issues or apply results out of order.
+concurrency:
+  group: image-scan-${{ github.ref }}
+  cancel-in-progress: false
+
 # The Postgres service container is ephemeral and reachable only from its own job, so these are throwaway values.
 env:
   PGHOST: 127.0.0.1
@@ -19,12 +25,15 @@ env:
   PGPASSWORD: odoo
   ODOO_PORT: '8169'
   LIWAN_SBOM_DIR: ${{ github.workspace }}/sbom
+  LIWAN_SCAN_FINDINGS: ${{ github.workspace }}/scan-findings.txt
   LIWAN_IMAGE_BLOCK_HIGH: '1'
 
 jobs:
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    outputs:
+      findings: ${{ steps.findings.outputs.findings }}
     services:
       postgres:
         image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
@@ -39,13 +48,45 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      # The branch tip, not the run's commit: a re-run of an old run must not close the alert of a red main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+        timeout-minutes: 5
+      # A step timeout fails the job (a job timeout cancels it, which raises no alert) and the findings are still collected.
       - run: deploy/ci/image.sh
+        timeout-minutes: 60
+      # Cut at 100000 bytes: a longer environment variable cannot be passed to the alert script.
+      - name: Collect the scan findings for the alert
+        id: findings
+        if: failure()
+        run: |
+          [ -f "$LIWAN_SCAN_FINDINGS" ] || exit 0
+          delimiter="findings-$(openssl rand -hex 16)"
+          { echo "findings<<$delimiter"; head -c 100000 "$LIWAN_SCAN_FINDINGS"; echo; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
       - name: Upload the image SBOMs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
         with:
           name: image-sbom
           path: sbom/
           if-no-files-found: warn
           retention-days: 30
+
+  # checkout is for the script; the issue calls need the other permission.
+  scan-alert:
+    if: always() && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: deploy/ci/main-alert.sh image-scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALERT_RESULT: ${{ needs.image.result }}
+          SCAN_FINDINGS: ${{ needs.image.outputs.findings }}

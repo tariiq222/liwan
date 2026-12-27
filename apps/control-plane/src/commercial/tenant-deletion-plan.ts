@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { deletionHoldProvider } from '../entitlements/providers.js'
+import { maintenanceOpenSql } from '../shared/workspace-maintenance-read.js'
 
 /** SQL: the dedupe key of the `type` notice of the hold the request row `alias` is in (hold 1 has the bare key, later holds carry their number). */
 export const noticeKeySql = (type: string, alias: string) => `CASE WHEN ${alias}.hold_notice_seq = 1 THEN '${type}:' || ${alias}.id ELSE '${type}:' || ${alias}.id || ':' || ${alias}.hold_notice_seq END`
@@ -35,6 +36,7 @@ const ENGINE_CHECKS: Check[] = [
   { code: 'no_shared_job', sql: `NOT EXISTS (SELECT 1 FROM shared_jobs WHERE control_tenant_id=$2 AND state IN ('queued','running','needs_intervention'))` },
   { code: 'no_restore_pending', sql: `NOT EXISTS (SELECT 1 FROM shared_restore_approvals WHERE control_tenant_id=$2 AND consumed_at IS NULL AND expires_at > now())
       AND NOT EXISTS (SELECT 1 FROM shared_restore_publications WHERE control_tenant_id=$2 AND status='queued')` },
+  { code: 'no_workspace_maintenance', sql: `NOT ${maintenanceOpenSql('$2')}` },
   { code: 'binding_found', sql: `EXISTS (SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$2)` },
 ]
 /** The checks a request must pass before its plan is frozen, in order: the due notice, the source's holds, the engine's checks. A failed check defers the deletion; nothing here ever fails it. */

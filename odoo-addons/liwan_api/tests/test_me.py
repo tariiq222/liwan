@@ -38,7 +38,7 @@ class TestMeEndpoint(HttpCase):
         self.assertEqual(set(body), {
             'id', 'name', 'login', 'email', 'mobile', 'mobile_required', 'lang', 'tz', 'role', 'company',
             'companies', 'is_root_company', 'home_company_id', 'home_capabilities',
-            'roles', 'capabilities', 'access_policy_version', 'read_only', 'appearance',
+            'roles', 'capabilities', 'access_policy_version', 'can_change_approval_settings', 'read_only', 'appearance',
             'modules', 'entitlements', 'platform', 'terminology', 'commercial',
         })
         self.assertEqual(body['home_capabilities'], body['capabilities'])

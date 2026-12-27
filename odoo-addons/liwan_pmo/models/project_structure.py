@@ -99,6 +99,12 @@ class ProjectProject(models.Model):
         partners = self.message_follower_ids.partner_id
         return partners.mapped('user_ids').filtered(lambda u: not u.share and u.active)
 
+    def _liwan_unfollow_support(self, support):
+        # Stock unfollows the open tasks of a project only. The tasks come first: the caller may see them through the project.
+        if support:
+            self.with_context(active_test=False).tasks._liwan_unfollow_support(support)
+        super()._liwan_unfollow_support(support)
+
     def _liwan_add_follower(self, user):
         self._liwan_check_manage()
         return self._liwan_subscribe_follower(user)

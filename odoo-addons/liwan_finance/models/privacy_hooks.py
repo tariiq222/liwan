@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ConcurrencyError
 
 from odoo.addons.liwan_customers.models.privacy_hooks import (
     ACTION_ERASE,
@@ -14,6 +14,9 @@ LINE_KEY = 'finance_entry_lines'
 PAYMENT_KEY = 'finance_payments'
 STATEMENT_KEY = 'finance_statement_lines'
 DRAFT_KEY = 'finance_draft_copies'
+ANNOUNCEMENT_KEY = 'finance_paid_announcements'
+ANNOUNCEMENT = 'liwan.finance.paid.announcement'
+ANNOUNCEMENT_RACE = 'an invoice of the customer was announced after this snapshot opened; the request is replayed'
 # The e-mail a draft document was received from is a copy of the person's address; a posted document keeps it.
 DRAFT_PERSONAL_FIELDS = ('invoice_source_email',)
 MANAGE_DRAFTS = 'finance.invoices.manage'
@@ -29,6 +32,13 @@ def draft_domain(partners):
     return [('partner_id', 'in', partners.ids), ('state', '=', 'draft')]
 
 
+def announcement_domain(partners):
+    """The paid-invoice announcements made about one of ``partners``: the commercial party of the invoice when it was
+    announced, whose reference they copied, whatever party the invoice names now. A contact's erase leaves those of its
+    company."""
+    return [('commercial_partner_id', 'in', partners.ids)]
+
+
 class LiwanFinancePrivacyHooks(models.AbstractModel):
     """What Finance holds about a customer: accounting documents, which the law keeps.
 
@@ -39,9 +49,13 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
     stored documents), journal item descriptions, and the counterparty name a bank statement line copied from the
     bank's file. A draft is not yet a legal document: the address it was received from is cleared.
 
-    Reads and the draft write run as the caller; only whether a party keeps its declared tax residence is decided over
-    every company (``_liwan_subject_retained_tax_residence``). Without the finance read capabilities the ORM hides every document
-    (no ACL) and the service reports the preview incomplete; a caller who may read but not draft refuses the erase.
+    A paid-invoice announcement copied the customer's external reference and never changes, so an erase deletes it with its
+    lines; the invoice keeps its mark, is not announced again and leaves the pull.
+
+    Reads, the draft write and the delete run as the caller; only whether a party keeps its declared tax residence is
+    decided over every company (``_liwan_subject_retained_tax_residence``). Without the finance read capabilities the ORM
+    hides every document (no ACL) and the service reports the preview incomplete; a caller who may read but not draft
+    refuses the erase.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -54,6 +68,7 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
             PAYMENT_KEY: ('account.payment', document_domain),
             STATEMENT_KEY: ('account.bank.statement.line', document_domain),
             DRAFT_KEY: ('account.move', draft_domain),
+            ANNOUNCEMENT_KEY: (ANNOUNCEMENT, announcement_domain),
         }
 
     @api.model
@@ -77,6 +92,7 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
             PAYMENT_KEY: search('account.payment', document_domain(partners)),
             STATEMENT_KEY: search('account.bank.statement.line', document_domain(partners)),
             DRAFT_KEY: search('account.move', draft_domain(partners)),
+            ANNOUNCEMENT_KEY: search(ANNOUNCEMENT, announcement_domain(partners)),
         }
 
     @api.model
@@ -104,6 +120,15 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
                     for payment in subject[PAYMENT_KEY]
                 ],
             },
+            {
+                'key': ANNOUNCEMENT_KEY, 'title': 'Paid invoice announcements',
+                'header': ['id', 'invoice_id', 'announced_at', 'customer_reference'],
+                'rows': [
+                    [announcement.id, announcement.move_id.id, announcement.announced_at,
+                     announcement.customer_external_ref or None]
+                    for announcement in subject[ANNOUNCEMENT_KEY]
+                ],
+            },
         ]
 
     @api.model
@@ -111,7 +136,7 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         subject = self._liwan_finance_subject(partners)
         actions = {
             DOCUMENT_KEY: ACTION_RETAIN, LINE_KEY: ACTION_RETAIN, PAYMENT_KEY: ACTION_RETAIN,
-            STATEMENT_KEY: ACTION_RETAIN, DRAFT_KEY: ACTION_ERASE,
+            STATEMENT_KEY: ACTION_RETAIN, DRAFT_KEY: ACTION_ERASE, ANNOUNCEMENT_KEY: ACTION_ERASE,
         }
         return [
             *super()._liwan_subject_erase_preview(partners),
@@ -136,14 +161,47 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         return super()._liwan_subject_retained_tax_residence(partners) | retained
 
     @api.model
+    def _liwan_refuse_unseen_announcements(self, partners):
+        """Replay the erase when a payment announced an invoice of ``partners`` that this snapshot cannot see.
+
+        An announcement is an insert, which does not conflict with the erase at REPEATABLE READ and would survive it. The
+        service holds the rows of ``partners`` by now (``_liwan_lock``) and an announcement refers to its party, so none
+        can be under way: one that was has committed. A cursor of its own (a new snapshot) then sees every announcement
+        there is, counted by the service whatever the caller may see. ``ConcurrencyError`` makes Odoo's ``retrying`` replay
+        the request in a snapshot that sees them too.
+        """
+        unseen = [
+            *announcement_domain(partners),
+            ('id', 'not in', self._liwan_finance_search(ANNOUNCEMENT, announcement_domain(partners)).ids),
+        ]
+        with self.env.registry.cursor() as cr:
+            fresh = api.Environment(cr, self.env.uid, self.env.context)
+            if fresh['liwan.customers.privacy.service']._liwan_elevated_count(ANNOUNCEMENT, unseen):
+                raise ConcurrencyError(ANNOUNCEMENT_RACE)
+
+    @api.model
     def _liwan_subject_erase(self, partners):
         drafts = self._liwan_finance_search('account.move', draft_domain(partners))
         service = self.env['liwan.access.service']
         if drafts and not service._liwan_has_capability(self.env.user, MANAGE_DRAFTS):
             # Before the writes of any other hook: a refusal leaves nothing changed.
             refuse_incomplete([{'key': DRAFT_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
+        self._liwan_refuse_unseen_announcements(partners)
         counts = super()._liwan_subject_erase(partners)
         # No tracking: a tracked write would copy the old values into a new message.
         drafts.with_context(tracking_disable=True).write({name: False for name in DRAFT_PERSONAL_FIELDS})
         subject = self._liwan_finance_subject(partners)
-        return {**counts, **{key: len(records) for key, records in subject.items()}}
+        counts = {**counts, **{key: len(records) for key, records in subject.items()}}
+        subject[ANNOUNCEMENT_KEY].unlink()
+        return counts
+
+
+class LiwanFinancePrivacyService(models.AbstractModel):
+    _inherit = 'liwan.customers.privacy.service'
+
+    @api.model
+    def _liwan_lock(self, customer):
+        """Hold every party of the erase and not only the customer: a paid-invoice announcement of any of them then waits
+        for the erase, or the erase answers 409 ``conflict`` while a payment that refers to one of them is running. Before
+        any write, so that the lock is the exclusive one that a new reference to the row conflicts with."""
+        super()._liwan_lock(self.env['liwan.customers.privacy.hooks']._liwan_subject_partners(customer))

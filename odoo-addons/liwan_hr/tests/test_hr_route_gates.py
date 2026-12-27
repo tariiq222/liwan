@@ -94,7 +94,7 @@ class TestHrRouteGates(PayrollCase):
         self.assert_forbidden(self.api('POST', path, json={}), path)
         self.assertEqual(leave.state, before)
         self.authenticate(self.leave_approver.login, f'{self.leave_approver.login}_pass_123')
-        refused = self.api('POST', path, json={})
+        refused = self.api('POST', path, json={'expected_state': before})
         self.assertEqual(refused.status_code, 200, refused.text)
         self.assertEqual(refused.json()['state'], 'refuse')
 

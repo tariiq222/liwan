@@ -12,9 +12,11 @@ from odoo import api, fields, models, release, tools
 from odoo.modules import module
 
 from . import tenant_export_archive as archive
+from . import tenant_export_pack as pack
 from .tenant_export_access import TENANT_EXPORT
 from .tenant_export_log import KIND_BUILT, KIND_DOWNLOAD, KIND_REQUEST
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_platform.models.bigint import BigInteger
 
 _logger = logging.getLogger(__name__)
 
@@ -33,14 +35,19 @@ COOLDOWN = datetime.timedelta(hours=24)
 MAX_AGE = datetime.timedelta(days=3)
 # A step that raises is retried on the next run this many times before the job fails.
 MAX_ATTEMPTS = 3
-# One cron run stops after this many seconds, or when the cron says less than MARGIN seconds remain, and the next run
-# continues from the committed progress (the default cron time limit is 120 s).
-RUN_BUDGET = 60
-MARGIN = 25
+# A run starts no further step after this many seconds and asks for the next run at once. Odoo limits a cron worker to
+# 60 s of processor time and 120 s of real time (``limit_time_cpu``, ``limit_time_real_cron``) for all the due jobs of a
+# database together. The longest step, one part of the zip, compresses 256 MiB in about 13 s, so a run ends within 35 s.
+# The time that ``ir.cron._commit_progress`` answers is not used: it is the rest of the 10 s Odoo gives each job as a
+# minimum before it moves on, not of a limit.
+RUN_BUDGET = 20
+# A download that goes on this soon after the last logged one of the same account is part of it.
+CONTINUATION = datetime.timedelta(hours=1)
 EXPORT_DIR = 'tenant_exports'
 ARCHIVE_NAME = re.compile(r'\d+-[0-9a-f]{16}')
-# Disk guard: the build needs room for the files it copies, a share of the database size for the spreadsheets, and this
-# margin; below that it fails before writing anything.
+# Disk guard: the build needs room for the files it copies, a share of the database size for the spreadsheets, one part of the
+# zip (packed sources are deleted part by part, so only one part exists twice), and this margin, which also holds the
+# directories of the zip; below that it fails before writing anything.
 DISK_MARGIN = 1 << 30
 DATABASE_SHARE = 2
 
@@ -56,6 +63,10 @@ FAILURE_MESSAGES = {
 }
 
 
+class InsufficientDisk(Exception):
+    """The disk has no room for the next step."""
+
+
 def refuse(code, message, status, details=None):
     """Raise the structured error of the export routes."""
     raise LiwanAccessRule(code, message, status=status, details=details)
@@ -63,7 +74,7 @@ def refuse(code, message, status, details=None):
 
 class LiwanTenantExport(models.Model):
     """One run of the tenant data export: requested by the system administrator of the root company, built by a cron in
-    resumable steps into a directory of the filestore, streamed as one zip while it is downloadable.
+    resumable steps into a directory of the filestore, served as one zip file while it is downloadable.
 
     The files live in ``<filestore>/tenant_exports/<name>``, never in the attachment store, so they do not count against
     the tenant's storage and the next export cannot include them. The requester is kept as an id with no foreign key, so
@@ -85,7 +96,7 @@ class LiwanTenantExport(models.Model):
     expires_at = fields.Datetime(readonly=True)
     failure = fields.Char(readonly=True, help='A fixed failure code; the exception text is only in the server log.')
     archive_name = fields.Char(readonly=True)
-    size_bytes = fields.Integer(readonly=True)
+    size_bytes = BigInteger(readonly=True)
     counts = fields.Json(readonly=True)
     progress = fields.Json(readonly=True)
     steps_done = fields.Integer(readonly=True)
@@ -110,9 +121,15 @@ class LiwanTenantExport(models.Model):
 
     @api.model
     def _liwan_next_request_at(self):
-        """When the next request is possible, or ``None`` now: one day after the last export that did not fail."""
+        """When the next request is possible, or ``None`` now: one day after the last export that did not fail.
+
+        A last export that expired before its time was withdrawn by an upgrade, not used up: it does not count.
+        """
+        now = fields.Datetime.now()
         last = self.search([('state', '!=', STATE_FAILED)], limit=1)
-        return last.create_date + COOLDOWN if last and last.create_date + COOLDOWN > fields.Datetime.now() else None
+        if not last or (last.state == STATE_EXPIRED and last.expires_at > now):
+            return None
+        return last.create_date + COOLDOWN if last.create_date + COOLDOWN > now else None
 
     @api.model
     def _liwan_request(self):
@@ -150,6 +167,7 @@ class LiwanTenantExport(models.Model):
         return Path(tools.config.filestore(self.env.cr.dbname)) / EXPORT_DIR
 
     def _liwan_path(self):
+        """The directory of this export, from its row and this database's filestore only."""
         self.ensure_one()
         if not self.archive_name or not ARCHIVE_NAME.fullmatch(self.archive_name):
             return None
@@ -161,19 +179,49 @@ class LiwanTenantExport(models.Model):
             if path:
                 shutil.rmtree(path, ignore_errors=True)
 
+    def _liwan_zip(self):
+        path = self._liwan_path()
+        return path / pack.ZIP_NAME if path else None
+
+    def _liwan_archive_size(self):
+        """The size of the zip on the disk, or ``None`` when it is not there."""
+        path = self._liwan_zip()
+        return path.stat().st_size if path and path.is_file() else None
+
     @api.model
     def _liwan_download(self, export_id):
-        """``(directory, filename)`` of a downloadable export for the caller, logged; 404 ``not_found`` otherwise.
+        """The downloadable export ``export_id`` for the caller; 404 ``not_found`` otherwise.
 
-        An export past ``expires_at`` is refused even when the expiry cron has not run yet.
+        An export past ``expires_at`` is refused even when the expiry cron has not run yet, and so is one whose zip is gone
+        or is not the size that was published.
         """
         self._liwan_assert_may_export()
         export = self.browse(export_id).exists()
-        path = export._liwan_path() if export else None
-        if not export or export.state != STATE_DONE or export._liwan_is_expired() or not path or not path.is_dir():
+        if (
+            not export or export.state != STATE_DONE or export._liwan_is_expired()
+            or export._liwan_archive_size() != export.size_bytes
+        ):
             refuse('not_found', 'the export is not available', 404)
-        self._liwan_log(export, KIND_DOWNLOAD, export.counts)
-        return path, f'liwan-export-{fields.Date.to_string(export.finished_at)}.zip'
+        return export
+
+    def _liwan_file_name(self):
+        self.ensure_one()
+        return f'liwan-export-{fields.Date.to_string(self.finished_at)}.zip'
+
+    def _liwan_log_download(self, first_byte):
+        """Log that the caller was granted the zip from ``first_byte`` on.
+
+        A download that starts at the beginning is always a row. One that starts later is a row too, unless this account has
+        one for this export from the last hour (``CONTINUATION``): then it continues that download. So skipping the first
+        bytes never avoids the log, for an account that never downloaded or that did it long ago.
+        """
+        self.ensure_one()
+        if first_byte and self.env['liwan.tenant.export.log'].search_count([
+            ('export_id', '=', self.id), ('kind', '=', KIND_DOWNLOAD), ('actor_id', '=', self.env.user.id),
+            ('create_date', '>', fields.Datetime.now() - CONTINUATION),
+        ], limit=1):
+            return
+        self._liwan_log(self, KIND_DOWNLOAD, self.counts)
 
     def unlink(self):
         self._liwan_delete_files()
@@ -183,21 +231,26 @@ class LiwanTenantExport(models.Model):
 
     @api.model
     def _liwan_cron_expire(self):
-        """Delete the files of expired exports and any directory no export refers to (a killed build's leftovers).
+        """Delete the files of expired exports and what a killed build left: any directory no export refers to, and the
+        sources of a published zip.
 
         It is a cron of its own, so a failing build can never stop an archive from being deleted.
         """
-        old = self.search([('state', '=', STATE_DONE), ('expires_at', '<', fields.Datetime.now())])
-        old._liwan_delete_files()
-        old.write({'state': STATE_EXPIRED, 'archive_name': False})
+        self.search([('state', '=', STATE_DONE), ('expires_at', '<', fields.Datetime.now())]).write({
+            'state': STATE_EXPIRED, 'archive_name': False,
+        })
+        # The commit ends the view of the database this run started with. The directories are listed before the next query
+        # opens a new view, so that view knows the export of every directory listed: a build commits its name before it
+        # creates the directory (``_liwan_begin``).
+        self._liwan_checkpoint()
         directory = self._liwan_dir()
-        if directory.is_dir():
-            for path in directory.iterdir():
-                # Asked per directory, after it was listed: a build commits its name before it creates the directory
-                # (``_liwan_begin``), so a directory that exists has its reference committed already, and an answer
-                # taken earlier for the whole folder could miss a build that started in between.
-                if not self.search_count([('archive_name', '=', path.name)]):
-                    shutil.rmtree(path, ignore_errors=True)
+        paths = list(directory.iterdir()) if directory.is_dir() else []
+        for path in paths:
+            if not self.search_count([('archive_name', '=', path.name)]):
+                shutil.rmtree(path, ignore_errors=True)
+        for export in self.search([('state', '=', STATE_DONE)]):
+            if path := export._liwan_path():
+                pack.delete_work(path)
 
     # ---- the cron: the build ----
 
@@ -228,16 +281,20 @@ class LiwanTenantExport(models.Model):
         if self.state == STATE_REQUESTED and not self._liwan_begin():
             return None
         datasets = {item['key']: item for item in archive.validated(self.env['liwan.tenant.export.hooks']._liwan_export_datasets())}
-        root = self._liwan_path()
+        path = self._liwan_path()
         while True:
             progress = copy.deepcopy(self.progress)
             try:
                 with self.env.cr.savepoint():
-                    more = archive.run_step(self.env, root, progress, datasets)
-                    if not more and not progress['finalized']:
-                        archive.verify_complete(root, progress)
-                        archive.finalize(self.env, root, progress, datasets, self._liwan_tenant_name(), self._liwan_software_version())
-                        progress['finalized'] = True
+                    finished = self._liwan_step(path, progress, datasets)
+                    self.write({
+                        'progress': progress, 'steps_done': archive.steps_done(progress),
+                        'steps_total': archive.steps_total(progress), 'attempts': 0,
+                    })
+                    # In the same savepoint, so a finish that fails takes back the progress above and counts as an attempt.
+                    replaced = self._liwan_finish(progress) if finished else []
+            except InsufficientDisk:
+                return self._liwan_fail(FAIL_DISK)
             except Exception:
                 _logger.exception('tenant export %s: a step failed', self.id)
                 self.attempts += 1
@@ -245,18 +302,44 @@ class LiwanTenantExport(models.Model):
                     return self._liwan_fail(FAIL_BUILD)
                 self._liwan_checkpoint()
                 return None
-            self.write({
-                'progress': progress, 'steps_done': archive.steps_done(progress), 'attempts': 0,
-            })
-            if progress['finalized']:
-                return self._liwan_finish(progress)
-            remaining = self._liwan_checkpoint()
-            if remaining < MARGIN or time.monotonic() - started > RUN_BUDGET:
+            if finished:
+                self._liwan_notify_safely()
+                self._liwan_checkpoint()
+                # What survives this (a crash, a failed delete) is removed by the expiry cron.
+                pack.delete_work(path)
+                for old in replaced:
+                    shutil.rmtree(old, ignore_errors=True)
                 return None
+            self._liwan_checkpoint()
+            if time.monotonic() - started > RUN_BUDGET:
+                # Work is left: the trigger wakes a cron worker as soon as this run is committed, not at the next interval.
+                self.env.ref('liwan_api.ir_cron_tenant_export')._trigger()
+                return None
+
+    def _liwan_step(self, path, progress, datasets):
+        """Do one step: a chunk of a dataset (after the last one also the manifest), then the plan of the zip, then a part.
+
+        True once the zip is complete.
+        """
+        tree = path / pack.TREE
+        if not progress['pack']:
+            if not archive.run_step(self.env, tree, progress, datasets):
+                archive.finalize(self.env, tree, progress, datasets, self._liwan_tenant_name(), self._liwan_software_version())
+                progress['pack'] = pack.new_state()
+        elif not progress['pack']['planned']:
+            if not pack.run_plan_step(path, progress['pack']):
+                archive.verify_complete(tree, progress)
+        else:
+            # The packed sources go first: the space they free belongs to this step.
+            pack.delete_packed(path, progress['pack'])
+            if self._liwan_free_bytes(path) < pack.needed_bytes(progress['pack']):
+                raise InsufficientDisk
+            return not pack.run_step(path, progress['pack'])
+        return False
 
     def _liwan_begin(self):
         """First run of a job: check the disk, make the work directory, plan the steps. False when the job failed."""
-        needed = self._liwan_data_size() + DISK_MARGIN
+        needed = self._liwan_data_size() + pack.STEP_BYTES + DISK_MARGIN
         directory = self._liwan_dir()
         directory.mkdir(parents=True, exist_ok=True)
         if self._liwan_free_bytes(directory) < needed:
@@ -271,7 +354,7 @@ class LiwanTenantExport(models.Model):
         })
         # The name is committed before the directory exists, so the expiry cron never sees a directory without its job.
         self._liwan_checkpoint()
-        (directory / name).mkdir()
+        (directory / name / pack.TREE).mkdir(parents=True)
         return True
 
     @api.model
@@ -286,19 +369,18 @@ class LiwanTenantExport(models.Model):
         return shutil.disk_usage(directory).free
 
     def _liwan_checkpoint(self):
-        """Commit the progress made so far through the cron's own progress call; it answers the seconds this run has left.
+        """Commit the progress made so far through the cron's own progress call.
 
-        A test runs in one transaction that forbids a commit, so there it only reports unlimited time.
+        A test runs in one transaction that forbids a commit, so there it does nothing.
         """
-        if module.current_test:
-            return float('inf')
-        return self.env['ir.cron']._commit_progress(1)
+        if not module.current_test:
+            self.env['ir.cron']._commit_progress(1)
 
     def _liwan_finish(self, progress):
+        """Publish this export and expire the previous one; the answer is the directories to delete once that is committed."""
         finished = fields.Datetime.now()
-        path = self._liwan_path()
         previous = self.search([('state', '=', STATE_DONE), ('id', '!=', self.id)])
-        previous._liwan_delete_files()
+        replaced = [path for export in previous if (path := export._liwan_path())]
         previous.write({'state': STATE_EXPIRED, 'archive_name': False})
         counts = {
             'rows': dict(progress['rows']), 'files': sum(progress['files'].values()),
@@ -306,11 +388,10 @@ class LiwanTenantExport(models.Model):
         }
         self.write({
             'state': STATE_DONE, 'finished_at': finished, 'expires_at': finished + RETENTION,
-            'size_bytes': sum(item.stat().st_size for item in path.rglob('*') if item.is_file()), 'counts': counts,
+            'size_bytes': self._liwan_archive_size(), 'counts': counts,
         })
         self._liwan_log(self, KIND_BUILT, counts)
-        self._liwan_notify_safely()
-        self._liwan_checkpoint()
+        return replaced
 
     def _liwan_fail(self, code):
         """End the job with a fixed failure code, delete what it wrote and tell the requester."""

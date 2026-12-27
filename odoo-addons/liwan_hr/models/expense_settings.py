@@ -31,6 +31,10 @@ class LiwanHrExpenseSettings(models.Model):
     _inherit = ['liwan.hr.expense.revisioned']
     _description = 'LiwanOS HR expense settings'
     _liwan_scope = 'company'
+    # Every policy but whether the company uses custody at all, which is a switch of the application.
+    _liwan_approval_fields = frozenset({
+        'claim_approval', 'claim_threshold', 'process_id', 'receipt_required', 'receipt_threshold', 'custody_limit_per_employee',
+    })
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     currency_id = fields.Many2one(related='company_id.currency_id')

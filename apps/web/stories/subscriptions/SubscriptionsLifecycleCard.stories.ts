@@ -12,7 +12,7 @@ const conflict = http.put('/api/v1/subscriptions/settings', () => HttpResponse.j
 const meta = {
   title: 'Subscriptions/SubscriptionsLifecycleCard',
   component: SubscriptionsLifecycleCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/subscriptions/index.vue:31', 'مهلة السداد وأيام الإيقاف قبل أن ينتهي الاشتراك الموقوف.'), msw: { handlers: { api: [manage, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/subscriptions/index.vue:66', 'مهلة السداد وأيام الإيقاف قبل أن ينتهي الاشتراك الموقوف.'), msw: { handlers: { api: [manage, save] } } },
   args: { settings: subscriptionsSettings, canEdit: true, reloadSettings: async () => ({ ...subscriptionsSettings, revision: 4 }) },
 } satisfies Meta<typeof SubscriptionsLifecycleCard>
 export default meta

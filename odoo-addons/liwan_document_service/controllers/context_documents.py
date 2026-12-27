@@ -130,7 +130,8 @@ class ContextDocuments(http.Controller):
         document._liwan_require('access')
         args = request.httprequest.args
         limit, offset = page_args(args)
-        domain = document._liwan_grant_user_domain()
+        support = request.env['liwan.access.service']._liwan_vendor_support_users()
+        domain = [*document._liwan_grant_user_domain(), ('id', 'not in', support.ids)]
         if args.get('q'):
             domain.append(('name', 'ilike', args['q'][:200]))
         users = request.env['res.users'].search(domain, limit=min(limit, 50), offset=offset, order='name,id')

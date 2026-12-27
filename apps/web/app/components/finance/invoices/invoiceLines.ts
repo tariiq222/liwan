@@ -1,4 +1,5 @@
 import type {
+  FinanceAnalyticDistributionInput,
   FinanceInvoiceCreate,
   FinanceInvoiceDetail,
   FinanceInvoiceLine,
@@ -54,6 +55,8 @@ export interface InvoiceLineDraft {
   /** The taxes the line already has when it was loaded; null for a new line (the account's default taxes apply). */
   taxIds: number[] | null
   accountId: number | null
+  /** Exact stored percentages; absent on a new line so Odoo may apply its defaults. */
+  analyticDistribution?: FinanceAnalyticDistributionInput
   /** The asset profile a vendor-bill line capitalises into; kept as loaded so an edit never drops it. */
   assetProfileId: number | null
   /** Explicit supply nature on vendor bills/refunds (`goods`, `service`, `customs_vat`); null when unset or domestic default. */
@@ -104,6 +107,7 @@ function lineFromRecord(line: FinanceInvoiceLine): InvoiceLineDraft {
     productName: line.product?.name ?? '',
     taxIds: line.taxes.map(tax => tax.id),
     accountId: line.account?.id ?? null,
+    analyticDistribution: Object.fromEntries(line.analytic_distribution.map(share => [String(share.account.id), share.percent])),
     assetProfileId: line.asset_profile?.id ?? null,
     purchaseNature: line.purchase_nature,
     // "No tax" is about VAT: a line whose only taxes are withholding reopens as a no-VAT line that still carries them.
@@ -237,6 +241,7 @@ export function buildLinePayload(line: InvoiceLineDraft): FinanceInvoiceLineInpu
     ...(line.productId ? { product_id: line.productId } : {}),
     ...(taxIds ? { tax_ids: taxIds } : {}),
     ...(line.accountId ? { account_id: line.accountId } : {}),
+    ...(line.analyticDistribution !== undefined ? { analytic_distribution: { ...line.analyticDistribution } } : {}),
     ...(line.assetProfileId ? { asset_profile_id: line.assetProfileId } : {}),
     ...(line.purchaseNature ? { purchase_nature: line.purchaseNature } : {}),
   }

@@ -9,7 +9,7 @@ describe('integration event types route', () => {
   })
 
   it('refuses a malformed type name, a missing or empty owner, an extra field and a missing total', () => {
-    const item = { type: 'crm.lead.created', owner: 'liwan_crm' }
+    const item = { type: 'finance.invoice.paid', owner: 'liwan_finance' }
     expect(IntegrationEventTypeListSchema.safeParse({ items: [{ ...item, type: 'Bad Type' }], total: 1 }).success).toBe(false)
     expect(IntegrationEventTypeListSchema.safeParse({ items: [{ type: item.type }], total: 1 }).success).toBe(false)
     expect(IntegrationEventTypeListSchema.safeParse({ items: [{ ...item, owner: '' }], total: 1 }).success).toBe(false)

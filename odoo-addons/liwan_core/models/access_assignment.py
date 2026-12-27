@@ -3,6 +3,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .access_service import SELF_GRANT_CHECKED_MARKER
+from .account_fence import ALL_FIELDS
 
 
 class LiwanAccessAssignment(models.Model):
@@ -11,6 +12,7 @@ class LiwanAccessAssignment(models.Model):
     _liwan_scope = 'company'
     _order = 'user_id, role_id, company_id'
     _check_company_auto = True
+    _liwan_account_fields = ALL_FIELDS
 
     user_id = fields.Many2one('res.users', required=True, ondelete='cascade', index=True)
     role_id = fields.Many2one('liwan.access.role', required=True, ondelete='restrict', index=True)

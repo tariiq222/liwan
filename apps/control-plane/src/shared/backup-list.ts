@@ -13,11 +13,13 @@ type StartRefusal = 'operations_unavailable' | 'job_in_progress'
  *
  * A backup is listed only once it is verified: the record exists after the readback check and its job is `verified`.
  * An approval counts as usable only while it is unconsumed, unexpired and no restore job was queued from it, which is the
- * exact condition under which `enqueueSharedJob` accepts it.
+ * exact condition under which `enqueueSharedJob` accepts it. A backup may start only where that function accepts one: with operations on and an
+ * enabled route.
  */
 export async function listSharedBackups(pool: Pool, controlTenantId: string) {
   z.uuid().parse(controlTenantId)
-  const tenant = await pool.query("SELECT (commercial_mode='saas' AND operations_enabled) AS operable FROM tenants WHERE id=$1", [controlTenantId])
+  const tenant = await pool.query(`SELECT (commercial_mode='saas' AND operations_enabled
+      AND EXISTS (SELECT 1 FROM shared_registry_bindings b WHERE b.control_tenant_id=t.id AND b.enabled)) AS operable FROM tenants t WHERE t.id=$1`, [controlTenantId])
   if (!tenant.rowCount) return null
   const blocking = await findBlockingJob(pool, controlTenantId, { aiPush: false })
   const refusal: StartRefusal | null = !tenant.rows[0].operable ? 'operations_unavailable' : blocking ? 'job_in_progress' : null

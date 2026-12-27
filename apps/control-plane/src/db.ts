@@ -7,6 +7,8 @@ import { decodeTokenDeletionBox, sealPaymentToken, sealTokenDeletion, TOKEN_DELE
 const CONNECTION_TIMEOUT_MS = 5_000
 const POOL_SETUP_TIMEOUT_MS = 5_000
 const STATEMENT_TIMEOUT_MS = 30_000
+/** The longest one query on a pool may take to answer: a place in the pool, the new connection's setup and the statement itself. */
+export const QUERY_LIMIT_MS = CONNECTION_TIMEOUT_MS + POOL_SETUP_TIMEOUT_MS + STATEMENT_TIMEOUT_MS
 const MIGRATION_STATEMENT_TIMEOUT_MS = 10 * 60_000
 // Backstop, not an effect limit: invitations hold a transaction during the 215 s API wait for a 200 s worker effect.
 const IDLE_IN_TRANSACTION_TIMEOUT_MS = 300_000

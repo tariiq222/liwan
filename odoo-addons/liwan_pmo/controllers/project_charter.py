@@ -8,6 +8,7 @@ from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     requires_feature,
 )
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_pmo.models.project_project import (
     LiwanCharterState,
     LiwanStaleWrite,
@@ -54,6 +55,8 @@ def _run(project_id, action, payload):
             project._liwan_charter_withdraw()
     except LiwanCharterState as e:
         raise ApiError(409, 'charter_state', str(e)) from e
+    except LiwanAccessRule:
+        raise
     except ValidationError as e:
         field = 'note' if action == 'return' else 'sponsor_id'
         raise ApiError(422, 'invalid', str(e), field=field) from e

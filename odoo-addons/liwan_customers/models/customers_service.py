@@ -226,13 +226,26 @@ class LiwanCustomersService(models.AbstractModel):
         return self.env['res.partner'].with_context(active_test=False).search(domain, order=ORDER)
 
     @api.model
+    def _liwan_single_match(self, number, company):
+        """The one active party in the scope of ``company`` (no company, or ``company``) whose phone is the E.164
+        ``number``; no party when none or more than one matches, so a shared number never names the wrong customer.
+
+        Searched with the caller's own rights and not gated: the consuming application authorizes the caller.
+        """
+        found = self.env['res.partner'].search([
+            ('liwan_party', '=', True), ('active', '=', True), ('phone_sanitized', '=', number),
+            ('company_id', 'in', [False, company.id]),
+        ], limit=2)
+        return found if len(found) == 1 else found.browse()
+
+    @api.model
     def _liwan_authenticated_single_match(self, address, company):
         """The one active party in the scope of ``company`` whose phone is the channel address ``address``, when the
         tenant enabled automatic linking and exactly one matches; otherwise no party.
 
         For a channel that authenticates the number (3.4: an inbound WhatsApp message), run by the system on a new
-        contact. The scope is the parties with no company or ``company``, searched with the caller's own rights, so the
-        caller must be the superuser: a staff request goes through ``_liwan_resolve`` and its candidates.
+        contact. ``_liwan_single_match`` searches with the caller's own rights, so the caller must be the superuser: a
+        staff request goes through ``_liwan_resolve`` and its candidates.
         """
         if not self.env.is_superuser():
             msg = 'use_liwan_customers_resolve: automatic linking runs in the system, never as a user'
@@ -241,12 +254,7 @@ class LiwanCustomersService(models.AbstractModel):
         if not self.env['liwan.customers.settings']._liwan_current().auto_link_single_match:
             return none
         number = self._liwan_phone_or_none(address, channel=True)
-        if not number:
-            return none
-        found = none.search([
-            ('liwan_party', '=', True), ('phone_sanitized', '=', number), ('company_id', 'in', [False, company.id]),
-        ], limit=2)
-        return found if len(found) == 1 else none
+        return self._liwan_single_match(number, company) if number else none
 
     @api.model
     def _liwan_phone_or_none(self, raw, country=None, channel=False):
@@ -395,6 +403,8 @@ class LiwanCustomersService(models.AbstractModel):
         vals.update(self._liwan_document_values(values, company, customer))
         if customer and vals.get('parent_id'):
             if not customer.parent_id:
+                # First: clearing the identity would not help a customer that owns documents.
+                customer._liwan_refuse_join_with_documents(vals)
                 self._liwan_check_becomes_contact(customer, vals)
             elif vals['parent_id'] != customer.parent_id.id:
                 # The copies of the old company would otherwise be pushed up onto the new parent by stock.
@@ -408,14 +418,16 @@ class LiwanCustomersService(models.AbstractModel):
         already has a parent and keeps one refuses every document key, null included (clearing an address key on a contact
         would reach the parent's through stock); a party given its first parent in this write may only clear them. A reference
         another party of ``company`` (or a shared one) carries is refused before anything is written; the model's own
-        check covers the parties the caller cannot see."""
+        check covers the parties the caller cannot see. A contact that becomes a customer of its own loses the numbers of
+        its former company, unless ``values`` give it one."""
+        vals = dict.fromkeys(HELD_COMMERCIAL_FIELDS, False) if self._liwan_becomes_customer(customer, values) else {}
         given = [key for key in DOCUMENT_KEYS if key in values]
         if not given:
-            return {}
-        vals = {
+            return vals
+        vals.update({
             field: _document_text(values[key], key, limit)
             for key, (field, limit) in DOCUMENT_TEXTS.items() if key in values
-        }
+        })
         address = self._liwan_address_values(values[ADDRESS_KEY]) if ADDRESS_KEY in values else {}
         vals.update(address)
         if LOGO_FIELD in values:
@@ -438,6 +450,14 @@ class LiwanCustomersService(models.AbstractModel):
         if 'vat' in vals or ADDRESS_COUNTRY in vals:
             self._liwan_check_vat(vals, customer)
         return vals
+
+    @api.model
+    def _liwan_becomes_customer(self, customer, values):
+        """Whether ``values`` make the contact ``customer`` a customer of its own: its parent is removed or it becomes a
+        company."""
+        if not customer or customer.commercial_partner_id == customer:
+            return False
+        return bool(values.get('is_company')) or values.get('parent_id', customer.parent_id.id) is None
 
     @api.model
     def _liwan_state_is_stale(self, customer, address):

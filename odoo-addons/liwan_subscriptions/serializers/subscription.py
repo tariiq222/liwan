@@ -33,6 +33,8 @@ def dump_line(line):
         'quantity': line.quantity,
         'unit_price': line.unit_price,
         'free_until': day(line.free_until),
+        'usage_used': line.usage_used,
+        'usage_limit': line.usage_limit,
     }
 
 
@@ -58,6 +60,12 @@ def dump_charge(charge):
     }
 
 
+def dump_settle_period(subscription):
+    """The period a manual settlement would cover now; the request to settle names it."""
+    period = subscription._liwan_offered_period()
+    return {'period_start': day(period[0]), 'period_end': day(period[1])} if period else None
+
+
 def dump_subscription_summary(subscription):
     today = subscription._liwan_today(subscription.company_id)
     return {
@@ -80,8 +88,8 @@ def dump_subscription_summary(subscription):
 
 
 def dump_subscription(subscription):
-    """The whole subscription: its summary, the administrator, the dates of the clocks, the lines, the charges and what a
-    refund may do. Never a raw ``read()``."""
+    """The whole subscription: its summary, the administrator, the dates of the clocks, the lines, the charges, the period
+    a manual settlement would cover and what a refund may do. Never a raw ``read()``."""
     refund = subscription._liwan_refund_allowed()
     return {
         **dump_subscription_summary(subscription),
@@ -96,8 +104,13 @@ def dump_subscription(subscription):
         'delivery_state': subscription.delivery_state,
         'delivery_reason': subscription.delivery_reason or None,
         'workspace_url': subscription.workspace_url or None,
+        'workspace_slug': subscription.workspace_slug or None,
+        'usage_reported_at': iso(subscription.usage_reported_at),
+        'delivery_failed_at': iso(subscription.delivery_failed_at),
+        'refund_due_at': iso(subscription.refund_due_at),
         'lines': [dump_line(line) for line in subscription.line_ids],
         'charges': [dump_charge(charge) for charge in subscription.charge_ids],
+        'settle_period': dump_settle_period(subscription),
         'refund': refund,
         'created_at': iso(subscription.create_date),
     }
@@ -126,18 +139,19 @@ def dump_log_row(row):
 
 
 def parse_filters(args):
-    """The search domain of the list's query arguments: ``status``, ``customer_id`` and ``q``."""
+    """The search domain of the list's query arguments: ``status``, ``customer_id``, ``seller_id`` and ``q``."""
     domain = []
     status = args.get('status')
     if status is not None:
         if status not in STATUSES:
             raise ApiError(422, 'invalid', f'status must be one of {STATUSES}', field='status')
         domain.append(('status', '=', status))
-    customer = args.get('customer_id')
-    if customer is not None:
-        if not customer.isdecimal() or int(customer) < 1:
-            raise ApiError(422, 'invalid', 'customer_id must be a positive integer', field='customer_id')
-        domain.append(('partner_id', '=', int(customer)))
+    for param, field in (('customer_id', 'partner_id'), ('seller_id', 'user_id')):
+        raw = args.get(param)
+        if raw is not None:
+            if not raw.isdecimal() or int(raw) < 1:
+                raise ApiError(422, 'invalid', f'{param} must be a positive integer', field=param)
+            domain.append((field, '=', int(raw)))
     query = args.get('q')
     if query:
         domain += ['|', '|', ('reference', 'ilike', query), ('external_ref', 'ilike', query), ('partner_id.name', 'ilike', query)]

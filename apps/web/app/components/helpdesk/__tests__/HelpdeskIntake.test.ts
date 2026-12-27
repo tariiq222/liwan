@@ -26,6 +26,7 @@ function mountSfc(file: string, bindings: Record<string, unknown>, props: Record
     _unref: Vue.unref,
     useI18n: () => ({ t: (key: string) => key }),
     useHydrated: () => Vue.ref(true),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
     useRoute: () => ({ fullPath: '/settings/apps/helpdesk' }),
     saveErrorMessage,
     HELPDESK_INTAKE_PRIORITY,
@@ -44,10 +45,11 @@ const intake: Intake = { id: 91, name: 'تطبيق الفوترة', enabled: tru
 const requestType: RequestType = { code: 'issue', team: teams[1]!, next_step_ar: 'استلمنا بلاغك', next_step_en: 'We got your report' }
 
 describe('HelpdeskIntakeForm', () => {
-  const mountForm = (props: Record<string, unknown> = {}) => {
+  const mountForm = (props: Record<string, unknown> = {}, supportLocked = false) => {
     const create = vi.fn().mockResolvedValue(intake)
     const update = vi.fn().mockResolvedValue(intake)
     const mount = mountSfc(intakeFormFile, {
+      useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }),
       useCreateHelpdeskIntake: () => ({ mutateAsync: create, isPending: Vue.ref(false) }),
       useUpdateHelpdeskIntake: () => ({ mutateAsync: update, isPending: Vue.ref(false) }),
     }, { teams, categories, ...props })
@@ -68,6 +70,19 @@ describe('HelpdeskIntakeForm', () => {
     } finally {
       mount.stop()
     }
+  })
+
+  it('leaves the team out of an edit support may not change, and still lets it name the first one', async () => {
+    const held = mountForm({ intake }, true)
+    held.mount.state.name = 'اسم آخر'
+    await held.mount.state.submit()
+    expect(held.update.mock.calls[0]?.[0].body).toEqual({ name: 'اسم آخر', enabled: true, category_id: 31, priority: '2' })
+    held.mount.stop()
+    const free = mountForm({ intake: { ...intake, team: null } }, true)
+    free.mount.state.teamId = '2'
+    await free.mount.state.submit()
+    expect(free.update.mock.calls[0]?.[0].body).toMatchObject({ team_id: 2 })
+    free.mount.stop()
   })
 
   it('edits the chosen intake with its team, category and priority, and switches it off', async () => {

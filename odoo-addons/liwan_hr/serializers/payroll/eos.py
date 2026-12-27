@@ -71,6 +71,8 @@ def dump_estimate(employee, estimate):
 
 
 def dump_settlement(settlement):
+    """``revision`` is the one a PUT or a confirmation sends, the current settlement's: 0 when the one shown is a
+    confirmed settlement of an earlier departure, which a save leaves as it is and starts a new one next to."""
     return {
         'id': settlement.id,
         'employee': ref(settlement.employee_id),
@@ -86,6 +88,8 @@ def dump_settlement(settlement):
         'open_deductions': settlement.open_deductions,
         'total': settlement.total,
         'currency': currency_code(settlement.employee_id.company_id),
+        'can_confirm': settlement._liwan_can_confirm(),
+        'revision': stored_revision(settlement._liwan_current(settlement.employee_id)),
     }
 
 

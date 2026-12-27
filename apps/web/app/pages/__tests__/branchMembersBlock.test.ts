@@ -4,6 +4,7 @@ import * as Vue from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
+import { isRootCompanySession } from '../../utils/customerCapabilities'
 
 const mounted: Vue.App[] = []
 afterEach(() => mounted.splice(0).forEach(app => app.unmount()))
@@ -36,6 +37,8 @@ function mountPage(options: { caps?: string[]; policyData?: unknown; policyError
       '@/components/access/branches/BranchPresetCard.vue': { __esModule: true, default: stub },
       '@/components/access/branches/BranchMembersCard.vue': { __esModule: true, default: card },
       '@/composables/useApi': { ApiError: class extends Error {} },
+      '@/utils/customerCapabilities': { isRootCompanySession },
+      '@/composables/useSubscription': { useCustomerCapabilities: () => ({ vendorSupport: Vue.ref(false) }) },
       '@/composables/useAdminRoles': { useAdminRoles: (_params: unknown, enabled: Vue.Ref<boolean>) => { rolesEnabled(enabled); return { data: Vue.ref({ items: roles, total: 1 }) } } },
       '@/composables/useMemberships': { useMembershipBranches: (enabled: Vue.Ref<boolean>) => { branchesEnabled(enabled); return branchQuery } },
       '@/composables/useBranchAccess': {

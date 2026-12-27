@@ -13,6 +13,12 @@ describe('helpdesk settings routes in manifest', () => {
     expect(appManifests.map(item => item.id)).toContain('helpdesk')
     expect(manifestForPath('/helpdesk')?.id).toBe('helpdesk')
     expect(manifest.feature).toBe('helpdesk.enabled')
+    expect(manifest.settings?.parts.map(part => part.id)).toEqual(['teams', 'workflow', 'sla', 'intakes', 'policy'])
+    expect(manifest.settings?.groups).toEqual([
+      { id: 'teams-workflow', labelKey: 'helpdesk.settings.values.section', parts: ['teams', 'workflow'] },
+      { id: 'sla-intakes', labelKey: 'helpdesk.settings.sla.section', parts: ['sla', 'intakes'] },
+      { id: 'settings', labelKey: 'settings.tabs.settings', parts: ['policy'] },
+    ])
   })
 
   it.each([
@@ -61,5 +67,15 @@ describe('helpdesk settings routes in manifest', () => {
     expect(visibleCommands(agent, manifest.commands).map(c => c.id)).toContain('helpdesk.new')
     expect(visibleCommands(requester, manifest.commands).map(c => c.id)).toContain('helpdesk.new')
     expect(visibleCommands(readOnly, manifest.commands).map(c => c.id)).not.toContain('helpdesk.new')
+  })
+})
+
+
+describe('helpdesk bell', () => {
+  it('includes requesters and links automatic closure notifications to their ticket', () => {
+    expect(manifest.bell?.capabilities).toContain('helpdesk.requests.read')
+    const kind = manifest.bell?.kinds?.find(item => item.kind === 'helpdesk.auto_closed')
+    expect(kind?.href({ ticket_id: 12 } as never)).toBe('/helpdesk/12')
+    expect(kind?.href({} as never)).toBeNull()
   })
 })

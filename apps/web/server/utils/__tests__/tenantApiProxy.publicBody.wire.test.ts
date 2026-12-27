@@ -104,7 +104,7 @@ async function fixture(mode: 'shared' | 'dedicated', guarded = false) {
     const { createDedicatedGuard } = await import('../../../../../deploy/shared/dedicated_guard.mjs')
     const keys = { test: 'synthetic-public-body-cookie-'.repeat(3) }
     guard = mode === 'shared'
-      ? createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: upstreamUrl, webUrl: url, releaseRoutesDir: root, releaseAssetsDir: undefined })
+      ? createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: upstreamUrl, webUrl: url, wsUrl: upstreamUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
       : createDedicatedGuard({ bindingPath: join(root, 'binding.json'), releaseRoutesDir: root, proxyToken: token, releaseAssetsDir: undefined })
     guard.prependListener('request', req => observe(guardRequests, req))
     url = await listen(guard)

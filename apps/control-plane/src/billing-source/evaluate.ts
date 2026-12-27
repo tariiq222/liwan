@@ -1,9 +1,12 @@
 import type { PoolClient } from 'pg'
-import { CommercialError } from '@liwan/commercial-contracts/server'
+import type { PLATFORM_SUBSCRIPTION_HOLDS } from '@liwan/commercial-contracts/platform/read'
+import { CommercialError, ModuleChoiceError } from '@liwan/commercial-contracts/server'
 import { writeSourceStatus } from '../entitlements/lifecycle.js'
 import { newestRelease, releaseOf, type Release, type ReleaseEntitlement } from '../entitlements/store.js'
 import type { SubscriptionSnapshot } from '../events/catalogue.js'
+import { foundedStageOf, type OnboardingStage } from '../shared/onboarding.js'
 import { endActivation, liveManualActivation, recordAutomaticActivation } from './activation-records.js'
+import { decideFounding, foundingDrift, foundingEnabled, mayBeFounded, type FoundingContext, type FoundingMode } from './founding-state.js'
 import { openIssue, resolveIssue } from './issues.js'
 import { activationLapsed, restrictiveConfirmed, wantedLifecycle } from './lifecycle.js'
 import { mapLines, mappingFingerprint, packOf, type BillingSourceContext, type BillingSourceMapping, type MappedLines, type Queryable } from './mapping.js'
@@ -20,11 +23,12 @@ export const MAX_DELIVERY_ATTEMPTS = 5
 /** Past the cap, one more release is authored this long after the newest one, so a refusal never becomes "never retried". */
 export const CAPPED_RETRY_INTERVAL_MS = 24 * 3_600_000
 
-/** Why a subscription is not (fully) evaluated; null means it is in step with its source. The same list is the CHECK of `hold`. */
-export type Hold = 'unbound' | 'other_source' | 'unmapped_code' | 'compile_refused' | 'awaiting_pull' | 'awaiting_status_push'
-  | 'delivery_in_flight' | 'delivery_failed' | 'tenant_unavailable'
+/** Why a subscription is not (fully) evaluated; null means it is in step with its source. The same list is the CHECK of `hold` (hold-list.test.ts). */
+export type Hold = typeof PLATFORM_SUBSCRIPTION_HOLDS[number]
+/** The holds of founding that have an issue of their own name: it closes when the hold does. */
+const FOUNDING_ISSUE_HOLDS = ['founding_held', 'founding_failed'] as const
 
-type SubscriptionRow = { subscription_id: string; revision: number; pull_seen_revision: number | null; delivery_attempts: number; delivery_attempts_key: string | null; snapshot: SubscriptionSnapshot; stored_at: Date; control_tenant_id: string | null; hold: Hold | null }
+type SubscriptionRow = { subscription_id: string; revision: number; pull_seen_revision: number | null; delivery_attempts: number; delivery_attempts_key: string | null; snapshot: SubscriptionSnapshot; stored_at: Date; control_tenant_id: string | null; hold: Hold | null; founding_mode: FoundingMode }
 type TenantState = {
   control_tenant_id: string; source: string; status: 'active' | 'suspended' | 'ended'; suspension_reason: 'non_payment' | 'vendor' | null
   applied_release_id: string | null; status_pushed: string | null; suspension_reason_pushed: string | null
@@ -35,7 +39,7 @@ type Lifecycle = { kind: 'active' } | { kind: 'waiting'; hold: Hold } | { kind: 
 const subjectOf = (row: SubscriptionRow) => `subscription:${row.subscription_id}`
 
 async function lockSubscription(client: PoolClient, subscriptionId: string): Promise<SubscriptionRow> {
-  const row = (await client.query(`SELECT subscription_id::text,revision,pull_seen_revision,delivery_attempts,delivery_attempts_key,snapshot,stored_at,control_tenant_id,hold FROM billing_source_subscriptions
+  const row = (await client.query(`SELECT subscription_id::text,revision,pull_seen_revision,delivery_attempts,delivery_attempts_key,snapshot,stored_at,control_tenant_id,hold,founding_mode FROM billing_source_subscriptions
     WHERE subscription_id=$1 FOR UPDATE`, [subscriptionId])).rows[0]
   if (!row) throw new Error('billing_source_subscription_missing')
   return row
@@ -53,6 +57,7 @@ async function recordHold(client: PoolClient, row: SubscriptionRow, hold: Hold |
     held_since=CASE WHEN $2::text IS NULL THEN NULL WHEN hold IS NOT DISTINCT FROM $2::text THEN held_since ELSE now() END,evaluated_at=now()
     WHERE subscription_id=$1`, [row.subscription_id, hold])
   if (!hold || (row.hold === 'compile_refused' && hold !== 'compile_refused')) await resolveIssue(client, 'subscription_held', subjectOf(row))
+  for (const kind of FOUNDING_ISSUE_HOLDS) if (row.hold === kind && hold !== kind) await resolveIssue(client, kind, subjectOf(row))
 }
 
 /** Before the tenant's first delivery, Liwan hears why it has none yet. */
@@ -124,13 +129,14 @@ async function holdUnmapped(client: Queryable, row: SubscriptionRow, state: Tena
   return 'unmapped_code'
 }
 
-/** The compiled entitlement, or the hold when the mapping and the catalog disagree. Any other error is not a refusal and propagates. */
-async function compileOrHold(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, mapped: MappedLines, ctx: BillingSourceContext): Promise<ReleaseEntitlement | Hold> {
+/** The compiled entitlement, or the hold when the mapping and the catalog disagree or a line's modules are refused. Any other error is not a refusal and propagates. */
+async function compileOrHold(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, mapped: MappedLines, applied: Release | undefined, ctx: BillingSourceContext): Promise<ReleaseEntitlement | Hold> {
   try {
-    return await compileRelease(client, ctx.mapping, mapped, tenantId)
+    return await compileRelease(client, ctx.mapping, mapped, tenantId, applied?.entitlement)
   } catch (error) {
     if (!(error instanceof CommercialError)) throw error
-    await openIssue(client, { kind: 'subscription_held', subject: subjectOf(row), detail: { hold: 'compile_refused', code: error.code } })
+    const fault = error instanceof ModuleChoiceError ? error.fault : {}
+    await openIssue(client, { kind: 'subscription_held', subject: subjectOf(row), detail: { hold: 'compile_refused', code: error.code, ...fault } })
     await reportPending(client, row, state, 'configuration_refused')
     return 'compile_refused'
   }
@@ -167,10 +173,15 @@ async function bindingOf(client: Queryable, tenantId: string): Promise<Record<st
   return (await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND NOT retired', [tenantId])).rows[0]
 }
 
-/** Decides, from the compiled digest, whether the tenant already has it, is getting it, or needs a fresh release. */
-async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: string, state: TenantState, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<Hold | null> {
+/** The release the tenant runs, when this source authored it. */
+async function appliedRelease(client: Queryable, state: TenantState): Promise<Release | undefined> {
   const applied = state.applied_release_id ? await releaseOf(client, state.applied_release_id) : undefined
-  if (applied?.source === SOURCE && applied.entitlement.digest === entitlement.digest) {
+  return applied?.source === SOURCE ? applied : undefined
+}
+
+/** Decides, from the compiled digest, whether the tenant already has it, is getting it, or needs a fresh release. */
+async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: string, state: TenantState, applied: Release | undefined, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<Hold | null> {
+  if (applied?.entitlement.digest === entitlement.digest) {
     await retireUnapplied(client, tenantId)
     await resolveIssue(client, 'delivery_failed', subjectOf(row))
     await client.query('UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1', [row.subscription_id])
@@ -201,20 +212,68 @@ async function evaluateEntitlement(client: PoolClient, row: SubscriptionRow, ten
   const { mapped, unmapped } = mapLines(ctx.mapping, row.snapshot.lines)
   if (unmapped.length) return holdUnmapped(client, row, state, unmapped)
   await resolveNamedCodes(client, ctx.mapping)
-  const entitlement = await compileOrHold(client, row, tenantId, state, mapped, ctx)
+  const applied = await appliedRelease(client, state)
+  const entitlement = await compileOrHold(client, row, tenantId, state, mapped, applied, ctx)
   if (typeof entitlement === 'string') return entitlement
-  return deliver(client, row, tenantId, state, entitlement, ctx)
+  return deliver(client, row, tenantId, state, applied, entitlement, ctx)
 }
 
-async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: BillingSourceContext): Promise<Hold | null> {
-  const tenantId = row.control_tenant_id
-  if (!tenantId) {
-    await reportDelivery(client, { subscriptionId: row.subscription_id, state: 'pending', reason: 'awaiting_workspace' })
+const reportAwaitingWorkspace = (client: Queryable, row: SubscriptionRow) =>
+  reportDelivery(client, { subscriptionId: row.subscription_id, state: 'pending', reason: 'awaiting_workspace' })
+
+/** No workspace yet: the team binds one, or founding creates it (README section 16). Only decided here; `founding.ts` carries it out. */
+async function evaluateUnbound(client: Queryable, row: SubscriptionRow, ctx: FoundingContext): Promise<Hold> {
+  if (!mayBeFounded(row) || !await foundingEnabled(client)) {
+    await reportAwaitingWorkspace(client, row)
     return 'unbound'
   }
+  // Another process than the worker does not know the team's account: it leaves a held row to the worker's next pass.
+  if (!ctx.supportAccount && row.hold === 'founding_held') return 'founding_held'
+  const decision = ctx.supportAccount ? await decideFounding(client, row, ctx.supportAccount) : undefined
+  if (decision && 'held' in decision) {
+    await openIssue(client, { kind: 'founding_held', subject: subjectOf(row), detail: { code: decision.held } })
+    await reportDelivery(client, { subscriptionId: row.subscription_id, state: 'pending', reason: decision.held })
+    return 'founding_held'
+  }
+  await reportAwaitingWorkspace(client, row)
+  return 'founding'
+}
+
+/** The workspace is being built, whatever the subscription says meanwhile: its lifecycle applies once it is active. A quarantined build waits for the operator. */
+async function evaluateBuild(client: Queryable, row: SubscriptionRow, stage: OnboardingStage): Promise<Hold> {
+  if (stage !== 'needs_intervention') {
+    await reportAwaitingWorkspace(client, row)
+    return 'founding'
+  }
+  if (row.snapshot.status === 'ended') {
+    // Nobody waits for it any more, so its issue goes. The hold stays: the pass must end the workspace if the operator recovers the build.
+    await resolveIssue(client, 'founding_failed', subjectOf(row))
+    return 'founding_failed'
+  }
+  await openIssue(client, { kind: 'founding_failed', subject: subjectOf(row) })
+  await reportDelivery(client, { subscriptionId: row.subscription_id, state: 'failed', reason: 'founding_failed' })
+  return 'founding_failed'
+}
+
+/** The deletion of this workspace has stopped its access: `final` past its point of no return, `open` while it can still be withdrawn. */
+async function retirementOf(client: Queryable, tenantId: string): Promise<'final' | 'open' | undefined> {
+  const request = (await client.query(`SELECT d.committed_at IS NOT NULL AS committed FROM tenant_deletion_requests d JOIN customers c ON c.id=d.customer_id
+    WHERE c.tenant_id=$1 AND d.state IN ('deleting','deleted')`, [tenantId])).rows[0]
+  return request && (request.committed ? 'final' : 'open')
+}
+
+async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: FoundingContext): Promise<Hold | null> {
+  const tenantId = row.control_tenant_id
+  if (!tenantId) return evaluateUnbound(client, row, ctx)
   const state = await lockTenant(client, tenantId)
   if (!state) return 'tenant_unavailable'
   if (state.source !== SOURCE) return 'other_source'
+  // Nothing is written for a workspace being deleted. While the deletion can be withdrawn the hold keeps the row in the pass, which then goes on.
+  const retirement = await retirementOf(client, tenantId)
+  if (retirement) return retirement === 'final' ? null : 'tenant_unavailable'
+  const stage = await foundedStageOf(client, tenantId)
+  if (stage && !(await foundingDrift(client, tenantId, row.snapshot)).length) await resolveIssue(client, 'founding_changed', subjectOf(row))
+  if (stage && stage !== 'active') return evaluateBuild(client, row, stage)
   const lifecycle = await applyLifecycle(client, row, tenantId, state, ctx)
   if (lifecycle.kind === 'waiting') return lifecycle.hold
   if (lifecycle.kind === 'inactive') {
@@ -229,7 +288,7 @@ async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: Bil
  * credit, a handover, a manual activation and the periodic pass all end here; a second run changes nothing. A tenant another
  * source feeds is only marked. The hold records why the subscription is not in step with its source, if it is not.
  */
-export async function evaluateSubscription(client: PoolClient, subscriptionId: string, ctx: BillingSourceContext): Promise<void> {
+export async function evaluateSubscription(client: PoolClient, subscriptionId: string, ctx: FoundingContext): Promise<void> {
   const row = await lockSubscription(client, subscriptionId)
   await recordHold(client, row, await evaluateLocked(client, row, ctx))
 }

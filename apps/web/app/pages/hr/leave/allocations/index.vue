@@ -11,7 +11,7 @@ const LIMIT = 25
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, mayDecide } = useAccess()
 const hydrated = useHydrated()
 const { validity, days } = useHrLeaveFormat()
 
@@ -45,7 +45,7 @@ function setPage(next: number) {
   void router.replace({ query: { ...route.query, offset: nextOffset > 0 ? nextOffset : undefined }, hash: route.hash })
 }
 
-const createTo = computed(() => ({ path: '/hr/leave/allocations/new', query: returnToQuery(route.fullPath) }))
+const createTo = computed(() => mayDecide.value ? { path: '/hr/leave/allocations/new', query: returnToQuery(route.fullPath) } : undefined)
 </script>
 
 <template>

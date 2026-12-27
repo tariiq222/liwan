@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { operationStatusBadge } from '@/utils/vendorBadges'
-import { buildVendorPolicy, type VendorFeatureValue } from '@/utils/vendorPolicy'
+import { buildVendorPolicy, catalogFeatureDefinitions, toggleVendorFeature, type VendorFeatureValue } from '@/utils/vendorPolicy'
 import type { VendorTenant } from '@/utils/vendorTenant'
 import { useVendorCatalogVersions } from '@/composables/useVendorCatalogVersions'
 import { showsSharedBackups } from '@/utils/sharedBackups'
 import { failureKey } from '@/composables/useStepUp'
 import type { OperationFeed } from '@liwan/commercial-contracts'
-import { keyLabel } from '@/utils/vendorCommercial'
+import { commercialErrorKey, commercialFailure, keyLabel } from '@/utils/vendorCommercial'
 type TenantOperation = 'tenant.create' | 'tenant.inspect' | 'health' | 'backup' | 'tenant.entitle'
 const tenantOperationTypes = new Set<TenantOperation>(['tenant.create', 'tenant.inspect', 'health', 'backup', 'tenant.entitle'])
 const props = defineProps<{ tenantId: string }>()
@@ -65,11 +65,19 @@ watch([data, selectedTier, availableOperations], () => {
   }
 }, { immediate: true })
 
+function toggleFeature(key: string, enabled: boolean) {
+  const definitions = catalogFeatureDefinitions(publishedCatalog.value?.solution.tiers)
+  Object.assign(edits, toggleVendorFeature(edits, key, enabled, definitions))
+}
+
 function fieldErrorKey(cause: unknown): string {
   const value = cause as { data?: { data?: { field?: unknown }; field?: unknown }; field?: unknown } | null
   const field = value?.data?.data?.field ?? value?.data?.field ?? value?.field
   return failureKey(cause, typeof field === 'string' ? `vendor.errors.field.${field}` : 'vendor.errors.action')
 }
+
+/** A refused grant says why; one that names a field keeps the field's message. */
+const grantErrorKey = (cause: unknown): string => commercialFailure(cause).field ? fieldErrorKey(cause) : commercialErrorKey(cause)
 
 async function updateGrant(enabled: boolean) {
   if (!data.value || !canVendor('vendor.tenants.manage') || grantBusy.value || !grantReason.value.trim()) return
@@ -140,7 +148,7 @@ const operationTime = (op: OperationFeed) => formatBusinessDateTime(op.source ==
           <p v-if="expectedRevision === null" role="alert" class="text-sm text-error">{{ t('vendor.tenants.revisionUnavailable') }}</p>
           <div class="grid gap-3 sm:grid-cols-2">
             <div v-for="[key, kind] in featureKeys" :key="key" class="rounded-control p-3 ring ring-default">
-              <label v-if="kind === 'boolean'" class="flex items-center gap-3"><UCheckbox v-model="edits[key]" :aria-label="keyLabel(key, t, te)" /><span>{{ keyLabel(key, t, te) }}</span></label>
+              <label v-if="kind === 'boolean'" class="flex items-center gap-3"><UCheckbox :model-value="edits[key] === true" :aria-label="keyLabel(key, t, te)" @update:model-value="toggleFeature(key, $event === true)" /><span>{{ keyLabel(key, t, te) }}</span></label>
               <UFormField v-else :label="keyLabel(key, t, te)" :help="t('vendor.tenants.limitHelp')"><UInput v-model="edits[key]" type="number" dir="ltr" min="0" step="1" inputmode="numeric" class="w-full" /></UFormField>
             </div>
           </div>
@@ -177,7 +185,7 @@ const operationTime = (op: OperationFeed) => formatBusinessDateTime(op.source ==
         </div>
       </header>
       <div class="space-y-4 p-4">
-        <UAlert v-if="grantError" color="error" variant="subtle" :title="t(fieldErrorKey(grantError))" />
+        <UAlert v-if="grantError" color="error" variant="subtle" :title="t(grantErrorKey(grantError))" />
         <UFormField :label="t('vendor.tenants.fields.reason')" required><UTextarea v-model="grantReason" required maxlength="1000" class="w-full" /></UFormField>
         <div class="flex flex-wrap justify-end gap-2">
           <UButton v-if="!data.operations_enabled" :loading="grantBusy" :disabled="grantBusy || !grantReason.trim()" @click="updateGrant(true)">{{ t('vendor.tenants.enableOperations') }}</UButton>

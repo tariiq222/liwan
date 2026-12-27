@@ -48,11 +48,11 @@ export const baseRows: ShellNavigationLink[] = [
   { id: 'documents', label: 'المستندات', icon: 'i-lucide-files', to: '/documents', active: false, app: 'documents', testId: 'navigation-app-documents' },
   { id: 'operations', label: 'العمليات', icon: 'i-lucide-workflow', to: '/operations', active: false, app: 'operations', testId: 'navigation-app-operations' },
 ]
-/** The sidebar footer: the three general destinations; the help button has no page yet. */
+/** The sidebar footer: the three general destinations. */
 export const footerTools: ShellFooterTool[] = [
   { id: 'apps', label: 'التطبيقات', tip: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
   { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: false },
-  { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
+  { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة', icon: 'i-lucide-circle-help', to: '/help', active: false },
 ]
 export const switchGroups = [{ label: 'تطبيقات المنصة', items: baseRows }, { label: 'تطبيقاتي', items: pinnedRows }]
 export const appLinkRows: ShellNavigationLink[] = [

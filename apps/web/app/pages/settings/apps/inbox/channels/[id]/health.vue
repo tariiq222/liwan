@@ -21,6 +21,8 @@ const { t } = useI18n()
 const { providerText } = useInboxProviderError()
 const hydrated = useHydrated()
 const toast = useToast()
+const { can } = useAccess()
+const manage = computed(() => can('inbox.channels.manage'))
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -65,7 +67,7 @@ function runRefresh() {
     :error="id === null ? { status: 404 } : query.error.value"
     @retry="hydrated && query.refetch()"
   >
-    <template v-if="channel" #actions>
+    <template v-if="channel && manage" #actions>
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="refreshing" :disabled="!hydrated || refreshing" :label="t(isTwilio ? 'inbox.settings.channels.test' : 'inbox.health.refresh')" data-testid="inbox-health-refresh" @click="runRefresh" />
     </template>
 
@@ -74,16 +76,16 @@ function runRefresh() {
       <p class="text-sm text-muted" data-testid="inbox-health-checked">{{ checked }}</p>
       <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="providerText(channel.last_error)" data-testid="inbox-channel-error" />
       <InboxChannelHealthCard :health="channel.health" :twilio="isTwilio" />
-      <InboxChannelSending v-if="campaignsOn" :channel-id="id" can-edit />
+      <InboxChannelSending v-if="campaignsOn" :channel-id="id" :can-edit="manage" :readonly="!manage" />
       <InboxChannelAlerts :channel-id="id" />
-      <InboxChannelFailedDeliveries v-if="channel.kind === 'whatsapp'" :channel-id="id" />
+      <InboxChannelFailedDeliveries v-if="channel.kind === 'whatsapp'" :channel-id="id" :readonly="!manage" />
       <template v-if="isTwilio">
         <InboxTwilioWebhook :url="channel.twilio_webhook_url ?? null" />
         <p class="text-sm text-muted">{{ t('inbox.settings.channels.twilio.healthHint') }}</p>
       </template>
       <template v-else>
         <InboxWebhookFields />
-        <InboxChannelActions :channel="channel" />
+        <InboxChannelActions v-if="manage" :channel="channel" />
       </template>
     </template>
   </SharedRecordPage>

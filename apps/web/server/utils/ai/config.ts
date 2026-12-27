@@ -5,14 +5,26 @@ import { ownerFor } from './session'
 import { forwardUpstream, odooJson, serviceFetch } from './upstream'
 
 /**
+ * What each change of the AI service's configuration is about, as Odoo authorizes it: the provider key (with its provider, model
+ * and address) is the customer's own choice, which the vendor support account is refused, and the retention is not. The route
+ * file names the path, so the browser never chooses the part.
+ */
+const CONFIG_PARTS = {
+  '/v1/tenant/config/key': 'key',
+  '/v1/tenant/config/retention': 'retention',
+  '/v1/tenant/config/leaver-retention': 'retention',
+} as const
+type ConfigRequest = ['GET', '/v1/tenant/config'] | ['PUT' | 'DELETE', keyof typeof CONFIG_PARTS, unknown?]
+
+/**
  * One call to the tenant's AI configuration in the AI service, for a caller Odoo confirms holds `ai.settings.manage` in
  * the root company (`GET /api/v1/ai/settings`, or `POST /api/v1/ai/config/authorize` for a change; a 403 is forwarded as is). The tenant key travels to the service only, in the
  * body, and is never logged or returned: the service answers with `configured` and the last four characters.
  */
-export async function tenantConfig(event: H3Event, method: 'GET' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<AiTenantConfig> {
+export async function tenantConfig(event: H3Event, ...[method, path, body]: ConfigRequest): Promise<AiTenantConfig> {
   // A read needs the settings read; a change needs the write level of the feature too (an expired or downgraded tenant
   // keeps reading but changes nothing), which Odoo answers for the AI service's half of the configuration.
-  const allowed = method === 'GET' ? await odooJson(event, 'GET', '/api/v1/ai/settings') : await odooJson(event, 'POST', '/api/v1/ai/config/authorize', { body: {} })
+  const allowed = method === 'GET' ? await odooJson(event, 'GET', '/api/v1/ai/settings') : await odooJson(event, 'POST', '/api/v1/ai/config/authorize', { body: { part: CONFIG_PARTS[path] } })
   if (allowed.status !== 200) forwardUpstream(allowed)
   const response = await serviceFetch(event, method, path, await ownerFor(event), body)
   if (response.status === 422) {

@@ -35,7 +35,7 @@ describe('subscription users cap', () => {
     const inputs = page.match(/<UInputNumber\s+v-model="users"[^>]*>/g) ?? []
     expect(inputs).toHaveLength(1)
     expect(inputs[0]).toContain(':max="100"')
-    // The page asks the predicate before quoting, starting a trial or accepting.
+    // The page asks the predicate before quoting or accepting.
     expect((page.match(/overCap/g) ?? []).length).toBeGreaterThanOrEqual(4)
   })
 

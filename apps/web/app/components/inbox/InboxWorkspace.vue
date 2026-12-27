@@ -11,7 +11,7 @@ import InboxConversationList from '@/components/inbox/InboxConversationList.vue'
 import InboxThread from '@/components/inbox/InboxThread.vue'
 import { ApiError } from '@/composables/useApi'
 import { parseInboxListRoute, serializeInboxListRoute, type InboxListRoute } from '@/composables/inbox/inboxListRoute'
-import { useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxWhatsAppEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_ICON, isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { CONVERSATION_STATE_TONE, CSAT_TONE, INBOX_PRIORITY_TONE } from '@/composables/inbox/inboxPresentation'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
@@ -32,11 +32,14 @@ const router = useRouter()
 const { can } = useAccess()
 const routeState = computed(() => parseInboxListRoute(route.query))
 const listQuery = computed(() => serializeInboxListRoute(routeState.value))
-const { data, error, refetch } = useInboxConversation(() => props.conversationId)
+const { data: detail, error, refetch } = useInboxConversation(() => props.conversationId)
+// `can_reply` and `can_assign` answer for the user's rights only: while the inbox is read-only nothing is offered.
+const writable = useInboxWritable()
+const data = computed(() => detail.value && !writable.value ? { ...detail.value, can_reply: false, can_assign: false } : detail.value)
 const contactName = computed(() => (data.value ? inboxContactName(data.value.contact, t) : ''))
 const { data: conversations } = useInboxConversations(() => routeState.value)
 const { mutate: markRead } = useMarkInboxConversationRead()
-watch(() => data.value, conversation => { if (conversation?.unread) markRead(conversation.id) }, { immediate: true })
+watch(() => data.value, conversation => { if (writable.value && conversation?.unread) markRead(conversation.id) }, { immediate: true })
 const hasConversations = computed(() => (conversations.value?.total ?? 0) > 0 || !!routeState.value.q || routeState.value.assignee !== 'all' || !!routeState.value.state || !!routeState.value.priority || !!routeState.value.channel || !!routeState.value.channelId || !!routeState.value.departmentId || !!routeState.value.csat || routeState.value.unreadOnly)
 const hasSelection = computed(() => !!props.conversationId)
 const infoOpen = computed(() => !!props.infoOpen && hasSelection.value)
@@ -168,7 +171,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
       </template>
       <template v-if="data" #composer>
         <InboxComposer v-if="data.can_reply" :key="data.id" v-model:reply-to="replyTo" :conversation="data" :commerce-ready="commerceReady" />
-        <UAlert v-else class="m-2" color="neutral" variant="subtle" icon="i-lucide-eye" data-testid="inbox-read-only" :title="t('inbox.composer.readOnly')" :description="t('inbox.composer.readOnlyDescription')" />
+        <UAlert v-else class="m-2" color="neutral" variant="subtle" icon="i-lucide-eye" data-testid="inbox-read-only" :title="t('inbox.composer.readOnly')" :description="writable ? t('inbox.composer.readOnlyDescription') : undefined" />
       </template>
       <template #empty>
         <div class="grid w-full max-w-md place-items-center">

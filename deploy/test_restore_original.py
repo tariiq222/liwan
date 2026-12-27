@@ -31,7 +31,9 @@ from deploy.backup.cli import EXIT_HELD, EXIT_NOT_VERIFIED, EXIT_OK, EXIT_REFUSE
 from deploy.backup.errors import BackupError
 from deploy.backup.lock import ReleaseHold, lock_directory
 from deploy.backup.cli import EXIT_RECORD_UNWRITTEN
-from deploy.backup.tenant_restore import RestoreRequest, load_runtime_config
+from deploy.backup.tenant_restore import RestoreRequest
+from deploy.restore import stack
+from deploy.restore.stack import load_runtime_config
 
 TENANT = test_backup.TENANT
 DATABASE = 'liwan_scratch'
@@ -174,19 +176,25 @@ class RestoreCase(test_backup.PipelineCase):
         self.record = self.root / 'records' / 'restore.json'
         self.record.parent.mkdir()
         self.registry_enabled = True
+        self.registry_tenant = TENANT
         self.registry_database = DATABASE
+        self.registry_retired = False
         self.addCleanup(self.assert_signal_handlers_restored, {number: signal.getsignal(number) for number in (
             signal.SIGTERM, signal.SIGHUP, signal.SIGINT)})
 
-    def environment(self) -> dict[str, str]:
+    def publish_registry(self) -> Path:
         registry = self.root / 'registry.json'
         registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [
-            {'host': 'acme.example', 'tenantId': TENANT, 'database': self.registry_database,
-             'filestore': self.registry_database, 'enabled': self.registry_enabled, 'registryRevision': 1},
+            {'host': 'acme.example', 'tenantId': self.registry_tenant, 'database': self.registry_database,
+             'filestore': self.registry_database, 'enabled': self.registry_enabled, 'registryRevision': 1,
+             **({'enabled': False, 'retired': True} if self.registry_retired else {})},
             {'host': 'gone.example', 'tenantId': 'gone', 'database': 'liwan_gone', 'filestore': 'liwan_gone',
              'enabled': False, 'retired': True, 'registryRevision': 2},
         ]}), encoding='utf-8')
-        return {**self.key_environment(), 'LIWAN_TENANT_REGISTRY_PATH': str(registry),
+        return registry
+
+    def environment(self) -> dict[str, str]:
+        return {**self.key_environment(), 'LIWAN_TENANT_REGISTRY_PATH': str(self.publish_registry()),
                 'SUDO_USER': 'operator-one'}
 
     def argv(self, *extra: str, tenant: str = TENANT) -> list[str]:
@@ -316,6 +324,32 @@ class TestPreconditions(RestoreCase):
         self.assertNotIn('create', self.stack.stages())
         self.assert_nothing_left()
 
+    def test_a_binding_that_changed_during_the_fetch_is_refused_before_the_create(self):
+        fetch = tenant_restore.fetch_artifact
+        cases = (('registry_retired', True, 'is retired'),
+                 ('registry_database', 'liwan_other', 'no longer binds'),
+                 ('registry_tenant', 'somebody-else', 'could not read a valid tenant registry binding'))
+        for name, value, message in cases:
+            with self.subTest(changed=name):
+                before = getattr(self, name)
+                self.stack.calls.clear()
+
+                def fetch_while_the_registry_changes(*args, name=name, value=value, **kwargs):
+                    setattr(self, name, value)
+                    self.publish_registry()
+                    return fetch(*args, **kwargs)
+
+                with mock.patch.object(tenant_restore, 'fetch_artifact', side_effect=fetch_while_the_registry_changes):
+                    code, stdout, _stderr = self.run_main()
+                self.assertEqual(code, EXIT_NOT_VERIFIED)
+                record = json.loads(stdout)
+                self.assertEqual((record['failure']['stage'], record['rollback_incomplete']), ('pre-create-check', []))
+                self.assertIn(message, record['failure']['reason'])
+                self.assertFalse({'create', 'drop', 'unpack', 'remove-files'} & set(self.stack.stages()))
+                self.assert_nothing_left()
+                setattr(self, name, before)
+                self.record.unlink()
+
     def test_odoo_appearing_before_the_classification_is_written_removes_the_restore(self):
         self.stack.after['unpack'] = lambda: self.stack.containers.append((f'{PROJECT}-odoo-1', 'odoo', 'restarting'))
         code, stdout, _stderr = self.run_main()
@@ -387,6 +421,11 @@ class TestPreconditions(RestoreCase):
         self.assertEqual(self.stack.calls, [])
         self.assertEqual(self.record.read_text(encoding='utf-8'), 'x')
 
+    def test_keeping_the_bucket_of_a_tenant_without_a_storage_binding_is_refused_first(self):
+        code, _stdout, stderr = self.run_main('--keep-bucket')
+        self.assert_refused_with_nothing_done(code, stderr, message='--keep-bucket needs a configured original')
+        self.assertEqual(self.stack.calls, [])
+
     def test_no_flag_names_another_target(self):
         for flag in ('--db-name', '--target-db', '--filestore', '--control-plane', '--kind', '--pg-host'):
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
@@ -451,6 +490,11 @@ class TestRestore(RestoreCase):
         self.assertFalse(self.record.exists())
         self.assertEqual([path.name for path in self.state.iterdir()], [])
 
+    def test_a_docker_disk_past_its_alert_level_does_not_refuse_a_run_it_has_room_for(self):
+        self.stack.docker_disk[1:] = [1000 * 1024 ** 3, 10 * 1024 ** 3]
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_OK, stderr)
+
     def test_a_docker_disk_that_filled_up_during_the_fetch_ends_the_run_before_the_database_is_created(self):
         self.stack.after['storage'] = lambda: self.stack.docker_disk.__setitem__(2, 0)
         code, _stdout, _stderr = self.run_main()
@@ -480,6 +524,14 @@ class TestRestore(RestoreCase):
         for text in (self.record.read_text(encoding='utf-8'), stdout, stderr):
             self.assertNotIn(SECRET, text)
             self.assertNotIn(test_backup.PASSPHRASE, text)
+
+    def test_the_reserved_and_the_final_record_name_the_default_bucket_mode(self):
+        reserved = []
+        self.stack.after['create'] = lambda: reserved.append(json.loads(self.record.read_text(encoding='utf-8')))
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual([(record['status'], record['bucket_mode']) for record in (*reserved, json.loads(stdout))],
+                         [('started', 'empty'), ('restored', 'empty')])
 
     def test_a_stage_that_fails_with_secret_output_leaves_the_secret_out_of_the_record(self):
         self.stack.fail['restore-db'] = f'password {SECRET} rejected'
@@ -687,7 +739,7 @@ class TestFaults(RestoreCase):
         self.assertFalse(self.stack.database_exists)
 
     def test_a_verified_restore_whose_record_cannot_be_written_exits_4_and_prints_the_record(self):
-        with mock.patch.object(tenant_restore, '_atomic_replace', side_effect=OSError(28, 'No space left on device')):
+        with mock.patch.object(tenant_restore, 'replace_record', side_effect=OSError(28, 'No space left on device')):
             code, stdout, stderr = self.run_main()
         self.assertEqual(code, EXIT_RECORD_UNWRITTEN)
         record = json.loads(stdout)
@@ -699,7 +751,7 @@ class TestFaults(RestoreCase):
 
     def test_a_restore_that_does_not_verify_and_cannot_write_its_record_still_exits_3(self):
         self.stack.fail['restore-db'] = 'boom'
-        with mock.patch.object(tenant_restore, '_atomic_replace', side_effect=OSError(28, 'No space left on device')):
+        with mock.patch.object(tenant_restore, 'replace_record', side_effect=OSError(28, 'No space left on device')):
             code, stdout, _stderr = self.run_main()
         self.assertEqual((code, json.loads(stdout)['record_written']), (EXIT_NOT_VERIFIED, False))
         self.assert_nothing_left()
@@ -799,11 +851,11 @@ class TestPieces(unittest.TestCase):
             (root / 'liwan_a' / 'ab').mkdir(parents=True)
             (root / 'liwan_a' / 'ab' / 'cdef').write_text('x', encoding='utf-8')
             (root / 'liwan_b').mkdir()
-            script = tenant_restore.remove_filestore_script('liwan_a').replace(tenant_restore.FILESTORE_ROOT, str(root))
+            script = stack.remove_filestore_script('liwan_a').replace(stack.FILESTORE_ROOT, str(root))
             subprocess.run([sys.executable, '-c', script], check=True)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ['liwan_b'])
             (root / 'liwan_c').symlink_to(root / 'liwan_b')
-            script = tenant_restore.remove_filestore_script('liwan_c').replace(tenant_restore.FILESTORE_ROOT, str(root))
+            script = stack.remove_filestore_script('liwan_c').replace(stack.FILESTORE_ROOT, str(root))
             done = subprocess.run([sys.executable, '-c', script], capture_output=True, check=False)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn(b'path_invalid', done.stderr)
@@ -829,7 +881,7 @@ class TestPieces(unittest.TestCase):
 
     def test_the_reason_is_one_short_printable_line(self):
         with tempfile.TemporaryDirectory() as raw:
-            runtime = tenant_restore.RuntimeConfig(PROJECT, Path(raw), Path(raw), Path(raw))
+            runtime = stack.RuntimeConfig(PROJECT, Path(raw), Path(raw), Path(raw))
             binding = {'database': 'liwan_a', 'filestore': 'liwan_a', 'retired': False}
             for reason in ('', 'two\nlines', 'x' * 501):
                 with self.subTest(reason=reason), self.assertRaises(BackupError):
@@ -837,7 +889,7 @@ class TestPieces(unittest.TestCase):
 
     def test_a_database_name_that_is_not_a_plain_identifier_is_refused_as_a_binding(self):
         with tempfile.TemporaryDirectory() as raw:
-            runtime = tenant_restore.RuntimeConfig(PROJECT, Path(raw), Path(raw), Path(raw))
+            runtime = stack.RuntimeConfig(PROJECT, Path(raw), Path(raw), Path(raw))
             binding = {'database': 'Liwan-A', 'filestore': 'Liwan-A', 'retired': False}
             request = RestoreRequest(TENANT, binding, runtime, Path(raw) / 'record.json', 'because')
             with self.assertRaises(BackupError):

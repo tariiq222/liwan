@@ -178,11 +178,11 @@ def parse_booking_patch(payload, settings):
     }
 
 
-def parse_booking_cancel(payload, settings):
-    """Validate a cancel body into ``{'reason_id': id|None}``; the reason is required while ``cancel_reason_required`` is on."""
+def parse_booking_cancel(payload, *, required):
+    """Validate a cancel body into ``{'reason_id': id|None}``; the reason is required while ``required`` is true."""
     reject_unknown(payload, ('reason_id',))
     if payload.get('reason_id') is None:
-        if settings['cancel_reason_required']:
+        if required:
             raise ApiError(422, 'invalid', 'field is required', field='reason_id')
         return {'reason_id': None}
     return {'reason_id': parse_positive_int(payload['reason_id'], 'reason_id')}

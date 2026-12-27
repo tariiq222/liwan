@@ -218,7 +218,6 @@
     "sidebar": "Sidebar",
     "coreApps": "Core apps",
     "baseApps": "Platform apps",
-    "helpSoon": "Help center (coming soon)",
     "helpCaption": "Help",
     "allAppsCaption": "All apps",
     "footerShortcuts": "General shortcuts",
@@ -237,7 +236,7 @@
       "security": "Security & password",
       "label": "User menu",
       "accountServices": "My account & services",
-      "feedback": "Feedback or problem",
+      "feedback": "Support request",
       "appearance": "Appearance",
       "light": "Light",
       "dark": "Dark"
@@ -281,11 +280,16 @@
     "codeInvalid": "The verification code is wrong or has expired",
     "noPendingLogin": "The sign-in timed out. Enter your password again.",
     "loginRefused": "This account may not sign in. Contact your company administrator.",
-    "channelTitle": "Where should we send the code?",
+    "channelTitle": "Where should we send your sign-in code?",
     "channelSmsOption": "Text message",
+    "channelSmsHint": "The code goes to your registered mobile",
     "channelEmailOption": "Email",
+    "channelEmailHint": "The code goes to your registered email",
     "smsUnavailable": "Text messages are unavailable right now, so the code goes to your email.",
-    "sendCode": "Send the code",
+    "sendCodeToSms": "Send the code to my mobile",
+    "sendCodeToEmail": "Send the code to my email",
+    "switchChannelSms": "Send it to my mobile instead",
+    "switchChannelEmail": "Send it to my email instead",
     "resendCode": "Resend the code",
     "resendIn": "You can resend in {seconds} second | You can resend in {seconds} seconds",
     "resendReady": "No code yet? Press to resend",
@@ -308,7 +312,7 @@
     "codeSub": {
       "email": "We sent a 6-digit code to your email.",
       "sms": "We sent a 6-digit code to your phone.",
-      "choose": "Choose where to send the code."
+      "choose": "Choose a way, then press send."
     },
     "brandHeadline": "One system to run your company"
   },
@@ -345,10 +349,15 @@
     },
     "codes": {
       "request_context_changed": "The company you work in was changed in another tab, so this page was refreshed to match.",
+      "order_held": "This order cannot be confirmed now, so no payment of it is taken. Check the customer’s credit limit and the terms of the order, then try again.",
+      "root_company_required": "This is done from the root company only. Switch to it and try again.",
       "stale_write": "The data changed since you opened it. Refresh the page and try again.",
       "wrong_password": "The password is incorrect.",
       "weak_password": "The password is too weak. Choose a stronger one.",
       "transition_forbidden": "This transition is not allowed in the current state.",
+      "vat_is_set_on_the_root": "The establishment and all its branches share one VAT number, changed from the main company.",
+      "country_is_set_on_the_root": "The establishment and all its branches share one country, set on the main company.",
+      "support_cannot_decide": "The vendor support account cannot approve or refuse requests. Your own people decide them.",
       "invalid_state": "This action cannot be done right now.",
       "pdf_unavailable": "Could not generate the PDF right now. Try again shortly.",
       "commercial_unavailable": "This service is not available in this edition.",
@@ -356,7 +365,9 @@
       "employee_contact_required": "The employee has no contact record. Add their details first.",
       "missing_dependency": "Add the required dependent permissions first.",
       "feature_not_included": "This feature is not included in your plan.",
-      "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator."
+      "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator.",
+      "demo_expired": "This demo has ended, so this session has ended.",
+      "demo_external_disabled": "This action reaches an outside service, which is switched off in a demo."
     },
     "sectionDisabled": {
       "title": "Section switched off",
@@ -373,11 +384,18 @@
       "forbidden": "You do not have permission to send this kind of request.",
       "invalid": "The text was not accepted. Check the subject and details and try again.",
       "unavailable": "We could not send this now. Try again later."
+    },
+    "entry": {
+      "open": { "app_trial": "Request a trial", "subscription_change": "Request a subscription change", "subscription_cancel": "Request cancellation" },
+      "subject": { "app_trial": "Trial request", "subscription_change": "Subscription change request", "subscription_cancel": "Subscription cancellation request" },
+      "notice": "Your request goes to the Liwan team for review. Sending it does not open an application or change your subscription.",
+      "optional": "Optional. Leave it empty if you have nothing to add.",
+      "defaultBody": "I would like to try this application."
     }
   },
   "account": {
     "feedback": {
-      "title": "Send feedback or report a problem",
+      "title": "Support request",
       "description": "Tell us what you noticed or what went wrong. You get a number to follow the request.",
       "type": "Type",
       "types": { "feedback": "Feedback", "issue": "Problem" },

@@ -109,7 +109,7 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
     @reload="reload"
   >
     <SharedPageState :loading="extensions.isLoading.value" :error="extensions.data.value ? null : extensions.error.value" @retry="extensions.refetch">
-      <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
+      <div v-if="canEdit" class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
         <UFormField :label="t('telephony.settings.extensionNumber')" :help="t('telephony.settings.extensionNumberHint')" :error="fieldErrors.number" name="extension-number">
           <UInput
             v-model="draft.number"
@@ -126,7 +126,7 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
           <SharedPersonPicker v-model="draft.userId" value-key="user_id" :aria-label="t('telephony.settings.extensionUser')" :disabled="locked" data-testid="telephony-extension-user" />
         </UFormField>
       </div>
-      <div class="border-t border-default pt-(--liwan-gap-card)">
+      <div :class="canEdit && 'border-t border-default pt-(--liwan-gap-card)'">
         <UAlert v-if="toggleError" role="alert" color="error" variant="subtle" :description="toggleError" class="mb-3" data-testid="telephony-extension-toggle-error" />
         <ul v-if="rows.length" class="divide-y divide-default" data-testid="telephony-extensions">
           <li

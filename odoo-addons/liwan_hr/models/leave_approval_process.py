@@ -2,7 +2,13 @@
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
-from .leave_approval_constants import APPROVER, KIND, LEAVE_APPROVE, OFFICERS
+from .leave_approval_constants import (
+    APPROVER,
+    EMPLOYEES_MANAGE,
+    KIND,
+    LEAVE_APPROVE,
+    OFFICERS,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 
@@ -12,7 +18,7 @@ class HrOperationsProcess(models.Model):
     @api.model
     def _operations_feature(self, execution_kind):
         if execution_kind == KIND:
-            return 'hr.enabled'
+            return 'hr.leave'
         return super()._operations_feature(execution_kind)
 
     @api.model
@@ -26,8 +32,7 @@ class HrOperationsProcess(models.Model):
     @api.model
     def _operations_execution_kinds(self):
         kinds = super()._operations_execution_kinds()
-        service = self.env['liwan.entitlement.service']
-        if service._liwan_feature_write('hr.enabled'):
+        if self.env['liwan.entitlement.service']._liwan_leave_writable():
             return (*kinds, {'key': KIND, 'label': self.env._('Leave request')})
         return kinds
 
@@ -50,7 +55,7 @@ class HrOperationsProcess(models.Model):
         if self.execution_kind != KIND or definition.operations_reviewer_resolver != OFFICERS:
             return super()._operations_missing_reviewer(definition)
         # A leave nobody may approve is not a broken form: say which permission is missing so HR can grant it.
-        return LiwanAccessRule('no_reviewer', self.env._('No one can approve leave in this company yet. Ask an HR administrator to assign the leave approval permission.'))
+        return LiwanAccessRule('no_reviewer', self.env._('No one can approve leave in this company yet. Ask an HR administrator to assign the permissions to approve leave and manage employees.'))
 
     @api.model
     def _hr_leave_governing_process(self, company):
@@ -59,8 +64,14 @@ class HrOperationsProcess(models.Model):
 
     @api.model
     def _hr_leave_default_process(self):
-        """Values and stages of the default process: the direct manager, then HR."""
-        values = {'name': self.env._('Leave approval'), 'description': '', 'execution_kind': KIND, 'purpose': 'employee'}
+        """Values and stages of the default process: the direct manager, then HR.
+
+        One approval covers both stages of a manager who also approves for HR; the editor offers one per stage.
+        """
+        values = {
+            'name': self.env._('Leave approval'), 'description': '', 'execution_kind': KIND, 'purpose': 'employee',
+            'stage_approval_mode': 'single',
+        }
         steps = [
             {'name': self.env._('Direct manager'), 'reviewer_ids': [], 'resolver': APPROVER},
             {'name': self.env._('HR'), 'reviewer_ids': [], 'resolver': OFFICERS},
@@ -94,3 +105,5 @@ class HrOperationsProcess(models.Model):
                     raise ValidationError(self.env._('The last stage must be the HR leave officers or named users who can approve leave.') if final else self.env._('This reviewer resolver is not available.'))
             elif not all(service._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id) for user in step.reviewer_ids):
                 raise ValidationError(self.env._('Named reviewers of a leave approval stage must be able to approve leave.'))
+            elif final and not all(service._liwan_has_capability(user, EMPLOYEES_MANAGE, company=self.company_id) for user in step.reviewer_ids):
+                raise ValidationError(self.env._('Named reviewers of the last leave approval stage must also be able to manage employees.'))

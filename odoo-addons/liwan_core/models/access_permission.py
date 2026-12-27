@@ -4,6 +4,8 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from .account_fence import ALL_FIELDS
+
 # The wire patterns of packages/contracts (access.ts): every application owns its
 # keys and its domain, so liwan_core lists none of them and checks only their form.
 CAPABILITY_KEY = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+')
@@ -15,6 +17,7 @@ class LiwanAccessPermission(models.Model):
     _description = 'LiwanOS Access Permission'
     _liwan_scope = 'tenant'
     _order = 'key'
+    _liwan_account_fields = ALL_FIELDS
 
     key = fields.Char(required=True, index=True)
     # The application area the permission is grouped under in role screens

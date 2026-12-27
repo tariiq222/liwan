@@ -91,4 +91,4 @@ export const charterOwningUnits = [
   { id: 2, name: 'تقنية المعلومات', sequence: 20, active: true },
 ]
 export const charterDefaults = { currency: { id: 1, name: 'SAR', symbol: 'ر.س', decimal_places: 2 } }
-export const projectCreateDefaults = { require_manager_on_create: true, require_end_date_on_create: false, default_manager_id: 2 }
+export const projectCreateDefaults = { require_manager_on_create: true, require_end_date_on_create: false, default_completion_approval: 'none', default_manager_id: 2 }

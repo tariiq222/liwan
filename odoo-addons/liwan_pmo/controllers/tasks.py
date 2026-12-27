@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
     transition_forbidden_error,
 )
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_pmo.models.project_task import _validate_task_deliverables
 from odoo.addons.liwan_pmo.serializers.dates import parse_date
 from odoo.addons.liwan_pmo.serializers.task import (
@@ -29,6 +30,7 @@ from odoo.addons.liwan_pmo.serializers.task import (
     task_counts,
     today_start_utc,
 )
+from odoo.addons.project.models.project_task import CLOSED_STATES
 
 SORTABLE = {'id', 'date_deadline', 'priority', 'name', 'create_date', 'write_date'}
 DEFAULT_SORT = 'id asc'
@@ -224,11 +226,12 @@ class TaskController(http.Controller):
         # `done` counts completed tasks only: a cancelled task is in `total` but in neither `open` nor `done`.
         open_domain = domain & Domain('is_closed', '=', False)
         overdue_domain = open_domain & Domain('date_deadline', '<', today_start_utc(Task))
+        state_counts = dict(Task._read_group(domain, ['state'], ['__count']))
         return {
-            'total': Task.search_count(domain),
-            'open': Task.search_count(open_domain),
+            'total': sum(state_counts.values()),
+            'open': sum(count for state, count in state_counts.items() if state not in CLOSED_STATES),
             'overdue': Task.search_count(overdue_domain),
-            'done': Task.search_count(domain & Domain('state', '=', API_TO_STATE['done'])),
+            'done': state_counts.get(API_TO_STATE['done'], 0),
         }
 
     @http.route('/api/v1/tasks/<int:task_id>', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -314,6 +317,8 @@ class TaskController(http.Controller):
         task = get_visible_record('project.task', task_id)
         try:
             task._liwan_transition(API_TO_STATE[state])
+        except LiwanAccessRule:
+            raise
         except AccessError as e:
             raise transition_forbidden_error(e) from e
         return dump_task_detail(task)
@@ -352,6 +357,8 @@ class TaskController(http.Controller):
         task = get_visible_record('project.task', task_id)
         try:
             task._liwan_accept_completion(revision)
+        except LiwanAccessRule:
+            raise
         except AccessError as e:
             raise transition_forbidden_error(e) from e
         except UserError as e:
@@ -368,6 +375,8 @@ class TaskController(http.Controller):
         task = get_visible_record('project.task', task_id)
         try:
             task._liwan_return_completion(revision, note)
+        except LiwanAccessRule:
+            raise
         except AccessError as e:
             raise transition_forbidden_error(e) from e
         except UserError as e:

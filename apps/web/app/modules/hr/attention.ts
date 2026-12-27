@@ -11,7 +11,8 @@ export const leaveApprovalAttention: AppAttentionProvider = {
   id: 'hr-leave-approvals',
   module: 'hr',
   work: 'decide',
-  capability: 'hr.leave.approve',
+  // A direct manager decides by relationship while holding only read; the server's `can_approve` picks the rows.
+  capability: 'hr.leave.read',
   queryKey: ['hr', 'leave', 'attention', 'approvals'],
   async load(api) {
     const page = await api('/api/v1/hr/leave/requests', { query: { state: HR_LEAVE_PENDING_STATES.join(','), limit: PAGE }, schema: HrLeaveListSchema })

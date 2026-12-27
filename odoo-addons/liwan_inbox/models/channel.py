@@ -79,6 +79,9 @@ class LiwanInboxChannel(models.Model):
     # their companies' channels through the group rule on owner_company_id (security/inbox_rules.xml)
     # and the per-company capability check in controllers/helpers.py.
     _liwan_scope = 'tenant'
+    # Its new conversations take it: under the department visibility it decides who reads them, in the company that owns
+    # the channel.
+    _liwan_approval_fields = frozenset({'department_id', 'owner_company_id'})
 
     owner_company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                        default=lambda self: self.env.company)
@@ -186,6 +189,18 @@ class LiwanInboxChannel(models.Model):
             if channel.department_id.company_id != channel.owner_company_id:
                 raise ValidationError(self.env._('The department of a channel belongs to its own company.'))
 
+    def _liwan_approval_baseline(self, name):
+        return self[name] if name == 'owner_company_id' else super()._liwan_approval_baseline(name)
+
+    def _liwan_approval_company(self):
+        return self.owner_company_id
+
+    def _liwan_fence_approvals(self, vals=None, *, deleted=False):
+        """Only a channel that already has a department is fenced: naming its first one, at its creation or later, stays part
+        of the setup. Deleting it is fenced too, or the number could be connected again without the department."""
+        held = self.browse() if vals is None and not deleted else self.filtered('department_id')
+        super(LiwanInboxChannel, held)._liwan_fence_approvals(vals, deleted=deleted)
+
     @api.model
     def _liwan_require_destination_writer(self, companies):
         """Refuse a destination write this session may not make; COMPANIES are the rows' owning companies.
@@ -283,6 +298,8 @@ class LiwanInboxChannel(models.Model):
         return access
 
     def _liwan_connection_access(self, connection, use):
+        # The only source of provider credentials: every Meta, TikTok and Twilio call and media fetch starts here.
+        self.env['liwan.entitlement.service']._liwan_require_external_comms()
         try:
             return connection._liwan_access(use)
         except integration_errors.ProviderError as error:
@@ -327,6 +344,8 @@ class LiwanInboxChannel(models.Model):
 
     def _liwan_validate_provider_destination(self):
         self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return  # A demo asks no provider and keeps the row: `create` and `write` must not fail.
         try:
             sender = self._liwan_twilio_sender(self._liwan_twilio_access())
             if self.meta_connection_id:

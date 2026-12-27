@@ -27,6 +27,7 @@ import {
   type FinanceWithholdingSummary,
   type FinanceZakatBase,
 } from '@liwan/contracts'
+import { disabledSectionForPath } from '../../../utils/accessPolicy'
 
 export const REPORT_SLUGS = ['trial-balance', 'general-ledger', 'aged-partner-balance', 'partner-statement', 'vat', 'withholding', 'analytic', 'profit-loss', 'balance-sheet', 'zakat-base', 'budget-vs-actual', 'cash-flow', 'vat-return'] as const
 export type ReportSlug = (typeof REPORT_SLUGS)[number]
@@ -167,4 +168,11 @@ export function reportSlug(value: unknown): ReportSlug | null {
 /** The company currency a report is in; a partner statement has one block per document currency instead. */
 export function reportCurrency(report: LoadedReport): string | null {
   return report.slug === 'partner-statement' ? null : report.data.currency
+}
+
+
+/** The first readable report whose optional tenant section is open. */
+export function firstAllowedReport(can: (capability: string) => boolean, sections: Readonly<Record<string, boolean>>): ReportSlug | null {
+  return REPORT_SLUGS.find(slug => can(REPORTS[slug].capability)
+    && !disabledSectionForPath({ sections }, `/finance/reports/${slug}`)) ?? null
 }

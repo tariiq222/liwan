@@ -14,7 +14,9 @@ vi.mock('@tanstack/vue-query', () => ({
 }))
 vi.stubGlobal('useApi', () => ({ $api: api }))
 vi.stubGlobal('useAccess', () => ({ can: (capability: string) => held.has(capability) }))
+const writable = Vue.ref(true)
 vi.stubGlobal('computed', Vue.computed)
+vi.mock('../inbox/inboxFeatures', () => ({ useInboxWritable: () => writable }))
 vi.stubGlobal('toValue', Vue.toValue)
 
 const { useInboxTicketsAccess, useConversationTickets, useCreateConversationTicket } = await import('../useInboxTickets')
@@ -22,6 +24,7 @@ const { useInboxTicketsAccess, useConversationTickets, useCreateConversationTick
 beforeEach(() => {
   options.length = 0
   held.clear()
+  writable.value = true
   invalidate.mockClear()
 })
 
@@ -34,6 +37,13 @@ describe('conversation tickets access', () => {
     expect(useInboxTicketsAccess().create.value).toBe(false)
     held.add('helpdesk.tickets.write')
     expect(useInboxTicketsAccess().create.value).toBe(true)
+  })
+
+  it('reads but cannot create while the inbox is read-only', () => {
+    for (const capability of ['inbox.conversations.read', 'helpdesk.tickets.read', 'helpdesk.tickets.write']) held.add(capability)
+    writable.value = false
+    expect(useInboxTicketsAccess().read.value).toBe(true)
+    expect(useInboxTicketsAccess().create.value).toBe(false)
   })
 
   it('cannot create without the inbox read capability', () => {

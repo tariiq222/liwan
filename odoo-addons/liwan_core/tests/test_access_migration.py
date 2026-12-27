@@ -1,9 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
+from pathlib import Path
 from unittest.mock import patch
 
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
+
+from odoo.addons.liwan_core.models.access_service import (
+    ACCOUNT_ADMINISTRATION_PERMISSIONS,
+)
+
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.24.1' / 'post-support-no-account-administration.py'
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -81,6 +89,69 @@ class TestLiwanAccessMigration(TransactionCase):
         self.assertEqual(set(support.permission_ids.mapped('key')), service._liwan_builtin_role_grants()['liwan_core.role_vendor_support'])
         self.assertIn(extra, employee.permission_ids)
         self.assertIn(vat, admin.permission_ids)
+
+    def _run_support_migration(self, version='19.0.1.24.0'):
+        spec = importlib.util.spec_from_file_location('post_support_no_account_administration', MIGRATION)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, version)
+        self.env.invalidate_all()
+
+    def test_an_upgrade_takes_account_administration_from_support_only(self):
+        service = self.env['liwan.access.service']
+        permissions = self.env['liwan.access.permission'].search([('key', 'in', sorted(ACCOUNT_ADMINISTRATION_PERMISSIONS))])
+        self.assertEqual(len(permissions), len(ACCOUNT_ADMINISTRATION_PERMISSIONS))
+        administration = self.env['res.groups'].browse([self.env.ref(item.group_xmlid).id for item in permissions])
+        read_users = self.env.ref('liwan_core.group_cap_access_users_read')
+        role = self.env.ref('liwan_core.role_vendor_support')
+        group = self.env.ref('liwan_core.group_vendor_support')
+        # A database installed before: the role and the group grant the five, and the account is a direct member of them.
+        role.write({'permission_ids': [Command.link(item.id) for item in permissions]})
+        group.write({'implied_ids': [Command.link(item.id) for item in administration]})
+        accounts = [
+            new_test_user(self.env, login='upgraded_support', groups='liwan_core.group_vendor_support'),
+            new_test_user(self.env, login='upgraded_support_archived', groups='liwan_core.group_vendor_support'),
+        ]
+        direct = administration | read_users | self.env.ref('liwan_core.group_access_admin')
+        for account in accounts:
+            account.write({'group_ids': [Command.link(item.id) for item in direct]})
+        accounts[1].active = False
+        by_role = new_test_user(self.env, login='upgraded_role_admin', groups='base.group_user')
+        service._liwan_replace_assignments(by_role, [{
+            'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.env.company.id,
+        }])
+        by_group = new_test_user(self.env, login='upgraded_legacy_admin', groups='liwan_core.group_customer_admin')
+        administrators = by_role | by_group
+        kept = {user: (user.group_ids, user.all_group_ids, service._liwan_capability_keys(user)) for user in administrators}
+        admin_role = self.env.ref('liwan_core.role_system_admin')
+        admin_permissions = admin_role.permission_ids
+
+        # What the upgrade runs: the security file sets the support group without the five (test_groups holds that file to
+        # it), the data files repair the role, then the script.
+        group.write({'implied_ids': [Command.unlink(item.id) for item in administration]})
+        service._liwan_repair_builtin_role_grants()
+        self._run_support_migration()
+
+        self.assertFalse(role.permission_ids & permissions)
+        for account in accounts:
+            self.assertFalse(account.all_group_ids & administration, account.login)
+            self.assertIn(group, account.group_ids)
+            self.assertIn(read_users, account.group_ids)
+        self.assertEqual(admin_role.permission_ids, admin_permissions)
+        for user in administrators:
+            self.assertEqual((user.group_ids, user.all_group_ids, service._liwan_capability_keys(user)), kept[user], user.login)
+            self.assertLessEqual(administration, user.all_group_ids)
+
+        versions = [account.liwan_access_version for account in accounts]
+        self._run_support_migration()
+        self.assertEqual([account.liwan_access_version for account in accounts], versions)
+
+    def test_the_support_script_does_nothing_on_a_fresh_install(self):
+        support = new_test_user(self.env, login='fresh_support', groups='liwan_core.group_vendor_support')
+        grant = self.env.ref('liwan_core.group_cap_access_users_grant')
+        support.write({'group_ids': [Command.link(grant.id)]})
+        self._run_support_migration(version=None)
+        self.assertIn(grant, support.group_ids)
 
     def test_builtin_role_repair_requires_superuser(self):
         user = new_test_user(

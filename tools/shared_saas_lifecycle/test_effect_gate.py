@@ -1,6 +1,8 @@
 """Tests for the effect gate: refusals, trust rule, config injection, relay, deletion switch and kill escalation."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -21,9 +23,10 @@ from tools.shared_saas_lifecycle import effect_gate as gate
 from tools.shared_saas_lifecycle import effect_schema as schema
 
 FAKE_EFFECT = textwrap.dedent('''
-    import json, os, signal, sys, time
+    import hashlib, json, os, signal, sys, time
     mode = sys.argv[1]
-    request = json.loads(sys.stdin.readline())
+    line = sys.stdin.readline()
+    request = json.loads(line)
     def say(value):
         print(json.dumps(value), flush=True)
     if mode == 'echo':
@@ -34,6 +37,9 @@ FAKE_EFFECT = textwrap.dedent('''
     if mode == 'touch':
         open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'started'), 'a').close()
         say({'request': request})
+    if mode == 'measure':
+        request.pop('config', None)
+        say({'size': len(line), 'request': hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()})
     if mode == 'env':
         say({'env': dict(os.environ)})
     if mode == 'ignoreterm':
@@ -142,6 +148,17 @@ class Connection:
 
     def send(self, value):
         os.write(self.in_w, (json.dumps(value) + '\n').encode())
+
+    def feed(self, data):
+        """Writes more than a pipe holds without blocking the test: a gate that refuses early leaves the rest unread."""
+        def write():
+            view = memoryview(data)
+            try:
+                while view:
+                    view = view[os.write(self.in_w, view):]
+            except OSError:
+                pass  # `finish` closed the pipe the gate stopped reading
+        threading.Thread(target=write, daemon=True).start()
 
     def close_input(self):
         if self.in_w is not None:
@@ -504,9 +521,12 @@ class RelayTests(GateCase):
                 self.assertEqual(names, set(child) & set(secrets))
         # The capture key can only put and get: it never reaches the purge, and the prune key never reaches another effect.
         self.assertNotIn('LIWAN_BACKUP_S3_ACCESS_KEY', set(gate.EFFECT_ENV['tenant_offsite_purge_effect']))
-        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect', 'tenant_deletion_arm_effect'}, set(gate.EFFECT_ENV))
+        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect', 'tenant_deletion_arm_effect', 'tenant_backup_effect'},
+                         set(gate.EFFECT_ENV))
         # the arm effect gets its three settings and nothing of the purges
         self.assertEqual(set(ledger.SETTINGS_ENV), set(gate.EFFECT_ENV['tenant_deletion_arm_effect']))
+        # the on-demand backup holds the capture key and never a secret of the network purges
+        self.assertFalse(set(gate.NETWORK_ONLY_ENV) & set(gate.EFFECT_ENV['tenant_backup_effect']))
 
 
 class DeletionSwitchTests(GateCase):
@@ -581,6 +601,24 @@ class DeletionSwitchTests(GateCase):
                 # the network instance holds them by design
                 self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=env, scope='network')
 
+    def test_the_backup_scope_serves_only_the_on_demand_backup_and_no_other_scope_does(self):
+        self.effects.update({**{name: 'echo' for name in gate.EFFECTS}, 'tenant_backup_effect': 'touch'})
+        env = {'PATH': '/usr/bin:/bin'}  # no runtime config: this instance reads none and hands none to its effect
+        lines, _ = self.converse({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env=env, scope='backup', validator=schema.validate)
+        self.assertEqual([{'request': tenant_backup_request()}, {'exit': 0}], lines)
+        for scope in ('local', 'network', gate.INVALID_SCOPE):
+            with self.subTest(scope=scope):
+                self.refused_as('effect_scope_refused', 'tenant_backup_effect', tenant_backup_request(), env=self.flagged(), scope=scope)
+        for effect in sorted(set(gate.EFFECTS) - {'tenant_backup_effect'}):
+            with self.subTest(effect=effect):
+                self.refused_as('effect_scope_refused', effect, {'action': 'x'}, env=self.flagged(), scope='backup')
+
+    def test_the_backup_scope_refuses_to_run_while_its_environment_holds_the_prune_key(self):
+        self.effects['tenant_backup_effect'] = 'echo'
+        for name in gate.NETWORK_ONLY_ENV:
+            with self.subTest(name=name):
+                self.refused_as('network_secrets_present', 'tenant_backup_effect', tenant_backup_request(), env=dict(self.env, **{name: 'x'}), scope='backup')
+
     def test_an_empty_network_secret_line_is_not_a_secret(self):
         # `NAME=` in effect.env sets the variable to an empty string; the control-plane worker's own check (config.ts) needs a value too
         for name in gate.NETWORK_ONLY_ENV:
@@ -605,7 +643,7 @@ class DeletionSwitchTests(GateCase):
     def test_the_command_line_gives_the_scope_and_no_argument_is_local(self):
         # no argument is the unit installed before the scopes existed (the docker instance); the type of stdin never matters
         self.assertEqual(gate.LOCAL_SCOPE, gate.scope_from([]))
-        for argv in (['--scope', 'local'], ['--scope', 'network']):
+        for argv in (['--scope', 'local'], ['--scope', 'network'], ['--scope', 'backup']):
             self.assertEqual(argv[1], gate.scope_from(argv))
         for argv in (['--scope'], ['--scope', 'docker'], ['--scope', ''], ['local'], ['--scope', 'local', 'x'], ['--scope=local'], ['-x']):
             with self.subTest(argv=argv):
@@ -936,7 +974,7 @@ class DestructiveClassificationTests(GateCase):
     # its schema regex-locks every request to `^liwan_demo_[a-f0-9]{12}$` (impossible to name a customer tenant) and
     # `drop` additionally verifies `liwan_tenant_profile.is_demo = true` as the non-superuser `odoo` role before dropping.
     NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect',
-                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect'}
+                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect'}
 
     def test_every_effect_the_gate_serves_is_classified_exactly_once(self):
         classes = [set(gate.ALWAYS_DESTRUCTIVE), set(gate.SAFE_OPERATIONS), self.NOT_A_DELETION]
@@ -1011,6 +1049,21 @@ class KillTests(GateCase):
         self.assertLess(time.monotonic() - started, 3)
         self.assertFalse(alive(pid))
         conn.finish()
+
+    def test_input_after_a_backup_request_never_blocks_the_hang_up_or_the_stop(self):
+        self.effects['tenant_backup_effect'] = 'termexit'  # it never reads again, so anything passed on would fill its pipe
+        for end in ('hang up', 'stop'):
+            with self.subTest(end=end):
+                conn = self.connect({'effect': 'tenant_backup_effect'}, tenant_backup_request(), env={'PATH': '/usr/bin:/bin'}, scope='backup', grace=5)
+                pid = conn.read_line()['ready']
+                self.addCleanup(lambda pid=pid: alive(pid) and os.kill(pid, 9))
+                flood = threading.Thread(target=lambda: [os.write(conn.in_w, b'x' * 65536) for _ in range(16)], daemon=True)
+                flood.start()
+                flood.join(5)
+                self.assertFalse(flood.is_alive(), 'the gate stopped reading')
+                conn.close_input() if end == 'hang up' else conn.stop.set()
+                conn.finish()
+                self.assertFalse(alive(pid))
 
     def test_an_effect_that_says_nothing_is_stopped_and_named_whatever_the_worker_does(self):
         conn = self.connect({'effect': 'termexit'}, {}, grace=5, silence=0.5)
@@ -1094,6 +1147,33 @@ def provision_request(**over):
                'companyName': 'Acme Trading', 'host': 'tacme.example.test', 'controlTenantId': UUID_C,
                'attemptId': UUID_B, 'fence': 7}
     request.update(over)
+    return request
+
+
+def founding_request(**over):
+    """The provision request with a founding payload; the effect, not the schema, compares the digest."""
+    request = provision_request(founding={
+        'supportAccount': {'name': 'فريق ليوان', 'login': 'team@liwan.test'},
+        'profile': {'legalName': 'شركة المدار', 'taxNumber': '300000000000003', 'commercialRegistration': '1010123456', 'street': 'A/B \\ C',
+                    'street2': '2', 'city': 'الرياض', 'zip': '12211', 'phone': '+966500000000', 'website': 'https://almadar.test',
+                    'email': 'info@almadar.test'},
+        'logo': {'contentType': 'image/png', 'dataBase64': 'iVBORw0KGgo='}})
+    request['job'] = {**request['job'], 'foundingSha256': DIGEST}
+    request.update(over)
+    return request
+
+
+def largest_provision_request():
+    """Every bounded part of a founding request at its limit; the wide character takes the most room on both sides of the gate."""
+    wide = '\U0001f3e2'
+    request = founding_request(
+        admin={'name': wide * 256, 'login': wide * 256}, companyName=wide * 512, host='.'.join(['h' * 61] * 4),
+        founding={'supportAccount': {'name': wide * 120, 'login': wide * 88 + '@liwan.test'},
+                  'profile': {**dict.fromkeys(founding_request()['founding']['profile'], wide * 255), 'email': wide * 243 + '@liwan.test'},
+                  'logo': {'contentType': 'image/jpeg', 'dataBase64': base64.b64encode(b'\xff' * schema.MAX_FOUNDING_LOGO_BYTES).decode()}})
+    request['job'] = {**request['job'], 'policy': {
+        **POLICY, 'modules': ['m' + str(n).zfill(127) for n in range(1024)],
+        'features': {'f' + str(n).zfill(127): schema.MAX_SAFE_INTEGER for n in range(1024)}}}
     return request
 
 
@@ -1194,6 +1274,10 @@ def arm_request(**over):
     return request
 
 
+def tenant_backup_request(**over):
+    return {'schemaVersion': 1, 'tenantId': 'acme', 'requestId': UUID_A, **over}
+
+
 DEMO_HEX = '0123456789ab'
 DEMO_DB = f'liwan_demo_{DEMO_HEX}'
 DEMO_HOST = f'demo-{DEMO_HEX}.example.test'
@@ -1278,6 +1362,8 @@ IDENTIFIER_FIELDS = [
 ] + [
     ('tenant_deletion_arm_effect', lambda: arm_request(operation='disarm'), path) for path in (('tenantId',), ('requestId',), ('operation',), ('schemaVersion',))
 ] + [
+    ('tenant_backup_effect', tenant_backup_request, path) for path in (('tenantId',), ('requestId',), ('schemaVersion',))
+] + [
     ('demo_effect', demo_clone_request, path) for path in (('action',), ('database',), ('host',), ('expires_at',))
 ] + [
     ('demo_effect', demo_rotate_request, path) for path in (('action',), ('database',))
@@ -1291,6 +1377,11 @@ VALID = [
     ('odoo_effect', provision_request()),
     ('odoo_effect', provision_request(action='observe', attemptId=DELETE, fence=DELETE)),
     ('odoo_effect', at(provision_request(), ('admin',), {'name': 'A', 'login': 'a@b.test'})),
+    ('odoo_effect', founding_request()),
+    ('odoo_effect', founding_request(action='observe')),
+    ('odoo_effect', at(founding_request(), ('founding', 'profile'), {})),
+    ('odoo_effect', at(at(founding_request(), ('founding', 'profile'), DELETE), ('founding', 'logo'), DELETE)),
+    ('odoo_effect', largest_provision_request()),
     ('odoo_backup', backup_request()),
     ('odoo_backup', at(backup_request(action='observe'), ('authority', 'manifestSha256'), DELETE)),
     ('odoo_backup', backup_request(action='reconcile')),
@@ -1322,6 +1413,7 @@ VALID = [
     ('tenant_deletion_arm_effect', arm_request()),
     ('tenant_deletion_arm_effect', arm_request(operation='status')),
     ('tenant_deletion_arm_effect', arm_request(operation='disarm')),
+    ('tenant_backup_effect', tenant_backup_request()),
     ('demo_effect', demo_clone_request()),
     ('demo_effect', demo_clone_request(login='visitor@company.sa', admin_name='أحمد', company_name='شركة المدار')),
     ('demo_effect', demo_clone_request(expires_at='2026-12-22T01:00:00.123456Z')),
@@ -1397,7 +1489,7 @@ class RequestSchemaTests(unittest.TestCase):
                               ('subscription_effect', subscription_request), ('admin_password_effect', password_request),
                               ('tenant_status_effect', status_request), ('tenant_drop_effect', drop_request),
                               ('tenant_storage_effect', storage_request), ('tenant_telephony_effect', telephony_purge_request),
-                              ('tenant_offsite_purge_effect', offsite_request),
+                              ('tenant_offsite_purge_effect', offsite_request), ('tenant_backup_effect', tenant_backup_request),
                               ('demo_effect', demo_clone_request), ('demo_effect', demo_drop_request)):
             with self.subTest(effect=effect):
                 self.refuses(effect, {**build(), 'extra': 1})
@@ -1422,6 +1514,8 @@ class RequestSchemaTests(unittest.TestCase):
                                     ('tenant_offsite_purge_effect', offsite_request, ('tenantId',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('requestId',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',)),
+                                    ('tenant_backup_effect', tenant_backup_request, ('tenantId',)),
+                                    ('tenant_backup_effect', tenant_backup_request, ('requestId',)),
                                     ('demo_effect', demo_clone_request, ('host',)),
                                     ('demo_effect', demo_clone_request, ('expires_at',)),
                                     ('demo_effect', demo_extend_request, ('expires_at',)),
@@ -1584,6 +1678,121 @@ class RequestSchemaTests(unittest.TestCase):
         self.refuses('demo_effect', demo_extend_request(expires_at='2026-12-22T01:00:00+00:00'))
 
 
+# (path in the founding request, values refused there)
+FOUNDING_REFUSALS = [
+    (('founding',), (None, [], 'x', {}, {'profile': {}})),
+    (('founding', 'supportAccount'), (DELETE, None, [], {}, {'name': 'Team'}, {'login': 'team@liwan.test'})),
+    (('founding', 'supportAccount', 'name'), ('', '   ', 'n' * 121, 'a\nb', 7, None)),
+    (('founding', 'supportAccount', 'login'), (
+        '', 'team', 'Team@liwan.test', 'team@LIWAN.test', 'team@liwan', '@liwan.test', 'team@', 'a@b@liwan.test', 'a b@liwan.test',
+        ' team@liwan.test', 'team@liwan..test', 'team@liwan.test\n', 't' * 90 + '@liwan.test', 7, None)),
+    (('founding', 'profile'), (None, [], 'x')),
+    (('founding', 'profile', 'email'), ('', 'info', 'info@almadar', 'a b@almadar.test', 'i' * 244 + '@almadar.test', 7, None)),
+    *((('founding', 'profile', name), ('', 'x' * 256, 'a\nb', 'a\x00b', 7, True, None, ['x'], {'x': 1})) for name in (
+        'legalName', 'taxNumber', 'commercialRegistration', 'street', 'street2', 'city', 'zip', 'phone', 'website')),
+    (('founding', 'logo'), (None, [], {}, {'contentType': 'image/png'}, {'dataBase64': 'iVBORw0KGgo='})),
+    (('founding', 'logo', 'contentType'), ('image/svg+xml', 'image/PNG', 'png', '', None)),
+    (('founding', 'logo', 'dataBase64'), (
+        '', 'iVBORw0KGgo', 'iVBORw0KGgp=', 'iVBORw0K Ggo=', 'iVBORw0KGgo=\n', 'iVBORw0K-_o=', 'صورة', '=', 7, None,
+        # one byte over 512 KiB decoded, in exactly the allowed number of characters; then one group of characters more
+        'A' * schema.MAX_FOUNDING_LOGO_ENCODED, 'A' * (schema.MAX_FOUNDING_LOGO_ENCODED + 4))),
+    (('job', 'foundingSha256'), (DELETE, None, 'A' * 64, 'a' * 63, 7)),
+]
+
+
+class FoundingSchemaTests(GateCase):
+    """The founding payload of a provision: refused by the schema, so by the gate, before the effect starts."""
+
+    def setUp(self):
+        super().setUp()
+        self.effects = {name: 'measure' for name in gate.EFFECTS}
+
+    def refuses(self, request):
+        with self.assertRaises(schema.SchemaError):
+            schema.validate('odoo_effect', request)
+
+    def test_every_malformed_or_oversized_value_is_refused(self):
+        for path, values in FOUNDING_REFUSALS:
+            for index, value in enumerate(values):
+                with self.subTest(path=path, index=index):
+                    self.refuses(at(founding_request(), path, value))
+
+    def test_an_unknown_key_is_refused_at_every_level(self):
+        for path in ((), ('supportAccount',), ('profile',), ('logo',)):
+            for key in ('groups', 'group_ids', 'role', 'password', 'vatRegistered', 'companyName', 'country'):
+                with self.subTest(path=path, key=key):
+                    self.refuses(at(founding_request(), ('founding', *path, key), 'x'))
+
+    def test_the_payload_and_its_digest_travel_together(self):
+        self.refuses(at(founding_request(), ('founding',), DELETE))
+        self.refuses(at(provision_request(), ('job', 'foundingSha256'), DIGEST))
+        self.refuses(provision_request(foundingSha256=DIGEST))
+
+    def test_the_team_login_is_never_the_administrators_whatever_the_case(self):
+        for login in ('team@liwan.test', 'TEAM@Liwan.test', ' team@liwan.test '):
+            with self.subTest(login=login):
+                self.refuses(at(founding_request(), ('admin', 'login'), login))
+
+    def test_only_a_provision_carries_founding(self):
+        founding = founding_request()['founding']
+        for effect, request in VALID:
+            if effect != 'odoo_effect':
+                with self.subTest(effect=effect), self.assertRaises(schema.SchemaError):
+                    schema.validate(effect, {**drop_marked(request), 'founding': founding})
+
+    def test_the_reportable_names_are_the_wire_fields_and_the_vat_registration(self):
+        self.assertEqual(set(schema.FOUNDING_SKIPPABLE), {*founding_request()['founding']['profile'], 'logo', 'vatRegistered'})
+
+    def test_the_gate_starts_nothing_for_a_refused_founding(self):
+        started = []
+
+        def argv(module):
+            started.append(module)
+            return self.argv(module)
+        for path, value in ((('founding', 'supportAccount', 'login'), 'admin@example.test'), (('founding', 'profile', 'role'), 'system_admin'),
+                            (('founding', 'logo', 'dataBase64'), 'A' * schema.MAX_FOUNDING_LOGO_ENCODED), (('job', 'foundingSha256'), DELETE)):
+            with self.subTest(path=path):
+                conn = self.connect({'effect': 'odoo_effect'}, None, validator=schema.validate, argv=argv)
+                conn.feed(json.dumps(at(founding_request(), path, value)).encode() + b'\n')
+                lines, code = conn.finish()
+                self.assertEqual(([{'error_code': 'request_invalid'}, {'exit': 2}], 2), (lines, code))
+        self.assertEqual(started, [])
+
+
+class RequestSizeTests(GateCase):
+    """One effect may receive a line above 64 KiB; the limit follows the effect's name, never the request."""
+
+    def setUp(self):
+        super().setUp()
+        self.effects = {name: 'measure' for name in gate.EFFECTS}
+
+    def answer(self, effect, line, **kwargs):
+        conn = self.connect({'effect': effect}, None, **kwargs)
+        conn.feed(line)
+        return conn.finish()
+
+    def padded(self, size):
+        return b'{"a":"' + b'x' * (size - len(b'{"a":""}')) + b'"}\n'
+
+    def test_the_largest_request_the_schema_accepts_reaches_the_effect_whole(self):
+        request = largest_provision_request()
+        lines, code = self.answer('odoo_effect', json.dumps(request, ensure_ascii=False).encode() + b'\n', validator=schema.validate)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0]['request'], hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest())
+        # What the effect reads is longer than what the gate read (escaped text and the config) and still fits the effect's own limit.
+        self.assertLessEqual(lines[0]['size'], schema.ODOO_EFFECT_MAX_REQUEST)
+
+    def test_only_the_provision_effect_may_exceed_64_kib_and_never_1_mib(self):
+        self.assertEqual((gate.MAX_REQUEST, gate.LARGE_REQUESTS), (64 * 1024, {'odoo_effect': 1024 * 1024}))
+        for effect in gate.EFFECTS:
+            limit = gate.LARGE_REQUESTS.get(effect, gate.MAX_REQUEST)
+            scope = {gate.BACKUP_EFFECT: gate.BACKUP_SCOPE, gate.OFFSITE_EFFECT: gate.NETWORK_SCOPE}.get(effect, gate.LOCAL_SCOPE)
+            for size, refused in ((limit, False), (limit + 1, True)):
+                with self.subTest(effect=effect, size=size):
+                    lines, _code = self.answer(effect, self.padded(size), scope=scope)
+                    self.assertEqual(lines[0].get('error_code') == 'request_invalid', refused)
+
+
 class GateRequestSchemaTests(GateCase):
     """The schema runs inside the gate, after the head and before the deletion switch, the config and the start of the effect."""
 
@@ -1633,7 +1842,7 @@ class GateRequestSchemaTests(GateCase):
 class EntryPointTests(unittest.TestCase):
     def test_effect_map_is_exactly_the_registered_modules(self):
         self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'demo_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
-                                                'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
+                                                'tenant_backup_effect', 'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
                                                 'tenant_storage_effect', 'tenant_telephony_effect'])
         for name, module in gate.EFFECTS.items():
             self.assertEqual(module, 'tools.shared_saas_lifecycle.' + name)

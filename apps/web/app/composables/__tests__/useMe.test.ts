@@ -1,7 +1,7 @@
 import { MeSchema } from '@liwan/contracts'
 import { createError } from 'h3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isLoggedOutError, isSchemaError, isTenantSuspendedError, MOBILE_STEP_PATH, mobileStepRedirect, normalizeMobileInput, useRequestMobileCode } from '../useMe'
+import { isLoggedOutError, isSchemaError, sessionEndReasonOfError, MOBILE_STEP_PATH, mobileStepRedirect, normalizeMobileInput, useRequestMobileCode } from '../useMe'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -38,17 +38,17 @@ describe('isLoggedOutError', () => {
   })
 })
 
-describe('isTenantSuspendedError', () => {
-  it('recognizes the 403 the API answers after it ended a suspended tenant session', () => {
-    expect(isTenantSuspendedError({ statusCode: 403, data: { code: 'tenant_suspended' } })).toBe(true)
-    expect(isTenantSuspendedError({ statusCode: 403, data: { data: { code: 'tenant_suspended' } } })).toBe(true)
+describe('sessionEndReasonOfError', () => {
+  it.each(['tenant_suspended', 'demo_expired'])('recognizes the 403 the API answers after it ended a session with %s', code => {
+    expect(sessionEndReasonOfError({ statusCode: 403, data: { code } })).toBe(code)
+    expect(sessionEndReasonOfError({ statusCode: 403, data: { data: { code } } })).toBe(code)
   })
 
   it('keeps an ordinary logged-out 403 and other failures apart', () => {
-    expect(isTenantSuspendedError({ statusCode: 403 })).toBe(false)
-    expect(isTenantSuspendedError({ statusCode: 403, data: { code: 'forbidden' } })).toBe(false)
-    expect(isTenantSuspendedError({ statusCode: 500, data: { code: 'tenant_suspended' } })).toBe(false)
-    expect(isTenantSuspendedError(null)).toBe(false)
+    expect(sessionEndReasonOfError({ statusCode: 403 })).toBeNull()
+    expect(sessionEndReasonOfError({ statusCode: 403, data: { code: 'forbidden' } })).toBeNull()
+    expect(sessionEndReasonOfError({ statusCode: 500, data: { code: 'demo_expired' } })).toBeNull()
+    expect(sessionEndReasonOfError(null)).toBeNull()
   })
 })
 

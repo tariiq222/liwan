@@ -4,6 +4,7 @@ import { AI_ENTITLEMENT_KEYS, AI_UNITS_MAX, aiEntitlementFeatures, quoteSchema, 
 import { transaction } from '../db.js'
 import { lockTenantJobs } from '../shared/job-store.js'
 import { deliveryTarget, enqueueDelivery } from '../entitlements/delivery.js'
+import { customerOfTenant } from '../entitlements/store.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { packCreditTotal } from '../billing-source/credits.js'
@@ -59,27 +60,36 @@ export async function observeTenantNext(client: Q, tenantId: string) {
 }
 
 /**
+ * The workspace of the customer, or undefined before it has one. `customers.tenant_id` is the link whatever source feeds the
+ * workspace (only billing's customers have a `subscriptions` row); it is written once, from NULL, and never moves, so it is
+ * read without a lock.
+ */
+async function tenantOfCustomer(client: Q, customerId: string): Promise<string | undefined> {
+  return (await client.query('SELECT tenant_id FROM customers WHERE id=$1', [customerId])).rows[0]?.tenant_id ?? undefined
+}
+
+/**
  * Queues an AI-only push (`ai_push`) of the live AI keys to the customer's tenant, authorised by the release the tenant
  * runs. Returns false only when there is nothing to push to (no tenant, applied release or binding, or a workspace being deleted: nothing may act on it any more and the database refuses its new jobs). Every job reads the live values when it is claimed, so one queued, dispatchable push is always
  * enough: if one already exists for this binding and revision, none is added. The tenant lock is taken before anything
  * is read, the same lock a claim and a completion take, so a ledger event and a worker cannot miss each other.
  */
 export async function pushAiEntitlement(client: PoolClient, customerId: string): Promise<boolean> {
-  const subscription = (await client.query('SELECT tenant_id FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0]
-  if (!subscription?.tenant_id) return false
+  const tenantId = await tenantOfCustomer(client, customerId)
+  if (!tenantId) return false
   if ((await client.query(`SELECT ${tenantRetiringSql('$1')} AS retiring`, [customerId])).rows[0].retiring) return false
-  await lockTenantJobs(client, subscription.tenant_id)
-  const target = await deliveryTarget(client, subscription.tenant_id)
+  await lockTenantJobs(client, tenantId)
+  const target = await deliveryTarget(client, tenantId)
   if (!target?.binding) {
     // Nothing can be queued now; the collector must look at this tenant first as soon as it can be observed.
-    await observeTenantNext(client, subscription.tenant_id)
+    await observeTenantNext(client, tenantId)
     return false
   }
   const { binding } = target
   const queued = await client.query(`SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1 AND state='queued' AND payload->'authority'->>'ai_push'='true'
     AND payload->'authority'->>'target_revision_id'=$2
     AND payload->'binding'=jsonb_build_object('tenantId',$3::text,'database',$4::text,'filestore',$5::text,'registryRevision',$6::bigint)`,
-  [subscription.tenant_id, target.appliedRevisionId, binding.tenant_id, binding.database_name, binding.filestore, binding.registry_revision])
+  [tenantId, target.appliedRevisionId, binding.tenant_id, binding.database_name, binding.filestore, binding.registry_revision])
   if (queued.rowCount) return true
   const { modules, features, digest, compiler_version } = target.entitlement
   const entitlement = await deliveredEntitlement(client, customerId, { modules, features, digest, compiler_version })
@@ -98,7 +108,7 @@ const aiDifferences = (live: Record<string, number>, held: Record<string, unknow
  * follows when they differ. Equal values queue nothing, so a push's own completion ends the chain.
  */
 export async function pushAiIfStale(client: PoolClient, customerId: string, delivered: Record<string, unknown>): Promise<boolean> {
-  const tenant = (await client.query('SELECT tenant_id FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0]?.tenant_id
+  const tenant = await tenantOfCustomer(client, customerId)
   if (!tenant) return false
   await lockTenantJobs(client, tenant)
   return !await aiValuesCurrent(client, customerId, delivered) && await pushAiEntitlement(client, customerId)
@@ -114,7 +124,7 @@ export async function sweepAi(pool: Pool, target: { tenant_id: string; database_
     await lockTenantJobs(client, target.tenant_id)
     const bound = await client.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND database_name=$2 AND registry_revision=$3',
       [target.tenant_id, target.database_name, target.registry_revision])
-    const customer = (await client.query('SELECT customer_id FROM subscriptions WHERE tenant_id=$1', [target.tenant_id])).rows[0]?.customer_id
+    const customer = await customerOfTenant(client, target.tenant_id)
     if (!bound.rowCount || !customer) return false
     const differing = aiDifferences(await liveAiFeatures(client, customer), held)
     if (!differing.length) return false

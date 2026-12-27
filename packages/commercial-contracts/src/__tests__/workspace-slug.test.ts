@@ -1,9 +1,18 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { RESERVED_WORKSPACE_SLUGS, normalizeWorkspaceSlug, workspaceSlugSchema } from '../workspace-slug.js'
 
 const accepts = (value: string) => workspaceSlugSchema.safeParse(value).success
 
+// The cases Liwan's side checks too (`WorkspaceSlugSchema` of @liwan/contracts and the addon).
+const shared = JSON.parse(readFileSync(new URL('../../../contracts/fixtures/events/cases/workspace-slugs.json', import.meta.url), 'utf8')) as { accepted: { given: string; kept: string }[]; refused: string[] }
+
 describe('workspace slug', () => {
+  it('keeps and refuses the shared cases as Liwan does', () => {
+    for (const { given, kept } of shared.accepted) expect(workspaceSlugSchema.parse(given)).toBe(kept)
+    for (const value of shared.refused) expect(accepts(value), value).toBe(false)
+  })
   it('accepts a name, a name with a number and a mixed one', () => {
     expect(workspaceSlugSchema.parse('acme')).toBe('acme')
     expect(workspaceSlugSchema.parse('acme-2')).toBe('acme-2')
@@ -29,6 +38,10 @@ describe('workspace slug', () => {
   it('rejects the claimed-authority prefixes', () => {
     for (const value of ['xn--foo', 'gov-x', 'bank-x']) expect(accepts(value)).toBe(false)
     expect(accepts('xnfoo')).toBe(true)
+  })
+  it('keeps the hosts of the disposable demos for the demos', () => {
+    for (const value of ['demo-0123456789ab', 'demo-acme', ' Demo-Acme ']) expect(accepts(value), value).toBe(false)
+    expect(accepts('demolition')).toBe(true)
   })
   it('rejects a reserved name from every group, matched after normalization', () => {
     const samples = { infrastructure: 'api', application: 'crm', business: 'office', authority: 'gov' }

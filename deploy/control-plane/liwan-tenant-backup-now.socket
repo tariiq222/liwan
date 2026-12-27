@@ -1,0 +1,19 @@
+# Socket for the backup instance of the tenant lifecycle effect gate: one workspace's scheduled capture, run when somebody asks for it.
+# systemd listens here and starts one liwan-tenant-backup-now@.service per connection (Accept=yes). That instance serves this one
+# effect and nothing else, and the other two instances refuse it. The control-plane worker connects as `liwan-worker` (group access to
+# this socket). Install with its service, see liwan-tenant-backup-now@.service.
+[Unit]
+Description=Liwan on-demand tenant backup socket
+Documentation=file:///opt/liwan/current/docs/operations/environment-bringup.md
+
+[Socket]
+ListenStream=/run/liwan-tenant-backup-now.sock
+SocketUser=root
+SocketGroup=liwan-worker
+SocketMode=0660
+Accept=yes
+# One at a time, and the effect relies on it: its work directory has one user (tools/shared_saas_lifecycle/tenant_backup_effect.py).
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

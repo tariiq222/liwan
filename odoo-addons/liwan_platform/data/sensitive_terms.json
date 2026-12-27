@@ -1,0 +1,111 @@
+{
+  "terms": {
+    "health": {
+      "ar": [
+        "مرض", "أمراض", "مريض", "مريضة", "مرضى", "مرضية",
+        "مصاب", "إصابة", "أصيب", "أصيبت",
+        "تشخيص", "علاج", "علاجي", "دواء", "أدوية", "دوائي", "وصفة طبية",
+        "إعاقة", "معاق", "كفيف", "مكفوف", "أعمى", "عمياء", "عمياوان", "عمياوين", "عميان",
+        "أصم", "صماء", "صماوان", "صماوين", "حامل", "حوامل", "إجهاض",
+        "سكري", "سرطان", "ورم", "أورام", "ربو", "صرع", "جلطة", "التهاب", "إيدز", "زهايمر", "طيف توحد", "غسيل كلى", "ضغط دم",
+        "اكتئاب", "صحة نفسية", "حالة نفسية", "اضطراب نفسي", "طبيب نفسي", "عيادة نفسية", "انتحار", "إدمان", "مدمن",
+        "جراحة", "جراحي", "تنويم", "دخول مستشفى",
+        "حالة صحية", "وضع صحي", "أوضاع صحية", "ظرف صحي", "ظروف صحية", "سبب صحي", "أسباب صحية", "مشكلة صحية", "مشاكل صحية",
+        "تقرير طبي", "تقارير طبية", "سجل طبي", "ملف طبي", "سجل صحي", "ملف صحي", "فحص طبي", "فحوص طبية"
+      ],
+      "en": [
+        "disease", "ill", "illness", "sick", "sickness", "patient",
+        "diagnosis", "diagnoses", "diagnosed", "treatment", "therapy", "therapies", "medication",
+        "prescription", "disability", "disabilities", "disabled person", "disabled people", "disabled employee",
+        "he is disabled", "she is disabled", "who is disabled", "he was disabled", "she was disabled", "who was disabled",
+        "he s disabled", "she s disabled", "who s disabled",
+        "deaf", "deafness", "blindness", "blind person", "blind people", "blind employee", "blind in", "is blind", "s blind", "was blind",
+        "went blind", "going blind", "legally blind", "partially blind", "completely blind", "color blind", "colour blind",
+        "pregnant", "pregnancy", "pregnancies", "miscarriage", "abortion",
+        "diabetes", "diabetic", "cancer", "tumor", "tumour", "chemotherapy", "asthma", "epilepsy", "epileptic", "hepatitis",
+        "HIV", "AIDS", "autism", "autistic", "dementia", "heart attack", "stroke", "dialysis", "injury", "injuries", "injured",
+        "depression", "mental health", "psychiatric", "psychiatrist", "psychologist", "schizophrenia", "bipolar",
+        "suicide", "suicidal", "addiction", "addicted", "surgery", "surgeries", "surgical",
+        "hospitalized", "hospitalised", "hospitalization", "hospitalisation", "hospital admission", "hospital stay",
+        "in hospital", "is in the hospital", "s in the hospital", "was in the hospital",
+        "were in the hospital", "been in the hospital", "admitted to hospital", "admitted to the hospital", "taken to hospital", "taken to the hospital",
+        "rushed to hospital", "rushed to the hospital", "discharged from hospital", "discharged from the hospital",
+        "health condition", "health issue", "health problem", "health reason", "health record", "health file",
+        "medical condition", "medical reason", "medical record", "medical file", "medical report", "medical history",
+        "medical histories", "medical leave"
+      ]
+    },
+    "belief": {
+      "ar": [
+        "ديانة", "معتقد", "مذهب", "مذاهب", "مذهبي", "طائفة", "طوائف", "طائفي",
+        "مسيحي", "نصراني", "نصارى", "يهودي", "يهود", "شيعي", "شيعة", "سني", "ملحد", "ملاحدة", "إلحاد",
+        "سياسي", "حزب", "أحزاب", "حزبي", "شيوعي", "انتماء فكري", "توجه فكري", "انتماء ديني", "توجه ديني"
+      ],
+      "en": [
+        "religion", "religious", "christian", "christianity", "catholic", "catholicism", "jew", "jewish", "judaism",
+        "hindu", "hinduism", "buddhist", "shia", "shiite", "sunni", "sect", "sectarian",
+        "atheist", "atheism", "political", "politically", "politics", "ideology", "ideologies", "ideological", "communist"
+      ]
+    },
+    "origin": {
+      "ar": ["قبيلة", "قبائل", "قبلي", "عرقي", "إثنية"],
+      "en": ["tribe", "tribal", "ethnic", "ethnicity", "ethnicities", "race", "racial", "racially"]
+    },
+    "criminal": {
+      "ar": [
+        "جنائي", "جناية", "جنحة", "سوابق", "إدانة", "مدان", "سجن", "سجون", "سجين", "سجناء", "مسجون", "اعتقال", "معتقل",
+        "مخدر", "مخدرات", "جريمة", "جرائم", "مجرم", "إجرامي", "إرهاب", "إرهابي", "مطلوب أمني", "متهم"
+      ],
+      "en": [
+        "criminal", "crime", "convict", "convicted", "conviction", "felony", "felonies", "offender",
+        "prison", "prisoner", "imprisoned", "imprisonment", "jail", "jailed", "inmate",
+        "arrest", "arrested", "police record", "drug", "narcotic", "terrorism", "terrorist"
+      ]
+    },
+    "biometric": {
+      "ar": [
+        "بصمة إصبع", "بصمة أصابع", "بصمة يد", "بصمة كف", "بصمة وجه", "بصمة عين", "بصمة صوت", "بصمة صوتية", "بصمة حيوية",
+        "صورة بصمة", "صور بصمة", "قالب بصمة", "قوالب بصمة",
+        "قزحية", "بيانات حيوية", "قياسات حيوية", "سمات حيوية", "تعرف على وجه"
+      ],
+      "en": [
+        "biometric", "fingerprint", "voiceprint", "iris scan", "retina scan", "face recognition", "facial recognition"
+      ]
+    },
+    "genetic": {
+      "ar": ["وراثي", "وراثة", "جينات", "جيني", "حمض نووي"],
+      "en": ["genetic", "genetically", "hereditary", "genome", "DNA"]
+    },
+    "parentage": {
+      "ar": [
+        "مجهول نسب", "غير معروف نسب", "مجهول أبوين", "مجهول والدين", "مجهول أب", "مجهول والد", "مجهول أم",
+        "لقيط", "لقطاء", "ابن غير شرعي"
+      ],
+      "en": [
+        "unknown parent", "unknown parentage", "unknown father", "unknown mother", "foundling",
+        "illegitimate child", "illegitimate children", "born out of wedlock"
+      ]
+    },
+    "credit": {
+      "ar": [
+        "سجل ائتماني", "تقييم ائتماني", "تقرير ائتماني", "تقارير ائتمانية", "تصنيف ائتماني", "درجة ائتمانية", "تاريخ ائتماني", "ملف ائتماني",
+        "وضع ائتماني", "أوضاع ائتمانية", "تقرير سمة"
+      ],
+      "en": [
+        "credit score", "credit history", "credit histories", "credit report", "credit rating", "credit record", "credit bureau",
+        "SIMAH"
+      ]
+    }
+  },
+  "ordinary": [
+    "حامل البطاقة", "حامل الهوية", "حامل الشهادة", "حامل السهم", "حامل السند",
+    "نتائج مرضية", "نتيجة مرضية", "أداء مرضي", "مستوى مرضي", "حل مرضي", "بشكل مرضي",
+    "من قبلي", "اختبار قبلي", "دفع قبلي",
+    "تشخيص العطل", "تشخيص الأعطال", "تشخيص الخلل", "تشخيص المشكلة", "علاج المشكلة", "علاج الخلل", "إصابة الهدف",
+    "تمر سكري", "ثقة عمياء", "حاملو", "تشخيصية", "ربوية",
+    "الحادي عشر", "الحادية عشر", "الحادي ثلاث", "الحادية ثلاث",
+    "tax treatment", "accounting treatment", "water treatment", "surface treatment", "heat treatment",
+    "be patient", "being patient", "race condition", "economic depression", "visual aids",
+    "browser fingerprint", "certificate fingerprint", "brush stroke", "stroke width"
+  ]
+}

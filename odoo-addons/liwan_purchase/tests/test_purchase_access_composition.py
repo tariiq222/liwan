@@ -48,7 +48,7 @@ class TestPurchaseAccessComposition(TransactionCase):
         for xmlid, key, expected in (
             ('liwan_purchase.role_purchase_buyer', 'purchase_buyer', {'purchase.orders.read', 'purchase.orders.manage'}),
             ('liwan_purchase.role_purchase_receiver', 'purchase_receiver', {'purchase.orders.read', 'purchase.receipts.manage'}),
-            ('liwan_purchase.role_purchase_manager', 'purchase_manager', FIVE),
+            ('liwan_purchase.role_purchase_manager', 'purchase_manager', FIVE | {'customers.read', 'customers.manage'}),
         ):
             role = self.env.ref(xmlid)
             self.assertEqual((role.key, role.type, role.protected), (key, 'built_in', True))
@@ -57,9 +57,8 @@ class TestPurchaseAccessComposition(TransactionCase):
         self.assertEqual(set(BUYER_PERMISSIONS), self._keys('liwan_purchase.role_purchase_buyer'))
         self.assertEqual(set(RECEIVER_PERMISSIONS), self._keys('liwan_purchase.role_purchase_receiver'))
 
-    def test_no_purchase_capability_reaches_the_employee_or_support_role(self):
+    def test_no_purchase_capability_reaches_the_employee_role(self):
         self.assertFalse(self._keys('liwan_core.role_employee') & FIVE)
-        self.assertFalse(self._keys('liwan_core.role_vendor_support') & FIVE)
 
     def test_every_write_capability_requires_read_and_read_requires_nothing(self):
         for key in FIVE - {'purchase.orders.read'}:

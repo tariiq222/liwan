@@ -13,7 +13,7 @@ const operation = {
   id, workspace_id: id, workspace_name: 'Acme', customer_id: null, type: 'health', status: 'failed', stage: 'queued', request_id: id, reason: 'check',
   source: 'legacy', created_at: at, updated_at: at, last_event_at: null,
 }
-const demo = { slug: 'demo-0123456789ab', workspace_id: id, state: 'active', created_at: at, expires_at: at, extended_count: 0, lead_id: 7 }
+const demo = { slug: 'demo-0123456789ab', state: 'active', created_at: at, expires_at: at, extended_count: 0, lead_id: 7 }
 
 describe('platform read contracts: common', () => {
   it('defaults the page and refuses an unknown key or a page out of range', () => {
@@ -68,11 +68,11 @@ describe('platform read contracts: workspaces', () => {
 })
 
 describe('platform read contracts: demos', () => {
-  it('accepts the empty answer with its note and refuses an extra key or another note', () => {
-    const valid = { items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, note: 'demo_workspaces_not_built' }
+  it('accepts a list, empty or not, and refuses an extra key', () => {
+    const valid = { items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE }
     expect(platformDemoListSchema.safeParse(valid).success).toBe(true)
+    expect(platformDemoListSchema.safeParse({ ...valid, items: [demo], total: 1 }).success).toBe(true)
     expect(platformDemoListSchema.safeParse({ ...valid, extra: 1 }).success).toBe(false)
-    expect(platformDemoListSchema.safeParse({ ...valid, note: 'other' }).success).toBe(false)
   })
   it('refuses an extra key in a demo item', () => {
     expect(platformDemoSchema.safeParse(demo).success).toBe(true)

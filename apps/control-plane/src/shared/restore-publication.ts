@@ -4,6 +4,7 @@ import type { Pool } from 'pg'
 import { z } from 'zod'
 import { transaction, isTransientDatabaseError } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
+import { disabledRouteRefusal } from '../entitlements/source.js'
 import { RegistryError, type RegistryActor } from './registry-store.js'
 import { publishOdooRestore, reconcileRestorePublication, requireOdooRestorePublicationAuthority, restoreBarrierApproval } from './odoo-backup.js'
 import type { SharedRuntimeConfig } from './runtime-config.js'
@@ -21,6 +22,9 @@ export async function requestRestorePublication(pool: Pool, runtime: SharedRunti
   z.uuid().parse(tenantId); z.uuid().parse(approvalId); reason=z.string().trim().min(3).max(1000).parse(reason)
   await transaction(pool,async client=>{
     await requireOdooRestorePublicationAuthority(client,tenantId,actor)
+    // The worker publishes only beside an enabled route; the authority holds the tenant's row, so a hand-over cannot land after this.
+    const refusal=await disabledRouteRefusal(client,tenantId)
+    if(refusal)throw new RegistryError(refusal)
     const target=await client.query(`SELECT t.approval_id FROM shared_odoo_restore_targets t
       JOIN shared_restore_approvals a ON a.id=t.approval_id
       JOIN shared_jobs j ON j.control_tenant_id=t.control_tenant_id AND j.payload->>'approvalId'=t.approval_id::text

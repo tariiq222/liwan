@@ -2,7 +2,7 @@
 {
     'name': 'liwan CRM',
     'summary': 'liwan platform: the CRM application — /api/v1/crm opportunities, calls and follow-up',
-    'version': '19.0.1.12.0',
+    'version': '19.0.1.14.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -27,6 +27,7 @@
         'data/crm_seed.xml',
         'data/crm_cron.xml',
     ],
+    'post_init_hook': 'post_init_hook',
     'installable': True,
     'application': False,
 }

@@ -41,7 +41,10 @@ fail() {
 }
 
 is_host() {
-  printf '%s' "$1" | grep -Eqx '[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?'
+  # grep -x matches line by line, so a value of several lines would pass on any one of them.
+  case "$1" in *'
+'*) return 1 ;; esac
+  printf '%s' "$1" | LC_ALL=C grep -Eqx '[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?'
 }
 
 # A listed item may also be `.domain`; tenant files may not (their hosts are exact names).
@@ -49,12 +52,13 @@ is_listed_host() {
   is_host "${1#.}"
 }
 
-is_port() {
+is_port() (
+  LC_ALL=C  # [0-9] means ASCII digits; the body is a subshell, so nothing leaks
   case "$1" in
     ''|*[!0-9]*) return 1 ;;
   esac
   [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
-}
+)
 
 # The valid hosts of the tenant files, one per line, sorted and unique. Invalid or unreadable input is logged and skipped.
 tenant_hosts() {

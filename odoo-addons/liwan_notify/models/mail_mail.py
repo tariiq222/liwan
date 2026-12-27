@@ -141,6 +141,7 @@ class LiwanMailMail(models.Model):
         domain lost verification or was paused. A held row goes to ``exception`` with a ``HOLD_REASONS`` reason and
         spends no attempt; the retry cron sends it once the domain may send again. A row that no longer exists is
         skipped: ``send_after_commit`` queues ids, and a savepoint rolled back after it removes the row but not the queued send.
+        A demo sends nothing, so its waiting contract rows are cancelled and none stays queued or failed.
         """
         held = self.browse()
         existing = self.exists()
@@ -153,7 +154,12 @@ class LiwanMailMail(models.Model):
                 ('notification_type', '=', 'email'), ('mail_mail_id', 'in', blocked.ids),
             ]).write({'notification_status': 'canceled'})
             blocked.write({'state': 'cancel', 'failure_reason': BLOCKED_REASON})
-        if contract:
+        if contract and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            held = contract
+            self.env['liwan.mail.send']._liwan_outbox().browse(
+                contract.filtered(lambda mail: mail.state == 'outgoing').ids,
+            ).write({'state': 'cancel'})
+        elif contract:
             sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
             held = contract.filtered(lambda mail: refusal or mail.email_from != sender)
             if held:
@@ -227,7 +233,12 @@ class LiwanMailMail(models.Model):
 
     @api.model
     def _liwan_fetch_delivery_status(self):
-        """Hourly: ask the provider the delivery status of recent contract rows not final yet, by our Message-Id, then pause if needed."""
+        """Hourly: ask the provider the delivery status of recent contract rows not final yet, by our Message-Id, then pause if needed.
+
+        A demo asks no provider.
+        """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return
         domain = self.env['liwan.mail.domain']._liwan_tenant_domain()
         if not domain or not domain._liwan_provider_configured():
             return

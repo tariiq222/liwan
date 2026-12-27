@@ -53,8 +53,21 @@ class CompareTest(FixtureDirectories):
         self.assertEqual(contract_fixtures.fixture_addons(), ['liwan_a', 'liwan_b'])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(contract_fixtures.main(['--addons', '--shard', '1/1']), 0)
-        self.assertEqual(out.getvalue(), 'liwan_a,liwan_b\n')
+            self.assertEqual(contract_fixtures.main(['--tags', '--shard', '1/1']), 0)
+        self.assertEqual(out.getvalue(), '/liwan_a,/liwan_b\n')
+
+    def test_shards_of_a_temporary_manifest_cover_every_fixture_addon_once(self):
+        manifest = [{'name': 'a/x', 'addon': 'liwan_a'}, {'name': 'b/x', 'addon': 'liwan_b'},
+                    {'name': 'c/x', 'addon': 'liwan_c'}, {'name': 'a/y', 'addon': 'liwan_a'}]
+        (self.committed / 'manifest.json').write_text(json.dumps({'fixtures': manifest}))
+        addons = ['liwan_a', 'liwan_b', 'liwan_c']
+        for count in range(1, len(addons) + 1):
+            with self.subTest(count=count):
+                shards = [contract_fixtures.shard_tags('%d/%d' % (index, count)) for index in range(1, count + 1)]
+                self.assertTrue(all(shards))
+                self.assertEqual(sorted(itertools.chain(*shards)), ['/' + addon for addon in addons])
+        with self.assertRaisesRegex(contract_fixtures.odoo_shards.ShardError, 'no fixture addon'):
+            contract_fixtures.shard_tags('4/4')
 
     def test_changed_values_with_the_same_structure_pass(self):
         self.both({'items': [{'id': 1, 'name': 'a', 'due': None}], 'total': 1},
@@ -265,34 +278,50 @@ class MergeRuleTest(unittest.TestCase):
 class CliTest(unittest.TestCase):
     """The shard split and the shard count against the committed manifest."""
 
-    def test_every_fixture_addon_is_in_exactly_one_shard(self):
+    def test_every_fixture_addon_is_covered_once_and_finance_is_split(self):
         addons = contract_fixtures.fixture_addons()
         self.assertTrue(addons)
-        for count in range(1, len(addons) + 1):
-            with self.subTest(count=count):
-                shards = [contract_fixtures.shard_addons('%d/%d' % (index, count)) for index in range(1, count + 1)]
-                self.assertEqual(sorted(itertools.chain(*shards)), addons)
-                self.assertTrue(all(shards))
+        count = contract_fixtures.SHARD_COUNT
+        shards = [contract_fixtures.shard_tags('%d/%d' % (index, count)) for index in range(1, count + 1)]
+        self.assertTrue(all(shards))
+        tags = list(itertools.chain(*shards))
+        self.assertTrue(all(tag.startswith('/') for tag in tags))
+        units = [tag[1:] for tag in tags]
+        split_addons = {unit.partition('/')[0] for unit in units if '/' in unit}
+        self.assertLessEqual(split_addons, set(addons))
+        expected = [addon for addon in addons if addon not in split_addons]
+        expected += ['%s/tests/%s' % (addon, path.name)
+                     for addon in split_addons
+                     for path in contract_fixtures.odoo_shards.test_files(addon)]
+        self.assertEqual(sorted(units), sorted(expected))
+        self.assertNotIn(['/liwan_finance'], shards)
+        finance_shards = [shard for shard in shards
+                          if any(tag == '/liwan_finance' or tag.startswith('/liwan_finance/') for tag in shard)]
+        self.assertGreater(len(finance_shards), 1)
+
+    def test_a_single_shard_tags_whole_fixture_addons(self):
+        self.assertEqual(contract_fixtures.shard_tags('1/1'), ['/' + addon for addon in contract_fixtures.fixture_addons()])
 
     def test_the_split_is_deterministic_and_printed_by_the_tool(self):
         for index in range(1, contract_fixtures.SHARD_COUNT + 1):
             selector = '%d/%d' % (index, contract_fixtures.SHARD_COUNT)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(contract_fixtures.main(['--addons', '--shard', selector]), 0)
-            self.assertEqual(out.getvalue(), ','.join(contract_fixtures.shard_addons(selector)) + '\n')
+                self.assertEqual(contract_fixtures.main(['--tags', '--shard', selector]), 0)
+            self.assertEqual(out.getvalue(), ','.join(contract_fixtures.shard_tags(selector)) + '\n')
 
     def test_a_bad_or_empty_shard_is_refused(self):
-        count = len(contract_fixtures.fixture_addons()) + 1
+        count = sum(max(1, len(contract_fixtures.odoo_shards.test_files(addon)))
+                    for addon in contract_fixtures.fixture_addons()) + 1
         for selector in ('0/4', '5/4', 'x', '1/%d' % 0, '%d/%d' % (count, count)):
             with self.subTest(selector=selector):
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
-                    self.assertEqual(contract_fixtures.main(['--addons', '--shard', selector]), 1)
+                    self.assertEqual(contract_fixtures.main(['--tags', '--shard', selector]), 1)
                 self.assertIn('contract_fixtures:', err.getvalue())
 
-    def test_addons_and_shard_go_together(self):
-        for argv in (['--addons'], ['--shard', '1/4']):
+    def test_tags_and_shard_go_together(self):
+        for argv in (['--tags'], ['--shard', '1/4']):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 contract_fixtures.main(argv)
 

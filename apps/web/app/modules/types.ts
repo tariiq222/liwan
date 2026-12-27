@@ -1,6 +1,24 @@
 import type { Component, Ref } from 'vue'
 import type { ZodType } from 'zod'
 import type { CallChipSeam } from '@liwan/ui/app/composables/useCallChip'
+import type { IconTint } from '@liwan/ui/app/types/shell'
+
+/** The 14 top-level mental domains of Settings navigation (6 platform + 8 app domains). */
+export type SettingsDomainId =
+  | 'company'
+  | 'team'
+  | 'messaging'
+  | 'integrations'
+  | 'system'
+  | 'billing'
+  | 'finance'
+  | 'hr'
+  | 'sales-customers'
+  | 'customer-support'
+  | 'telephony-appointments'
+  | 'inventory-purchase'
+  | 'work-projects'
+  | 'ai'
 
 /**
  * Application manifest: the one place an application declares its web surface.
@@ -49,6 +67,8 @@ export interface AppContextLink {
   exact?: boolean
   /** Path prefix that marks the link active, when it is not the link's own target (a top link that stays lit across its section's sub-list). */
   within?: string
+  /** The link opens a decision of the customer's own people, so the vendor support account does not see it. */
+  decision?: true
 }
 /**
  * One card on a settings page. The sidebar sub-list scrolls to the card (its id is the DOM id and the URL hash), or
@@ -59,6 +79,8 @@ export interface AppSettingsPart {
   id: string; labelKey: string; icon: AppIcon; capability: string
   /** Further capabilities that also open the part, for a page that serves two rights (branch creation and branch access policy). */
   anyCapabilities?: string[]
+  /** Target path whose route gate governs each capability on an aggregator part (e.g. Finance/HR links hosted inside Messaging or System). */
+  capabilityPaths?: Readonly<Record<string, string>>
   /** An extra feature key the part needs on top of its capability (the establishment tax section follows a derived key). */
   feature?: string
   to?: string
@@ -67,6 +89,8 @@ export interface AppSettingsPart {
   navTo?: string
   /** The part belongs to the root company: a branch session does not see it listed (a direct link still opens its page, which says why). */
   rootOnly?: boolean
+  /** Shown to a SaaS tenant of a commercial deployment only (`showsSaasOnlyParts`), such as tenant mail domain. */
+  saasOnly?: boolean
   /** The tenant's switch (`AppSection.key`) the part needs on top of its capability: a card with no page of its own, which no route rule can gate. */
   section?: string
 }
@@ -100,6 +124,10 @@ export interface AppSettingsGroup {
 export interface AppSettingsPage {
   id: string; labelKey: string; icon: AppIcon
   to: string
+  /** Settings domain this page belongs to; ad-hoc manifests without one become their own app domain. */
+  domain?: SettingsDomainId
+  /** Soft icon-tile tint for settings navigation and headers. */
+  tint?: IconTint
   parts: AppSettingsPart[]
   /** Tabs of a long page; absent when every part is one scrolled list. */
   groups?: AppSettingsGroup[]
@@ -128,6 +156,8 @@ export type AppSearchApi = <T>(
 export interface AppSearchRow { id: number | string; label: string; to: string; caption?: string }
 export interface AppSearchPage {
   rows: AppSearchRow[]
+  /** Next offset proven by an extra result when the endpoint does not return a total. */
+  nextOffset?: number
   /** Server total for paged providers; omitted when the response is not paged. */
   total?: number
   /** True when the server capped the response, so `truncatedKey` is shown. */
@@ -167,17 +197,13 @@ export interface AppLandingEntry {
  * The badge one application shows beside its name, from its own count loader: the sidebar's core-app row and the
  * phone tab bar read the same numbers.
  */
-export interface AppCoreCount {
+export interface AppCoreCount extends AppCountQuery {
   /** Unique across manifests: the core application whose badge it is (`chat`, `tasks`, `meetings`). */
   id: string
   /** Capability that shows the number (with the application's feature). */
   capability: string
   /** The page the number belongs to. */
   to: string
-  /** Vue-query key of the count; the surfaces append the viewer's company and user. */
-  queryKey: readonly unknown[]
-  /** The number; runs through useApi() with the caller's session. */
-  count: (api: AppSearchApi) => Promise<number>
 }
 
 /**
@@ -325,16 +351,20 @@ export interface AppRouteScope {
   /** Id of the record `path` lives inside, or null for a path outside every such record. */
   idFromPath: (path: string) => number | null
 }
+/** One whole endpoint response, shared by every count derived from the same scoped query. */
+export interface AppCountQuery {
+  /** Describes the response and its filters; consumers append company and user. */
+  queryKey: readonly unknown[]
+  load: (api: AppSearchApi) => Promise<unknown>
+  /** A view-only projection; never stored as the query's response. */
+  select: (response: unknown) => number | null
+}
 /** One live number on an application's card on the home page; a failed or pending figure is simply not drawn. */
-export interface AppCardFigure {
+export interface AppCardFigure extends AppCountQuery {
   /** Locale key of the caption under the number. */
   labelKey: string
   /** Capability the number needs, when the application's own pages are open to someone who may not read it. */
   capability?: string
-  /** Vue-query key; the card appends the owner. */
-  queryKey: readonly unknown[]
-  /** Runs through useApi(); null when the endpoint has nothing to say. */
-  load: (api: AppSearchApi) => Promise<number | null>
 }
 /** The gradient of an application's card (owner design); the colours live in `components/home/appCardSurface.ts`. */
 export type AppCardSurface = 'navy' | 'mint' | 'lav' | 'sand' | 'indigo' | 'coral' | 'forest' | 'lime'
@@ -439,10 +469,20 @@ export interface AppManifest {
   landing?: AppLandingEntry[]                                     // firstAllowedPath order within the app
   capabilityAliases?: Record<string, string>                      // chat: { 'liwan.internal': 'chat.enabled' }
   /**
+   * The application's own pages (`routePrefixes`) are for the customer's own people: the vendor support account is offered
+   * none of them and the server answers it 403. Its settings page follows its own capability.
+   */
+  membersOnly?: true
+  /**
    * Capabilities the server serves at read level although their action is not named `read` or `export`: they open the
    * application while its feature is only readable (a read-only tenant), and the server refuses each write made with them.
    */
   readCapabilities?: string[]
+  /**
+   * The application's pages and settings page open while its feature is only readable (a demo, or an application that
+   * left the subscription), and offer no change. Its `new`/`edit` pages stay write pages.
+   */
+  opensReadOnly?: true
   /**
    * Capability prefix → feature key for an application whose areas are features of their
    * own, e.g. hr's `{ 'hr.recruitment.': 'hr.recruitment' }`. A capability that matches a

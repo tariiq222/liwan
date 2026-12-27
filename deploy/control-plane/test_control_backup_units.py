@@ -2,11 +2,15 @@
 """The control plane backup units match the schedule, script and env file the runbook documents."""
 import configparser
 import re
+import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+from deploy.backup.cadence import cadence_problem  # noqa: E402 - path set just above
+
 DOC = (ROOT / 'docs/operations/control-plane-backup-restore.md').read_text(encoding='utf-8')
 ENTRYPOINT = '/usr/bin/python3 -B -m deploy.backup.schedule control'
 ENV_FILE = '/etc/liwan/control-backup.env'
@@ -37,6 +41,17 @@ class ControlBackupUnits(unittest.TestCase):
         self.assertEqual(daily['OnCalendar'], '*-*-* 02:15:00 UTC')
         for name in (hourly, daily):
             self.assertEqual(name['Persistent'], 'true')
+
+    def test_tenant_timer_starts_every_thirty_minutes(self):
+        timer = unit('liwan-tenant-backup.timer')['Timer']
+        self.assertEqual(timer['OnCalendar'], '*-*-* *:15,45:00 UTC')
+        self.assertEqual(timer['Persistent'], 'true')
+        self.assertEqual(timer['Unit'], 'liwan-tenant-backup.service')
+
+    def test_every_capture_timer_keeps_the_cadence_inside_the_rpo(self):
+        for name in ('liwan-tenant-backup.timer', 'liwan-control-backup.timer'):
+            calendars = re.findall(r'(?m)^OnCalendar=(.+)$', (HERE / name).read_text(encoding='utf-8'))
+            self.assertEqual(cadence_problem(calendars), '', name)
 
     def test_check_unit_runs_check_every_ten_minutes(self):
         service = unit('liwan-control-backup-check.service')['Service']

@@ -1270,6 +1270,12 @@ msgstr "يجب أن يكون مدير المشروع مستخدمًا داخلي
 #. module: liwan_pmo
 #. odoo-python
 #: code:addons/liwan_pmo/models/project_status.py:0
+msgid "Vendor support cannot be the project manager who decides completion. Choose someone from your team."
+msgstr "حساب دعم المورّد لا يكون مدير المشروع الذي يعتمد الإنجاز. اختر شخصًا من فريقك."
+
+#. module: liwan_pmo
+#. odoo-python
+#: code:addons/liwan_pmo/models/project_status.py:0
 msgid "The selected approver cannot see this project."
 msgstr "المعتمد المختار لا يرى هذا المشروع."
 

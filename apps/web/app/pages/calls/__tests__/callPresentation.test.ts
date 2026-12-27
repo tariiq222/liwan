@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { callDuration, callNumber, callParty, callTime, callWait, recordingAvailable } from '../../../components/telephony/callPresentation'
 import { owningListBack } from '../../../utils/recordListOrigin'
+import { hasFeature } from '../../../modules/registry'
+import { canReach, canView, type AccessIdentity } from '../../../utils/accessPolicy'
 
 // The two call pages read the same helpers for what a call shows and where it goes back to; the pages themselves are
 // guarded on the few lines the reader depends on. The test lives under app/pages/calls/__tests__; read from the web root.
@@ -73,6 +78,27 @@ describe('the call page\'s back link', () => {
   })
 })
 
+// The call log's <script setup> against stubbed composables: the imports are dropped and their names bound here.
+function mountCallLog(me: AccessIdentity) {
+  const filename = resolve(web, 'app/pages/calls/index.vue')
+  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'call-log' }).content
+    .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
+  const query = () => ({ data: Vue.ref(), error: Vue.ref(null), isLoading: Vue.ref(false), isFetching: Vue.ref(false), refetch: () => {} })
+  const options = { options: [] }
+  const bindings = {
+    _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
+    useI18n: () => ({ t: (key: string) => key }), useApi: () => ({ $api: () => {} }), useRoute: () => ({ query: {}, fullPath: '/calls' }),
+    useRouter: () => ({ replace: () => {} }), useHydrated: () => Vue.ref(true), useMe: () => ({ me: Vue.ref(me) }),
+    useAccess: () => ({ can: (key: string) => canReach(me, key), canView: (key: string) => canView(me, key) }),
+    useQuery: query, useTelephonyQueuesQuery: query, hasFeature, firstQuery: () => undefined, parseOffset: () => 0, lastPageOffset: () => 0,
+    TelephonyCallDirectionSchema: options, TelephonyCallStateSchema: options, TelephonyRecordingStateSchema: options,
+    TELEPHONY_QUEUES_FEATURE: 'telephony.queues', TELEPHONY_LINES_KEY: ['telephony', 'lines'],
+  }
+  const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
+  const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
+  return Vue.proxyRefs(component.setup({}, { expose: () => {}, emit: () => {} })) as { recordingAllowed: boolean }
+}
+
 describe('the two call pages', () => {
   const list = read('app/pages/calls/index.vue')
   const detail = read('app/pages/calls/[id].vue')
@@ -90,6 +116,16 @@ describe('the two call pages', () => {
     expect(list).toContain('callNumber(row.original)')
     expect(list).not.toContain(".replace('T', ' ')")
     expect(list).not.toContain('row.original.extension }}')
+  })
+
+  it.each([
+    ['writable', ['telephony.enabled', 'telephony.recording'], true],
+    ['read-only', [], true],
+    ['without the recording feature', [], false],
+  ])('list: a listener reads the recordings of a %s telephony as the call page does', (_state, writable, recording) => {
+    const readable = ['telephony.enabled', ...(recording ? ['telephony.recording'] : [])]
+    const me = { capabilities: ['telephony.use', 'telephony.recordings.listen'], platform: { readable_features: readable, writable_features: writable } }
+    expect(mountCallLog(me).recordingAllowed).toBe(recording)
   })
 
   it('list: every row opens its call from this exact address', () => {

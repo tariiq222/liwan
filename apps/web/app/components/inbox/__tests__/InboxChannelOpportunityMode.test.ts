@@ -68,7 +68,7 @@ describe('InboxChannelOpportunityMode', () => {
   })
 })
 
-function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true) {
+function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage, { locked = false, department = null as { id: number; name: string } | null } = {}) {
   const kind = provider === 'tiktok' ? 'tiktok' : 'whatsapp'
   const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
   const query = () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
@@ -81,10 +81,14 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     globals: {
       useRoute: () => ({ params: { id: '4' } }),
       useToast: () => ({ add: vi.fn() }),
-      useAccess: () => ({ can: (capability: string) => capability !== 'inbox.channels.manage' || manage }),
+      useAccess: () => ({
+        can: (capability: string) => capability !== 'inbox.channels.manage' || manage,
+        canView: (capability: string) => capability !== 'inbox.channels.manage' || view,
+      }),
     },
     modules: {
       '@liwan/contracts': { InboxChannelPatchSchema },
+      '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(locked ? 'locked-reason' : undefined) }) },
       '@liwan/ui/app/utils/pageHeaderTag': { statusTag },
       '@/components/inbox/InboxChannelFailedDeliveries.vue': empty,
       '@/components/inbox/InboxTwilioWebhook.vue': empty,
@@ -101,7 +105,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/composables/inbox/useInboxSettings': {
         useInboxChannel: () => ({
           ...query(), isPending: Vue.ref(false), data: Vue.ref({
-            id: 4, name: 'Support', kind, state: 'connected', connection: { id: 2, provider, state: 'connected' },
+            id: 4, name: 'Support', kind, state: 'connected', department, connection: { id: 2, provider, state: 'connected' },
             meta_connection: metaState ? { id: 3, provider: 'meta', state: metaState } : null,
           }),
         }),
@@ -112,7 +116,8 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     },
     stubs: {
       SharedRecordPage: recordPage, SharedRecordSection: section, SharedUnsavedChanges: empty,
-      UFormField: empty, UInput: empty, USelect: empty,
+      UFormField: Vue.defineComponent({ props: ['description'], setup: (props, { slots }) => () => Vue.h('div', [props.description, slots.default?.()]) }),
+      UInput: empty, USelect: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('select', { 'data-testid': attrs['data-testid'], disabled: attrs.disabled }) }),
       InboxChannelOpportunityMode: marker('inbox-channel-opportunity-mode'),
       InboxChannelCommerceSection: marker('inbox-channel-commerce'),
     },
@@ -138,9 +143,36 @@ describe('the channel page', () => {
     }
   })
 
+  it.each([
+    { locked: true, department: { id: 7, name: 'Care' }, fenced: true },
+    { locked: true, department: null, fenced: false },
+    { locked: false, department: { id: 7, name: 'Care' }, fenced: false },
+  ])('fences the held department and the delete while support is locked ($locked, $department)', async ({ fenced, ...state }) => {
+    const html = await renderChannelPage('meta', undefined, true, true, state)
+    const disabled = (id: string) => new RegExp(' disabled[ =>]').test(html.match(new RegExp(`<[a-z]+[^>]*data-testid="${id}"[^>]*>`))![0])
+    expect(disabled('inbox-channel-edit-department')).toBe(fenced)
+    expect(disabled('inbox-channel-delete')).toBe(fenced)
+    expect(disabled('inbox-channel-toggle')).toBe(false)
+    expect(html.includes('locked-reason')).toBe(fenced)
+  })
+
+  // Only a Twilio page reads the parsed body while rendering; that body is what a save sends.
+  it.each([true, false])('leaves the held department out of the saved body only while support is locked (%s)', async (locked) => {
+    const safeParse = vi.spyOn(InboxChannelPatchSchema, 'safeParse')
+    await renderChannelPage('twilio', undefined, true, true, { locked, department: { id: 7, name: 'Care' } })
+    expect(safeParse).toHaveBeenLastCalledWith(locked ? { name: 'Support' } : { name: 'Support', department_id: 7 })
+    safeParse.mockRestore()
+  })
+
   it('keeps the management actions hidden without channel management permission', async () => {
     const html = await renderChannelPage('meta', undefined, false)
     expect(html).not.toContain('data-testid="inbox-channel-test"')
     expect(html).not.toContain('data-testid="inbox-channel-opportunity-mode"')
+  })
+
+  it('keeps the navigation of a read-only inbox and offers no change', async () => {
+    const html = await renderChannelPage('meta', undefined, false, true)
+    for (const action of ['templates', 'flows', 'commerce']) expect(html).toContain(`data-testid="inbox-channel-${action}"`)
+    for (const action of ['test', 'opportunity-mode', 'toggle', 'delete']) expect(html).not.toContain(`data-testid="inbox-channel-${action}"`)
   })
 })

@@ -3,10 +3,13 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { assertCustomerMutationOrigin, assertNoForgedFields, csrfMatches, customerPrincipal, customerCommercialEnabled, customerRoute, allowPaymentReturn, forwardCustomerRequest, forwardHumanCheck, issueCsrfCookie, resetHumanCheckCacheForTests, PAYMENT_RETURN_LIMITS, paymentReturnStoreSize, rateLimitMutation, prospectLanding, relayPaymentReturn, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
 import { deriveCustomerCapabilities } from '../../../app/utils/customerCapabilities'
 
+// These events are bare objects, so the session's admission is answered here; the apiSessionAdmission suites run the real one on this route.
+vi.mock('../apiSessionAdmission', () => ({ requireRequestSession: vi.fn(async () => undefined) }))
 vi.mock('../tenantRequest', async (orig) => {
   const actual = await orig<typeof import('../tenantRequest')>()
   return { ...actual, tenantRequest: vi.fn(actual.tenantRequest) }
 })
+import { requireRequestSession } from '../apiSessionAdmission'
 import { tenantRequest } from '../tenantRequest'
 // Business-contract unit tests use a parsed-body fixture; the wire suite exercises
 // incremental budgets, stalled sockets and admission using the real reader.
@@ -43,11 +46,12 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('capability mapping', () => {
   it('settings administrators get the full customer set; settings readers read only; others nothing', () => {
-    expect(deriveCustomerCapabilities(['settings.branding.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
-    expect(deriveCustomerCapabilities(['access.roles.manage'])).toContain('billing.read')
-    expect(deriveCustomerCapabilities(['access.users.read'])).toEqual(['subscription.read'])
-    expect(deriveCustomerCapabilities(['pmo.tasks.read', 'hr.employees.manage'])).toEqual([])
-    expect(deriveCustomerCapabilities(undefined)).toEqual([])
+    const derive = (capabilities: string[] | undefined) => deriveCustomerCapabilities({ role: 'employee', capabilities })
+    expect(derive(['settings.branding.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
+    expect(derive(['access.roles.manage'])).toContain('billing.read')
+    expect(derive(['access.users.read'])).toEqual(['subscription.read'])
+    expect(derive(['pmo.tasks.read', 'hr.employees.manage'])).toEqual([])
+    expect(derive(undefined)).toEqual([])
   })
 })
 
@@ -86,6 +90,23 @@ describe('customer commercial BFF', () => {
     vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode }))
     await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode: 401, data: { code: 'unauthorized' } })
   })
+  it.each([
+    ['demo_expired', 403, 'demo_expired'],
+    ['tenant_suspended', 401, 'unauthorized'],
+  ])('answers a 403 %s principal refusal with %s %s', async (refusal, statusCode, code) => {
+    setup()
+    vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: refusal } }))
+    await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode, data: { code } })
+  })
+  it('throws a refused admission as it is, before the tenant binding and before /api/v1/me', async () => {
+    const raw = setup()
+    const refusal = Object.assign(new Error('refused'), { statusCode: 429, data: { code: 'rate_limited' } })
+    vi.mocked(requireRequestSession).mockRejectedValueOnce(refusal)
+    await expect(customerPrincipal({} as never, { ...config, customerCommercialTenantId: undefined })).rejects.toBe(refusal)
+    expect($fetch).not.toHaveBeenCalled()
+    expect(raw).not.toHaveBeenCalled()
+    await expect(customerPrincipal({} as never, { ...config, customerCommercialTenantId: undefined })).rejects.toMatchObject({ statusCode: 503, data: { code: 'commercial_unavailable' } })
+  })
   it('is 404 when disabled and never calls upstream', async () => {
     const raw = setup({ cfg: { customerCommercialEnabled: false } })
     expect(customerCommercialEnabled({ customerCommercialEnabled: 'false' })).toBe(false)
@@ -118,6 +139,24 @@ describe('customer commercial BFF', () => {
     await forwardCustomerRequest({} as never)
     expect(raw).toHaveBeenCalledOnce()
   })
+  it.each([
+    ['GET', 'subscription', undefined],
+    ['POST', 'quotes', '{}'],
+  ] as const)('answers 404 to %s %s inside a demo workspace, before anything reaches the control plane', async (method, rest, body) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['GET', 'subscription', undefined, 404, 'not_found'],
+    ['POST', 'quotes', '{}', 403, 'support_cannot_decide'],
+  ] as const)('answers vendor support %s %s inside a demo workspace with its own refusal', async (method, rest, body, statusCode, code) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), role: 'vendor', platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode, data: { code } })
+    expect(raw).not.toHaveBeenCalled()
+  })
   it('does not forward commercial writes by a read-only account', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
@@ -134,7 +173,7 @@ describe('customer commercial BFF', () => {
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial', method: 'POST', body: '{"plan_id":"p"}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial/convert', method: 'POST', body: '{"plan_id":"p"}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
@@ -176,7 +215,10 @@ describe('customer commercial BFF', () => {
   it('only forwards the documented customer routes', () => {
     expect(customerRoute('GET', 'subscription')?.upstream).toBe('/v1/customer/subscription')
     expect(customerRoute('POST', 'preview')).toEqual({ upstream: '/v1/customer/preview', needs: 'subscription.read' })
-    expect(customerRoute('POST', 'trial')).toEqual({ upstream: '/v1/customer/trial', needs: 'subscription.manage' })
+    // A customer never starts a trial: the Liwan team opens it from the vendor side.
+    expect(customerRoute('POST', 'trial')).toBeNull()
+    expect(customerRoute('POST', 'trial/retry')).toEqual({ upstream: '/v1/customer/trial/retry', needs: 'subscription.manage' })
+    expect(customerRoute('GET', 'trial/end-preview')).toEqual({ upstream: '/v1/customer/trial/end-preview', needs: 'subscription.read' })
     expect(customerRoute('POST', 'trial/convert')).toEqual({ upstream: '/v1/customer/trial/convert', needs: 'subscription.manage' })
     expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toBe('subscription.manage')
     expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toBe('subscription.manage')
@@ -204,11 +246,99 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('DELETE', 'subscription')).toBeNull()
     expect(customerRoute('GET', 'admin')).toBeNull()
   })
-  it('rate-limits mutations per session', () => {
+  describe('write budget of a signed-in user', () => {
+    // Every write carries its own session cookie and CSRF token: the budget follows the verified identity, not the cookies.
+    const write = async (n: number, who: { id?: number; tenant?: string } = {}) => {
+      const token = String(n).padStart(40, 'c')
+      setup({
+        method: 'POST', url: 'https://acme.example/api/commercial/v1/quotes', body: '{}',
+        headers: { cookie: `session_id=s${n}`, 'x-liwan-csrf': token }, cookies: { session_id: `s${n}`, '__Host-liwan_csrf': token },
+        cfg: who.tenant ? { customerCommercialTenantId: who.tenant } : {},
+      })
+      vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), id: who.id ?? 7 })
+      return forwardCustomerRequest({} as never)
+    }
+    const spend = async () => { for (let n = 0; n < 20; n++) await write(n) }
+    it('refuses write 21 inside a minute although every request carries new cookies', async () => {
+      await spend()
+      await expect(write(20)).rejects.toMatchObject({ statusCode: 429, data: { code: 'rate_limited' } })
+    })
+    it('leaves another user of the same tenant unaffected', async () => {
+      await spend()
+      expect(await write(20, { id: 8 })).toEqual({ ok: true })
+    })
+    it('leaves the same actor id on another tenant unaffected', async () => {
+      await spend()
+      expect(await write(20, { tenant: 'tenant-other' })).toEqual({ ok: true })
+    })
+  })
+  it('rate-limits mutations per key inside a one-minute window', () => {
     for (let i = 0; i < 20; i++) expect(rateLimitMutation('s', 1000)).toBe(true)
     expect(rateLimitMutation('s', 1001)).toBe(false)
     expect(rateLimitMutation('other', 1001)).toBe(true)
     expect(rateLimitMutation('s', 62_000)).toBe(true)
+  })
+})
+
+describe('vendor support in the customer BFF', () => {
+  // What the support role holds, plus everything a system administrator holds: the role alone decides.
+  const SUPPORT_CAPABILITIES = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage']
+  const support = { ...me(SUPPORT_CAPABILITIES), role: 'vendor' }
+  const asSession = (session: Record<string, unknown>, method: string, path: string, body?: string) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce(session)
+    return raw
+  }
+  const principalOf = (raw: ReturnType<typeof setup>) => JSON.parse(Buffer.from((raw.mock.calls[0]![1].headers as Record<string, string>)['x-liwan-principal']!, 'base64').toString())
+  const refusal = { statusCode: 403, data: { code: 'support_cannot_decide' } }
+
+  const WRITES = [
+    'quotes', 'orders', 'orders/o1/payment-attempts', 'orders/o1/cancel', 'auto-renew', 'subscription/cancel', 'subscription/resume',
+    'trial/convert', 'trial/retry', 'payment-methods/pm1/remove', 'invoices/inv1/bank-transfer-claim', 'branch-quotes',
+    'deletion/request', 'deletion/confirm', 'deletion/withdraw',
+  ]
+  it.each(WRITES)('refuses POST %s and sends nothing to the control plane', async (path) => {
+    for (const session of [support, { ...support, is_root_company: false }, { ...support, read_only: true }]) {
+      const raw = asSession(session, 'POST', path, '{}')
+      await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject(refusal)
+      expect(raw).not.toHaveBeenCalled()
+      expect($fetch).toHaveBeenCalledOnce()
+    }
+  })
+  it.each(WRITES)('still forwards POST %s for the system administrator', async (path) => {
+    const raw = asSession({ ...me(SUPPORT_CAPABILITIES), role: 'admin' }, 'POST', path, '{}')
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+    expect(principalOf(raw).capabilities).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read', 'tenant.delete'])
+  })
+  it.each([
+    ['GET', 'subscription'], ['GET', 'catalog'], ['GET', 'trial/end-preview'], ['GET', 'orders/o1'], ['GET', 'invoices'], ['GET', 'invoices/inv1'],
+    ['GET', 'invoices/inv1/bank-transfer'], ['GET', 'branches'], ['GET', 'usage'], ['GET', 'payment-methods'], ['GET', 'deletion'], ['POST', 'preview'],
+  ])('forwards the read %s %s with a principal that holds the two reads only', async (method, path) => {
+    const raw = asSession(support, method, path, method === 'POST' ? '{}' : undefined)
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+    expect(principalOf(raw)).toMatchObject({ actor_id: '7', capabilities: ['subscription.read', 'billing.read'] })
+  })
+  it('gives a claim from the browser no weight: a field is rejected and a header is ignored', async () => {
+    const query = asSession(support, 'GET', 'subscription?capabilities=subscription.manage')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
+    expect(query).not.toHaveBeenCalled()
+    const body = asSession(support, 'POST', 'preview', '{"capabilities":["subscription.manage"]}')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
+    expect(body).not.toHaveBeenCalled()
+    const claimed = asSession(support, 'POST', 'orders', '{"role":"admin","quote_id":"q"}')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject(refusal)
+    expect(claimed).not.toHaveBeenCalled()
+    const forged = setup({ headers: { 'x-liwan-principal': Buffer.from(JSON.stringify({ capabilities: ['subscription.manage'] })).toString('base64') } })
+    vi.mocked($fetch).mockResolvedValueOnce(support)
+    await forwardCustomerRequest({} as never)
+    expect(principalOf(forged).capabilities).toEqual(['subscription.read', 'billing.read'])
+  })
+  it('keeps subscription.manage for a customer role that holds settings.branding.manage', async () => {
+    const raw = asSession(me(['settings.branding.manage']), 'POST', 'orders', '{"quote_id":"q"}')
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(principalOf(raw).capabilities).toContain('subscription.manage')
   })
 })
 
@@ -423,7 +553,7 @@ describe('payment return relay', () => {
   })
   it('limits a client that sends a fresh attempt id every time, without touching the signed-in buckets', async () => {
     const { raw } = returnSetup({ attempt: '00000000-0000-4000-8000-000000000000' })
-    for (let i = 0; i < 10; i++) rateLimitMutation('signed-in-user') // an unrelated signed-in session
+    for (let i = 0; i < 10; i++) rateLimitMutation('signed-in-user') // an unrelated signed-in user
     const ids = Array.from({ length: PAYMENT_RETURN_LIMITS.perClient + 20 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
     for (const id of ids) {
       setup({ method: 'GET', url: `https://acme.example/api/commercial/payment-callback?attempt=${id}`, headers: { cookie: '', 'x-liwan-client-ip': '203.0.113.9' } })
@@ -432,7 +562,7 @@ describe('payment return relay', () => {
       await relayPaymentReturn({} as never)
     }
     expect(raw).toHaveBeenCalledTimes(PAYMENT_RETURN_LIMITS.perClient)
-    // The shared mutation store still holds the session with its own count: 10 used, 10 left of 20.
+    // The shared mutation store still holds the user with its own count: 10 used, 10 left of 20.
     for (let i = 0; i < 10; i++) expect(rateLimitMutation('signed-in-user')).toBe(true)
     expect(rateLimitMutation('signed-in-user')).toBe(false)
   })

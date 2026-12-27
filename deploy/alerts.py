@@ -1071,7 +1071,10 @@ def _report_payload(message: AlertMessage, report: DeliveryReport,
 
 
 def _write_json(payload: dict[str, object]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
+    try:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
+    except UnicodeEncodeError:  # an output that is not UTF-8: the alert is sent already, and a caller reads here that it was
+        sys.stdout.write(json.dumps(payload, indent=2) + '\n')
 
 
 def build_parser() -> argparse.ArgumentParser:

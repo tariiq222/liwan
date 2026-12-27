@@ -13,7 +13,7 @@ const FILE = resolve(import.meta.dirname, '../EmployeeSearchSelect.vue')
 function mount(
   modelValue: number | null,
   anyLabel: string | null = 'All employees',
-  extra: { excludeId?: number; currentOption?: { id: number; name: string } | null } = {},
+  extra: { managers?: boolean; excludeId?: number; currentOption?: { id: number; name: string } | null } = {},
 ) {
   const descriptor = parse(readFileSync(FILE, 'utf8'), { filename: FILE }).descriptor
   const script = compileScript(descriptor, { id: 'employee-search-select' }).content
@@ -50,6 +50,15 @@ describe('EmployeeSearchSelect', () => {
     state.search.value = ' Zainab '
     state.items.value
     expect(asked.at(-1)).toEqual({ q: 'Zainab', limit: 50 })
+  })
+
+  it('asks the server for the people who may be a manager only when it picks one', () => {
+    const manager = mount(null, 'None', { managers: true })
+    manager.state.items.value
+    expect(manager.asked.at(-1)).toMatchObject({ managers: true })
+    const any = mount(null)
+    any.state.items.value
+    expect(any.asked.at(-1)?.managers).toBeUndefined()
   })
 
   it('leaves the no-filter item out for a required field', () => {

@@ -11,7 +11,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from .common import PASSWORD
-from .events_common import INVOICE, LEAD, TYPES, URL, EventsCase
+from .events_common import INVOICE, LEAD, PROFILE, TYPES, URL, EventsCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_integrations_sa.models import integration_dispatch
@@ -38,25 +38,34 @@ class TestEventRegistry(EventsCase):
 
     def test_the_registered_types_are_a_map_and_the_service_registers_none_itself(self):
         types = self.env['liwan.integration.registry']._liwan_event_type_map()
-        self.assertEqual(set(types), {INVOICE, LEAD})
+        self.assertEqual(set(types), {INVOICE, LEAD, PROFILE})
         self.assertEqual(types[INVOICE], TYPES[0])
 
     def test_an_invalid_duplicated_or_ownerless_type_is_refused(self):
         feature = TYPES[0]['feature']
         for case, definitions in {
-            'bad name': ({'type': 'Invoice', 'owner': 'x', 'feature': feature},),
-            'one word': ({'type': 'invoice', 'owner': 'x', 'feature': feature},),
-            'five words': ({'type': 'a.b.c.d.e', 'owner': 'x', 'feature': feature},),
+            'bad name': ({'type': 'Invoice', 'owner': 'x', 'feature': feature, 'personal': {}},),
+            'one word': ({'type': 'invoice', 'owner': 'x', 'feature': feature, 'personal': {}},),
+            'five words': ({'type': 'a.b.c.d.e', 'owner': 'x', 'feature': feature, 'personal': {}},),
             'duplicate': (TYPES[0], TYPES[0]),
-            'no owner': ({'type': INVOICE, 'owner': '', 'feature': feature},),
-            'unknown feature': ({'type': INVOICE, 'owner': 'x', 'feature': 'nothing.enabled'},),
+            'no owner': ({'type': INVOICE, 'owner': '', 'feature': feature, 'personal': {}},),
+            'unknown feature': ({'type': INVOICE, 'owner': 'x', 'feature': 'nothing.enabled', 'personal': {}},),
         }.items():
             with self.subTest(case=case), self.assertRaises(ValidationError):
                 self.registry_with(*definitions)._liwan_event_type_map()
 
+    def test_a_type_that_does_not_declare_its_personal_data_is_refused(self):
+        undeclared = {key: value for key, value in TYPES[0].items() if key != 'personal'}
+        with self.assertRaisesRegex(ValidationError, 'does not declare its personal data'):
+            self.registry_with(undeclared)._liwan_event_type_map()
+        for personal in (None, [], 'ref', {'ref': 7}, {'customer': {}}, {'customer': {'name': []}}, {'': None}):
+            with self.subTest(personal=personal), self.assertRaisesRegex(ValidationError, 'does not declare its personal data'):
+                self.registry_with({**undeclared, 'personal': personal})._liwan_event_type_map()
+        self.assertTrue(self.registry_with({**undeclared, 'personal': {}})._liwan_event_type_map())
+
     def test_a_closed_feature_hides_the_type_from_endpoints(self):
         registry = self.env['liwan.integration.registry']
-        self.assertEqual({item['type'] for item in registry._liwan_open_event_types()}, {INVOICE, LEAD})
+        self.assertEqual({item['type'] for item in registry._liwan_open_event_types()}, {INVOICE, LEAD, PROFILE})
         set_probe_feature(self, enabled=False)
         self.assertEqual(registry._liwan_open_event_types(), [])
         with self.assertRaises(ValidationError):
@@ -159,7 +168,7 @@ class TestEmit(EventsCase):
         user = new_test_user(self.env, login='events_emitter', password=PASSWORD, name='Emitter', groups='liwan_core.group_employee')
         with self.assertRaises(AccessError):
             self.Event.with_user(user).search([])
-        event = self.Event.with_user(user)._liwan_emit(INVOICE, {'invoice_id': 1})
+        event = self.Event.with_user(user)._liwan_emit(INVOICE, {'invoice_id': 1}, self.env['res.partner'])
         self.assertEqual(event.sequence, 1)
 
     def test_an_emit_leaves_the_precommit_policy_markers_of_other_addons_alone(self):

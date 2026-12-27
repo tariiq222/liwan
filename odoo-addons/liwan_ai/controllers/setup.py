@@ -4,6 +4,10 @@ from psycopg2.errors import UniqueViolation
 from odoo import http
 from odoo.http import request
 
+from odoo.addons.liwan_ai.controllers.settings import (
+    DEMO_REFUSED_SETTINGS,
+    require_allowed_settings,
+)
 from odoo.addons.liwan_ai.models.access_service import AI_USE
 from odoo.addons.liwan_ai.serializers.setup import dump_readiness_item, dump_setting
 from odoo.addons.liwan_api.controllers.common import (
@@ -36,7 +40,12 @@ class AiSetupController(http.Controller):
     @requires_capability(AI_USE)
     def list_settings(self, **_):
         registry = request.env['liwan.ai.setting.registry']
-        items = [dump_setting(item, registry._liwan_ai_current_value(item)) for item in registry._liwan_ai_manageable()]
+        demo = not request.env['liwan.entitlement.service']._liwan_external_comms_allowed()
+        # A demo is not offered a setting it may not change to its other value, so the agent does not propose that change.
+        items = [
+            dump_setting(item, registry._liwan_ai_current_value(item)) for item in registry._liwan_ai_manageable()
+            if not (demo and item['model'] == 'liwan.ai.settings' and item['field'] in DEMO_REFUSED_SETTINGS)
+        ]
         return {'items': items, 'total': len(items)}
 
     @http.route('/api/v1/ai/setup/settings/<string:key>', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -56,6 +65,8 @@ class AiSetupController(http.Controller):
             value = registry._liwan_ai_check_value(item, payload['value'])
         except ValueError as error:
             raise ApiError(422, 'invalid', str(error), field='value') from error
+        if item['model'] == 'liwan.ai.settings':
+            require_allowed_settings({item['field']: value})
         if registry._liwan_ai_current_value(item) != payload['expected']:
             # The proposal was made on a value someone has changed since: approving it must not overwrite that change.
             raise ApiError(409, 'conflict', 'this setting changed since it was read; read it again', field='expected')

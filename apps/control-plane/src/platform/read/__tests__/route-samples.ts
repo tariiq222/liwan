@@ -3,12 +3,15 @@ import { expect } from 'vitest'
 import type { PlatformRoute } from '../../routes.js'
 
 export const SAMPLE_ID = randomUUID()
+/** For a route keyed by a number, such as a subscription of the billing source. */
+const SAMPLE_NUMBER = '999999999999'
 // The first one a route's input schema accepts: no input, a page, or the demo source filter.
 const CANDIDATE_INPUTS: Record<string, unknown>[] = [{}, { page: 1 }, { source: 'legacy' }]
 
-/** A concrete path for the route: the capture group of its pattern is replaced by a sample uuid. */
+/** A concrete path for the route: the capture group of its pattern is replaced by a sample uuid, or by a sample number. */
 export function pathOf(route: PlatformRoute): string {
-  const path = route.pattern.source.replace(/^\^/, '').replace(/\$$/, '').replaceAll('\\/', '/').replace(/\(.+?\)\{?\d*\}?(?=\/|$)/, SAMPLE_ID)
+  const sample = (value: string) => route.pattern.source.replace(/^\^/, '').replace(/\$$/, '').replaceAll('\\/', '/').replace(/\(.+?\)\{?\d*\}?(?=\/|$)/, value)
+  const path = [sample(SAMPLE_ID), sample(SAMPLE_NUMBER)].find(candidate => route.pattern.test(candidate)) ?? sample(SAMPLE_ID)
   expect(route.pattern.exec(path), `${route.name}: path ${path} must match its own pattern`).not.toBeNull()
   return path
 }

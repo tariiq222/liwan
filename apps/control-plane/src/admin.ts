@@ -15,8 +15,10 @@ import { inviteAccount, issueReset } from './admin-auth/enrollment.js'
 import { hostOperatorActor, recoverRegistry } from './shared/registry-store.js'
 import { reason, uuid } from './admin-cli/args.js'
 import { commands } from './admin-cli/index.js'
+import { demoCommands } from './demo/cli.js'
 
 const config = getConfig()
+const all = { ...commands, ...demoCommands }
 const pool = createPool(config.databaseUrl)
 const [command, ...args] = process.argv.slice(2)
 function adminOrThrow() {
@@ -33,11 +35,12 @@ async function recordCatalogSyncFailed(version: string, error: unknown): Promise
     : typeof (error as { code?: unknown } | null)?.code === 'string'
       ? String((error as { code: string }).code)
       : (error instanceof Error ? error.message : 'catalog_sync_failed').slice(0, 200)
-  const affectedCount = error instanceof CatalogGateError ? error.affected_count : 0
+  const issues = error instanceof CommercialHttpError ? error.issues : []
+  const affectedCount = error instanceof CatalogGateError ? error.affected_count : issues[0]?.affected_count ?? 0
   const safeCode = code || 'catalog_sync_failed'
   await pool.query(
     'INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-    [randomUUID(), 'operator', 'catalog.sync_failed', version, safeCode, JSON.stringify({ code: safeCode, affected_count: affectedCount })],
+    [randomUUID(), 'operator', 'catalog.sync_failed', version, safeCode, JSON.stringify({ code: safeCode, affected_count: affectedCount, ...(issues.length ? { issues } : {}) })],
   )
 }
 try {
@@ -170,7 +173,7 @@ try {
               await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), 'operator', 'catalog.publish', rowId, whyReason])
             }
           })
-          const r = await createRelease(pool, { issuer: 'operator', actorUid: 0 }, { catalog_version: version, reason: whyReason })
+          const r = await createRelease(pool, { issuer: 'operator', actorUid: 0 }, { catalog_version: version, reason: whyReason }, config.billingSource?.mapping)
           const push = await pushCatalogEntitlement(pool, r.release)
           process.stdout.write(`${JSON.stringify({ status: 'synced', version, release_id: r.release.id, pushed: push.pushed, failed: push.failed })}\n`)
         }
@@ -203,9 +206,9 @@ try {
     if (!config.tenantRegistryPath) throw new Error('registry_unavailable: LIWAN_TENANT_REGISTRY_PATH is not configured')
     const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(), why)
     process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
-  } else if (Object.hasOwn(commands, command ?? '')) {
-    await commands[command!]!({ pool, config, out: (line) => process.stdout.write(`${line}\n`) }, args)
-  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), suspend, resume, operation-retry, operation-cancel, actor-grant, actor-revoke, deletion-withdraw, billing-source-adopt, billing-source-activate, billing-source-deactivate, entitlement-grant (break-glass: --reason, --operator, --dry-run)')
+  } else if (Object.hasOwn(all, command ?? '')) {
+    await all[command!]!({ pool, config, out: (line) => process.stdout.write(`${line}\n`) }, args)
+  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), suspend, resume, operation-retry, operation-cancel, actor-grant, actor-revoke, deletion-withdraw, billing-source-adopt, billing-source-activate, billing-source-deactivate, entitlement-grant, tenant-export, tenant-adopt (reads the export on standard input), tenant-hosting, workspace-maintenance, demo-list, demo-extend, demo-drop, demo-drain (break-glass: --reason, --operator, --dry-run; a demo reason never names a visitor)')
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'admin command failed'}\n`)
   process.exitCode = 1

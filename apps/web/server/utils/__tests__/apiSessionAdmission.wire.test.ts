@@ -4,10 +4,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, defineEventHandler, toNodeListener } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
 
-afterEach(() => { vi.unstubAllEnvs(); vi.resetModules() })
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules() })
 
-async function fixture() {
+const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
+
+/** A dedicated deployment without a release boundary: its edge attests the client address only when the operator declares the header. */
+async function fixture({ declaredHeader = CLIENT_ADDRESS_HEADER } = {}) {
   vi.resetModules()
+  vi.stubGlobal('useRuntimeConfig', () => ({ authProxyClientIpHeader: declaredHeader }))
   const { requireApiSession } = await import('../apiSessionAdmission')
   const { withUpstreamSlot } = await import('../tenantTransport')
   const held: Array<() => void> = []
@@ -41,6 +45,7 @@ async function fixture() {
         if (glitches > 0) { glitches--; res.statusCode = 503; res.end('{}'); return }
         if (unavailable) { res.statusCode = 503; res.end('{}'); return }
         if (req.headers.cookie?.startsWith('session_id=suspended')) { res.statusCode = 403; res.end(JSON.stringify({ code: 'tenant_suspended', message: 'this tenant is suspended' })); return }
+        if (req.headers.cookie?.startsWith('session_id=expired-demo')) { res.statusCode = 403; res.end(JSON.stringify({ code: 'demo_expired', message: 'this demo workspace has expired' })); return }
         if (!req.headers.cookie?.startsWith('session_id=verified')) { res.statusCode = 403; res.end('{}'); return }
         res.end(JSON.stringify({ id: 7, company: { id: 1 } }))
       }
@@ -67,7 +72,7 @@ async function fixture() {
     get entered() { return entered }, get active() { return active }, get maxActive() { return maxActive }, get waiting() { return waiting.length },
     hold() { hold = true }, outage() { unavailable = true }, glitch(count: number) { glitches = count }, recover() { unavailable = false },
     release() { hold = false; for (const respond of held.splice(0)) respond() },
-    call(session?: string) { return fetch(url, { headers: session ? { cookie: `session_id=${session}` } : {} }) },
+    call(session?: string, clientIp = '203.0.113.7') { return fetch(url, { headers: { [CLIENT_ADDRESS_HEADER]: clientIp, ...(session && { cookie: `session_id=${session}` }) } }) },
     async close() {
       hold = false
       for (const release of held) release()
@@ -85,6 +90,8 @@ it.each([
   ['forged', 401, 'session_required', 'A valid session is required.'],
   // Odoo ends a suspended tenant's session; the reason must reach the browser.
   ['suspended', 403, 'tenant_suspended', 'This tenant is suspended.'],
+  // The same for an expired demo.
+  ['expired-demo', 403, 'demo_expired', 'This demo workspace has expired.'],
   ['outage', 503, 'session_validation_unavailable', 'Session validation is temporarily unavailable.'],
 ] as const)('returns the complete strict API envelope for %s admission', async (kind, status, code, message) => {
   const wire = await fixture()
@@ -94,6 +101,18 @@ it.each([
     expect(response.status).toBe(status)
     const body = await response.json()
     expect(ApiErrorSchema.parse(body.data)).toEqual({ code, message })
+  } finally { await wire.close() }
+})
+
+it('keeps naming an expired demo to later requests of the ended session without probing again', async () => {
+  const wire = await fixture()
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await wire.call('expired-demo')
+      expect(response.status).toBe(403)
+      expect((await response.json()).data.code).toBe('demo_expired')
+    }
+    expect(wire.probes).toEqual(['session_id=expired-demo'])
   } finally { await wire.close() }
 })
 
@@ -154,20 +173,23 @@ it('lets two distinct valid sessions probe concurrently by queueing the second',
 })
 
 it('rejects only the waiter beyond the bounded queue and leaks no lane state', async () => {
+  const WAITERS = 96
+  // Two addresses share the queue evenly, so neither loses a place to the other and each stays inside its check budget.
+  const address = (index: number) => `203.0.113.${index % 2}`
   const wire = await fixture()
   const queued: Array<Promise<Response>> = []
   try {
     wire.hold()
-    queued.push(wire.call('forged-0'))
+    queued.push(wire.call('forged-0', address(0)))
     await vi.waitFor(() => expect(wire.held).toHaveLength(1))
-    for (let index = 1; index <= 32; index++) queued.push(wire.call(`forged-${index}`))
-    await vi.waitFor(() => expect(wire.entered).toBe(33))
-    const overflow = await wire.call('forged-overflow')
+    for (let index = 1; index <= WAITERS; index++) queued.push(wire.call(`forged-${index}`, address(index)))
+    await vi.waitFor(() => expect(wire.entered).toBe(WAITERS + 1))
+    const overflow = await wire.call('forged-overflow', address(1))
     expect(overflow.status).toBe(429)
     expect(ApiErrorSchema.parse((await overflow.json()).data)).toEqual(busyBody)
     wire.release()
-    expect((await Promise.all(queued)).map(response => response.status)).toEqual(Array(33).fill(401))
-    expect(wire.probes).toHaveLength(33)
+    expect((await Promise.all(queued)).map(response => response.status)).toEqual(Array(WAITERS + 1).fill(401))
+    expect(wire.probes).toHaveLength(WAITERS + 1)
     // The lane is free again: a new identity check is probed at once.
     expect(await (await wire.call('verified-after')).text()).toBe('application')
   } finally { await wire.close(); await Promise.allSettled(queued) }
@@ -347,7 +369,8 @@ it('keeps as many verified sessions as the configured cache size and evicts the 
   vi.stubEnv('NUXT_SESSION_CHECK_CACHE_SIZE', String(CACHE_SIZE))
   const wire = await fixture()
   try {
-    for (let index = 0; index < CACHE_SIZE; index++) await (await wire.call(`verified-${index}`)).text()
+    // Each session comes from its own address, so no address reaches its check budget.
+    for (let index = 0; index < CACHE_SIZE; index++) await (await wire.call(`verified-${index}`, `198.51.100.${index}`)).text()
     await (await wire.call('verified-0')).text()
     expect(wire.probes).toHaveLength(CACHE_SIZE)
     // One more session evicts the oldest entry, so that session is probed again.
@@ -355,6 +378,21 @@ it('keeps as many verified sessions as the configured cache size and evicts the 
     await (await wire.call('verified-0')).text()
     expect(wire.probes).toHaveLength(CACHE_SIZE + 2)
   } finally { await wire.close() }
+})
+
+// Without a guard or a declared edge header the caller itself writes the header, so it names no client and nobody pays on it.
+it.each([
+  ['charges the client address of an edge the operator declared', CLIENT_ADDRESS_HEADER, 429],
+  ['charges nobody for an address no declared edge attests', '', 401],
+])('%s', async (_name, declaredHeader, beyondBurst) => {
+  const BURST = 60
+  vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+  const wire = await fixture({ declaredHeader })
+  try {
+    const statuses = []
+    for (let index = 0; index <= BURST; index++) statuses.push((await wire.call(`forged-${index}`)).status)
+    expect(statuses).toEqual([...Array(BURST).fill(401), beyondBurst])
+  } finally { vi.useRealTimers(); await wire.close() }
 })
 
 it('allows a cold probe longer than two seconds within the default timeout', async () => {

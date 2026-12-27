@@ -310,7 +310,7 @@ suite('subscription suspension reaches the tenant', () => {
       const running = async (tenantId: string, operation: string) => {
         const job = randomUUID()
         await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason)
-          VALUES($1::uuid,$2,$1::text,$3,$4,'suspension-test',7,'fixture')`, [job, tenantId, { operation }, 'a'.repeat(64)])
+          VALUES($1::uuid,$2,$1::text,$3,$4,'suspension-test',7,'fixture')`, [job, tenantId, { operation, requestId: randomUUID() }, 'a'.repeat(64)])
         await pool.query("UPDATE shared_jobs SET state='running',attempt_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1", [job])
         return job
       }
@@ -339,6 +339,13 @@ suite('subscription suspension reaches the tenant', () => {
         // Dunning, not the vendor: it sorts after the five held back tenants.
         const free = await subscription('suspended')
         expect(await sync(async () => ({}))).toEqual({ pushed: [free.id], failed: [] })
+      })
+      it('waits for no running on-demand backup, of the tenant itself or of another', async () => {
+        const target = await suspended(), other = await subscription('active')
+        await pool.query("UPDATE entitlement_state SET status_pushed='active' WHERE control_tenant_id=$1", [other.tenantId])
+        for (const tenantId of [target.tenantId, other.tenantId]) await running(tenantId, 'capture')
+        expect(await sharedRuntimeBusy(pool, {} as never)(target.tenantId)).toBe(false)
+        expect(await sync(async () => ({}))).toEqual({ pushed: [target.id], failed: [] })
       })
       it.each(['provision', 'backup', 'restore'])('waits for a running %s of any tenant, then pushes', async operation => {
         const target = await suspended(), other = await subscription('active')

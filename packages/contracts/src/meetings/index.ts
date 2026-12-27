@@ -101,6 +101,7 @@ export const MeetingDetailSchema = MeetingListItemSchema.extend({
   meeting_url: z.string(),
   can_edit: z.boolean(),
   can_manage: z.boolean(),
+  can_confirm: z.boolean(),
   secretary: MeetingPersonSchema.nullable(),
   attendees: z.array(MeetingPersonSchema),
   resolutions: z.array(MeetingResolutionSchema),

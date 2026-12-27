@@ -16,10 +16,11 @@ import HelpdeskTicketTasks from '@/components/helpdesk/HelpdeskTicketTasks.vue'
 import { ApiError } from '@/composables/useApi'
 import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
 import { normalizedPath } from '@/utils/routePath'
+import { hasFeature } from '@/modules/registry'
 
 const route = useRoute()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, mayDecide } = useAccess()
 const { me } = useMe()
 const hydrated = useHydrated()
 const id = computed(() => {
@@ -30,7 +31,7 @@ const validId = computed(() => id.value > 0)
 // The edit page is a child route: this page draws the record only on the record's own path (a trailing slash included).
 const isDetail = computed(() => normalizedPath(route.path) === `${HELPDESK_LIST_PATH}/${route.params.id}`)
 const query = useHelpdeskTicket(id)
-const reference = useHelpdeskReference()
+const reference = useHelpdeskReference(id)
 const ticket = computed(() => query.data.value ?? null)
 const pageError = computed(() => query.error.value ?? (!validId.value ? new ApiError(404, 'not_found', t('helpdesk.record.notFound')) : null))
 const action = useHelpdeskAction()
@@ -40,7 +41,10 @@ const failure = ref<string | null>(null)
 const confirmingClose = ref(false)
 const editable = computed(() => !ticket.value?.stage.closed)
 const canWrite = computed(() => can('helpdesk.tickets.write'))
-const canRequest = computed(() => can('helpdesk.requests.read'))
+const canRequest = computed(() => can('helpdesk.requests.read')
+  && hasFeature(me.value, 'helpdesk.enabled', true)
+  && ticket.value?.requester.kind === 'employee' && ticket.value.requester.id === me.value?.id)
+const canUpload = computed(() => canRequest.value && can('helpdesk.requests.create'))
 const canAssign = computed(() => can('helpdesk.tickets.assign'))
 const canClose = computed(() => can('helpdesk.tickets.close'))
 const canMerge = computed(() => can('helpdesk.tickets.merge'))
@@ -101,7 +105,8 @@ const secondaryActions = computed<RowAction[]>(() => {
       to: recordChildTo(`/helpdesk/${ticket.value.id}/edit`, route.query, sourcePaths.value, route.hash),
     })
   }
-  if (canAssign.value && !assignedToMe.value) {
+  // Vendor support works no ticket itself: it assigns one to the customer's people and never takes it.
+  if (canAssign.value && mayDecide.value && !assignedToMe.value) {
     items.push({
       label: t('helpdesk.record.take'),
       icon: 'i-lucide-user-check',
@@ -277,6 +282,7 @@ const secondaryActions = computed<RowAction[]>(() => {
         :closed="ticket.stage.closed"
         :can-write="canWrite"
         :can-request="canRequest"
+        :can-upload="canUpload"
       />
     </template>
   </SharedRecordPage>

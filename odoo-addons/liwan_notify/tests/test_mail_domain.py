@@ -13,6 +13,7 @@ from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
+from .common import make_demo
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_notify.models.mail_domain import (
     FROM_FILTER_PARAM,
@@ -849,6 +850,23 @@ class TestMailDomainRoutes(DomainFixture, LiwanApiCase):
                 self.assertEqual(response.status_code, 200, path)
             else:
                 self.assertEqual((response.status_code, response.json()['code']), (403, 'tenant_read_only'), path)
+
+    def test_a_demo_keeps_the_reads_and_refuses_the_writes(self):
+        self._login()
+        started = self.api('POST', f'{ROUTE}/start', {'domain': 'acme.example', 'from_local_part': 'info'})
+        self.assertEqual(started.status_code, 200)
+        make_demo(self.env)
+        created = list(self.provider.created)
+        with patch.object(self.provider, 'check') as check, patch.object(type(self.env['liwan.mail.send']), '_liwan_send') as send:
+            for method, path, body in self._every_route():
+                response = self.api(method, path, body)
+                if method == 'GET':
+                    self.assertEqual(response.status_code, 200, path)
+                else:
+                    self.assertEqual((response.status_code, response.json()['code']), (403, 'demo_external_disabled'), path)
+        check.assert_not_called()
+        send.assert_not_called()
+        self.assertEqual((self.provider.created, self.provider.deleted), (created, []))
 
     def test_a_suspended_tenant_is_refused(self):
         self._login()

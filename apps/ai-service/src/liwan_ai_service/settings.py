@@ -148,6 +148,7 @@ class Settings:
     tenancy_mode: str = "dedicated"
     tenant_database: str | None = None
     tenant_registry_path: str | None = None
+    demo_registry_path: str | None = None  # shared mode, optional: where demo workspaces are published (tenancy.py); None: no demo is served
     embedding: EmbeddingSettings | None = None  # knowledge retrieval (spec 2026-11-04 §6.3); None leaves it unavailable
     sentry: SentrySettings | None = None  # error reporting (error_reporting.py); None: the SDK is never imported
     tenant_egress_dir: str | None = None  # where each tenant key's host is published for ai-egress (tenant_egress.py); None: no proxy
@@ -169,7 +170,7 @@ class Settings:
         if database_url is None and environ.get("AI_ALLOW_MEMORY_STATE") != "true":
             msg = "AI_DATABASE_URL is required (set AI_ALLOW_MEMORY_STATE=true only for local development)"
             raise SettingsError("AI_DATABASE_URL", msg)
-        tenancy_mode, tenant_database, tenant_registry_path = tenancy_from_env(environ)
+        tenancy_mode, tenant_database, tenant_registry_path, demo_registry_path = tenancy_from_env(environ)
         return cls(
             platform_provider_file=platform_provider_file,
             database_url=database_url,
@@ -181,6 +182,7 @@ class Settings:
             tenancy_mode=tenancy_mode,
             tenant_database=tenant_database,
             tenant_registry_path=tenant_registry_path,
+            demo_registry_path=demo_registry_path,
             generation_id=generation_id,
             keyring=Keyring.from_env(environ),
             embedding=EmbeddingSettings.from_env(environ),

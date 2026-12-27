@@ -6,6 +6,7 @@ database, the documentation of every environment variable the code reads, and th
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import unittest
 from pathlib import Path
@@ -32,7 +33,7 @@ ENV_READS = (
     re.compile(r'(?:process\.env|\benv)\.([A-Z][A-Z0-9_]+)'),
     re.compile(r"\benv\[\s*['\"]([A-Z][A-Z0-9_]+)['\"]\s*\]"),
     re.compile(r"\b(?:required|need)\(\s*['\"]([A-Z][A-Z0-9_]+)['\"]"),
-    re.compile(r"['\"]((?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN)_[A-Z0-9_]*[A-Z0-9])['\"]"),
+    re.compile(r"['\"]((?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|PLATFORM)_[A-Z0-9_]*[A-Z0-9])['\"]"),
 )
 NOT_ENVIRONMENT = {'CONTROL_TEST_DATABASE_URL'}
 
@@ -51,7 +52,7 @@ def variables_read_by_the_code() -> set[str]:
         for pattern in ENV_READS:
             found.update(pattern.findall(text))
     found = {name for name in found if '_' in name or name == 'NODE_ENV'} - NOT_ENVIRONMENT
-    return {name for name in found if re.match(r'^(?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|NODE_ENV)', name)}
+    return {name for name in found if re.match(r'^(?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|PLATFORM|NODE_ENV)', name)}
 
 
 def assigned_names(path: Path) -> dict[str, str]:
@@ -184,12 +185,32 @@ class ProductionCompose(unittest.TestCase):
         self.assertIn('control_api_web', self.services['control-api']['networks'])
 
     def test_the_edge_network_to_the_api_is_its_own_and_only_the_api_joins_it(self):
-        users = [n for n, s in self.services.items() if 'control_api_edge' in s['networks']]
+        users = [n for n, s in self.services.items() if 'control_api_edge_pinned' in s['networks']]
         self.assertEqual(users, ['control-api'])
         networks = self.document['networks']
-        self.assertIs(networks['control_api_edge']['internal'], True)
-        self.assertNotEqual(networks['control_api_edge']['name'], networks['control_api_web']['name'])
-        self.assertIn('LIWAN_CONTROL_EDGE_NETWORK', networks['control_api_edge']['name'])
+        self.assertIs(networks['control_api_edge_pinned']['internal'], True)
+        self.assertNotEqual(networks['control_api_edge_pinned']['name'], networks['control_api_web']['name'])
+        # A key and a name the releases before the fixed subnet never used, so a rollback finds its own network untouched.
+        self.assertNotIn('control_api_edge', networks)
+        self.assertRegex(networks['control_api_edge_pinned']['name'], r'^\$\{LIWAN_CONTROL_EDGE_NETWORK:\?[^}]*\}-pinned$')
+        stack = (ROOT / 'deploy' / 'stack' / 'compose.yml').read_text(encoding='utf-8')
+        self.assertIn(f"  control_edge:\n    external: true\n    name: {networks['control_api_edge_pinned']['name']}\n", stack)
+
+    def test_the_example_platform_allowlist_is_the_container_range_of_the_edge_network(self):
+        """The control API sees the edge's address, never the Liwan host's: the list names the range the edge's container gets, and
+        neither the gateway (a process on the host) nor any other pinned network of the two stacks."""
+        networks = self.document['networks']
+        (pool,) = networks['control_api_edge_pinned']['ipam']['config']
+        subnet, containers = ipaddress.ip_network(pool['subnet']), ipaddress.ip_network(pool['ip_range'])
+        self.assertTrue(containers.subnet_of(subnet))
+        self.assertIn(ipaddress.ip_address(pool['gateway']), subnet)
+        self.assertNotIn(ipaddress.ip_address(pool['gateway']), containers)
+        self.assertFalse(subnet.overlaps(ipaddress.ip_network(networks['control_egress']['ipam']['config'][0]['subnet'])))
+        stack = (ROOT / 'deploy' / 'stack' / 'compose.yml').read_text(encoding='utf-8')
+        self.assertFalse(subnet.overlaps(ipaddress.ip_network(re.search(r'LIWAN_EDGE_SUBNET:-([0-9./]+)', stack).group(1))))
+        for template in (CONTROL / 'env.production.example', CONTROL / 'env.example'):
+            with self.subTest(template=template.name):
+                self.assertEqual(assigned_names(template)['PLATFORM_API_ALLOWED_ADDRESSES'], pool['ip_range'])
 
     def test_the_api_serves_https_only(self):
         environment = self.services['control-api']['environment']
@@ -272,12 +293,21 @@ class EnvTemplates(unittest.TestCase):
         self.assertIn('CONTROL_DATABASE_URL', read)
         self.assertLessEqual({'PAYMENT_TOKEN_KEYS', 'PAYMENT_TOKEN_KEY_ID'}, read)
         self.assertIn('LIWAN_ALERT_TELEGRAM_BOT_TOKEN', read)
+        self.assertLessEqual({'PLATFORM_SERVICE_ISSUER', 'PLATFORM_SERVICE_KEY', 'PLATFORM_API_ALLOWED_ADDRESSES'}, read)
         self.assertEqual(sorted(read - documented), [], 'document these variables in an env template')
 
     def test_payment_token_ring_is_declared_for_every_control_plane_process(self):
         # Not control-migrate: it reads the ring only while it seals text tokens, and its own env file is pinned to the owner's URL.
         for template in (CONTROL / 'env.production.example', CONTROL / 'shared-worker.env.example', CONTROL / 'env.example'):
             self.assertLessEqual({'PAYMENT_TOKEN_KEYS', 'PAYMENT_TOKEN_KEY_ID'}, assigned_names(template).keys())
+
+    def test_the_platform_allowlist_rule_is_stated(self):
+        for template in (CONTROL / 'env.production.example', CONTROL / 'env.example'):
+            text = template.read_text(encoding='utf-8')
+            with self.subTest(template=template.name):
+                self.assertIn('Required for the control API when NODE_ENV=production and the issuer and key are set: '
+                              'it refuses to start without it, and refuses a /0 range or an IPv6 range that holds all of ::ffff:0:0/96 (every IPv4 address).', text)
+                self.assertIn('The CLI and the workers are not refused. Optional outside production.', text)
 
     def test_no_secret_has_a_value(self):
         for template in ENV_TEMPLATES:
@@ -341,6 +371,21 @@ class EdgeSnippets(unittest.TestCase):
     def test_the_payment_route_matches_the_code(self):
         routes = (SOURCE / 'commercial' / 'routes-b.ts').read_text(encoding='utf-8')
         self.assertIn(r'/^\/v1\/commercial\/payment-events\/([^/]+)$/', routes)
+
+    def test_the_platform_site_exposes_only_the_two_families_to_the_listed_address(self):
+        text = (CONTROL / 'Caddyfile.platform.snippet').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'(?m)^\s*path\s+(.+)$', text), ['/v1/liwan/events /v1/platform/*'])
+        self.assertEqual(re.findall(r'(?m)^\s*method\s+(.+)$', text), ['POST'])
+        self.assertEqual(re.findall(r'(?m)^\s*reverse_proxy\s+(.+)$', text), ['@platform control-api:4187 {'])
+        self.assertIn('@notLiwan not client_ip {$LIWAN_PLATFORM_ALLOW}\n', text)
+        self.assertNotIn('tls_insecure_skip_verify', text)
+        # Refused addresses are logged through the shared filter alone.
+        self.assertRegex(text, r'(?m)^\timport access_log$')
+        self.assertNotRegex(text, r'(?m)^\s*log\b')
+        zone = _zone_body(text, 'liwan_platform')
+        self.assertEqual(re.search(r'events (\d+)', zone).group(1), '1200')
+        self.assertIn('key {client_ip}', zone)
+        self.assertIn('window 1m', zone)
 
     def test_the_console_block_points_at_the_compose_service(self):
         text = (ROOT / 'deploy' / 'vendor-admin' / 'Caddyfile.snippet').read_text(encoding='utf-8')

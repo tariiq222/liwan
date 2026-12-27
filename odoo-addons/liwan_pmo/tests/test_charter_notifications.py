@@ -191,3 +191,25 @@ class TestCharterNotifications(LiwanPmoCase):
         response = self.api('GET', '/api/v1/notifications')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {'items': [], 'total': 0, 'unread_count': 0})
+
+    def test_vendor_support_as_the_sponsor_gets_no_review_bell(self):
+        support = new_test_user(self.env, login='charter_bell_support', groups='liwan_core.group_vendor_support')
+        # Submitting refuses a support sponsor; the bell keeps the same rule by itself.
+        self.project.liwan_sponsor_id = support
+        for kind, key, user in (
+            ('charter_review', 'charter_review', self.project.liwan_sponsor_id),
+            ('charter_approved', 'charter_decision', support),
+        ):
+            self._as(self.manager)._liwan_deliver_charter(kind, key, user.with_user(self.manager), 'Body')
+        self.assertFalse(self._rows(support))
+        self.project.liwan_sponsor_id = self.sponsor
+        self._as(self.manager)._liwan_charter_submit()
+        self.assertEqual(len(self._rows(self.sponsor)), 1)
+
+    def test_vendor_support_that_submitted_the_charter_is_not_told_the_decision(self):
+        support = new_test_user(self.env, login='charter_bell_submitter', groups='liwan_core.group_vendor_support')
+        self._as(support)._liwan_charter_submit()
+        self.assertEqual(len(self._rows(self.sponsor)), 1)
+        self._as(self.sponsor)._liwan_charter_approve()
+        self.assertEqual(self.project.liwan_charter_state, 'approved')
+        self.assertFalse(self._rows(support))

@@ -13,15 +13,15 @@
       "sequence": 10
     },
     {
-      "active": false,
+      "active": true,
       "finance": {
         "account": null,
         "analytic_account": null
       },
       "id": 2,
-      "name": "Parking fees",
-      "requires_receipt": null,
-      "revision": 4,
+      "name": "Always a receipt",
+      "requires_receipt": true,
+      "revision": 1,
       "sequence": 10
     },
     {

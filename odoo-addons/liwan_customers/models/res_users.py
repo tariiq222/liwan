@@ -8,8 +8,8 @@ class ResUsers(models.Model):
 
     @api.constrains('partner_id')
     def _check_partner_is_not_a_party(self):
-        # A user's email and phone are account identity (sign-in codes are mailed to the partner's email): a customer
-        # record that staff may edit must never become one.
+        # A user's email and phone are account identity (without an email login, sign-in codes are mailed to the partner's
+        # email): a customer record that staff may edit must never become one.
         if self.partner_id.filtered('liwan_party'):
             msg = 'liwan_party_account: a customer cannot be the contact of a user'
             raise ValidationError(msg)

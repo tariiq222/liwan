@@ -197,7 +197,7 @@ class TestHrCustody(LiwanHrCase):
             ):
                 with self.subTest(key=key, route=f'{method} {path}'):
                     self.assert_status(self.call(self.officer, method, path, payload), 403, 'feature_not_included')
-            set_hr_feature(self, key, True)
+            set_hr_feature(self, 'hr.custody', True)
 
     # --- who may do and read what -------------------------------------------------------------------------
 

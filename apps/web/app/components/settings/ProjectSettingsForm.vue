@@ -4,6 +4,7 @@ import StageListEditor from '@/components/pmo/projects/StageListEditor.vue'
 import ChangeCategoriesPanel from '@/components/pmo/projects/settings/ChangeCategoriesPanel.vue'
 import { ApiError } from '@/composables/useApi'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { useProjectSettings, useUpdateProjectSettings } from '@/composables/useProjectSettings'
 
@@ -13,6 +14,7 @@ const props = defineProps<{ settings: ProjectSettings; canEdit: boolean; inTab?:
 const { t } = useI18n()
 const toast = useToast()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { refetch } = useProjectSettings()
 const { mutateAsync: updateSettings, isPending } = useUpdateProjectSettings()
 const locked = computed(() => !hydrated.value || !props.canEdit)
@@ -217,8 +219,8 @@ function onDeleteStage(id: number | string) {
 
 <template>
   <SharedSettingsCard id="project-creation" v-show="visible('project-creation')" v-bind="creation.state.value" :title="t('settings.projects.creation.title')" :description="t('settings.projects.creation.hint')" :can-edit="canEdit" @save="creation.save" @revert="creation.revert" @reload="creation.reload">
-    <SharedSettingRow id="project-creators" :label="t('settings.projects.creators.label')" :description="t('settings.projects.creators.hint')">
-      <SharedSegmentedControl v-model="creation.draft.value.project_creators" :items="creatorItems" :label="t('settings.projects.creators.label')" :disabled="creationLocked" />
+    <SharedSettingRow id="project-creators" :label="t('settings.projects.creators.label')" :description="supportReason ?? t('settings.projects.creators.hint')">
+      <SharedSegmentedControl v-model="creation.draft.value.project_creators" :items="creatorItems" :label="t('settings.projects.creators.label')" :disabled="creationLocked || supportLocked" />
     </SharedSettingRow>
     <SharedSettingRow :label="t('settings.projects.createRequirements.manager')" :description="t('settings.projects.createRequirements.hint')">
       <div class="flex items-center gap-2.5">
@@ -258,13 +260,13 @@ function onDeleteStage(id: number | string) {
   </SharedSettingsCard>
 
   <SharedSettingsCard id="project-approval" v-show="visible('project-approval')" v-bind="approval.state.value" :title="t('settings.projects.governance.title')" :description="t('settings.projects.governance.hint')" :can-edit="canEdit" @save="approval.save" @revert="approval.revert" @reload="approval.reload">
-    <SharedSettingRow id="project-approval-default" :label="t('settings.projects.approval.label')" :description="t('settings.projects.approval.hint')">
-      <SharedSegmentedControl v-model="approval.draft.value.default_completion_approval" :items="completionApprovalItems" :label="t('settings.projects.approval.label')" :disabled="approvalLocked" />
+    <SharedSettingRow id="project-approval-default" :label="t('settings.projects.approval.label')" :description="supportReason ?? t('settings.projects.approval.hint')">
+      <SharedSegmentedControl v-model="approval.draft.value.default_completion_approval" :items="completionApprovalItems" :label="t('settings.projects.approval.label')" :disabled="approvalLocked || supportLocked" />
     </SharedSettingRow>
-    <SharedSettingRow :label="t('settings.projects.charterApproval.label')" :description="t('settings.projects.charterApproval.hint')">
+    <SharedSettingRow :label="t('settings.projects.charterApproval.label')" :description="supportReason ?? t('settings.projects.charterApproval.hint')">
       <div class="flex items-center gap-2.5">
         <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(approval.draft.value.require_charter_approval) }}</span>
-        <USwitch id="settings-require-charter-approval" v-model="approval.draft.value.require_charter_approval" data-testid="settings-require-charter-approval" :aria-label="t('settings.projects.charterApproval.label')" :disabled="approvalLocked" />
+        <USwitch id="settings-require-charter-approval" v-model="approval.draft.value.require_charter_approval" data-testid="settings-require-charter-approval" :aria-label="t('settings.projects.charterApproval.label')" :disabled="approvalLocked || supportLocked" />
       </div>
     </SharedSettingRow>
     <SharedSettingRow id="project-close-open-tasks" :label="t('settings.projects.closeWithOpenTasks.label')" :description="t('settings.projects.closeWithOpenTasks.hint')">
@@ -273,8 +275,8 @@ function onDeleteStage(id: number | string) {
     <SharedSettingRow id="project-register-transitions" :label="t('settings.projects.registerTransitions.label')" :description="t('settings.projects.registerTransitions.hint')">
       <SharedSegmentedControl v-model="approval.draft.value.register_status_transitions" data-testid="settings-register-transitions" :items="registerTransitionItems" :label="t('settings.projects.registerTransitions.label')" :disabled="approvalLocked" />
     </SharedSettingRow>
-    <SharedSettingRow id="project-change-control" stacked :label="t('settings.projects.changeControl.label')" :description="t('settings.projects.changeControl.hint')">
-      <SharedOptionCards v-model="approval.draft.value.change_control_mode" data-testid="settings-change-control-mode" :options="changeControlOptions" :label="t('settings.projects.changeControl.label')" :disabled="approvalLocked" />
+    <SharedSettingRow id="project-change-control" stacked :label="t('settings.projects.changeControl.label')" :description="supportReason ?? t('settings.projects.changeControl.hint')">
+      <SharedOptionCards v-model="approval.draft.value.change_control_mode" data-testid="settings-change-control-mode" :options="changeControlOptions" :label="t('settings.projects.changeControl.label')" :disabled="approvalLocked || supportLocked" />
     </SharedSettingRow>
     <SharedSettingRow id="project-baseline-gate" stacked :label="t('settings.projects.baselineGate.label')" :description="t('settings.projects.baselineGate.hint')">
       <SharedOptionCards v-model="approval.draft.value.baseline_gate" data-testid="settings-baseline-gate" :options="baselineGateOptions" :label="t('settings.projects.baselineGate.label')" :disabled="approvalLocked" />
@@ -282,8 +284,8 @@ function onDeleteStage(id: number | string) {
   </SharedSettingsCard>
 
   <SharedSettingsCard id="project-finance" v-show="visible('project-finance')" v-bind="finance.state.value" :title="t('settings.projects.finance.title')" :description="t('settings.projects.finance.hint')" :can-edit="canEdit" @save="finance.save" @revert="finance.revert" @reload="finance.reload">
-    <SharedSettingRow id="project-finance-readers" :label="t('settings.projects.financeReaders.label')" :description="t('settings.projects.financeReaders.hint')">
-      <SharedSegmentedControl v-model="finance.draft.value.finance_readers" data-testid="settings-finance-readers" :items="financeReadersItems" :label="t('settings.projects.financeReaders.label')" :disabled="financeLocked" />
+    <SharedSettingRow id="project-finance-readers" :label="t('settings.projects.financeReaders.label')" :description="supportReason ?? t('settings.projects.financeReaders.hint')">
+      <SharedSegmentedControl v-model="finance.draft.value.finance_readers" data-testid="settings-finance-readers" :items="financeReadersItems" :label="t('settings.projects.financeReaders.label')" :disabled="financeLocked || supportLocked" />
     </SharedSettingRow>
     <SharedSettingRow id="project-evm-progress" stacked :label="t('settings.projects.evmProgress.label')" :description="t('settings.projects.evmProgress.hint')">
       <SharedOptionCards v-model="finance.draft.value.evm_progress_method" data-testid="settings-evm-progress" :options="evmProgressOptions" :label="t('settings.projects.evmProgress.label')" :disabled="financeLocked" />

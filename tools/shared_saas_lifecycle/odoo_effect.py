@@ -25,6 +25,7 @@ from deploy.release.tenant_template import AI_SETUP_TIMEOUT_SECONDS, BUILD_CONTA
 
 from tools.liwan_cli.managed_verify import ERROR_CODES, VerificationError, build_policy_script, build_snapshot_script, parse_snapshot
 from tools.shared_saas_lifecycle.catalog_source import CatalogSourceError, resolve_catalog_path
+from tools.shared_saas_lifecycle.effect_schema import FOUNDING_SKIPPABLE, ODOO_EFFECT_MAX_REQUEST
 from tools.liwan_cli.managed_credentials import build_credentials_script, parse_credentials
 from tools.liwan_cli.managed_policy import POLICY_ERROR_CODES, PolicyError, parse_create_policy
 
@@ -183,6 +184,27 @@ def gate_owner(root):
     return attempt if isinstance(attempt, str) and attempt else 'unknown'
 
 
+def require_founding_digest(request):
+    """The job names the founding payload by its digest: both are there and agree, or neither is there."""
+    # tenant_drop_effect imports this module, so its canonical digest is imported only when it is needed.
+    from tools.shared_saas_lifecycle.tenant_drop_effect import canonical_plan_digest
+    if ('founding' in request) != ('foundingSha256' in request['job']):
+        raise EffectError('input_invalid')
+    if 'founding' not in request:
+        return
+    try:
+        actual = canonical_plan_digest(request['founding'])
+    except ValueError:  # text that is not valid Unicode has no canonical form
+        raise EffectError('input_invalid') from None
+    if actual != request['job']['foundingSha256']:
+        raise EffectError('input_invalid')
+
+
+def is_skipped_report(names):
+    """The founding fields Odoo left out: distinct names of the fixed set, never a value."""
+    return isinstance(names, list) and all(name in FOUNDING_SKIPPABLE for name in names) and len(set(names)) == len(names)
+
+
 def verified_observation(request, verified):
     if not verified:
         return {'state': 'partial'}
@@ -255,6 +277,7 @@ class Runner:
                 raise EffectError('input_invalid')
             validate_modules(request['job']['policy']['modules'])
             validate_host(request.get('host'), config['domainSuffix'])
+            require_founding_digest(request)
         self.root = Path(config['stateDir'])
         self.reservation = self.root / 'reservations' / (self.database + '.json')
         self.credential = self.root / 'credentials' / (self.database + '.json')
@@ -488,18 +511,29 @@ class Runner:
         credentials_script = 'import os\nos.environ["LIWAN_ADMIN_PASSWORD"] = ' + repr(secret) + '\n' + build_credentials_script(self.database)
         parse_credentials(self.shell(credentials_script, 'password', mutate=True), self.database)
         output = self.shell(self.admin_script(secret, snapshot=False), 'admin', mutate=True)
-        self.parse_admin(output)
+        skipped = self.parse_admin(output, founding='founding' in self.request)
+        report = {} if skipped is None else {'foundingSkipped': skipped}
         permit('complete')
-        reserve(self.root / 'reservations' / (self.database + '.complete'), {'digest': self.request['payloadDigest'], 'attemptId': self.request['attemptId']})
-        emit({'result': {'applied': True}})
+        reserve(self.root / 'reservations' / (self.database + '.complete'),
+                {'digest': self.request['payloadDigest'], 'attemptId': self.request['attemptId'], **report})
+        emit({'result': {'applied': True, **report}})
 
     def admin_script(self, secret, *, snapshot):
         values = {'database': self.database, 'name': self.request['admin']['name'], 'login': self.request['admin']['login'],
                   'companyName': self.request['companyName'], 'host': self.request['host'],
                   'controlTenantId': self.request['controlTenantId'], 'markerParameter': TENANT_MARKER_PARAMETER}
+        if 'founding' in self.request:
+            # A snapshot only learns that there is a team account to check: it carries no founding value.
+            values['founded'] = True
+            if not snapshot:
+                values.update(founding=self.request['founding'], skippable=FOUNDING_SKIPPABLE)
         prefix = 'import json\nvalues = json.loads(' + repr(json.dumps(values)) + ')\nsecret = ' + repr(secret) + '\nsnapshot = ' + repr(snapshot) + '\n'
         return prefix + '''
 result = {'verified': False}
+def stored_password(user_id):
+    # The ORM reads through this same cursor and would replace a result that is not fetched yet: fetch at once.
+    env.cr.execute('SELECT password FROM res_users WHERE id=%s', [user_id])
+    return env.cr.fetchone()[0]
 try:
     from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
     if snapshot:
@@ -536,6 +570,14 @@ try:
         # Re-derive permission groups from retained customer assignments;
         # the existing service preserves unrelated explicit groups.
         admin._liwan_sync_capability_groups()
+        if 'founding' in values:
+            founding, operator = values['founding'], {OPERATOR_CONTEXT: True}
+            team = founding['supportAccount']
+            account = profile.with_context(**operator)._liwan_ensure_support_account(team['name'], team['login'])
+            assert account.login == team['login']
+            skipped = sorted(set(env['liwan.tenant.founding'].with_context(**operator)._liwan_apply_founding(
+                founding.get('profile', {}), founding.get('logo'))))
+            assert set(skipped) <= set(values['skippable'])
         env.flush_all()
     service = env['liwan.entitlement.service']
     assert not admin.share and not admin.has_group('liwan_core.group_vendor_support')
@@ -552,16 +594,26 @@ try:
     assert params.get_param(values['markerParameter']) == values['controlTenantId']
     assigned = env['liwan.access.assignment'].search([('user_id', '=', admin.id), ('company_id', '=', profile.root_company_id.id)]).mapped('role_id.key')
     assert set(keys) <= set(assigned)
-    env.cr.execute('SELECT password FROM res_users WHERE id=%s', [admin.id])
-    hashed = env.cr.fetchone()[0]
+    hashed = stored_password(admin.id)
     assert admin._crypt_context().verify(secret, hashed) and not admin._crypt_context().verify('admin', hashed)
-    result = {'verified': True, 'uid': admin.id}
+    if values.get('founded'):
+        # The team account: vendor support, outside the customer's seats, and without anything to sign in with.
+        account = env.ref('liwan_platform.support_account')
+        assert account.id not in (1, admin.id) and account.active and not account.share
+        assert account.has_group('liwan_core.group_vendor_support')
+        assert account.id in service._liwan_excluded_user_ids()
+        assert not account.email and not stored_password(account.id)
+    report = {'verified': True, 'uid': admin.id}
+    if 'founding' in values:
+        report['foundingSkipped'] = skipped
     if snapshot:
         env.cr.rollback()
     else:
         env.cr.commit()
         # The shared server may already cache this database's parameters: signal the pinned origin.
         env.registry.signal_changes()
+    # Last: a commit, signal or rollback that failed must never read as verified.
+    result = report
 except Exception:
     env.cr.rollback()
 finally:
@@ -569,13 +621,20 @@ finally:
 print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
 '''
 
-    def parse_admin(self, output):
+    def parse_admin(self, output, *, founding=False):
+        """Refuse an unverified administrator; return the skipped founding names of an apply that carried a founding payload."""
         rows = [line[len('LIWAN_SHARED_ADMIN:'):] for line in output.splitlines() if line.startswith('LIWAN_SHARED_ADMIN:')]
         if len(rows) != 1:
             raise EffectError('admin_unverified')
         value = json.loads(rows[0])
-        if set(value) != {'verified', 'uid'} or value['verified'] is not True or type(value['uid']) is not int or value['uid'] <= 1:
+        expected = {'verified', 'uid', 'foundingSkipped'} if founding else {'verified', 'uid'}
+        if set(value) != expected or value['verified'] is not True or type(value['uid']) is not int or value['uid'] <= 1:
             raise EffectError('admin_unverified')
+        if not founding:
+            return None
+        if not is_skipped_report(value['foundingSkipped']):
+            raise EffectError('admin_unverified')
+        return value['foundingSkipped']
 
     def observe(self):
         if (self.root / 'runtime-gate').exists():
@@ -589,8 +648,15 @@ print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
         if not completion.exists():
             return {'state': 'unknown'}
         no_symlink(completion)
-        if json.loads(completion.read_text()).get('digest') != self.request['payloadDigest']:
+        completed = json.loads(completion.read_text())
+        if completed.get('digest') != self.request['payloadDigest']:
             return {'state': 'partial'}
+        report = {}
+        if 'founding' in self.request:
+            # The job digest covers the founding digest, so the file of a founded workspace always holds its report.
+            if not is_skipped_report(completed.get('foundingSkipped')):
+                return {'state': 'partial'}
+            report = {'foundingSkipped': completed['foundingSkipped']}
         no_symlink(self.reservation)
         reservation = json.loads(self.reservation.read_text())
         if reservation.get('digest') != self.request['payloadDigest'] or reservation.get('requestId') != self.request['job']['requestId']:
@@ -614,7 +680,8 @@ print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
             self.base + ['exec', '-T', 'odoo', '/opt/venv/bin/python', '-'],
             stdin=password_step_script(self.database, credentials), timeout=PASSWORD_CHECK_TIMEOUT_SECONDS,
         ))
-        return verified_observation(self.request, result == {'passwordStepVerified': True})
+        verified = result == {'passwordStepVerified': True}
+        return {**verified_observation(self.request, verified), **(report if verified else {})}
 
 
 # Non-secret refusal codes that may be reported; everything else is opaque.
@@ -656,8 +723,8 @@ def classify_error(error):
 def main():
     runner = None
     try:
-        raw = sys.stdin.readline(MAX_OUTPUT + 1)
-        if len(raw) > MAX_OUTPUT:
+        raw = sys.stdin.readline(ODOO_EFFECT_MAX_REQUEST + 1)
+        if len(raw) > ODOO_EFFECT_MAX_REQUEST:
             raise EffectError('input_invalid')
         request = json.loads(raw)
         runner = Runner(request)

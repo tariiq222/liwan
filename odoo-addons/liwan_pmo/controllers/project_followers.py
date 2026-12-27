@@ -16,10 +16,12 @@ def _dump_users(users):
     return [{'id': u.id, 'name': u.name} for u in users.sorted('name')]
 
 
-def _user(value):
+def _user(value, adding=False):
+    """The person VALUE names. Vendor support is never added (``message_subscribe`` knows the team account only), and can always be removed."""
     is_int = isinstance(value, int) and not isinstance(value, bool)
     user = request.env['res.users'].browse(int(value)).exists() if is_int else None
-    if not user or user.share or not user.active:
+    refused = adding and user and request.env['liwan.access.service']._liwan_is_vendor_support(user)
+    if not user or refused or user.share or not user.active:
         raise ApiError(422, 'invalid', "user_id must be an active internal user", field='user_id')
     return user
 
@@ -38,7 +40,7 @@ class ProjectFollowerController(http.Controller):
     @requires_feature('pmo.enabled', operation='write')
     def add_follower(self, project_id, user_id=None, **_):
         project = get_visible_record('project.project', project_id)
-        return _dump_users(project._liwan_add_follower(_user(user_id)))
+        return _dump_users(project._liwan_add_follower(_user(user_id, adding=True)))
 
     @http.route('/api/v1/projects/<int:project_id>/followers/<int:user_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler

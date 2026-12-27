@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import http from 'node:http'
+import { searchFolded } from '../app/utils/searchFold.ts'
 import { projectsPreviewData } from './projects-ui-preview-data.mjs'
 import { pmoPreviewData } from './pmo-ui-preview-data.mjs'
 import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-data.mjs'
 import { hrPayrollPreviewWrite } from './hr-payroll-ui-preview-data.mjs'
 import { financeGapsPreview } from './finance-documents-ui-preview-data.mjs'
-import { capabilitiesForRequest, featuresOffForRequest, opsDeskForRequest } from './mock-capabilities.mjs'
+import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
 import { hrInsurancePreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
 import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
@@ -21,6 +22,7 @@ import { handleIntegrations, INTEGRATIONS_MANAGE, INTEGRATIONS_READ } from './in
 import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock-routes.mjs'
 import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
 import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
+import { handleMessageTemplates, MAIL_TEMPLATES_MANAGE } from './message-templates-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
 import crypto from 'node:crypto'
 import { URL } from 'node:url'
@@ -43,7 +45,7 @@ const CAPABILITIES = [
   'hr.departments.read', 'hr.departments.manage', 'documents.items.read', 'documents.items.manage',
   'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage', 'pmo.settings.manage',
   'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write', 'pmo.tasks.approve',
-  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
+  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
   ...INBOX_CAPABILITIES,
   ...CUSTOMERS_CAPABILITIES,
   ...PRODUCTS_CAPABILITIES,
@@ -52,13 +54,13 @@ const CAPABILITIES = [
 ]
 
 // The HR area sub-features (`hr.<area>`) gate the recruitment, shifts, onboarding, offboarding, assets and warnings pages on top of their capabilities.
-const HR_AREA_FEATURES = ['hr.assets', 'hr.offboarding', 'hr.onboarding', 'hr.payroll', 'hr.recruitment', 'hr.shifts', 'hr.warnings', 'hr.insurance']
+const HR_AREA_FEATURES = ['hr.assets', 'hr.leave', 'hr.offboarding', 'hr.onboarding', 'hr.payroll', 'hr.recruitment', 'hr.shifts', 'hr.warnings', 'hr.insurance']
 
 const ME = {
   id: 2, name: 'Admin', login: 'admin', email: 'admin@example.com', lang: 'ar_001', tz: 'Asia/Riyadh',
   role: 'admin',
   roles: [{ id: 1, key: 'admin', name: { ar: 'مدير', en: 'Admin' }, type: 'built_in', protected: true, source: 'assignment' }],
-  capabilities: CAPABILITIES, home_capabilities: CAPABILITIES, access_policy_version: 1,
+  capabilities: CAPABILITIES, home_capabilities: CAPABILITIES, access_policy_version: 1, can_change_approval_settings: true,
   company: { id: 1, name: 'LiwanOS' }, companies: [{ id: 1, name: 'LiwanOS' }], home_company_id: 1, is_root_company: true, read_only: false,
   modules: ['liwan_chat', 'liwan_hr', 'liwan_documents', 'liwan_pmo'],
   entitlements: {
@@ -529,6 +531,7 @@ async function handle(req, res) {
   if (await handleSsrFixtures(req, res, path, url, { json, readBody, session: SESSION })) return
   if (method === 'GET' && EXPORT_PATHS.has(path) && /(?:^|;\s*)mock_export=too_large(?:;|$)/.test(req.headers.cookie ?? '')) return json(res, 422, EXPORT_TOO_LARGE)
   if (await handlePayments(req, res, path, { json, readBody })) return
+  if (await handleMessageTemplates(req, res, path, url, { json, readBody })) return
   if (await handleIntegrations(req, res, path, { json, readBody })) return
   if (await handleCustomers(req, res, path, url, { json, readBody })) return
   if (await handleProducts(req, res, path, url, { json, readBody })) return
@@ -714,18 +717,18 @@ async function handle(req, res) {
       const closedPlatform = platform && off.length
         ? { ...platform, readable_features: without(platform.readable_features), writable_features: without(platform.writable_features) }
         : platform
-      // `mock_caps=ops_desk` also switches on the three staff applications the audit photographs, for that request only.
-      const opsDesk = opsDeskForRequest(cookie)
-      const staffFeatures = opsDesk ? Object.fromEntries(opsDesk.features.map(feature => [feature, true])) : {}
-      const staffPlatform = closedPlatform && opsDesk
+      // An opt-in `mock_caps` grant also switches on its applications, for that request only.
+      const grant = optInGrantForRequest(cookie)
+      const grantFeatures = grant ? Object.fromEntries(grant.features.map(feature => [feature, true])) : {}
+      const grantPlatform = closedPlatform && grant
         ? {
             ...closedPlatform,
-            readable_features: [...new Set([...closedPlatform.readable_features, ...Object.keys(staffFeatures)])],
-            writable_features: [...new Set([...closedPlatform.writable_features, ...Object.keys(staffFeatures)])],
+            readable_features: [...new Set([...closedPlatform.readable_features, ...Object.keys(grantFeatures)])],
+            writable_features: [...new Set([...closedPlatform.writable_features, ...Object.keys(grantFeatures)])],
           }
         : closedPlatform
-      const withStaff = { ...base, entitlements: { ...base.entitlements, ...staffFeatures }, modules: opsDesk ? [...base.modules, 'liwan_operations', 'liwan_helpdesk', 'liwan_appointments'] : base.modules }
-      return json(res, 200, { ...withStaff, ...(noPolicy ? {} : { platform: staffPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
+      return json(res, 200, { ...withGrant, ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)
@@ -848,7 +851,15 @@ async function handle(req, res) {
   }
   if (method === 'GET' && path === '/api/v1/projects') {
     if (url.searchParams.get('minimal') === '1') {
-      return json(res, 200, PROJECTS.map(p => ({ id: p.id, name: p.name })))
+      const q = (url.searchParams.get('q') ?? '').trim()
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? 200) || 200, 200)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const items = PROJECTS
+        .filter(p => projectMatchesFilters(p, url.searchParams) && searchFolded(p.name, q))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+        .slice(offset, offset + limit)
+        .map(p => ({ id: p.id, name: p.name }))
+      return json(res, 200, items)
     }
     // charter_review=1 is the sponsor's "waiting for me" list: charters submitted and reviewable by the caller.
     const items = url.searchParams.get('charter_review') === '1'
@@ -1015,13 +1026,15 @@ async function handle(req, res) {
   if (method === 'GET' && path === '/api/v1/hr/departments') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/users') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/roles') return json(res, 200, { items: [], total: 0 })
+  if (method === 'GET' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: false, version: 'p1-v1' })
+  if (method === 'PATCH' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: JSON.parse(await readBody(req)).approval_settings, version: 'p1-v2' })
   if (method === 'GET' && path === '/api/v1/chat/conversations') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/me/personal-stages') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/people') return json(res, 200, [{ id: 5, name: 'نورة الحربي', user_id: 5 }, { id: 6, name: 'سارة محمد', user_id: 6 }])
   if (method === 'GET' && path === '/api/v1/tags') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/settings/projects') return json(res, 200, SETTINGS)
   if (method === 'GET' && path === '/api/v1/settings/projects/create-defaults') {
-    return json(res, 200, { require_manager_on_create: SETTINGS.require_manager_on_create, require_end_date_on_create: SETTINGS.require_end_date_on_create, default_manager_id: 2 })
+    return json(res, 200, { require_manager_on_create: SETTINGS.require_manager_on_create, require_end_date_on_create: SETTINGS.require_end_date_on_create, default_completion_approval: SETTINGS.default_completion_approval, default_manager_id: 2 })
   }
   if (method === 'GET' && path === '/api/v1/project-charter/defaults') return json(res, 200, { currency: null })
   if (method === 'GET' && path === '/api/v1/project-charter/catalogs/types') {

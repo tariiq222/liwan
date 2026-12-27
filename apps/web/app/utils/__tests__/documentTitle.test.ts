@@ -17,6 +17,8 @@ const messages: Record<string, string> = {
   'nav.myTasks': 'أعمالي',
   'nav.settings': 'الإعدادات',
   'notifications.title': 'الإشعارات',
+  'settings.domains.messaging.title': 'الرسائل والتواصل',
+  'settings.domains.integrations.title': 'التكاملات والدفع',
 }
 const t = (key: string) => messages[key] ?? key
 
@@ -40,6 +42,12 @@ describe('shellDocumentTitle', () => {
     expect(shellDocumentTitle({ path: '/notifications', pageTitle: null, t })).toBe('الإشعارات · ليوان')
     expect(shellDocumentTitle({ path: '/account/settings', pageTitle: null, t })).toBe('الخدمة الذاتية · ليوان')
     expect(shellDocumentTitle({ path: '/projects', pageTitle: null, activeModule: 'projects', rail: [{ id: 'projects', labelKey: 'nav.projects', to: '/projects' }], t })).toBe('المشاريع · ليوان')
+  })
+
+  it('honors withinPaths and excludeWithin when resolving SSR fallback titles for settings sub-routes', () => {
+    expect(shellDocumentTitle({ path: '/settings/integrations/communications/senders/new', pageTitle: null, t })).toBe('الرسائل والتواصل · ليوان')
+    expect(shellDocumentTitle({ path: '/settings/integrations/connections/1', pageTitle: null, t })).toBe('التكاملات والدفع · ليوان')
+    expect(shellDocumentTitle({ path: '/settings/apps/payments/providers/new', pageTitle: null, t })).toBe('التكاملات والدفع · ليوان')
   })
 
   it('falls back to product name alone when no title or module matches', () => {
