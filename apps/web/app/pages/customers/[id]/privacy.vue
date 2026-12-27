@@ -52,6 +52,7 @@ const eraseRefusal = ref<CustomerPrivacyRefusal | null>(null)
 // The answer of the erase run on this visit: the request's dates and what stayed.
 const result = ref<CustomerEraseResult | null>(null)
 const erased = computed(() => result.value !== null || customer.value?.erased === true || preview.value?.customer.erased === true)
+const receipt = useTemplateRef<HTMLElement>('receipt')
 const mayConfirm = computed(() => !!preview.value && !erased.value && canRunErase(preview.value))
 
 async function review(reason: 'token' | 'conflict' | null = null) {
@@ -77,7 +78,11 @@ async function erase(value: Omit<CustomerErase, 'token'>) {
     // A spent or expired token and a changed customer both need a fresh review before anything else.
     if (refusal.kind === 'token' || refusal.kind === 'conflict') await review(refusal.kind)
     else eraseRefusal.value = refusal
+    return
   }
+  // The confirm step leaves the page with the button that held the focus: the receipt takes it.
+  await nextTick()
+  receipt.value?.focus()
 }
 // One line per key the erase left in place, with why it stayed. The fixed key is a sentence of its own.
 const labels = privacyKeyLabels(t, te)
@@ -116,7 +121,7 @@ const confirmable = computed(() => mayConfirm.value && eraseRefusal.value?.kind 
 
         <SharedFormSection v-if="canErase" :title="t('customers.privacy.erase.title')" :description="t('customers.privacy.erase.description')" panel>
           <div class="space-y-4" data-testid="customer-erase-section">
-            <template v-if="result">
+            <div v-if="result" ref="receipt" tabindex="-1" role="group" :aria-label="t('customers.privacy.erase.done.title')" class="space-y-4 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-primary" data-testid="customer-erase-receipt">
               <UAlert color="success" variant="subtle" icon="i-lucide-circle-check" role="status" :title="t('customers.privacy.erase.done.title')" :description="t('customers.privacy.erase.done.description')" data-testid="customer-erase-done" />
               <dl v-if="result.received_on && result.reply_due" class="grid gap-3 sm:grid-cols-2" data-testid="customer-erase-dates">
                 <div>
@@ -137,7 +142,7 @@ const confirmable = computed(() => mayConfirm.value && eraseRefusal.value?.kind 
                   </li>
                 </ul>
               </section>
-            </template>
+            </div>
             <UAlert v-else-if="erased" color="neutral" variant="subtle" icon="i-lucide-shield-check" role="status" :title="t('customers.privacy.erase.erased.title')" :description="t('customers.privacy.erase.erased.description')" data-testid="customer-erase-already" />
             <template v-else>
               <UAlert v-if="notice" color="warning" variant="subtle" icon="i-lucide-refresh-cw" role="status" :title="t(`customers.privacy.erase.refused.${notice}`)" data-testid="customer-erase-notice" />

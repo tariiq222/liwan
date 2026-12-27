@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import { pageStateStub, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { ApiError } from '../../../composables/useApi'
@@ -108,6 +108,22 @@ function mountErase(eraseAnswer: () => Promise<unknown>, locale: object = ar) {
 
 describe('customer privacy page after an erase', () => {
   const values = { reason: 'request', confirmation: 'Customer' }
+  // The host tree has no focus of its own: its nodes record where the page sends it.
+  const nodes = Object.getPrototypeOf(createHostNode()) as { focus?: (this: HostNode) => void }
+  const focused: unknown[] = []
+  beforeEach(() => {
+    focused.length = 0
+    nodes.focus = function () { focused.push(this.props['data-testid']) }
+  })
+  afterEach(() => { delete nodes.focus })
+
+  it('moves focus to the receipt once the confirm step is gone', async () => {
+    const page = mountErase(async () => done)
+    await page.confirm(values)
+    expect(focused).toEqual(['customer-erase-receipt'])
+    expect(page.byId('customer-erase-receipt')!.props.tabindex).toBe('-1')
+    expect(page.byId('confirm-step')).toBeUndefined()
+  })
 
   it('sends the confirmed values with the token and no receipt day of its own', async () => {
     const page = mountErase(async () => done)
@@ -160,6 +176,7 @@ describe('customer privacy page after an erase', () => {
     await page.confirm({ ...values, received_on: '2026-03-01' })
     expect(page.byId('confirm-step')!.props['received-refused']).toBe(true)
     expect(page.byId('customer-erase-error')).toBeUndefined()
+    expect(focused).toEqual([])
     await page.confirm({ ...values, received_on: '2026-02-28' })
     expect(page.mutateAsync.mock.calls[1]).toEqual([{ id: 7, body: { token: 't1', ...values, received_on: '2026-02-28' } }])
     expect(page.byId('customer-erase-done')).toBeTruthy()

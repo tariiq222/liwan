@@ -5,6 +5,8 @@ import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
 import * as formatDates from '../../../../../../packages/ui/app/utils/formatDate'
 
+const focusFormField = vi.fn()
+
 // A control that hands its `update:modelValue` to the test, as the user's choice would.
 const control = (tag: string) => Vue.defineComponent({
   inheritAttrs: false,
@@ -14,12 +16,14 @@ const control = (tag: string) => Vue.defineComponent({
 const Field = Vue.defineComponent({
   inheritAttrs: false,
   props: { label: String, help: String, error: String },
-  setup: (props, { slots }) => () => Vue.h('field', { 'data-label': props.label, 'data-help': props.help, 'data-error': props.error }, slots.default?.()),
+  setup: (props, { attrs, slots }) => () => Vue.h('field', { ...attrs, 'data-label': props.label, 'data-help': props.help, 'data-error': props.error }, slots.default?.()),
 })
 const Confirm = Vue.defineComponent({
   inheritAttrs: false,
   setup: (_, { attrs, slots }) => () => Vue.h('confirm', { ...attrs, 'data-testid': 'confirm-step' }, slots.default?.()),
 })
+
+const settle = () => new Promise(resolve => setTimeout(resolve))
 
 function mount(props: Record<string, unknown> = {}) {
   const submitted = vi.fn()
@@ -27,9 +31,12 @@ function mount(props: Record<string, unknown> = {}) {
     modules: {
       '@liwan/contracts': { CUSTOMER_PRIVACY_REASON_MAX: 500 },
       '@liwan/ui/app/utils/formatDate': formatDates,
+      '@liwan/ui/app/utils/formErrors': { focusFormField },
     },
   }
-  const app = hostRenderer.createApp(loadShared(resolve(import.meta.dirname, '../CustomerEraseConfirm.vue'), options), { customerName: 'Mona', onConfirm: submitted, ...props })
+  const Component = loadShared(resolve(import.meta.dirname, '../CustomerEraseConfirm.vue'), options)
+  const state = Vue.reactive<Record<string, unknown>>({ customerName: 'Mona', onConfirm: submitted, ...props })
+  const app = hostRenderer.createApp({ render: () => Vue.h(Component, { ...state }) })
   const stubs = { ...DEFAULT_STUBS, SharedInlineConfirm: Confirm, SharedDateField: control('date-field'), UFormField: Field, UInput: control('text-input'), UTextarea: control('text-area') }
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
   const host = createHostNode()
@@ -42,6 +49,11 @@ function mount(props: Record<string, unknown> = {}) {
   }
   return {
     submitted,
+    async update(changes: Record<string, unknown>) {
+      Object.assign(state, changes)
+      await settle()
+    },
+    field: (name: string) => findNode(host, node => node.props['data-field'] === name),
     choose,
     date: () => byId('customer-erase-received'),
     dateHelp: () => field().props['data-help'],
@@ -99,5 +111,31 @@ describe('CustomerEraseConfirm receipt day', () => {
     await form.choose('customer-erase-received', '2026-03-09')
     await form.submit()
     expect(form.submitted.mock.calls).toEqual([[{ ...values, received_on: '2026-03-09' }]])
+  })
+})
+
+describe('CustomerEraseConfirm focus after a server refusal', () => {
+  beforeEach(() => { focusFormField.mockClear() })
+
+  it.each([['receivedRefused', 'received'], ['reasonRefused', 'reason'], ['nameRefused', 'confirmation']])('moves to the refused field once loading ends (%s)', async (prop, field) => {
+    const form = mount()
+    await form.update({ pending: true })
+    await form.update({ [prop]: true })
+    expect(focusFormField).not.toHaveBeenCalled()
+    await form.update({ pending: false })
+    expect(focusFormField.mock.calls).toEqual([[expect.anything(), field]])
+    expect(form.field(field)).toBeTruthy()
+  })
+
+  it('takes focus nowhere while nothing is refused', async () => {
+    const form = mount()
+    await form.update({ pending: true })
+    await form.update({ pending: false })
+    expect(focusFormField).not.toHaveBeenCalled()
+  })
+
+  it('drops the help of the date field while its error shows', async () => {
+    const form = mount({ receivedRefused: true })
+    expect(form.dateHelp()).toBeUndefined()
   })
 })
