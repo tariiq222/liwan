@@ -14,13 +14,13 @@ export const FinanceAuditActionSchema = z.enum([
   'cheque_bounced', 'cheque_printed', 'cheque_deposit_validated', 'cheque_deposit_reset',
   'partner_created', 'partner_changed', 'partner_archived', 'partner_unarchived', 'transfer_created', 'partner_bank_added', 'partner_bank_changed', 'partner_bank_archived', 'partner_bank_unarchived', 'analytic_plan_created', 'analytic_plan_changed', 'analytic_account_created', 'analytic_account_changed',
   'budget_created', 'budget_changed', 'budget_confirmed', 'budget_cancelled', 'budget_reset_to_draft', 'budget_line_created', 'budget_line_changed', 'budget_line_deleted', 'budget_lines_distributed',
-  'invoice_created', 'invoice_changed', 'invoice_deleted', 'invoice_debit_note_created', 'invoice_credit_note_created', 'invoice_posted', 'invoice_cancelled', 'invoice_reset_to_draft',
+  'invoice_created', 'invoice_changed', 'invoice_deleted', 'invoice_debit_note_created', 'invoice_credit_note_created', 'invoice_posted', 'invoice_cancelled', 'invoice_reset_to_draft', 'invoice_sent',
   'entry_created', 'entry_changed', 'entry_deleted', 'entry_posted', 'entry_reset_to_draft', 'entry_unreconciled',
   'journal_created', 'journal_changed', 'journal_archived', 'journal_unarchived',
   'tax_created', 'tax_changed', 'tax_archived', 'tax_unarchived',
   'fiscal_position_created', 'fiscal_position_changed', 'fiscal_position_archived', 'fiscal_position_unarchived',
   'payment_term_created', 'payment_term_changed', 'payment_term_archived', 'payment_term_unarchived',
-  'company_written', 'finance_settings_changed', 'lock_date_changed', 'hard_lock_set', 'fiscal_year_closed', 'zatca_onboarded', 'zatca_production_enabled', 'zatca_test_documents_acknowledged', 'zatca_submitted',
+  'company_written', 'finance_settings_changed', 'lock_date_changed', 'hard_lock_set', 'fiscal_year_closed', 'zatca_onboarded', 'zatca_production_enabled', 'zatca_test_documents_acknowledged', 'zatca_test_document_issued', 'zatca_submitted',
   'approval_submitted', 'approval_approved', 'approval_rejected', 'approval_released', 'approval_consumed',
 ])
 

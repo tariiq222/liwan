@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import type { Quote } from '@liwan/commercial-contracts'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { client, money, monthly, url } from './commercial-helpers.js'
+import { NO_PRODUCTS } from '../billing-source/__tests__/support.js'
 import { createRelease } from '../commercial/catalog-releases.js'
 import { createBranchQuote } from '../commercial/customer-http.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
@@ -52,7 +53,7 @@ suite('a delivery compiled on an older release carries what the latest one requi
     const version = `required-${randomUUID()}`
     await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
       [randomUUID(), version, solution, createHash('sha256').update(JSON.stringify(solution)).digest('hex')])
-    return (await createRelease(pool, { issuer: 'test', actorUid: 7 }, { catalog_version: version, reason: REASON })).release
+    return (await createRelease(pool, { issuer: 'test', actorUid: 7 }, { catalog_version: version, reason: REASON }, NO_PRODUCTS)).release
   }
   async function publish(kind: 'bundles' | 'plans', body: Record<string, unknown>) {
     const draft = await api('POST', `/${kind}`, body)

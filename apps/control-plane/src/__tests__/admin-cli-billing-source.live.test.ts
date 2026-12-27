@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Pool, type QueryResult } from 'pg'
 import { createRelease } from '../commercial/catalog-releases.js'
 import { migrate } from '../db.js'
-import { MAPPING, snapshotOf } from '../billing-source/__tests__/support.js'
+import { MAPPING, NO_PRODUCTS, snapshotOf } from '../billing-source/__tests__/support.js'
 import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 import { seedTenant } from '../billing-source/__tests__/support.js'
 import { setup } from './commercial-helpers.js'
@@ -33,7 +33,7 @@ suite('admin CLI billing-source commands (requires CONTROL_TEST_DATABASE_URL)', 
     runtimeUrl = await roleUrl(url!, RUNTIME_ROLE)
     writeFileSync(mappingPath, JSON.stringify(MAPPING))
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'cli billing source tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'cli billing source tests' }, NO_PRODUCTS)
   })
   afterAll(async () => { await pool.end() })
 

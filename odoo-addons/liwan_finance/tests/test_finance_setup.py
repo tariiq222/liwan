@@ -19,7 +19,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
-SETUP_KEYS = {'chart', 'company', 'fiscal', 'journals', 'taxes', 'zatca', 'ready', 'blockers'}
+SETUP_KEYS = {'chart', 'company', 'fiscal', 'journals', 'taxes', 'zatca', 'ready', 'blockers', 'warnings'}
 COMPANY_KEYS = {
     'name', 'vat', 'company_registry', 'street', 'city', 'state', 'country', 'currency', 'missing_fields',
 }

@@ -1,12 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-import re
-
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
+from .ai_agent_registry import CAPABILITY_KEY
+
 KNOWLEDGE_FIELD_TYPES = ('char', 'text', 'html', 'selection', 'many2one')
 KNOWLEDGE_TEXT = ('model', 'owner', 'feature_key', 'title_field', 'label_ar', 'label_en')
-CAPABILITY_KEY = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
 
 
 class LiwanAiKnowledgeRegistry(models.AbstractModel):
@@ -16,7 +15,8 @@ class LiwanAiKnowledgeRegistry(models.AbstractModel):
     depending on liwan_ai. Each application declares the models of its own it lets the AI index, the text
     fields that make up a record's knowledge text, and the capabilities of its own (``indexer_capabilities``) that its
     record rules and routes ask of a reader. A declaration is data only: it never names a sensitive field (the platform
-    constant and the owner's agent declaration), and liwan_ai names no application capability itself.
+    constant and the owner's agent declaration) or a capability an agent declares sensitive, and liwan_ai names no
+    application capability itself.
     """
     _name = 'liwan.ai.knowledge.registry'
     _description = 'LiwanOS AI knowledge registry'
@@ -47,14 +47,18 @@ class LiwanAiKnowledgeRegistry(models.AbstractModel):
         if (not isinstance(capabilities, (list, tuple)) or not capabilities
                 or not all(isinstance(key, str) and CAPABILITY_KEY.match(key) for key in capabilities)):
             self._liwan_ai_error(model_name, 'indexer_capabilities must be a list of capability keys')
+        tools = self.env['liwan.ai.tool.registry']
+        blocked = tools._liwan_ai_blocked_capability(capabilities)
+        if blocked:
+            self._liwan_ai_error(model_name, f'capability {blocked} is sensitive')
         # The one list of blocked fields (spec 2026-11-04 §6.12): no source may index what no tool result may carry.
-        sensitive = set(self.env['liwan.ai.tool.registry']._liwan_ai_blocked_fields())
+        sensitive = set(tools._liwan_ai_blocked_fields())
         for name in (item['title_field'], *item['fields']):
+            if name in sensitive:
+                self._liwan_ai_error(model_name, f'{name} is a sensitive field')
             field = model._fields.get(name)
             if field is None or field.type not in KNOWLEDGE_FIELD_TYPES:
                 self._liwan_ai_error(model_name, f'{name} is not a field of type {KNOWLEDGE_FIELD_TYPES}')
-            if name in sensitive:
-                self._liwan_ai_error(model_name, f'{name} is a sensitive field')
         company = model._fields.get('company_id')
         if company is None or company.type != 'many2one' or company.comodel_name != 'res.company':
             self._liwan_ai_error(model_name, 'the model must have a company_id')

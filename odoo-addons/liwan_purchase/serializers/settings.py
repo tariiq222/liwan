@@ -44,8 +44,9 @@ def dump_presets(settings):
     """The sector presets for this tenant: each as the values it would write and whether the settings already hold all
     of them. A value counts only for a setting that is a choice for this tenant (a selection with one accepted value
     is not one), and only when the setting accepts it; a preset left with no value is not listed."""
-    current = dump_settings(settings, can_manage=False)
-    keys = {*(key for key in WRITABLE_KEYS if len(_choices(settings, key) or ()) != 1), *settings._liwan_wire_extras()}
+    wire_extras = settings._liwan_wire_extras()
+    current = {**{key: settings[key] for key in WRITABLE_KEYS}, **wire_extras}
+    keys = {*(key for key in WRITABLE_KEYS if len(_choices(settings, key) or ()) != 1), *wire_extras}
     extras = settings._liwan_preset_extras()
     items = []
     for key, own in SECTOR_PRESETS.items():

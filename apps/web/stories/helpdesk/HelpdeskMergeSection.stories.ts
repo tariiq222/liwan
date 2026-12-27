@@ -11,12 +11,14 @@ const search = http.get('/api/v1/helpdesk/tickets', ({ request }) => {
   return HttpResponse.json({ items: rows, total: rows.length })
 })
 
+const failedSearch = http.get('/api/v1/helpdesk/tickets', () => HttpResponse.json({ message: 'failed' }, { status: 500 }))
+
 const meta = {
   title: 'Helpdesk/HelpdeskMergeSection',
   component: HelpdeskMergeSection,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/helpdesk/[id].vue:260', 'دمج التذاكر المكرّرة في التذكرة المفتوحة: بحث في التذاكر التي يصلها المستخدم، ومجموعة تُختار للدمج، وزر يدمج المحدد.'),
+    ...storyContext('apps/web/app/pages/helpdesk/[id].vue:270', 'دمج التذاكر المكرّرة في التذكرة المفتوحة: بحث في التذاكر، قائمة ظاهرة قابلة للإزالة للمختارة، وتأكيد داخل الصفحة قبل الدمج، وحالة خطأ مع إعادة المحاولة.'),
     msw: { handlers: { api: [search] } },
   },
   args: { ticketId: 101 },
@@ -25,3 +27,8 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Candidates: Story = { name: 'تذاكر قابلة للدمج' }
+
+export const SearchFailed: Story = {
+  name: 'فشل البحث',
+  parameters: { msw: { handlers: { api: [failedSearch] } } },
+}

@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { Agent, request as httpsRequest, type AgentOptions } from 'node:https'
 import type { H3Event } from 'h3'
-import { createError, getHeader } from 'h3'
+import { createError } from 'h3'
 import { HelpdeskRequestAnswerSchema, HelpdeskRequestSchema, type HelpdeskRequestAnswer, type Me, type RequestTypeCode } from '@liwan/contracts'
 import { z } from 'zod'
 import { isVendorSupportSession, maySendTeamRequest } from '../../app/utils/customerCapabilities'
@@ -100,11 +100,6 @@ export function feedbackTarget(event: H3Event, config: FeedbackConfig): Feedback
   // The proxy tunnels TLS only; a plain-http loopback intake is reached directly.
   const proxyUrl = url.protocol === 'https:' ? config.feedbackIntakeProxyUrl || undefined : undefined
   return { url, key, tenantId, tenantBound: Boolean(tenant), proxyUrl }
-}
-
-/** Both routes need a session cookie; whether it is a valid one is the `/api/v1/me` read below. */
-export function requireSessionCookie(event: H3Event): void {
-  if (!getHeader(event, 'cookie')) fail(401, 'unauthorized')
 }
 
 /** The signed-in user, or 401 (the session is not valid), 403 (its demo expired) or 503 (it could not be checked). */

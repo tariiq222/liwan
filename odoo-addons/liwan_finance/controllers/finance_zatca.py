@@ -15,8 +15,8 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.zatca_runtime import test_documents_allowed
 from odoo.addons.liwan_finance.serializers.zatca import (
-    count_test_documents,
     dump_zatca_backlog,
     dump_zatca_journal,
     dump_zatca_overdue_reporting,
@@ -100,7 +100,9 @@ class FinanceZatcaController(http.Controller):
         return {**dump_zatca_readiness(company),
                 'backlog': dump_zatca_backlog(company),
                 'overdue_reporting': dump_zatca_overdue_reporting(company),
-                'test_documents': count_test_documents(company)}
+                'test_documents': request.env['liwan.finance.zatca']._liwan_test_document_count(),
+                'environment_editable': not company.parent_id,
+                'test_documents_allowed': test_documents_allowed()}
 
     @http.route('/api/v1/finance/zatca/mode', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

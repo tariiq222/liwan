@@ -3,6 +3,7 @@ from odoo.tests import tagged
 
 from .common import BOTH, CrmInboxCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.tests.test_visibility import conversation_notices
 
 LIST = '/api/v1/crm/opportunities/{}/conversations'
 LINK = '/api/v1/inbox/conversations/{}/opportunity'
@@ -23,6 +24,19 @@ class TestOpportunityConversations(CrmInboxCase):
 
     def link(self, conversation, lead):
         return self.api('PUT', LINK.format(conversation.id), {'opportunity_id': lead.id})
+
+    def _conversation_notices(self):
+        self.env.cr.flush()
+        return conversation_notices(self.env)
+
+    def _assert_notified_once(self, notices, conversation):
+        partners = [partner for partner, _payload in notices]
+        self.assertEqual(len(partners), len(set(partners)))
+        self.assertEqual(
+            [payload for partner, payload in notices if partner == self.rep2.partner_id.id],
+            [{'event': 'conversation', 'ids': [conversation.id]}],
+        )
+        self.assertNotIn(self.outsider.partner_id.id, partners)
 
     def test_creates_from_the_contact_and_links_once(self):
         conversation = self.make_conversation()
@@ -339,3 +353,33 @@ class TestOpportunityConversations(CrmInboxCase):
             'contact_customer': None, 'opportunity_customer': {'id': second.id, 'name': 'Second customer'},
         })
         self.assertNotIn('Hidden Name', refused.text)
+
+    def test_creating_an_opportunity_notifies_conversation_viewers_on_the_bus(self):
+        conversation = self.make_conversation()
+        self.as_user(self.rep)
+        before = len(self._conversation_notices())
+        result = self.api('POST', LINK.format(conversation.id), {})
+        self.assertEqual(result.status_code, 200, result.text)
+        self._assert_notified_once(self._conversation_notices()[before:], conversation)
+
+    def test_linking_and_unlinking_notify_conversation_viewers_only_when_the_link_changes(self):
+        conversation = self.make_conversation()
+        lead = self.make_lead(self.rep)
+        self.as_user(self.rep)
+        path = LINK.format(conversation.id)
+
+        before = len(self._conversation_notices())
+        self.assertEqual(self.link(conversation, lead).status_code, 200)
+        self._assert_notified_once(self._conversation_notices()[before:], conversation)
+
+        before = len(self._conversation_notices())
+        self.assertEqual(self.link(conversation, lead).status_code, 200)
+        self.assertEqual(self._conversation_notices()[before:], [])
+
+        before = len(self._conversation_notices())
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        self._assert_notified_once(self._conversation_notices()[before:], conversation)
+
+        before = len(self._conversation_notices())
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        self.assertEqual(self._conversation_notices()[before:], [])

@@ -58,6 +58,23 @@ class TestSubscriptionReads(LiwanSubscriptionsCase):
             body = self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}?{query}', expect=422)
             self.assertEqual(body['code'], 'invalid')
 
+    def test_the_list_filters_by_seller_and_combines_with_status(self):
+        for_reader = self.make(user_id=self.reader.id)
+        ended_for_reader = self.make(user_id=self.reader.id)
+        ended_for_reader._liwan_end('x')
+        by_seller = self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}?seller_id={self.reader.id}')
+        self.assertEqual(({row['id'] for row in by_seller['items']}, by_seller['total']), ({for_reader.id, ended_for_reader.id}, 2))
+        combined = self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}?seller_id={self.reader.id}&status=ended')
+        self.assertEqual(([row['id'] for row in combined['items']], combined['total']), ([ended_for_reader.id], 1))
+        empty = self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}?seller_id=999999999')
+        self.assertEqual(empty, {'items': [], 'total': 0})
+
+    def test_bad_seller_id_filter_is_422(self):
+        for raw in ('abc', '0', '-1', ''):
+            with self.subTest(raw=raw):
+                body = self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}?seller_id={raw}', expect=422)
+                self.assertEqual((body['code'], body['field']), ('invalid', 'seller_id'))
+
     def test_the_detail_carries_lines_charges_and_what_a_refund_may_do(self):
         self.today = self.subscription.founding_ends_on
         self.bill(self.subscription, 8001)
@@ -150,6 +167,28 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.assertEqual(body['admin']['login'], 'mona@rowad.example.sa')
         self.assertEqual(sorted(line['unit_price'] for line in body['lines']), [35.5, 100.0])
         self.assertEqual(body['seller']['id'], self.manager.id)
+
+    def test_create_defaults_the_seller_from_the_customer_or_falls_back_to_the_caller(self):
+        eligible = self.new_party()
+        eligible.write({'user_id': self.reader.id})
+        body = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body(customer_id=eligible.id))
+        self.assertEqual(body['seller']['id'], self.reader.id)
+
+        ineligible = self.new_party()
+        ineligible.write({'user_id': self.outsider.id})
+        body = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body(customer_id=ineligible.id))
+        self.assertEqual(body['seller']['id'], self.manager.id)
+
+        unassigned = self.new_party()
+        body = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body(customer_id=unassigned.id))
+        self.assertEqual(body['seller']['id'], self.manager.id)
+
+        override = self.new_party()
+        override.write({'user_id': self.reader.id})
+        bad = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body(customer_id=override.id, user_id=self.outsider.id), expect=422)
+        self.assertEqual((bad['code'], bad['field']), ('invalid', 'user_id'))
+        body = self.call(self.manager, 'POST', SUBSCRIPTIONS, self.create_body(customer_id=override.id, user_id=self.manage_only.id))
+        self.assertEqual(body['seller']['id'], self.manage_only.id)
 
     def test_create_bodies_are_checked(self):
         bad = (

@@ -31,7 +31,7 @@ describe('finance audit contracts', () => {
       'bank_proposal_confirmed', 'bank_proposal_rejected', 'bank_proposals_batch_confirmed',
       'reconcile_model_created', 'reconcile_model_changed', 'reconcile_model_archived', 'reconcile_model_unarchived',
       'cheque_bounced', 'cheque_printed', 'cheque_deposit_validated', 'cheque_deposit_reset',
-      'finance_settings_changed',
+      'finance_settings_changed', 'invoice_sent',
       'approval_submitted', 'approval_approved', 'approval_rejected', 'approval_released', 'approval_consumed',
     ]) {
       expect(FinanceAuditActionSchema.parse(action)).toBe(action)
