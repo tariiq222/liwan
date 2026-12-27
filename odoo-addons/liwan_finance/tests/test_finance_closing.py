@@ -296,6 +296,30 @@ class TestFinanceClosing(ClosingCase):
         draft.unlink()
         self.assertEqual(self.close().status_code, 200)
 
+    def test_unreconciled_bank_lines_refuse_the_close_like_the_lock_does(self):
+        line = self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'amount': 100, 'date': '2025-11-10', 'payment_ref': 'unreconciled',
+        })
+        self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'amount': 100, 'date': '2026-01-10', 'payment_ref': 'next year',
+        })
+        preview = self.api('GET', f'{YEARS}/2025/closing-preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(
+            [(item['code'], item['details']) for item in preview.json()['blockers']], [('unreconciled_bank_lines', {'count': 1})],
+        )
+        lock = self.setup_api(
+            'PATCH', '/api/v1/finance/setup/fiscal', user=self.manager, company=self.company,
+            json={'fiscalyear_lock_date': '2025-12-31'},
+        )
+        for refused in (self.close(), lock):
+            self.assertRefused(refused, 422, 'unreconciled_bank_lines')
+            self.assertEqual(refused.json()['details'], {'count': 1})
+        self.assertFalse(self.company.fiscalyear_lock_date)
+        line.unlink()
+        self.assertEqual(self.api('GET', f'{YEARS}/2025/closing-preview').json()['blockers'], [])
+        self.assertEqual(self.close().status_code, 200)
+
     def test_an_earlier_open_year_must_be_closed_first(self):
         self._entry(self.company, '2024-05-01', self.cash, self.income, 300)
         self.assertRefused(self.close(), 422, 'previous_year_open')

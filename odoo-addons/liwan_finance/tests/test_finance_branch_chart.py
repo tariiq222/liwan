@@ -53,6 +53,16 @@ class TestFinanceBranchChart(LiwanFinanceWriteCase):
         opened = self.api('GET', f'{ACCOUNTS}/{accounts["items"][0]["id"]}')
         self.assertEqual(opened.status_code, 200, opened.text)
 
+    def test_the_branch_setup_counts_the_taxes_of_the_shared_chart(self):
+        def count(use):
+            return self.env['account.tax'].search_count([('company_id', '=', self.company.id), ('type_tax_use', '=', use)])
+
+        self.assertFalse(self.env['account.tax'].search_count([('company_id', '=', self.branch.id)]))
+        self.assertGreater(count('sale'), 0)
+        setup = self.get(SETUP)
+        self.assertEqual(setup['taxes'], {'sale_count': count('sale'), 'purchase_count': count('purchase'), 'vat_15_present': True})
+        self.assertNotIn('vat_15_tax_missing', setup['blockers'])
+
     def test_the_branch_makes_a_journal_and_reads_it_back(self):
         created = self.api('POST', JOURNALS, json={'name': 'Branch sales', 'code': 'BRS', 'type': 'sale'})
         self.assertEqual(created.status_code, 201, created.text)

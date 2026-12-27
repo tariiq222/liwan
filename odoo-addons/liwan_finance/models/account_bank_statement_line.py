@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import models
+from odoo import api, models
 
 
 class AccountBankStatementLine(models.Model):
@@ -14,3 +14,12 @@ class AccountBankStatementLine(models.Model):
     def _auto_reconcile(self):
         """No silent reconciliation when a line is created."""
         return
+
+    @api.model
+    def _liwan_unreconciled_count(self, company, day):
+        """The statement lines of ``company`` and its branches up to ``day`` that are not reconciled, in the caller's
+        environment: a fiscal or hard lock up to ``day`` needs none, so the lock routes and the year close both ask here."""
+        return self.search_count([
+            ('company_id', 'child_of', company.ids), ('is_reconciled', '=', False), ('date', '<=', day),
+            ('move_id.state', 'in', ('draft', 'posted')),
+        ])

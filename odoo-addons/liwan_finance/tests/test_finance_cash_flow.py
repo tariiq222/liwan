@@ -5,6 +5,13 @@ from odoo.tests import tagged
 
 from .oca_common import REPORTS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
+from odoo.addons.liwan_finance.models.cash_flow_report import (
+    CASH_TYPES,
+    FINANCING_TYPES,
+    INVESTING_TYPES,
+    OPERATING_TYPES,
+    PROFIT_GROUPS,
+)
 
 CASH_FLOW = f'{REPORTS}/cash-flow'
 YEAR = 'date_from=2026-01-01&date_to=2026-12-31'
@@ -53,6 +60,26 @@ class TestFinanceCashFlow(LiwanFinanceOcaCase):
         self.assertEqual(report['investing']['depreciation_reclass'], -depreciation[0]['amount'])
         self.assertEqual(report['difference'], 0)
         self.assertEqual(report['net_change'], 98000)
+
+    def test_every_account_type_is_classified_exactly_once(self):
+        types = [value for value, _label in self.env['account.account']._fields['account_type'].selection]
+        # The profit is read by group. Off-balance accounts meet only each other in an entry, so they never move cash.
+        elsewhere = [value for value in types if value.split('_')[0] in PROFIT_GROUPS or value == 'off_balance']
+        self.assertCountEqual([*CASH_TYPES, *OPERATING_TYPES, *INVESTING_TYPES, *FINANCING_TYPES, *elsewhere], types)
+
+    def test_a_movement_on_retained_earnings_is_financing_and_a_year_close_is_not(self):
+        retained = self.env['account.account'].with_company(self.company)._liwan_retained_earnings(self.company)
+        self.assertEqual(len(retained), 1)
+        self.entry('2026-04-01', [(retained.code, 3000, 0), ('101001', 0, 3000)])
+        report = self.report()
+        self.assertEqual(self.by_code(report['financing'])[retained.code], -3000)
+        self.assertEqual((report['net_change'], report['total_change'], report['difference']), (95000, 95000, 0))
+        # The close moves the result of 2025 to the same account: the statement of that year stays as it was.
+        year = 'date_from=2025-01-01&date_to=2025-12-31'
+        before = self.report(year)
+        self.assertEqual((before['operating']['net_income'], before['difference']), (5000, 0))
+        self.assertEqual(self.api('POST', '/api/v1/finance/fiscal-years/2025/close', json={}).status_code, 200)
+        self.assertEqual(self.report(year), before)
 
     def test_a_period_before_the_books_is_empty_and_a_later_one_starts_from_the_closing_cash(self):
         early = self.report('date_from=2024-01-01&date_to=2024-12-31')

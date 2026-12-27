@@ -62,8 +62,9 @@ def _dump_journals(company):
 
 
 def _dump_taxes(company):
+    """The taxes ``company`` can book with: its own and, in a branch, those of the chart it shares with its ancestors."""
     Tax = company.env['account.tax']
-    domain = [('company_id', '=', company.id)]
+    domain = Tax._check_company_domain(company)
     return {
         'sale_count': Tax.search_count([*domain, ('type_tax_use', '=', 'sale')]),
         'purchase_count': Tax.search_count([*domain, ('type_tax_use', '=', 'purchase')]),
@@ -74,20 +75,22 @@ def _dump_taxes(company):
     }
 
 
-def setup_blockers(setup):
-    """Stable codes of what still stops this company from invoicing, in the order a user fixes them."""
+def setup_blockers(setup, vat_registered):
+    """Stable codes of what still stops this company from invoicing, in the order a user fixes them.
+
+    The VAT number and the ZATCA link are duties of an establishment registered for VAT only."""
     missing = set(setup['company']['missing_fields'])
     blockers = []
     if not setup['taxes']['vat_15_present']:
         blockers.append('vat_15_tax_missing')
-    if 'vat' in missing:
+    if vat_registered and 'vat' in missing:
         blockers.append('company_vat_missing')
     if 'company_registry' in missing:
         blockers.append('company_registry_missing')
     if missing & set(ADDRESS_FIELDS):
         blockers.append('company_address_incomplete')
     zatca = setup['zatca']
-    if not zatca['onboarded']:
+    if vat_registered and not zatca['onboarded']:
         test_link = any(row['state'] == TEST_LINK for row in zatca['journals'])
         blockers.append('zatca_test_environment' if test_link else 'zatca_not_onboarded')
     return blockers
@@ -107,5 +110,5 @@ def dump_setup(company):
         'taxes': _dump_taxes(company),
         'zatca': dump_zatca_readiness(company),
     }
-    blockers = setup_blockers(setup)
+    blockers = setup_blockers(setup, company._liwan_vat_registered())
     return {**setup, 'ready': not blockers, 'blockers': blockers, 'warnings': setup_warnings()}

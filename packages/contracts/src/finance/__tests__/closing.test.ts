@@ -63,6 +63,12 @@ describe('finance closing contracts', () => {
     expect(FinanceClosingErrorCodeSchema.parse('draft_assets_in_period')).toBe('draft_assets_in_period')
   })
 
+  it('accepts the unreconciled bank lines blocker and its refusal code', () => {
+    const blocker = { code: 'unreconciled_bank_lines', message: 'reconcile the lines', details: { count: 1 } }
+    expect(FinanceClosingPreviewSchema.parse({ ...PREVIEW, blockers: [blocker] }).blockers).toEqual([blocker])
+    expect(FinanceClosingErrorCodeSchema.parse('unreconciled_bank_lines')).toBe('unreconciled_bank_lines')
+  })
+
   it('lists the closing refusals', () => {
     expect(FinanceClosingErrorCodeSchema.parse('already_closed')).toBe('already_closed')
     expect(FinanceClosingErrorCodeSchema.parse('year_not_ended')).toBe('year_not_ended')

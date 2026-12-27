@@ -688,9 +688,9 @@ nothing, so every reconciliation is asked for through a route.
 built from the posted journal items of the current company with the year-end closing entries left out. Cash is the
 accounts of type `asset_cash`. Operating is net income, the depreciation added back, and the change of receivables, prepayments,
 other current assets, payables, credit cards and other current liabilities; investing is the change of the fixed and
-non-current asset accounts less the depreciation (so only purchases and sales remain); financing is the change of equity and
-non-current liabilities. Each line is an account with its cash effect (positive when cash comes in), so it can be opened
-down to the entries. `difference` is the check against the change of the cash accounts: it is zero when every account kind
+non-current asset accounts less the depreciation (so only purchases and sales remain); financing is the change of equity,
+the retained earnings account included, and of non-current liabilities. Each line is an account with its cash effect
+(positive when cash comes in), so it can be opened down to the entries. `difference` is the check against the change of the cash accounts: it is zero when every account kind
 is classified, and a kind outside the three sections would show there, not be hidden. `basis` is `indirect` and `statutory`
 is always `false`: this is an accounting statement from the books, not a filed one; a Saudi accountant must review its
 classification before it is relied on. The direct method is not offered (it needs the payment-to-document chain that Odoo
@@ -847,6 +847,8 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
   ZATCA readiness, `ready` and stable `blockers` codes (`vat_15_tax_missing`,
   `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`, or
   `zatca_test_environment` in its place while a sales journal is linked to a ZATCA test environment that does not count).
+  `company_vat_missing` and the ZATCA codes block only an establishment registered for VAT. A branch's tax counts include the
+  taxes of the chart it shares with its ancestors.
   `warnings` (`zatca_test_documents_allowed`) never hold `ready` back.
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
   `account` installs, so stock loads the `sa` chart and its VAT taxes, and stock loads the root's chart
@@ -1101,7 +1103,8 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
 - `POST /fiscal-years/<year>/close` creates and posts ONE balanced entry dated the last day of the year in the
   company's first miscellaneous journal, then sets `fiscalyear_lock_date` to the year end. A year with no income
   or expense is only locked. Refusals (422), in this order: `already_closed`, `year_not_ended` (the year end is
-  not before today), `has_drafts` (`details.drafts`), `previous_year_open`, `account_not_closable`
+  not before today), `has_drafts` (`details.drafts`), `unreconciled_bank_lines` (`details.count`: the check of the lock dates,
+  bank statement lines up to the year end), `previous_year_open`, `account_not_closable`
   (`details.account_ids`: an archived account or one with a forced foreign currency holds a balance),
   `no_retained_earnings_account`, `no_general_journal`, and `period_locked` (a lock date, for example the hard
   lock, covers the year end). Closing lines carry no analytic distribution.

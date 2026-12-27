@@ -6,7 +6,8 @@ OPERATING_TYPES = (
     'asset_receivable', 'asset_current', 'asset_prepayments', 'liability_payable', 'liability_credit_card', 'liability_current',
 )
 INVESTING_TYPES = ('asset_fixed', 'asset_non_current')
-FINANCING_TYPES = ('equity', 'liability_non_current')
+FINANCING_TYPES = ('equity', 'equity_unaffected', 'liability_non_current')
+PROFIT_GROUPS = ('income', 'expense')
 DEPRECIATION_TYPE = 'expense_depreciation'
 
 
@@ -18,7 +19,9 @@ class LiwanFinanceCashFlow(models.AbstractModel):
     account add up to the change of the cash accounts. ``difference`` is that check (zero when every account kind is
     classified); an account kind outside the three sections would show up there instead of being hidden.
 
-    Year-end closing entries are left out of every figure: they only move the result to equity. The statement is a
+    Year-end closing entries are left out of every figure: they only move the result to equity, so what remains on the
+    retained-earnings account (``equity_unaffected``: dividends, opening balances) is financing and never the profit
+    counted again. Off-balance accounts are outside the statement: stock lets them meet only each other in an entry. It is a
     management and audit aid built from the books; it is not a filed statutory statement.
     """
     _name = 'liwan.finance.cash.flow'
@@ -62,7 +65,7 @@ class LiwanFinanceCashFlow(models.AbstractModel):
         opening = sum(self._liwan_position(company, day_before, CASH_TYPES).values())
         closing = sum(self._liwan_position(company, date_to, CASH_TYPES).values())
         profit = self._liwan_balances(company, [
-            ('date', '>=', date_from), ('date', '<=', date_to), ('account_id.internal_group', 'in', ('income', 'expense')),
+            ('date', '>=', date_from), ('date', '<=', date_to), ('account_id.internal_group', 'in', PROFIT_GROUPS),
         ])
         net_income = currency.round(-sum(profit.values()))
         depreciation = currency.round(sum(

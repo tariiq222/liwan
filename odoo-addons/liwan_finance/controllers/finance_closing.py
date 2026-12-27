@@ -137,6 +137,11 @@ def _blockers(company, plan):
     ])
     if drafts:
         blockers.append(('has_drafts', 'post or delete the draft entries of the year first', {'drafts': drafts}))
+    unreconciled = request.env['account.bank.statement.line']._liwan_unreconciled_count(company, plan['date_to'])
+    if unreconciled:
+        blockers.append((
+            'unreconciled_bank_lines', 'reconcile or delete the bank statement lines up to the year end first', {'count': unreconciled},
+        ))
     unposted = request.env['account.asset.line']._liwan_unposted_depreciation_count(company, plan['date_to'])
     if unposted:
         blockers.append(('unposted_depreciation', 'post the depreciation due in the year first', {'count': unposted}))

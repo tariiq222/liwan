@@ -136,10 +136,7 @@ def _require_no_unreconciled_lines(vals, company):
     field, lock = _lock_of(vals)
     if not lock:
         return
-    count = request.env['account.bank.statement.line'].search_count([
-        ('company_id', 'child_of', company.ids), ('is_reconciled', '=', False), ('date', '<=', lock),
-        ('move_id.state', 'in', ('draft', 'posted')),
-    ])
+    count = request.env['account.bank.statement.line']._liwan_unreconciled_count(company, lock)
     if count:
         raise ApiError(
             422, 'unreconciled_bank_lines', 'bank statement lines up to the lock date are not reconciled',
