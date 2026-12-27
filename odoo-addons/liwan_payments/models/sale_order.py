@@ -4,7 +4,7 @@ import logging
 from odoo import Command, api, fields, models
 from odoo.exceptions import LockError
 
-from .order_service import OPEN_STATES
+from .order_service import OPEN_STATES, OtherCurrency
 from .payer_service import (
     OPEN_CHECKOUT,
     awaiting_gateway,
@@ -157,10 +157,51 @@ class SaleOrder(models.Model):
         credit_notes = self.env['account.move'].search([('reversed_entry_id', 'in', invoices.ids), ('state', '=', 'posted')])
         return invoices, credit_notes
 
-    def _liwan_open_invoiced(self):
-        """What this order invoiced and has not credited yet."""
+    def _liwan_uncredited(self):
+        """``[(invoice, its credit notes, what they left of it in its own currency)]`` of the posted invoices of this order, the
+        newest first."""
         invoices, credit_notes = self._liwan_invoices_and_credit_notes()
-        return sum(invoices.mapped('amount_total')) - sum(credit_notes.mapped('amount_total'))
+        found = []
+        for invoice in invoices.sorted('id', reverse=True):
+            credited = credit_notes.filtered(lambda move, invoice=invoice: move.reversed_entry_id == invoice)
+            given_back = sum(self._liwan_converted(note, note.amount_total, invoice.currency_id) for note in credited)
+            found.append((invoice, credited, invoice.amount_total - given_back))
+        return found
+
+    def _liwan_converted(self, move, amount, currency):
+        """``amount`` of ``move`` in ``currency``, at the rate of its date: staff may post a document of this order in another one."""
+        date = move.invoice_date or fields.Date.context_today(self)
+        return move.currency_id._convert(amount, currency, move.company_id, date, round=False)
+
+    def _liwan_open_invoiced(self):
+        """What this order invoiced and has not credited yet, in its currency."""
+        return sum(self._liwan_converted(invoice, left, self.currency_id) for invoice, _credited, left in self._liwan_uncredited())
+
+    def _liwan_creditable(self):
+        """What a refund of this order may still credit: what it invoiced above what it keeps, once it is cancelled."""
+        self.ensure_one()
+        return max(self._liwan_open_invoiced() - self.liwan_retained_amount, 0.0) if self.state == 'cancel' else 0.0
+
+    def _liwan_open_credit_notes(self, refund):
+        """The posted credit notes of these orders the customer was not paid yet, the oldest first, but none in another currency
+        than ``refund`` and none linked to another refund that needs it: one that is still open, or that the ledger cannot match."""
+        notes = self.env['account.move'].union(*(order._liwan_invoices_and_credit_notes()[1] for order in self))
+        return notes.filtered(
+            lambda note: note.currency_id == refund.currency_id and note.currency_id.compare_amounts(note.amount_residual, 0.0) > 0
+            and not (note.transaction_ids - refund).filtered(
+                lambda other: other._liwan_lacks_entry() or other.payment_id._liwan_open_receivables(),
+            ),
+        ).sorted('id')
+
+    def _liwan_draft_credit_notes(self):
+        """The draft credit notes of the posted invoices of these orders that are not credited whole yet."""
+        invoices = self.env['account.move'].union(*(
+            invoice for order in self for invoice, _credited, left in order._liwan_uncredited()
+            if invoice.currency_id.compare_amounts(left, 0.0) > 0
+        ))
+        return self.env['account.move'].search([
+            ('reversed_entry_id', 'in', invoices.ids), ('move_type', '=', 'out_refund'), ('state', '=', 'draft'),
+        ])
 
     def _liwan_unpaid_invoices(self):
         """The posted customer invoices of this order that still owe something, the oldest first."""
@@ -202,11 +243,18 @@ class SaleOrder(models.Model):
         self.flush_recordset(['liwan_finish_revision'])
 
     def _liwan_receipts(self):
-        """The recorded payments of this order alone, the oldest first."""
-        self.ensure_one()
+        """The recorded payments of this order alone (of exactly these orders, for a payment of several), the oldest first."""
         return self.transaction_ids.filtered(
             lambda tx: tx._liwan_is_receipt() and tx.payment_id and tx.sale_order_ids == self,
         ).sorted('id')
+
+    def _liwan_recorded_refunds(self):
+        """The recorded refunds of the payments of these orders, the oldest first: a list, since the parts one gateway refund took
+        from several payments are one refund. They share its reference and its whole amount, which staff record once."""
+        parts = self.transaction_ids._liwan_done_refunds().filtered('payment_id').sorted('id')
+        return list(parts.grouped(
+            lambda tx: (tx.provider_reference, tx.liwan_refund_amount) if tx.liwan_refund_amount else tx.id,
+        ).values())
 
     def _liwan_invoices_receipts(self):
         """Extension point: whether each receipt of this order gets its invoice here, as those of an online order do."""
@@ -275,16 +323,19 @@ class SaleOrder(models.Model):
         """Draft credit notes for ``amount`` of what this cancelled order invoiced, newest invoice first.
 
         An invoice is reversed in full when the refund covers all of it, else by proportional lines.
+
+        :raise OtherCurrency: when ``amount`` reaches an invoice in another currency than the order: a person credits that one.
         """
         self.ensure_one()
         drafts = self.env['account.move']
-        invoices, credit_notes = self._liwan_invoices_and_credit_notes()
         left = amount
-        for invoice in invoices.sorted('id', reverse=True):
-            credited = credit_notes.filtered(lambda move, invoice=invoice: move.reversed_entry_id == invoice)
-            part = min(left, invoice.amount_total - sum(credited.mapped('amount_total')))
-            if self.currency_id.compare_amounts(part, 0.0) <= 0:
+        for invoice, credited, uncredited in self._liwan_uncredited():
+            if invoice.currency_id.compare_amounts(uncredited, 0.0) <= 0:
                 continue
+            if invoice.currency_id != self.currency_id:
+                message = 'an invoice to credit is in another currency than its order'
+                raise OtherCurrency(message)
+            part = min(left, uncredited)
             drafts |= invoice._liwan_reversal(part, credited)
             left -= part
             if self.currency_id.compare_amounts(left, 0.0) <= 0:

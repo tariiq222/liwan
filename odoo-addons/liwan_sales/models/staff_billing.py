@@ -54,12 +54,6 @@ class SaleOrder(models.Model):
         ])
         return (linked | reversals).sorted('id', reverse=True)
 
-    def _liwan_in_order_currency(self, move, amount):
-        """``amount`` of ``move`` in the currency of the order (an invoice may have been re-priced in another one)."""
-        return move.currency_id._convert(
-            amount, self.currency_id, self.company_id, move.invoice_date or fields.Date.context_today(self), round=False,
-        )
-
     def _liwan_invoice_figures(self, moves=None):
         """What this order invoiced, credited and holds in draft invoices, what is still to invoice and what was paid.
 
@@ -79,7 +73,9 @@ class SaleOrder(models.Model):
         posted = moves.filtered(lambda move: move.state == 'posted')
         invoices = posted.filtered(lambda move: move.move_type == 'out_invoice')
         credit_notes = posted - invoices
-        convert = self._liwan_in_order_currency
+
+        def convert(move, amount):
+            return self._liwan_converted(move, amount, self.currency_id)
         invoiced = sum(convert(move, move.amount_total) for move in invoices)
         credited = sum(convert(move, move.amount_total) for move in credit_notes)
         paid = sum(convert(move, move.amount_total - move.amount_residual) for move in invoices) - sum(
@@ -253,7 +249,7 @@ class LiwanSalesBilling(models.AbstractModel):
             if currency.compare_amounts(left, 0.0) <= 0:
                 break
             settled |= invoice
-            left = currency.round(left - min(order._liwan_in_order_currency(invoice, invoice.amount_residual), left))
+            left = currency.round(left - min(order._liwan_converted(invoice, invoice.amount_residual, currency), left))
         return settled, max(left, 0.0)
 
     @api.model

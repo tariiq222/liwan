@@ -194,7 +194,9 @@ class SaleOrder(models.Model):
         if not received:
             return
         subscription = self.liwan_subscription_id.with_env(received.env)._liwan_lock()
-        for transaction in received:
-            transaction._liwan_settle_own_refunds()
+        # Earlier refunds take back their money first, so only the money kept prepays; what a credit note still needs stays open.
+        order, service = self.with_env(received.env), self.env['liwan.payments.service']
+        for refund in order._liwan_recorded_refunds():
+            service._liwan_return_payments(order, refund, service._liwan_refund_to_credit(order, refund))
         received.payment_id.write({'liwan_subscription_id': subscription.id})
         subscription._liwan_receive_payment()
