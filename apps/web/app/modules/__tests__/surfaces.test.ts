@@ -94,12 +94,13 @@ describe('manifest core counts', () => {
     // sidebar's core row and the phone tab bar (meetings moved out of the core row on 2026-11-25).
     expect(coreCounts().map(entry => entry.id).sort()).toEqual(['chat', 'tasks'])
     for (const entry of coreCounts()) {
-      expect(typeof entry.count).toBe('function')
+      expect(typeof entry.load).toBe('function')
+      expect(typeof entry.select).toBe('function')
       expect(entry.to).toMatch(/^\//)
     }
   })
   it('finds a count a newer application registers', () => {
-    const entry = { id: 'sales', capability: 'sales.read', to: '/sales', queryKey: ['sales', 'badge'] as const, count: async () => 0 }
+    const entry = { id: 'sales', capability: 'sales.read', to: '/sales', queryKey: ['sales', 'badge'] as const, load: async () => ({ open: 0 }), select: (response: unknown) => (response as { open: number }).open }
     withManifests([...activeManifests(), { ...sales, coreCount: entry }], () => {
       expect(coreCounts()).toContain(entry)
     })

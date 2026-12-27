@@ -12,7 +12,8 @@ const props = defineProps<{ report: FinanceZakatBase }>()
 const { t, d } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
-const canReview = computed(() => can('finance.zakat.review'))
+const hasReviewCapability = computed(() => can('finance.zakat.review'))
+const canReview = computed(() => hasReviewCapability.value && props.report.target_move === 'posted')
 const review = useReviewZakat()
 const opening = ref(false)
 const draft = reactive({ credential: '', note: '' })
@@ -20,7 +21,7 @@ const error = ref('')
 const TONES = { management_information: 'warning', reviewed: 'success', review_stale: 'warning' } as const
 
 async function submit() {
-  if (!hydrated.value || review.isPending.value || draft.credential.trim() === '') return
+  if (!canReview.value || !hydrated.value || review.isPending.value || draft.credential.trim() === '') return
   error.value = ''
   try {
     await review.mutateAsync({ date_to: props.report.date_to, credential: draft.credential.trim(), ...(draft.note.trim() ? { note: draft.note.trim() } : {}) })
@@ -45,6 +46,7 @@ async function submit() {
     </p>
     <UAlert v-if="report.status === 'review_stale'" role="alert" color="warning" variant="subtle" :title="t('financeReports.zakat.staleTitle')" :description="t('financeReports.zakat.staleHint')" />
     <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
+    <p v-if="hasReviewCapability && report.target_move !== 'posted'" class="text-sm text-muted">{{ t('financeReports.zakat.reviewPostedOnly') }}</p>
     <template v-if="canReview">
       <UButton v-if="!opening" color="neutral" variant="outline" icon="i-lucide-badge-check" class="w-fit" :disabled="!hydrated" :label="t('financeReports.zakat.review')" data-testid="finance-zakat-review-open" @click="opening = true" />
       <UForm v-else novalidate :state="draft" class="liwan-form rounded-card border border-default p-(--liwan-card-pad-dense)" method="post" data-testid="finance-zakat-review-form" @submit="submit">

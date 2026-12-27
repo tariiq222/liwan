@@ -154,7 +154,7 @@ async function withdraw(leave: HrLeave) {
     withdrawing.value = null
   } catch (cause) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 ? t('hr.leave.cancellationConflict') : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) { cancelling.value = null; refusing.value = null; await requests.refetch() }
+    if (cause instanceof ApiError && cause.status === 409) { withdrawing.value = null; await requests.refetch() }
   }
 }
 function rowActions(leave: HrLeave) {
