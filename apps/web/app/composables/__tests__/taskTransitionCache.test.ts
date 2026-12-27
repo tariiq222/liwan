@@ -268,6 +268,76 @@ it.each(['patch first', 'transition first'])('reconciles overlapping PATCH and t
 })
 
 const stateEvent = () => ({ id: 1, event: 'updated', source: 'write', updated_at: detail().updated_at, changed_fields: ['state', 'date_last_stage_update'] })
+it.each([
+  { order: 'refusal first', failedRead: false }, { order: 'transition first', failedRead: false },
+  { order: 'refusal first', failedRead: true }, { order: 'transition first', failedRead: true },
+])('rolls back a rejected name while retaining confirmed state ($order, failed read=$failedRead)', async ({ order, failedRead }) => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress', updated_at: '2026-12-26T00:00:00.000000Z' }))
+  if (failedRead) {
+    const options = { staleTime: Infinity, retry: false, queryFn: async () => { throw new Error('offline') } }
+    stops.push(new QueryObserver(state.qc, { ...options, queryKey: key }).subscribe(() => {}))
+    stops.push(new QueryObserver(state.qc, { ...options, queryKey: taskKeys.detail(1) }).subscribe(() => {}))
+  }
+  useUpdateTask(); const update = state.mutation, input = { id: 1, patch: { name: 'Rejected' } }, edit = await update.onMutate(input)
+  const m = transition(), ctx = await begin(m)
+  const refuse = () => { const error = new Error('refused'); update.onError(error, input, edit); update.onSettled(undefined, error, input, edit) }
+  if (order === 'refusal first') refuse()
+  await succeed(m, ctx)
+  if (order === 'transition first') refuse()
+  expect(state.qc.getQueryData(key).pages[0].items[0]).toMatchObject({ name: 'Task', state: 'changes_requested' })
+  expect(state.qc.getQueryData(taskKeys.detail(1))).toMatchObject({ name: 'Task', state: 'changes_requested' })
+})
+it('keeps an accepted overlapping priority when another layer is refused without active readers', async () => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress', updated_at: '2026-12-26T00:00:00.000000Z' }))
+  useUpdateTask(); const update = state.mutation
+  const name = { id: 1, patch: { name: 'Rejected' } }, priority = { id: 1, patch: { priority: '2' } }
+  const rejected = await update.onMutate(name), accepted = await update.onMutate(priority)
+  const m = transition(), ctx = await begin(m)
+  await succeed(m, ctx)
+  const response = detail({ priority: '2', state: 'in_progress' })
+  update.onSuccess(response, priority, accepted); update.onSettled(response, null, priority, accepted)
+  const error = new Error('refused')
+  update.onError(error, name, rejected); update.onSettled(undefined, error, name, rejected)
+  expect(state.qc.getQueryData(key).pages[0].items[0]).toMatchObject({ name: 'Task', priority: '2', state: 'changes_requested' })
+  expect(state.qc.getQueryData(taskKeys.detail(1))).toMatchObject({ name: 'Task', priority: '2', state: 'changes_requested' })
+})
+it('retains a newer remote name and state when an overlapping local edit is refused', async () => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress' }))
+  useUpdateTask(); const update = state.mutation, input = { id: 1, patch: { name: 'Rejected' } }, edit = await update.onMutate(input)
+  const m = transition(), ctx = await begin(m)
+  const remote = detail({ name: 'Remote', state: 'approved', updated_at: '2026-12-28T00:00:00.000001Z' })
+  state.qc.setQueryData(taskKeys.detail(1), remote)
+  state.qc.setQueryData(key, { pages: [{ items: [{ ...row, name: 'Remote', state: 'approved' }], total: 1 }], pageParams: [0] })
+  await succeed(m, ctx)
+  const error = new Error('refused'); update.onError(error, input, edit); update.onSettled(undefined, error, input, edit)
+  expect(state.qc.getQueryData(taskKeys.detail(1))).toEqual(remote)
+  expect(state.qc.getQueryData(key).pages[0].items[0]).toMatchObject({ name: 'Remote', state: 'approved' })
+})
+it('publishes accepted content fields that have no optimistic list representation', async () => {
+  seed(); state.qc.setQueryData(taskKeys.detail(1), detail({ state: 'in_progress' }))
+  useUpdateTask(); const update = state.mutation, input = { id: 1, patch: { description: 'Accepted content' } }, edit = await update.onMutate(input)
+  const m = transition(), ctx = await begin(m)
+  await succeed(m, ctx)
+  const response = detail({ description_excerpt: 'Accepted content', description_html: '<p>Accepted content</p>' })
+  update.onSuccess(response, input, edit); update.onSettled(response, null, input, edit)
+  expect(state.qc.getQueryData(key).pages[0].items[0].description_excerpt).toBe('Accepted content')
+  expect(state.qc.getQueryData(taskKeys.detail(1)).description_html).toBe('<p>Accepted content</p>')
+})
+it('settles the transition immediately while its summary and precise acknowledgement finish in the background', async () => {
+  seed(); const summary = taskKeys.summary({ closed: false })
+  state.qc.setQueryData(summary, { total: 50, open: 50, overdue: 0, done: 0 })
+  let release!: (value: unknown) => void
+  stops.push(new QueryObserver(state.qc, { queryKey: summary, staleTime: Infinity,
+    queryFn: () => new Promise(resolve => { release = resolve }) }).subscribe(() => {}))
+  const m = transition(), ctx = await begin(m)
+  expect(m.onSuccess(detail(), variables, ctx)).toBeUndefined()
+  m.onSettled(detail(), null, variables, ctx)
+  let reconciled = false
+  const event = reconcileTaskWriteEvent(state.qc, stateEvent()).then(value => { reconciled = true; return value })
+  await Promise.resolve(); expect(reconciled).toBe(false)
+  release({ total: 50, open: 50, overdue: 0, done: 0 })
+  await expect(event).resolves.toBe(true)
+})
 it.each(['before', 'after'])('acknowledges only the reconciled exact state write event arriving %s the response', async when => {
   seed(undefined, row, 3)
   const m = transition(), ctx = await begin(m)
