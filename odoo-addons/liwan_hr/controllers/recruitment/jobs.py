@@ -21,22 +21,26 @@ from odoo.addons.liwan_hr.serializers.recruitment.job import (
 ACTIVE_VALUES = ('true', 'false', 'all')
 
 
-def _ongoing_applicants(job):
-    """The number the job card shows: ongoing applicants of this company, counted by LiwanOS
-    because the stock `application_count` is group-gated and ignores the company."""
-    return request.env['hr.applicant'].search_count([
-        ('job_id', '=', job.id),
+def _ongoing_applicant_counts(jobs):
+    """Caller-visible ongoing applicants by job; the stock count is group-gated and ignores company."""
+    if not jobs:
+        return {}
+    groups = request.env['hr.applicant']._read_group([
+        ('job_id', 'in', jobs.ids),
         ('company_id', 'in', request.env.companies.ids),
         ('active', '=', True),
         ('date_closed', '=', False),
         ('refuse_reason_id', '=', False),
-    ])
+    ], ['job_id'], ['__count'])
+    return {job.id: count for job, count in groups}
 
 
-def _dump_job(job):
+def _dump_job(job, application_count=None):
     """The job shape with the department reference only for a caller who may read departments."""
+    if application_count is None:
+        application_count = _ongoing_applicant_counts(job).get(job.id, 0)
     return dump_job(
-        job, _ongoing_applicants(job), include_department=can('hr.departments.read', job),
+        job, application_count, include_department=can('hr.departments.read', job),
     )
 
 
@@ -73,8 +77,9 @@ class HrRecruitmentJobController(http.Controller):
         if active == 'false':
             domain.append(('active', '=', False))
         jobs = Job.search(domain, order='name, id', limit=limit, offset=offset)
+        counts = _ongoing_applicant_counts(jobs)
         return {
-            'items': [_dump_job(job) for job in jobs],
+            'items': [_dump_job(job, counts.get(job.id, 0)) for job in jobs],
             'total': Job.search_count(domain),
         }
 

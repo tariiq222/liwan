@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from odoo import Command, fields
 from odoo.exceptions import LockError, UserError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import (
@@ -68,6 +68,51 @@ class TestOnlineOrders(LiwanOrderCase):
         self.assertTrue(self.env['ir.config_parameter'].sudo().get_param('sale.async_emails'))
         staff_order = self.env['sale.order'].create({'partner_id': self.customer.id})
         self.assertEqual(staff_order.access_url, f'/my/orders/{staff_order.id}')
+
+    def test_an_online_order_is_nobodys_even_when_its_customer_has_an_owner(self):
+        owner = new_test_user(self.env, login='orders_owner', groups='liwan_core.group_employee')
+        house = self.env['res.partner'].create({'name': 'Owned house', 'is_company': True, 'user_id': owner.id})
+        contact = self.env['res.partner'].create({'name': 'Its contact', 'parent_id': house.id})
+        contact.user_id = False
+        self.customer.user_id = owner
+        for partner in (self.customer, house, contact):
+            with self.subTest(partner=partner.name):
+                order = self.env['liwan.payments.service']._liwan_new_order(self.env.company, partner)
+                self.assertFalse(order.user_id)
+        paid = self.online_order()
+        self.pay(paid, 115.0)
+        self.assertTrue(paid.invoice_ids)
+        self.assertFalse(paid.user_id | paid.invoice_ids.invoice_user_id)
+
+    def test_only_the_salesperson_of_an_order_gets_its_upsell_activity(self):
+        owner, seller = (
+            new_test_user(self.env, login=login, groups='liwan_core.group_employee,sales_team.group_sale_salesman')
+            for login in ('upsell_owner', 'upsell_seller')
+        )
+        self.customer.user_id = owner
+        for salesperson in (self.env['res.users'], seller):
+            with self.subTest(salesperson=salesperson.login):
+                order = self.online_order()
+                order.user_id = salesperson
+                self.pay(order, 115.0)
+                # A service is delivered by hand (stock ``service_type`` manual), so no stock or timesheet addon is needed.
+                order.order_line.qty_delivered = 2
+                self.assertEqual(order.invoice_status, 'upselling')
+                self.assertEqual(order.activity_ids.user_id, salesperson)
+                self.assertNotIn(owner.partner_id, order.message_partner_ids)
+
+    def test_a_credit_note_made_of_a_negative_final_invoice_is_never_the_customer_owners(self):
+        self.customer.user_id = new_test_user(self.env, login='credited_owner', groups='liwan_core.group_employee')
+        seller = new_test_user(self.env, login='credited_seller', groups='sales_team.group_sale_salesman')
+        for salesperson, expected in ((self.env['res.users'], self.env.user), (seller, seller)):
+            with self.subTest(salesperson=salesperson.login):
+                order = self.online_order(quantity=2)
+                order.user_id = salesperson
+                self.pay(order, 230.0)
+                order.order_line.product_uom_qty = 1
+                credit_note = order._create_invoices(final=True)
+                self.assertEqual((credit_note.move_type, credit_note.amount_total), ('out_refund', 115.0))
+                self.assertEqual(credit_note.invoice_user_id, expected)
 
     def test_the_payer_sees_and_starts_an_online_order_like_an_invoice(self):
         order = self.online_order()

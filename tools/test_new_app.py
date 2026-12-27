@@ -357,7 +357,7 @@ class TestNewApp(unittest.TestCase):
         code, out, err = run(self.root, *ARGS)
         self.assertEqual(code, 0, err)
         self.assertIn('current release catalog was edited in place', out)
-        self.assertIn('platform_vN.json', out)
+        self.assertIn('provisioning reserved under an earlier catalog version', out)
 
     def test_existing_page_or_contracts_entry_blocks_the_id(self):
         (self.root / 'apps/web/app/pages/zzprobe.vue').write_text('<template><div /></template>\n', encoding='utf-8')
