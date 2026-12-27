@@ -83,12 +83,14 @@ class TestTasksAiPreview(LiwanTasksCase):
         self.assertGreater(len(tokenized), PREVIEW_TEXT_LIMIT)
 
     def test_no_card_to_complete_a_closed_or_archived_task(self):
+        service = self.env['liwan.my.task.service'].with_user(self.alice)
         done = self.make_personal_task(self.alice, name='Already done')
-        done.state = '1_done'
+        service._transition(done, 'done')
         cancelled = self.make_personal_task(self.alice, name='Cancelled one')
-        cancelled.state = '1_canceled'
+        service._transition(cancelled, 'cancel')
         archived = self.make_personal_task(self.alice, name='Archived one')
-        archived.active = False
+        service._transition(archived, 'done')
+        service._archive(archived, archive=True)
         for task in (done, cancelled, archived):
             with self.assertRaises(ApiError, msg=task.name) as refused:
                 self._complete_card(task.id)
