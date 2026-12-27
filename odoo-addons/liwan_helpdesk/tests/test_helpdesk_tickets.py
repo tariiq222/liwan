@@ -851,18 +851,21 @@ class BranchTicketScopeTest(LiwanApiCase):
         """An agent of the branch alone gets the types of its ticket; a requester there gets none, whatever its parent role."""
         self.env['helpdesk.ticket.type'].create({'name': 'Scope incident'})
         requester = self._member('scope_branch_requester', self.root, [self.root, self.branch],
-                                 {self.root: 'liwan_helpdesk.role_helpdesk_supervisor'})
+                                 {self.root: 'liwan_helpdesk.role_helpdesk_supervisor',
+                                  self.branch: 'liwan_core.role_employee'})
         ticket = self._branch_ticket(liwan_requester_user_id=requester.id)
         for user, offered in ((self.agent, True), (requester, False)):
-            self.sign_in(user, self.root)
-            response = self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={ticket.id}')
-            self.assertEqual(response.status_code, 200, '%s: %s' % (user.login, response.text))
-            names = [row['name'] for row in response.json()['types']]
-            self.assertEqual('Scope incident' in names, offered, user.login)
+            with self.subTest(user=user.login):
+                self.sign_in(user, self.root)
+                response = self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={ticket.id}')
+                self.assertEqual(response.status_code, 200, response.text)
+                names = [row['name'] for row in response.json()['types']]
+                self.assertEqual('Scope incident' in names, offered)
 
     def test_an_employee_gets_no_reference_of_a_colleagues_ticket(self):
         """The ticket lookup is the desk's visibility: another employee's request is the 404 of a missing one."""
-        employee = self._member('scope_branch_employee', self.branch, [self.branch], {})
+        employee = self._member('scope_branch_employee', self.branch, [self.branch],
+                                {self.branch: 'liwan_core.role_employee'})
         ticket = self._branch_ticket(liwan_requester_user_id=self.colleague.id)
         own = self._branch_ticket(liwan_requester_user_id=employee.id)
         self.sign_in(employee, self.branch)
