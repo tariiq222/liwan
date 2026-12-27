@@ -484,17 +484,7 @@ export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
 
 const MIN_SERVICE_KEY_LENGTH = 32
 
-/** Signed claim of the visitor's address for one control-plane invitation call. Empty when the edge supplied no valid
- * address or the signing key is not configured, so the control plane falls back to the socket address as before. */
-export function invitationClientHeaders(event: H3Event, config: Pick<CustomerConfig, 'customerCommercialIssuer' | 'customerCommercialServiceKey'>, target: URL): Record<string, string> {
-  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
-  const { customerCommercialIssuer: issuer, customerCommercialServiceKey: key } = config
-  if (!ip || !isIP(ip) || !issuer || !key || Buffer.byteLength(key) < MIN_SERVICE_KEY_LENGTH) return {}
-  const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: `liwan-invitation-client:${ip}\n`, actor: 'anonymous', anonymous: true, issuer, key })
-  return { ...signed, [CLIENT_ADDRESS_HEADER]: ip }
-}
-
-/** Signed headers for the public accept call: the tenant this host is bound to and the visitor's address under one signature.
+/** Signed headers for the public accept and workspace-bound pre-check calls: the tenant this host is bound to and the visitor's address under one signature.
  *  The tenant comes from the host binding, never from the browser; the address comes from the edge (deploy/shared/Caddyfile,
  *  the dedicated edge). The control plane refuses the accept without both, so a missing one stops here. */
 export function invitationAcceptHeaders(event: H3Event, config: CustomerConfig, target: URL): Record<string, string> {
