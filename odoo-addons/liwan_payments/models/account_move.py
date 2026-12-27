@@ -289,24 +289,15 @@ class AccountMove(models.Model):
 
     def _liwan_credited_line_values(self, booked, share, line_count):
         """The values of the credit note line that gives back ``share`` of ``booked``: as much of its quantity (stock books the cost of the
-        goods by it), the unit price that makes the amount with the taxes it includes, and the amounts themselves.
-
-        The price has the fewest decimals that do. A line without a tax has no other amount than its price makes, so the
-        ``line_count`` lines of the note may not miss by a cent together either."""
+        goods by it), its unit price (``_liwan_credited_price``), and the amounts themselves."""
         base_line, untaxed = booked.base_line, share[None]
         digits = self.env['decimal.precision'].precision_get('Product Unit')
         quantity = float_round(booked.quantity * sum(share.values()) / booked.total, precision_digits=digits)
         if quantity * base_line['quantity'] <= 0:
             quantity = copysign(10 ** -digits, base_line['quantity'])
         taxes_data = [data for data in base_line['tax_details']['taxes_data'] if not data['is_reverse_charge']]
-        priced = untaxed + sum(share[data['tax'].id] for data in taxes_data if data['tax'].price_include)
-        units = quantity * (1 - base_line['discount'] / 100)
-        price = priced / units if units else base_line['price_unit']
-        for price_digits in range(self.env['decimal.precision'].precision_get('Product Price'), MAX_PRICE_DIGITS):
-            rounded = float_round(price, precision_digits=price_digits)
-            if abs(rounded * units - price * units) < self.currency_id.rounding / 2 / (line_count + 1):
-                price = rounded
-                break
+        included = sum(share[data['tax'].id] for data in taxes_data if data['tax'].price_include)
+        price = self._liwan_credited_price(base_line, quantity, untaxed, included, line_count)
         fixed = {
             str(data['tax'].id): {
                 'tax_amount_currency': share[data['tax'].id],
@@ -322,6 +313,37 @@ class AccountMove(models.Model):
                 'manual_total_excluded_currency': untaxed, 'manual_total_excluded': None, 'manual_tax_amounts': fixed,
             }),
         }
+
+    def _liwan_credited_price(self, base_line, quantity, untaxed, included, line_count):
+        """The unit price of the credit note line that gives ``quantity`` of ``base_line`` back for ``untaxed`` and the taxes its price
+        ``included``.
+
+        The electronic document takes the amount without taxes from the price again, and states a difference to ``untaxed`` as a discount
+        or a charge. Where a cent of the rounded taxes would make one, the price is made from ``untaxed`` alone and may miss the line.
+
+        The price has the fewest decimals that do. A line without a tax has no other amount than its price makes, so the
+        ``line_count`` lines of the note may not miss by a cent together either."""
+        units = quantity * (1 - base_line['discount'] / 100)
+        if not units:
+            return base_line['price_unit']
+
+        def computed(**values):
+            line = {**base_line, 'quantity': quantity, **values}
+            self.env['account.tax']._add_tax_details_in_base_line(line, self.company_id)
+            return line['tax_details']
+
+        def price_of(amount):
+            for price_digits in range(self.env['decimal.precision'].precision_get('Product Price'), MAX_PRICE_DIGITS):
+                rounded = float_round(amount / units, precision_digits=price_digits)
+                if abs(rounded * units - amount) < self.currency_id.rounding / 2 / (line_count + 1):
+                    return rounded
+            return amount / units
+
+        price = price_of(untaxed + included)
+        if self.currency_id.compare_amounts(computed(price_unit=price)['raw_total_excluded_currency'], untaxed) == 0:
+            return price
+        taxes_data = computed(price_unit=untaxed / quantity, discount=0.0, special_mode='total_excluded')['taxes_data']
+        return price_of(untaxed + sum(data['raw_tax_amount_currency'] for data in taxes_data if data['tax'].price_include))
 
     def _liwan_reversal_values(self):
         """The values of this invoice's credit note: its reference and, under the Saudi localization, its ZATCA reason."""

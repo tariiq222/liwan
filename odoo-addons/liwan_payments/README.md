@@ -712,13 +712,18 @@ it away while the deposit it freed is credited.
 
 #### What a partial credit note states
 
-`account.move._liwan_reversal` makes a note for exactly the amount given back. The lines share it by what is left of each: a line of
-an earlier note, also one staff wrote in Finance, is taken off the nearest invoice line of the same taxes. A negative line that lowers the note puts
-its amount back there, so the lines left add up to what is left of the invoice at each tax. The note that credits the rest of an invoice takes what is left of every line: its quantity, its amount and its tax. The amounts are fixed on the lines in `extra_tax_data`, as stock fixes those of a deposit invoice, because no price reaches every total: with a tax of 15% about
-one cent total in eight does not exist. Each tax is rounded once from its share of the total, as stock rounds a tax included in the
-price, so it is within a cent of its base times its rate; the last note of an invoice also takes the roundings of those before it. The total
-and each tax are exact; cents may move between lines of the same taxes. A line gives back its share of the quantity, at least the
-smallest one, at the price that makes its amount, so the price of a note may differ from the one of the invoice.
+`account.move._liwan_reversal` makes a note for exactly the amount given back. The lines share it by what is left of each: a line
+of an earlier note, also one staff wrote in Finance, is taken off the nearest invoice line of the same taxes. A negative line that
+lowers the note puts its amount back there, so the lines left add up to what is left of the invoice at each tax. The note that
+credits the rest of an invoice takes what is left of every line: its quantity, its amount and its tax. The amounts are fixed on
+the lines in `extra_tax_data`, as stock fixes those of a deposit invoice, because no price reaches every total: with a tax of 15%
+about one cent total in eight does not exist. Each tax is rounded once from its share of the total, as stock rounds a tax included
+in the price, so it is within a cent of its base times its rate; the last note of an invoice also takes the roundings of those
+before it. The total and each tax are exact; cents may move between lines of the same taxes. A line gives back its share of the
+quantity, at least the smallest one, at the price that makes its amount, so the price of a note may differ from the one of the
+invoice. The ZATCA document takes the amount without taxes from that price again and would state a missing cent as a discount or a
+charge. Where the price includes the tax and would do that, it is another one: it may miss its line by a cent or two, or by a few
+where a fixed tax is included, while totals and taxes stay exact.
 
 A partial note of a final invoice that deducts a deposit credits the sold lines alone, and the last note gives the whole deduction back.
 The ZATCA document states a deposit whole or not at all, so its payable amount is then the total of the note in both.

@@ -349,8 +349,27 @@ class TestStaffRefundOfAPaidInvoice(StaffRefundCase):
         self.cancel(order)
         refund = self.refund(order, 100.0, 'LESS-1')
         self.assert_books(order, refund, [(40.0, 0.0, 'posted', 'SAR'), (60.0, 0.0, 'posted', 'SAR')], [])
-        rest = (self.notes(order) - by_hand).invoice_line_ids
-        self.assertEqual((rest.quantity, rest.price_unit), (0.4, 100.0))
+        rest = self.notes(order) - by_hand
+        # 13.04 less the 7.83 of their note leave 5.21 of VAT, a cent less than 40 hold: 0.4 x 100.00 would state a charge of that cent.
+        self.assertEqual((rest.amount_tax, rest.invoice_line_ids.quantity, rest.invoice_line_ids.price_unit), (5.21, 0.4, 100.02))
+        self.assert_no_line_allowance(rest)
+
+    def assert_no_line_allowance(self, note):
+        document = self.env['account.edi.xml.ubl_21.zatca']._get_invoice_node({'invoice': note})
+        self.assertEqual([line['cac:AllowanceCharge'] for line in document['cac:InvoiceLine']], [[]] * len(note.invoice_line_ids))
+
+    def test_the_electronic_document_of_a_partial_note_states_no_discount(self):
+        self.allow_partial_refunds()
+        for amount in (35.0, 60.0, 85.0):
+            with self.subTest(amount=amount):
+                order = self.confirm(self.staff_order(percent=1.0))
+                self.billed(order)
+                self.captured(order, 100.0)
+                self.cancel(order)
+                self.refund(order, amount, f'PART-OF-A-LINE-{amount}')
+                note = self.notes(order)
+                self.assertEqual((note.amount_total, note.state), (amount, 'posted'))
+                self.assert_no_line_allowance(note)
 
 
 @tagged('post_install', '-at_install', 'liwan')

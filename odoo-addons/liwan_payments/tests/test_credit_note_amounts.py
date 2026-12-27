@@ -103,6 +103,38 @@ class TestCreditNoteAmounts(LiwanPayerCase):
                         self.tax_rounding = 3 * TAX_ROUNDING + 0.005 * len(lines)
                         self.assert_given_back(invoice, self.credit(invoice, 50.0, 6.67))
 
+    def test_no_price_that_includes_a_tax_makes_a_discount_that_was_not_given(self):
+        """Stock's electronic document states what its engine gets from the price beyond the fixed amount without taxes as a discount or a
+        charge of the line: nothing, but the discount of the line itself."""
+        included, *_same = self.taxes['included']
+        excluded, *_same = self.taxes['excluded']
+        fixed = included.copy({'name': 'Fixed, included', 'amount_type': 'fixed', 'amount': 5.0})
+        random = Random(20261228)
+        kinds = (included, included | excluded, fixed, fixed | included)
+        for case in range(12):
+            lines = [
+                (random.randint(1, 3), random.randint(1000, 40000) / 100, random.choice((0.0, 12.5)), kinds[case % len(kinds)])
+                for _line in range(random.randint(1, 3))
+            ]
+            invoice = self.posted(lines)
+            part = invoice.currency_id.round(invoice.amount_total * random.uniform(0.1, 0.9))
+            notes = invoice.browse()
+            for amount in (part, invoice.currency_id.round(invoice.amount_total - part)):
+                note = invoice._liwan_reversal(amount, notes)
+                notes |= note
+                self.assertAlmostEqual(note.amount_total, amount)
+                for booked in note._liwan_booked_lines():
+                    line, details = booked.base_line['record'], booked.base_line['tax_details']
+                    with self.subTest(case=case, amount=amount, line=(line.quantity, line.price_unit, line.discount, line.tax_ids.mapped('name'))):
+                        self.assertEqual(invoice.currency_id.compare_amounts(details['raw_total_excluded_currency'], details['total_excluded_currency']), 0)
+
+    def test_a_price_that_includes_the_tax_stays_where_it_makes_the_amount(self):
+        included, *_same = self.taxes['included']
+        invoice = self.posted([(1, 100.0, 0.0, included)])
+        for amount, quantity, price in ((40.0, 0.4, 100.0), (90.0, 0.9, 100.0), (35.0, 0.35, 100.02)):
+            line = invoice._liwan_reversal(amount, invoice.browse()).invoice_line_ids
+            self.assertEqual((line.price_total, line.quantity, line.price_unit), (amount, quantity, price))
+
     def test_a_first_note_is_as_close_to_its_rate_as_a_price_that_includes_the_tax(self):
         self.tax_rounding = TAX_ROUNDING
         excluded, *_same = self.taxes['excluded']
