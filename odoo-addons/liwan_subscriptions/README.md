@@ -135,6 +135,8 @@ snapshot carry it for every line.
   is written, for each line that gets another list with keys in it, and refuses it (422 `invalid` on `lines`). An extension that knows
   the feature registry overrides it on `liwan.subscription` without `super()`: it raises for a list it does not accept and returns
   for one it does.
+- The `19.0.1.6.0` migration raises once the revision of every subscription, ended ones included, because every line of the snapshot
+  gained `options`. It emits no event, as the `19.0.1.5.0` one below, and the `updated_since` pull brings the snapshots to a receiver.
 
 ## The workspace to be founded
 
