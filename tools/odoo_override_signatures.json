@@ -2380,7 +2380,28 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 54,
+      "line": 48,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_compute_invoice_default_sale_person",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 812,
+          "class": "AccountMove",
+          "decorators": [
+            "api.depends('move_type', 'partner_id')"
+          ],
+          "params": "self",
+          "body_sha256": "2d3f38e85f22347b"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/account_move.py",
+      "line": 66,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -3071,6 +3092,25 @@
       "line": 299,
       "class": "SaleOrder",
       "model": "sale.order",
+      "method": "_create_upsell_activity",
+      "stock": [
+        {
+          "module": "sale",
+          "file": "addons/sale/models/sale_order.py",
+          "line": 1981,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "ee416cf0eedd6ade"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/sale_order.py",
+      "line": 304,
+      "class": "SaleOrder",
+      "model": "sale.order",
       "method": "_action_cancel",
       "stock": [
         {
@@ -3668,7 +3708,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 186,
+      "line": 192,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_get_order_lines_to_report",
@@ -3687,7 +3727,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 308,
+      "line": 314,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",
