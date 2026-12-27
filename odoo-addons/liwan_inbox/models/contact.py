@@ -14,13 +14,13 @@ class LiwanInboxContact(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)
-    name = fields.Char(required=True)
-    phone = fields.Char()
+    name = fields.Char(required=True, index='trigram')
+    phone = fields.Char(index='trigram')
     email = fields.Char()
     identity_ids = fields.One2many('liwan.inbox.contact.identity', 'contact_id')
     conversation_ids = fields.One2many('liwan.inbox.conversation', 'contact_id')
     # The customer (a liwan_customers party) this contact is, linked the first time an action needs one.
-    partner_id = fields.Many2one('res.partner', ondelete='set null')
+    partner_id = fields.Many2one('res.partner', index='btree_not_null', ondelete='set null')
 
     @api.model
     def _liwan_phone_from_address(self, address):

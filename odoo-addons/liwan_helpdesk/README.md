@@ -183,12 +183,17 @@ without a session: `POST /api/v1/integration/helpdesk/tickets`. The key is the w
   the intake does not need either), `next_step` the request type's text in English when the first tag of
   `Accept-Language` is `en` (or `en-*`), else Arabic.
 - **Refusals.** A wrong, disabled or rotated key, the application off, an archived intake or one of another company,
-  and a key whose customer is archived are the same 404 as every integration refusal. Validation runs after those.
+  and a key whose customer is archived, moved to another
+  company or no longer registered are the same 404 as every integration refusal. Validation runs after those.
 - **Machine identity access** (`security/`): it creates tickets and SLA rows and reads back only the tickets it created
   (record rule on `create_uid`), reads the intake, request type, settings, team, category, stage, SLA policy, the
-  ticket sequence code (the company's and the engine's company-less one, so a number is never `/`) and the contacts of
-  its company, and has no write or delete on anything. No `sudo()`.
-  `liwan_integrations_sa`'s key managers read the intake list to bind a key.
+  ticket sequence code (the company's and the engine's company-less one, so a number is never `/`), and has no write or
+  delete on anything. Of the contacts it reads one: the customer its key names, while it is an active registered
+  customer (`liwan_customers`) of the key's company or a shared one. No other contact of the same company is found.
+  No `sudo()`.
+  `liwan_integrations_sa`'s key managers read the intake list to bind a key, and choose its customer from that same set.
+  One rule decides it, `_liwan_key_customer_domain`: for the list, the create route, the key's own constraint and every
+  request. The record rule `rule_res_partner_helpdesk_key_binding` states the same set, and a test compares the two.
 
 Tenants shape it through `GET`, `POST /api/v1/helpdesk/intakes` and `PATCH .../intakes/{id}` (`enabled` false disables an
 intake; there is no delete) and `GET /api/v1/helpdesk/request-types`, `PATCH .../request-types/{code}` (always the five
