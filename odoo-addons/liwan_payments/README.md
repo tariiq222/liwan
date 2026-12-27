@@ -113,18 +113,23 @@ room of its own billing plan, which asks the same question before it makes an in
 Every recording and every finish changes the order's row first (`liwan_finish_revision`), so of two at once the second
 waits, fails serialization and runs again on what the first one left.
 
-#### An invoice that could not be mailed at once
+#### A document that was not mailed yet
 
 Stock mails an invoice only within two days of the payment. What holds one back may end later: no mail sender, a customer without an
-address, a tenant that was not active, a ZATCA answer. So the same cron, once its receipts are done, offers the issued invoices that
-were not mailed to `payment.transaction._send_invoice` (stock's, or that of `liwan_payments_notify`):
+address, a tenant that was not active, a ZATCA answer. So the same cron, once its receipts and refunds are done, offers the posted
+documents that were not mailed (`is_move_sent`) to `account.move._liwan_mail_online_documents`, the shared entry of "Mail of a document"
+that also tells the staff of a document only they can deliver:
 
-- It takes the recorded payments of confirmed orders of the last 30 days (`MAIL_WINDOW`), counted from the payment or from the last
-  try of its receipt, whichever is later. A try can match an old payment with an old invoice, so it counts only while the receipt has
-  no unmailed invoice dated before those 30 days. An older invoice is never mailed by itself.
-- It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward.
-- It offers `MAIL_BATCH` receipts a call, in random order, and commits after each. A batch that mailed something is offered again for
-  what the call left; one that mailed nothing is over for this run. If a call fails, each of its receipts is offered alone.
+- It takes the invoices of the recorded payments of confirmed orders, and the credit notes linked to the recorded refunds of any
+  order (`MAILED_DOCUMENTS`). This run is the only one that mails a credit note by itself; recording a refund wakes it.
+- The payment or refund is of the last 30 days (`MAIL_WINDOW`), or its last try is. A try can match an old payment with an old
+  document, so it counts only for a document dated inside those 30 days. The date of the document plays no part when the payment or
+  refund itself is recent: a credit note older than 30 days is mailed when its refund is recorded within the last 30 days. Each document is judged by itself: an old invoice is
+  left out and never hides a newer one of the same payment.
+- It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward. That holds for the credit notes too:
+  such a tenant mails its documents itself.
+- It offers `MAIL_BATCH` documents a call, in random order, and commits after each. A batch that mailed something is offered again for
+  what the call left; one that mailed nothing is over for this run. If a call fails, each of its documents is offered alone.
 - The receipts take the time of the run first. When the time is over, Odoo is asked to call again at once only if something was mailed
   or there was no time to try, so a backlog that can never be mailed lets the run end and waits for the next hour.
 
@@ -730,7 +735,13 @@ A posted credit note may be reset to a draft, cancelled or deleted after its ref
 such refunds (`_liwan_lost_refunds`) and puts them back in line: while the note is a draft the refund waits, and once it is
 cancelled or gone a new note is made for what is not credited. One that cannot be read is logged and does not stop the run.
 
-A refund before any invoice, or of money received twice, has only the last step. No credit note is emailed to the customer.
+A refund before any invoice, or of money received twice, has only the last step.
+
+Each posted credit note linked to a refund is mailed to the customer once, by the hourly run ("A document that was not mailed yet"),
+which the recording of the refund wakes. A note that staff posted by hand follows the same rule once it is matched with the refund,
+unless they mailed it themselves: the sent flag of the note decides. The note of an unpaid part is linked to no refund, so it is
+not mailed by itself.
+
 Under the Saudi localization each carries the ZATCA reason "cancellation". If the notes of a refund do not total it, the
 order's chatter says so. Release gate: an accountant reviews partial credit notes before the first
 release (spec 6.4).
@@ -738,7 +749,8 @@ release (spec 6.4).
 ## Mail of a document
 
 `models/account_move.py` declares the hooks through which an application mails an invoice or a credit note to its customer
-and reads how that mail stands: `_liwan_mail_to_customer`, `_liwan_mail_delivery` and `_liwan_redirect_customer_mail`. Their
+and reads how that mail stands: `_liwan_mail_to_customer`, `_liwan_mail_delivery` and `_liwan_redirect_customer_mail`, and
+`_liwan_mail_online_documents`, through which the documents of online orders are mailed by themselves. Their
 docstrings are the contract. This addon sends nothing; `liwan_payments_notify` fills them. `_liwan_pdf_filename` names the PDF.
 
 ## Install footprint

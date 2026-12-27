@@ -35,15 +35,15 @@ class TestLateInvoiceMail(MailRuns, ReceiptMoves, LiwanOrderCase):
         return receipts
 
     def refuse_the_mail(self, refused):
-        """Make the mail fail as a whole while it is offered an invoice of ``refused``, as stock's own does."""
-        send = type(refused)._send_invoice
+        """Make the mail fail as a whole while it is offered one of the invoices ``refused``."""
+        mail = type(refused)._liwan_mail_online_documents
 
-        def failing(receipts):
-            if receipts & refused:
+        def failing(moves):
+            if moves & refused:
                 message = 'the mail failed'
                 raise UserError(message)
-            return send(receipts)
-        self.patch(type(refused), '_send_invoice', failing)
+            return mail(moves)
+        self.patch(type(refused), '_liwan_mail_online_documents', failing)
 
     def test_an_invoice_that_becomes_ready_late_is_mailed_once_within_thirty_days_of_the_payment(self):
         for days, mails in ((3, 1), (29, 1), (31, 0)):
@@ -94,6 +94,17 @@ class TestLateInvoiceMail(MailRuns, ReceiptMoves, LiwanOrderCase):
         self.assertGreater(receipt.liwan_invoice_tried_at, fields.Datetime.now() - timedelta(minutes=5))
         self.assertFalse(self.mailed)
 
+    def test_an_old_invoice_never_hides_a_newer_one_of_the_same_payment(self):
+        receipt = self.paid()
+        self.let_days_pass(receipt, 90)
+        newer = self.customer_invoice(post=False)
+        newer.invoice_date = fields.Date.today()
+        newer.action_post()
+        receipt.invoice_ids |= newer
+        receipt.liwan_invoice_tried_at = fields.Datetime.now() - timedelta(minutes=5)
+        self.run_jobs()
+        self.assertEqual(self.mailed, newer.ids)
+
     def test_nothing_is_offered_while_the_tenant_invoices_by_hand_or_is_not_active(self):
         receipt = self.paid()
         profile = self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
@@ -114,7 +125,7 @@ class TestLateInvoiceMail(MailRuns, ReceiptMoves, LiwanOrderCase):
     @mute_logger(FINISH_LOGGER)
     def test_a_receipt_whose_mail_fails_does_not_stop_the_others_of_its_batch(self):
         receipts = self.paid(4)
-        self.refuse_the_mail(receipts[1])
+        self.refuse_the_mail(receipts[1].invoice_ids)
         self.run_jobs()
         self.assertCountEqual(self.mailed, (receipts - receipts[1]).invoice_ids.ids)
         self.assertFalse(receipts[1].invoice_ids.is_move_sent)
@@ -122,10 +133,9 @@ class TestLateInvoiceMail(MailRuns, ReceiptMoves, LiwanOrderCase):
     def test_what_a_call_leaves_of_its_batch_is_offered_again(self):
         """A mail that takes fewer invoices a call than it is offered, for its number or its time."""
         receipts = self.paid(5)
-        send = type(receipts)._send_invoice
-        self.patch(type(receipts), '_send_invoice', lambda offered: send(
-            offered.filtered(lambda tx: not tx.invoice_ids.is_move_sent)[:2],
-        ))
+        Move = type(self.env['account.move'])
+        mail = Move._liwan_mail_online_documents
+        self.patch(Move, '_liwan_mail_online_documents', lambda moves: mail(moves.filtered(lambda move: not move.is_move_sent)[:2]))
         self.assertEqual(self.run_jobs(), (1, 3))
         self.assertCountEqual(self.mailed, receipts.invoice_ids.ids)
 

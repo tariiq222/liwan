@@ -3,7 +3,8 @@
 
 The payment entry is posted first and nothing here undoes it. A step that is refused leaves its cause on the receipt
 (``payment.transaction.liwan_invoice_cause``) and the hourly cron tries it again, for as long as it takes. The same cron, by the
-same rules, tries a refund whose credit note was refused (``_liwan_finish_refund``)."""
+same rules, tries a refund whose credit note was refused (``_liwan_finish_refund``), then mails the invoices and credit notes
+that were not mailed yet."""
 import logging
 import random
 from datetime import timedelta
@@ -42,13 +43,19 @@ LOST_REFUND = (
         )
     )
 )
-# How long after the payment, or the last try of its receipt, an issued invoice is still mailed: what held it back (no sender, no
+# How long after the payment or refund, or its last try, an issued document is still mailed: what held it back (no sender, no
 # address, a tenant that was not active, ZATCA) may end late, and nobody expects a mail about an older one.
 MAIL_WINDOW = timedelta(days=30)
-# How many receipts one call of ``_send_invoice`` is offered: few, so that it leaves none out and the time is looked at often.
+# How many documents one call of the mail is offered: few, so that it leaves none out and the time is looked at often.
 MAIL_BATCH = 10
-UNMAILED = Domain('move_type', '=', 'out_invoice') & Domain('state', '=', 'posted') & Domain('is_move_sent', '=', False)
-HAS_UNMAILED = Domain('invoice_ids', 'any', UNMAILED)
+UNMAILED = Domain('state', '=', 'posted') & Domain('is_move_sent', '=', False)
+RECORDED = Domain('state', '=', 'done') & Domain('is_post_processed', '=', True)
+# The documents the customer of an order gets by mail, each with the transactions that bring it: the invoice of a payment of a
+# confirmed order, and the credit note of a refund of any order.
+MAILED_DOCUMENTS = (
+    ('out_invoice', RECORDED & Domain('sale_order_ids', 'any', [('state', '=', 'sale')])),
+    ('out_refund', RECORDED & Domain('operation', '=', 'refund') & Domain('source_transaction_id.sale_order_ids', '!=', False)),
+)
 
 
 class LiwanPaymentsService(models.AbstractModel):
@@ -163,7 +170,7 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_finish_soon(self):
-        """Run the finishing cron now: a receipt waits that nobody tried yet."""
+        """Run the finishing cron now: a receipt waits that nobody tried yet, or a credit note is to be mailed."""
         self.env.ref('liwan_payments.ir_cron_finish_due_invoices')._trigger()
 
     @api.model
@@ -196,7 +203,7 @@ class LiwanPaymentsService(models.AbstractModel):
                 time_left = Cron._commit_progress(1)
                 if not time_left:
                     break
-        self._liwan_mail_late_invoices(time_left)
+        self._liwan_mail_late_documents(time_left)
 
     @api.model
     def _liwan_lost_refunds(self):
@@ -256,62 +263,64 @@ class LiwanPaymentsService(models.AbstractModel):
         if refund.is_post_processed:
             self._liwan_finish_refund(refund)
 
-    # ---- the invoices that were not mailed ----
+    # ---- the documents that were not mailed ----
 
     @api.model
-    def _liwan_mail_late_invoices(self, time_left):
-        """Mail the issued invoices of paid orders that were not mailed yet, in what the receipts left of the time of the run.
+    def _liwan_mail_late_documents(self, time_left):
+        """Mail the invoices of paid orders and the credit notes of refunds that were not mailed yet, in what the receipts left of
+        the time of the run.
 
         They are offered in batches, each committed. What may be left of a batch that mailed something is offered again; one
-        that mailed nothing is over for this run, so invoices that cannot be mailed neither repeat nor hold the others back.
+        that mailed nothing is over for this run, so documents that cannot be mailed neither repeat nor hold the others back.
 
         A run whose time is over asks Odoo for another at once only if it mailed something, or had no time to try: each such
-        run leaves fewer invoices, and a backlog that only fails waits for the next hour, which takes it in another order.
+        run leaves fewer documents, and a backlog that only fails waits for the next hour, which takes it in another order.
         """
         Cron = self.env['ir.cron']
-        waiting = self._liwan_receipts_to_mail()
+        waiting = self._liwan_documents_to_mail()
         mailed = None  # nothing was offered yet
         while time_left and waiting:
-            batch, waiting = self.env['payment.transaction'].browse(waiting[:MAIL_BATCH]), waiting[MAIL_BATCH:]
-            sent = self._liwan_offer_invoices(batch)
+            batch, waiting = self.env['account.move'].browse(waiting[:MAIL_BATCH]), waiting[MAIL_BATCH:]
+            sent = self._liwan_offer_documents(batch)
             if sent:
-                waiting += batch.filtered_domain(HAS_UNMAILED).ids
+                waiting += batch.filtered_domain(UNMAILED).ids
             mailed = (mailed or 0) + sent
             time_left = Cron._commit_progress(sent)
         if waiting and mailed != 0:
             Cron._commit_progress(remaining=len(waiting))
 
     @api.model
-    def _liwan_receipts_to_mail(self):
-        """The ids of the recorded payments of confirmed orders that have an invoice to mail, in random order; none while the
-        tenant invoices by hand (stock's own run mails nothing then either) or may not act outward.
+    def _liwan_documents_to_mail(self):
+        """The ids of the documents to mail (``MAILED_DOCUMENTS``), in random order; none while the tenant invoices by hand
+        (stock's own run mails nothing then either) or may not act outward.
 
-        ``MAIL_WINDOW`` counts from the payment (``last_state_change``, as in stock) or from the last try of the receipt. A try
-        may only match an old payment with an old invoice, so it counts for no receipt that has an older invoice to mail.
+        ``MAIL_WINDOW`` counts from the payment or refund (``last_state_change``, as in stock) or from its last try. A try may
+        only match an old payment with an old document, so it counts for no document dated before the window.
         """
         if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return []
         if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
             return []
         since = fields.Datetime.now() - MAIL_WINDOW
-        older = UNMAILED & Domain('invoice_date', '<', since.date())
-        paid = Domain('last_state_change', '>=', since)
-        tried = Domain('liwan_invoice_tried_at', '>=', since) & Domain('invoice_ids', 'not any', older)
-        receipts = self.env['payment.transaction'].search(
-            Domain('state', '=', 'done') & Domain('is_post_processed', '=', True)
-            & Domain('sale_order_ids', 'any', [('state', '=', 'sale')]) & HAS_UNMAILED & (paid | tried),
-        )
-        return random.sample(receipts.ids, len(receipts))
+        made = Domain('last_state_change', '>=', since)
+        tried = Domain('liwan_invoice_tried_at', '>=', since)
+        recent = Domain('invoice_date', '>=', since.date())
+        documents = self.env['account.move'].search(UNMAILED & Domain.OR(
+            Domain('move_type', '=', move_type) & (
+                Domain('transaction_ids', 'any', source & made) | (recent & Domain('transaction_ids', 'any', source & tried))
+            )
+            for move_type, source in MAILED_DOCUMENTS
+        ))
+        return random.sample(documents.ids, len(documents))
 
     @api.model
-    def _liwan_offer_invoices(self, receipts):
-        """Offer the invoices of ``receipts`` to the mail; how many were mailed. If the call fails, each receipt is offered alone."""
-        unmailed = receipts.invoice_ids.filtered_domain(UNMAILED)
+    def _liwan_offer_documents(self, documents):
+        """Offer ``documents`` to the mail; how many were mailed. If the call fails, each is offered alone."""
         try:
             with self.env.cr.savepoint():
-                receipts._send_invoice()
-        except Exception as error:  # noqa: BLE001 - one invoice that cannot be rendered must not hold the others back
-            if len(receipts) > 1:
-                return sum(self._liwan_offer_invoices(tx) for tx in receipts)
-            _logger.warning('The invoice of payment transaction %s was not mailed (%s)', receipts.reference, type(error).__name__)
-        return len(unmailed.filtered('is_move_sent'))
+                documents._liwan_mail_online_documents()
+        except Exception as error:  # noqa: BLE001 - one document that cannot be rendered must not hold the others back
+            if len(documents) > 1:
+                return sum(self._liwan_offer_documents(document) for document in documents)
+            _logger.warning('The document %s of an online order was not mailed (%s)', documents.id, type(error).__name__)
+        return len(documents.filtered('is_move_sent'))

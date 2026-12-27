@@ -816,6 +816,12 @@ msgstr "يجب أن يملك المراجعون المسمّون في مرحلة
 #. module: liwan_hr
 #. odoo-python
 #: code:addons/liwan_hr/models/leave_approval_process.py:0
+msgid "Named reviewers of the last leave approval stage must also be able to manage employees."
+msgstr "يجب أن يملك المراجعون المسمّون في آخر مرحلة من اعتماد الإجازات صلاحية إدارة الموظفين أيضًا."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/leave_approval_process.py:0
 msgid "The last stage must be the HR leave officers or named users who can approve leave."
 msgstr "يجب أن تكون المرحلة الأخيرة مسؤولي الإجازات في الموارد البشرية أو مستخدمين مسمّين يملكون صلاحية اعتماد الإجازات."
 
@@ -828,8 +834,8 @@ msgstr "محدّد المراجعين هذا غير متاح."
 #. module: liwan_hr
 #. odoo-python
 #: code:addons/liwan_hr/models/leave_approval_process.py:0
-msgid "No one can approve leave in this company yet. Ask an HR administrator to assign the leave approval permission."
-msgstr "لا يوجد من يعتمد الإجازات في هذه الشركة بعد. اطلب من مسؤول الموارد البشرية منح صلاحية اعتماد الإجازات."
+msgid "No one can approve leave in this company yet. Ask an HR administrator to assign the permissions to approve leave and manage employees."
+msgstr "لا يوجد من يعتمد الإجازات في هذه الشركة بعد. اطلب من مسؤول الموارد البشرية منح صلاحيتي اعتماد الإجازات وإدارة الموظفين."
 
 #. module: liwan_hr
 #. odoo-python
@@ -852,11 +858,23 @@ msgstr "لا يمكنك رفض طلب الإجازة هذا في مرحلته ا
 #. module: liwan_hr
 #. odoo-python
 #: code:addons/liwan_hr/models/hr_leave.py:0
-msgid "HR gave the first approval because the employee has no direct manager."
-msgstr "أعطت الموارد البشرية الموافقة الأولى لعدم وجود مدير مباشر للموظف."
+msgid "HR approved alone because the employee has no eligible direct manager."
+msgstr "اعتمدت الموارد البشرية الطلب وحدها لعدم وجود مدير مباشر مؤهل للموظف."
 
 #. module: liwan_hr
 #. odoo-python
 #: code:addons/liwan_hr/models/hr_leave.py:0
+msgid "The direct manager also approved for HR."
+msgstr "اعتمد المدير المباشر الطلب عن الموارد البشرية أيضًا."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/leave_notifications.py:0
 msgid "A leave request of %(employee)s waits for your approval"
 msgstr "طلب إجازة %(employee)s بانتظار اعتمادك"
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/leave_notifications.py:0
+msgid "%(actor)s decided your leave request"
+msgstr "بتّ %(actor)s في طلب إجازتك"

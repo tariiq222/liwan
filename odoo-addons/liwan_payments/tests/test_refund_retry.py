@@ -513,12 +513,20 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
                 record()
                 self.assertEqual((refund.is_post_processed, refund.payment_id.amount, refund.liwan_invoice_cause), (True, 115.0, False))
 
-    def test_a_refund_staff_record_is_finished_at_once_and_wakes_no_run(self):
-        order = self.cancelled(115.0)
-        with patch.object(type(self.service_api), '_liwan_finish_soon') as woken:
-            refund = self.refund(order, 115.0, 'AT-ONCE-1')
-        woken.assert_not_called()
-        self.assert_credited_once(order, refund, 115.0)
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_refund_staff_record_is_finished_at_once_and_wakes_the_run_only_to_mail_its_note(self):
+        refusal = self.refuse_notes()
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                order = self.cancelled(115.0)
+                refusal['on'] = refused
+                with patch.object(type(self.service_api), '_liwan_finish_soon') as woken:
+                    refund = self.refund(order, 115.0, 'AT-ONCE-1')
+                self.assertEqual(woken.call_count, 0 if refused else 1)
+                if refused:
+                    self.assert_waits(order, refund, 115.0)
+                else:
+                    self.assert_credited_once(order, refund, 115.0)
 
     def test_the_account_the_caller_names_for_a_refund_wins(self):
         tx = self.captured(self.online_order(), 115.0)

@@ -165,6 +165,9 @@ class LiwanPaymentsService(models.AbstractModel):
             "Refund of %(amount)s recorded under the gateway reference %(reference)s.", amount=amount, reference=reference,
         ))
         self._liwan_finish_refund(refunds)
+        if not all(refunds._liwan_credit_notes_in('posted').mapped('is_move_sent')):
+            # The finishing cron mails the credit note: no PDF is made in the request of staff.
+            refunds.env['liwan.payments.service']._liwan_finish_soon()
         return self.env['payment.transaction'].browse(refunds.ids)
 
     @api.model

@@ -354,6 +354,11 @@ class AccountMove(models.Model):
         """
         return dict.fromkeys(self.ids, MailOutcome('unavailable', 'no_sender'))
 
+    def _liwan_mail_online_documents(self):
+        """``_liwan_mail_to_customer`` for the documents of online orders that are mailed by themselves, whose staff are also told
+        of a document that cannot reach its customer without them."""
+        return self._liwan_mail_to_customer()
+
     def _liwan_mail_delivery(self):
         """How the mail of each of these documents stands: ``{id: {'status', 'at', 'to', 'with_document'}}``.
 
