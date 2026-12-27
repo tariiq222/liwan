@@ -2,7 +2,7 @@ import { nextTick } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { sessionIdentityKey } from '../utils/sessionExpiry'
 import { useSessionQueryScope } from '../lib/sessionQueryScope'
-import { beginAccessRefreshInFlight, drainAccessRefreshInFlight, type AccessRefreshInFlightState } from '../composables/useAdminUsers'
+import { beginAccessRefreshInFlight, drainAccessRefreshInFlight, type AccessRefreshInFlightState } from '../lib/accessRefreshInFlight'
 
 export default defineNuxtPlugin({
   name: 'access-refresh',
