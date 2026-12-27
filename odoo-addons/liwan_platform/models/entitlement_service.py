@@ -7,11 +7,11 @@ from odoo import SUPERUSER_ID, api, fields, models
 from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationError
 from odoo.http import request
 
-from .usage_window import BILLING_TIMEZONE
 from odoo.addons.liwan_core.models.access_service import (
     SYSTEM_PERMISSIONS,
     LiwanAccessRule,
 )
+from odoo.addons.liwan_platform.models.usage_window import BILLING_TIMEZONE
 
 TRIAL_POLICY_FIELDS = frozenset({'trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest'})
 POLICY_FIELDS = TRIAL_POLICY_FIELDS | frozenset({
