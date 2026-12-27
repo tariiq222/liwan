@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadShared, DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { canReach, canReachPath } from '../../../utils/accessPolicy'
 import { useNav } from '../../../composables/nav/shellModules'
+import { settingsPages } from '../../../composables/nav/settingsSections'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 import { saveErrorMessage } from '../../../utils/formFeedback'
@@ -112,6 +113,7 @@ function pageHarness(file: string, setup: {
   data?: MaintenanceSnapshot | null
   visibleParts?: string[]
   isRootCompany?: boolean
+  readOnly?: boolean
   storageData?: unknown
   exportsData?: unknown
 }) {
@@ -125,7 +127,10 @@ function pageHarness(file: string, setup: {
   const query = { data: Vue.ref(setup.data ?? null), isPending: Vue.ref(false), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
   const storageQuery = { data: Vue.ref(setup.storageData ?? null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
   const exportList = { data: Vue.ref(setup.exportsData ?? null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
-  const visibleParts = setup.visibleParts ?? (setup.canAccess ? ['maintenance'] : [])
+  // As `visibleSettingsPages` does: a branch session is offered no root-only part.
+  const rootOnlyParts = settingsPages().find(page => page.id === 'system')!.parts.filter(part => part.rootOnly).map(part => part.id)
+  const visibleParts = (setup.visibleParts ?? (setup.canAccess ? ['maintenance'] : []))
+    .filter(id => (setup.isRootCompany ?? true) || !rootOnlyParts.includes(id))
   let formProps: Record<string, any> | null = null
   const pageStubs: Record<string, Vue.Component> = {
     ...stubs,
@@ -164,7 +169,7 @@ function pageHarness(file: string, setup: {
       useRouter: () => ({ push, replace }),
       useAccess: () => ({ can: (cap: string) => setup.canAccess && cap === 'settings.maintenance.manage' }),
       useApi: () => ({ $api: vi.fn() }),
-      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, read_only: false, is_root_company: setup.isRootCompany ?? true, tz: 'Asia/Riyadh' }) }),
+      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, read_only: setup.readOnly ?? false, is_root_company: setup.isRootCompany ?? true, tz: 'Asia/Riyadh' }) }),
       useSettingsDomain: () => ({
         title: Vue.computed(() => 'settings.domains.system.title'),
         description: Vue.computed(() => 'settings.domains.system.description'),
@@ -200,7 +205,9 @@ describe('maintenance settings', () => {
   it('gates direct navigation, settings links and the booking routes on the maintenance capability', () => {
     expect(canReachPath({ capabilities: [] }, '/settings/system')).toBe(false)
     expect(canReachPath({ capabilities: ['settings.maintenance.manage'] }, '/settings/system')).toBe(true)
-    expect(useNav({ capabilities: ['settings.maintenance.manage'] }).map(item => item.to)).toContain('/settings/system?tab=settings#maintenance')
+    const navPaths = (is_root_company: boolean) => useNav({ capabilities: ['settings.maintenance.manage'], is_root_company }).map(item => item.to)
+    expect(navPaths(true)).toContain('/settings/system?tab=settings#maintenance')
+    expect(navPaths(false)).not.toContain('/settings/system?tab=settings#maintenance')
     for (const path of ['/settings/system/maintenance/new', '/settings/system/maintenance/3/edit']) {
       expect(canReachPath({ capabilities: [] }, path)).toBe(false)
       expect(canReachPath({ capabilities: ['settings.maintenance.manage'] }, path)).toBe(true)
@@ -461,6 +468,20 @@ describe('maintenance booking form', () => {
 })
 
 describe('maintenance booking routes', () => {
+  it('blocks branch reads and read-only writes before fetching booking forms', () => {
+    for (const file of [createPageFile, editPageFile]) {
+      for (const identity of [{ isRootCompany: false }, { readOnly: true }]) {
+        const h = pageHarness(file, { route: Vue.reactive({ path: '/settings/system/maintenance/new', params: { bookingId: '3' }, query: {} }), canAccess: true, data: snapshot(), ...identity })
+        expect(h.enabledGetters[0]!()).toBe(false)
+        expect(h.find('forbidden-state')).toBeDefined()
+        expect(h.find('maintenance-booking-form')).toBeUndefined()
+        h.app.unmount()
+      }
+    }
+    const branch = pageHarness(wrapperFile, { route: Vue.reactive({ path: '/settings/system', query: {} }), canAccess: true, isRootCompany: false })
+    expect(branch.enabledGetters[0]!()).toBe(false)
+    branch.app.unmount()
+  })
   it('renders SharedSettingsPage on /settings/system and /new, and hides it on sub-pages', async () => {
     const route = Vue.reactive({ path: '/settings/system' })
     const h = pageHarness(wrapperFile, { route, canAccess: true, data: snapshot() })

@@ -157,7 +157,7 @@ async function submit() {
     if (typeof document !== 'undefined') document.getElementById('product-name')?.focus()
     return
   }
-  if (priceOffered.value && priceInput.value.trim() && parsePrice(priceInput.value) === null) {
+  if (abilities.value.prices && priceOffered.value && (priceInput.value.trim() || props.product?.list_price != null) && parsePrice(priceInput.value) === null) {
     priceError.value = t('products.form.errors.list_price')
     await nextTick()
     if (typeof document !== 'undefined') document.querySelector<HTMLElement>('[data-field="product-price"] input')?.focus()

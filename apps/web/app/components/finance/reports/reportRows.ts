@@ -175,3 +175,7 @@ export function cashFlowRows(report: FinanceCashFlow): CashFlowRow[] {
 export interface VatReturnCell { code: string; column: 'base' | 'tax'; amount: number }
 export const vatReturnCells = (box: FinanceVatReturn['boxes'][number]): VatReturnCell[] =>
   (['base', 'tax'] as const).flatMap(column => box[column] === null ? [] : [{ code: box.code, column, amount: box[column] }])
+
+
+/** Expense items use the analytic credit direction; refunds reduce expenses. */
+export const analyticLineExpense = (line: Pick<FinanceAnalyticReportLine, 'kind' | 'amount'>): number => line.kind === 'expense' ? -line.amount : 0

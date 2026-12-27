@@ -114,12 +114,12 @@ export function useConfirmHrSettlement(employeeId: MaybeRefOrGetter<number>) {
   return useMutation({ mutationFn: (revision: number) => confirmHrSettlement($api, qc, toValue(employeeId), revision) })
 }
 
-export function useHrEosCases() {
+export function useHrEosCases(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { can } = useAccess()
   return useQuery({
     queryKey: hrPayrollKeys.eosCases,
-    enabled: computed(() => can('hr.payroll.read')),
+    enabled: computed(() => toValue(enabled) && can('hr.payroll.read')),
     queryFn: () => $api(CASES_PATH, { schema: HrEosCaseMapListSchema }),
   })
 }

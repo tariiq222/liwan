@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useNow } from '@vueuse/core'
 import type { AppointmentAttendance } from '@liwan/contracts'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
@@ -29,7 +30,7 @@ const id = computed(() => {
 const isRecord = computed(() => route.path.replace(/\/+$/, '') === `/appointments/${route.params.id}`)
 const backTo = computed(() => safeReturnTo(route.query.returnTo, '/appointments', ['/appointments']))
 const canRead = computed(() => hydrated.value && isRecord.value && can('appointments.bookings.read'))
-const canManage = computed(() => can('appointments.bookings.manage'))
+const canManage = computed(() => can('appointments.bookings.write'))
 const booking = useAppointmentBooking(id, canRead)
 const settings = useAppointmentSettings(computed(() => canRead.value && canManage.value))
 const cancelReasons = useAppointmentReasons({ kind: 'cancel', active: 'true', limit: 200 }, computed(() => canRead.value && canManage.value))
@@ -174,17 +175,18 @@ const attendanceLabels: Record<AppointmentAttendance, string> = {
 }
 
 /**
- * Attendance transitions still open for a confirmed booking, matching backend `ATTENDANCE_TRANSITIONS`
+ * Attendance transitions still open for a scheduled or confirmed booking, matching backend `ATTENDANCE_TRANSITIONS`
  * (including `no_show -> arrived` for late arrivals; `done` is final).
  */
+const now = useNow({ interval: 1000 })
 const attendanceOptions = computed<AppointmentAttendance[]>(() => {
   const item = record.value
-  return item ? appointmentAttendanceOptions(item.state, item.attendance) : []
+  return item ? appointmentAttendanceOptions(item.state, item.attendance, { tracking: settings.data.value?.attendance_tracking === true, start: item.start, now: now.value.getTime() }) : []
 })
 
 const primaryAction = computed<{ label: string; testId: string; onSelect: () => void } | null>(() => {
   const item = record.value
-  if (!item || !canManage.value || !item.is_modifiable) return null
+  if (!item || !canManage.value) return null
   if (item.state === 'scheduled') {
     return { label: t('appointments.record.confirm'), testId: 'appointments-confirm', onSelect: () => { openConfirm({ kind: 'confirm' }) } }
   }
@@ -203,22 +205,20 @@ const secondaryActions = computed<RowAction[]>(() => {
   const item = record.value
   if (!item || !canManage.value) return []
   const items: RowAction[] = []
-  if (item.is_modifiable) {
-    for (const outcome of attendanceOptions.value.slice(1)) {
-      items.push({
-        label: t(attendanceLabels[outcome]),
-        icon: outcome === 'no_show' ? 'i-lucide-user-x' : 'i-lucide-check-circle',
-        destructive: outcome === 'no_show',
-        onSelect: () => { openConfirm({ kind: 'attendance', outcome }) },
-      })
-    }
-    if (item.state !== 'canceled') {
-      items.push({
-        label: t('appointments.record.reschedule'),
-        icon: 'i-lucide-calendar-clock',
-        to: { path: `/appointments/${item.id}/edit`, query: { returnTo: route.fullPath } },
-      })
-    }
+  for (const outcome of attendanceOptions.value.slice(item.state === 'scheduled' ? 0 : 1)) {
+    items.push({
+      label: t(attendanceLabels[outcome]),
+      icon: outcome === 'no_show' ? 'i-lucide-user-x' : 'i-lucide-check-circle',
+      destructive: outcome === 'no_show',
+      onSelect: () => { openConfirm({ kind: 'attendance', outcome }) },
+    })
+  }
+  if (item.is_modifiable && item.state !== 'canceled') {
+    items.push({
+      label: t('appointments.record.reschedule'),
+      icon: 'i-lucide-calendar-clock',
+      to: { path: `/appointments/${item.id}/edit`, query: { returnTo: route.fullPath } },
+    })
   }
   if (item.state !== 'canceled') {
     items.push({

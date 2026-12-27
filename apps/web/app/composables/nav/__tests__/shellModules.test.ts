@@ -14,7 +14,7 @@ const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.rea
 
 describe('capability-based navigation', () => {
   it('keeps opposing commercial flags and capabilities isolated in interleaved navigation', async () => {
-    const saas = { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage', 'mail.domain.manage'], customerCommercialEnabled: true }
+    const saas = { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage', 'mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
     const dedicated = { ...saas, customerCommercialEnabled: false }
     const employee = { ...saas, capabilities: ['pmo.tasks.read'] }
     const check = async (identity: typeof saas, commercial: boolean) => {
@@ -106,7 +106,7 @@ describe('capability-based navigation', () => {
     expect(new Set(nonSaasNav.map(item => item.to)).size).toBe(nonSaasNav.length)
     expect(nonSaasNav.map(item => item.to)).not.toContain('/settings/messaging?tab=channels#mail')
     expect(nonSaasNav.map(item => item.to)).not.toContain('/subscription')
-    const saasNav = useNav({ role: 'admin', is_root_company: true, capabilities: allCaps, customerCommercialEnabled: true })
+    const saasNav = useNav({ role: 'admin', is_root_company: true, capabilities: allCaps, customerCommercialEnabled: true, commercial: { mode: 'saas' } })
     expect(new Set(saasNav.map(item => item.to)).size).toBe(saasNav.length)
     expect(saasNav.map(item => item.to)).toContain('/settings/messaging?tab=channels#mail')
     expect(saasNav.map(item => item.to)).toContain('/subscription')
@@ -136,6 +136,12 @@ describe('subscription navigation', () => {
     expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/change', '/subscription/branches']))
     expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches']))
     expect(paths).not.toContain('/subscription/change')
+  })
+  it('lists the maintenance settings for the root company only', () => {
+    const identity = { capabilities: ['settings.maintenance.manage'] }
+    const parts = (isRoot: boolean) => visibleSettingsPages({ ...identity, is_root_company: isRoot }).find(entry => entry.page.id === 'system')?.parts.map(part => part.id) ?? []
+    expect(parts(true)).toContain('maintenance')
+    expect(parts(false)).not.toContain('maintenance')
   })
   it('gives vendor support the reads and no purchase step, in the root company too', () => {
     const paths = useNav({ ...settingsAdmin, customerCommercialEnabled: true, role: 'vendor', is_root_company: true }).map(i => i.to)
@@ -277,7 +283,8 @@ describe('contextual module links', () => {
     expect(visibleSettingsPages(fullSettings).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).not.toContain('mail')
     expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'] })).toEqual([])
 
-    const saasLinks = contextLinksForModule('settings', { ...fullSettings, customerCommercialEnabled: true }, '/settings/apps/projects')
+    const saasTenant = { customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
+    const saasLinks = contextLinksForModule('settings', { ...fullSettings, ...saasTenant }, '/settings/apps/projects')
     expect(saasLinks.map(link => link.id)).toEqual([
       'settings-company', 'settings-team', 'settings-messaging', 'settings-integrations', 'settings-system', 'settings-billing',
       'settings-hr', 'settings-work-projects',
@@ -288,8 +295,8 @@ describe('contextual module links', () => {
     expect(saasLinks.filter(link => link.group === 'settings.domains.groups.apps').map(link => link.id)).toEqual([
       'settings-hr', 'settings-work-projects',
     ])
-    expect(visibleSettingsPages({ ...fullSettings, customerCommercialEnabled: true }).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).toContain('mail')
-    expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'], customerCommercialEnabled: true }).map(d => d.domain.id)).toEqual(['messaging'])
+    expect(visibleSettingsPages({ ...fullSettings, ...saasTenant }).find(e => e.page.id === 'messaging')?.parts.map(p => p.id)).toContain('mail')
+    expect(visibleSettingsDomains({ capabilities: ['mail.domain.manage'], ...saasTenant }).map(d => d.domain.id)).toEqual(['messaging'])
 
     // Communications lights messaging, never integrations.
     const messagingLink = saasLinks.find(link => link.id === 'settings-messaging')!

@@ -57,7 +57,9 @@
       "actionsFor": "إجراءات بند {name}",
       "delete": "حذف البند",
       "confirmDelete": "حذف بند {name}؟",
-      "confirmDeleteHint": "يُحذف البند من مسودة الميزانية نهائيًا."
+      "confirmDeleteHint": "يُحذف البند من مسودة الميزانية نهائيًا.",
+      "noCostCenter": "بلا مركز تكلفة",
+      "costCenterLoadError": "تعذّر تحميل مراكز التكلفة"
     },
     "actual": {
       "title": "الميزانية مقابل الفعلي",
