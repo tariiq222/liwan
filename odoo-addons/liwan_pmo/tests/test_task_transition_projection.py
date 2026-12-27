@@ -39,18 +39,25 @@ class TestTaskTransitionProjection(TransactionCase):
             {
                 'name': f'Transition projection {index}', 'company_id': cls.env.company.id,
                 'user_id': cls.owner.id, 'privacy_visibility': 'followers' if index == 1 else 'employees',
-                'liwan_completion_approval': 'project_manager' if index == 2 else 'none',
+                'liwan_completion_approval': 'none',
             }
             for index in range(12)
         ])
         cls.tasks = cls.env['project.task'].create([
             {
                 'name': f'{project.name} {state}', 'project_id': project.id,
-                'user_ids': [(4, cls.employee.id)], 'state': state,
+                'user_ids': [(4, cls.employee.id)],
             }
             for project in cls.projects
             for state in API_TO_STATE.values()
         ])
+        # Set states after stock stage/state computation, then enable the
+        # approval policy. Existing completed work remains completed when a
+        # project starts requiring approval; creating it under that policy is refused.
+        cls.env.flush_all()
+        for state in API_TO_STATE.values():
+            cls.tasks.filtered(lambda task: task.name.endswith(f' {state}')).write({'state': state})
+        cls.projects[2].write({'liwan_completion_approval': 'project_manager'})
 
     def _expected(self, task, can_write, can_approve):
         """Independent wire predicate, including the original fixed ordering."""
@@ -64,6 +71,11 @@ class TestTaskTransitionProjection(TransactionCase):
         return [state for state in states if API_TO_STATE[state] != task.state]
 
     def test_exact_outputs_for_employee_manager_owner_and_custom_grants(self):
+        for project in self.projects:
+            self.assertEqual(
+                set(self.tasks.filtered(lambda task: task.project_id == project).mapped('state')),
+                set(API_TO_STATE.values()),
+            )
         for user, can_write, can_approve in (
             (self.employee, True, False), (self.manager, True, True),
             (self.owner, True, True), (self.reader, False, False), (self.approver, False, True),
