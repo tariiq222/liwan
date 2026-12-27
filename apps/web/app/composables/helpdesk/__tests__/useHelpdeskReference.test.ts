@@ -34,4 +34,12 @@ describe('ticket-specific helpdesk reference', () => {
     await options[1]!.queryFn()
     expect(api).toHaveBeenLastCalledWith('/api/v1/helpdesk/reference', expect.objectContaining({ query: undefined }))
   })
+
+  it('shares one cache entry between a caller that names no ticket and one that passes null', () => {
+    options.length = 0
+    useHelpdeskReference()
+    useHelpdeskReference(() => null)
+    // The query client hashes a key as JSON, where null is kept and undefined is dropped.
+    expect(JSON.stringify(options[1]!.queryKey.value)).toBe(JSON.stringify(options[0]!.queryKey.value))
+  })
 })

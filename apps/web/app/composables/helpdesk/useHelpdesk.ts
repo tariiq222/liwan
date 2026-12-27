@@ -49,7 +49,8 @@ export function useHelpdeskReference(ticketId?: MaybeRefOrGetter<number | null>)
   const { $api } = useApi()
   const { me } = useMe()
   return useQuery({
-    queryKey: computed(() => helpdeskKeys.reference(me.value?.company.id, toValue(ticketId))),
+    // No ticket is one key whether the caller names none or passes null, so the create form reuses the list's copy.
+    queryKey: computed(() => helpdeskKeys.reference(me.value?.company.id, toValue(ticketId) ?? undefined)),
     queryFn: () => $api('/api/v1/helpdesk/reference', {
       query: toValue(ticketId) ? { ticket_id: toValue(ticketId) } : undefined, schema: HelpdeskReferenceSchema,
     }),

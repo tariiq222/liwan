@@ -813,14 +813,62 @@ class BranchTicketScopeTest(LiwanApiCase):
                             json={'assignee_id': self.colleague.id})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(self._stored(ticket.id).user_id, self.colleague)
-        response = self.api('PATCH', f'/api/v1/helpdesk/tickets/{ticket.id}',
-                            json={'assignee_id': self.agent.id})
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(self._stored(ticket.id).user_id, self.agent)
         response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
                             json={'assignee_id': self.root_supervisor.id})
         self.assertEqual((response.status_code, response.json()['field']), (422, 'assignee_id'))
-        self.assertEqual(self._stored(ticket.id).user_id, self.agent)
+        self.assertEqual(self._stored(ticket.id).user_id, self.colleague)
+
+    def test_an_edited_assignee_follows_the_ticket_company(self):
+        """The edit takes a branch-only colleague and refuses a member of the session's parent company alone."""
+        ticket = self._branch_ticket()
+        self.assertEqual(ticket.user_id, self.agent)
+        self.sign_in(self.supervisor, self.root)
+        url = f'/api/v1/helpdesk/tickets/{ticket.id}'
+        response = self.api('PATCH', url, json={'assignee_id': self.colleague.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self._stored(ticket.id).user_id, self.colleague)
+        response = self.api('PATCH', url, json={'assignee_id': self.root_supervisor.id})
+        self.assertEqual((response.status_code, response.json()['field']), (422, 'assignee_id'))
+        self.assertEqual(self._stored(ticket.id).user_id, self.colleague)
+
+    def test_the_reference_of_a_branch_ticket_serves_the_branch(self):
+        """Working in the parent, the ticket's lists are the branch's teams and stages, never the parent's."""
+        root_team = seed_team(self.env, self.root, 'Scope root support')
+        root_stages = self.env['helpdesk.ticket.stage'].search([('company_id', '=', self.root.id)])
+        ticket = self._branch_ticket()
+        self.sign_in(self.supervisor, self.root)
+        response = self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={ticket.id}')
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        teams = {team['id'] for team in body['teams']}
+        self.assertIn(self.team.id, teams)
+        self.assertNotIn(root_team.id, teams)
+        stages = {stage['id'] for stage in body['stages']}
+        self.assertLessEqual({self.open_stage.id, self.closed_stage.id}, stages)
+        self.assertFalse(set(root_stages.ids) & stages)
+
+    def test_the_reference_types_follow_the_role_in_the_ticket_company(self):
+        """An agent of the branch alone gets the types of its ticket; a requester there gets none, whatever its parent role."""
+        self.env['helpdesk.ticket.type'].create({'name': 'Scope incident'})
+        requester = self._member('scope_branch_requester', self.root, [self.root, self.branch],
+                                 {self.root: 'liwan_helpdesk.role_helpdesk_supervisor'})
+        ticket = self._branch_ticket(liwan_requester_user_id=requester.id)
+        for user, offered in ((self.agent, True), (requester, False)):
+            self.sign_in(user, self.root)
+            response = self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={ticket.id}')
+            self.assertEqual(response.status_code, 200, '%s: %s' % (user.login, response.text))
+            names = [row['name'] for row in response.json()['types']]
+            self.assertEqual('Scope incident' in names, offered, user.login)
+
+    def test_an_employee_gets_no_reference_of_a_colleagues_ticket(self):
+        """The ticket lookup is the desk's visibility: another employee's request is the 404 of a missing one."""
+        employee = self._member('scope_branch_employee', self.branch, [self.branch], {})
+        ticket = self._branch_ticket(liwan_requester_user_id=self.colleague.id)
+        own = self._branch_ticket(liwan_requester_user_id=employee.id)
+        self.sign_in(employee, self.branch)
+        self.assertEqual(self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={own.id}').status_code, 200)
+        response = self.api('GET', f'/api/v1/helpdesk/reference?ticket_id={ticket.id}')
+        self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'))
 
     def test_a_branch_agent_keeps_its_ordinary_writes(self):
         """Answering stays a write of the branch: the agent changes its own visible ticket as today."""

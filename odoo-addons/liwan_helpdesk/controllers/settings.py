@@ -170,7 +170,8 @@ class HelpdeskSettingsController(http.Controller):
             'categories': [{'id': row.id, 'name': row.complete_name} for row in
                            request.env['helpdesk.ticket.category'].search(shared, order='name, id')],
             # The type is an agent's classification: a requester neither sees it nor picks it (the list hides it too).
-            'types': named(request.env['helpdesk.ticket.type'].search([], order='name, id')) if is_desk_reader() else [],
+            'types': (named(request.env['helpdesk.ticket.type'].search([], order='name, id'))
+                      if is_desk_reader(company) else []),
             'channels': named(request.env['helpdesk.ticket.channel'].search(shared, order='name, id')),
             'tags': named(request.env['helpdesk.ticket.tag'].search(shared, order='name, id')),
         }

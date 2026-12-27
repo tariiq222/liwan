@@ -19,7 +19,8 @@ const { can } = useAccess()
 // A field the server rendered from a record value and the browser hydrated with another would drop what the user
 // typed, so the form stays disabled until hydration finished (the same rule the ticket thread follows).
 const hydrated = useHydrated()
-const reference = useHelpdeskReference()
+// An edit picks from the lists of the company that owns the ticket, which may be a branch of the working company.
+const reference = useHelpdeskReference(() => props.ticket?.id ?? null)
 const create = useCreateHelpdeskTicket()
 const patch = useUpdateHelpdeskTicket()
 const router = useRouter()
