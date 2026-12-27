@@ -427,4 +427,40 @@ describe('TaskToolbar bounded project choices', () => {
     } finally { toolbar.close() }
   })
 
+  it.each([403, 404])('keeps a newly permitted searched selection after an old %i denial and native reset, until a newer refusal', async status => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1700000000000)
+    let denied = true
+    const first = Array.from({ length: 21 }, (_, index) => ({ id: index + 1, name: `مشروع ${index + 1}` }))
+    const toolbar = mountToolbar({ projectId: 1001, respond: async ({ path, query }) => {
+      if (path.endsWith('/1001')) {
+        if (denied) throw new ApiError(status, 'forbidden', 'forbidden')
+        return detail('مسموح')
+      }
+      return query?.q ? [{ id: 1001, name: 'مسموح' }] : first.slice(query?.offset ?? 0)
+    } })
+    try {
+      await openChoices(toolbar)
+      expect(!!findNode(toolbar.root, node => node.props['data-testid'] === 'task-project-retry')).toBe(true)
+      // A selected-record error must not prevent browsing otherwise authorized suggestions.
+      expect(!!findNode(toolbar.root, node => node.props['data-testid'] === 'task-project-more')).toBe(true)
+      denied = false
+      ;(projectControl(toolbar.root).props['onUpdate:searchTerm'] as (q: string) => void)('مسموح')
+      await new Promise(resolve => setTimeout(resolve, 280)); await settle()
+      ;(projectControl(toolbar.root).props['onUpdate:modelValue'] as (id: string) => void)('1001')
+      ;(projectControl(toolbar.root).props['onUpdate:searchTerm'] as (q: string) => void)('')
+      await settle(); await settle()
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'مسموح' })
+      expect(!!findNode(toolbar.root, node => node.props.label === 'مسموح' && !!node.props.onRemove)).toBe(true)
+      expect(findNode(toolbar.root, node => node.props['data-testid'] === 'task-project-retry')).toBeUndefined()
+      expect(!!findNode(toolbar.root, node => node.props['data-testid'] === 'task-project-more')).toBe(true)
+      const popover = findNode(toolbar.root, node => typeof node.props['onUpdate:open'] === 'function')!
+      ;(popover.props['onUpdate:open'] as (value: boolean) => void)(false)
+      await settle()
+      denied = true
+      await openChoices(toolbar)
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'tasks.filters.projectLabel' })
+      expect(!!findNode(toolbar.root, node => node.props.label === 'مسموح' && !!node.props.onRemove)).toBe(false)
+    } finally { toolbar.close(); clock.mockRestore() }
+  })
+
 })

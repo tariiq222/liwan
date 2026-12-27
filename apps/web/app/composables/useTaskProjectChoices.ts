@@ -46,15 +46,14 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
   }, { flush: 'post' })
   const pendingSearch = computed(() => search.value.trim() !== term.value)
   const projects = computed(() => allowed.value && !pendingSearch.value ? suggestions.data.value?.pages.flatMap(page => page.items) ?? [] : [])
-  const known = ref<ProjectRef>()
-  let knownUpdatedAt = 0
+  const known = ref<{ project: ProjectRef; updatedAt: number; denials: number }>()
   const id = computed(() => {
     const value = toValue(selectedId)
     return allowed.value && value && Number.isInteger(value) && value > 0 ? value : undefined
   })
   const selectedQuery = useQuery({
     queryKey: computed(() => projectKeys.detail(id.value ?? 0)),
-    enabled: computed(() => !!id.value && known.value?.id !== id.value && !projects.value.some(project => project.id === id.value)),
+    enabled: computed(() => !!id.value && known.value?.project.id !== id.value && !projects.value.some(project => project.id === id.value)),
     queryFn: ({ queryKey, signal }) => $api(`/api/v1/projects/${queryKey[2]}`, { signal, schema: ProjectDetailSchema }),
     select: detail => ({ id: detail.id, name: detail.name }),
     staleTime: 5 * 60 * 1000,
@@ -69,32 +68,37 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
       void selectedQuery.refetch()
     }
   }, { flush: 'post' })
+  function rememberAuthority(project: ProjectRef, updatedAt: number) {
+    return { project, updatedAt, denials: client.getQueryState(projectKeys.detail(project.id))?.errorUpdateCount ?? 0 }
+  }
   watch([id, projects, selectedQuery.data, suggestions.dataUpdatedAt, selectedQuery.dataUpdatedAt], () => {
-    let next = known.value?.id === id.value ? known.value : undefined
-    if (!next) knownUpdatedAt = 0
+    let next = known.value?.project.id === id.value ? known.value : undefined
     const detail = selectedQuery.data.value
-    if (detail?.id === id.value && (!next || selectedQuery.dataUpdatedAt.value >= knownUpdatedAt)) {
-      next = detail
-      knownUpdatedAt = selectedQuery.dataUpdatedAt.value
+    if (!selectedQuery.error.value && detail && detail.id === id.value && (!next || selectedQuery.dataUpdatedAt.value >= next.updatedAt)) {
+      next = rememberAuthority(detail, selectedQuery.dataUpdatedAt.value)
     }
     const choice = projects.value.find(project => project.id === id.value)
-    if (choice && (!next || suggestions.dataUpdatedAt.value >= knownUpdatedAt)) {
-      next = choice
-      knownUpdatedAt = suggestions.dataUpdatedAt.value
+    if (choice && (!next || suggestions.dataUpdatedAt.value >= next.updatedAt)) {
+      next = rememberAuthority(choice, suggestions.dataUpdatedAt.value)
     }
     known.value = next
   }, { immediate: true, flush: 'sync' })
-  const hidden = computed(() => selectedQuery.error.value instanceof ApiError && [403, 404].includes(selectedQuery.error.value.status)
-    && (!projects.value.some(project => project.id === id.value) || selectedQuery.errorUpdatedAt.value >= suggestions.dataUpdatedAt.value))
-  const selected = computed(() => allowed.value && !hidden.value && known.value?.id === id.value ? known.value : undefined)
+  const selectionError = computed(() => {
+    const error = selectedQuery.error.value
+    const authority = known.value?.project.id === id.value ? known.value : undefined
+    const denials = client.getQueryState(projectKeys.detail(id.value ?? 0))?.errorUpdateCount ?? 0
+    return error && (!authority || denials > authority.denials || selectedQuery.errorUpdatedAt.value > authority.updatedAt) ? error : null
+  })
+  const hidden = computed(() => selectionError.value instanceof ApiError && [403, 404].includes(selectionError.value.status))
+  const selected = computed(() => allowed.value && !hidden.value && known.value && known.value.project.id === id.value ? known.value.project : undefined)
   const items = computed(() => {
     const choices = hidden.value ? projects.value.filter(project => project.id !== id.value) : projects.value
     return selected.value && !choices.some(project => project.id === selected.value?.id) ? [selected.value, ...choices] : choices
   })
   function remember(value: number | undefined) {
     recheckSelection.value = false
-    known.value = projects.value.find(project => project.id === value)
-    knownUpdatedAt = suggestions.dataUpdatedAt.value
+    const project = projects.value.find(project => project.id === value)
+    known.value = project ? rememberAuthority(project, suggestions.dataUpdatedAt.value) : undefined
   }
-  return { search, suggestions, selectedQuery, selected, items, pendingSearch, remember }
+  return { search, suggestions, selectedQuery, selectionError, selected, items, pendingSearch, remember }
 }

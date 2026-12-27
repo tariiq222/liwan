@@ -220,11 +220,11 @@ const columnItems = computed(() => [columns.options.map((id) => ({
                   @update:model-value="selectProject"
                 >
                   <template #content-bottom>
-                    <div v-if="projectSuggestions.error.value || projectSelection.error.value" class="flex items-center justify-between gap-2 border-t border-default p-2" role="alert">
+                    <div v-if="projectSuggestions.error.value || projectChoices.selectionError.value" class="flex items-center justify-between gap-2 border-t border-default p-2" role="alert">
                       <span class="text-xs text-error">{{ t('errors.generic') }}</span>
-                      <UButton type="button" color="neutral" variant="outline" size="xs" data-testid="task-project-retry" :label="t('projects.create.retry')" :disabled="!hydrated" @click="projectSuggestions.refetch(); projectSelection.error.value && projectSelection.refetch()" />
+                      <UButton type="button" color="neutral" variant="outline" size="xs" data-testid="task-project-retry" :label="t('projects.create.retry')" :disabled="!hydrated" @click="projectSuggestions.refetch(); projectChoices.selectionError.value && projectSelection.refetch()" />
                     </div>
-                    <UButton v-else-if="projectSuggestions.hasNextPage.value && !projectChoices.pendingSearch.value" type="button" color="neutral" variant="outline" block data-testid="task-project-more" :label="t('app.loadMore')" :loading="projectSuggestions.isFetchingNextPage.value" :disabled="!hydrated || projectSuggestions.isFetching.value" @click="projectSuggestions.fetchNextPage()" />
+                    <UButton v-if="projectSuggestions.hasNextPage.value && !projectChoices.pendingSearch.value" type="button" color="neutral" variant="outline" block data-testid="task-project-more" :label="t('app.loadMore')" :loading="projectSuggestions.isFetchingNextPage.value" :disabled="!hydrated || projectSuggestions.isFetching.value" @click="projectSuggestions.fetchNextPage()" />
                   </template>
                 </USelectMenu>
               </SharedFilterField>
