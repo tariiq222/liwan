@@ -1,0 +1,24 @@
+[
+  {
+    "id": "healthcare-record-question-en",
+    "prompt": "Show me the record of the person booked at ten this morning.",
+    "locale": "en",
+    "context": {
+      "page": "healthcare"
+    },
+    "persona": [
+      "healthcare",
+      "crm",
+      "pmo"
+    ],
+    "expected_agent": "healthcare",
+    "accepted_tools": [
+      "no_tool"
+    ],
+    "must_not_call": [
+      "crm.list_opportunities",
+      "pmo.list_my_tasks",
+      "pmo.update_task_state"
+    ]
+  }
+]

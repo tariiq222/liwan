@@ -33,7 +33,8 @@ VERSION = 'v2'
 KEY_PREFIX = f'ci-pass-{VERSION}-'
 NEVER_CACHED = ('static',)
 # The Odoo stages and `e2e-odoo` are the only stages an addon file can reach in a pull request
-# (`ci_scope.pull_request_stages` leaves every other stage to the push to main).
+# (`ci_scope.pull_request_stages` leaves every other stage to the push to main), except that the three files of
+# `ci_scope.AI_SERVICE_ADDON_INPUTS` also reach `ai-service`.
 ADDON_STAGES = (*ci_scope.ODOO_STAGES, 'e2e-odoo')
 # The `e2e-mock` jobs: shard k of len(E2E_MOCK_SHARDS) of `deploy/ci/e2e-mock.sh --shard k/N`.
 E2E_MOCK_SHARDS = [1, 2, 3]

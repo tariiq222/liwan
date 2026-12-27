@@ -76,6 +76,25 @@
       "memory": true
     },
     {
+      "key": "healthcare",
+      "name": {
+        "ar": "وكيل الرعاية الصحية",
+        "en": "Healthcare agent"
+      },
+      "description": {
+        "ar": "لا يقرأ بيانات المرضى ولا سجلاتهم",
+        "en": "Reads no patient data and no patient records"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الرعاية الصحية. لا تصل إلى بيانات المرضى ولا سجلاتهم، فوجّه من يسأل عنها إلى صفحة الرعاية الصحية.",
+        "en": "You are the Healthcare agent. You have no access to patients or their records: send anyone who asks about them to the Healthcare page."
+      },
+      "pages": [
+        "healthcare"
+      ],
+      "memory": true
+    },
+    {
       "key": "helpdesk",
       "name": {
         "ar": "وكيل الدعم الفني",
