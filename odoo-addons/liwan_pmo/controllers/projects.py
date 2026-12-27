@@ -3,6 +3,7 @@ from odoo import http
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.http import request
 
+from .project_search import search_project_options
 from .records import get_visible_record
 from .status_filter import project_status_domain
 from odoo.addons.liwan_api.controllers.common import (
@@ -73,10 +74,14 @@ class ProjectController(http.Controller):
         if review_param in ('1', 'true'):
             domain += [('liwan_sponsor_id', '=', request.env.uid), ('liwan_charter_state', '=', 'submitted')]
         q = (args.get('q') or '').strip()
-        if q:
-            domain.append(('name', 'ilike', q))
         domain += status_domain
         Project = Project.with_context(active_test=not archived)
+        # Minimal name suggestions preserve the palette's Arabic spelling and
+        # literal substring semantics without loading the full project list.
+        if q and args.get('minimal') in ('1', 'true') and sort != 'progress':
+            return search_project_options(Project, domain, q, limit, offset)
+        if q:
+            domain.append(('name', 'ilike', q))
         if sort == 'progress':
             # This native percentage is computed with the caller's task access,
             # not stored. Sort the readable recordset before slicing; stable
