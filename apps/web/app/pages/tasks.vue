@@ -88,9 +88,8 @@ function columnCreateTo(column: { state?: TaskState; stageId?: number }) {
     views-in-filters
     kpi-toggle
   >
-    <!-- Settled query data renders on the server; controls stay disabled until hydration.
-         The draggable board and its viewer-clock labels mount after hydration. -->
-    <TaskVisibleKpiStrip v-if="hydrated" :params="params" />
+    <!-- KPI space is reserved before stored filters settle; the board mounts after hydration. -->
+    <TaskVisibleKpiStrip :params="params" />
     <SharedListCard :fill="isBoard">
       <template #filters><TaskToolbar v-model="params" /></template>
       <TaskTable v-if="!isBoard" :params="params" :row-to="task => taskTo(task.id)" @create="openCreate" @clear-filters="clearTaskFilters" @update:sort="onSort" />
