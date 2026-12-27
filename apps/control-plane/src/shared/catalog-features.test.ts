@@ -64,11 +64,11 @@ describe('policy derivation from the release catalog', () => {
     // Everything the catalog names and the core tier does not open is closed, boolean or limit alike.
     expect(entries.filter(([, value]) => value === false).map(([key]) => key)).toContain('hr.payroll')
     expect(entries.filter(([, value]) => value === false).map(([key]) => key)).toContain('helpdesk.enabled')
-    expect(entries.length).toBe(65)
+    expect(entries.length).toBe(66)
   })
   it('opens exactly the bought application over the whole release module list', () => {
     const policy = deriveSharedPolicy(release, 'people')
-    expect(policy.modules).toHaveLength(23)
+    expect(policy.modules).toHaveLength(24)
     expect(policy.features['branches.extra_limit']).toBe(0)
     expect(policy.features['hr.leave']).toBe(true)
     expect(policy.features['hr.payroll']).toBe(true)

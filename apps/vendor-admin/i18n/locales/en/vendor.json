@@ -333,7 +333,8 @@
         "helpdesk": "Helpdesk",
         "telephony": "Telephony",
         "inventory": "Inventory",
-        "subscriptions": "Subscriptions"
+        "subscriptions": "Subscriptions",
+        "healthcare": "Healthcare"
       },
       "tabs": "Liwan applications sections",
       "applications": "Applications",
@@ -1460,6 +1461,7 @@
         "inbox_whatsapp": "WhatsApp channel",
         "inventory_enabled": "Inventory",
         "subscriptions_enabled": "Subscriptions",
+        "healthcare_enabled": "Healthcare",
         "integrations_enabled": "Saudi integrations",
         "meetings_enabled": "Meetings",
         "payments_enabled": "Own payment gateway connection",
