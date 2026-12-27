@@ -13,7 +13,8 @@ import {
 import { daysRemaining } from './taskState'
 import { ApiError } from './useApi'
 import { invalidateProjectCaches, isTaskDependentProjectKey, projectKeys } from './projectKeys'
-import { taskAttributeQuery, type TaskAssignee, type TaskDeadline, type TaskPriority } from './taskFilterParams'
+import { OPEN_TASK_STATES, taskAttributeQuery, type TaskAssignee, type TaskDeadline, type TaskPriority } from './taskFilterParams'
+import { captureSessionQueryOwner } from '../lib/sessionQueryScope'
 
 export interface TaskListParams {
   closed: boolean
@@ -374,20 +375,106 @@ export function useUpdateTask({ notifyErrors = true }: { notifyErrors?: boolean 
   })
 }
 
+const TASK_LIST_PARAMS = new Set(['closed', 'state', 'project_id', 'q', 'assignee', 'deadline', 'priority', 'sort', 'mine', 'all'])
+type TaskTransition = { overlapping: boolean }
+const taskTransitions = new WeakMap<object, Map<number, Set<TaskTransition>>>()
+
+/** A confirmed open-state change may only replace fields that cannot move an existing row. */
+function stableTaskTransition(row: Task, detail: TaskDetail, state: TaskState): boolean {
+  return row.id === detail.id && detail.state === state
+    && OPEN_TASK_STATES.includes(row.state) && OPEN_TASK_STATES.includes(detail.state)
+    && row.is_closed === false && detail.is_closed === false
+    && Object.keys(row).every(key => key === 'state' || key === 'allowed_transitions'
+      || hashKey([row[key as keyof Task]]) === hashKey([detail[key as keyof TaskDetail]]))
+}
+
+function stableTransitionList(p: TaskListParams, row: Task, userId: number | undefined): boolean {
+  if (!p || typeof p !== 'object' || Object.keys(p).some(key => !TASK_LIST_PARAMS.has(key))) return false
+  if (p.closed !== false || (p.sort !== undefined && p.sort !== 'id asc')
+    || p.state?.length || p.q || p.assignee !== undefined || p.deadline !== undefined || p.priority?.length) return false
+  if (p.project_id !== undefined && p.project_id !== row.project?.id) return false
+  if (p.all === true || (p.mine === false && p.project_id !== undefined)) return true
+  return p.mine !== false && Array.isArray(row.assignees) && row.assignees.some(person => person.id === userId)
+}
+
+function taskRowLocation(data: TaskPages | undefined, id: number) {
+  if (!Array.isArray(data?.pages) || data.pages.some(page => !Array.isArray(page?.items))) return
+  for (const [pageIndex, page] of data.pages.entries()) {
+    const rowIndex = page.items.findIndex(row => row?.id === id)
+    if (rowIndex !== -1) return { pageIndex, rowIndex, row: page.items[rowIndex]! }
+  }
+}
+
 // Non-optimistic on purpose: a state transition can be rejected by server-side
 // workflow rules, so the UI shows a pending state (`isPending`) rather than
 // guessing the result and rolling back.
 export function useTransitionTask() {
   const qc = useQueryClient()
   const { $api } = useApi()
+  const { me } = useMe()
+  const captureOwner = captureSessionQueryOwner()
   return useMutation({
     mutationFn: ({ id, state }: { id: number; state: TaskState }) =>
       $api(`/api/v1/tasks/${id}/transition`, { method: 'POST', body: { state }, schema: TaskDetailSchema }),
-    onSuccess: (detail, { id }) => {
-      qc.setQueryData(taskKeys.detail(id), detail)
-      invalidateTaskLists(qc)
+    onMutate: ({ id }) => {
+      const transitions = taskTransitions.get(qc) ?? new Map<number, Set<TaskTransition>>()
+      taskTransitions.set(qc, transitions)
+      const active = transitions.get(id) ?? new Set<TaskTransition>()
+      transitions.set(id, active)
+      const token = { overlapping: active.size > 0 }
+      for (const previous of active) previous.overlapping = true
+      active.add(token)
+      const detailQuery = qc.getQueryCache().find({ queryKey: taskKeys.detail(id), exact: true })
+      return {
+        token, active, owner: taskIdentity(me.value), isCurrentOwner: captureOwner(), userId: me.value?.id,
+        hadEdit: taskEdits.get(qc)?.has(id) === true,
+        detailQuery, detailState: detailQuery?.state,
+        lists: new Map(qc.getQueryCache().findAll({ queryKey: ['tasks', 'list'] })
+          .map(query => [query, { state: query.state, location: taskRowLocation(query.state.data as TaskPages | undefined, id) }])),
+      }
+    },
+    onSuccess: (detail, { id, state }, ctx) => {
+      if (ctx && (ctx.owner !== taskIdentity(me.value) || !ctx.isCurrentOwner())) return
+      const detailQuery = qc.getQueryCache().find({ queryKey: taskKeys.detail(id), exact: true })
+      // The state object changes even if a concurrent read structurally shares its data.
+      // Never publish an older response over a newer edit/read or clear its invalidation.
+      const unchanged = ctx && !ctx.token.overlapping && !ctx.hadEdit && !taskEdits.get(qc)?.has(id)
+        && detailQuery === ctx.detailQuery && detailQuery?.state === ctx.detailState
+        && (!ctx.detailState || (ctx.detailState.fetchStatus === 'idle' && !ctx.detailState.isInvalidated))
+        && [...ctx.lists].every(([query, { state }]) => qc.getQueryCache().get(query.queryHash) === query
+          && query.state === state && state.fetchStatus === 'idle' && !state.isInvalidated)
+      if (unchanged) qc.setQueryData(taskKeys.detail(id), detail)
+      else qc.invalidateQueries({ queryKey: taskKeys.detail(id), exact: true })
+      let stableProject = false
+      for (const query of qc.getQueryCache().findAll({ queryKey: ['tasks', 'list'] })) {
+        const snapshot = ctx?.lists.get(query), location = snapshot?.location
+        const row = location?.row
+        const stable = unchanged && snapshot?.state === query.state && row && stableTaskTransition(row, detail, state)
+        if (stable) stableProject = true
+        if (stable && query.queryKey.length === 3 && stableTransitionList(query.queryKey[2] as TaskListParams, row, ctx?.userId)) {
+          qc.setQueryData<TaskPages>(query.queryKey, current => {
+            if (!current || !location) return current
+            const pages = current.pages.slice(), page = pages[location.pageIndex]!
+            const items = page.items.slice()
+            items[location.rowIndex] = taskListRow(row, detail)
+            pages[location.pageIndex] = { ...page, items }
+            return { ...current, pages }
+          })
+        } else qc.invalidateQueries({ queryKey: query.queryKey, exact: true })
+      }
+      qc.invalidateQueries({ queryKey: ['tasks', 'summary'] })
+      qc.invalidateQueries({ queryKey: ['tasks', 'attention'] })
       qc.invalidateQueries({ queryKey: taskKeys.timeline(id) })
-      invalidateProjectCaches(qc)
+      if (stableProject) {
+        const projectIds = detail.project ? new Set([detail.project.id]) : undefined
+        const changedFields = new Set(['state'])
+        qc.invalidateQueries({ queryKey: projectKeys.all, predicate: query => isTaskDependentProjectKey(query.queryKey, projectIds, changedFields) })
+      } else invalidateProjectCaches(qc)
+    },
+    onSettled: (_detail, _error, { id }, ctx) => {
+      if (!ctx) return
+      ctx.active.delete(ctx.token)
+      if (!ctx.active.size && taskTransitions.get(qc)?.get(id) === ctx.active) taskTransitions.get(qc)?.delete(id)
     },
   })
 }
