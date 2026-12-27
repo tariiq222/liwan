@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, type Component } from 'vue'
+import SharedErrorState from '@liwan/ui/app/components/shared/feedback/ErrorState.vue'
 import { SETUP_STEP_KEYS, type SetupOutcome, type SetupStepKey } from '@liwan/contracts'
 import SetupCompleteView from '@/components/setup/SetupCompleteView.vue'
 import SetupWelcomeView from '@/components/setup/SetupWelcomeView.vue'
@@ -15,14 +16,16 @@ import {
 import { useChangeSetupProgress, useSetupProgress } from '@/composables/setup/useSetupProgress'
 import { isSetupSaas, useSetupWizard } from '@/composables/setup/useSetupWizard'
 
-// Share warm-up and render requests; failed warm-ups can retry when the step is rendered.
+// Share warm-up and render requests; keep failures local to the affected step.
 function deferredStep<T extends Component>(loader: () => Promise<{ default: T }>) {
   let pending: Promise<{ default: T }> | undefined
+  const failed = ref(false)
   const load = () => pending ??= loader().catch((error: unknown) => {
     pending = undefined
+    failed.value = true
     throw error
   })
-  return { component: defineAsyncComponent(load), load }
+  return { component: defineAsyncComponent({ loader: load, errorComponent: SharedErrorState }), load, failed }
 }
 
 const stepBodies = {
@@ -66,6 +69,8 @@ const {
   maybeAutoOpen,
 } = useSetupWizard()
 
+const activeStepLoadFailed = computed(() => stepBodies[activeStep.value].failed.value)
+
 const isSaas = computed(() => me.value !== null && isSetupSaas(me.value.commercial?.mode))
 const companyName = computed(() => me.value?.company?.name ?? branding.value?.name ?? '')
 const doneCount = computed(() => (progress.value ? handledSteps(progress.value) : 0))
@@ -105,6 +110,10 @@ watch(open, (isOpen) => {
 watch(view, () => {
   change.reset?.()
 })
+
+function retryStepLoad() {
+  stepBodies[activeStep.value].failed.value = false
+}
 
 function selectStep(step: SetupStepKey) {
   if (change.isPending.value) return
@@ -269,8 +278,13 @@ const modalTitle = computed(() => {
                 data-testid="setup-modal-error"
               />
 
+              <SharedErrorState
+                v-if="activeStepLoadFailed"
+                data-testid="setup-step-load-error"
+                @retry="retryStepLoad"
+              />
               <SetupCompanyStep
-                v-if="activeStep === 'company'"
+                v-else-if="activeStep === 'company'"
                 :busy="change.isPending.value"
                 @done="markAndAdvance('company', 'done')"
                 @skip="markAndAdvance('company', 'skipped')"

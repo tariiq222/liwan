@@ -61,7 +61,11 @@ function mountInteractive(comp: Vue.Component, props: Record<string, unknown>, s
   const app = renderer.createApp({ render: () => Vue.h(comp, props) })
   for (const [tag, stub] of Object.entries(stubs)) app.component(tag, stub)
   app.mount(makeNode('root'))
-  const byTestId = (id: string) => nodes.find(node => node.props['data-testid'] === id)
+  const byTestId = (id: string) => nodes.find(node => {
+    let root = node
+    while (root.parent) root = root.parent
+    return root.tag === 'root' && node.props['data-testid'] === id
+  })
   return { nodes, byTestId, unmount: () => app.unmount() }
 }
 
@@ -157,6 +161,7 @@ async function renderModal(opts: {
       useHydrated: () => Vue.ref(true),
     },
     modules: {
+      '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: SharedErrorState },
       '@liwan/contracts': { SETUP_STEP_KEYS },
       '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => opts.allowed ?? true },
       '@/composables/setup/useSetupProgress': {
@@ -238,6 +243,98 @@ describe('SetupWizardModal', () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="setup-rail-company"|<button[^>]*data-testid="setup-rail-company"[^>]*disabled/)
   })
 
+  it('renders shared failure feedback when an active step import rejects during SSR', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { html } = await renderModal({ onStepLoad: () => { throw new Error('chunk unavailable') } })
+      expect(html).toContain('shared-error-state')
+      expect(html).toContain('setup-wizard-rail')
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it.each([false, true])('shows and retries a rejected step load without recording progress (navigate before rejection: %s)', async (navigateBeforeRejection) => {
+    const mutate = vi.fn()
+    const activeStep = Vue.ref<SetupStepKey>('company')
+    let rejectLoad!: (error: Error) => void
+    const pendingLoad = Object.assign(new Promise<never>((_resolve, reject) => { rejectLoad = reject }), { __esModule: true })
+    const companyLoad = vi.fn()
+      .mockReturnValueOnce(pendingLoad)
+      .mockReturnValue({ __esModule: true, default: Marker('step-company-stub') })
+    const ErrorState = Vue.defineComponent({
+      emits: ['retry'],
+      setup: (_, { attrs, emit }) => () => Vue.h('button', {
+        ...attrs, role: 'alert', onClick: () => emit('retry'),
+      }, 'إعادة المحاولة'),
+    })
+    const stubs = { ...DEFAULT_STUBS, UModal, UButton, SharedProgress, SharedErrorState: ErrorState }
+    const comp = loadShared(modalFile, {
+      messages: modalMessages,
+      stubs,
+      globals: {
+        useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, commercial: { mode: 'saas' } }) }),
+        useBranding: () => ({ branding: Vue.ref(null) }),
+        useRoute: () => ({ path: '/', fullPath: '/' }),
+        useHydrated: () => Vue.ref(true),
+      },
+      modules: {
+        '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: ErrorState },
+        '@liwan/contracts': { SETUP_STEP_KEYS },
+        '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => true },
+        '@/composables/setup/useSetupProgress': {
+          useSetupProgress: () => ({ data: Vue.ref(makeProgress([])) }),
+          useChangeSetupProgress: () => ({ mutate, reset: vi.fn(), isPending: Vue.ref(false), isError: Vue.ref(false) }),
+        },
+        '@/composables/setup/useSetupWizard': {
+          useSetupWizard: () => ({
+            open: Vue.ref(true), view: Vue.ref('step'), activeStep,
+            closeWizard: vi.fn(), startWizard: vi.fn(),
+            goToStep: (step: SetupStepKey) => { activeStep.value = step },
+            goNext: vi.fn(), goPrev: vi.fn(), maybeAutoOpen: vi.fn(),
+          }),
+          isSetupSaas: () => true,
+        },
+        '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
+        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
+        get ['@/components/setup/SetupCompanyStep.vue']() { return companyLoad() },
+        '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
+      },
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const mounted = mountInteractive(comp, {}, stubs)
+    const settle = async () => { for (let tick = 0; tick < 20; tick++) await Vue.nextTick() }
+    try {
+      await settle()
+      expect(companyLoad).toHaveBeenCalledTimes(1)
+      if (navigateBeforeRejection) {
+        ;(mounted.byTestId('setup-rail-apps')!.props.onClick as () => void)()
+        await settle()
+      }
+      rejectLoad(new Error('chunk unavailable'))
+      await settle()
+      if (navigateBeforeRejection) {
+        expect(activeStep.value).toBe('apps')
+        expect(mounted.byTestId('step-apps-stub')).toBeDefined()
+        expect(mounted.byTestId('setup-step-load-error')).toBeUndefined()
+        ;(mounted.byTestId('setup-rail-company')!.props.onClick as () => void)()
+        await settle()
+      }
+      expect(mounted.byTestId('setup-step-load-error')?.props.role).toBe('alert')
+      for (const step of SETUP_STEP_KEYS) expect(mounted.byTestId(`setup-rail-${step}`)).toBeDefined()
+      ;(mounted.byTestId('setup-step-load-error')!.props.onClick as () => void)()
+      await settle()
+      expect(companyLoad).toHaveBeenCalledTimes(2)
+      expect(mounted.byTestId('setup-step-load-error')).toBeUndefined()
+      expect(mounted.byTestId('step-company-stub')).toBeDefined()
+      expect(activeStep.value).toBe('company')
+      expect(mutate).not.toHaveBeenCalled()
+    } finally {
+      mounted.unmount()
+      log.mockRestore()
+    }
+  })
+
   it('calls markAndAdvance, finishSetup, and change.reset() when switching steps or closing', async () => {
     const mutate = vi.fn((body: SetupProgressChange, opts?: { onSuccess?: (p: ReturnType<typeof makeProgress>) => void }) => {
       if ('step' in body) {
@@ -282,6 +379,7 @@ describe('SetupWizardModal', () => {
         useHydrated: () => Vue.ref(true),
       },
       modules: {
+        '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: SharedErrorState },
         '@liwan/contracts': { SETUP_STEP_KEYS },
         '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => true },
         '@/composables/setup/useSetupProgress': {
