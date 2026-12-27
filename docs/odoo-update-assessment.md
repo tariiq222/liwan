@@ -75,7 +75,7 @@
 
 **دوال داخلية نستدعيها ولا نستبدلها:**
 
-- `account.move._get_rounded_base_and_tax_lines` و`account.tax._get_tax_details` و`account.tax._export_base_line_extra_tax_data`،
+- `account.move._get_rounded_base_and_tax_lines` و`account.tax._add_tax_details_in_base_line` و`account.tax._export_base_line_extra_tax_data`،
   وشكل الحقل `account.move.line.extra_tax_data` — في `liwan_payments/models/account_move.py` (`_liwan_reversal`): بها يساوي إشعار الدائن
   الجزئي المبلغ المسترد بالضبط. إن غيّر Odoo شكل الحقل تجاهل المبالغ المثبتة بصمت وعاد فرق السنت؛ الاختبار الكاشف
   `test_every_note_totals_what_is_given_back_and_the_last_one_leaves_nothing`.
