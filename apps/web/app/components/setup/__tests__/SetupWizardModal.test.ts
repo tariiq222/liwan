@@ -134,6 +134,7 @@ async function renderModal(opts: {
   activeStep?: SetupStepKey
   progress?: ReturnType<typeof makeProgress> | null
   isPending?: boolean
+  onStepLoad?: (step: SetupStepKey) => void
 } = {}) {
   const wizard = {
     open: Vue.ref(opts.open ?? true),
@@ -165,19 +166,56 @@ async function renderModal(opts: {
       '@/composables/setup/useSetupWizard': { useSetupWizard: () => wizard, isSetupSaas: () => true },
       '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
       '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
-      '@/components/setup/SetupCompanyStep.vue': { __esModule: true, default: Marker('step-company-stub') },
-      '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
-      '@/components/setup/SetupCapacityStep.vue': { __esModule: true, default: Marker('step-capacity-stub') },
-      '@/components/setup/SetupAccessStep.vue': { __esModule: true, default: Marker('step-access-stub') },
-      '@/components/setup/SetupTeamStep.vue': { __esModule: true, default: Marker('step-team-stub') },
-      '@/components/setup/SetupChannelsStep.vue': { __esModule: true, default: Marker('step-channels-stub') },
-      '@/components/setup/SetupContactsStep.vue': { __esModule: true, default: Marker('step-contacts-stub') },
+      get ['@/components/setup/SetupCompanyStep.vue']() { opts.onStepLoad?.('company'); return { __esModule: true, default: Marker('step-company-stub') } },
+      get ['@/components/setup/SetupAppsStep.vue']() { opts.onStepLoad?.('apps'); return { __esModule: true, default: Marker('step-apps-stub') } },
+      get ['@/components/setup/SetupCapacityStep.vue']() { opts.onStepLoad?.('capacity'); return { __esModule: true, default: Marker('step-capacity-stub') } },
+      get ['@/components/setup/SetupAccessStep.vue']() { opts.onStepLoad?.('access'); return { __esModule: true, default: Marker('step-access-stub') } },
+      get ['@/components/setup/SetupTeamStep.vue']() { opts.onStepLoad?.('team'); return { __esModule: true, default: Marker('step-team-stub') } },
+      get ['@/components/setup/SetupChannelsStep.vue']() { opts.onStepLoad?.('channels'); return { __esModule: true, default: Marker('step-channels-stub') } },
+      get ['@/components/setup/SetupContactsStep.vue']() { opts.onStepLoad?.('contacts'); return { __esModule: true, default: Marker('step-contacts-stub') } },
     },
   })
   return { html, wizard }
 }
 
 describe('SetupWizardModal', () => {
+  it('does not load step bodies while closed, unauthorized, or setup is finished', async () => {
+    const onStepLoad = vi.fn()
+    for (const opts of [
+      { open: false },
+      { allowed: false },
+      { progress: makeProgress(['done'], '2026-12-18T10:00:00Z') },
+    ]) {
+      await renderModal({ ...opts, onStepLoad })
+    }
+    expect(onStepLoad).not.toHaveBeenCalled()
+  })
+
+  it('loads only the active step body and preserves the full navigation rail', async () => {
+    const onStepLoad = vi.fn()
+    const { html } = await renderModal({ activeStep: 'capacity', onStepLoad })
+    expect(onStepLoad.mock.calls.map(([step]) => step)).toEqual(['capacity'])
+    expect(html).toContain('step-capacity-stub')
+    for (const key of SETUP_STEP_KEYS) expect(html).toContain(`setup-rail-${key}`)
+    expect(html).not.toContain('step-company-stub')
+  })
+
+  it('warms only the first unfinished body during welcome without rendering it', async () => {
+    const onStepLoad = vi.fn()
+    const { html } = await renderModal({ view: 'welcome', onStepLoad })
+    expect(onStepLoad.mock.calls.map(([step]) => step)).toEqual(['apps'])
+    expect(html).toContain('welcome-stub')
+    expect(html).not.toContain('step-apps-stub')
+  })
+
+  it('does not preload steps from the complete view or when all steps are handled', async () => {
+    const onStepLoad = vi.fn()
+    const progress = makeProgress(SETUP_STEP_KEYS.map(() => 'done'))
+    await renderModal({ view: 'complete', progress, onStepLoad })
+    await renderModal({ view: 'welcome', progress, onStepLoad })
+    expect(onStepLoad).not.toHaveBeenCalled()
+  })
+
   it('renders nothing when the user cannot use setup or the wizard is closed', async () => {
     expect((await renderModal({ allowed: false })).html).not.toContain('setup-wizard-modal')
     expect((await renderModal({ progress: makeProgress(['done'], '2026-12-18T10:00:00Z') })).html).not.toContain('setup-wizard-modal')
