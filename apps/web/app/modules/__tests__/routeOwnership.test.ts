@@ -123,6 +123,15 @@ describe('route ownership index', () => {
     expect(activeManifests()).toBe(appManifests)
   })
 
+  it('does not let a caller mutate the cached settings ownership wrapper', () => {
+    const item = immutable(manifest('pilot', ['/pilot'], 10, page('/settings/pilot', [undefined, '/settings/pilot/advanced'])))
+    withManifests([item], () => {
+      const owner = settingsPartForPath('/settings/pilot/advanced')!
+      owner.part = item.settings!.parts[0]!
+      expect(settingsPartForPath('/settings/pilot/advanced')?.part.id).toBe('part-1')
+    })
+  })
+
   it('restores static ownership after async completion and rejection', async () => {
     const original = manifestForPath('/hr')
     const item = immutable(manifest('temporary', ['/hr']))

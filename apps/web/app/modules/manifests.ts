@@ -136,9 +136,9 @@ export function settingsPartForPath(path: string): SettingsOwner | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? path
   const index = override ? overrideRoutes : discoveredRoutes
   if (index) {
-    let match: SettingsOwner | null = null
-    walkScopes(pathname, scope => { match ??= index.settings.get(scope) ?? null })
-    return match
+    let match: SettingsOwner | undefined
+    walkScopes(pathname, scope => { match ??= index.settings.get(scope) })
+    return match ? { ...match } : null
   }
   let match: SettingsOwner | null = null
   let specificity = -1
