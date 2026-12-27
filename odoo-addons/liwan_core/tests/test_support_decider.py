@@ -34,3 +34,22 @@ class TestSupportDecider(TransactionCase):
         found = self.env['liwan.access.service']._liwan_vendor_support_users()
         self.assertLessEqual(self.support | archived, found)
         self.assertNotIn(self.person, found)
+
+    def test_the_people_of_the_working_company_leave_support_out_unless_asked(self):
+        elsewhere = self.env['res.company'].create({'name': 'Decider elsewhere'})
+        archived = new_test_user(self.env, login='decider_left', groups='base.group_user')
+        archived.active = False
+        portal = new_test_user(self.env, login='decider_portal', groups='base.group_portal')
+        foreign = new_test_user(
+            self.env, login='decider_foreign', groups='base.group_user', company_id=elsewhere.id, company_ids=elsewhere.ids,
+        )
+        everyone = self.person | self.support | archived | portal | foreign
+        service = self.env['liwan.access.service']
+        Users = self.env['res.users'].with_context(active_test=False)
+
+        def found(service, **options):
+            return Users.search([('id', 'in', everyone.ids), *service._liwan_people_domain(**options)])
+
+        self.assertEqual(found(service), self.person)
+        self.assertEqual(found(service, vendor_support=True), self.person | self.support)
+        self.assertEqual(found(service.with_company(elsewhere)), foreign)
