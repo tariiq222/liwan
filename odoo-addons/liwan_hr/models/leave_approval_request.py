@@ -71,24 +71,41 @@ class HrOperationsRequest(models.Model):
     def _hr_leave_notify_reviewers(self):
         """Tell the reviewers of the stage now open; an approval that settles the leave is asked for as the final one.
 
-        The last stage asks only those who can settle it. An approver named at submission who no longer reads the leave
-        tells nobody.
+        The last stage asks only those who can settle it. The caller may no longer read the leave: a manager replaced
+        after it was filed still decides the stage that names them.
         """
         self.ensure_one()
-        leave = self.env['hr.leave'].search([('id', '=', self.hr_leave_id.id)], limit=1)
+        leave = self.env['hr.leave'].browse(self.hr_leave_id.id)
         stages = self._operations_open_stages()
         if not leave or not stages:
             return
-        reviewers = self.env['res.users'].browse(stages[0]['reviewer_ids'])
+        reviewers = self._hr_leave_live_reviewers(stages[0])
         last = len(stages) == 1
         settling = reviewers.filtered(
             lambda user: (last or self.stage_approval_mode == 'single')
             and all(user.id in stage['reviewer_ids'] for stage in stages)
             and leave._liwan_completes_approval(user, self.company_id),
         )
-        leave._liwan_notify_approvers(FINAL_APPROVAL_KIND, stages[0]['sequence'], settling)
+        leave._liwan_notify_approvers(FINAL_APPROVAL_KIND, stages[0]['sequence'], settling, self.company_id)
         if not last:
-            leave._liwan_notify_approvers(FIRST_APPROVAL_KIND, stages[0]['sequence'], reviewers - settling)
+            leave._liwan_notify_approvers(FIRST_APPROVAL_KIND, stages[0]['sequence'], reviewers - settling, self.company_id)
+
+    def _hr_leave_live_reviewers(self, stage):
+        """The reviewers a snapshot ``stage`` names who may still decide it: active members who hold its capability.
+
+        Membership comes first: the caller may not read the account of somebody who left the company.
+        """
+        service = self.env['liwan.access.service']
+        members = self.env['res.users'].browse(stage['reviewer_ids']).filtered(
+            lambda user: self.company_id.id in service._liwan_membership_company_ids(user),
+        )
+        return self._operations_eligible_reviewers(members.filtered('active'), stage['capability'])
+
+    def _hr_leave_require_settling_reviewer(self):
+        """Refuse a leave whose last stage names nobody who can settle it: it could only ever be rejected."""
+        reviewers = self.env['res.users'].browse(self.stage_snapshot[-1]['reviewer_ids'])
+        if not any(self.env['hr.leave']._liwan_completes_approval(user, self.company_id) for user in reviewers):
+            raise self.process_id._operations_missing_reviewer(self.review_ids.sorted('sequence')[-1:].definition_id)
 
     def _decidable_reviews(self):
         """Leave the last stage to somebody who can settle the leave, when one approval would cover it with earlier ones."""
@@ -151,10 +168,13 @@ class HrOperationsRequest(models.Model):
         return super().action_update(revision, name, description)
 
     def action_submit(self, revision):
-        result = super().action_submit(revision)
-        if self.execution_kind == KIND:
-            self._hr_leave_notify_reviewers()
-        return result
+        if self.execution_kind != KIND:
+            return super().action_submit(revision)
+        with self.env.cr.savepoint():
+            super().action_submit(revision)
+            self._hr_leave_require_settling_reviewer()
+        self._hr_leave_notify_reviewers()
+        return self
 
     def action_approve(self, revision, comment=''):
         result = super().action_approve(revision, comment)

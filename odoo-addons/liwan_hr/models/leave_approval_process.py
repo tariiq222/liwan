@@ -2,7 +2,13 @@
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
-from .leave_approval_constants import APPROVER, KIND, LEAVE_APPROVE, OFFICERS
+from .leave_approval_constants import (
+    APPROVER,
+    EMPLOYEES_MANAGE,
+    KIND,
+    LEAVE_APPROVE,
+    OFFICERS,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 
@@ -49,7 +55,7 @@ class HrOperationsProcess(models.Model):
         if self.execution_kind != KIND or definition.operations_reviewer_resolver != OFFICERS:
             return super()._operations_missing_reviewer(definition)
         # A leave nobody may approve is not a broken form: say which permission is missing so HR can grant it.
-        return LiwanAccessRule('no_reviewer', self.env._('No one can approve leave in this company yet. Ask an HR administrator to assign the leave approval permission.'))
+        return LiwanAccessRule('no_reviewer', self.env._('No one can approve leave in this company yet. Ask an HR administrator to assign the permissions to approve leave and manage employees.'))
 
     @api.model
     def _hr_leave_governing_process(self, company):
@@ -99,3 +105,5 @@ class HrOperationsProcess(models.Model):
                     raise ValidationError(self.env._('The last stage must be the HR leave officers or named users who can approve leave.') if final else self.env._('This reviewer resolver is not available.'))
             elif not all(service._liwan_has_capability(user, LEAVE_APPROVE, company=self.company_id) for user in step.reviewer_ids):
                 raise ValidationError(self.env._('Named reviewers of a leave approval stage must be able to approve leave.'))
+            elif final and not all(service._liwan_has_capability(user, EMPLOYEES_MANAGE, company=self.company_id) for user in step.reviewer_ids):
+                raise ValidationError(self.env._('Named reviewers of the last leave approval stage must also be able to manage employees.'))

@@ -57,11 +57,11 @@ class HrLeave(models.Model):
         """
         self.ensure_one()
         if not self._liwan_awaits_first_approval():
-            self._liwan_notify_approvers(FINAL_APPROVAL_KIND, self.state, self._liwan_hr_approvers())
+            self._liwan_notify_approvers(FINAL_APPROVAL_KIND, self.state, self._liwan_hr_approvers(), self.company_id)
             return
         manager = self._liwan_direct_manager()
         kind = FINAL_APPROVAL_KIND if self._liwan_completes_approval(manager, self.company_id) else FIRST_APPROVAL_KIND
-        self._liwan_notify_approvers(kind, self.state, manager)
+        self._liwan_notify_approvers(kind, self.state, manager, self.company_id)
 
     def _liwan_hr_approvers(self):
         """The active members who can settle this request for HR by a role in its own company.
@@ -76,20 +76,29 @@ class HrLeave(models.Model):
             lambda user: service._liwan_has_capability(user, EMPLOYEES_MANAGE, company=self.company_id),
         )
 
-    def _liwan_notify_approvers(self, kind, stage, users):
-        """One bell row and one email per approver and stage, never for the caller or the employee the request is for."""
+    def _liwan_notify_approvers(self, kind, stage, users, company):
+        """One bell row and one email per approver and stage, never for the caller or the employee the request is for.
+
+        Each notice is written from the request as its own recipient reads it in ``company``, the request's: the caller
+        may no longer read it, and nobody is told of a request they cannot open.
+        """
         self.ensure_one()
         texts = [APPROVER_TEXT, HR_FOLLOWS_TEXT] if kind == FIRST_APPROVAL_KIND else [APPROVER_TEXT]
-        for user in users - self.env.user - self.employee_id.user_id:
+        for user in users - self.env.user:
+            leave = self.with_user(user).with_context(
+                allowed_company_ids=company.ids, liwan_capability_scope=None,
+            ).search([('id', '=', self.id)])
+            if not leave or leave.employee_id.user_id == user:
+                continue
             delivered = self.env['liwan.notify.service']._liwan_deliver(
                 self._name, self.id, kind, user.partner_id,
-                self.env._('A leave request of %(employee)s waits for your approval', employee=self.employee_id.name),
+                self.env._('A leave request of %(employee)s waits for your approval', employee=leave.employee_id.name),
                 key=f'{kind}:{stage}:{self.id}:{user.partner_id.id}',
-                values={'subject': f'{self.employee_id.name}: {self.request_date_from} - {self.request_date_to}'},
+                values={'subject': f'{leave.employee_id.name}: {leave.request_date_from} - {leave.request_date_to}'},
             )
             if delivered:
                 self.env['liwan.notify.mail']._liwan_send(
-                    user, *self._liwan_mail_content(APPROVER_TITLE, texts),
+                    user, *leave._liwan_mail_content(APPROVER_TITLE, texts),
                     ('فتح الطلب', 'Open the request', f'/hr/leave/{self.id}'),
                 )
 

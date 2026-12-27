@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.fields import Command
 from odoo.tests import tagged
 
 from .leave_approval_case import (
@@ -413,11 +414,71 @@ class TestLeaveNoticeMailGoverned(LeaveNoticeMailCase):
         self.assertEqual(set(self.taken()), {'lao_hr', 'lao_hr2'})
         self.assertFalse(self.bells(leave, [FINAL_APPROVAL_KIND]))
 
-    def test_an_approver_who_no_longer_reads_the_leave_still_approves_the_stage(self):
+    def approve_cold(self, record, user):
+        """An approval that reads everything again: a warm cache hides what the approver may not read."""
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.approve(record, user)
+
+    def test_hr_is_told_when_a_replaced_manager_approves(self):
         leave = self.file_leave()
         self.staff.leave_manager_id = self.bystander
         self.taken()
         record = self.approval_request(leave)
-        self.approve(record, self.manager_user)
+        self.assertFalse(leave.with_user(self.manager_user).search([('id', '=', leave.id)]))
+        self.approve_cold(record, self.manager_user)
         self.assertEqual((record.state, leave.state), ('pending', 'confirm'))
-        self.assertFalse(self.taken())
+        self.assertEqual({su for _uid, su, _message in self.sent}, {False})
+        mails = self.taken()
+        self.assertEqual(set(mails), {'lao_hr', 'lao_hr2'})
+        self.assertIn(f'A leave request for {self.staff.name} from', self.plain(mails['lao_hr']))
+        self.assert_dates(leave, self.plain(mails['lao_hr']))
+        self.assertEqual(self.bells(leave, [FINAL_APPROVAL_KIND]), (self.officer | self.officer_two).partner_id)
+        self.assert_no_operations_row(leave)
+
+    def test_an_officer_who_can_no_longer_decide_gets_no_notice(self):
+        """The snapshot still names an account that was disabled, lost its role or left the company."""
+        away = self.env['res.company'].create({'name': 'LAO Elsewhere'})
+
+        def disable():
+            self.officer_two.active = False
+
+        def take_role():
+            self.officer_two.active = True
+            self.service._liwan_replace_assignments(self.officer_two, [
+                {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+            ])
+
+        def leave_company():
+            self.service._liwan_replace_assignments(self.officer_two, [])
+            self.officer_two.write({'company_ids': [Command.set(away.ids)], 'company_id': away.id})
+
+        leaves = [self.file_leave(weeks=weeks) for weeks in (0, 2, 4)]
+        self.sent.clear()
+        for leave, change in zip(leaves, (disable, take_role, leave_company), strict=True):
+            with self.subTest(change=change.__name__):
+                record = self.approval_request(leave)
+                self.assertIn(self.officer_two.id, record.stage_snapshot[1]['reviewer_ids'])
+                change()
+                self.approve_cold(record, self.manager_user)
+                self.assertEqual(set(self.taken()), {'lao_hr'})
+                self.assertEqual(self.bells(leave, [FINAL_APPROVAL_KIND]), self.officer.partner_id)
+
+    def test_a_middle_stage_reviewer_who_lost_the_role_gets_no_notice(self):
+        for user in (self.officer, self.officer_two):
+            self.service._liwan_replace_assignments(user, [
+                {'role_id': self.env.ref(role).id, 'company_id': self.env.company.id}
+                for role in ('liwan_core.role_employee', 'liwan_hr.role_hr_manager', 'liwan_operations.role_operations_reviewer')
+            ])
+        self.archive_process()
+        self.publish_process([
+            STAGE_MANAGER, {'name': 'Named', 'reviewer_ids': [self.officer.id, self.officer_two.id]}, STAGE_OFFICERS,
+        ], mode='per_stage')
+        leave = self.file_leave()
+        self.taken()
+        self.service._liwan_replace_assignments(self.officer_two, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+        ])
+        self.approve_cold(self.approval_request(leave), self.manager_user)
+        self.assertEqual(set(self.taken()), {'lao_hr'})
+        self.assertEqual(self.bells(leave, [FIRST_APPROVAL_KIND]), (self.manager_user | self.officer).partner_id)
