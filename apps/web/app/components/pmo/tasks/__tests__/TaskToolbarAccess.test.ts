@@ -97,10 +97,10 @@ describe('TaskToolbar project access', () => {
 })
 
 
-function detail(name: string) {
+function detail(name: string, id = 1001) {
   const tool = { policy: 'disabled', enabled: false, can_toggle: false }
   return ProjectDetailSchema.parse({
-    id: 1001, name, status: null, progress: 0, task_count: 0, closed_task_count: 0,
+    id, name, status: null, progress: 0, task_count: 0, closed_task_count: 0,
     active: true, can_manage: false, manager: null, date_end: null, allowed_actions: ['read'],
     charter_state: null, phase: null, stages: [], description_html: '', privacy_visibility: 'employees',
     date_start: null, tags: [], followers_count: 0, milestone_count: null, allow_task_dependencies: false,
@@ -323,11 +323,15 @@ describe('TaskToolbar bounded project choices', () => {
       ;(popover.props['onUpdate:open'] as (value: boolean) => void)(false)
       await settle()
       restricted = true
-      await toolbar.client.invalidateQueries({ queryKey: ['projects', 'detail', 1001] })
       await openChoices(toolbar)
       expect(findNode(toolbar.root, node => node.props.label === 'اسم سري سابق' && !!node.props.onRemove)).toBeUndefined()
       expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'tasks.filters.projectLabel' })
       expect(toolbar.model.value.project_id).toBe(1001)
+      restricted = false
+      const retry = findNode(toolbar.root, node => node.props['data-testid'] === 'task-project-retry')!
+      ;(retry.props.onClick as () => void)()
+      await settle()
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'اسم سري سابق' })
     } finally { toolbar.close() }
   })
 
@@ -362,6 +366,64 @@ describe('TaskToolbar bounded project choices', () => {
       restored = true
       await openChoices(toolbar)
       expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'مشروع مسموح' })
+    } finally { toolbar.close() }
+  })
+
+  it('rereads a cached linked name when reopening after a remote rename without invalidation', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1700000000000)
+    let renamed = false
+    const toolbar = mountToolbar({ projectId: 1001, respond: async ({ path }) => path.endsWith('/1001')
+      ? detail(renamed ? 'اسم حالي' : 'اسم سابق') : [{ id: 1, name: 'صفحة أولى' }] })
+    try {
+      await openChoices(toolbar)
+      const popover = findNode(toolbar.root, node => typeof node.props['onUpdate:open'] === 'function')!
+      ;(popover.props['onUpdate:open'] as (value: boolean) => void)(false)
+      await settle()
+      renamed = true
+      const before = toolbar.requests.filter(path => path.endsWith('/1001')).length
+      await openChoices(toolbar)
+      expect(toolbar.requests.filter(path => path.endsWith('/1001')).length).toBe(before + 1)
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'اسم حالي' })
+      await settle(); await settle()
+      expect(toolbar.requests.filter(path => path.endsWith('/1001')).length).toBe(before + 1)
+    } finally { toolbar.close(); clock.mockRestore() }
+  })
+
+  it('retains a freshly chosen search result through the native search reset without reading its detail', async () => {
+    const toolbar = mountToolbar({ projectId: null, respond: async ({ path, query }) => path.endsWith('/1001')
+      ? detail('اختيار') : query?.q ? [{ id: 1001, name: 'اختيار' }] : [] })
+    try {
+      await openChoices(toolbar)
+      ;(projectControl(toolbar.root).props['onUpdate:searchTerm'] as (q: string) => void)('اختيار')
+      await new Promise(resolve => setTimeout(resolve, 280)); await settle()
+      ;(projectControl(toolbar.root).props['onUpdate:modelValue'] as (id: string) => void)('1001')
+      ;(projectControl(toolbar.root).props['onUpdate:searchTerm'] as (q: string) => void)('')
+      await settle(); await settle()
+      expect(toolbar.requests.filter(path => path.endsWith('/1001'))).toEqual([])
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'اختيار' })
+      ;(projectControl(toolbar.root).props['onUpdate:searchTerm'] as (q: string) => void)('آخر')
+      await new Promise(resolve => setTimeout(resolve, 280)); await settle()
+      expect(toolbar.requests.filter(path => path.endsWith('/1001'))).toEqual([])
+      toolbar.permission.value = false; await settle()
+      expect(findNode(toolbar.root, node => node.props.label === 'اختيار' && !!node.props.onRemove)).toBeUndefined()
+    } finally { toolbar.close() }
+  })
+
+  it('ignores a late detail answer after the linked selection changes', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const toolbar = mountToolbar({ projectId: 1001, respond: ({ path }) => path.endsWith('/1001')
+      ? new Promise(resolve => { finish = resolve })
+      : Promise.resolve(path.endsWith('/2002') ? detail('مشروع حالي', 2002) : []) })
+    try {
+      await openChoices(toolbar)
+      const previous = toolbar.calls.find(call => call.path.endsWith('/1001'))!
+      toolbar.model.value = { closed: false, project_id: 2002 }
+      await settle()
+      expect(previous.signal?.aborted).toBe(true)
+      finish?.(detail('مشروع سابق')); await settle()
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '2002', label: 'مشروع حالي' })
+      expect((projectControl(toolbar.root).props.items as { value: string }[]).some(item => item.value === '1001')).toBe(false)
+      expect(toolbar.model.value.project_id).toBe(2002)
     } finally { toolbar.close() }
   })
 

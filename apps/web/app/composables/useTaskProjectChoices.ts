@@ -18,6 +18,12 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
   const term = computed(() => debounced.value.trim())
   const allowed = computed(() => toValue(available))
   const active = computed(() => allowed.value && toValue(open))
+  const recheckSelection = ref(false)
+  let selectionReadsAtOpen = 0
+  function selectionReadCount() {
+    const state = client.getQueryState(projectKeys.detail(toValue(selectedId) ?? 0))
+    return (state?.dataUpdateCount ?? 0) + (state?.errorUpdateCount ?? 0)
+  }
   const suggestions = useInfiniteQuery({
     queryKey: computed(() => [...projectKeys.minimal, 'task-filter', term.value] as const),
     enabled: active,
@@ -27,7 +33,12 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
     staleTime: 5 * 60 * 1000,
   })
   watch(active, async (value) => {
-    if (value) return
+    if (value) {
+      selectionReadsAtOpen = selectionReadCount()
+      recheckSelection.value = true
+      return
+    }
+    recheckSelection.value = false
     search.value = ''
     const filters = { queryKey: [...projectKeys.minimal, 'task-filter'] }
     await client.cancelQueries(filters)
@@ -43,12 +54,21 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
   })
   const selectedQuery = useQuery({
     queryKey: computed(() => projectKeys.detail(id.value ?? 0)),
-    enabled: computed(() => !!id.value && !projects.value.some(project => project.id === id.value)
-      && (known.value?.id !== id.value || (active.value && suggestions.isSuccess.value && !pendingSearch.value))),
+    enabled: computed(() => !!id.value && known.value?.id !== id.value && !projects.value.some(project => project.id === id.value)),
     queryFn: ({ queryKey, signal }) => $api(`/api/v1/projects/${queryKey[2]}`, { signal, schema: ProjectDetailSchema }),
     select: detail => ({ id: detail.id, name: detail.name }),
     staleTime: 5 * 60 * 1000,
   })
+  // Validate an off-page selection once per opening, even while the detail cache is fresh.
+  // Search changes and a native search reset after choosing a suggestion do not repeat the read.
+  watch([active, suggestions.isSuccess, suggestions.isFetching, suggestions.dataUpdatedAt, pendingSearch], () => {
+    if (!active.value || !recheckSelection.value || !suggestions.isSuccess.value || suggestions.isFetching.value || pendingSearch.value) return
+    recheckSelection.value = false
+    if (id.value && !projects.value.some(project => project.id === id.value) && !selectedQuery.isFetching.value
+      && selectionReadCount() === selectionReadsAtOpen) {
+      void selectedQuery.refetch()
+    }
+  }, { flush: 'post' })
   watch([id, projects, selectedQuery.data, suggestions.dataUpdatedAt, selectedQuery.dataUpdatedAt], () => {
     let next = known.value?.id === id.value ? known.value : undefined
     if (!next) knownUpdatedAt = 0
@@ -72,6 +92,7 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
     return selected.value && !choices.some(project => project.id === selected.value?.id) ? [selected.value, ...choices] : choices
   })
   function remember(value: number | undefined) {
+    recheckSelection.value = false
     known.value = projects.value.find(project => project.id === value)
     knownUpdatedAt = suggestions.dataUpdatedAt.value
   }
