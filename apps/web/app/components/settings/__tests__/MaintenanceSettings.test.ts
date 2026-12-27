@@ -112,6 +112,7 @@ function pageHarness(file: string, setup: {
   data?: MaintenanceSnapshot | null
   visibleParts?: string[]
   isRootCompany?: boolean
+  readOnly?: boolean
   storageData?: unknown
   exportsData?: unknown
 }) {
@@ -164,7 +165,7 @@ function pageHarness(file: string, setup: {
       useRouter: () => ({ push, replace }),
       useAccess: () => ({ can: (cap: string) => setup.canAccess && cap === 'settings.maintenance.manage' }),
       useApi: () => ({ $api: vi.fn() }),
-      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, read_only: false, is_root_company: setup.isRootCompany ?? true, tz: 'Asia/Riyadh' }) }),
+      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, read_only: setup.readOnly ?? false, is_root_company: setup.isRootCompany ?? true, tz: 'Asia/Riyadh' }) }),
       useSettingsDomain: () => ({
         title: Vue.computed(() => 'settings.domains.system.title'),
         description: Vue.computed(() => 'settings.domains.system.description'),
@@ -461,6 +462,20 @@ describe('maintenance booking form', () => {
 })
 
 describe('maintenance booking routes', () => {
+  it('blocks branch reads and read-only writes before fetching booking forms', () => {
+    for (const file of [createPageFile, editPageFile]) {
+      for (const identity of [{ isRootCompany: false }, { readOnly: true }]) {
+        const h = pageHarness(file, { route: Vue.reactive({ path: '/settings/system/maintenance/new', params: { bookingId: '3' }, query: {} }), canAccess: true, data: snapshot(), ...identity })
+        expect(h.enabledGetters[0]!()).toBe(false)
+        expect(h.find('forbidden-state')).toBeDefined()
+        expect(h.find('maintenance-booking-form')).toBeUndefined()
+        h.app.unmount()
+      }
+    }
+    const branch = pageHarness(wrapperFile, { route: Vue.reactive({ path: '/settings/system', query: {} }), canAccess: true, isRootCompany: false })
+    expect(branch.enabledGetters[0]!()).toBe(false)
+    branch.app.unmount()
+  })
   it('renders SharedSettingsPage on /settings/system and /new, and hides it on sub-pages', async () => {
     const route = Vue.reactive({ path: '/settings/system' })
     const h = pageHarness(wrapperFile, { route, canAccess: true, data: snapshot() })

@@ -142,15 +142,16 @@ describe('BranchSeatForm', () => {
 
 describe('branch routes', () => {
   it('branches/new.vue blocks SaaS mode, read-only admins, and missing capability', () => {
-    const mountNew = (over: { caps?: string[]; readOnly?: boolean; mode?: 'saas' | 'non_saas' } = {}) => {
+    const mountNew = (over: { caps?: string[]; readOnly?: boolean; mode?: 'saas' | 'non_saas'; isRootCompany?: boolean } = {}) => {
       const caps = over.caps ?? ['settings.company.manage']
       return setupSfc(resolve(import.meta.dirname, '../../../../pages/settings/team/branches/new.vue'), {}, {
         BranchCreateForm: {},
         useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
         useAccess: () => ({ can: (key: string) => caps.includes(key) }),
-        useMe: () => ({ me: Vue.ref({ id: 7, company: { id: 1 }, read_only: over.readOnly ?? false, commercial: { mode: over.mode ?? 'non_saas' } }) }),
+        useMe: () => ({ me: Vue.ref({ id: 7, company: { id: 1 }, read_only: over.readOnly ?? false, is_root_company: over.isRootCompany ?? true, commercial: { mode: over.mode ?? 'non_saas' } }) }),
       }).state
     }
+    expect(mountNew({ isRootCompany: false }).canCreate.value).toBe(false)
     const saas = mountNew({ mode: 'saas' })
     expect(saas.purchaseOnly.value).toBe(true)
     expect(!saas.canCreate.value || saas.purchaseOnly.value).toBe(true)
@@ -167,7 +168,7 @@ describe('branch routes', () => {
   })
 
   it('branches/[branchId]/edit.vue rejects invalid IDs, missing branches, and read-only admins without firing queries', () => {
-    const mountEdit = (over: { branchId?: string; caps?: string[]; readOnly?: boolean; items?: ReturnType<typeof branchSeat>[] | null; error?: unknown } = {}) => {
+    const mountEdit = (over: { branchId?: string; caps?: string[]; readOnly?: boolean; isRootCompany?: boolean; items?: ReturnType<typeof branchSeat>[] | null; error?: unknown } = {}) => {
       const caps = over.caps ?? ['settings.company.manage']
       const enabledCalls: Vue.Ref<boolean>[] = []
       const { state } = setupSfc(resolve(import.meta.dirname, '../../../../pages/settings/team/branches/[branchId]/edit.vue'), {}, {
@@ -176,7 +177,7 @@ describe('branch routes', () => {
         useRoute: () => ({ params: { branchId: over.branchId ?? '7' } }),
         useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
         useAccess: () => ({ can: (key: string) => caps.includes(key) }),
-        useMe: () => ({ me: Vue.ref({ id: 7, company: { id: 1 }, read_only: over.readOnly ?? false }) }),
+        useMe: () => ({ me: Vue.ref({ id: 7, company: { id: 1 }, read_only: over.readOnly ?? false, is_root_company: over.isRootCompany ?? true }) }),
         useBranchSeats: (enabled: Vue.Ref<boolean>) => {
           enabledCalls.push(enabled)
           return {
@@ -206,6 +207,10 @@ describe('branch routes', () => {
     const readOnly = mountEdit({ readOnly: true })
     expect(readOnly.state.canCreate.value).toBe(false)
     expect(readOnly.enabled).toBe(false)
+
+    const branch = mountEdit({ isRootCompany: false })
+    expect(branch.state.canCreate.value).toBe(false)
+    expect(branch.enabled).toBe(false)
 
     const valid = mountEdit({ branchId: '7' })
     expect(valid.enabled).toBe(true)

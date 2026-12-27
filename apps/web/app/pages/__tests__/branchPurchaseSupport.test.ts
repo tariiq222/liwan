@@ -10,7 +10,7 @@ const nothing = Vue.defineComponent({ render: () => null })
 const query = () => ({ data: Vue.ref(undefined), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: async () => undefined })
 
 function render(role: string, mode: 'saas' | 'non_saas') {
-  const me = { id: 7, role, company: { id: 1 }, read_only: false, commercial: { mode } }
+  const me = { is_root_company: true, id: 7, role, company: { id: 1 }, read_only: false, commercial: { mode } }
   return renderShared(resolve(import.meta.dirname, '../settings/team/branches.vue'), {}, {}, {
     routePath: '/settings/team/branches',
     globals: { useMe: () => ({ me: Vue.ref(me) }), useAccess: () => ({ can: () => true }) },

@@ -10,7 +10,7 @@ const { t } = useI18n()
 const { can } = useAccess()
 const { me } = useMe()
 const identity = computed(() => me.value ? `${me.value.id}:${me.value.company.id}` : null)
-const canCreate = computed(() => can('settings.company.manage') && me.value?.read_only === false)
+const canCreate = computed(() => can('settings.company.manage') && me.value?.is_root_company === true && me.value.read_only === false)
 const branchId = computed(() => {
   const raw = typeof route.params.branchId === 'string' ? route.params.branchId : ''
   if (!/^\d+$/.test(raw)) return null

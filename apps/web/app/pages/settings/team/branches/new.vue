@@ -5,7 +5,7 @@ const router = useRouter()
 const { t } = useI18n()
 const { can } = useAccess()
 const { me } = useMe()
-const canCreate = computed(() => can('settings.company.manage') && me.value?.read_only === false)
+const canCreate = computed(() => can('settings.company.manage') && me.value?.is_root_company === true && me.value.read_only === false)
 // Owner decision 2026-10-29, option c: in SaaS a branch is bought, and the paid order creates it.
 const purchaseOnly = computed(() => me.value?.commercial?.mode === 'saas')
 </script>
