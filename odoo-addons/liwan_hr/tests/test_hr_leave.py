@@ -211,13 +211,12 @@ class TestHrLeave(LiwanHrCase):
         refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={'expected_state': 'validate'})
         self.assertEqual(refused.json()['state'], 'refuse')
 
-    def test_hr_approves_twice_without_a_direct_manager_in_the_default_mode(self):
+    def test_hr_approves_once_without_a_direct_manager_in_the_default_mode(self):
         self._as_staff()
         first = self._request(days=1).json()['id']
         self._as_manager()
-        for expected, state in (('confirm', 'validate1'), ('validate1', 'validate')):
-            res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={'expected_state': expected})
-            self.assertEqual((res.status_code, res.json().get('state')), (200, state), res.text)
+        res = self.api('POST', f'/api/v1/hr/leave/requests/{first}/approve', json={'expected_state': 'confirm'})
+        self.assertEqual((res.status_code, res.json().get('state')), (200, 'validate'), res.text)
         refused = self.api('POST', f'/api/v1/hr/leave/requests/{first}/refuse', json={'expected_state': 'validate'})
         self.assertEqual(refused.json()['state'], 'refuse')
 
