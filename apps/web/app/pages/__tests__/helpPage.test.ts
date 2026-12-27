@@ -12,11 +12,9 @@ const messages = {
 }
 const passthrough = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, attrs, slots.default?.()) })
 
-function mountPage({ configured = true, demo = false, assistant = true, hydrated = true } = {}) {
+function mountPage({ configured = true, assistant = true, hydrated = true } = {}) {
   const openWithPrompt = vi.fn()
   const globals = {
-    computed: Vue.computed,
-    useMe: () => ({ me: Vue.ref({ platform: { is_demo: demo } }) }),
     useHydrated: () => Vue.ref(hydrated),
   }
   const options = { messages, globals }
@@ -70,8 +68,7 @@ describe('help page', () => {
     expect(mountPage().entry('help-support-request')!.props.to).toBe('/account/feedback')
   })
 
-  it('leaves the support request out without a desk and in a demo', () => {
+  it('leaves the support request out without a desk', () => {
     expect(mountPage({ configured: false }).entry('help-support-request')).toBeUndefined()
-    expect(mountPage({ demo: true }).entry('help-support-request')).toBeUndefined()
   })
 })

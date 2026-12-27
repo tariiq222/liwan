@@ -4,13 +4,11 @@ import { useHelpdeskRequest } from '@/composables/useHelpdeskRequest'
 
 // The help page behind the sidebar footer button, the same for every tenant: the knowledge base (not available yet),
 // the assistant panel for a user who may use it, and a support request to the product team while there is a desk to
-// receive it (never from a demo).
+// receive it.
 const { t } = useI18n()
-const { me } = useMe()
 const hydrated = useHydrated()
 const assistant = useAssistantSheet()
 const { configured } = useHelpdeskRequest()
-const supportOffered = computed(() => configured.value && !me.value?.platform?.is_demo)
 </script>
 
 <template>
@@ -27,7 +25,7 @@ const supportOffered = computed(() => configured.value && !me.value?.platform?.i
         test-id="help-ask-assistant" @select="assistant.openWithPrompt()"
       />
       <SharedSettingsNavRow
-        v-if="supportOffered" to="/account/feedback"
+        v-if="configured" to="/account/feedback"
         :label="t('help.support.title')" :summary="t('help.support.summary')" icon="i-lucide-life-buoy"
         test-id="help-support-request"
       />
