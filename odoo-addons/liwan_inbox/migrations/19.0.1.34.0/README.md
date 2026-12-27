@@ -1,0 +1,1 @@
+The ORM creates the list, thread, customer and search indexes on upgrade; no stored data changes. The trigram indexes need `pg_trgm`, which every tenant database has (`deploy/release/tenant_postgres.py`). Building them blocks writes to the message and contact tables for the length of the upgrade.
