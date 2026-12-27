@@ -17,13 +17,13 @@ const template = compileTemplate({ source: descriptor.template!.content, filenam
 const render = new Function('Vue', js(template.code))(Vue)
 const process = { id: 3, name: 'إجراء', execution_kind: 'approval', state: 'published', revision: 2, description: '', steps: [] }
 
-function form(options: { hydrated?: boolean; disabled?: boolean; kind?: string; targetError?: unknown; record?: Record<string, any>; refreshed?: Record<string, any>; saveError?: unknown; savedRevision?: number; targetItems?: { id: number; name: string; href: string }[] } = {}) {
+function form(options: { hydrated?: boolean; disabled?: boolean; selectionLocked?: boolean; kind?: string; targetError?: unknown; record?: Record<string, any>; refreshed?: Record<string, any>; saveError?: unknown; savedRevision?: number; targetItems?: { id: number; name: string; href: string }[] } = {}) {
   const hydrated = Vue.ref(options.hydrated !== false)
   const scope = Vue.effectScope()
   let calls = 0
   let body: unknown
   let release!: () => void
-  const props = Vue.reactive({ record: options.record, refresh: async () => options.refreshed, processes: [{ ...process, execution_kind: options.kind ?? 'approval' }], loading: false, processError: undefined, disabled: options.disabled ?? false, backTo: '/operations', save: async (value: unknown) => { calls++; body = value; if (options.saveError) throw options.saveError; await new Promise<void>(resolve => { release = resolve }); return { id: 8, name: 'طلب', description: 'وصف', process: { id: 3, name: 'إجراء' }, process_revision: 2, state: 'draft', revision: options.savedRevision ?? 0, cycle: 0, requester: { id: 2, user_id: 2, name: 'مقدم الطلب' }, created_at: '2026-10-14', execution_count: 0, target: null, steps: [], events: [], attachments: [], allowed_actions: { edit: true, submit: true, approve: false, reject: false, return: false, withdraw: false } } } })
+  const props = Vue.reactive({ selectionLocked: options.selectionLocked ?? false, record: options.record, refresh: async () => options.refreshed, processes: [{ ...process, execution_kind: options.kind ?? 'approval' }], loading: false, processError: undefined, disabled: options.disabled ?? false, backTo: '/operations', save: async (value: unknown) => { calls++; body = value; if (options.saveError) throw options.saveError; await new Promise<void>(resolve => { release = resolve }); return { id: 8, name: 'طلب', description: 'وصف', process: { id: 3, name: 'إجراء' }, process_revision: 2, state: 'draft', revision: options.savedRevision ?? 0, cycle: 0, requester: { id: 2, user_id: 2, name: 'مقدم الطلب' }, created_at: '2026-10-14', execution_count: 0, target: null, steps: [], events: [], attachments: [], allowed_actions: { edit: true, submit: true, approve: false, reject: false, return: false, withdraw: false } } } })
   const bindings = { exports: {}, _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, refDebounced, watch: Vue.watch, nextTick: Vue.nextTick, ...forms, useI18n: () => ({ t: (key: string) => key }), useAccess: () => ({ can: () => true }), useHydrated: () => hydrated, useOperationTargets: () => ({ data: Vue.ref({ items: options.targetItems ?? [], total: options.targetItems?.length ?? 0 }), error: Vue.ref(options.targetError ?? null), isPending: Vue.ref(false) }) }
   const component = new Function(...Object.keys(bindings), js(script))(...Object.values(bindings))
   const state = scope.run(() => component.setup(props, { expose: () => {}, emit: () => {} }))
@@ -91,6 +91,17 @@ describe('operation request form', () => {
     const pending = f.state.submit()
     expect(f.body).toEqual({ name: 'طلب', description: '', process_id: 4 })
     f.release(); await pending; f.stop()
+  })
+  it('locks the saved draft process and target while keeping name and submit editable', async () => {
+    const f = form({ selectionLocked: true, kind: 'pmo_completion', targetItems: [{ id: 5, name: 'Task', href: '/projects/1/tasks/5' }] })
+    f.state.name.value = 'Request'; f.state.processId.value = 3; f.state.targetId.value = 5
+    const html = await f.html()
+    expect(html.match(/<input[^>]*id="operation-request-process"[^>]*>/)?.[0]).toMatch(/disabled/)
+    expect(html.match(/<input[^>]*id="operation-request-target"[^>]*>/)?.[0]).toMatch(/disabled/)
+    expect(html.match(/<input[^>]*id="operation-request-name"[^>]*>/)?.[0]).not.toMatch(/disabled/)
+    const saved = f.state.submitAndSend()
+    expect(f.calls).toBe(1)
+    f.release(); await saved; f.stop()
   })
   it('keeps the accepted revision when refreshed props arrive during a dirty edit', async () => {
     const original = OperationRequestSchema.parse({ purpose: 'work', id: 8, name: 'Original', description: '', revision: 4, process: { id: 3, name: 'إجراء' }, process_revision: 2, state: 'draft', cycle: 0, requester: { id: 2, user_id: 2, name: 'Requester' }, created_at: '2026-10-14', execution_count: 0, target: null, steps: [], events: [], attachments: [], allowed_actions: { edit: true, submit: true, approve: false, reject: false, return: false, withdraw: false } })

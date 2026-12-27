@@ -176,6 +176,98 @@ it('task events refresh project aggregates without unrelated followers, settings
   stops.forEach(stop => stop())
 })
 
+// Count cache work as well as requests: a large frame must not rescan every
+// cached task page once for each id, even when most details are unopened.
+it.each([false, true])('bounds a task burst to one cache traversal (uncached task=%s)', async unknown => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  let pageReads = 0
+  let rowReads = 0
+  for (let list = 0; list < 2; list++) {
+    const pages = Array.from({ length: 3 }, (_, page) => {
+      const items = Array.from({ length: 50 }, (_, row) => ({
+        get id() { rowReads++; return list * 150 + page * 50 + row + 1 },
+        project: { id: 5 },
+      }))
+      return { get items() { pageReads++; return items } }
+    })
+    qc.setQueryData(['tasks', 'list', { list }], { pages, pageParams: [0, 50, 100] })
+  }
+  qc.setQueryData(['tasks', 'list', { duplicate: true }], { pages: [{ items: [{ id: 241, project: { id: 99 } }, { id: 243, project: { id: 99 } }] }], pageParams: [0] })
+  qc.setQueryData(['tasks', 'detail', 242], { id: 242, project: { id: 8 } })
+  qc.setQueryData(['tasks', 'detail', 243], { id: 243, project: null })
+  const protectedKeys = [projectKeys.followers(5), projectKeys.updates(5), ['projects', 'settings']]
+  const projectIds = [5, 8, 99]
+  for (const id of projectIds) qc.setQueryData(projectKeys.detail(id), { id })
+  protectedKeys.forEach(key => qc.setQueryData(key, {}))
+  pageReads = rowReads = 0
+  const listReads = vi.spyOn(qc, 'getQueriesData')
+  const scans = vi.spyOn(qc.getQueryCache(), 'findAll')
+  const ids = [...Array.from({ length: 20 }, (_, index) => 241 + index), 241, ...(unknown ? [999] : [])]
+  const frame = ids.map((id, index) => ({ id: index + 1, message: { type: 'liwan/task', payload: { id, event: 'updated', source: 'write', changed_fields: ['priority'] } } }))
+  try {
+    socket.onmessage?.({ data: JSON.stringify(frame) })
+    await vi.advanceTimersByTimeAsync(0)
+    const cost = { listReads: listReads.mock.calls.length, scans: scans.mock.calls.length, pageReads, rowReads }
+    expect(cost).toEqual({ listReads: 1, scans: 5, pageReads: 6, rowReads: unknown ? 300 : 260 })
+    expect(projectIds.map(id => qc.getQueryState(projectKeys.detail(id))?.isInvalidated)).toEqual([true, true, unknown])
+    expect(protectedKeys.map(key => qc.getQueryState(key)?.isInvalidated)).toEqual([false, false, false])
+  } finally { listReads.mockRestore(); scans.mockRestore() }
+})
+
+it.each([
+  { reason: 'first cached row, including an unassigned task', detail: undefined, rows: [{ id: 1, project: null }], ids: [1, 2], expected: [false, true, false] },
+  { reason: 'unassigned detail before an old list association', detail: { id: 1, project: null }, rows: [{ id: 1, project: { id: 5 } }], ids: [1], expected: [false, false, false] },
+  { reason: 'detail before an old list association', detail: { id: 1, project: { id: 8 } }, rows: [{ id: 1, project: { id: 5 } }], ids: [1], expected: [false, true, false] },
+])('preserves project association priority: $reason', async ({ detail, rows, ids, expected }) => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  qc.setQueryData(['tasks', 'list', { first: true }], { pages: [{ items: rows }], pageParams: [0] })
+  qc.setQueryData(['tasks', 'list', { second: true }], { pages: [{ items: [{ id: 1, project: { id: 99 } }, { id: 2, project: { id: 8 } }] }], pageParams: [0] })
+  if (detail) qc.setQueryData(['tasks', 'detail', 1], detail)
+  const keys = [projectKeys.detail(5), projectKeys.detail(8), projectKeys.detail(99)]
+  keys.forEach(key => qc.setQueryData(key, {}))
+  socket.onmessage?.({ data: JSON.stringify(ids.map((id, index) => ({ id: index, message: { type: 'liwan/task', payload: { id, source: 'write', changed_fields: ['priority'] } } }))) })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(keys.map(key => qc.getQueryState(key)?.isInvalidated)).toEqual(expected)
+})
+
+it.each(['unknown origin', 'mixed origins', 'project move'] as const)('skips association reads when a task burst already requires broad aggregates: %s', async reason => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  const listKey = ['tasks', 'list', {}]
+  qc.setQueryData(listKey, { pages: [{ items: [{ id: 1, project: { id: 5 } }] }], pageParams: [0] })
+  const keys = [projectKeys.detail(5), projectKeys.detail(8), projectKeys.followers(8), projectKeys.updates(8)]
+  keys.forEach(key => qc.setQueryData(key, {}))
+  const details = vi.spyOn(qc, 'getQueryData')
+  const lists = vi.spyOn(qc, 'getQueriesData')
+  const payloads = [{ id: 1, event: 'updated', source: 'write', changed_fields: ['priority'] },
+    { id: reason === 'mixed origins' ? 1 : 2, event: 'updated', ...(reason === 'project move' ? { source: 'write', changed_fields: ['project_id'] } : {}) }]
+  try {
+    socket.onmessage?.({ data: JSON.stringify(payloads.map((payload, id) => ({ id, message: { type: 'liwan/task', payload } }))) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect({ details: details.mock.calls.length, lists: lists.mock.calls.length }).toEqual({ details: 0, lists: 0 })
+    expect(keys.map(key => qc.getQueryState(key)?.isInvalidated)).toEqual([true, true, false, false])
+  } finally { details.mockRestore(); lists.mockRestore() }
+})
+
+it('does not apply a queued task burst to a replacement session client', async () => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  const key = projectKeys.detail(5)
+  qc.setQueryData(key, {})
+  socket.onmessage?.({ data: JSON.stringify([{ id: 1, message: { type: 'liwan/task', payload: { id: 1 } } }]) })
+  // The frame starts reconciliation, then its continuations lose ownership.
+  await Promise.resolve()
+  const replacement = new QueryClient()
+  clients.push(replacement)
+  replacement.setQueryData(key, {})
+  setBusQueryClient(replacement)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(qc.getQueryState(key)?.isInvalidated).toBe(false)
+  expect(replacement.getQueryState(key)?.isInvalidated).toBe(false)
+})
+
 it.each([true, false])('task events refresh live EVM and variance without baseline snapshots (known project=%s)', async known => {
   const keys = [
     ['projects', 'detail', 5, 'evm'], ['projects', 'detail', 5, 'baselines', 'variance'],

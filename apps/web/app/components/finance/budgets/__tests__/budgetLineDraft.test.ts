@@ -40,18 +40,26 @@ describe('editing a budget line', () => {
   }
 
   it('fills the form from the stored line', () => {
-    expect(budgetLineDraftFrom(line)).toEqual({ accountId: 21, amount: '1200', label: 'Q2', dateFrom: '2026-04-01', dateTo: '2026-06-30' })
+    expect(budgetLineDraftFrom(line)).toEqual({ accountId: 21, analyticAccountId: 9, amount: '1200', label: 'Q2', dateFrom: '2026-04-01', dateTo: '2026-06-30' })
   })
 
   it('sends the edited fields, clears an emptied label and keeps the cost center', () => {
-    const body = buildBudgetLinePatch({ ...budgetLineDraftFrom(line), amount: '900', label: ' ' }, budget)
+    const body = buildBudgetLinePatch({ ...budgetLineDraftFrom(line), amount: '900', label: ' ' }, budget, line)
     expect(body).toEqual({ account_id: 21, amount: 900, label: '', date_from: '2026-04-01', date_to: '2026-06-30' })
     expect(body).not.toHaveProperty('analytic_account_id')
     expect(FinanceBudgetLinePatchSchema.safeParse(body).success).toBe(true)
   })
 
   it('falls back to the budget period when a date is cleared', () => {
-    const body = buildBudgetLinePatch({ ...budgetLineDraftFrom(line), dateFrom: null, dateTo: null }, budget)
+    const body = buildBudgetLinePatch({ ...budgetLineDraftFrom(line), dateFrom: null, dateTo: null }, budget, line)
     expect(body).toMatchObject({ date_from: '2026-01-01', date_to: '2026-12-31' })
   })
+})
+
+it('sends a selected budget cost center and lets an edit explicitly clear it', () => {
+  const draft = { ...valid(), analyticAccountId: 9 }
+  expect(FinanceBudgetLineCreateSchema.parse(buildBudgetLine(draft))).toMatchObject({ analytic_account_id: 9 })
+  const budget = { date_from: '2026-01-01', date_to: '2026-12-31' }
+  expect(buildBudgetLinePatch({ ...draft, analyticAccountId: null }, budget, { analytic_account: { id: 9, name: 'Riyadh' } })).toMatchObject({ analytic_account_id: null })
+  expect(buildBudgetLinePatch(draft, budget, { analytic_account: { id: 9, name: 'Riyadh' } })).not.toHaveProperty('analytic_account_id')
 })

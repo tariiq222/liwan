@@ -221,29 +221,51 @@ function invalidateTaskQueries(client: ReturnType<typeof useQueryClient>, filter
 }
 
 function invalidateTaskIds(client: ReturnType<typeof useQueryClient>, ids: number[], associationUnknown: boolean) {
-  for (const id of ids) {
-    invalidateTaskQueries(client, { queryKey: taskKeys.detail(id) }, BUS_RECORD_REFETCH_MS)
-  }
-  invalidateTaskQueries(client, { queryKey: ['tasks', 'list'] }, BUS_COLLECTION_REFETCH_MS)
-  invalidateTaskQueries(client, { queryKey: ['tasks', 'summary'] }, BUS_COLLECTION_REFETCH_MS)
-  invalidateTaskQueries(client, { queryKey: ['tasks', 'attention'] }, BUS_COLLECTION_REFETCH_MS)
+  const taskIds = new Set(ids)
   const projectIds = new Set<number>()
   let unknownProject = associationUnknown
-  for (const id of ids) {
-    const task = client.getQueryData<Task>(taskKeys.detail(id))
-      ?? client.getQueriesData<{ pages: { items: Task[] }[] }>({ queryKey: ['tasks', 'list'] }).flatMap(([, data]) => data?.pages.flatMap(p => p.items) ?? []).find(t => t.id === id)
-    if (!task) unknownProject = true
-    else if (task.project) projectIds.add(task.project.id)
+  if (!unknownProject) {
+    const missing = new Set<number>()
+    for (const id of taskIds) {
+      const task = client.getQueryData<Task>(taskKeys.detail(id))
+      if (!task) missing.add(id)
+      else if (task.project) projectIds.add(task.project.id)
+    }
+    if (missing.size) {
+      // Details win over list snapshots. Find each remaining id's first cached
+      // row in one traversal, without copying all loaded pages for every id.
+      lists: for (const [, data] of client.getQueriesData<{ pages: { items: Task[] }[] }>({ queryKey: ['tasks', 'list'] })) {
+        for (const page of data?.pages ?? []) {
+          for (const task of page.items) {
+            if (!missing.delete(task.id)) continue
+            if (task.project) projectIds.add(task.project.id)
+            if (!missing.size) break lists
+          }
+        }
+      }
+      unknownProject = missing.size > 0
+    }
   }
-  // A task event cannot change followers, project settings, or project updates.
-  // Unknown/new tasks still refresh all aggregates so counts remain accurate.
-  invalidateTaskQueries(client, { queryKey: ['projects'], predicate: q => isTaskDependentProjectKey(q.queryKey, unknownProject ? undefined : projectIds) }, BUS_COLLECTION_REFETCH_MS)
+  // Match the burst once: per-id invalidateQueries would rescan the entire
+  // query cache for each task, even though pacing is already per query.
+  invalidateFromBus(client, {
+    predicate: ({ queryKey: key }) => {
+      if (key[0] === 'tasks') {
+        if (key[1] === 'detail') return taskIds.has(key[2] as number)
+        return key[1] === 'list' || key[1] === 'summary' || key[1] === 'attention'
+      }
+      // A task event cannot change followers, project settings, or updates.
+      // Unknown/new tasks still refresh all task-dependent project readings.
+      return isTaskDependentProjectKey(key, unknownProject ? undefined : projectIds)
+    },
+  }, key => ({ intervalMs: key[0] === 'tasks' && key[1] === 'detail' ? BUS_RECORD_REFETCH_MS : BUS_COLLECTION_REFETCH_MS, mayRead: () => true }))
 }
 
 async function invalidateTaskEvents(client: ReturnType<typeof useQueryClient>, notifications: BusNotification[], ownGeneration: number) {
   const taskEvents = notifications.filter(n => n.message?.type === 'liwan/task' && typeof n.message.payload?.id === 'number')
   if (!taskEvents.length) return
-  for (const id of collectTaskIds(taskEvents)) invalidateTaskQueries(client, { queryKey: taskKeys.timeline(id) }, BUS_RECORD_REFETCH_MS)
+  const timelineIds = new Set(collectTaskIds(taskEvents))
+  invalidateTaskQueries(client, { predicate: ({ queryKey: key }) => key[0] === 'tasks' && key[1] === 'timeline' && timelineIds.has(key[2] as number) }, BUS_RECORD_REFETCH_MS)
   // Duplicate identical notifications in one frame consume a local acknowledgement once.
   const unique = [...new Map(taskEvents.map(n => [JSON.stringify(n.message.payload), n])).values()]
   // An operator can move tasks or their parent between projects. Mixed/unknown

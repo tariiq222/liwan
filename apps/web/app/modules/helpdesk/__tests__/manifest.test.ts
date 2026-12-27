@@ -69,3 +69,13 @@ describe('helpdesk settings routes in manifest', () => {
     expect(visibleCommands(readOnly, manifest.commands).map(c => c.id)).not.toContain('helpdesk.new')
   })
 })
+
+
+describe('helpdesk bell', () => {
+  it('includes requesters and links automatic closure notifications to their ticket', () => {
+    expect(manifest.bell?.capabilities).toContain('helpdesk.requests.read')
+    const kind = manifest.bell?.kinds?.find(item => item.kind === 'helpdesk.auto_closed')
+    expect(kind?.href({ ticket_id: 12 } as never)).toBe('/helpdesk/12')
+    expect(kind?.href({} as never)).toBeNull()
+  })
+})

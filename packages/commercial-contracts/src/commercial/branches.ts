@@ -17,12 +17,12 @@ export const branchSummarySchema = z.strictObject({
   paid: z.number().int().min(0), limit: z.number().int().min(0).nullable(),
 })
 export const branchNameSchema = oneLine.trim().min(1).max(BRANCH_NAME_MAX_LENGTH)
+/** The subscription and its revision come from the signed customer, never from the body: the quote answers with both. */
 export const branchQuoteRequestSchema = z.strictObject({
-  subscription_id: z.string().min(1), expected_subscription_revision: z.number().int().min(0),
-  add: z.array(z.strictObject({ name: branchNameSchema })).max(100),
-  archive: z.array(z.uuid()).max(100),
-  restore: z.array(z.uuid()).max(100).default([]),
-}).refine(r => r.add.length + r.archive.length + r.restore.length > 0, { path: ['add'], message: 'Nothing requested' })
+  add: z.array(z.strictObject({ name: branchNameSchema })).default([]),
+  archive: z.array(z.uuid()).default([]),
+  restore: z.array(z.uuid()).default([]),
+})
 
 export type Branch = z.infer<typeof branchSchema>
 export type BranchSummary = z.infer<typeof branchSummarySchema>

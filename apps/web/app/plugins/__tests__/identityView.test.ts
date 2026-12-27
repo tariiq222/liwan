@@ -17,7 +17,7 @@ import * as hydrationIds from '../../lib/hydrationIds'
 import * as ssr from '../../lib/vueQuerySsr'
 import * as sessionQueries from '../../lib/sessionQueryScope'
 import SessionQueryProvider from '../../components/shell/SessionQueryProvider'
-import { beginAccessRefreshInFlight, drainAccessRefreshInFlight } from '../../composables/useAdminUsers'
+import { beginAccessRefreshInFlight, drainAccessRefreshInFlight } from '../../lib/accessRefreshInFlight'
 import * as sessionDrafts from '../../utils/sessionDrafts'
 
 const active: Array<() => void> = []

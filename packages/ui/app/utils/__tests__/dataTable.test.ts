@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, markTableRoles, markTableRows, rowSelectionState, sampleTable, scrollEdges, selectedFromRowSelection, settleTableMin, tableMinWidth, TABLE_BODY_ROWS, TABLE_MIN_PROPERTY, type TableMinSample } from '../dataTable'
 
 interface Row { id: number; code: string; name: string }
@@ -34,6 +34,7 @@ describe('markTableRows', () => {
       attributes,
       setAttribute: (name: string, value: string) => attributes.set(name, value),
       hasAttribute: (name: string) => attributes.has(name),
+      toggleAttribute: (name: string, on: boolean) => on ? attributes.set(name, '') : attributes.delete(name),
     }
   }
 
@@ -47,6 +48,22 @@ describe('markTableRows', () => {
     expect(focusable.attributes.get('tabindex')).toBe('0')
     expect(focusable.attributes.get('data-row-index')).toBe('1')
   })
+
+  it('sets and clears row navigation flags in the same row scan for a loaded page', () => {
+    const rows = Array.from({ length: 50 }, () => {
+      const attributes = new Map<string, string>()
+      return { attributes, setAttribute: (k: string, v: string) => attributes.set(k, v), hasAttribute: (k: string) => attributes.has(k), toggleAttribute: (k: string, on: boolean) => on ? attributes.set(k, '') : attributes.delete(k) }
+    })
+    const querySelectorAll = vi.fn(() => rows)
+    const root = { querySelectorAll } as unknown as ParentNode
+    markTableRows(root, true)
+    expect(querySelectorAll).toHaveBeenCalledTimes(1)
+    expect(rows[49]!.attributes.get('data-row-index')).toBe('49')
+    expect(rows.every(row => row.attributes.has('data-row-opens'))).toBe(true)
+    markTableRows(root, false)
+    expect(rows.some(row => row.attributes.has('data-row-opens'))).toBe(false)
+  })
+
 })
 
 describe('clickedRowIndex', () => {
