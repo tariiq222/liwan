@@ -157,12 +157,13 @@ DECLARED = {
     'liwan_hr/models/insurance_plan.py::LiwanHrInsurancePlan._liwan_alert_company': Declared(
         AT_SOURCE, guard='_liwan_alert_recipients'),
     'liwan_hr/models/leave_approver_recipients.py::HrLeave.message_notify': Declared(AT_CALL),
-    'liwan_hr/models/hr_leave.py::HrLeave._liwan_notify_approvers': Declared(
-        AT_SOURCE, 'HR approvers when there is no direct manager come from _liwan_hr_approvers, which leaves support out too',
-        guard='_liwan_direct_manager', where='liwan_hr/models/hr_leave.py'),
-    'liwan_hr/models/hr_leave.py::HrLeave._liwan_notify_decision': Declared(
+    'liwan_hr/models/leave_notifications.py::HrLeave._liwan_notify_approvers': Declared(
+        AT_SOURCE, 'the HR approvers come from _liwan_hr_approvers and the reviewers of a stage from the approval engine, '
+                   'which leave support out too',
+        guard='_liwan_direct_manager', where='liwan_hr/models/hr_leave.py', count=2),
+    'liwan_hr/models/leave_notifications.py::HrLeave._liwan_notify_decision': Declared(
         NOT_SUPPORT, 'tells the account of an employee, and linking one to a support account is refused. The stock employee of '
-                     'base.user_admin on a non-SaaS workspace is the known exception (decided to leave)'),
+                     'base.user_admin on a non-SaaS workspace is the known exception (decided to leave)', count=2),
     'liwan_hr/models/hr_warning.py::LiwanHrWarning._liwan_notify_employee': Declared(
         NOT_SUPPORT, 'tells the warned employee, whose account cannot be a support one; same known exception as the leave decision'),
     'liwan_hr/models/hr_payslip.py::HrPayslip._liwan_queue_payslip_mail': Declared(
@@ -195,7 +196,7 @@ DECLARED = {
         Declared(AT_CALL),
     # paid invoices
     'liwan_payments_notify/models/invoice_mail.py::AccountMove._liwan_queue_mail': Declared(NOT_SUPPORT, CUSTOMER_ADDRESS),
-    'liwan_payments_notify/models/missing_address.py::AccountMove._liwan_tell_missing_address': Declared(AT_CALL),
+    'liwan_payments_notify/models/unmailed_notice.py::AccountMove._liwan_tell_unmailed': Declared(AT_CALL),
     # AI, CRM, support desk and calls
     'liwan_ai_notify/models/limit_warning.py::LiwanAiLimitAudit._liwan_deliver_warnings': Declared(AT_CALL),
     'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_assigned': Declared(

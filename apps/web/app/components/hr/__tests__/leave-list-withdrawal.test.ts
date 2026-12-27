@@ -30,7 +30,7 @@ function list() {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, h: Vue.h,
     RecordNumber: {}, recordNumberHeader: vi.fn(), hrLeaveBadge: vi.fn(), returnToQuery: vi.fn(),
     useRoute: () => ({ path: '/hr/leave', query: {}, hash: '' }), useRouter: () => ({ replace: vi.fn() }),
-    useI18n: () => ({ t: String, n: String }), useHrLeaveFormat: () => ({ period: String, days: String }),
+    useI18n: () => ({ t: String, n: String }), useToast: () => ({ add: vi.fn() }), useHrLeaveFormat: () => ({ period: String, days: String }),
     useHydrated: () => hydrated, useKpiVisibility: () => ({ shown: Vue.ref(false) }),
     useAccess: () => ({ can: () => true, canPersonal: () => true, mayDecide: Vue.ref(true) }),
     useMyHrProfile: query, useHrLeaveRequests: query, useHrLeaveBalances: query,

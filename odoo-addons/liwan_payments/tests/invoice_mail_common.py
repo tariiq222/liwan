@@ -5,13 +5,13 @@ LOOPS = 10  # how often one job of Odoo calls its cron at least while records re
 
 
 class MailRuns:
-    """The finishing cron as Odoo runs it, seen from the invoices it offers to the mail; its commits are no-ops in a test."""
+    """The finishing cron as Odoo runs it, seen from the documents it offers to the mail; its commits are no-ops in a test."""
 
     def run_jobs(self, offers=float('inf'), limit=30):
-        """Run the cron until Odoo would leave it to the next hour, with time for ``offers`` calls of ``_send_invoice`` a job.
+        """Run the cron until Odoo would leave it to the next hour, with time for ``offers`` calls of the mail a job.
 
         As ``ir.cron._run_job``: the time of a job is one for all its calls, the cron is called again while it did something
-        and something remains, and a new job follows at once while something remains. Returns ``(jobs, calls of _send_invoice)``.
+        and something remains, and a new job follows at once while something remains. Returns ``(jobs, calls of the mail)``.
         """
         progress = {}
         offered = []
@@ -21,11 +21,11 @@ class MailRuns:
             progress['remaining'] = max(progress['remaining'] - processed, 0) if remaining is None else remaining
             return max(offers - len(offered[-1]), 0)
 
-        Transaction = type(self.env['payment.transaction'])
-        send = Transaction._send_invoice
+        Move = type(self.env['account.move'])
+        mail = Move._liwan_mail_online_documents
         with (
             patch.object(type(self.env['ir.cron']), '_commit_progress', commit),
-            patch.object(Transaction, '_send_invoice', lambda receipts: offered[-1].append(receipts.ids) or send(receipts)),
+            patch.object(Move, '_liwan_mail_online_documents', lambda moves: offered[-1].append(moves.ids) or mail(moves)),
         ):
             while len(offered) < limit:
                 offered.append([])
@@ -40,7 +40,7 @@ class MailRuns:
         return self.fail('the run never ends')
 
     def let_days_pass(self, transactions, days):
-        """Move ``transactions``, the last try of each and their invoices ``days`` back in time."""
+        """Move ``transactions``, the last try of each and their documents ``days`` back in time."""
         self.age(transactions, days=days)
         for query, records in (
             ("UPDATE payment_transaction SET liwan_invoice_tried_at = liwan_invoice_tried_at - %s * interval '1 day' WHERE id IN %s", transactions),
