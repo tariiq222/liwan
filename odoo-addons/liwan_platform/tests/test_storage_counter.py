@@ -1,16 +1,18 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import closing, suppress
 from io import BytesIO
 
+import psycopg2
 from PIL import Image
-from psycopg2.errors import SerializationFailure
 
 from odoo import SUPERUSER_ID, api
-from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import TransactionCase, tagged
-from odoo.tools import SQL, mute_logger
+from odoo.tools import SQL
 
+from odoo.addons.base.models.assetsbundle import AssetsBundle
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+from odoo.addons.liwan_platform.models.tenant_profile import LOCK_TIMING
 
 MIB = 1048576
 
@@ -27,7 +29,7 @@ class TestStorageCounter(TransactionCase):
         cls.service._liwan_recount_storage()
 
     def _used(self):
-        return self.service._liwan_profile().storage_used_bytes
+        return self.service._liwan_storage_used()
 
     def _limit_above_usage(self, headroom_mib=1000):
         used = self.service._liwan_count_storage_bytes()
@@ -108,34 +110,61 @@ class TestStorageCounter(TransactionCase):
         plan = '\n'.join(row[0] for row in self.cr.fetchall())
         self.assertIn('liwan_over_storage_limit_idx', plan)
 
-    def test_a_negative_claim_that_underflows_recounts(self):
-        self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
-        exact = self.service._liwan_count_storage_bytes()
-        self.service._liwan_profile()._liwan_set_storage_used(10)
-        with self.assertLogs('odoo.addons.liwan_platform.models.entitlement_service_storage', 'WARNING'):
-            self.service._liwan_claim_storage(-50)
-        self.assertEqual(self._used(), exact)
-
-    def test_the_total_cannot_be_given_at_creation(self):
-        with self.assertRaises(ValidationError):
-            self.env['liwan.tenant.profile'].sudo().create({'storage_used_bytes': 5})
-
     def test_recount_repairs_drift(self):
         self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
         exact = self.service._liwan_count_storage_bytes()
-        self.cr.execute('UPDATE liwan_tenant_profile SET storage_used_bytes = 7')
-        self.tenant_profile.invalidate_recordset()
-        self.assertEqual(self.service._liwan_recount_storage(), (7, exact))
+        self.service._liwan_record_storage(-30)
+        self.assertEqual(self.service._liwan_recount_storage(), (exact - 30, exact))
         self.assertEqual(self._used(), exact)
+        self.assertEqual(self.service._liwan_recount_storage(), (exact, exact))
 
-    def test_only_the_storage_service_writes_the_total(self):
-        with self.assertRaises(AccessError):
-            self.tenant_profile.sudo().write({'storage_used_bytes': 1})
+    def test_a_savepoint_rollback_takes_its_changes_back(self):
+        kept = self.Attachment.create({'name': 'kept.txt', 'raw': b'x' * 4000, 'mimetype': 'text/plain'})
+        used = self._used()
+        for change in (
+            lambda: self.Attachment.create({'name': 'gone.txt', 'raw': b'y' * 700, 'mimetype': 'text/plain'}),
+            lambda: kept.write({'raw': b'z' * 10}),
+            kept.unlink,
+        ):
+            with closing(self.cr.savepoint()):
+                change()
+                self.assertNotEqual(self._used(), used)
+            self.assertEqual(self._used(), used)
+        self.assertEqual(used, self.service._liwan_count_storage_bytes())
 
-    def test_a_new_limit_starts_from_an_exact_total(self):
-        self.cr.execute('UPDATE liwan_tenant_profile SET storage_used_bytes = 0')
-        self.tenant_profile.invalidate_recordset()
+    def test_attachment_changes_never_touch_the_tenant_profile_row(self):
         self._limit_above_usage()
+        self.env.flush_all()
+        revision = self.tenant_profile.quota_revision
+        with self.assertNoLogs('odoo.addons.liwan_platform.models.tenant_profile', 'DEBUG'):
+            # At DEBUG `_liwan_lock` notes the first lock of a transaction here; forget the one the limit write took.
+            self.cr.postcommit.data.pop(LOCK_TIMING, None)
+            record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
+            record.write({'raw': b'x' * 5000})
+            record.write({'raw': b'x' * 40})
+            record.write({'mimetype': 'text/csv'})
+            record.unlink()
+            self.assertNotIn(LOCK_TIMING, self.cr.postcommit.data)
+        self.assertEqual(self.tenant_profile.quota_revision, revision)
+
+    def test_a_total_that_is_too_high_flags_no_file_under_a_new_limit(self):
+        record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
+        exact = self.service._liwan_count_storage_bytes()
+        self.service._liwan_record_storage(5 * MIB)
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.tenant_profile.features, 'storage.limit_mb': -(-exact // MIB) + 1},
+        })
+        self.assertFalse(record.liwan_over_storage_limit)
+        self.assertEqual(self.service._liwan_over_limit_storage_bytes(), 0)
+
+    def test_a_shared_connection_checks_the_limit_and_reserves_nothing(self):
+        self._limit_above_usage(headroom_mib=1)
+        with self.enter_registry_test_mode():
+            self.Attachment.create({'name': 'fits.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
+            with self.assertRaises(LiwanAccessRule):
+                self.Attachment.create({'name': 'over.txt', 'raw': b'x' * (3 * MIB), 'mimetype': 'text/plain'})
+        self.cr.execute('SELECT count(*) FROM liwan_storage_reservation WHERE owner_xid = pg_current_xact_id()::text::bigint')
+        self.assertEqual(self.cr.fetchone(), (0,))
         self.assertEqual(self._used(), self.service._liwan_count_storage_bytes())
 
     def test_over_limit_attachments_still_trigger_the_full_plan(self):
@@ -169,45 +198,223 @@ class TestStorageCounter(TransactionCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestStorageCounterConcurrency(TransactionCase):
+    """Committed claims on connections of their own; every test leaves the total equal to the attachment table."""
 
-    def _set_limit(self, limit_mb):
-        with self.registry.cursor() as cursor:
-            env = api.Environment(cursor, SUPERUSER_ID, {OPERATOR_CONTEXT: True})
-            profile = env.ref('liwan_platform.tenant_profile')
-            previous = profile.features.get('storage.limit_mb')
-            profile.write({'features': {**profile.features, 'storage.limit_mb': limit_mb}})
-            cursor.commit()
-            return previous
-
-    def _claim(self, cursor, size):
-        env = api.Environment(cursor, SUPERUSER_ID, {})
-        env['liwan.entitlement.service']._liwan_claim_storage(size)
-
-    def test_two_claims_that_fit_alone_do_not_fit_together(self):
+    def setUp(self):
+        super().setUp()
         if not self.env.cr.dbname.startswith('liwan_scratch_'):
             self.fail('Committed concurrency fixtures require a liwan_scratch_ database.')
-        used = self.env['liwan.entitlement.service']._liwan_count_storage_bytes()
-        limit_mb = -(-used // MIB) + 2
-        size = (limit_mb * MIB - used) // 2 + 1
-        previous = self.env.ref('liwan_platform.tenant_profile').features.get('storage.limit_mb')
-        try:
-            self._set_limit(limit_mb)
-            with self.registry.cursor() as stale:
-                api.Environment(stale, SUPERUSER_ID, {}).ref('liwan_platform.tenant_profile').storage_used_bytes
-                with self.registry.cursor() as first:
-                    self._claim(first, size)
-                    first.commit()
-                with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
-                    self._claim(stale, size)
-                stale.rollback()
-            with self.registry.cursor() as retry:
-                with self.assertRaises(LiwanAccessRule) as caught:
-                    self._claim(retry, size)
-                self.assertEqual(caught.exception.status, 403)
-                retry.rollback()
-            with self.registry.cursor() as check:
-                env = api.Environment(check, SUPERUSER_ID, {})
-                self.assertEqual(env['liwan.entitlement.service']._liwan_profile().storage_used_bytes, used + size)
-        finally:
-            # Restoring the limit also recounts, so the claimed bytes leave no residue.
-            self._set_limit(previous)
+        self.limit = self.env.ref('liwan_platform.tenant_profile').features.get('storage.limit_mb')
+        self.created = []
+        # Cleanups run last in, first out: the cursors close before the attachments go and the total is recounted.
+        self.addCleanup(self._restore)
+        self._recount()
+        self.used = self._committed(lambda env: env['liwan.entitlement.service']._liwan_storage_used())
+
+    def _committed(self, call):
+        with self.registry.cursor() as cursor:
+            return call(api.Environment(cursor, SUPERUSER_ID, {}))
+
+    def _recount(self):
+        self._committed(lambda env: env['liwan.entitlement.service']._liwan_recount_and_settle_storage())
+
+    def _restore(self):
+        self._committed(lambda env: env['ir.attachment'].browse(self.created).exists().unlink())
+        self._set_limit(self.limit)
+        self._recount()
+
+    def _set_limit(self, limit_mb):
+        def write(env):
+            profile = env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+            profile.write({'features': {**profile.features, 'storage.limit_mb': limit_mb}})
+        self._committed(write)
+
+    def _open(self):
+        """An environment on a connection of its own whose snapshot starts now."""
+        cursor = self.registry.cursor()
+        self.addCleanup(cursor.close)
+        env = api.Environment(cursor, SUPERUSER_ID, {})
+        env['ir.attachment'].search_count([], limit=1)
+        return env
+
+    def _upload(self, env, size, name='upload.txt'):
+        attachment = env['ir.attachment'].create({'name': name, 'raw': b'x' * size, 'mimetype': 'text/plain'})
+        self.created.append(attachment.id)
+        return attachment
+
+    def _assert_refused(self, env, size):
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self._upload(env, size)
+        self.assertEqual((caught.exception.status, caught.exception.code), (403, 'feature_not_included'))
+        env.cr.rollback()
+
+    def _assert_total(self, expected):
+        """The committed total is ``expected`` and matches the attachment table."""
+        self.assertEqual(self._committed(lambda env: (
+            env['liwan.entitlement.service']._liwan_storage_used(), env['liwan.entitlement.service']._liwan_count_storage_bytes(),
+        )), (expected, expected))
+
+    def _limit_for_one(self):
+        """Set a limit that takes one upload of the returned size and not two."""
+        limit_mb = -(-self.used // MIB) + 2
+        self._set_limit(limit_mb)
+        return (limit_mb * MIB - self.used) // 2 + 1
+
+    def test_two_uploads_that_fit_alone_do_not_fit_together(self):
+        size = self._limit_for_one()
+        first, second = self._open(), self._open()
+        self._upload(first, size)
+        self._assert_refused(second, size)
+        second['ir.attachment'].search_count([], limit=1)  # a snapshot older than the commit below
+        first.cr.commit()
+        self._assert_refused(second, size)
+        self._assert_total(self.used + size)
+
+    def test_the_limit_is_exact_to_the_byte(self):
+        limit_mb = -(-self.used // MIB) + 1
+        self._set_limit(limit_mb)
+        room = limit_mb * MIB - self.used
+        first, second = self._open(), self._open()
+        self._upload(first, room - 10)
+        self._assert_refused(second, 11)
+        self._upload(second, 10)
+        first.cr.commit()
+        second.cr.commit()
+        self._assert_total(limit_mb * MIB)
+
+    def test_a_rolled_back_upload_frees_its_bytes(self):
+        size = self._limit_for_one()
+        first, second = self._open(), self._open()
+        self._upload(first, size)
+        self._assert_refused(second, size)
+        first.cr.rollback()
+        self._upload(second, size)
+        second.cr.commit()
+        self._assert_total(self.used + size)
+
+    def test_a_killed_upload_frees_its_bytes(self):
+        size = self._limit_for_one()
+        killed, second = self.registry.cursor(), self._open()
+        self._upload(api.Environment(killed, SUPERUSER_ID, {}), size)
+        self._assert_refused(second, size)
+        second.cr.execute('SELECT pg_terminate_backend(%s, 5000)', [killed.connection.info.backend_pid])
+        self.assertEqual(second.cr.fetchone(), (True,))
+        with suppress(psycopg2.Error):
+            killed.close()
+        self._upload(second, size)
+        second.cr.commit()
+        self._assert_total(self.used + size)
+        # The next reservation deleted the dead one.
+        second.cr.execute('SELECT count(*) FROM liwan_storage_reservation')
+        self.assertEqual(second.cr.fetchone(), (1,))
+
+    def test_a_reservation_from_another_cluster_holds_nothing(self):
+        size = self._limit_for_one()
+        env = self._open()
+        env.cr.execute('INSERT INTO liwan_storage_reservation (owner_xid, bytes) VALUES (%s, %s)', [2 ** 60, size])
+        env.cr.commit()
+        self._upload(env, size)
+        env.cr.commit()
+        self._assert_total(self.used + size)
+
+    def test_bytes_freed_by_the_same_transaction_can_be_used_and_come_back_with_a_savepoint(self):
+        size = self._limit_for_one()
+        env = self._open()
+        old = self._upload(env, size)
+        env.cr.commit()
+        old.unlink()
+        self._upload(env, size)
+        self._assert_refused(self._open(), size)
+        env.cr.commit()
+        self._assert_total(self.used + size)
+
+        kept = env['ir.attachment'].browse(self.created).exists()
+        with closing(env.cr.savepoint()):
+            kept.unlink()
+            self._upload(env, size)
+        self._upload(env, 10)
+        env.cr.commit()
+        self._assert_total(self.used + size + 10)
+
+    def test_savepoint_rollbacks_that_commit_leave_the_total_exact(self):
+        env = self._open()
+        kept = self._upload(env, 4000)
+        env.cr.commit()
+        with closing(env.cr.savepoint()):
+            kept.unlink()
+        with closing(env.cr.savepoint()):
+            self._upload(env, 700)
+        env.cr.commit()
+        self._assert_total(self.used + 4000)
+
+    def test_an_upload_and_a_seat_claim_commit_together(self):
+        self._set_limit(-(-self.used // MIB) + 1)
+        env = self._open()
+        self._upload(env, 1000)
+        env['liwan.entitlement.service']._liwan_claim_users(1)
+        self._upload(env, 500)
+        env.cr.commit()
+        self._assert_total(self.used + 1500)
+
+    def test_an_upload_does_not_wait_for_a_held_profile_row(self):
+        self._set_limit(-(-self.used // MIB) + 1)
+        holder, env = self._open(), self._open()
+        holder['liwan.entitlement.service']._liwan_profile()._liwan_lock()
+        env.cr.execute("SET LOCAL lock_timeout = '2s'")
+        self._upload(env, 1000)
+        self._upload(holder, 500)
+        env.cr.commit()
+        holder.cr.commit()
+        self._assert_total(self.used + 1500)
+
+    def test_a_recount_during_an_upload_leaves_the_total_exact(self):
+        env = self._open()
+        freed = self._upload(env, 3000)
+        env.cr.commit()
+        self._set_limit(-(-self.used // MIB) + 1)
+        self._upload(env, 1000)
+        freed.unlink()
+        self._recount()
+        self._assert_total(self.used + 3000)
+        env.cr.commit()
+        self._assert_total(self.used + 1000)
+
+    def test_a_total_left_too_high_is_recounted_before_an_upload_is_refused(self):
+        size = self._limit_for_one()
+        self._committed(lambda env: env['liwan.entitlement.service']._liwan_record_storage(2 * size))
+        env = self._open()
+        self._upload(env, size)
+        env.cr.commit()
+        self._assert_total(self.used + size)
+        self._assert_refused(env, size)
+
+    def test_a_replaced_asset_is_never_refused_and_is_recounted_after_the_commit(self):
+        self._set_limit(0)
+        env = self._open()
+
+        def save(content):
+            # The bundle version is a hash of its files; a new version replaces the attachment of the old one by SQL.
+            self.patch(AssetsBundle, 'get_version', lambda bundle, kind: content[-7:])
+            asset = AssetsBundle('liwan.storage.fixture', [], env=env).save_attachment('css', content)
+            self.created.append(asset.id)
+            return asset
+
+        first = save('body { color: red; } /* long */ aaaaaaa')
+        env.cr.commit()
+        second = save('body {} bbbbbbb')
+        env.cr.commit()
+        self.assertFalse(first.exists())
+        self._assert_total(self.used + second.file_size)
+
+    def test_the_daily_recount_folds_the_ledger_and_keeps_an_upload_in_flight(self):
+        env = self._open()
+        self._upload(env, 1000)
+        env.cr.commit()
+        self._upload(env, 200)
+        self._committed(lambda env: env['liwan.entitlement.service']._liwan_record_storage(77))
+        self._committed(lambda env: env['liwan.tenant.profile']._liwan_cron_recount_storage())
+        with self.registry.cursor() as cursor:
+            cursor.execute('SELECT owner_xid, bytes FROM liwan_storage_entry')
+            self.assertEqual(cursor.fetchall(), [(0, self.used + 1000)])
+        env.cr.commit()
+        self._assert_total(self.used + 1200)

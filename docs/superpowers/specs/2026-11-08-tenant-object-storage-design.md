@@ -89,9 +89,13 @@ Not tested in the spike: concurrent uploads from several workers, large tenants,
 
 ## 6. Quota and upgrades
 
-OCI has no per-bucket quota, and a compartment quota would cap all tenants together, so it cannot be the tenant limit. The limit stays where it is today: `storage.limit_mb` in the tenant entitlements, enforced by `liwan_platform`. `ir.attachment` create and write call `_liwan_claim_storage`, which raises a 403 `feature_not_included` with `limit_key: storage.limit_mb` when the sum would exceed the limit. Usage is `SUM(file_size)` of binary rows in `ir_attachment` (`_liwan_count_storage_bytes`).
+OCI has no per-bucket quota, and a compartment quota would cap all tenants together, so it cannot be the tenant limit. The limit stays where it is today: `storage.limit_mb` in the tenant entitlements, enforced by `liwan_platform`. `ir.attachment` create and write call `_liwan_claim_storage`, which raises a 403 `feature_not_included` with `limit_key: storage.limit_mb` when the sum would exceed the limit.
 
-Because that count reads the database row and not the filesystem, it should keep working when file contents live in a bucket. This is an inference from the code; the spike did not exercise the quota path, so a test with `fs_attachment` active is required before it is treated as fact.
+Usage is the sum of a ledger (`liwan.storage.entry`, read through `_liwan_storage_used`). The transaction that creates, resizes or deletes an attachment inserts the signed change, so the change is counted when that transaction commits and goes away with a rollback. An upload under a limit first commits a reservation (`liwan.storage.reservation`) on a short cursor of its own, before the content is written. The reservation counts for every other upload while the transaction that owns it is unfinished, so the limit stays exact while uploads overlap, no upload waits for the content write of another, and nothing has to release it. The tenant profile row is not part of storage accounting.
+
+A recount sets the ledger right from `SUM(file_size)` of the binary rows in `ir_attachment`. It runs before a claim is refused, after a generated asset bundle is replaced (stock deletes the old one by SQL) and once a day, when the committed entries are also merged into one row.
+
+Because the count comes from the database row and not the filesystem, it should keep working when file contents live in a bucket. This is an inference from the code; the spike did not exercise the quota path, so a test with `fs_attachment` active is required before it is treated as fact.
 
 OCI Monitoring alarms on compartment and per-bucket usage are a second line of defence for the platform: they catch drift between the entitlement count and real bucket size, such as orphan objects. They are not the customer-facing limit.
 

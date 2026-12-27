@@ -52,20 +52,18 @@ class TestTenantQuotas(TransactionCase):
         active = self.env['liwan.tenant.branch'].search_count([('state', '=', 'active')])
         self.assertEqual(self.service._liwan_count_usage('branches.extra_limit'), active)
 
-    def test_ordinary_user_attachment_moves_the_storage_quota_unelevated(self):
-        """The attachment hooks call the entitlement service in the caller's environment; the
-        service elevates its own tenant-profile read, so an employee still claims and releases storage."""
-        revision = self.record.quota_revision
+    def test_ordinary_user_attachment_moves_the_storage_total_unelevated(self):
+        """The attachment hooks call the entitlement service in the caller's environment: an employee, who holds no access to
+        the ledger models, still claims and releases storage."""
+        used = self.service._liwan_storage_used()
         attachment = self.env['ir.attachment'].with_user(self.employee).create({
             'name': 'employee.txt', 'raw': b'x' * 10, 'mimetype': 'text/plain',
         })
-        self.assertGreater(self.record.quota_revision, revision)
-        revision = self.record.quota_revision
+        self.assertEqual(self.service._liwan_storage_used(), used + 10)
         attachment.write({'raw': b'y' * 20})
-        self.assertGreater(self.record.quota_revision, revision)
-        revision = self.record.quota_revision
+        self.assertEqual(self.service._liwan_storage_used(), used + 20)
         attachment.unlink()
-        self.assertGreater(self.record.quota_revision, revision)
+        self.assertEqual(self.service._liwan_storage_used(), used)
         self._operator().write({'features': {**self.record.features, 'storage.limit_mb': 0}})
         with self.assertRaises(LiwanAccessRule) as error:
             self.env['ir.attachment'].with_user(self.employee).create({

@@ -21,8 +21,6 @@ from odoo.addons.liwan_platform.models.entitlement_service import (
 _logger = logging.getLogger(__name__)
 # Set only by `_liwan_add_ai_paid`: the one writer of `ai_paid_total`.
 AI_PAID_CONTEXT = 'liwan_platform.ai_paid_total'
-# Set only by `_liwan_set_storage_used`: the one writer of `storage_used_bytes`.
-STORAGE_USED_CONTEXT = 'liwan_platform.storage_used_bytes'
 # Key in the cursor's postcommit data of the timed profile row lock the transaction holds.
 LOCK_TIMING = 'liwan_platform.profile_lock_timing'
 
@@ -50,8 +48,8 @@ def _time_lock(cr, line, started, acquired):
     def log():
         hold_ms = None if acquired is None else round((time.monotonic() - acquired) * 1000, 1)
         _logger.debug(
-            'tenant profile lock: operation=%s mode=%s bytes=%s wait_ms=%.1f hold_ms=%s',
-            line['operation'], line['mode'], line['bytes'], wait_ms, hold_ms,
+            'tenant profile lock: operation=%s mode=%s wait_ms=%.1f hold_ms=%s',
+            line['operation'], line['mode'], wait_ms, hold_ms,
         )
 
     if acquired is None:
@@ -141,13 +139,6 @@ class LiwanTenantProfile(models.Model):
     # `liwan.ai.usage.charge_paid`, kept by `_liwan_add_ai_paid` under the profile row lock so no check sums the ledger.
     ai_paid_total = BigInteger(required=True, default=0)
     _ai_paid_total_positive = models.Constraint('CHECK(ai_paid_total >= 0)', 'the AI paid total cannot be negative')
-    # Bytes of every `type = 'binary'` attachment, the single source for storage claims and usage. It is an int8 because bytes
-    # pass the 2^31 limit of `fields.Integer` at 2 GiB. Claims move it under the row lock; `_liwan_recount_storage` rewrites it
-    # from the attachment table to repair drift (SQL deletes that bypass `unlink`, a changed limit, a daily cron).
-    storage_used_bytes = BigInteger(required=True, default=0)
-    _storage_used_bytes_positive = models.Constraint(
-        'CHECK(storage_used_bytes >= 0)', 'the storage total cannot be negative',
-    )
     _ai_trial_period = models.Constraint(
         'CHECK ((ai_trial_start IS NULL AND ai_trial_end IS NULL) '
         'OR (ai_trial_start IS NOT NULL AND ai_trial_end > ai_trial_start))',
@@ -344,7 +335,7 @@ class LiwanTenantProfile(models.Model):
             mode = 'share' if shared else 'update'
             # Time the first acquisition and a share-to-update upgrade; taking a held lock again never waits.
             if held is None or (held['mode'] == 'share' and not shared):
-                line = {'operation': sys._getframe(1).f_code.co_name, 'mode': mode, 'bytes': None}
+                line = {'operation': sys._getframe(1).f_code.co_name, 'mode': mode}
         started = time.monotonic()
         acquired = None
         try:
@@ -376,16 +367,6 @@ class LiwanTenantProfile(models.Model):
         locked.with_context(**{
             AI_PAID_CONTEXT: True, PROFILE_COUNTER_CONTEXT: PROFILE_COUNTER_TOKEN,
         }).write({'ai_paid_total': locked.ai_paid_total + amount})
-
-    def _liwan_set_storage_used(self, total):
-        """Write the storage total under the row lock. The only writer of ``storage_used_bytes``; returns the previous total."""
-        self.ensure_one()
-        locked = self._liwan_lock()
-        previous = locked.storage_used_bytes
-        locked.with_context(**{STORAGE_USED_CONTEXT: True}).write({'storage_used_bytes': total})
-        if held := self.env.cr.postcommit.data.get(LOCK_TIMING):
-            held['bytes'] = (held['bytes'] or 0) + total - previous
-        return previous
 
     def _liwan_bump_quota_revision(self):
         self.ensure_one()
@@ -420,8 +401,6 @@ class LiwanTenantProfile(models.Model):
             # A new tenant has spent nothing: the total moves only through `_liwan_add_ai_paid` (the write guard is below),
             # and a start above zero would block the assistant for a tenant that never used it.
             raise ValidationError(self.env._('The AI paid total starts at zero and moves only through the AI deduction.'))
-        if any(vals.get('storage_used_bytes') for vals in vals_list):
-            raise ValidationError(self.env._('The storage total starts at zero and moves only through the storage service.'))
         if self.search([], limit=1) or len(vals_list) != 1:
             raise ValidationError(self.env._('liwan tenant profile is a singleton.'))
         if not self.env.su:
@@ -450,8 +429,6 @@ class LiwanTenantProfile(models.Model):
             raise AccessError(self.env._('Commercial classification is immutable; conversion requires a separate procedure.'))
         if (vals.get('valid_until') or vals.get('commercial_valid_until')) and any(record.commercial_mode == 'non_saas' for record in self):
             raise ValidationError(self.env._('Independent installations cannot have a subscription expiry.'))
-        if 'storage_used_bytes' in vals and not (self.env.su and self.env.context.get(STORAGE_USED_CONTEXT)):
-            raise AccessError(self.env._('The storage total is kept by the storage service only.'))
         if 'ai_paid_total' in vals:
             self._liwan_check_ai_paid(vals['ai_paid_total'])
         policy_keys = POLICY_FIELDS.intersection(vals)
@@ -509,8 +486,6 @@ class LiwanTenantProfile(models.Model):
             service._liwan_invalidate_storage_plan()
         result = super().write(next_vals)
         if storage_policy_changed:
-            # A new limit always starts from an exact total.
-            service._liwan_recount_storage()
             service._liwan_invalidate_storage_plan()
         if 'features' in next_vals:
             service._liwan_settle_excess()
@@ -618,7 +593,7 @@ class LiwanTenantProfile(models.Model):
 
     @api.model
     def _liwan_cron_recount_storage(self):
-        self.env['liwan.entitlement.service']._liwan_recount_and_settle_storage()
+        self.env['liwan.entitlement.service']._liwan_recount_and_settle_storage(fold=True)
 
     def _liwan_check_ai_paid(self, value):
         """The running total of paid AI charges moves only up and only through ``_liwan_add_ai_paid``.

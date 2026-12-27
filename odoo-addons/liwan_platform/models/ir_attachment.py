@@ -13,7 +13,7 @@ ELIGIBILITY_FIELDS = frozenset({'type', 'res_model', 'res_field', 'res_id', 'url
 CONTENT_FIELDS = frozenset({'raw', 'datas'})
 COMPANY_IMAGES = frozenset({'image_1920', 'image_1024', 'image_512', 'image_256', 'image_128'})
 ASSET_MIMETYPES = frozenset({'text/css', 'text/xml', 'application/javascript', 'application/json'})
-ASSET_SETTLE_PENDING = 'liwan_platform.asset_storage_settle'
+ASSET_RECOUNT_PENDING = 'liwan_platform.asset_storage_recount'
 
 
 class LiwanPlatformIrAttachment(models.Model):
@@ -112,29 +112,21 @@ class LiwanPlatformIrAttachment(models.Model):
                 ordinary_bytes += size
         if ordinary_bytes:
             service._liwan_claim_storage(ordinary_bytes + technical_bytes)
-        elif technical_bytes and self.env.registry.ready:
+        elif technical_bytes:
             # Generated assets count toward the total but are never refused.
-            profile = service._liwan_profile()._liwan_lock()
-            profile._liwan_set_storage_used(profile.storage_used_bytes + technical_bytes)
-            profile._liwan_bump_quota_revision()
+            service._liwan_record_storage(technical_bytes)
         service._liwan_invalidate_storage_plan()
         result = super().create(vals_list)
         service._liwan_invalidate_storage_plan()
-        if self.env.registry.ready:
-            # Stock content checks can shrink an image after the claim; settle the difference with the stored sizes.
-            correction = result._liwan_binary_bytes() - ordinary_bytes - technical_bytes
-            if correction:
-                service._liwan_claim_storage(correction)
-            if correction < 0:
-                # A negative correction can trigger a drift recount that lands above the limit.
-                service._liwan_settle_storage()
+        # Stock content checks can shrink an image after the claim; record the difference with the stored sizes.
+        service._liwan_claim_storage(result._liwan_binary_bytes() - ordinary_bytes - technical_bytes)
         if technical_bytes and self.env.registry.ready:
-            # Stock AssetsBundle removes the previous bundle after create using SQL.
-            # Recount the total and settle after that replacement, with the profile still locked.
-            callbacks = self.env.cr.precommit
-            if ASSET_SETTLE_PENDING not in callbacks.data:
-                callbacks.data[ASSET_SETTLE_PENDING] = True
-                callbacks.add(service._liwan_recount_and_settle_storage)
+            # Stock AssetsBundle removes the previous bundle after create using SQL, so the total stays too high until the
+            # recount that follows the commit.
+            callbacks = self.env.cr.postcommit
+            if ASSET_RECOUNT_PENDING not in callbacks.data:
+                callbacks.data[ASSET_RECOUNT_PENDING] = True
+                callbacks.add(service._liwan_recount_after_commit)
         return result
 
     def write(self, vals):
@@ -159,18 +151,15 @@ class LiwanPlatformIrAttachment(models.Model):
                 extra += (target_size if target_type == 'binary' else 0) - previous
         if extra > 0:
             service._liwan_claim_storage(extra)
-        elif eligibility_changed:
-            service._liwan_profile()._liwan_bump_quota_revision()
         storage_changed = content_changed or eligibility_changed or STORAGE_FLAG in vals
         if storage_changed:
             service._liwan_invalidate_storage_plan()
         result = super().write(vals)
         if storage_changed:
             service._liwan_invalidate_storage_plan()
-        # Settle the real change against what was claimed: a shrink, or a stock content check that resized the file.
+        # Record the real change against what was claimed: a shrink, or a stock content check that resized the file.
         correction = self._liwan_binary_bytes() - before - max(extra, 0) if measured else 0
-        if correction:
-            service._liwan_claim_storage(correction)
+        service._liwan_claim_storage(correction)
         if correction < 0 or eligibility_changed:
             service._liwan_settle_storage()
         return result
@@ -178,9 +167,6 @@ class LiwanPlatformIrAttachment(models.Model):
     def unlink(self):
         size = sum(self.filtered(lambda row: row.type == 'binary').mapped('file_size'))
         service = self.env['liwan.entitlement.service']
-        if size:
-            # Lock the profile before the attachment rows, the same order as create and write.
-            service._liwan_profile()._liwan_lock()
         service._liwan_invalidate_storage_plan()
         result = super().unlink()
         service._liwan_invalidate_storage_plan()
