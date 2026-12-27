@@ -194,6 +194,11 @@ class ResCompany(models.Model):
         return result
 
     @api.model
+    def _liwan_parent_of_vals(self, vals):
+        """The parent of a company created from ``vals``: the one they name, else the default of the context."""
+        return self.browse(vals['parent_id'] if 'parent_id' in vals else self.env.context.get('default_parent_id'))
+
+    @api.model
     def _liwan_prepare_branch_vals(self, vals):
         """Complete ``vals`` of a new branch with its root's identity before base makes or links its partner.
 
@@ -201,12 +206,11 @@ class ResCompany(models.Model):
         partner has to hold them by then. An empty contact given as ``partner_id`` is filled; one that holds another number
         or country, like ``vals`` that name another, stays as it is and base refuses the branch.
         """
-        if 'parent_id' not in vals and self.env.context.get('default_parent_id'):
-            # Base delegates to the parent named in ``vals`` only.
-            vals['parent_id'] = self.env.context['default_parent_id']
-        parent = self.browse(vals.get('parent_id'))
+        parent = self._liwan_parent_of_vals(vals)
         if not parent:
             return
+        # Base delegates to the parent named in ``vals`` only.
+        vals['parent_id'] = parent.id
         identity = parent._convert_to_write({name: parent[name] for name in ROOT_IDENTITY_REFUSALS})
         for name, value in identity.items():
             vals.setdefault(name, value)
@@ -251,12 +255,6 @@ class ResCompany(models.Model):
         for branch in self.filtered('parent_id'):
             if branch.partner_id[name] != branch.root_id.partner_id[name]:
                 self._liwan_refuse_root_identity(name)
-
-    def _liwan_require_root_vat(self, vat):
-        """Refuse a branch a VAT number other than the one it carries, which is its root's; the root is not read."""
-        self.ensure_one()
-        if self.parent_id and (vat or False) != self.vat:
-            self._liwan_refuse_root_identity('vat')
 
     @api.model
     def _liwan_refuse_root_identity(self, name):
@@ -331,6 +329,32 @@ class ResCompany(models.Model):
             raise LiwanAccessRule(VAT_REGISTRATION_ROOT_ONLY, message, status=403)
         self.env['liwan.access.service']._liwan_require_capability(VAT_PERMISSION)
 
+    def _liwan_vat_as_stored(self, vat):
+        """``vat`` as stock formats it for the country of this company, under ``base_vat``. An empty one is ``False``."""
+        if vat and self.country_id and self._liwan_vat_number_is_checked():
+            vat, _checked_for = self.env['res.partner']._run_vat_checks(self.country_id, vat, validation=False)
+        return vat or False
+
+    def _liwan_vat_number_change(self, vals):
+        """``vals`` of a profile save without a ``vat`` that is the present number, once a change of it is allowed.
+
+        Changing the VAT number needs ``settings.company.vat.manage`` too: every branch and tax invoice carries it.
+
+        A branch is refused with ``403 vat_is_set_on_the_root``, whatever right its session holds, and the root is not read.
+        Sending the present number changes nothing and needs nothing, so it is dropped: stock checks every number written,
+        also one it no longer accepts. It is the present one in the formats of this company's own country; a number of
+        another country (an EU prefix on a Saudi company) in another spelling counts as a change and needs the right.
+        """
+        self.ensure_one()
+        if 'vat' not in vals:
+            return vals
+        if self._liwan_vat_as_stored(vals['vat']) == self._liwan_vat_as_stored(self.vat):
+            return {name: value for name, value in vals.items() if name != 'vat'}
+        if self.parent_id:
+            self._liwan_refuse_root_identity('vat')
+        self.env['liwan.access.service']._liwan_require_capability(VAT_PERMISSION)
+        return vals
+
     def _liwan_check_vat_registration(self):
         """Refuse a VAT-registered establishment without a valid VAT number: registering needs one, and so does keeping it.
 
@@ -396,17 +420,14 @@ class ResCompany(models.Model):
             raise AccessError(msg)
         if 'liwan_vat_registered' in vals:
             self._liwan_require_vat_registration_right(vals['liwan_vat_registered'])
-        if 'vat' in vals:
-            self._liwan_require_root_vat(vals['vat'])
-        written = dict(vals)
+        written = dict(self._liwan_vat_number_change(vals))
         if self.parent_id:
             # The registration and its number are the establishment's and live on its root. A branch shows them: sending
             # the current value writes nothing (and needs no right), and a different one was refused above with
             # 403 vat_registration_is_set_on_the_root or 403 vat_is_set_on_the_root.
             written.pop('liwan_vat_registered', None)
-            written.pop('vat', None)
-            if not written:
-                return True
+        if not written:
+            return True
         with marked(self.env, {COMPANY_PROFILE_MARKER: {self.id}, PARTNER_COMPANY_MARKER: {self.partner_id.id}}):
             result = self.write(written)
         self._liwan_log_company_change('company.profile_changed', written)

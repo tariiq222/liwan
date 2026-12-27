@@ -63,6 +63,13 @@ class LiwanPurchaseCase(LiwanApiCase):
         cls.env['liwan.access.assignment'].create({'user_id': user.id, 'role_id': role.id, 'company_id': branch.id})
 
     @classmethod
+    def manage_every_branch(cls, *users):
+        """Let ``users`` switch order approval on: they manage the settings in the branch too, and it has a process."""
+        for user in users:
+            cls.join_branch(user, ['purchase.orders.read', 'purchase.settings.manage'], cls.branch)
+        cls.seed_approval_process(company=cls.branch)
+
+    @classmethod
     def _custom_role(cls, user, capability_keys, company):
         label = f'{user.login} {" ".join(sorted(capability_keys))} {company.id}'
         return cls.env['liwan.access.role'].with_company(company).create({

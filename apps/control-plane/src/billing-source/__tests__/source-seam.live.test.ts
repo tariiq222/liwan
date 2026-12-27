@@ -10,6 +10,7 @@ import { fakeObserveRunner, reconcileAfterRestore } from '../../shared/subscript
 import { writeSourceStatus } from '../../entitlements/lifecycle.js'
 import { declareWriter, sourceOf, switchSource, type TenantSource } from '../../entitlements/source.js'
 import { appliedRevision, insertRelease, markApplied, newestRelease, revokeUnapplied, type ReleaseSource } from '../../entitlements/store.js'
+import { seedSubscription } from './source-support.js'
 import { seedTenant } from './support.js'
 
 const suite = url ? describe : describe.skip
@@ -218,8 +219,7 @@ suite('entitlement source guards (schema_100)', () => {
       if (releaseSource === 'billing') await insertRelease(pool, r)
       await switchTo(id, 'billing_source')
       if (releaseSource === 'billing_source') await insertRelease(pool, r)
-      await pool.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,control_tenant_id,bound_at)
-        VALUES($1,1,'{"status":"active"}','event',$2,now())`, [Math.floor(Math.random() * 1e12) + 1, id])
+      await seedSubscription(pool, { id: Math.floor(Math.random() * 1e12) + 1, tenantId: id })
       return { tenant: id, release: r }
     }
 

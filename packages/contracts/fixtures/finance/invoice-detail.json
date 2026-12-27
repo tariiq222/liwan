@@ -82,11 +82,22 @@
       }
     ]
   },
-  "blocked_actions": [],
+  "blocked_actions": [
+    {
+      "action": "send",
+      "reason": "customer_email_missing"
+    }
+  ],
   "credit_origin": null,
   "currency": "SAR",
   "date": "2026-12-24",
   "debit_origin": null,
+  "delivery": {
+    "at": null,
+    "status": "not_sent",
+    "to": null,
+    "with_document": null
+  },
   "fiscal_position": null,
   "id": 7,
   "invoice_date": "2026-12-24",

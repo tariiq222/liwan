@@ -202,6 +202,11 @@ class LiwanPayerCase(LiwanPaymentsCase):
         )
         self.env.invalidate_all()
 
+    def expire(self):
+        """Run the expiry cron; its per-order commits are no-ops inside the test transaction."""
+        self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
+        self.env['sale.order']._liwan_cron_expire_unpaid()
+
 
 class LiwanOrderCase(LiwanPayerCase):
     """The payer fixture plus a service sold at 115 SAR to the customer through online orders."""
@@ -233,11 +238,6 @@ class LiwanOrderCase(LiwanPayerCase):
         tx._process('paymob', self.paymob_notification(tx, round(amount * 100)))
         tx._post_process()
         return tx
-
-    def expire(self):
-        """Run the expiry cron; its per-order commits are no-ops inside the test transaction."""
-        self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
-        self.env['sale.order']._liwan_cron_expire_unpaid()
 
     def order_url(self, order, suffix=''):
         return f'/api/v1/public/payments/orders/{order.id}{suffix}'

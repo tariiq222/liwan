@@ -313,6 +313,34 @@ class LiwanSubscriptionTimers(models.Model):
                         return
         cron._commit_progress(remaining=0)
 
+    @api.model
+    def _liwan_tail_has_time(self, pending):
+        """Whether the next step of this pass has time to run; ``pending()`` reads whether that step needs evaluation.
+
+        Without time, keep one tail turn after the walk made progress. An existing backlog already keeps the pass open.
+        Odoo may call again with the same exhausted budget: let that no-work call hand off once to a fresh job, but never
+        keep scheduling consecutive calls that did no work. Manual calls have no progress row. The caller evaluates its
+        candidates with a fresh budget and must finish without asking again when it makes no progress. The pending read has
+        its own savepoint after the last progress commit, so a failed read cannot poison the caller's transaction.
+        """
+        cron = self.env['ir.cron']
+        if cron._commit_progress() > 0:
+            return True
+        progress = self.env['ir.cron.progress'].browse(self.env.context.get('ir_cron_progress_id'))
+        if not progress or progress.remaining:
+            return False
+        if not progress.done:
+            previous = progress.search([
+                ('cron_id', '=', progress.cron_id.id), ('id', '<', progress.id),
+            ], order='id desc', limit=1)
+            if not previous.done or not previous.remaining:
+                return False
+        with self.env.cr.savepoint():
+            needed = pending()
+        if needed:
+            cron._commit_progress(remaining=1)
+        return False
+
     # ---- the hourly run of the timers ----
 
     def _liwan_run_row_timers(self):

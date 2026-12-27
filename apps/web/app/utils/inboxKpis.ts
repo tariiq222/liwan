@@ -1,5 +1,7 @@
+import { InboxConversationCountsSchema } from '@liwan/contracts'
 import { kpiLink } from '@liwan/ui/app/utils/kpiLink'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
+import type { AppSearchApi } from '../modules/types'
 
 type Translate = (key: string) => string
 
@@ -38,8 +40,8 @@ export type InboxCampaignKpiKey = typeof INBOX_CAMPAIGN_KPI_KEYS[number]
 
 type Query = Record<string, string | number>
 
-/** The conversation filters the tiles share; the API names the channel kind `channel_kind`. */
-function conversationScope(scope: InboxConversationKpiScope): Query {
+/** The scope query string sent to `/api/v1/inbox/conversations/counts` (no `state`, `assignee` or `limit`); the API names the channel kind `channel_kind`. */
+export function inboxConversationCountsQuery(scope: InboxConversationKpiScope): Query {
   return {
     ...(scope.q ? { q: scope.q } : {}),
     ...(scope.priority ? { priority: scope.priority } : {}),
@@ -65,26 +67,38 @@ function conversationLinkScope(scope: InboxConversationKpiScope): Record<string,
 }
 
 /**
- * The `limit=1` conversation queries of the tiles: open, pending, open and unassigned, and open assigned to the viewer.
- * The API has no "overdue" filter, so the longest-waiting total cannot be one of these counts.
+ * The key of the four conversation counts (`open`, `pending`, `unassigned`, `mine`) as one query: the tiles and the
+ * sidebar rows ask the same server route under the same key, so a page with no scope filter and its menu share one
+ * cache entry and one request. The caller appends its owner (or whatever else separates one session from another).
  */
-export function inboxConversationKpiFilters(scope: InboxConversationKpiScope): Record<InboxConversationKpiKey, Query> {
-  const base = conversationScope(scope)
-  return {
-    open: { ...base, state: 'open', limit: 1 },
-    pending: { ...base, state: 'pending', limit: 1 },
-    unassigned: { ...base, state: 'open', assignee: 'unassigned', limit: 1 },
-    mine: { ...base, state: 'open', assignee: 'me', limit: 1 },
-  }
-}
+export const inboxConversationCountsKey = (query: Query) =>
+  ['inbox', 'conversations', 'counts', query] as const
+
+/** Cached conversation counts keyed by the sidebar's row-id convention. */
+type InboxConversationSidebarCounts = Record<'inbox-open' | 'inbox-pending' | 'inbox-unassigned' | 'inbox-mine', number>
 
 /**
- * The key of the two open queue counts (`unassigned`, `mine`) as one query: the tiles and the sidebar rows ask the same
- * server question under the same key, so a page and its menu fetch each number once. The caller appends its owner (or
- * whatever else separates one caller's session from another).
+ * Loads the four conversation counts in one request and returns them keyed by the sidebar's row-id convention so the
+ * page tiles and the sidebar share one cache entry. The sidebar only has rows for `inbox-unassigned` and `inbox-mine`
+ * and looks counts up by row id, so `inbox-open` and `inbox-pending` are read by the tiles only.
  */
-export const inboxQueueCountsKey = (unassigned: Query, mine: Query) =>
-  ['inbox', 'conversations', 'queues', unassigned, mine] as const
+export async function loadInboxConversationCounts(
+  api: AppSearchApi,
+  query: Query = {},
+  signal?: AbortSignal,
+): Promise<InboxConversationSidebarCounts> {
+  const counts = await api('/api/v1/inbox/conversations/counts', {
+    query,
+    schema: InboxConversationCountsSchema,
+    ...(signal ? { signal } : {}),
+  })
+  return {
+    'inbox-open': counts.open,
+    'inbox-pending': counts.pending,
+    'inbox-unassigned': counts.unassigned,
+    'inbox-mine': counts.mine,
+  }
+}
 
 /** The inbox list link of each tile, keeping the scope filters; `base` clears the tile's own filters. */
 export function inboxConversationKpiLinks(scope: InboxConversationKpiScope): Record<InboxConversationKpiKey | 'base', string> {

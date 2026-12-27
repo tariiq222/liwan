@@ -2,9 +2,9 @@
 import { SUBSCRIPTIONS_SETTINGS_RANGES, type SubscriptionsSettings } from '@liwan/contracts'
 import { useSubscriptionsSettingsCard } from '@/composables/subscriptions/useSubscriptionsSettingsCard'
 
-// The notices the customer gets by mail before the founding period ends and before a suspension ends, each at two moments
-// counted in days before: the first notice is always earlier than the second (0 turns the second off). The seller's own
-// bell does not depend on this switch.
+// What the customer gets by mail: each subscription invoice once it is paid, and the notices before the founding period ends
+// and before a suspension ends, each at two moments counted in days before: the first notice is always earlier than the
+// second (0 turns the second off). The seller's own bell does not depend on this switch.
 const props = defineProps<{ settings: SubscriptionsSettings; canEdit: boolean; reloadSettings: () => Promise<SubscriptionsSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()

@@ -205,6 +205,9 @@ describe('archive refusals', () => {
     expect(archiveErrorKey({ code: 'invalid', details: { reason: 'shared_tax_mapping' } })).toBe('financeRecords.errors.shared_tax_mapping')
     expect(archiveErrorKey({ code: 'invalid', details: { reason: 'position_in_use' } })).toBe('financeRecords.errors.position_in_use')
     expect(archiveErrorKey({ code: 'invalid', details: { reason: 'invalid_tax_mapping' } })).toBe('financeRecords.errors.invalid_tax_mapping')
+    expect(archiveErrorKey({ code: 'account_in_use', details: { reason: 'account_payroll' } })).toBe('financeRecords.errors.account_payroll')
+    expect(archiveErrorKey({ code: 'account_in_use' })).toBeNull()
+    expect(archiveErrorKey({ status: 422, code: 'account_archived' })).toBe('financeRecords.errors.account_archived')
     expect(archiveErrorKey({ code: 'conflict' })).toBe('financeRecords.errors.conflict')
     expect(archiveErrorKey({ status: 422, code: 'cheques_unsettled' })).toBe('financeRecords.errors.cheques_unsettled')
     expect(archiveErrorKey({ code: 'invalid' })).toBeNull()
@@ -230,6 +233,13 @@ describe('the refusals of a journal save', () => {
     expect(journalFieldRefusal(refused('invalid', 'currency'))).toEqual({ field: 'currency', key: key('currencyInvalid') })
     expect(journalFieldRefusal(refused('invalid', 'code'))).toBeNull()
     expect(journalFieldRefusal(refused('invalid', undefined))).toBeNull()
+  })
+
+  it('words a refused code on the code field, with the free code the server offers', () => {
+    expect(journalFieldRefusal({ ...refused('journal_code_taken', 'code'), details: { free_code: 'INV3' } }))
+      .toEqual({ field: 'code', key: key('codeTaken'), params: { code: 'INV3' } })
+    expect(journalFieldRefusal(refused('journal_code_in_use', 'code'))).toEqual({ field: 'code', key: key('codeInUse') })
+    expect(journalFieldRefusal(refused('journal_code_in_use', 'currency'))).toBeNull()
   })
 
   it('ignores a refusal that is not a 422 of these codes', () => {

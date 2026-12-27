@@ -511,7 +511,11 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         }
         self.assertEqual(granted.get('liwan.subscription'), (True, True, False, False))
         self.assertEqual(granted.get('liwan.subscription.line'), (True, True, False, False))
-        self.assertEqual(set(granted), {'liwan.subscription', 'liwan.subscription.line'}, 'no log, charge, notice or settings row')
+        self.assertEqual(granted.get('liwan.subscription.log'), (False, False, True, False))
+        self.assertEqual(
+            set(granted), {'liwan.subscription', 'liwan.subscription.line', 'liwan.subscription.log'},
+            'no charge, notice or settings row',
+        )
         self.assertFalse(rows.filtered('perm_unlink'), 'the machine identity unlinks nothing anywhere')
         self.assertFalse(rows.filtered(lambda row: row.model_id.model in {
             'res.users', 'res.groups', 'ir.config_parameter', 'ir.attachment', 'mail.mail',
@@ -529,6 +533,26 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
             with self.subTest(model), self.assertRaises(AccessError), self.env.cr.savepoint():
                 env[model].search([], limit=1)
                 env[model].check_access('read')
+
+    def test_the_machine_identity_only_creates_log_rows(self):
+        _key, value = self.machine_key()
+        subscription = self.make()
+        response = self.put_delivery(subscription, value, state='failed', reason='no capacity', reported_at=self.at(-60))
+        self.assertEqual(response.status_code, 200, response.text)
+        row = self.reload(subscription).log_ids.filtered(lambda item: item.kind == 'delivery')
+        self.assertEqual(
+            (row.from_status, row.to_status, row.trigger, row.detail, row.revision_after, row.user_id.id),
+            ('pending', 'failed', 'system', 'no capacity', response.json()['revision'], False),
+        )
+        self.assertEqual(row.with_user(self.reader).detail, 'no capacity')
+        mine = self.machine_env()['liwan.subscription.log'].browse(row.id)
+        for name, request_it in {
+            'read': lambda: mine.read(['detail']), 'search': lambda: mine.search([]),
+            'write': lambda: mine.write({'detail': 'x'}), 'unlink': mine.unlink,
+            'write right': lambda: mine.check_access('write'), 'unlink right': lambda: mine.check_access('unlink'),
+        }.items():
+            with self.subTest(name), self.assertRaises(AccessError), self.env.cr.savepoint():
+                request_it()
 
     def test_the_machine_identity_changes_nothing_but_what_the_routes_change(self):
         subscription = self.make()
@@ -556,6 +580,7 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
             'write a quantity': lambda: line.write({'quantity': 99}),
             'create a charge': lambda: env['liwan.subscription.charge'].create({'subscription_id': subscription.id}),
             'write the log': lambda: env['liwan.subscription.log'].search([('subscription_id', '=', subscription.id)], limit=1).write({'reason': 'x'}),
+            'create a log row': lambda: env['liwan.subscription.log'].create({'subscription_id': subscription.id, 'kind': 'status', 'trigger': 'system'}),
         }
         for name, attempt in attempts.items():
             with self.subTest(name), self.assertRaises(AccessError), self.env.cr.savepoint():
