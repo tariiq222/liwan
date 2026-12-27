@@ -1,3 +1,4 @@
+import { useVisitedSettingsParts } from '../../../../../composables/settings/useVisitedSettingsParts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
@@ -62,6 +63,7 @@ async function renderHrSettings(options: { visibleParts: string[]; activeTab?: s
   const templateCode = compiledTemplate.code
 
   const bindings = {
+    useVisitedSettingsParts,
     _defineComponent: Vue.defineComponent,
     ref: Vue.ref,
     computed: Vue.computed,
@@ -186,7 +188,7 @@ describe('HR settings domain (Domain #8)', () => {
     ])
   })
 
-  it('keeps all eight anchors and both branch strictness cards mounted across tabs with calm audit link on tab 3', async () => {
+  it('mounts only the selected settings group with its branch strictness card and calm audit link', async () => {
     const html = await renderHrSettings({
       visibleParts: ['leave', 'shifts', 'payroll', 'insurance', 'expenses', 'warnings', 'branch-access', 'audit'],
       activeTab: 'settings',
@@ -194,10 +196,10 @@ describe('HR settings domain (Domain #8)', () => {
     expect(html).toContain('title="settings.domains.hr.title"')
     expect(html).toContain('description="settings.domains.hr.description"')
     expect(html).toContain('aria-label="hr.settingsGroups.label"')
-    for (const id of ['leave', 'shifts', 'payroll', 'insurance', 'expenses', 'warnings', 'branch-access', 'audit']) {
+    for (const id of ['warnings', 'branch-access', 'audit']) {
       expect(html).toContain(`id="${id}"`)
     }
-    expect(html).toContain('scope="payroll"')
+    expect(html).not.toContain('scope="payroll"')
     expect(html).toContain('scope="hr"')
     expect(html).toContain('test-id="hr-settings-audit-link"')
     expect(html).toContain('to="/settings/apps/hr/audit"')
@@ -212,7 +214,7 @@ describe('HR settings domain (Domain #8)', () => {
       activeTab: 'payroll',
     })
     expect(html).toContain('id="payroll"')
-    expect(html).toContain('id="leave"')
+    expect(html).not.toContain('id="leave"')
     expect(html).not.toContain('id="audit"')
     expect(html).not.toContain('hr-settings-audit-link')
     expect(html).not.toContain('hr-payroll-sections-nav')
