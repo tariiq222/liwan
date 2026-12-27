@@ -3,6 +3,7 @@ import re
 
 from odoo.tests import tagged
 
+from .common import STRICTNESS_PATHS
 from odoo.addons.liwan_api.tests.common import (
     LiwanApiCase,
     route_owner_module,
@@ -38,10 +39,13 @@ class TestHealthcareFeature(LiwanApiCase):
             self.assertEqual(entitlement._liwan_feature_read(FEATURE), enabled)
 
     def test_a_closed_feature_refuses_every_route(self):
-        # The application serves no route yet; the walk covers each one a later part adds without a change here.
         set_probe_feature(self, key=FEATURE, enabled=False)
         self.authenticate('api_emp', 'api_emp_pass_123')
-        for method, path in self._routes():
+        routes = self._routes()
+        self.assertGreaterEqual(len(routes), 4)
+        for path in STRICTNESS_PATHS:
+            self.assertLessEqual({('GET', path), ('PATCH', path)}, set(routes))
+        for method, path in routes:
             with self.subTest(method=method, path=path):
                 response = self.api(method, path, json=None if method == 'GET' else {})
                 self.assertEqual((response.status_code, response.json().get('code')), (403, 'feature_not_included'))

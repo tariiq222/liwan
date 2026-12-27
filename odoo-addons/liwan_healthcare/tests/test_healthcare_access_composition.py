@@ -1,10 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.exceptions import AccessError
-from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
-# The approved catalog, dependencies and role matrix, written out here on purpose: a change of the addon's constants must
-# change this test too.
+from .common import ROLES, HealthcareBranchFixture
+
+# The approved catalog and dependencies, written out here on purpose: a change of the addon's constants must change this
+# test too.
 DEPENDENCIES = {
     'healthcare.patients.read': set(),
     'healthcare.patients.manage': {'healthcare.patients.read'},
@@ -17,28 +18,6 @@ DEPENDENCIES = {
     'healthcare.prescriptions.sign': {'healthcare.records.write'},
     'healthcare.audit.read': set(),
     'healthcare.settings.manage': set(),
-}
-ROLES = {
-    'healthcare_reception': {
-        'healthcare.patients.read', 'healthcare.patients.manage', 'healthcare.encounters.manage',
-    },
-    'healthcare_practitioner': {
-        'healthcare.patients.read', 'healthcare.encounters.manage', 'healthcare.records.read', 'healthcare.records.write',
-        'healthcare.records.confidential', 'healthcare.records.break_glass',
-    },
-    'healthcare_prescriber': {
-        'healthcare.patients.read', 'healthcare.encounters.manage', 'healthcare.records.read', 'healthcare.records.write',
-        'healthcare.records.confidential', 'healthcare.records.break_glass', 'healthcare.prescriptions.sign',
-    },
-    'healthcare_nursing': {
-        'healthcare.patients.read', 'healthcare.encounters.manage', 'healthcare.records.read', 'healthcare.records.write',
-        'healthcare.records.break_glass',
-    },
-    'healthcare_records_officer': {
-        'healthcare.patients.read', 'healthcare.records.read', 'healthcare.records.export',
-        'healthcare.records.break_glass', 'healthcare.audit.read',
-    },
-    'healthcare_manager': {'healthcare.settings.manage', 'healthcare.audit.read', 'healthcare.patients.read'},
 }
 PREFIX = 'healthcare.'
 CLINICAL_PREFIXES = ('healthcare.records.', 'healthcare.prescriptions.')
@@ -131,40 +110,8 @@ class TestHealthcareAccessComposition(TransactionCase):
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
-class TestHealthcareBranchStrictness(TransactionCase):
+class TestHealthcareBranchStrictness(HealthcareBranchFixture, TransactionCase):
     """The two stricter branch scopes: clinical content has its own switch beside the rest of the application."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.parent = cls.env.company
-        cls.branch = cls.env['res.company'].create({'name': 'Healthcare branch', 'parent_id': cls.parent.id})
-        inherited = cls.env.ref('liwan_healthcare.role_healthcare_prescriber') | cls.env.ref('liwan_healthcare.role_healthcare_manager')
-        admin_role = cls.env.ref('liwan_core.role_system_admin')
-        cls.clinician = cls._member('hc_strict_clinician', inherited)
-        cls.admin = cls._member('hc_strict_admin', admin_role)
-        setup = cls._service(cls.admin)
-        setup._liwan_update_branch_policy(setup._liwan_branch_policy()['version'], 'inherited', [
-            {'id': cls.branch.id, 'inherit': True, 'role_ids': inherited.ids},
-        ])
-        cls.service = cls._service(cls.clinician)
-
-    @classmethod
-    def _member(cls, login, roles):
-        user = new_test_user(
-            cls.env, login=login, groups='base.group_user', company_id=cls.parent.id,
-            company_ids=[Command.set((cls.parent | cls.branch).ids)],
-        )
-        cls.env['liwan.access.assignment'].create([
-            {'user_id': user.id, 'company_id': cls.parent.id, 'role_id': role.id} for role in roles
-        ])
-        return user
-
-    @classmethod
-    def _service(cls, user):
-        return cls.env['liwan.access.service'].with_user(user).with_context(
-            allowed_company_ids=[cls.parent.id, cls.branch.id],
-        )
 
     def _branch_keys(self):
         return healthcare_keys(self.service._liwan_capability_keys(self.clinician, company=self.branch))
