@@ -285,7 +285,6 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         self.finish_due()
         self.assertEqual(sorted(self.credit_notes(order).mapped('amount_total')), [15.0, 100.0])
 
-    @mute_logger(RECEIPT_LOGGER)
     def test_a_lost_refund_that_cannot_be_read_does_not_stop_the_run(self):
         lost, _refund, note = self.credited(False, 'SCAN-1')
         note.button_draft()
@@ -293,7 +292,10 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         refusal = self.refuse('liwan.payments.service', '_liwan_is_lost')
         waiting = self.cancelled(115.0)
         refund = self.gateway_refund(waiting.transaction_ids, 115.0, recorded=False)
-        self.finish_due()
+        with self.assertLogs(FINISH_LOGGER, 'WARNING') as said, self.assertNoLogs(RECEIPT_LOGGER, 'WARNING'):
+            self.finish_due()
+        self.assertEqual(len(said.output), 1)
+        self.assertIn('could not be checked (UserError)', said.output[0])
         self.assert_credited_once(waiting, refund, 115.0)
         self.assertFalse(self.credit_notes(lost))
         conflict = self.refuse('liwan.payments.service', '_liwan_is_lost', error=LockError)
@@ -352,8 +354,8 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         self.refuse_notes()
         refund = self.refund(order, 30.0, 'NO-ENTRY-PAID')
         self.assertEqual((deposit | final).mapped('amount_residual'), [30.0, 85.0])
-        self.assertEqual(self.service_api._liwan_unpaid_to_credit(order, refund), 85.0)
-        unpaid, given_back = order._liwan_credit_notes(30.0, 85.0, refund)
+        self.assertEqual(self.service_api._liwan_unpaid_to_credit(order, refund, 30.0), {final: 85.0})
+        unpaid, given_back = order._liwan_credit_notes(30.0, {final: 85.0}, refund)
         self.assertEqual((unpaid.reversed_entry_id, unpaid.amount_total, unpaid.transaction_ids), (final, 85.0, refund.browse()))
         self.assertEqual((given_back.reversed_entry_id, given_back.amount_total, given_back.transaction_ids), (deposit, 30.0, refund))
 
@@ -386,6 +388,64 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         refund = self.gateway_refund(first, 30.0)
         self.finish(refund)
         self.assertEqual((self.credit_notes(order).mapped('amount_total'), final.amount_residual), ([30.0], 55.0))
+
+    def pay_by_its_own_link(self, invoice, amount):
+        """A payment the gateway captured on the pay link of ``invoice``: it names no order, and it is not recorded yet."""
+        tx = self.paymob_transaction(amount, invoice_ids=[Command.set(invoice.ids)])
+        tx._set_done()
+        return tx
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_money_captured_on_the_link_of_the_invoice_is_no_unpaid_part(self):
+        order, final = self.beside_an_unpaid_invoice(self.captured)
+        self.pay_by_its_own_link(final, 85.0)
+        self.assertEqual(final.amount_residual, 85.0)
+        refund = self.refund(order, 30.0, 'LINK-1')
+        self.assertEqual((self.credit_notes(order).transaction_ids, sum(self.credit_notes(order).mapped('amount_total'))), (refund, 30.0))
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_what_the_link_of_an_invoice_paid_is_counted_once_in_every_state(self):
+        """40 of the 85 were paid on it, whether the ledger shows them or not: 45 are open."""
+        def without_entry(tx):
+            self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
+            self.paymob.sudo().journal_id.inbound_payment_method_line_ids.payment_account_id = False
+            tx._post_process()
+            self.assertFalse(tx.payment_id.move_id)
+        states = (('captured', lambda tx: None, 85.0), ('matched', lambda tx: tx._post_process(), 45.0), ('no entry', without_entry, 85.0))
+        for state, record, residual in states:
+            with self.subTest(state=state):
+                order, final = self.beside_an_unpaid_invoice(self.captured)
+                record(self.pay_by_its_own_link(final, 40.0))
+                self.assertEqual(final.amount_residual, residual)
+                refund = self.refund(order, 30.0, f'LINK-{state}')
+                notes = self.credit_notes(order)
+                self.assertEqual(
+                    sorted((note.amount_total, note.transaction_ids.ids) for note in notes), [(30.0, refund.ids), (45.0, [])],
+                )
+
+    def test_one_payment_of_a_cancelled_and_a_kept_order_leaves_the_kept_one_paid(self):
+        """200 paid the 115 of the kept order and 85 of the cancelled one: 85 go back, and the other 30 were never paid."""
+        kept, cancelled = self.online_order(), self.online_order()
+        (kept | cancelled).action_confirm()
+        invoices = self.env['account.move']
+        for order in (kept, cancelled):
+            order._force_lines_to_invoice_policy_order()
+            invoice = order._create_invoices(final=True)
+            invoice.action_post()
+            invoices |= invoice
+        tx = self.captured(kept | cancelled, 200.0)
+        for invoice in invoices:
+            line = tx.payment_id._liwan_open_receivables()
+            if line:
+                invoice.js_assign_outstanding_line(line.id)
+        self.assertEqual(invoices.mapped('amount_residual'), [0.0, 30.0])
+        self.service_api._liwan_request_cancel(cancelled)
+        refund = self.gateway_refund(tx, 85.0)
+        self.finish(refund)
+        notes = self.credit_notes(cancelled)
+        self.assertEqual(sorted((note.amount_total, note.transaction_ids.ids) for note in notes), [(30.0, []), (85.0, refund.ids)])
+        self.assertEqual((notes.reversed_entry_id, invoices.mapped('amount_residual')), (invoices[1], [0.0, 0.0]))
+        self.assertEqual((kept.state, refund.liwan_invoice_cause), ('sale', False))
 
     def test_one_payment_of_two_orders_credits_what_each_did_not_receive(self):
         orders = self.online_order() | self.online_order()

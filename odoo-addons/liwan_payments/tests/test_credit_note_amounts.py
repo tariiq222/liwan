@@ -125,6 +125,36 @@ class TestCreditNoteAmounts(LiwanPayerCase):
         rest = invoice._liwan_reversal(85.0, by_hand | part)
         self.assertEqual((rest.invoice_line_ids.name, rest.amount_untaxed, rest.amount_tax), ('Line 0', 100.0 - part.amount_untaxed, 15.0 - part.amount_tax))
 
+    def test_a_line_credited_whole_at_another_price_is_not_credited_again(self):
+        """Their note gives the whole amount of the first line back as one of its two units: no amount is left of it."""
+        excluded, *_same = self.taxes['excluded']
+        invoice = self.posted([(2, 50.0, 0.0, excluded), (1, 40.0, 0.0, excluded)])
+        by_hand = invoice._reverse_moves([invoice._liwan_reversal_values()])
+        first, second = by_hand.invoice_line_ids.sorted('id')
+        first.write({'quantity': 1, 'price_unit': 100.0})
+        second.unlink()
+        by_hand.action_post()
+        self.assertEqual(by_hand.amount_total, 115.0)
+        rest = invoice._liwan_reversal(46.0, by_hand)
+        self.assertEqual((rest.amount_total, rest.invoice_line_ids.name), (46.0, 'Line 1'))
+
+    def test_parts_of_a_few_cents_keep_the_sign_of_every_line(self):
+        self.tax_rounding = 0.02
+        included, *_same = self.taxes['included']
+        invoice = self.posted([(0.01, 33.33, 12.5, included), (2.75, 0.07, 0.0, included), (3, 0.07, 12.5, included)])
+        self.assertEqual(invoice.amount_total, 0.67)
+        notes = self.credit(invoice, 0.10, 0.31, 0.01, 0.13, 0.11)
+        self.assertEqual((len(notes), round(sum(notes.mapped('amount_total')), 2)), (6, 0.67))
+        self.assertAlmostEqual(sum(notes.mapped('amount_tax')), invoice.amount_tax)
+
+    def test_the_last_note_gives_a_line_worth_nothing_back(self):
+        excluded, *_same = self.taxes['excluded']
+        invoice = self.posted([(1, 100.0, 0.0, excluded), (2, 40.0, 100.0, excluded)])
+        part = invoice._liwan_reversal(50.0, invoice.browse())
+        self.assertEqual(part.invoice_line_ids.name, 'Line 0')
+        rest = invoice._liwan_reversal(65.0, part)
+        self.assertEqual((rest.amount_total, rest.invoice_line_ids.sorted('id').mapped('quantity')), (65.0, [0.57, 2.0]))
+
     def test_a_note_of_staff_with_another_line_still_leaves_exact_totals(self):
         excluded, *_same = self.taxes['excluded']
         invoice = self.posted([(1, 100.0, 0.0, excluded)])

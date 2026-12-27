@@ -2,7 +2,7 @@
 """The refund of a cancelled staff order whose invoices finance made too: its credit notes, and what the ledger holds at the end."""
 from datetime import timedelta
 
-from odoo import fields
+from odoo import Command, fields
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
@@ -34,6 +34,21 @@ class StaffRefundCase(ReceiptMoves, GatewayBillingCase):
 
     def allow_partial_refunds(self):
         self.env['liwan.payments.service']._liwan_set_refund_rules(self.item.product_variant_id, refund_amounts='any')
+
+    def billed(self, order, body=None):
+        """The invoice finance posts of ``order``: the final one, or what ``body`` asks."""
+        invoice = self.invoice_order(self.biller, order, body)['invoicing']['invoices'][0]['id']
+        self.post_invoice(invoice)
+        return self.env['account.move'].browse(invoice)
+
+    def credit_in_finance(self, invoice, line):
+        """The credit note finance makes of ``invoice``, whose lines it replaces with ``line``, and posts."""
+        made = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{invoice.id}/credit-note', {})
+        self.assertEqual(made.status_code, 201, made.text)
+        patched = self.api_as(self.finance_manager, 'PATCH', f"{INVOICES}/{made.json()['id']}", {'lines': [line]})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.post_invoice(made.json()['id'])
+        return self.env['account.move'].browse(made.json()['id'])
 
     def notes(self, order):
         return self.env['account.move'].search([('reversed_entry_id', 'in', order.invoice_ids.ids)])
@@ -151,9 +166,7 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
         self.order = self.staff_order()
         self.settle(30.0, self.start_checkout(self.order).reference)
         self.deposit = self.order.invoice_ids
-        final = self.invoice_order(self.biller, self.order)['invoicing']['invoices'][0]['id']
-        self.final = self.env['account.move'].browse(final)
-        self.post_invoice(final)
+        self.final = self.billed(self.order)
 
     def said(self, order, text):
         return len(order.message_ids.filtered(lambda message: text in message.body))
@@ -171,7 +184,7 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
         self.assert_books(self.order, refund, [(30.0, 0.0, 'posted', 'SAR'), (70.0, 0.0, 'posted', 'SAR')], [])
         self.assert_unpaid_part(70.0, refund)
         self.assert_needs_attention(self.order, refund, False)
-        self.assertEqual((self.said(self.order, 'was never paid'), self.said(self.order, 'review them')), (1, 0))
+        self.assertEqual((self.said(self.order, 'is still open'), self.said(self.order, 'review them')), (1, 0))
 
     def test_the_unpaid_part_of_a_partly_paid_final_is_credited_first(self):
         self.captured(self.order, 20.0)
@@ -195,7 +208,7 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
             (5.0, 0.0, 'posted', 'SAR'), (15.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (50.0, 0.0, 'posted', 'SAR'),
         ], [])
         self.assert_unpaid_part(50.0, first | second)
-        self.assertEqual(self.said(self.order, 'was never paid'), 1)
+        self.assertEqual(self.said(self.order, 'is still open'), 1)
 
     @mute_logger(RECEIPT_LOGGER)
     def test_a_refusal_of_the_last_note_leaves_the_unpaid_part_uncredited_too(self):
@@ -203,12 +216,12 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
         self.cancel(self.order)
         refund = self.refund(self.order, 30.0, 'UNPAID-3')
         self.assert_books(self.order, refund, [], [(30.0, 'SAR'), (70.0, 'SAR')], cause='other')
-        self.assertEqual(self.said(self.order, 'was never paid'), 0)
+        self.assertEqual(self.said(self.order, 'is still open'), 0)
         refusal['on'] = False
         self.finish_due()
         self.assert_books(self.order, refund, [(30.0, 0.0, 'posted', 'SAR'), (70.0, 0.0, 'posted', 'SAR')], [])
         self.assert_unpaid_part(70.0, refund)
-        self.assertEqual(self.said(self.order, 'was never paid'), 1)
+        self.assertEqual(self.said(self.order, 'is still open'), 1)
 
     @mute_logger(RECEIPT_LOGGER)
     def test_two_refunds_that_wait_together_credit_the_unpaid_part_once(self):
@@ -223,6 +236,112 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
             (10.0, 0.0, 'posted', 'SAR'), (20.0, 0.0, 'posted', 'SAR'), (70.0, 0.0, 'posted', 'SAR'),
         ], [])
         self.assert_unpaid_part(70.0, refunds)
+
+    def test_a_final_paid_on_its_own_link_without_a_journal_entry_is_not_credited_as_unpaid(self):
+        """Its credit whole would settle the payment, which ``liwan_finance`` refuses: the refund would wait for ever."""
+        self.patch(type(self.env['account.move']), '_get_invoice_in_payment_state', lambda move: 'in_payment')
+        lines = self.paymob.sudo().journal_id.inbound_payment_method_line_ids
+        accounts = {line: line.payment_account_id for line in lines}
+        lines.payment_account_id = False
+        paid = self.paymob_transaction(70.0, invoice_ids=[Command.set(self.final.ids)], partner_id=self.order.partner_id.id)
+        paid._set_done()
+        paid._post_process()
+        for line, account in accounts.items():
+            line.payment_account_id = account
+        self.assertEqual((paid.payment_id.move_id.ids, self.final.amount_residual), ([], 70.0))
+        self.cancel(self.order)
+        refund = self.refund(self.order, 30.0, 'LINK-NO-ENTRY')
+        for _run in range(2):
+            self.assertEqual([(note.amount_total, note.state, note.transaction_ids) for note in self.notes(self.order)], [(30.0, 'posted', refund)])
+            self.finish_due()
+
+    def test_what_a_bank_transfer_may_have_paid_is_not_credited_as_unpaid(self):
+        """Finance recorded the 70 of the final and did not match them with it. They stay open beside it for staff to match."""
+        payment = self.env['account.payment'].with_company(self.fin).create({
+            'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': self.order.partner_id.id, 'amount': 70.0,
+            'journal_id': self.paymob.sudo().journal_id.id,
+        })
+        payment.action_post()
+        self.assertEqual((payment.move_id.state, self.final.amount_residual), ('posted', 70.0))
+        self.cancel(self.order)
+        refund = self.refund(self.order, 30.0, 'BANK-UNMATCHED')
+        self.assertEqual([(note.amount_total, note.transaction_ids) for note in self.notes(self.order)], [(30.0, refund)])
+        self.assertEqual(payment.move_id.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').amount_residual, -70.0)
+
+    def test_a_part_of_the_final_that_finance_credited_by_hand_is_not_credited_again(self):
+        """Their note names no order line. The last note of the final still gives its deducted deposit back, so the deposit is credited."""
+        self.captured(self.order, 70.0)
+        self.credit_in_finance(self.final, {'name': 'Price reduction', 'quantity': 1, 'price_unit': 10.0, 'tax_ids': self.vat.ids})
+        self.cancel(self.order)
+        refunds = self.refund(self.order, 100.0, 'BY-HAND-1')
+        self.assert_books(self.order, refunds, [
+            (10.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (60.0, 0.0, 'posted', 'SAR'),
+        ], [])
+        self.assertAlmostEqual(sum(self.notes(self.order).mapped('amount_tax')), sum((self.deposit | self.final).mapped('amount_tax')))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStaffRefundOfTwoRates(StaffRefundCase):
+
+    def test_the_vat_finance_credited_by_hand_is_not_credited_again(self):
+        """50 at 15% and 50 without VAT: finance credited the first line, so the refund credits the second alone."""
+        order = self.make_order(self.biller, self.fin, lines=[
+            self.line(self.item, 1, 57.5), self.line(self.free_item, 1, 50.0, tax_ids=[Command.clear()]),
+        ])
+        order.partner_id.email = 'gateway_buyer@example.test'
+        order.write({'require_payment': True, 'prepayment_percent': 1.0})
+        self.set_answer('none', False)
+        self.send_via_api(self.biller, order.id)
+        self.settle(107.5, self.start_checkout(order).reference)
+        invoice = order.invoice_ids
+        self.assertEqual((invoice.amount_total, invoice.amount_tax, invoice.amount_residual), (107.5, 7.5, 0.0))
+        taxed, free = invoice.invoice_line_ids.sorted('id')
+        self.credit_in_finance(invoice, {'name': taxed.name, 'quantity': 1, 'price_unit': 57.5, 'tax_ids': self.vat.ids})
+        self.cancel(order)
+        refund = self.refund(order, 107.5, 'RATES-1')
+        self.assert_books(order, refund, [(50.0, 0.0, 'posted', 'SAR'), (57.5, 0.0, 'posted', 'SAR')], [])
+        rest = self.notes(order).filtered('transaction_ids').sorted('id')[-1:]
+        self.assertEqual((rest.amount_tax, rest.invoice_line_ids.sale_line_ids), (0.0, free.sale_line_ids))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStaffRefundOverAnUnpaidDeposit(StaffRefundCase):
+
+    def test_an_invoice_that_also_bills_a_confirmed_order_gives_no_unpaid_part(self):
+        """Two orders of 100 on one invoice, which the product never makes: 60 are paid on one, which is cancelled and gives them back."""
+        one, two = self.confirm(self.staff_order()), self.confirm(self.staff_order())
+        two.partner_id = two.partner_invoice_id = one.partner_id
+        both = (one | two)._create_invoices(final=True)
+        both.action_post()
+        self.captured(one, 60.0)
+        self.assertEqual((both.amount_total, both.amount_residual, both.invoice_line_ids.sale_line_ids.order_id), (200.0, 140.0, one | two))
+        self.cancel(one)
+        refund = self.refund(one, 60.0, 'SHARED-1')
+        self.assertEqual([(note.amount_total, note.transaction_ids) for note in self.notes(one)], [(60.0, refund)])
+        self.assertEqual((both.amount_residual, two.state), (80.0, 'sale'))
+
+    def test_the_unpaid_deposit_waits_for_the_last_note_of_the_final_that_deducts_it(self):
+        """The final of 70 is paid, the deposit of 30 it deducts is not, and the 70 go back in two parts."""
+        order = self.confirm(self.staff_order())
+        self.allow_partial_refunds()
+        deposit = self.billed(order, {'method': 'amount', 'amount': 30.0})
+        final = self.billed(order)
+        self.captured(order, 70.0)
+        items = (deposit | final | order.transaction_ids.payment_id.move_id).line_ids.filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable',
+        )
+        items.remove_move_reconcile()
+        items.filtered(lambda line: line.move_id != deposit).reconcile()
+        self.assertEqual((deposit.amount_residual, final.amount_total, final.amount_residual), (30.0, 70.0, 0.0))
+        self.cancel(order)
+        first = self.refund(order, 20.0, 'OVER-DEPOSIT-1')
+        self.assertEqual((self.notes(order).amount_total, self.notes(order).reversed_entry_id), (20.0, final))
+        self.assertEqual((deposit.amount_residual, first.liwan_invoice_cause), (30.0, False))
+        second = self.refund(order, 50.0, 'OVER-DEPOSIT-2')
+        self.assert_books(order, first | second, [
+            (20.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (50.0, 0.0, 'posted', 'SAR'),
+        ], [])
+        self.assertEqual(self.notes(order).filtered(lambda note: not note.transaction_ids).reversed_entry_id, deposit)
 
 
 @tagged('post_install', '-at_install', 'liwan')

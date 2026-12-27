@@ -319,19 +319,23 @@ class SaleOrder(models.Model):
             waiting = order._liwan_receipts().filtered(lambda tx, kept=kept: tx.liwan_invoice_cause and tx.liwan_invoice_cause not in kept)
             (waiting - order._liwan_due_receipts()).liwan_invoice_cause = False
 
-    def _liwan_unpaid(self):
-        """What the posted invoices of this order still ask of the customer and nothing credits yet, in its currency."""
-        return sum(self._liwan_asked(invoice, left) for invoice, _credited, left in self._liwan_uncredited())
-
     def _liwan_asked(self, invoice, left):
-        """What ``invoice``, of which ``left`` is not credited, still asks of the customer, in the currency of this order."""
-        return max(self._liwan_converted(invoice, min(invoice.amount_residual, left), self.currency_id), 0.0)
+        """What ``invoice``, of which ``left`` is not credited, still asks of the customer, in the currency of these orders: nothing if it
+        also bills another one. A payment of the invoice's own pay link names no order, and the ledger does not show one that is not
+        recorded yet or has no journal entry: it is taken off here."""
+        if invoice.invoice_line_ids.sale_line_ids.order_id - self:
+            return 0.0
+        unseen = invoice.transaction_ids.filtered(
+            lambda tx: not tx.sale_order_ids and tx._liwan_is_receipt() and (not tx.payment_id or tx._liwan_lacks_entry()),
+        )
+        asked = min(invoice.amount_residual, left) - sum(tx._liwan_net_amount() for tx in unseen)
+        return max(self._liwan_converted(invoice, asked, self.currency_id), 0.0)
 
-    def _liwan_credit_notes(self, amount, unpaid=0.0, refund=None):
+    def _liwan_credit_notes(self, amount, unpaid=None, refund=None):
         """Draft credit notes of what this cancelled order invoiced, in the order they may be posted: the newest invoice first.
 
-        ``unpaid`` is what nobody paid: it is credited of what each invoice still asks. ``amount`` is what is given back: it is credited
-        of what that leaves, by notes of its own, which are linked to ``refund``. The others give no money back and are linked to none.
+        ``unpaid`` is what nobody paid, ``{invoice: amount}``. ``amount`` is what is given back: it is credited of what that leaves, by notes
+        of its own, which are linked to ``refund``. The others give no money back and are linked to none.
 
         :raise OtherCurrency: when either reaches an invoice in another currency than the order: a person credits that one.
         """
@@ -340,7 +344,7 @@ class SaleOrder(models.Model):
         for invoice, credited, uncredited in self._liwan_uncredited():
             if invoice.currency_id.compare_amounts(uncredited, 0.0) <= 0:
                 continue
-            asked = min(unpaid, self._liwan_asked(invoice, uncredited))
+            asked = (unpaid or {}).get(invoice, 0.0)
             given_back = min(amount, self._liwan_converted(invoice, uncredited, self.currency_id) - asked)
             if self.currency_id.compare_amounts(asked + given_back, 0.0) <= 0:
                 continue
@@ -352,7 +356,6 @@ class SaleOrder(models.Model):
                 note.ref = self.env._("Unpaid part of %s", invoice.name)
                 credited |= note
                 drafts |= note
-                unpaid -= asked
             if self.currency_id.compare_amounts(given_back, 0.0) > 0:
                 note = invoice._liwan_reversal(given_back, credited)
                 if refund:

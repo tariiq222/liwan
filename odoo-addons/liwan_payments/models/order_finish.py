@@ -8,7 +8,10 @@ import logging
 import random
 from datetime import timedelta
 
+from psycopg2 import OperationalError
+
 from odoo import api, fields, models
+from odoo.exceptions import ConcurrencyError, LockError
 from odoo.fields import Domain
 
 from .order_service import FINISHED_BY_CALLER, OPEN_STATES
@@ -200,8 +203,14 @@ class LiwanPaymentsService(models.AbstractModel):
         """The refunds that were finished and need a run again (``LOST_REFUND``). One that cannot be read is logged and left out: it must
         not stop the run. A conflict with another transaction is raised."""
         def is_lost(part):
-            lost, _error = part._liwan_attempt(lambda: self._liwan_is_lost(part))
-            return lost
+            try:
+                with self.env.cr.savepoint():
+                    return self._liwan_is_lost(part)
+            except (LockError, ConcurrencyError, OperationalError):
+                raise
+            except Exception as error:  # noqa: BLE001 - one of them must not stop the run, whatever it was
+                _logger.warning('Finished refund %s could not be checked (%s); the next run checks it again', part.reference, type(error).__name__)
+                return False
         return self.env['payment.transaction'].search(LOST_REFUND).filtered(is_lost)
 
     @api.model

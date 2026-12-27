@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from collections import Counter, defaultdict
+from collections import defaultdict
 from math import copysign
 from typing import NamedTuple
 
@@ -123,9 +123,9 @@ class AccountMove(models.Model):
     def _liwan_reversal(self, amount, credited):
         """A draft credit note of this posted customer invoice for exactly ``amount`` of what ``credited`` left open on it.
 
-        The note that credits all that is left takes what is left of every line: its quantity, its amount and its taxes. Any other
-        shares ``amount`` among the lines (``_liwan_credit_shares``), but leaves a deposit the invoice deducts to the last note: the
-        electronic document of a note states the whole deposit or none of it.
+        The lines share it by what is left of each (``_liwan_credit_shares``), so the note that credits the rest of the invoice takes
+        what is left of every line: its quantity, its amount and its taxes. A deposit the invoice deducts is left to that last note:
+        the electronic document of a note states the whole deposit or none of it.
 
         The amounts are fixed on the lines as stock fixes those of a deposit invoice (``extra_tax_data``). A price cannot do it: with
         a tax of 15% about one total in eight is the sum of no price of two decimals and its tax.
@@ -135,14 +135,15 @@ class AccountMove(models.Model):
         if not credited and self.currency_id.compare_amounts(amount, self.amount_total) == 0:
             return credit_note
         left = self._liwan_left_to_credit(credited)
-        last = self.currency_id.compare_amounts(amount, sum(booked.total for booked in left)) == 0
-        shares = [booked.amounts for booked in left] if last else self._liwan_credit_shares(amount, left)
+        given_back = sum(self.env['sale.order']._liwan_converted(note, note.amount_total, self.currency_id) for note in credited)
+        last = self.currency_id.compare_amounts(amount, self.amount_total - given_back) == 0
+        shares = self._liwan_credit_shares(amount, left, last)
         updates = []
         lines = credit_note.invoice_line_ids.filtered(lambda line: line.display_type == 'product').sorted('id')
         for line, booked, share in zip(lines, left, shares, strict=True):
             if any(share.values()):
                 updates.append(Command.update(line.id, self._liwan_credited_line_values(booked, share, len(left))))
-            elif last and booked.quantity:
+            elif last and booked.quantity and not booked.base_line['record'].price_total:
                 updates.append(Command.update(line.id, {'quantity': booked.quantity}))
             else:
                 updates.append(Command.delete(line.id))
@@ -166,49 +167,57 @@ class AccountMove(models.Model):
     def _liwan_left_to_credit(self, credited):
         """The lines of this invoice (``BookedLine``) less what the credit notes ``credited`` give back of each, never below zero.
 
-        A line of a note is the one of the invoice with its product, order line, text and taxes. What a note gives back otherwise is
-        taken off no line, so the lines may add up to more than what is left of the invoice."""
-        def numbered(document):
-            seen = Counter()
-            for booked in document._liwan_booked_lines():
-                line = booked.base_line['record']
-                key = (line.product_id, line.sale_line_ids, line.name, line.tax_ids)
-                seen[key] += 1
-                yield (key, seen[key]), booked
-
-        given_back = defaultdict(list)
+        A line of a note gives back the lines of the same taxes, the nearest first: the same product and text, then the same order line.
+        One that staff wrote in Finance names no order line, and its text may be new."""
+        left = self._liwan_booked_lines()
         for note in credited.filtered(lambda note: note.currency_id == self.currency_id):
-            for key, booked in numbered(note):
-                given_back[key].append(booked)
+            for given_back in note._liwan_booked_lines():
+                line = given_back.base_line['record']
 
+                def distance(number, line=line):
+                    own = left[number].base_line['record']
+                    return (own.product_id, own.name) != (line.product_id, line.name), own.sale_line_ids != line.sale_line_ids
+                same_taxes = [number for number, booked in enumerate(left) if booked.base_line['record'].tax_ids == line.tax_ids]
+                for number in sorted(same_taxes, key=distance):
+                    left[number], given_back = self._liwan_take_off(left[number], given_back)
+        return left
+
+    def _liwan_take_off(self, booked, given_back):
+        """``booked`` less ``given_back``, and what of ``given_back`` is over it: two ``BookedLine`` of the same taxes."""
+        rounding = self.currency_id.round
+        taken = {
+            part: min(amount, given_back.amounts[part], key=abs) if amount * given_back.amounts[part] > 0 else 0.0
+            for part, amount in booked.amounts.items()
+        }
+        # A line worth nothing gives back the quantity of another one worth nothing.
+        share = sum(taken.values()) / given_back.total if given_back.total else float(not booked.total)
         digits = self.env['decimal.precision'].precision_get('Product Unit')
-
-        def left_of(amount, parts):
-            left = self.currency_id.round(amount - sum(parts))
-            return left if left * amount > 0 else 0.0
-        return [
+        return (
             booked._replace(
-                quantity=float_round(booked.quantity - sum(note.quantity for note in given_back[key]), precision_digits=digits),
-                amounts={
-                    part: left_of(amount, [note.amounts.get(part, 0.0) for note in given_back[key]])
-                    for part, amount in booked.amounts.items()
-                },
-            )
-            for key, booked in numbered(self)
-        ]
+                quantity=float_round(booked.quantity - given_back.quantity * share, precision_digits=digits),
+                amounts={part: rounding(amount - taken[part]) for part, amount in booked.amounts.items()},
+            ),
+            given_back._replace(
+                quantity=given_back.quantity * (1 - share),
+                amounts={part: rounding(amount - taken[part]) for part, amount in given_back.amounts.items()},
+            ),
+        )
 
-    def _liwan_credit_shares(self, amount, left):
+    def _liwan_credit_shares(self, amount, left, last):
         """``amount`` shared among the lines ``left`` by what is left of each: the ``amounts`` of every line, exactly ``amount`` in all.
 
         The lines of the same taxes share together: each of their taxes is rounded once, from its share of the total, as stock
-        rounds a tax that is included in the price, and what is left of the total is the amount without taxes. A deducted
-        deposit gets nothing."""
+        rounds a tax that is included in the price, and what is left of the total is the amount without taxes. A deposit the invoice
+        deducts is left to the ``last`` note, which gives the deduction back whole."""
         rounding = self.currency_id.round
         shares = [dict.fromkeys(booked.amounts, 0.0) for booked in left]
         groups = defaultdict(list)
         for number, booked in enumerate(left):
             if self._is_downpayment() or not booked.base_line['record'].is_downpayment:
                 groups[tuple(booked.amounts)].append(number)
+            elif last:
+                shares[number] = booked.amounts
+                amount -= booked.total
         totals = [sum(left[number].total for number in numbers) for numbers in groups.values()]
         for (parts, numbers), total, share in zip(groups.items(), totals, apportion(amount, totals, rounding), strict=True):
             if not share:

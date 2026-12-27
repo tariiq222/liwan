@@ -73,6 +73,13 @@
 - `res.users._notify_security_setting_update` و`_check_at_least_one_administrator`،
   والثوابت `SELF_READABLE_FIELDS`/`SELF_WRITEABLE_FIELDS` — في `liwan_api` و`liwan_core`.
 
+**دوال داخلية نستدعيها ولا نستبدلها:**
+
+- `account.move._get_rounded_base_and_tax_lines` و`account.tax._get_tax_details` و`account.tax._export_base_line_extra_tax_data`،
+  وشكل الحقل `account.move.line.extra_tax_data` — في `liwan_payments/models/account_move.py` (`_liwan_reversal`): بها يساوي إشعار الدائن
+  الجزئي المبلغ المسترد بالضبط. إن غيّر Odoo شكل الحقل تجاهل المبالغ المثبتة بصمت وعاد فرق السنت؛ الاختبار الكاشف
+  `test_every_note_totals_what_is_given_back_and_the_last_one_leaves_nothing`.
+
 **سطح التوسيع القاعدي:** نحو **20** موديل Odoo أساسيًا موسّعًا عبر نحو **76** دالة
 (الأكثر: `ir.attachment`، `res.users`، `project.task`، `res.company`، ثم `hr.employee`
 و`hr.version` و`hr.department` و`project.project`، وأخيرًا `calendar.event` و`discuss.channel`

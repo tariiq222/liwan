@@ -682,11 +682,18 @@ The parts that one refund took from several payments are one refund.
 #### What nobody paid
 
 A deposit of 30 is paid, the final invoice of 70 is not, the order is cancelled and the 30 go back: the final is credited whole, then
-the deposit. `_liwan_unpaid_to_credit` computes the part of the final: what the order invoiced and has not credited, less what the
-merchant keeps, less what this refund and those that wait still credit, less the money received that is neither kept nor given back
-yet. That is credited of what each invoice still asks (`amount_residual`), the newest first, and the refund is credited of what that
-leaves. The sum decides, not the residuals: an invoice paid without a journal entry, or whose payment is not matched with it, looks
-unpaid and is not. With money still due back the rest waits for its own refund.
+the deposit. `_liwan_unpaid_to_credit` alone decides what of which invoice nobody paid: what the order invoiced and has not credited, less
+what the merchant keeps, less what this refund and those that wait still credit, less the money received that is neither kept nor
+given back yet. The sum decides, not what the invoices ask: one paid without a journal entry, or whose payment is not matched with it,
+looks unpaid and is not. It is never more than what they ask (`amount_residual`), and these count as asking less or nothing:
+
+- an invoice with a payment through its own pay link that the ledger does not show: not recorded yet, or without a journal entry;
+- the invoices of a customer who has open credit on the same account that is neither money of the order nor a credit note of it, such as a
+  bank transfer finance did not match yet: that credit is taken off, and what is left stays open for staff to match;
+- an invoice that also bills an order that is not cancelled: it gives no unpaid part;
+- a deposit while a newer invoice is not credited whole: the final that deducts it still counts on it. It is credited with the last note.
+
+It is credited of the newest invoice first, and the refund of what that leaves. With money still due back the rest waits for its own refund.
 
 The note of the unpaid part is a note of its own, also of an invoice paid in part. It gives no money back, so it is linked to no
 refund: a linked note counts as credit of its refund. Its reference reads "Unpaid part of" its invoice, and the order's chatter
@@ -697,13 +704,13 @@ it away while the deposit it freed is credited.
 
 #### What a partial credit note states
 
-`account.move._liwan_reversal` makes a note for exactly the amount given back. The lines share it by what is left of each, and the
-note that credits the rest of an invoice takes what is left of every line: its quantity, its amount and its tax. The amounts are fixed on
-the lines in `extra_tax_data`, as stock fixes those of a deposit invoice, because no price reaches every total: with a tax of 15% about
+`account.move._liwan_reversal` makes a note for exactly the amount given back. The lines share it by what is left of each: a line of
+an earlier note, also one staff wrote in Finance, is taken off the nearest invoice line of the same taxes. The note that credits
+the rest of an invoice takes what is left of every line: its quantity, its amount and its tax. The amounts are fixed on the lines in `extra_tax_data`, as stock fixes those of a deposit invoice, because no price reaches every total: with a tax of 15% about
 one cent total in eight does not exist. Each tax is rounded once from its share of the total, as stock rounds a tax included in the
-price, so it is within a cent of its base times its rate; the last note of an invoice also takes the roundings of those before it. A line gives
-back its share of the quantity, at least the smallest one, at the price that makes its amount, so the price of a note may
-differ from the one of the invoice.
+price, so it is within a cent of its base times its rate; the last note of an invoice also takes the roundings of those before it. The total
+and each tax are exact; cents may move between lines of the same taxes. A line gives back its share of the quantity, at least the
+smallest one, at the price that makes its amount, so the price of a note may differ from the one of the invoice.
 
 A partial note of a final invoice that deducts a deposit credits the sold lines alone, and the last note gives the whole deduction back.
 The ZATCA document states a deposit whole or not at all, so its payable amount is then the total of the note in both.
