@@ -83,7 +83,8 @@ class TestSubscriptionReads(LiwanSubscriptionsCase):
         self.assertEqual(body['admin'], {'name': 'Sara', 'login': 'sara@rowad.example.sa'})
         self.assertEqual(sorted(line['product_code'] for line in body['lines']), ['APP-CRM', 'APP-HELPDESK'])
         self.assertEqual(set(body['lines'][0]), {
-            'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until', 'usage_used', 'usage_limit',
+            'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until', 'options', 'usage_used',
+            'usage_limit',
         })
         self.assertEqual((body['charges'][0]['invoice_id'], body['charges'][0]['settlement']), (8001, None))
         self.assertEqual(body['refund'], {'allowed': False, 'reason': 'after_founding'})

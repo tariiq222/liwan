@@ -33,6 +33,7 @@ def dump_line(line):
         'quantity': line.quantity,
         'unit_price': line.unit_price,
         'free_until': day(line.free_until),
+        'options': line.options,
         'usage_used': line.usage_used,
         'usage_limit': line.usage_limit,
     }

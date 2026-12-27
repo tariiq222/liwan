@@ -40,8 +40,8 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         })
         self.assertEqual(created['admin'], {'name': 'Sara', 'login': 'sara@rowad.example.sa'})
         self.assertEqual(created['lines'], [
-            {'product_code': 'APP-CRM', 'quantity': 5, 'free_until': None},
-            {'product_code': 'APP-HELPDESK', 'quantity': 5, 'free_until': None},
+            {'product_code': 'APP-CRM', 'quantity': 5, 'free_until': None, 'options': []},
+            {'product_code': 'APP-HELPDESK', 'quantity': 5, 'free_until': None, 'options': []},
         ])
         self.assertIsNone(created['customer_portal_url'])
         subscription._liwan_end('over')

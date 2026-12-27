@@ -48,7 +48,10 @@ def dump_snapshot(subscription):
         'admin': {'name': subscription.admin_name, 'login': subscription.admin_login},
         **({'workspace_slug': subscription.workspace_slug} if subscription.workspace_slug else {}),
         'lines': [
-            {'product_code': line.product_id.default_code, 'quantity': line.quantity, 'free_until': day(line.free_until)}
+            {
+                'product_code': line.product_id.default_code, 'quantity': line.quantity, 'free_until': day(line.free_until),
+                'options': line.options,
+            }
             for line in subscription.line_ids.sorted('id')
         ],
         'cycle': subscription.cycle,
