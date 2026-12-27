@@ -27,6 +27,8 @@ export const FourTiles: Story = { name: 'أربع بطاقات' }
 export const TwoTiles: Story = { name: 'بطاقتان تملآن الصف', args: { tiles: [...tiles.slice(0, 2)] } }
 export const ThreeTiles: Story = { name: 'ثلاث بطاقات بالتساوي', args: { tiles: [...tiles.slice(0, 3)] } }
 export const Loading: Story = { name: 'قيد التحميل', args: { tiles: [], loading: true } }
+export const LoadingFigures: Story = { name: 'تحميل أعداد المهام', args: { tiles: [], loading: true, loadingLayout: 'figures' } }
+export const LoadingWithProgress: Story = { name: 'تحميل مؤشرات النسب', args: { tiles: [], loading: true, loadingLayout: 'progress' } }
 export const Hidden: Story = {
   name: 'مخفي (المؤشرات مطفأة)',
   parameters: { cookies: { 'liwan-kpis': 'hidden' } },

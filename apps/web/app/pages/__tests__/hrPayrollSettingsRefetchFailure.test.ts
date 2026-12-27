@@ -1,3 +1,4 @@
+import { useVisitedSettingsParts } from '../../composables/settings/useVisitedSettingsParts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileScript, parse } from '@vue/compiler-sfc'
@@ -21,6 +22,7 @@ function setupPayroll(failing: Name, unloaded = false) {
   const code = compileScript(descriptor, { id: 'payroll-refetch-failure' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const bindings = {
+    useVisitedSettingsParts,
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed,
     LeaveSettingsForm: {}, LeaveApprovalCard: {}, ShiftSettingsForm: {}, WarningSettingsForm: {}, WarningTypesCard: {}, ExpenseSettingsForm: {}, ExpenseCategoriesCard: {}, ExpenseFinanceSettingsForm: {}, InsuranceSettingsForm: {}, InsuranceProvidersCard: {}, EosCaseMapTable: {}, PayrollCostCenterTable: {}, PayrollFinanceSettingsForm: {},
     BankProfileForm: {}, BranchStrictCard: {}, GosiRateTable: {}, PayrollGeneralSettingsForm: {},

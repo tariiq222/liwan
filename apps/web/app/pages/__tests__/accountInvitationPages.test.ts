@@ -116,6 +116,18 @@ describe('the add-user form', () => {
     expect(newUser).toMatch(/<UInput id="name"[^>]* required /)
     expect(newUser.match(/<UInput id="login"[^>]* required /g)?.length).toBe(2)
   })
+
+  it('says in both modes that sign-in codes and reset links go to the typed address', () => {
+    expect(newUser).toContain(":help=\"t('access.users.loginHint')\"")
+    expect(newUser).toContain(":help=\"t('access.users.employeeLoginHint')\"")
+    for (const [lang, codes, links] of [['ar', 'رموز الدخول', 'روابط إعادة تعيين'], ['en', 'sign-in codes', 'reset links']] as const) {
+      const { users } = locale(lang, 'access').access
+      for (const hint of [users.loginHint, users.employeeLoginHint]) {
+        expect(hint).toContain(codes)
+        expect(hint).toContain(links)
+      }
+    }
+  })
 })
 
 describe('the mobile step', () => {

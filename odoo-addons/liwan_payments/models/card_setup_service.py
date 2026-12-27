@@ -78,8 +78,8 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
         """Record the payer's consent and answer what the browser sends the gateway.
 
         :param consent: must be the boolean ``True``; no other value counts as consent.
-        :raise CardSetupRefused: ``consent_required``, or ``cards_unavailable`` when no enabled gateway of the
-            document's company saves cards with a publishable key.
+        :raise CardSetupRefused: ``consent_required``, or ``cards_unavailable`` when no gateway of the
+            document's company takes payments and saves cards with a publishable key.
         """
         if consent is not True:
             raise CardSetupRefused(CardRefusal.CONSENT_REQUIRED)
@@ -110,7 +110,7 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
 
     @api.model
     def _liwan_provider(self, document, provider_id):
-        """The enabled gateway the document's company may use that saves cards; anything else is ``cards_unavailable``."""
+        """The gateway the document's company may use that takes payments and saves cards; anything else is ``cards_unavailable``."""
         # Filtered here, not searched by id: a huge integer would overflow the database column.
         provider = self._liwan_providers(document).filtered(lambda candidate: candidate.id == provider_id)
         if not provider:
@@ -119,15 +119,15 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
 
     @api.model
     def _liwan_providers(self, document):
-        """The enabled gateways of the document's company that save cards (elevated).
+        """The gateways of the document's company that take payments and save cards (elevated).
 
         The document's own company only, not a parent's: the saved card takes the provider's company, and a charge
         accepts a card of exactly the invoice's company.
         """
         # Elevated: the payer has no session and the provider's ACL (and its key fields) is system-only, as in the payer service.
         return self.env['payment.provider'].sudo().search([
-            ('company_id', '=', document.company_id.id), ('state', '=', 'enabled'),
-        ]).filtered(lambda provider: provider._liwan_supports_saved_cards())
+            ('company_id', '=', document.company_id.id),
+        ]).filtered(lambda provider: provider._liwan_takes_payments() and provider._liwan_supports_saved_cards())
 
     @api.model
     def _liwan_callback_url(self, document):

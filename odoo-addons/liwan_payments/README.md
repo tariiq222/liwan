@@ -5,7 +5,7 @@ own account with a gateway and connects it here; LiwanOS never receives, holds o
 tenant money. Feature `payments.enabled` (catalog tier `payments`).
 
 A customer pays a posted invoice or an online order on the public pay page (`/pay/<kind>/<id>`)
-through the tenant's own live gateway (Paymob or Moyasar); the gateway's webhook and return are relayed
+through the tenant's own live gateway (Paymob or Moyasar; one in test mode only on a test installation, "Providers"); the gateway's webhook and return are relayed
 to the provider's controller. Staff record the refunds the tenant makes at its gateway ("Refunds").
 
 ## Online orders
@@ -306,14 +306,14 @@ Design.
   it. The card setup accepts only a gateway of the statement's own company, not a parent's, so every saved card is chargeable. `provider_ref` is the gateway's token id, `payment_details` the last four digits.
   No card number, expiry, name or security code is stored.
 - Deleting at the gateway has one place: `payment.token._handle_archiving`, which stock calls, elevated, before every
-  `active = False` write. So archiving a saved card by any path (our own `_liwan_remove`, a gateway leaving its live state,
+  `active = False` write. So archiving a saved card by any path (our own `_liwan_remove`, a change of a gateway's mode,
   a payment method being deactivated, the privacy erase of `liwan_payments_customers`) deletes the token at the gateway
   first; a gateway 404 counts as deleted, any other failure raises `CardRemovalFailed` and nothing is archived (the erase
   is refused as a whole). `_liwan_remove()` then archives the card, replaces `provider_ref` by `removed:<id>` and clears
   `payment_details`, so neither the gateway id nor the last digits outlive it. The row is never deleted: a charge under way
   may reference it.
 - Changing a gateway that holds saved cards (providers API, 19.0.1.10.0; assumed default, owner to confirm). A PATCH that
-  would leave `enabled` or replace the Moyasar secret key while the provider has active saved cards is refused with 422
+  would change the mode or replace the Moyasar secret key while the provider has active saved cards is refused with 422
   `cards_exist` (`details.count`) unless the body carries `remove_cards: true`. With it, everything that can be checked
   without the gateway runs first (unknown fields, required credentials, the secret and publishable keys that will be in
   force against the target mode, then the new secret key at the gateway itself, so a mistyped key removes no card); then at
@@ -348,7 +348,7 @@ Design.
   `in_progress` (`in_progress`); `failed` (`declined`, `authentication_required`, `gateway_refused`); `unknown`
   (`unreachable`, `key_replaced`: an earlier attempt of the invoice was ended by a change of the gateway's key while its
   outcome was unknown, so every charge of the invoice answers `unknown` until a person checks Moyasar); `refused`, nothing attempted (`no_card`, `not_supported`, `not_payable`, `already_paid`, `busy`,
-  `token_other_owner`). Reasons are codes, never the gateway's text. The card must be active, of an enabled gateway that
+  `token_other_owner`). Reasons are codes, never the gateway's text. The card must be active, of a gateway that takes payments and
   keeps cards, of the invoice's company, and saved for the customer the invoice is booked on, or for the invoice's own
   contact while that contact still belongs to that customer: never a sibling contact ("Whose row it is" below).
 - One attempt, one transaction (`operation = 'offline'`, `liwan_given_id` a fresh UUID). Step one runs on a cursor of its
@@ -458,7 +458,7 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
   changes the document's row right after locking it: a start on an older snapshot is refused by Postgres and replayed, so it
   sees the checkout it would have missed. The portal charges the invoice less the customer's credit ("The customer's
   credit" below).
-- Cards. A new card is saved only where `statement_cards` is on and an enabled gateway of the root company keeps cards with
+- Cards. A new card is saved only where `statement_cards` is on and a gateway of the root company that takes payments keeps cards with
   a publishable key; removing one always works, at the gateway first (`card_not_removed` keeps it here).
 - Staff. Issuing and replacing a link tell its address, which shows the root company and every branch. They need the right in
   the root company and in each active branch. With the right in the root company alone, reading tells when the link was issued
@@ -787,6 +787,26 @@ and `moyasar_webhook_secret` (and the optional public `moyasar_publishable_key`)
 (Visa, Mastercard) and mada, and a check that the secret key matches the mode (`sk_test_` or
 `sk_live_`) followed by one authenticated read of `GET /invoices`. Every root company gets its
 Moyasar provider at install and in the 19.0.1.9.0 migration, like a stock provider module.
+
+### Test checkouts
+
+A payment in test mode posts and reconciles a real payment entry, so a test card would settle a real invoice. Payers are
+therefore offered only a gateway in `enabled`; with one in `test` alone a pay link answers 422 `no_gateway`.
+
+The operator of a test installation sets `LIWAN_PAYMENTS_TEST_CHECKOUT=1` in the environment of the Odoo process: exactly
+`1`, any other value is no. A gateway in `test` then takes payments as a live one does: pay links and pay pages, online
+orders, the statement portal, saved cards and off-session charges. One in `disabled` never does. The variable is never a
+database setting and no API answers it, so no tenant can read it or turn it on, and the bring-up refuses it outside staging
+([A4.25](../../docs/operations/environment-bringup.md)).
+
+`payment.provider._liwan_takes_payments` holds the rule and reads the variable at every check. Nothing is stored: a gateway
+already in `test` is offered as soon as the variable is set and Odoo restarts, and stops being offered as soon as it is
+removed and Odoo restarts, with nothing to switch in either case. `is_published` stays the mark of a live gateway; while the variable is set
+`liwan.payments.payer._liwan_options` asks stock as the root user, because stock hides an unpublished gateway from payers.
+
+The variable decides who may start a payment. A checkout already open at the gateway is still recorded after it is
+removed, as after a gateway is switched off, and the Moyasar webhook still takes only the events of its key's own
+account mode.
 
 ## Access
 

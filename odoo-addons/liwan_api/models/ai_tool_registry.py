@@ -23,6 +23,10 @@ SENSITIVE_FIELDS = frozenset({
     'health', 'medical', 'medical_notes', 'diagnosis', 'disease', 'illness', 'sick', 'sick_leave', 'disability',
     'blood_type', 'pregnancy', 'medication', 'allergies', 'insurance_class', 'treatment', 'treatments', 'therapy',
     'mental_health', 'psychiatric',
+    # clinical records and patient identity
+    'complaint', 'complaints', 'symptoms', 'vitals', 'prescription', 'prescriptions', 'treatment_plan', 'treatment_plans',
+    'lab_result', 'lab_results', 'risk_level', 'safety_plan', 'therapy_notes', 'report_body', 'medical_report',
+    'medical_reports', 'identity_number', 'l10n_sa_edi_additional_identification_number',
     # biometric and genetic
     'biometric', 'fingerprint', 'face_image', 'face_template', 'genetic', 'dna',
     # credit

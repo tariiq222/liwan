@@ -79,6 +79,7 @@ export default defineNuxtConfig({
   // Dev-only Odoo WS bypass. Shared keeps same-origin WS through the guard, so the
   // dev proxy is not registered there (deploy/shared/Caddyfile carries the WS route).
   nitro: {
+    compressPublicAssets: true,
     // Literal bundled into the server plugin, outside runtimeConfig/env overrides.
     replace: { __LIWAN_BUILD_TENANCY_MODE__: JSON.stringify(tenancyMode) },
     ...(shared ? {} : { devProxy: {

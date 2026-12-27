@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
@@ -32,6 +32,58 @@ class TestOperationsCompletion(LiwanPmoCase):
         record = self.env['liwan.operation.request'].with_user(self.employee).create({'name': 'Completion request', 'process_id': self.process.id, 'target_id': task.id})
         record.action_submit(0)
         return record, task
+
+    def test_non_pmo_target_ref_delegates_without_looking_up_a_task(self):
+        record = self.env['liwan.operation.request'].new({
+            'name': 'Other application request',
+            'execution_kind': 'approval',
+            'target_ref': {'claim_id': 73},
+        })
+        self.assertIsNone(record._operations_target())
+
+    def test_withdrawing_an_unsubmitted_draft_keeps_native_pending_completion(self):
+        task = self.env['project.task'].create({
+            'name': 'Native pending completion', 'project_id': self.project.id,
+            'company_id': self.env.company.id, 'user_ids': [(4, self.employee.id)],
+        })
+        task.with_user(self.employee)._liwan_request_completion()
+        revision = task.liwan_completion_revision
+        record = self.env['liwan.operation.request'].with_user(self.employee).create({
+            'name': 'Unsubmitted completion', 'process_id': self.process.id, 'target_id': task.id,
+        })
+        record.action_withdraw(record.revision)
+        task.invalidate_recordset()
+        self.assertEqual(record.state, 'withdrawn')
+        self.assertEqual((task.liwan_completion_pending, task.liwan_completion_revision), (True, revision))
+
+    def test_withdrawing_a_stale_operation_keeps_the_newer_completion(self):
+        record, task = self._operation()
+        task.with_user(self.manager)._liwan_return_completion(task.liwan_completion_revision, 'Revise')
+        task.with_user(self.employee)._liwan_request_completion()
+        revision = task.liwan_completion_revision
+        record.action_withdraw(record.revision)
+        task.invalidate_recordset()
+        self.assertEqual(record.state, 'withdrawn')
+        self.assertEqual((task.liwan_completion_pending, task.liwan_completion_revision), (True, revision))
+
+    def test_withdrawing_current_operation_releases_its_completion(self):
+        record, task = self._operation()
+        record.action_withdraw(record.revision)
+        task.invalidate_recordset()
+        self.assertEqual(record.state, 'withdrawn')
+        self.assertFalse(task.liwan_completion_pending)
+
+    def test_invalid_completion_revision_rolls_back_operation_withdrawal(self):
+        record, task = self._operation()
+        record._ops_write({'target_ref': {'id': task.id, 'revision': 'invalid'}})
+        event_ids = record.event_ids.ids
+        with self.assertRaises(UserError):
+            record.action_withdraw(record.revision)
+        record.invalidate_recordset()
+        task.invalidate_recordset()
+        self.assertEqual(record.state, 'pending')
+        self.assertEqual(record.event_ids.ids, event_ids)
+        self.assertTrue(task.liwan_completion_pending)
 
     def test_completion_uses_original_pmo_policy_once(self):
         record, task = self._operation()

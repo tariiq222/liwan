@@ -342,6 +342,9 @@ class TestSupportAccountProtection(SupportAccountCase):
 
     def test_nothing_signs_the_account_in(self):
         """No password, no public reset link, no sign-in code by mail or SMS."""
+        # With a sender only the missing address refuses the code: the login of the account is an email address.
+        self.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
+        self.assertEqual(self.account._liwan_account_address(), '')
         before = self.state()
         for password in ('', False, None, 'admin', LOGIN):
             with self.subTest(password=password), self.assertRaises(AccessDenied), mute_logger('odoo.addons.base.models.res_users'):
@@ -354,7 +357,7 @@ class TestSupportAccountProtection(SupportAccountCase):
         for channel in ('email', 'sms'):
             with self.subTest(channel=channel):
                 outcome = self.service._liwan_codes()._liwan_issue(self.account, channel)
-                self.assertTrue(outcome.error)
+                self.assertEqual(outcome.error, 'channel_unavailable')
         self.assertEqual(self.state(), before)
 
     def own_credentials(self):

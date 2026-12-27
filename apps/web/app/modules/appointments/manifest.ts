@@ -14,7 +14,7 @@ const manifest: AppManifest = {
     { to: '/appointments/resources', labelKey: 'appointments.nav.resources', icon: 'i-lucide-door-open', shortcut: '', capability: 'appointments.bookings.read' },
   ],
   contextLinks: () => [
-    { id: 'appointments-new', labelKey: 'appointments.list.new', icon: 'i-lucide-plus', to: '/appointments/new', capability: 'appointments.bookings.manage', pinned: true },
+    { id: 'appointments-new', labelKey: 'appointments.list.new', icon: 'i-lucide-plus', to: '/appointments/new', capability: 'appointments.bookings.write', pinned: true },
   ],
   sidebar: appointmentsSidebar,
   landing: [{ path: '/appointments', capability: 'appointments.bookings.read' }],
@@ -30,11 +30,11 @@ const manifest: AppManifest = {
     ],
   },
   routeCapabilities: [
-    { pattern: /^\/appointments\/new$/, capability: 'appointments.bookings.manage' },
+    { pattern: /^\/appointments\/new$/, capability: 'appointments.bookings.write' },
     { pattern: /^\/appointments\/types\/new$/, capability: 'appointments.bookings.manage' },
     { pattern: /^\/appointments\/types\/[^/]+\/edit$/, capability: 'appointments.bookings.manage' },
     { pattern: /^\/appointments\/resources\/new$/, capability: 'appointments.bookings.manage' },
-    { pattern: /^\/appointments\/[^/]+\/edit$/, capability: 'appointments.bookings.manage' },
+    { pattern: /^\/appointments\/[^/]+\/edit$/, capability: 'appointments.bookings.write' },
     { pattern: /^\/appointments(?:\/|$)/, capability: 'appointments.bookings.read' },
   ],
 }

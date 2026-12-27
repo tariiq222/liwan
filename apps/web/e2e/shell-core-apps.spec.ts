@@ -229,7 +229,7 @@ test.describe('sidebar footer', () => {
       const footer = menu.locator('.liwan-side-footer')
       await expect(footer.getByTestId('footer-tool-apps')).toHaveAttribute('href', '/apps')
       await expect(footer.getByTestId('footer-tool-settings')).toHaveAttribute('href', /^\/settings/)
-      const ids = await footer.getByTestId('footer-tools').locator('a, button').evaluateAll(items => items.map(item => item.getAttribute('data-testid')))
+      const ids = await footer.getByTestId('footer-tools').locator('a').evaluateAll(items => items.map(item => item.getAttribute('data-testid')))
       expect(ids).toEqual(['footer-tool-apps', 'footer-tool-settings', 'footer-tool-help'])
       for (const id of ids) await expect(footer.getByTestId(id!).locator('[data-slot="caption"]')).toBeVisible()
       // Every caption is one line: none is clipped or wrapped.
@@ -240,29 +240,25 @@ test.describe('sidebar footer', () => {
       const apps = (await footer.getByTestId('footer-tool-apps').boundingBox())!
       const last = (await menu.locator('.liwan-side-body a').last().boundingBox())!
       expect(apps.y).toBeGreaterThan(last.y)
-      const boxes = await footer.getByTestId('footer-tools').locator('a, button').evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); return { top: Math.round(box.top), width: Math.round(box.width), height: box.height } }))
+      const boxes = await footer.getByTestId('footer-tools').locator('a').evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); return { top: Math.round(box.top), width: Math.round(box.width), height: box.height } }))
       expect(new Set(boxes.map(box => box.top)).size).toBe(1)
       expect(Math.max(...boxes.map(box => box.width)) - Math.min(...boxes.map(box => box.width))).toBeLessThanOrEqual(1)
       for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(40)
     }
   })
 
-  test('the help button is aria-disabled, focusable for a keyboard user, with no link and no action yet', async ({ page }) => {
+  test('the help button opens the help page and lights', async ({ page }) => {
     await open(page, '/apps')
     const menu = page.getByTestId('application-navigation')
-    const support = menu.getByTestId('footer-tool-help')
-    await expect(support).toHaveAccessibleName('مركز المساعدة (قريبًا)')
-    await expect(support.locator('[data-slot="caption"]')).toHaveText('المساعدة')
-    await expect(support).toHaveAttribute('aria-disabled', 'true')
-    await expect(support).not.toHaveAttribute('disabled', /.*/)
-    await expect(support).not.toHaveAttribute('href', /.+/)
+    const help = menu.getByTestId('footer-tool-help')
+    await expect(help).toHaveAccessibleName('مركز المساعدة')
+    await expect(help.locator('[data-slot="caption"]')).toHaveText('المساعدة')
     await expect(menu.getByTestId('footer-tools')).toHaveAccessibleName('اختصارات عامة')
-    await support.focus()
-    await expect(support).toBeFocused()
-    const url = page.url()
-    // Playwright treats aria-disabled as not actionable, so the click is forced: it must still do nothing.
-    await support.click({ force: true })
-    expect(page.url()).toBe(url)
+    await help.click()
+    await expect(page).toHaveURL(/\/help$/)
+    await expect(page.getByTestId('help-page')).toBeVisible()
+    await expect(menu).toHaveAttribute('data-mode', 'global')
+    await expect(help).toHaveAttribute('data-active', 'true')
   })
 
   test('the settings button enters the settings application menu and lights', async ({ page }) => {

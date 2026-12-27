@@ -1,3 +1,4 @@
+import { useVisitedSettingsParts } from '../../composables/settings/useVisitedSettingsParts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileScript, parse } from '@vue/compiler-sfc'
@@ -26,7 +27,8 @@ describe('leave settings permission isolation',()=>{
     const code=compileScript(descriptor,{id:'leave-settings-page'}).content.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm,'').replace('export default','return')
     const idle=()=>({data:Vue.ref(undefined),error:Vue.ref(null),isLoading:Vue.ref(false),refetch:vi.fn()})
     let enabled:any
-    const bindings={_defineComponent:Vue.defineComponent,ref:Vue.ref,computed:Vue.computed,
+    const bindings={
+    useVisitedSettingsParts,_defineComponent:Vue.defineComponent,ref:Vue.ref,computed:Vue.computed,
       LeaveSettingsForm:{},LeaveApprovalCard:{},ShiftSettingsForm:{},WarningSettingsForm:{},WarningTypesCard:{},ExpenseSettingsForm:{},ExpenseCategoriesCard:{},ExpenseFinanceSettingsForm:{},InsuranceSettingsForm:{},InsuranceProvidersCard:{},EosCaseMapTable:{},PayrollCostCenterTable:{},PayrollFinanceSettingsForm:{},BankProfileForm:{},BranchStrictCard:{},GosiRateTable:{},PayrollGeneralSettingsForm:{},
       useMe:()=>({me:Vue.ref(null)}),hrSettingsTextKeys,useI18n:()=>({t:String}),useRoute:()=>({query:{},hash:''}),useHydrated:()=>Vue.ref(true),useAccess:()=>({can}),
       useSettingsDomain:()=>({title:Vue.ref('settings.domains.hr.title'),description:Vue.ref('settings.domains.hr.description'),icon:Vue.ref('i-lucide-id-card'),tint:Vue.ref('coral')}),

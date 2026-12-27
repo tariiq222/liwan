@@ -153,7 +153,7 @@ class LiwanAccountMail(models.AbstractModel):
         """
         user = token_record.user_id
         token_id = token_record.id
-        recipient, name, purpose = user.login, user.name, token_record.purpose
+        recipient, name, purpose = user._liwan_account_address(), user.name, token_record.purpose
         outbound = self.env['liwan.outbound.mail']
         base_url = outbound._liwan_base_url()
         workspace = outbound._liwan_workspace(user.company_id)
@@ -239,6 +239,9 @@ class LiwanAccountMail(models.AbstractModel):
 
     @api.model
     def _liwan_compose(self, env, recipient, content, base_url):
+        if not recipient:
+            msg = 'the account has no email address'
+            raise OutboundMailNotConfigured(msg)
         outbound = env['liwan.outbound.mail']
         sender = outbound._liwan_sender()
         if not sender:

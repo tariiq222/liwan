@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRenderer, h, nextTick, ref, type Ref } from '@vue/runtime-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createFinanceIdentityGeneration, useFinanceSetupScope } from '../useFinanceSetup'
+import { useFinanceSetupScope } from '../useFinanceSetup'
+import { createFinanceIdentityGeneration } from '../financeIdentityGeneration'
 
 // A DOM-free renderer: only mounting and unmounting component instances matters here.
 type Node = { children: Node[]; parent: Node | null }
