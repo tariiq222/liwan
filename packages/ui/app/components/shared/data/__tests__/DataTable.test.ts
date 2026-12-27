@@ -3,7 +3,7 @@ import { h, type VNode } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import * as dataTable from '../../../../utils/dataTable'
 import * as errorState from '../../../../utils/errorState'
-import { DEFAULT_STUBS, loadShared, renderShared, type SharedRenderOptions } from '../../../../../test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub, renderShared, type SharedRenderOptions } from '../../../../../test/helpers/renderShared'
 
 import { createHostNode, findNodes, hostRenderer, type HostNode } from '../../../../../test/helpers/hostRenderer'
 
@@ -291,6 +291,132 @@ describe('SharedDataTable mounted rows', () => {
       app.unmount()
       vi.unstubAllGlobals()
     }
+  })
+})
+
+
+describe('SharedDataTable measurement lifecycle', () => {
+  function mountMeasuredTable() {
+    const wide = Vue.ref(true)
+    const currentRows = Vue.ref(rows)
+    const observers: { notify: () => void; observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      observe = vi.fn()
+      disconnect = vi.fn()
+      constructor(notify: () => void) { observers.push({ notify, observe: this.observe, disconnect: this.disconnect }) }
+    })
+    vi.stubGlobal('document', { documentElement: {}, activeElement: null })
+    vi.stubGlobal('getComputedStyle', () => ({ fontSize: '14', tableLayout: 'fixed', minWidth: '140' }))
+    const sampleTable = vi.fn<typeof dataTable.sampleTable>(() => ({ tableWidth: 1200, titleWidth: 280, declaredMin: 140 }))
+    const markTableRoles = vi.fn()
+    const frames: { frame: HostNode; scroller: HostNode & { scrollLeft: number }; scroll: () => void; listeners: Map<string, () => void>; remove: ReturnType<typeof vi.fn> }[] = []
+    const Table = Vue.defineComponent({
+      setup() {
+        const root = Vue.ref<HostNode | null>(null)
+        Vue.onMounted(() => {
+          const scroller = root.value! as HostNode & { scrollLeft: number }
+          const frame = scroller.parent!
+          const table = scroller.children[0]!
+          const listeners = new Map<string, () => void>()
+          const remove = vi.fn((event: string, callback: () => void) => {
+            if (listeners.get(event) === callback) listeners.delete(event)
+          })
+          const properties = new Map<string, string>()
+          Object.assign(frame, {
+            clientWidth: 900,
+            querySelector: () => scroller,
+            style: { removeProperty: (key: string) => properties.delete(key), setProperty: (key: string, value: string) => properties.set(key, value) },
+            toggleAttribute: (key: string, on: boolean) => { if (on) frame.props[key] = ''; else delete frame.props[key] },
+          })
+          Object.assign(scroller, {
+            scrollLeft: 0, scrollWidth: 1200, clientWidth: 900,
+            querySelector: () => table,
+            addEventListener: (event: string, callback: () => void) => listeners.set(event, callback),
+            removeEventListener: remove,
+          })
+          Object.assign(table, { querySelector: () => ({}) })
+          frames.push({ frame, scroller, listeners, remove, scroll: () => listeners.get('scroll')?.() })
+        })
+        return () => h('div', { ref: root, 'data-slot': 'root' }, h('table'))
+      },
+    })
+    const component = loadShared('DataTable', options({
+      modules: {
+        '@vueuse/core': { useMediaQuery: () => wide },
+        '../../../composables/useRowNavigation': { useRowNavigation: () => {} },
+        '../../../utils/dataTable': { ...dataTable, sampleTable, markTableRoles, markTableRows: () => {}, markSortHeaders: () => {} },
+        '../feedback/PageState.vue': { __esModule: true, default: pageStateStub },
+      },
+    }))
+    const app = hostRenderer.createApp({ render: () => h(component, { rows: currentRows.value, columns, rowKey: 'id' }, {
+      'mobile-row': () => h('span', 'Phone row'),
+    }) })
+    for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, UTable: Table, UCheckbox: CheckboxStub })) app.component(name, stub)
+    app.mount(createHostNode())
+    return { app, wide, currentRows, observers, frames, sampleTable, markTableRoles }
+  }
+  const settle = async () => { await Vue.nextTick(); await Vue.nextTick(); await Vue.nextTick() }
+
+  it('coalesces resize measurements and updates RTL scroll edges without measuring layout', async () => {
+    const mounted = mountMeasuredTable()
+    try {
+      await settle()
+      const { frame, scroller, scroll } = mounted.frames[0]!
+      expect(mounted.sampleTable).toHaveBeenCalledTimes(1)
+      expect(frame.props).toHaveProperty('data-can-scroll-end')
+      expect(frame.props).not.toHaveProperty('data-scrolled-start')
+      mounted.sampleTable.mockClear()
+      mounted.markTableRoles.mockClear()
+      for (let resize = 0; resize < 3; resize++) mounted.observers[0]!.notify()
+      expect(mounted.sampleTable).not.toHaveBeenCalled()
+      await settle()
+      expect(mounted.sampleTable).toHaveBeenCalledTimes(1)
+      expect(mounted.markTableRoles).toHaveBeenCalledTimes(1)
+      mounted.sampleTable.mockClear()
+      mounted.markTableRoles.mockClear()
+      scroller.scrollLeft = -300
+      scroll()
+      expect(frame.props).toHaveProperty('data-scrolled-start')
+      expect(frame.props).not.toHaveProperty('data-can-scroll-end')
+      expect(mounted.sampleTable).not.toHaveBeenCalled()
+      expect(mounted.markTableRoles).not.toHaveBeenCalled()
+    } finally { mounted.app.unmount(); vi.unstubAllGlobals() }
+  })
+
+  it.each(['mobile', 'empty'] as const)('cleans up the %s transition and measures the replacement frame', async (transition) => {
+    const mounted = mountMeasuredTable()
+    try {
+      await settle()
+      const previous = mounted.frames[0]!
+      expect(mounted.observers[0]!.observe).toHaveBeenCalledTimes(2)
+      expect(previous.listeners.has('scroll')).toBe(true)
+      mounted.sampleTable.mockClear()
+      if (transition === 'mobile') mounted.wide.value = false
+      else mounted.currentRows.value = []
+      mounted.observers[0]!.notify()
+      await settle()
+      expect(previous.remove).toHaveBeenCalledWith('scroll', expect.any(Function))
+      expect(previous.listeners.has('scroll')).toBe(false)
+      expect(mounted.observers[0]!.disconnect).toHaveBeenCalledTimes(1)
+      expect(mounted.sampleTable).not.toHaveBeenCalled()
+      if (transition === 'mobile') mounted.wide.value = true
+      else mounted.currentRows.value = rows
+      await settle()
+      const replacement = mounted.frames[1]!
+      expect(replacement.frame).not.toBe(previous.frame)
+      expect(mounted.sampleTable).toHaveBeenCalled()
+      expect(mounted.sampleTable.mock.lastCall?.[0]).toBe(replacement.scroller.children[0])
+      expect(mounted.observers[1]!.observe).toHaveBeenCalledWith(replacement.frame)
+      expect(replacement.frame.props).toHaveProperty('data-can-scroll-end')
+      replacement.scroller.scrollLeft = -300
+      replacement.scroll()
+      expect(replacement.frame.props).toHaveProperty('data-scrolled-start')
+      expect(replacement.frame.props).not.toHaveProperty('data-can-scroll-end')
+      expect(previous.frame.props).not.toHaveProperty('data-scrolled-start')
+      mounted.app.unmount()
+      expect(replacement.listeners.has('scroll')).toBe(false)
+      expect(mounted.observers[1]!.disconnect).toHaveBeenCalledTimes(1)
+    } finally { mounted.app.unmount(); vi.unstubAllGlobals() }
   })
 })
 
