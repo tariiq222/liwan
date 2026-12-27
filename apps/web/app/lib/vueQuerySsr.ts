@@ -1,4 +1,4 @@
-import { useQueryClient, type DehydratedState, type QueryClient } from '@tanstack/vue-query'
+import { useQueryClient, type DehydratedState, type Query, type QueryClient } from '@tanstack/vue-query'
 import { onServerPrefetch } from 'vue'
 import { ApiError } from '../composables/useApi'
 
@@ -25,6 +25,31 @@ export type SerializedDehydratedState = Omit<DehydratedState, 'queries'> & {
 const API_ERROR_MARKER = '__liwan_api_error__'
 const ERROR_MARKER = '__liwan_error__'
 
+// Initialized only by SSR settlement. The cache owns its listener; the weak
+// key lets a finished request and its pending set be collected together.
+const serverFetchingQueries = new WeakMap<ReturnType<QueryClient['getQueryCache']>, Set<Query>>()
+
+function fetchingServerQueries(queryClient: QueryClient): Set<Query> {
+  const cache = queryClient.getQueryCache()
+  const tracked = serverFetchingQueries.get(cache)
+  if (tracked) return tracked
+
+  const fetching = new Set(cache.getAll().filter(query => query.state.fetchStatus === 'fetching'))
+  cache.subscribe(event => {
+    if (event.type === 'removed') {
+      fetching.delete(event.query)
+    } else if (event.type === 'added' || event.type === 'updated') {
+      if (event.query.state.fetchStatus === 'fetching' && cache.get(event.query.queryHash) === event.query) {
+        fetching.add(event.query)
+      } else {
+        fetching.delete(event.query)
+      }
+    }
+  })
+  serverFetchingQueries.set(cache, fetching)
+  return fetching
+}
+
 /**
  * Wait for the queries that a component started during SSR.
  *
@@ -37,10 +62,11 @@ const ERROR_MARKER = '__liwan_error__'
  */
 export async function settleServerQueries(queryClient: QueryClient): Promise<void> {
   const maxPasses = 16
+  const fetching = fetchingServerQueries(queryClient)
 
   for (let pass = 0; pass < maxPasses; pass += 1) {
-    const pending = queryClient.getQueryCache().getAll()
-      .filter(query => query.state.fetchStatus === 'fetching')
+    if (!fetching.size) return
+    const pending = Array.from(fetching)
       .map(query => query.promise)
       .filter((promise): promise is Promise<unknown> => Boolean(promise))
 
@@ -52,7 +78,7 @@ export async function settleServerQueries(queryClient: QueryClient): Promise<voi
     await Promise.allSettled(pending)
 
     // Let Vue Query's cache notifications and dependent-query watchers run
-    // before taking the next snapshot of the cache.
+    // before reading the pending queries again.
     await Promise.resolve()
   }
 }

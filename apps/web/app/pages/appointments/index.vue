@@ -49,7 +49,7 @@ const listReturnTo = computed(() => kpiLink('/appointments', {
   offset: parseOffset(route.query.offset) || undefined,
 }))
 
-const createTo = computed(() => allowed.value && can('appointments.bookings.manage')
+const createTo = computed(() => allowed.value && can('appointments.bookings.write')
   ? { path: '/appointments/new', query: returnToQuery(listReturnTo.value) }
   : undefined)
 </script>

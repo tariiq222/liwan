@@ -214,7 +214,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
     def _liwan_charge_card(self, env, move, token_id):
         """``(card, None)`` when the invoice may be charged to it, else ``(None, reason)``.
 
-        A card is eligible when it is active, its gateway is live and keeps cards, and it belongs to the invoice's
+        A card is eligible when it is active, its gateway takes payments and keeps cards, and it belongs to the invoice's
         company and to the customer the invoice is booked on, or to the invoice's own contact while that contact still
         belongs to that customer (never a sibling contact): a caller can never charge another customer's or company's
         card. An invoice booked on no single customer has no card.
@@ -224,11 +224,11 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         holders = customer | move.partner_id.filtered(lambda contact: contact.commercial_partner_id == customer)
         if not token_id:
             cards = self._liwan_cards_for(holders, company).filtered(
-                lambda card: card.provider_id.state == 'enabled',
+                lambda card: card.provider_id._liwan_takes_payments(),
             )
             return (cards[:1], None) if cards else (None, 'no_card')
         card = env['payment.token'].browse(token_id).exists()
-        if not card or not card.active or card.provider_id.state != 'enabled':
+        if not card or not card.active or not card.provider_id._liwan_takes_payments():
             return None, 'no_card'
         if not card.provider_id._liwan_supports_saved_cards():
             return None, 'not_supported'
@@ -302,10 +302,10 @@ class LiwanPaymentsChargeService(models.AbstractModel):
     @api.model
     def _liwan_charge_request(self, tx):
         """The gateway request of an attempt, always the same one (same key, amount, currency and card), or ``None``
-        when its card is gone, archived or its gateway no longer live."""
+        when its card is gone, archived or its gateway takes no payments any more."""
         token = tx.token_id
         provider = token.provider_id
-        if not token.active or provider.state != 'enabled' or not provider._liwan_supports_saved_cards():
+        if not token.active or not provider._liwan_takes_payments() or not provider._liwan_supports_saved_cards():
             return None
         return {
             'transaction_id': tx.id,

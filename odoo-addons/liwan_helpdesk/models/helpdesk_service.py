@@ -137,9 +137,9 @@ class LiwanHelpdeskService(models.AbstractModel):
         return users.filtered(lambda user: not user.share and not service._liwan_is_vendor_support(user))
 
     @api.model
-    def _liwan_assignee(self, user_id):
+    def _liwan_assignee(self, user_id, company=None):
         user = self._liwan_staff(self.env['res.users'].search([('id', '=', user_id)], limit=1))
-        if not user or self.env.company not in user.company_ids:
+        if not user or (company or self.env.company) not in user.company_ids:
             raise not_eligible(self.env._('the assignee is not an internal user of the company'), 'assignee_id')
         return user
 
@@ -309,7 +309,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         if 'assignee_id' in values:
             if ASSIGN not in keys:
                 raise forbidden(self.env._('assigning the ticket needs the assign capability'))
-            changes['user_id'] = self._liwan_assignee(values['assignee_id']).id if values['assignee_id'] else False
+            changes['user_id'] = self._liwan_assignee(values['assignee_id'], company).id if values['assignee_id'] else False
         if 'related_ids' in values:
             related = self.env['helpdesk.ticket'].search([
                 ('id', 'in', values['related_ids']), ('id', '!=', ticket.id),
@@ -336,7 +336,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         if user_id is None:
             ticket.write({'user_id': False, 'liwan_last_activity_at': fields.Datetime.now()})
             return ticket
-        user = self._liwan_assignee(user_id)
+        user = self._liwan_assignee(user_id, ticket.company_id)
         if ticket.user_id != user:
             ticket.write({'user_id': user.id, 'liwan_last_activity_at': fields.Datetime.now()})
             self._liwan_notify(ticket, user, self.env._(

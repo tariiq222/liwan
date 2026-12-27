@@ -80,12 +80,13 @@ const manifest: AppManifest = {
       id: 'helpdesk.tickets', labelKey: 'helpdesk.searchProviders.tickets', capability: READ, icon: 'i-lucide-life-buoy',
       serverSearch: true,
       queryKey: (q: string) => ['helpdesk', 'search', q],
-      search: (api: AppSearchApi, q: string, offset: number) => searchTickets(api, q, offset).then(page => ({ rows: page.rows })),
+      search: (api: AppSearchApi, q: string, offset: number) => searchTickets(api, q, offset),
     },
   ],
   bell: {
-    capabilities: [READ],
+    capabilities: [READ, REQUESTS_READ],
     kinds: [
+      { kind: 'helpdesk.auto_closed', href: row => (typeof row.ticket_id === 'number' ? `/helpdesk/${row.ticket_id}` : null) },
       { kind: 'helpdesk.assigned', href: row => (typeof row.ticket_id === 'number' ? `/helpdesk/${row.ticket_id}` : null) },
     ],
   },

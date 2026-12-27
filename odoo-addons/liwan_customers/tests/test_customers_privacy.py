@@ -79,6 +79,12 @@ class TestCustomersPrivacy(CustomersCase):
     def code(self, response):
         return response.status_code, response.json().get('code')
 
+    def sealed_rows(self):
+        """The fixed "Not included" row an export carries while an installed application seals a model."""
+        key = privacy_hooks.RECORDS_KEPT_BY_LAW
+        sealed = self.env['liwan.customers.privacy.hooks']._liwan_subject_sealed()
+        return [(key, privacy_hooks.CORE_OWNER, key)] if sealed else []
+
     # ---- capabilities ----
 
     def test_every_non_administrator_is_refused_on_every_privacy_route(self):
@@ -303,7 +309,7 @@ class TestCustomersPrivacy(CustomersCase):
         self.assertEqual(again.json()['customer'], {'id': customer_id, 'erased': True})
         response = self.erase(customer_id, again.json()['token'], privacy_hooks.ERASED_NAME % customer_id)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'customer_id': customer_id, 'erased': False, 'request_id': None, 'items': []})
+        self.assertEqual(response.json(), {'customer_id': customer_id, 'erased': False, 'request_id': None, 'items': [], 'received_on': None, 'reply_due': None, 'retained': []})
         self.assertEqual((len(self.log()), self.env['res.partner'].with_context(active_test=False).browse(customer_id).write_date), before)
 
     def test_a_failing_hook_rolls_the_whole_erase_back(self):
@@ -514,7 +520,7 @@ class TestCustomersPrivacy(CustomersCase):
         self.leave_uncovered('bank_accounts')
         self.hide_records('res.partner.bank')
         workbook = openpyxl.load_workbook(io.BytesIO(self.export(customer_id).content))
-        self.assertEqual(list(workbook['Not included'].values)[1:], [('res.partner.bank', 'base', 'application_has_no_hook')])
+        self.assertEqual(list(workbook['Not included'].values)[1:], [('res.partner.bank', 'base', 'application_has_no_hook'), *self.sealed_rows()])
         self.assertNotIn(IBAN, json.dumps([list(sheet.values) for sheet in workbook.worksheets], default=str))
 
     def test_an_uncovered_model_with_no_record_about_the_customer_is_listed_as_empty_and_does_not_refuse(self):
@@ -531,8 +537,8 @@ class TestCustomersPrivacy(CustomersCase):
         self.hide_records('res.partner.bank')
         workbook = openpyxl.load_workbook(io.BytesIO(self.export(customer_id).content))
         self.assertEqual(workbook.sheetnames[0], 'Not included')
-        self.assertEqual(list(workbook['Not included'].values)[1:], [('bank_accounts', 'liwan_customers', 'caller_cannot_reach_all_records')])
-        self.assertEqual(self.log(customer_id).counts['incomplete'], ['bank_accounts'])
+        self.assertEqual(list(workbook['Not included'].values)[1:], [('bank_accounts', 'liwan_customers', 'caller_cannot_reach_all_records'), *self.sealed_rows()])
+        self.assertEqual(self.log(customer_id).counts['incomplete'], ['bank_accounts', *(row[0] for row in self.sealed_rows())])
 
     def test_a_reason_may_have_lines_but_no_control_characters(self):
         customer_id, _child, _bank, _key = self.make_customer()
@@ -628,9 +634,13 @@ class TestCustomersPrivacy(CustomersCase):
         self.assertIn(f'customer-{customer_id}-', response.headers['Content-Disposition'])
         self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
         workbook = openpyxl.load_workbook(io.BytesIO(response.content))
-        # Nothing is hidden from the administrator, so no sheet lists what could not be included.
-        self.assertEqual(workbook.sheetnames[:2], ['Customer', 'Bank accounts'])
-        self.assertNotIn('Not included', workbook.sheetnames)
+        # Nothing is hidden from the administrator, so no sheet lists anything but what a sealing application always adds.
+        sealed_rows = self.sealed_rows()
+        if sealed_rows:
+            self.assertEqual(list(workbook['Not included'].values), [('key', 'owner', 'reason'), *sealed_rows])
+        else:
+            self.assertNotIn('Not included', workbook.sheetnames)
+        self.assertEqual([name for name in workbook.sheetnames if name != 'Not included'][:2], ['Customer', 'Bank accounts'])
         rows = list(workbook['Customer'].values)
         header = rows[0]
         by_id = {row[0]: dict(zip(header, row, strict=False)) for row in rows[1:]}

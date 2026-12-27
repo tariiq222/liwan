@@ -10,6 +10,7 @@ const props = withDefaults(defineProps<{
   processes?: OperationProcess[]
   loading?: boolean
   processError?: unknown
+  selectionLocked?: boolean
   disabled?: boolean
   backTo: string
   refresh?: () => Promise<OperationRequest>
@@ -129,10 +130,10 @@ async function reload() {
     <SharedFormSection panel :title="t('operations.requestInformation')">
       <div class="grid gap-4">
         <UFormField name="name" :label="t('operations.name')" required :error="fieldError('name')"><UInput id="operation-request-name" v-model="name" class="w-full" :disabled="!hydrated || pending || disabled" required /></UFormField>
-        <UFormField v-if="!record" name="process_id" :label="t('operations.process')" required :error="fieldError('process_id')"><USelect id="operation-request-process" v-model="processId" :items="processes.map(process => ({ label: process.name, value: process.id }))" :placeholder="t('operations.chooseProcess')" class="w-full" :disabled="processDisabled || noProcesses" /></UFormField>
+        <UFormField v-if="!record" name="process_id" :label="t('operations.process')" required :error="fieldError('process_id')"><USelect id="operation-request-process" v-model="processId" :items="processes.map(process => ({ label: process.name, value: process.id }))" :placeholder="t('operations.chooseProcess')" class="w-full" :disabled="processDisabled || noProcesses || selectionLocked" /></UFormField>
         <p v-else class="text-sm text-muted">{{ t('operations.process') }}: {{ record.process.name }}</p>
         <UFormField v-if="needsTarget" name="target_id" :label="t('operations.target')" required :error="fieldError('target_id')">
-          <USelectMenu id="operation-request-target" v-model="targetId" v-model:search-term="targetSearch" value-key="value" :ignore-filter="true" :items="targetItems" :placeholder="t('operations.chooseTarget')" :search-input="{ placeholder: t('operations.searchTargets') }" :loading="targets.isPending.value || targetSearch !== targetQuery" class="w-full" :disabled="processDisabled" />
+          <USelectMenu id="operation-request-target" v-model="targetId" v-model:search-term="targetSearch" value-key="value" :ignore-filter="true" :items="targetItems" :placeholder="t('operations.chooseTarget')" :search-input="{ placeholder: t('operations.searchTargets') }" :loading="targets.isPending.value || targetSearch !== targetQuery" class="w-full" :disabled="processDisabled || selectionLocked" />
         </UFormField>
         <UAlert v-if="needsTarget && !targets.isPending.value && !targets.error.value && !targets.data.value?.items.length && !targetSearch.trim()" color="warning" variant="subtle" :title="t('operations.noTargets')" />
         <UFormField name="description" :label="t('operations.description')" :error="fieldError('description')"><UTextarea v-model="description" :rows="5" class="w-full" :disabled="!hydrated || pending || disabled" /></UFormField>

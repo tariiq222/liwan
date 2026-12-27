@@ -62,6 +62,101 @@ class TestConversationsApi(LiwanInboxCase):
     def listed(self, query=''):
         return self.get(f'/api/v1/inbox/conversations?{query}').json()
 
+    def counts(self, query=''):
+        suffix = f'?{query}' if query else ''
+        return self.get(f'/api/v1/inbox/conversations/counts{suffix}').json()
+
+    def expected_counts(self, scope=''):
+        """The four counts read through the list route (`limit=1`) under the same `scope` query."""
+        prefix = f'{scope}&' if scope else ''
+        return {
+            'open': self.listed(f'{prefix}state=open&limit=1')['total'],
+            'pending': self.listed(f'{prefix}state=pending&limit=1')['total'],
+            'unassigned': self.listed(f'{prefix}state=open&assignee=unassigned&limit=1')['total'],
+            'mine': self.listed(f'{prefix}state=open&assignee=me&limit=1')['total'],
+        }
+
+    def test_counts_returns_the_four_dimensions_matching_list_totals(self):
+        # `self.conversation` is already 1 open unassigned conversation; build 4 distinct counts (4, 3, 2, 1).
+        self.make_conversation()
+        self.make_conversation(assignee_id=self.agent.id)
+        self.make_conversation(assignee_id=self.agent2.id)
+        self.make_conversation(state='pending')
+        self.make_conversation(state='pending', assignee_id=self.agent.id)
+        self.make_conversation(state='pending', assignee_id=self.agent2.id)
+        self.make_conversation(state='resolved', assignee_id=self.agent.id)
+        self.make_conversation(state='closed')
+        self.login(self.agent)
+        body = self.counts()
+        self.assertEqual(set(body), {'open', 'pending', 'unassigned', 'mine'})
+        self.assertEqual(body, {'open': 4, 'pending': 3, 'unassigned': 2, 'mine': 1})
+        self.assertEqual(len(set(body.values())), 4)
+        self.assertEqual(body, self.expected_counts())
+
+    def test_counts_matches_list_totals_under_scope_filters(self):
+        other_channel = self.make_tiktok_channel()
+        self.make_conversation(priority='urgent', unread=True, assignee_id=self.agent.id)
+        self.make_conversation(priority='urgent', unread=False)
+        self.make_conversation(state='pending', priority='urgent', unread=True)
+        tiktok_hit = self.make_conversation(channel=other_channel, priority='urgent', assignee_id=self.agent.id)
+        self.make_conversation(channel=other_channel, state='pending')
+        self.login(self.agent)
+        self.assertEqual(self.counts('priority=urgent'), {'open': 3, 'pending': 1, 'unassigned': 1, 'mine': 2})
+        for query in (
+            'priority=urgent',
+            'unread=true',
+            f'channel_id={other_channel.id}',
+            f'q={tiktok_hit.contact_id.name}',
+            f'priority=urgent&channel_id={other_channel.id}',
+        ):
+            self.assertEqual(self.counts(query), self.expected_counts(query), query)
+
+    def test_counts_follows_visibility_and_counts_only_the_callers_own_assignments(self):
+        self.settings.visibility_policy = 'department'
+        self.make_conversation(assignee_id=self.agent.id)
+        self.make_conversation(department_id=self.department.id)
+        self.make_conversation(state='pending', department_id=self.department.id)
+        self.make_conversation(assignee_id=self.agent2.id, department_id=self.other_department.id)
+        self.make_conversation(assignee_id=self.agent2.id, department_id=self.department.id)
+        self.make_conversation(department_id=self.other_department.id)
+        self.make_conversation(state='pending', assignee_id=self.agent2.id, department_id=self.other_department.id)
+        for user, expected in (
+            (self.agent, {'open': 4, 'pending': 1, 'unassigned': 2, 'mine': 1}),
+            (self.agent2, {'open': 3, 'pending': 1, 'unassigned': 1, 'mine': 2}),
+            (self.supervisor, {'open': 6, 'pending': 2, 'unassigned': 3, 'mine': 0}),
+        ):
+            self.login(user)
+            body = self.counts()
+            self.assertEqual(body, expected, user.login)
+            self.assertEqual(body, self.expected_counts(), user.login)
+        self.settings.visibility_policy = 'assigned_only'
+        self.login(self.agent)
+        assigned_only = self.counts()
+        self.assertEqual(assigned_only, {'open': 1, 'pending': 0, 'unassigned': 0, 'mine': 1})
+        self.assertEqual(assigned_only, self.expected_counts())
+
+    def test_counts_rejects_dimension_and_invalid_scope_params(self):
+        self.login(self.agent)
+        for query, field in (
+            ('state=open', 'state'),
+            ('state=', 'state'),
+            ('assignee=me', 'assignee'),
+            ('assignee=unassigned', 'assignee'),
+            ('priority=bogus', 'priority'),
+            ('unread=maybe', 'unread'),
+        ):
+            response = self.get(f'/api/v1/inbox/conversations/counts?{query}')
+            self.assertError(response, 422, 'invalid')
+            self.assertEqual(response.json().get('field'), field, query)
+
+    def test_counts_requires_read_capability_and_feature(self):
+        for user in (self.outsider, self.templates_only):
+            self.login(user)
+            self.assertError(self.get('/api/v1/inbox/conversations/counts'), 403, 'forbidden')
+        self.login(self.agent)
+        set_probe_feature(self, key='inbox.enabled', enabled=False)
+        self.assertEqual(self.get('/api/v1/inbox/conversations/counts').status_code, 403)
+
     def test_list_reports_the_wait_and_when_it_is_overdue(self):
         waiting = self.make_conversation(minutes_ago=30)
         answered = self.answered_conversation(minutes_ago=30)

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/vue-query'
 import { setBusQueryClient, useBus, chatTypists } from '../useBus'
+import { BUS_COLLECTION_REFETCH_MS, BUS_RECORD_REFETCH_MS } from '../busRefetchThrottle'
 import { scheduleKeys } from '../useProjectSchedule'
 import { governanceKeys } from '../projectGovernanceKeys'
 import { baselineKeys } from '../projectBaselineKeys'
@@ -24,7 +25,7 @@ vi.mock('@/modules/registry', () => ({ hasFeature: () => true }))
 
 let socket: { onopen?: () => void; onmessage?: (e: { data: string }) => void }
 const clients: QueryClient[] = []
-afterEach(() => { useBus().disconnect(); clients.forEach(c => c.clear()); vi.unstubAllGlobals() })
+afterEach(() => { useBus().disconnect(); clients.forEach(c => c.clear()); vi.useRealTimers(); vi.unstubAllGlobals() })
 async function setup(keys: readonly (readonly unknown[])[], firstRead?: () => Promise<object>) {
   vi.stubGlobal('useRuntimeConfig', () => ({ public: { wsUrl: '' } }))
   vi.stubGlobal('location', { protocol: 'https:', host: 'liwan.test' })
@@ -147,17 +148,24 @@ it('retains a hidden event while a visible event catchup is still fetching', asy
     expect(starts.map(fn => fn.mock.calls.length)).toEqual([3, 0])
   } finally { stops.forEach(stop => stop()) }
 })
-it('coalesces a burst during a slow read and reconciles once after that snapshot', async () => {
+it('coalesces a burst during a slow read and reconciles once, one interval after that read started', async () => {
+  vi.useFakeTimers()
   const { starts, send, stops } = await setup([['inbox', 'messages', 3]])
   let release!: (value: object) => void
   starts[0]!.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
   send('liwan/inbox', { ids: [3], event: 'conversation' })
-  await vi.waitFor(() => expect(starts[0]).toHaveBeenCalledTimes(1))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(starts[0]).toHaveBeenCalledTimes(1)
   for (let i = 0; i < 100; i++) send('liwan/inbox', { ids: [3], event: 'conversation' })
-  await new Promise(resolve => setTimeout(resolve, 10))
+  await vi.advanceTimersByTimeAsync(10)
   expect(starts[0]).toHaveBeenCalledTimes(1)
   release({})
-  await vi.waitFor(() => expect(starts[0]).toHaveBeenCalledTimes(2))
+  await vi.advanceTimersByTimeAsync(BUS_RECORD_REFETCH_MS - 11)
+  expect(starts[0]).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(starts[0]).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(BUS_COLLECTION_REFETCH_MS)
+  expect(starts[0]).toHaveBeenCalledTimes(2)
   stops.forEach(stop => stop())
 })
 it('task events refresh project aggregates without unrelated followers, settings or updates', async () => {
@@ -166,6 +174,98 @@ it('task events refresh project aggregates without unrelated followers, settings
   send('liwan/task', { id: 1, event: 'updated', source: 'write', changed_fields: ['priority'] })
   await vi.waitFor(() => expect(starts.map(fn => fn.mock.calls.length)).toEqual([1, 1, 1, 0, 0, 0, 1, 0]))
   stops.forEach(stop => stop())
+})
+
+// Count cache work as well as requests: a large frame must not rescan every
+// cached task page once for each id, even when most details are unopened.
+it.each([false, true])('bounds a task burst to one cache traversal (uncached task=%s)', async unknown => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  let pageReads = 0
+  let rowReads = 0
+  for (let list = 0; list < 2; list++) {
+    const pages = Array.from({ length: 3 }, (_, page) => {
+      const items = Array.from({ length: 50 }, (_, row) => ({
+        get id() { rowReads++; return list * 150 + page * 50 + row + 1 },
+        project: { id: 5 },
+      }))
+      return { get items() { pageReads++; return items } }
+    })
+    qc.setQueryData(['tasks', 'list', { list }], { pages, pageParams: [0, 50, 100] })
+  }
+  qc.setQueryData(['tasks', 'list', { duplicate: true }], { pages: [{ items: [{ id: 241, project: { id: 99 } }, { id: 243, project: { id: 99 } }] }], pageParams: [0] })
+  qc.setQueryData(['tasks', 'detail', 242], { id: 242, project: { id: 8 } })
+  qc.setQueryData(['tasks', 'detail', 243], { id: 243, project: null })
+  const protectedKeys = [projectKeys.followers(5), projectKeys.updates(5), ['projects', 'settings']]
+  const projectIds = [5, 8, 99]
+  for (const id of projectIds) qc.setQueryData(projectKeys.detail(id), { id })
+  protectedKeys.forEach(key => qc.setQueryData(key, {}))
+  pageReads = rowReads = 0
+  const listReads = vi.spyOn(qc, 'getQueriesData')
+  const scans = vi.spyOn(qc.getQueryCache(), 'findAll')
+  const ids = [...Array.from({ length: 20 }, (_, index) => 241 + index), 241, ...(unknown ? [999] : [])]
+  const frame = ids.map((id, index) => ({ id: index + 1, message: { type: 'liwan/task', payload: { id, event: 'updated', source: 'write', changed_fields: ['priority'] } } }))
+  try {
+    socket.onmessage?.({ data: JSON.stringify(frame) })
+    await vi.advanceTimersByTimeAsync(0)
+    const cost = { listReads: listReads.mock.calls.length, scans: scans.mock.calls.length, pageReads, rowReads }
+    expect(cost).toEqual({ listReads: 1, scans: 5, pageReads: 6, rowReads: unknown ? 300 : 260 })
+    expect(projectIds.map(id => qc.getQueryState(projectKeys.detail(id))?.isInvalidated)).toEqual([true, true, unknown])
+    expect(protectedKeys.map(key => qc.getQueryState(key)?.isInvalidated)).toEqual([false, false, false])
+  } finally { listReads.mockRestore(); scans.mockRestore() }
+})
+
+it.each([
+  { reason: 'first cached row, including an unassigned task', detail: undefined, rows: [{ id: 1, project: null }], ids: [1, 2], expected: [false, true, false] },
+  { reason: 'unassigned detail before an old list association', detail: { id: 1, project: null }, rows: [{ id: 1, project: { id: 5 } }], ids: [1], expected: [false, false, false] },
+  { reason: 'detail before an old list association', detail: { id: 1, project: { id: 8 } }, rows: [{ id: 1, project: { id: 5 } }], ids: [1], expected: [false, true, false] },
+])('preserves project association priority: $reason', async ({ detail, rows, ids, expected }) => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  qc.setQueryData(['tasks', 'list', { first: true }], { pages: [{ items: rows }], pageParams: [0] })
+  qc.setQueryData(['tasks', 'list', { second: true }], { pages: [{ items: [{ id: 1, project: { id: 99 } }, { id: 2, project: { id: 8 } }] }], pageParams: [0] })
+  if (detail) qc.setQueryData(['tasks', 'detail', 1], detail)
+  const keys = [projectKeys.detail(5), projectKeys.detail(8), projectKeys.detail(99)]
+  keys.forEach(key => qc.setQueryData(key, {}))
+  socket.onmessage?.({ data: JSON.stringify(ids.map((id, index) => ({ id: index, message: { type: 'liwan/task', payload: { id, source: 'write', changed_fields: ['priority'] } } }))) })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(keys.map(key => qc.getQueryState(key)?.isInvalidated)).toEqual(expected)
+})
+
+it.each(['unknown origin', 'mixed origins', 'project move'] as const)('skips association reads when a task burst already requires broad aggregates: %s', async reason => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  const listKey = ['tasks', 'list', {}]
+  qc.setQueryData(listKey, { pages: [{ items: [{ id: 1, project: { id: 5 } }] }], pageParams: [0] })
+  const keys = [projectKeys.detail(5), projectKeys.detail(8), projectKeys.followers(8), projectKeys.updates(8)]
+  keys.forEach(key => qc.setQueryData(key, {}))
+  const details = vi.spyOn(qc, 'getQueryData')
+  const lists = vi.spyOn(qc, 'getQueriesData')
+  const payloads = [{ id: 1, event: 'updated', source: 'write', changed_fields: ['priority'] },
+    { id: reason === 'mixed origins' ? 1 : 2, event: 'updated', ...(reason === 'project move' ? { source: 'write', changed_fields: ['project_id'] } : {}) }]
+  try {
+    socket.onmessage?.({ data: JSON.stringify(payloads.map((payload, id) => ({ id, message: { type: 'liwan/task', payload } }))) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect({ details: details.mock.calls.length, lists: lists.mock.calls.length }).toEqual({ details: 0, lists: 0 })
+    expect(keys.map(key => qc.getQueryState(key)?.isInvalidated)).toEqual([true, true, false, false])
+  } finally { details.mockRestore(); lists.mockRestore() }
+})
+
+it('does not apply a queued task burst to a replacement session client', async () => {
+  vi.useFakeTimers()
+  const { qc } = await setup([])
+  const key = projectKeys.detail(5)
+  qc.setQueryData(key, {})
+  socket.onmessage?.({ data: JSON.stringify([{ id: 1, message: { type: 'liwan/task', payload: { id: 1 } } }]) })
+  // The frame starts reconciliation, then its continuations lose ownership.
+  await Promise.resolve()
+  const replacement = new QueryClient()
+  clients.push(replacement)
+  replacement.setQueryData(key, {})
+  setBusQueryClient(replacement)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(qc.getQueryState(key)?.isInvalidated).toBe(false)
+  expect(replacement.getQueryState(key)?.isInvalidated).toBe(false)
 })
 
 it.each([true, false])('task events refresh live EVM and variance without baseline snapshots (known project=%s)', async known => {
@@ -352,6 +452,7 @@ it.each(['conversation', 'template'] as const)('preserves the complete %s event 
 })
 
 it('coalesces order-event bursts during an old read into one trailing payment reconciliation', async () => {
+  vi.useFakeTimers()
   const key = inboxOrderKeys.detail(80)
   const { qc, starts, send, stops } = await setup([key, inboxKeys.messagesOf(4), inboxCatalogKeys.catalogs])
   qc.setQueryData(key, inboxOrder('payable'))
@@ -359,12 +460,14 @@ it('coalesces order-event bursts during an old read into one trailing payment re
   starts[0]!.mockImplementationOnce(() => new Promise(resolve => { release = resolve })).mockResolvedValue(inboxOrder('paid'))
   try {
     send('liwan/inbox', { ids: [3], event: 'conversation' })
-    await vi.waitFor(() => expect(starts[0]).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(starts[0]).toHaveBeenCalledTimes(1)
     for (let index = 0; index < 100; index++) send('liwan/inbox', { ids: [3], event: 'conversation' })
     await Promise.resolve(); await Promise.resolve()
     expect(starts.map(read => read.mock.calls.length)).toEqual([1, 0, 0])
     release(inboxOrder('payable'))
-    await vi.waitFor(() => expect(qc.getQueryData(key)).toEqual(inboxOrder('paid')))
+    await vi.advanceTimersByTimeAsync(BUS_RECORD_REFETCH_MS)
+    expect(qc.getQueryData(key)).toEqual(inboxOrder('paid'))
     expect(starts.map(read => read.mock.calls.length)).toEqual([2, 0, 0])
   } finally { stops.forEach(stop => stop()) }
 })
@@ -454,4 +557,145 @@ it('marks a disabled manual preview stale on a template update without issuing a
     expect(read).not.toHaveBeenCalled()
     expect(qc.getQueryData(key)).toBeUndefined()
   } finally { stop() }
+})
+
+/** Reads answer with the version the server had when they started, `readMs` later. */
+function recordReads(start: Awaited<ReturnType<typeof setup>>['starts'][number], server: { version: number }, readMs: number) {
+  const startedAt: number[] = []
+  start.mockImplementation(() => {
+    startedAt.push(Date.now())
+    const snapshot = { version: server.version }
+    return new Promise(resolve => { setTimeout(() => resolve(snapshot), readMs) })
+  })
+  return startedAt
+}
+
+const SLOW_READ_MS = 20_000
+it.each([
+  { load: '100 inbox events over 10 s', type: 'liwan/inbox', payload: { ids: [3], event: 'conversation' }, record: inboxKeys.messagesOf(3), collection: ['inbox', 'conversations', {}], events: 100, everyMs: 100, readMs: 20 },
+  { load: '5 inbox events a second for 60 s', type: 'liwan/inbox', payload: { ids: [3], event: 'conversation' }, record: inboxKeys.messagesOf(3), collection: ['inbox', 'conversations', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 inbox events a second with slow reads', type: 'liwan/inbox', payload: { ids: [3], event: 'conversation' }, record: inboxKeys.messagesOf(3), collection: ['inbox', 'conversations', {}], events: 300, everyMs: 200, readMs: SLOW_READ_MS },
+  { load: '5 chat events a second for 60 s', type: 'liwan/chat', payload: { id: 3, event: 'message_created' }, record: ['chat', 7, 'messages', 3, {}], collection: ['chat', 7, 'list'], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: timeline and list', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'timeline', 3], collection: ['tasks', 'list', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: detail and summary', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'detail', 3], collection: ['tasks', 'summary', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: timeline and attention', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'timeline', 3], collection: ['tasks', 'attention', {}], events: 300, everyMs: 200, readMs: 20 },
+  { load: '5 task events a second for 60 s: detail and projects', type: 'liwan/task', payload: { id: 3, event: 'updated' }, record: ['tasks', 'detail', 3], collection: projectKeys.summary({}), events: 300, everyMs: 200, readMs: 20 },
+])('bounds reads per query by time and still reflects the last event ($load)', async ({ type, payload, record, collection, events, everyMs, readMs }) => {
+  vi.useFakeTimers()
+  const { qc, starts, send, stops } = await setup([record, collection])
+  qc.setQueryData(['tasks', 'detail', 3], { id: 3 })
+  const server = { version: 0 }
+  const queries = [{ key: record, intervalMs: BUS_RECORD_REFETCH_MS }, { key: collection, intervalMs: BUS_COLLECTION_REFETCH_MS }]
+    .map((query, index) => ({ ...query, startedAt: recordReads(starts[index]!, server, readMs) }))
+  try {
+    const firstEventAt = Date.now()
+    for (let index = 0; index < events; index++) {
+      server.version++
+      send(type, payload)
+      await vi.advanceTimersByTimeAsync(everyMs)
+    }
+    const elapsed = Date.now() - firstEventAt
+    for (const { startedAt, intervalMs } of queries) {
+      expect(startedAt[0]).toBe(firstEventAt)
+      expect(startedAt.length).toBeLessThanOrEqual(1 + Math.floor(elapsed / intervalMs))
+    }
+    await vi.advanceTimersByTimeAsync(2 * (BUS_COLLECTION_REFETCH_MS + SLOW_READ_MS))
+    const lastEventAt = firstEventAt + (events - 1) * everyMs
+    for (const { key, startedAt, intervalMs } of queries) {
+      expect(startedAt.at(-1)).toBeGreaterThanOrEqual(lastEventAt)
+      startedAt.slice(1).forEach((at, index) => {
+        expect(at - startedAt[index]!).toBeGreaterThanOrEqual(intervalMs)
+        expect(at - startedAt[index]!).toBeLessThanOrEqual(Math.max(intervalMs, readMs))
+      })
+      expect(qc.getQueryData(key)).toEqual({ version: events })
+    }
+  } finally { stops.forEach(stop => stop()) }
+})
+
+it('shares a task read already in flight, then reads again because its snapshot may predate the event', async () => {
+  vi.useFakeTimers()
+  const key = ['tasks', 'detail', 1]
+  const { qc, starts, send, stops } = await setup([key])
+  let release!: (value: object) => void
+  starts[0]!.mockImplementationOnce(() => new Promise(resolve => { release = resolve })).mockResolvedValue({ version: 'post-event' })
+  try {
+    void qc.refetchQueries({ queryKey: key })
+    send('liwan/task', { id: 1, event: 'updated' })
+    await vi.advanceTimersByTimeAsync(BUS_COLLECTION_REFETCH_MS)
+    expect(starts[0]).toHaveBeenCalledTimes(1)
+    release({ version: 'pre-event' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(starts[0]).toHaveBeenCalledTimes(2)
+    expect(qc.getQueryData(key)).toEqual({ version: 'post-event' })
+  } finally { stops.forEach(stop => stop()) }
+})
+
+it.each(['before', 'after'] as const)('keeps a trailing read that falls due in a hidden tab stale, with one catchup on return (last event %s hiding)', async moment => {
+  vi.useFakeTimers()
+  const visibility = inboxVisibility(), key = inboxKeys.messagesOf(3)
+  const { qc, starts, send, stops } = await setup([key])
+  const event = () => send('liwan/inbox', { ids: [3], event: 'conversation' })
+  try {
+    event()
+    await vi.advanceTimersByTimeAsync(1_000)
+    if (moment === 'before') event()
+    await vi.advanceTimersByTimeAsync(0)
+    visibility.document.visibilityState = 'hidden'
+    if (moment === 'after') event()
+    await vi.advanceTimersByTimeAsync(BUS_COLLECTION_REFETCH_MS)
+    expect(starts[0]).toHaveBeenCalledTimes(1)
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true)
+    visibility.show()
+    await vi.advanceTimersByTimeAsync(BUS_COLLECTION_REFETCH_MS)
+    expect(starts[0]).toHaveBeenCalledTimes(2)
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(false)
+  } finally { stops.forEach(stop => stop()) }
+})
+
+it('keeps reading task queries in a hidden tab, at the same pace', async () => {
+  vi.useFakeTimers()
+  const visibility = inboxVisibility()
+  const { starts, send, stops } = await setup([['tasks', 'timeline', 1]])
+  try {
+    visibility.document.visibilityState = 'hidden'
+    send('liwan/task', { id: 1, event: 'updated' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(starts[0]).toHaveBeenCalledTimes(1)
+    send('liwan/task', { id: 1, event: 'updated' })
+    await vi.advanceTimersByTimeAsync(BUS_RECORD_REFETCH_MS)
+    expect(starts[0]).toHaveBeenCalledTimes(2)
+  } finally { stops.forEach(stop => stop()) }
+})
+
+it.each(['logout', 'query client change'] as const)('reads nothing that was still scheduled after a %s', async reason => {
+  vi.useFakeTimers()
+  const { qc, starts, send, stops } = await setup([inboxKeys.messagesOf(3), ['tasks', 'list', {}]])
+  qc.setQueryData(['tasks', 'detail', 1], { id: 1 })
+  const events = () => { send('liwan/inbox', { ids: [3], event: 'conversation' }); send('liwan/task', { id: 1, event: 'updated' }) }
+  try {
+    events()
+    await vi.advanceTimersByTimeAsync(1_000)
+    events()
+    await vi.advanceTimersByTimeAsync(0)
+    if (reason === 'logout') useBus().disconnect()
+    else setBusQueryClient(new QueryClient())
+    await vi.advanceTimersByTimeAsync(2 * BUS_COLLECTION_REFETCH_MS)
+    expect(starts.map(read => read.mock.calls.length)).toEqual([1, 1])
+    expect(qc.getQueryState(['tasks', 'list', {}])?.isInvalidated).toBe(true)
+  } finally { stops.forEach(stop => stop()) }
+})
+
+it('still reads the last task event when the socket reconnects before the read is due', async () => {
+  vi.useFakeTimers()
+  const { qc, starts, send, stops } = await setup([['tasks', 'list', {}]])
+  qc.setQueryData(['tasks', 'detail', 1], { id: 1 })
+  try {
+    send('liwan/task', { id: 1, event: 'updated' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    send('liwan/task', { id: 1, event: 'updated' })
+    await vi.advanceTimersByTimeAsync(0)
+    await useBus().connect(); socket.onopen?.()
+    await vi.advanceTimersByTimeAsync(BUS_COLLECTION_REFETCH_MS)
+    expect(starts[0]).toHaveBeenCalledTimes(2)
+  } finally { stops.forEach(stop => stop()) }
 })

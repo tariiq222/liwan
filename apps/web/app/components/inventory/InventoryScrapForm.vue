@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
-import { INVENTORY_LIMITS, type InventoryScrap, type ProductPick } from '@liwan/contracts'
+import { INVENTORY_LIMITS, type InventoryScrap, type InventoryProductPick } from '@liwan/contracts'
 import { scrapBody, scrapDraftValid } from '@/composables/inventory/inventoryAdjustmentDraft'
 import { nullableModel } from '@/composables/inventory/inventoryTable'
 import { useCreateInventoryScrap, useInventoryLocationChoices } from '@/composables/inventory/useInventory'
@@ -25,7 +25,7 @@ const { mutateAsync: create, isPending } = useCreateInventoryScrap()
 const draft = computed(() => ({ productId: productId.value, locationId: locationId.value, quantity: quantity.value, reason: reason.value }))
 const dirty = computed(() => !!productId.value || !!locationId.value || quantity.value !== null || !!reason.value.trim())
 const locked = computed(() => !hydrated.value || isPending.value)
-const onResolve = (product: ProductPick | null) => { productName.value = product?.name ?? '' }
+const onResolve = (product: InventoryProductPick | null) => { productName.value = product?.name ?? '' }
 
 async function submit() {
   attempted.value = true
@@ -48,7 +48,7 @@ async function submit() {
     <InventoryRefusal :error="error" :title="t('inventory.scrapForm.saveError')" />
     <SharedFormSection panel :title="t('inventory.scrapForm.what')" :description="t('inventory.scrapForm.whatHint')">
       <UFormField :label="t('inventory.scrapForm.product')" name="scrap-product" required :help="productName || undefined" :error="attempted && !productId ? t('inventory.scrapForm.productRequired') : undefined">
-        <SharedProductPicker v-model="productId" :disabled="locked" :aria-label="t('inventory.scrapForm.product')" @resolve="onResolve" />
+        <InventoryProductPicker v-model="productId" :disabled="locked" :aria-label="t('inventory.scrapForm.product')" @resolve="onResolve" />
       </UFormField>
       <div class="liwan-auto-grid [--liwan-auto-grid-min:16rem]">
         <UFormField :label="t('inventory.scrapForm.location')" name="scrap-location" required :error="attempted && !locationId ? t('inventory.scrapForm.locationRequired') : undefined">

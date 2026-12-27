@@ -90,13 +90,13 @@ class TestFinanceInvoicePdf(LiwanFinanceCase):
         self.assertEqual(render.call_args[0][1], 'account.account_invoices_without_payment')
 
     def test_the_filename_keeps_arabic_and_cannot_inject_a_header(self):
-        with patch.object(type(self.invoice), '_get_report_base_filename', return_value='فاتورة/2026/00001'):
+        with patch.object(type(self.invoice), '_get_invoice_report_filename', return_value='فاتورة/2026/00001.pdf'):
             result, _render = self._pdf(self.invoice)
         self.assertIn("filename*=UTF-8''", result.headers['Content-Disposition'])
         self.assertIn('%D9%81%D8%A7%D8%AA%D9%88%D8%B1%D8%A9', result.headers['Content-Disposition'])
         self.assertNotIn('/', result.headers['Content-Disposition'])
         hostile = 'INV"; x=y\r\nSet-Cookie: a=b/1'
-        with patch.object(type(self.invoice), '_get_report_base_filename', return_value=hostile):
+        with patch.object(type(self.invoice), '_get_invoice_report_filename', return_value=f'{hostile}.pdf'):
             result, _render = self._pdf(self.invoice)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertNotIn('Set-Cookie', result.headers)

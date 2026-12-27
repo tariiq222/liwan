@@ -3,6 +3,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { ApiError } from '../../../../../composables/useApi'
+import { visibleSettingsPages } from '../../../../../composables/nav/shellModules'
 import manifest from '../../../../../modules/ai/manifest'
 
 const file = resolve(import.meta.dirname, '../index.vue')
@@ -20,7 +21,7 @@ const RouteTabs = Vue.defineComponent({
 
 const GROUPS = manifest.settings?.groups ?? []
 
-function render({ activeTab = 'agents', tenantForbidden = false } = {}) {
+function render({ activeTab = 'agents', tenantForbidden = false, canUse = true, aiEnabled = true } = {}) {
   const settingsData = tenantForbidden ? null : { revision: 1 }
   const settingsError = tenantForbidden ? new ApiError(403, 'forbidden', 'branch') : null
   const tabItems = GROUPS.map(group => ({ key: `settings-tab-${group.id}`, label: group.labelKey, to: { query: { tab: group.id } }, active: group.id === activeTab }))
@@ -61,7 +62,8 @@ function render({ activeTab = 'agents', tenantForbidden = false } = {}) {
       UButton: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('a', attrs) }),
     },
     globals: {
-      useAccess: () => ({ can: () => true }),
+      useAccess: () => ({ can: (key: string) => key !== 'ai.use' || canUse }),
+      useRuntimeConfig: () => ({ public: { aiEnabled } }),
       useSettingsDomain: () => ({
         title: Vue.computed(() => 'settings.domains.ai.title'),
         description: Vue.computed(() => 'settings.domains.ai.description'),
@@ -101,6 +103,12 @@ describe('the AI settings manifest and page', () => {
     }
   })
 
+  it.each([{ canUse: false }, { aiEnabled: false }])('hides assistant setup and help actions when unavailable: %j', async (options) => {
+    const html = await render(options)
+    expect(html).not.toContain('data-testid="ai-setup-open"')
+    expect(html).not.toContain('data-testid="ai-help-open"')
+  })
+
   it('switches visible tab cleanly to settings while keeping earlier panels mounted', async () => {
     const html = await render({ activeTab: 'settings' })
     expect(html).toContain('data-testid="settings-panel-agents" style="display:none;"')
@@ -115,4 +123,13 @@ describe('the AI settings manifest and page', () => {
     expect(html).not.toContain('data-card="policy"')
     expect(html).toContain('data-testid="forbidden-state"')
   })
+})
+
+
+it('offers knowledge settings only while the tenant can read ai.knowledge', () => {
+  const identity = { capabilities: ['ai.settings.manage'], modules: ['liwan_ai'], platform: { readable_features: ['ai.enabled'], writable_features: ['ai.enabled'] } }
+  const parts = () => visibleSettingsPages(identity).find(entry => entry.page.id === 'ai')?.parts.map(part => part.id)
+  expect(parts()).not.toContain('knowledge')
+  identity.platform.readable_features.push('ai.knowledge')
+  expect(parts()).toContain('knowledge')
 })

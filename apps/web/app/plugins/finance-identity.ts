@@ -1,4 +1,4 @@
-import { createFinanceIdentityGeneration } from '../composables/finance/useFinanceSetup'
+import { createFinanceIdentityGeneration } from '../composables/finance/financeIdentityGeneration'
 
 // Owns the finance observed-identity generation for the lifetime of the Nuxt app, outside any component.
 // Each server request has its own app and so starts at 0; the watcher stops when the render ends (server)

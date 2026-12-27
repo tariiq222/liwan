@@ -34,6 +34,8 @@ const draft = reactive<ChequeDraft>({
   maturityDate: props.cheque?.maturity_date ?? null,
   memo: props.cheque?.memo ?? '',
 })
+const selectedPartner = ref(props.cheque?.partner ?? null)
+const knownPartner = computed(() => selectedPartner.value?.id === draft.partnerId ? selectedPartner.value : null)
 const initial = JSON.stringify(draft)
 const submitted = ref(false)
 const dirty = computed(() => !submitted.value && JSON.stringify(draft) !== initial)
@@ -223,7 +225,7 @@ const setupRefused = computed(() => failure.value instanceof ApiError && failure
           <USelect id="finance-cheque-direction" v-model="draft.paymentType" class="w-full" :items="directionItems" :disabled="!hydrated" />
         </UFormField>
         <UFormField v-if="!settlement" :label="t('financeCheques.form.partner')" name="partnerId" required :error="fieldError('partnerId')">
-          <PartnerPicker id="finance-cheque-partner" v-model="draft.partnerId" :kind="incoming ? 'customer' : 'vendor'" :disabled="!!cheque" :aria-label="t('financeCheques.form.partner')" />
+          <PartnerPicker id="finance-cheque-partner" v-model="draft.partnerId" :kind="incoming ? 'customer' : 'vendor'" :known="knownPartner" :disabled="!!cheque" :aria-label="t('financeCheques.form.partner')" @choose="selectedPartner = $event" />
         </UFormField>
         <UFormField :label="t('financeCheques.form.amount')" name="amount" required :error="amountError">
           <UInput id="finance-cheque-amount" inputmode="decimal" class="w-full tabular-nums" dir="ltr" :model-value="draft.amount" :disabled="!hydrated" @update:model-value="value => { draft.amount = String(value ?? ''); amountTouched = true }" />

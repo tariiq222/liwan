@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { PaymentSettingsUpdateSchema, type PaymentSettings } from '@liwan/contracts'
-import { draftOfSettings, isValidExpiry, refusesExpiry, settingsUpdate } from '../paymentSettings'
+import ar from '../../../i18n/locales/ar/payments.json'
+import en from '../../../i18n/locales/en/payments.json'
+import { draftOfSettings, isValidExpiry, refusesExpiry, settingsErrorKey, settingsUpdate } from '../paymentSettings'
 
 const SAVED: PaymentSettings = { unpaid_order_expiry_minutes: 60, invoice_when_paid: true, refund_policy: 'full', refund_amounts: 'due', system_admin_links: false, statement_portal: true, statement_cards: false, revision: 3 }
 
@@ -38,6 +40,18 @@ describe('settingsUpdate', () => {
 
   it('builds a body the contract accepts', () => {
     expect(PaymentSettingsUpdateSchema.safeParse(settingsUpdate(SAVED, { unpaid_order_expiry_minutes: 90, invoice_when_paid: false, system_admin_links: true, statement_portal: true, statement_cards: false }, true)).success).toBe(true)
+  })
+})
+
+describe('settingsErrorKey', () => {
+  it('words the refusal to stop invoicing a VAT-registered company, in both languages', () => {
+    expect(settingsErrorKey({ status: 422, code: 'invoice_when_paid_required', field: 'invoice_when_paid' })).toBe('payments.orders.errors.invoiceWhenPaidRequired')
+    for (const locale of [ar, en]) expect(locale.payments.orders.errors.invoiceWhenPaidRequired).toBeTruthy()
+  })
+
+  it('leaves every other failure to the API text', () => {
+    expect(settingsErrorKey({ status: 422, code: 'invalid', field: 'invoice_when_paid' })).toBeNull()
+    expect(settingsErrorKey(new Error('offline'))).toBeNull()
   })
 })
 

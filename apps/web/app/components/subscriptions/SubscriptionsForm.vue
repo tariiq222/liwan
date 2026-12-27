@@ -3,7 +3,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import { SubscriptionCycleSchema, type CustomerPick, type Subscription, type SubscriptionCycle } from '@liwan/contracts'
 import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
 import { saveErrorMessage } from '@/utils/formFeedback'
-import { companyDay } from '@/composables/subscriptions/subscriptionsActions'
+import { companyDay } from '@/utils/companyDay'
 import {
   SUBSCRIPTION_ADMIN_NAME_MAX,
   emptySubscriptionDraft,

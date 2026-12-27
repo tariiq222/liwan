@@ -36,6 +36,8 @@ export const sharedJobSchema = z.discriminatedUnion('operation', [
 ])
 export type SharedJob = z.infer<typeof sharedJobSchema>
 
+export const BRANCH_NAME_MAX_LENGTH = 120
+
 /** Commercial reconfiguration has its own receipt protocol; legacy jobs keep
  * their existing reconciliation schema and behavior. */
 export const sharedReconfigureJobSchema = z.strictObject({
@@ -46,7 +48,7 @@ export const sharedReconfigureJobSchema = z.strictObject({
     entitlement: z.strictObject({ modules: sharedPolicySchema.shape.modules,
       features: z.record(z.string(), z.union([z.boolean(), z.number().int().nonnegative(), z.null()])),
       digest, compiler_version: z.union([z.string(), z.number().int()]) }),
-    branches: z.strictObject({ apply: z.array(z.strictObject({ branch_id: z.uuid(), name: z.string().min(1).max(120) })), archive: z.array(z.uuid()), restore: z.array(z.uuid()).optional() }),
+    branches: z.strictObject({ apply: z.array(z.strictObject({ branch_id: z.uuid(), name: z.string().min(1).max(BRANCH_NAME_MAX_LENGTH) })), archive: z.array(z.uuid()), restore: z.array(z.uuid()).optional() }),
     // Commercial subscription expiry written by the control plane; the classification
     // cutoff `valid_until` stays untouched. Optional so older jobs still parse.
     commercial_valid_until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),

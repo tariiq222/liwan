@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { oneLine } from './one-line.js'
 
 // The disposable 24-hour demo: `POST /v1/customer/demo/<action>`, relayed by the web server
 // (docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md).
@@ -18,9 +19,7 @@ const asciiDigits = (text: string) => text.replace(/[\u0660-\u0669\u06f0-\u06f9]
 // What the CRM lead intake refuses in a text, checked before anything is trimmed (`_has_control_character` in
 // odoo-addons/liwan_crm/serializers/intake.py): control characters and lone surrogates; in one line also what breaks or reorders it.
 // A text that passes here and not there is lost after the visitor was told it arrived.
-const FORBIDDEN_IN_LINE = /[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u
 const FORBIDDEN_IN_MESSAGE = /(?![\n\r\t])\p{Cc}|\p{Cs}/u
-const oneLine = z.string().refine(text => !FORBIDDEN_IN_LINE.test(text))
 const multiline = z.string().refine(text => !FORBIDDEN_IN_MESSAGE.test(text))
 /** What demo_effect accepts as a display name: 1 to 120 characters on one line. */
 const displayName = oneLine.trim().min(1).max(120)

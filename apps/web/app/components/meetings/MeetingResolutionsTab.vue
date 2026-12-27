@@ -59,7 +59,7 @@ function childTo(path: string, query = route.query) {
   return recordChildTo(path, query, sourcePaths.value, route.hash)
 }
 
-function resolutionProjection(resolution: Resolution) {
+function resolutionProjection(resolution: Pick<Resolution, 'execution_state' | 'state'>) {
   return resolution.execution_state || resolution.state
 }
 
@@ -243,7 +243,7 @@ async function confirmResolutionAction() {
       <div class="grid min-w-0 flex-1 gap-1.5">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="font-semibold text-highlighted">{{ item.name }}</span>
-          <SharedStatusBadge v-bind="resolutionStateBadgeProps(item.state, t)" />
+          <SharedStatusBadge v-bind="resolutionStateBadgeProps(resolutionProjection(item), t)" />
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           <NuxtLink :to="`/meetings/${item.meeting_id}`" class="inline-flex items-center gap-1 hover:text-highlighted hover:underline">

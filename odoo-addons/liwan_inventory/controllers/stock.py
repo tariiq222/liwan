@@ -7,8 +7,8 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_inventory.models.access_service import STOCK_READ
-from odoo.addons.liwan_inventory.serializers.common import dump_page
+from odoo.addons.liwan_inventory.models.access_service import STOCK_MANAGE, STOCK_READ
+from odoo.addons.liwan_inventory.serializers.common import dump_page, dump_product_ref
 from odoo.addons.liwan_inventory.serializers.move import LIST_ARGS as MOVE_ARGS
 from odoo.addons.liwan_inventory.serializers.move import dump_move, parse_move_filters
 from odoo.addons.liwan_inventory.serializers.parsing import parse_list_args
@@ -26,6 +26,16 @@ def _service():
 
 class InventoryStockController(http.Controller):
     """Stock on hand and the move ledger of the working company."""
+
+    @http.route('/api/v1/inventory/products/pick', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature('inventory.enabled', operation='read')
+    @requires_capability(STOCK_MANAGE)
+    def pick_products(self, **_):
+        args = request.httprequest.args
+        limit, offset = parse_list_args(args, {'q'})
+        products, total = _service()._liwan_product_choices((args.get('q') or '').strip(), limit, offset)
+        return dump_page(products, total, dump_product_ref)
 
     @http.route('/api/v1/inventory/stock', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

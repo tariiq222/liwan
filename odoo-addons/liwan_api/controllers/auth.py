@@ -125,7 +125,7 @@ class AuthController(http.Controller):
             'channels': available,
             'sms_available': gateway._liwan_sms_available(),
             'has_mobile': bool(user.liwan_mobile and user.liwan_mobile_verified_at),
-            'has_email': bool(user.email),
+            'has_email': bool(user._liwan_account_address()),
         }
 
     @http.route('/api/v1/auth/code', type='json2', auth='public', methods=['POST'], readonly=False)
@@ -163,7 +163,7 @@ class AuthController(http.Controller):
             _set_device_cookie(raw)
         # Only a code sign-in is a device the account has not vouched for; the remembered-device route sends nothing.
         request.env['liwan.account.mail']._liwan_send_notice(
-            user.login, user.name, 'new_connection', when=datetime.now(UTC), device=_device_label(),
+            user._liwan_account_address(), user.name, 'new_connection', when=datetime.now(UTC), device=_device_label(),
         )
         return _finish(user, device)
 
