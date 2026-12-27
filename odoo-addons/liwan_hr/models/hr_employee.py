@@ -58,7 +58,8 @@ EMPLOYEE_HISTORY_MODELS = (
 
 class LiwanHrEmployee(models.Model):
     _inherit = 'hr.employee'
-    # The link to an account and what stock keeps in step with that account's contact, where its sign-in code goes.
+    # The link to an account and what stock keeps in step with that account's contact, whose email gets the sign-in codes
+    # of an account whose login is no email address.
     # ``user_id`` is a stored copy of the resource's, so another resource is another account too.
     _liwan_account_fields = frozenset({'user_id', 'resource_id', 'work_contact_id', 'work_email'})
     # Who approves the employee's requests, and the address an account made for the employee later would sign in with,

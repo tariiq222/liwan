@@ -348,7 +348,7 @@
     "odoo-addons/liwan_core/models/res_partner.py": {
       "count": 1,
       "kind": "own_design",
-      "reason": "liwan_core partner write guard: `self.env['res.users'].sudo().with_context(active_test=False)` in `res.partner._liwan_has_account`, which answers only whether any of the partners is the partner of a user, active or archived, in any company, before an addon's write marker may cover them; blocked by odoo-addons/liwan_core/security/liwan_access_rules.xml `rule_access_users_company` (`[('company_id', '=', company_id)]` for group_cap_access_users_read), which hides the users homed in other companies from the protected actor, and by `active_test`, which hides archived users; a missed account would let a marker write the email that sign-in codes are mailed to."
+      "reason": "liwan_core partner write guard: `self.env['res.users'].sudo().with_context(active_test=False)` in `res.partner._liwan_has_account`, which answers only whether any of the partners is the partner of a user, active or archived, in any company, before an addon's write marker may cover them; blocked by odoo-addons/liwan_core/security/liwan_access_rules.xml `rule_access_users_company` (`[('company_id', '=', company_id)]` for group_cap_access_users_read), which hides the users homed in other companies from the protected actor, and by `active_test`, which hides archived users; a missed account would let a marker write the email that the sign-in codes of an account whose login is no email address are mailed to."
     },
     "odoo-addons/liwan_customers/models/customers_settings.py": {
       "count": 1,
