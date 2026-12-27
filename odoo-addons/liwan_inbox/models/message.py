@@ -38,11 +38,11 @@ class LiwanInboxMessage(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)
-    conversation_id = fields.Many2one('liwan.inbox.conversation', required=True, index=True, ondelete='cascade')
+    conversation_id = fields.Many2one('liwan.inbox.conversation', required=True, ondelete='cascade')
     direction = fields.Selection([('in', 'Inbound'), ('out', 'Outbound'), ('note', 'Internal note')], required=True)
     kind = fields.Selection(MESSAGE_KINDS, required=True, default='text')
     # For an outbound file, a caption or, without one, the placeholder `[<kind>]` (see _liwan_caption).
-    body = fields.Text(required=True)
+    body = fields.Text(required=True, index='trigram')  # the list search matches it with ILIKE
     date = fields.Datetime(required=True, default=fields.Datetime.now, index=True)
     author_id = fields.Many2one('res.users', ondelete='set null')
     # Sent by the inbox automation (welcome, away, a rule or the survey): such a message has no author.
@@ -120,6 +120,8 @@ class LiwanInboxMessage(models.Model):
         'A provider message id is stored once.',
     )
     _flow_token_unique = models.UniqueIndex('(flow_token) WHERE flow_token IS NOT NULL', 'A form token is used by one message.')
+    # A thread page is one conversation in `_order`, read in either direction.
+    _liwan_thread_idx = models.Index('(conversation_id, date, id)')
     _liwan_outbound_month_idx = models.Index("(create_date) WHERE direction = 'out' AND external IS NOT TRUE")
 
     @api.constrains('kind', 'catalog_id', 'referred_catalog_id', 'referred_retailer_id')

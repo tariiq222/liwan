@@ -2,9 +2,18 @@
 from datetime import date
 
 from odoo.exceptions import AccessError, UserError
+from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
-from .leave_approval_case import LEAVES, PROCESS, LeaveApprovalCase, next_monday
+from .leave_approval_case import (
+    APPROVE_ONLY,
+    LEAVES,
+    PROCESS,
+    STAGE_MANAGER,
+    STAGE_OFFICERS,
+    LeaveApprovalCase,
+    next_monday,
+)
 from odoo.addons.liwan_approval_service.models.operation_request import (
     OperationExecutionError,
 )
@@ -19,6 +28,7 @@ class TestLeaveApproval(LeaveApprovalCase):
         process = self.process
         self.assertEqual((process.state, process.purpose, process.execution_kind), ('published', 'employee', 'hr_leave'))
         self.assertEqual([step.reviewer_resolver for step in process.step_ids.sorted('sequence')], [APPROVER, OFFICERS])
+        self.assertEqual(process.stage_approval_mode, 'single')
         self.annual._write({'leave_validation_type': 'hr'})
         self.annual.invalidate_recordset()
         post_init_hook(self.env)
@@ -65,14 +75,57 @@ class TestLeaveApproval(LeaveApprovalCase):
         record.invalidate_recordset()
         self.assertEqual((leave.state, record.state), ('validate', 'done'))
 
-    def test_manager_receives_a_review_link_to_hr_without_a_catalog_flag(self):
-        leave = self.file_leave()
-        request = self.approval_request(leave)
-        self.login_as(self.manager_user)
-        response = self.api('GET', '/api/v1/notifications')
-        self.assertEqual(response.status_code, 200, response.text)
-        row = next(item for item in response.json()['items'] if item.get('request_id') == request.id)
-        self.assertEqual(row['href'], f'/hr/leave/{leave.id}')
+    def test_the_settings_button_creates_a_one_approval_process(self):
+        self.archive_process()
+        self.login_as(self.officer)
+        response = self.api('POST', f'{PROCESS}/default', json={})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual((self.process.state, self.process.stage_approval_mode), ('published', 'single'))
+
+    def _approve_cold(self, record, user):
+        """One approval by ``user`` that reads everything again, as a request of its own does."""
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.approve(record, user)
+        self.env.invalidate_all()
+        return record.hr_leave_id.state, record.state
+
+    def test_a_manager_who_is_also_hr_settles_the_leave_with_one_approval(self):
+        self.staff.leave_manager_id = self.officer
+        record = self.approval_request(self.file_leave())
+        self.assertEqual(record.stage_snapshot[0]['reviewer_ids'], [self.officer.id])
+        self.assertEqual(self._approve_cold(record, self.officer), ('validate', 'done'))
+        self.assertEqual(record.execution_count, 1)
+
+    def test_the_editor_can_ask_the_same_person_for_both_stages(self):
+        self.staff.leave_manager_id = self.officer
+        self.login_as(self.officer)
+        response = self.api('PATCH', f'{PROCESS}/editor', json={
+            'process_id': self.process.id, 'revision': self.process.revision, 'name': 'Two stages',
+            'steps': [STAGE_MANAGER, STAGE_OFFICERS], 'stage_approval_mode': 'per_stage',
+        })
+        self.assertEqual((response.status_code, response.json().get('stage_approval_mode')), (200, 'per_stage'), response.text)
+        record = self.approval_request(self.file_leave())
+        self.assertEqual(self._approve_cold(record, self.officer), ('confirm', 'pending'))
+        self.assertEqual(self._approve_cold(record, self.officer), ('validate', 'done'))
+
+    def test_a_manager_who_cannot_settle_for_hr_gives_the_first_approval_only(self):
+        """``hr.leave.approve`` alone cannot run the stock approval, which reads the employee's calendar."""
+        partial = self.custom_user('lao_partial', APPROVE_ONLY)
+        self.staff.leave_manager_id = partial
+        record = self.approval_request(self.file_leave())
+        self.assertEqual(record.stage_approval_mode, 'single')
+        for stage in record.stage_snapshot:
+            self.assertIn(partial.id, stage['reviewer_ids'])
+        self.assertEqual(self._approve_cold(record, partial), ('confirm', 'pending'))
+        with self.assertRaises(OperationExecutionError):
+            self.approve(record, partial)
+        self.assertEqual(self._approve_cold(record, self.officer), ('validate', 'done'))
+        refused = self.approval_request(self.file_leave(weeks=2))
+        self.approve(refused, partial)
+        self.reject(refused, partial)
+        self.env.invalidate_all()
+        self.assertEqual((refused.hr_leave_id.state, refused.state), ('refuse', 'rejected'))
 
     def test_manager_refusal_refuses_the_leave_with_the_comment(self):
         leave = self.file_leave()
@@ -236,9 +289,46 @@ class TestLeaveApproval(LeaveApprovalCase):
         leave = self.file_leave()
         self._assert_manager_stage_skipped(leave)
 
-    def test_a_manager_who_cannot_read_requests_is_skipped(self):
+    def _assert_one_hr_approval(self, weeks=0):
+        record = self._assert_manager_stage_skipped(self.file_leave(weeks=weeks))
+        self.assertEqual(self._approve_cold(record, self.officer), ('validate', 'done'))
+
+    def test_a_manager_without_leave_read_is_skipped(self):
         self.service._liwan_replace_assignments(self.manager_user, [])
-        self._assert_manager_stage_skipped(self.file_leave())
+        self._assert_one_hr_approval()
+        # The engine alone would accept a manager who reads approval requests but no leave.
+        reader = self.env['liwan.access.role'].create({
+            'name_ar': 'قارئ طلبات', 'type': 'custom', 'company_id': self.env.company.id,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', '=', 'operations.requests.read')]).ids)],
+        })
+        self.service._liwan_replace_assignments(self.manager_user, [{'role_id': reader.id, 'company_id': self.env.company.id}])
+        self.assertTrue(self.service._liwan_has_capability(self.manager_user, 'operations.requests.read'))
+        self._assert_one_hr_approval(weeks=2)
+
+    def test_an_inactive_manager_is_skipped(self):
+        self.manager_user.active = False
+        self._assert_one_hr_approval()
+
+    def test_a_manager_of_another_company_is_skipped(self):
+        company = self.env['res.company'].create({'name': 'LAO Away'})
+        outsider = new_test_user(
+            self.env, login='lao_away', password='lao_away_pass_123', name='Away', groups='liwan_core.group_employee',
+            company_id=company.id, company_ids=[Command.set(company.ids)],
+        )
+        self.service.with_company(company)._liwan_replace_assignments(outsider, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': company.id},
+        ])
+        self.staff.leave_manager_id = outsider
+        self._assert_one_hr_approval()
+
+    def test_a_manager_without_the_responsible_group_is_skipped(self):
+        """Stock gives no group of its own to an approver who has it through HR, so it goes with the HR role."""
+        self.staff.leave_manager_id = self.officer_two
+        self.service._liwan_replace_assignments(self.officer_two, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+        ])
+        self.assertFalse(self.officer_two.has_group('hr_holidays.group_hr_holidays_responsible'))
+        self._assert_one_hr_approval()
 
     def test_an_officer_can_refuse_and_the_requester_can_withdraw_after_a_skipped_stage(self):
         self.staff.leave_manager_id = False

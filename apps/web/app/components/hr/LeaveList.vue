@@ -17,12 +17,14 @@ import {
 import { useHrLeaveFormat } from '@/composables/useHrLeaveFormat'
 import { hrLeaveKpiQueries, hrLeaveKpiTiles } from '@/utils/hrKpis'
 import { hrLeaveBadge } from '@/utils/hrLeaveBadge'
+import { hrLeaveDecisionFeedback } from '@/utils/hrLeaveDecisionFeedback'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 
 const props = defineProps<{ personal?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const { t, n } = useI18n()
+const toast = useToast()
 const { period, days } = useHrLeaveFormat()
 const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
@@ -136,12 +138,16 @@ async function decide(leave: HrLeave, kind: HrLeaveDecision, reason?: string) {
   if (!hydrated.value || writing.value) return
   decisionError.value = ''
   try {
-    await decision.mutateAsync({ id: leave.id, decision: kind, state: leave.state, reason, mine: !!props.personal })
+    const updated = await decision.mutateAsync({ id: leave.id, decision: kind, state: leave.state, reason, mine: !!props.personal })
     cancelling.value = null
     refusing.value = null
+    if (kind === 'approve' || kind === 'refuse') {
+      const feedbackKey = hrLeaveDecisionFeedback(updated.state)
+      if (feedbackKey) toast.add({ title: t(feedbackKey), color: 'success' })
+    }
   } catch (cause) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 ? t('hr.leave.cancellationConflict') : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) { cancelling.value = null; refusing.value = null; await requests.refetch() }
+    if (cause instanceof ApiError && (cause.status === 409 || cause.status === 403)) { cancelling.value = null; refusing.value = null; await requests.refetch() }
   }
 }
 

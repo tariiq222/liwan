@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 from unittest import SkipTest
 
+from odoo.fields import Command
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_hr.models.leave_approval_constants import (
@@ -64,6 +65,19 @@ class LeaveApprovalCase(LiwanHrCase):
         cls.service._liwan_replace_assignments(user, [{'role_id': cls.env.ref(role).id, 'company_id': cls.env.company.id} for role in roles])
         return user
 
+    def custom_user(self, login, keys):
+        """An employee account that also holds a custom role of ``keys``."""
+        role = self.env['liwan.access.role'].create({
+            'name_ar': login, 'type': 'custom', 'company_id': self.env.company.id,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', keys)]).ids)],
+        })
+        user = self._user(login, login, ['liwan_core.role_employee'])
+        self.service._liwan_replace_assignments(user, [
+            {'role_id': role_id, 'company_id': self.env.company.id}
+            for role_id in (self.env.ref('liwan_core.role_employee').id, role.id)
+        ])
+        return user
+
     @property
     def process(self):
         return self.env['liwan.operation.process']._hr_leave_governing_process(self.env.company)
@@ -98,12 +112,13 @@ class LeaveApprovalCase(LiwanHrCase):
         process = self.process.with_user(self.ops_admin)
         process.action_archive(process.revision)
 
-    def publish_process(self, steps, name='Custom leave approval', purpose='employee'):
+    def publish_process(self, steps, name='Custom leave approval', purpose='employee', mode=None):
         process = self.env['liwan.operation.process'].with_user(self.ops_admin).create({'name': name})
-        process.action_configure(0, name, '', KIND, steps, purpose=purpose)
+        process.action_configure(0, name, '', KIND, steps, purpose=purpose, stage_approval_mode=mode)
         process.action_publish(process.revision)
         return process
 
 
+APPROVE_ONLY = ('hr.leave.approve', 'hr.leave.read', 'hr.employees.read')
 STAGE_MANAGER = {'name': 'Direct manager', 'reviewer_ids': [], 'resolver': APPROVER}
 STAGE_OFFICERS = {'name': 'HR', 'reviewer_ids': [], 'resolver': OFFICERS}

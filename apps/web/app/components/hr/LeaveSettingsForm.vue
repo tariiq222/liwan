@@ -5,13 +5,19 @@ import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSetti
 
 // The company policies for cancelling an approved leave and for who approves a request, one card each. A card saves
 // its own field with the newest revision the page knows: a save after someone else's answers 409, keeps the draft and
-// locks the card until the current policy is reloaded.
+// locks the card until the current policy is reloaded. A published leave approval process overrides the approval
+// mode, so that card says so; the query is the one the settings page already runs for its stages card.
 const props = defineProps<{ settings: HrLeaveSettings; canEdit: boolean; reloadSettings: () => Promise<HrLeaveSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const editable = computed(() => props.canEdit && !supportLocked.value)
 const { mutateAsync: saveSettings } = useSaveHrLeaveSettings()
+const { data: approval } = useHrLeaveApprovalProcess(() => props.canEdit)
+const published = computed(() => Boolean(approval.value?.process))
+const editProcessActions = computed(() => approval.value?.href
+  ? [{ label: t('hr.leaveSettings.editProcess'), to: approval.value.href, color: 'neutral' as const, variant: 'link' as const }]
+  : [])
 
 type Draft = { cancellation_policy: HrLeaveSettings['cancellation_policy'] }
 const { draft, state, save, revert, reload } = useSettingsForm<HrLeaveSettings, Draft>({
@@ -55,9 +61,12 @@ async function submitApproval() {
       <SharedOptionCards v-model="draft.cancellation_policy" :options="options" :label="t('hr.leaveSettings.reference')" :disabled="locked" />
     </SharedSettingRow>
   </SharedSettingsCard>
-  <SharedSettingsCard id="leave-approval-mode" v-bind="approvalState" :title="t('hr.leaveSettings.approvalTitle')" :description="supportReason ?? t('hr.leaveSettings.approvalHint')" :can-edit="editable" @save="submitApproval" @revert="revertApproval" @reload="reloadApproval">
+  <SharedSettingsCard id="leave-approval-mode" v-bind="approvalState" :title="t('hr.leaveSettings.approvalTitle')" :description="supportReason ?? (published ? undefined : t('hr.leaveSettings.approvalHint'))" :can-edit="editable" @save="submitApproval" @revert="revertApproval" @reload="reloadApproval">
     <SharedSettingRow id="leave-approval-path" stacked :label="t('hr.leaveSettings.approvalReference')">
-      <SharedOptionCards v-model="approvalDraft.approval_mode" :options="approvalOptions" :label="t('hr.leaveSettings.approvalReference')" :disabled="approvalLocked" />
+      <div class="grid gap-3">
+        <UAlert v-if="published" color="info" variant="subtle" icon="i-lucide-info" :description="t('hr.leaveSettings.publishedProcess')" :actions="editProcessActions" data-testid="hr-leave-approval-overridden" />
+        <SharedOptionCards v-model="approvalDraft.approval_mode" :options="approvalOptions" :label="t('hr.leaveSettings.approvalReference')" :disabled="approvalLocked" />
+      </div>
     </SharedSettingRow>
   </SharedSettingsCard>
 </template>
