@@ -296,6 +296,11 @@ class SaleOrder(models.Model):
             return None
         return super()._send_order_confirmation_mail()
 
+    def _create_upsell_activity(self):
+        """Only the salesperson of an order is told that more was delivered than ordered. For an order without one, stock
+        gives the activity to the employee responsible for the customer, which also makes them a follower of the order."""
+        return super(SaleOrder, self.filtered('user_id'))._create_upsell_activity()
+
     def _action_cancel(self):
         """A cancelled order owes no invoice, and its receipts stop waiting for one, unless it keeps money that has none."""
         result = super()._action_cancel()
