@@ -25,7 +25,7 @@ const { configured } = useHelpdeskRequest()
         test-id="help-ask-assistant" @select="assistant.openWithPrompt()"
       />
       <SharedSettingsNavRow
-        v-if="configured" to="/account/feedback"
+        v-if="configured" :to="{ path: '/account/feedback', query: { returnTo: '/help' } }"
         :label="t('help.support.title')" :summary="t('help.support.summary')" icon="i-lucide-life-buoy"
         test-id="help-support-request"
       />

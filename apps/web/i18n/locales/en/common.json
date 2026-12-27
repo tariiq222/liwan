@@ -236,7 +236,7 @@
       "security": "Security & password",
       "label": "User menu",
       "accountServices": "My account & services",
-      "feedback": "Feedback or problem",
+      "feedback": "Support request",
       "appearance": "Appearance",
       "light": "Light",
       "dark": "Dark"
@@ -390,7 +390,7 @@
   },
   "account": {
     "feedback": {
-      "title": "Send feedback or report a problem",
+      "title": "Support request",
       "description": "Tell us what you noticed or what went wrong. You get a number to follow the request.",
       "type": "Type",
       "types": { "feedback": "Feedback", "issue": "Problem" },

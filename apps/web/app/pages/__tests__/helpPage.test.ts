@@ -65,7 +65,7 @@ describe('help page', () => {
   })
 
   it('links the support request to the feedback page', () => {
-    expect(mountPage().entry('help-support-request')!.props.to).toBe('/account/feedback')
+    expect(mountPage().entry('help-support-request')!.props.to).toEqual({ path: '/account/feedback', query: { returnTo: '/help' } })
   })
 
   it('leaves the support request out without a desk', () => {
