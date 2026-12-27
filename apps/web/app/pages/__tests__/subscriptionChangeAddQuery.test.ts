@@ -69,11 +69,12 @@ const subscriberFixture = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-type PageState = Record<string, Vue.Ref> & { runPreview: () => Promise<void> }
+type PageState = Record<string, Vue.Ref> & { runPreview: () => Promise<void>; accept: () => Promise<void> }
+type PageApi = Record<'preview' | 'quote' | 'accept', ReturnType<typeof vi.fn>>
 type ChangePageOptions = {
   sub: Record<string, unknown> | null; add?: string; capabilities?: string[]; rootCompany?: boolean; onboardingAvailable?: boolean
   /** Works the mounted page before it is rendered and stopped. */
-  act?: (state: PageState, api: { preview: ReturnType<typeof vi.fn> }) => Promise<void>
+  act?: (state: PageState, api: PageApi) => Promise<void>
 }
 async function mountChangePage(options: ChangePageOptions = { sub: null }) {
   const capabilities = options.capabilities ?? ['subscription.read', 'subscription.manage', 'billing.read']
@@ -263,4 +264,78 @@ it('drops a price answered during the debounce, which priced the quantities befo
     expect(state.quote!.value).toEqual({ id: 'current-quantities' })
     expect(state.previewPending!.value).toBe(false)
   } })
+})
+
+describe('Continue orders only the total on the screen', () => {
+  const priced = (id: string, minor: number) => ({ id, bundle_revision_ids: [], lines: [], due_now: sar(minor), next_renewal: sar(minor), expires_at: '2099-01-01T00:00:00.000Z' })
+  const order = { order: { id: 'order-1', payment_state: 'awaiting_payment' } }
+  /** Shows `total`, presses Continue, and leaves the persisted quote unanswered. */
+  async function pressContinue(state: PageState, api: PageApi, total: number) {
+    let answer!: { resolve: (quote: unknown) => void; reject: (cause: unknown) => void }
+    api.preview.mockResolvedValue(priced('shown', total)); api.accept.mockResolvedValue(order)
+    api.quote.mockImplementation(() => new Promise((resolve, reject) => { answer = { resolve, reject } }))
+    await state.runPreview()
+    const pressed = state.accept()
+    return { pressed, answer }
+  }
+  const edit = async (state: PageState) => { state.users!.value += 1; await Vue.nextTick() }
+
+  it.each([['at another price', 90000], ['at the price it had', 50000]])('places no order when the form is edited before the quote answers %s', async (_case, minor) => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      await edit(state)
+      answer.resolve(priced('earlier-selection', minor)); await pressed
+      expect(api.accept).not.toHaveBeenCalled()
+      expect([state.quote!.value, state.notice!.value, state.busy!.value]).toEqual([null, null, false])
+    } })
+  })
+  it('keeps the newer total when the quote of the earlier selection answers with a changed price', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      await edit(state)
+      api.preview.mockResolvedValue(priced('newer-selection', 60000)); await state.runPreview()
+      answer.resolve(priced('earlier-selection', 90000)); await pressed
+      expect(state.quote!.value).toMatchObject({ id: 'newer-selection' })
+      expect(state.notice!.value).toBeNull()
+      expect(api.accept).not.toHaveBeenCalled()
+    } })
+  })
+  it('does not show the refusal of an earlier selection on the edited form', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      await edit(state)
+      answer.reject({ statusCode: 422, data: { code: 'storage_step_invalid' } }); await pressed
+      expect(state.notice!.value).toBeNull()
+    } })
+  })
+  it('shows a changed price first, and orders it only when Continue is pressed on it', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const first = await pressContinue(state, api, 50000)
+      first.answer.resolve(priced('changed', 90000)); await first.pressed
+      expect(state.notice!.value).toBe('changed')
+      expect(state.quote!.value).toMatchObject({ id: 'changed' })
+      expect(api.accept).not.toHaveBeenCalled()
+      api.quote.mockResolvedValue(priced('confirmed', 90000))
+      await state.accept()
+      expect(api.accept).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({ quote_id: 'confirmed' }))
+    } })
+  })
+  it('orders nothing while no total is shown', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      await state.accept()
+      expect(api.quote).not.toHaveBeenCalled(); expect(api.accept).not.toHaveBeenCalled()
+    } })
+  })
+  it('still reports a failed order after an edit', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      let fail!: (cause: unknown) => void
+      api.accept.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject }))
+      answer.resolve(priced('same', 50000))
+      await vi.waitFor(() => expect(api.accept).toHaveBeenCalled())
+      await edit(state)
+      fail({ statusCode: 503 }); await pressed
+      expect(state.notice!.value).toBe('failed')
+    } })
+  })
 })

@@ -161,23 +161,29 @@ watch([planId, bundleIds, cadenceKey, users, storageMb, extra, onboarding], sche
 onMounted(() => void runPreview()); onBeforeUnmount(() => { previewTickets.cancel(); if (timer) clearTimeout(timer) })
 function retryPreview() { notice.value = null; void runPreview() }
 async function accept() {
-  const value = body.value; const sub = data.value?.sub
-  if (!hydrated.value || busy.value || !value || overCap.value || orderBlocked.value) return
-  if (quote.value && QUOTE_IS_EXPIRED(quote.value)) { notice.value = 'expired'; void runPreview(); return }
+  const value = body.value; const sub = data.value?.sub; const shown = quote.value
+  if (!hydrated.value || busy.value || previewPending.value || !value || !shown || overCap.value || orderBlocked.value) return
+  if (QUOTE_IS_EXPIRED(shown)) { notice.value = 'expired'; void runPreview(); return }
+  // An edit while the quote is asked for cancels the ticket: the customer no longer sees that selection or its total, so it is not ordered.
+  const ticket = previewTickets.next(); let ordering = false
   busy.value = true; notice.value = null
   try {
     // Persist the accepted quote now, not on every keystroke, and refuse a silent price change.
     const fresh = await api.quote(value)
-    if (quote.value && !sameQuoteEconomics(fresh, quote.value)) {
+    if (!previewTickets.isCurrent(ticket)) return
+    if (!sameQuoteEconomics(fresh, shown)) {
       quote.value = fresh; notice.value = 'changed'; return
     }
     const action = safeIdemAction('change', sub?.id ?? '', sub?.revision ?? 0, JSON.stringify(value))
+    ordering = true
     const { order } = await api.accept(action, { quote_id: fresh.id, expected_subscription_revision: sub?.revision ?? 0 })
     redirecting.value = true
     api.done(action)
     // An unpaid order is paid on its own page, which opens the card form; a paid or free one goes straight to its status.
     await navigateTo(order.payment_state === 'awaiting_payment' ? payPath(order.id) : { path: '/subscription/status', query: { order: order.id } })
   } catch (cause: any) {
+    // A refused quote of an earlier selection says nothing about the form now; a failed order is always reported.
+    if (!ordering && !previewTickets.isCurrent(ticket)) return
     redirecting.value = false
     const key = refusalKey(refusalCode(cause))
     if (key) { refusal.value = key; notice.value = 'refused' }
