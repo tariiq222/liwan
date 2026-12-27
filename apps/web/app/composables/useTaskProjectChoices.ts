@@ -27,7 +27,12 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
   const suggestions = useInfiniteQuery({
     queryKey: computed(() => [...projectKeys.minimal, 'task-filter', term.value] as const),
     enabled: active,
-    queryFn: ({ queryKey, pageParam, signal }) => fetchProjectOptions($api, queryKey[3], pageParam, signal),
+    queryFn: async ({ queryKey, pageParam, signal }) => {
+      const page = await fetchProjectOptions($api, queryKey[3], pageParam, signal)
+      // Authority belongs to this response's rows, not the infinite query's latest update.
+      return { ...page, readAt: Date.now(), denials: Object.fromEntries(page.items.map(project =>
+        [project.id, client.getQueryState(projectKeys.detail(project.id))?.errorUpdateCount ?? 0])) }
+    },
     initialPageParam: 0,
     getNextPageParam: (last, pages) => last.hasMore ? pages.length * PROJECT_OPTIONS_PAGE : undefined,
     staleTime: 5 * 60 * 1000,
@@ -71,16 +76,24 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
   function rememberAuthority(project: ProjectRef, updatedAt: number) {
     return { project, updatedAt, denials: client.getQueryState(projectKeys.detail(project.id))?.errorUpdateCount ?? 0 }
   }
+  function choiceAuthority(value: number | undefined) {
+    if (!allowed.value || pendingSearch.value) return undefined
+    const pages = suggestions.data.value?.pages ?? []
+    for (let index = pages.length - 1; index >= 0; index--) {
+      const page = pages[index]!
+      const project = page.items.find(item => item.id === value)
+      if (project) return { project, updatedAt: page.readAt, denials: page.denials[project.id] ?? 0 }
+    }
+    return undefined
+  }
   watch([id, projects, selectedQuery.data, suggestions.dataUpdatedAt, selectedQuery.dataUpdatedAt], () => {
     let next = known.value?.project.id === id.value ? known.value : undefined
     const detail = selectedQuery.data.value
     if (!selectedQuery.error.value && detail && detail.id === id.value && (!next || selectedQuery.dataUpdatedAt.value >= next.updatedAt)) {
       next = rememberAuthority(detail, selectedQuery.dataUpdatedAt.value)
     }
-    const choice = projects.value.find(project => project.id === id.value)
-    if (choice && (!next || suggestions.dataUpdatedAt.value >= next.updatedAt)) {
-      next = rememberAuthority(choice, suggestions.dataUpdatedAt.value)
-    }
+    const choice = choiceAuthority(id.value)
+    if (choice && (!next || choice.updatedAt >= next.updatedAt)) next = choice
     known.value = next
   }, { immediate: true, flush: 'sync' })
   const selectionError = computed(() => {
@@ -97,8 +110,7 @@ export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open
   })
   function remember(value: number | undefined) {
     recheckSelection.value = false
-    const project = projects.value.find(project => project.id === value)
-    known.value = project ? rememberAuthority(project, suggestions.dataUpdatedAt.value) : undefined
+    known.value = choiceAuthority(value)
   }
   return { search, suggestions, selectedQuery, selectionError, selected, items, pendingSearch, remember }
 }

@@ -463,4 +463,28 @@ describe('TaskToolbar bounded project choices', () => {
     } finally { toolbar.close(); clock.mockRestore() }
   })
 
+  it.each([403, 404])('does not promote an old selected row when another page arrives after a newer %i refusal', async status => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1700000000000)
+    let refuse: ((error: unknown) => void) | undefined
+    const all = [{ id: 1001, name: 'اسم قديم' }, ...Array.from({ length: 40 }, (_, index) => ({ id: index + 1, name: `مشروع ${index + 1}` }))]
+    const toolbar = mountToolbar({ projectId: 1001, respond: ({ path, query }) => path.endsWith('/1001')
+      ? new Promise((_, reject) => { refuse = reject })
+      : Promise.resolve(query?.q ? [{ id: 1001, name: 'اسم مسموح حديث' }] : all.slice(query?.offset ?? 0, (query?.offset ?? 0) + 21)) })
+    try {
+      await openChoices(toolbar)
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'اسم قديم' })
+      refuse?.(new ApiError(status, 'forbidden', 'forbidden')); await settle()
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'tasks.filters.projectLabel' })
+      const more = findNode(toolbar.root, node => node.props['data-testid'] === 'task-project-more')!
+      ;(more.props.onClick as () => void)(); await settle()
+      expect(toolbar.calls.filter(call => call.path === '/api/v1/projects')).toHaveLength(2)
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'tasks.filters.projectLabel' })
+      expect(!!findNode(toolbar.root, node => node.props.label === 'اسم قديم' && !!node.props.onRemove)).toBe(false)
+      // A later response that actually includes this project can grant its name again.
+      ;(projectControl(toolbar.root).props['onUpdate:searchTerm'] as (q: string) => void)('حديث')
+      await new Promise(resolve => setTimeout(resolve, 280)); await settle()
+      expect(projectControl(toolbar.root).props.items).toContainEqual({ value: '1001', label: 'اسم مسموح حديث' })
+    } finally { toolbar.close(); clock.mockRestore() }
+  })
+
 })
