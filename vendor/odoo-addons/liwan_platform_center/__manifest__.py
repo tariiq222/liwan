@@ -6,9 +6,9 @@
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
-    # liwan_api: api_handler, the route gates and LiwanApiCase. The vendor layer is the top of the dependency order
-    # (R4): it depends on the foundation and nothing depends on it. Customer images never carry it.
-    'depends': ['liwan_api'],
+    # liwan_api: api_handler, the route gates and LiwanApiCase. liwan_subscriptions: the hook on the modules of a line.
+    # The vendor layer is the top of the dependency order (R4): nothing depends on it. Customer images never carry it.
+    'depends': ['liwan_api', 'liwan_subscriptions'],
     'data': [
         'security/platform_center_capability_groups.xml',
         'data/platform_center_access_permissions.xml',

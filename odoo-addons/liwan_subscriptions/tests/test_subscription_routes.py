@@ -209,6 +209,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.assertEqual(self.call(self.manager, 'POST', SUBSCRIPTIONS, missing, expect=422)['field'], 'customer_id')
 
     def test_the_options_of_a_line_are_checked(self):
+        self.refuse_modules()
         before = self.subscription.revision
         for options in (
             None, 'hr.payroll', {}, 7, ['hr.payroll', 7], [None], [''], [' hr.payroll'], ['hr.payroll '], ['k' * 65],

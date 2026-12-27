@@ -201,6 +201,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.assertEqual(len(calls), 1)
 
     def test_modules_are_refused_without_an_extension_and_nothing_is_saved(self):
+        self.refuse_modules()
         before = self.state()
         specs = self.specs(crm={'quantity': 9}, desk={'options': [PAYROLL]})
         self.refused(lambda: self.set_lines(specs), 422, 'invalid', field='lines')
