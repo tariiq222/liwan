@@ -4,6 +4,7 @@ import * as Vue from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import * as invoiceDocument from '@liwan/commercial-ui/app/utils/invoiceDocument'
+import * as routeListFilters from '../../composables/useRouteListFilters'
 import * as subscription from '../subscription'
 import { bankTransferOutcome, invoiceDueOn, invoiceWantsTransfer, refusalKey, transferClaimState, transferNotice } from '../subscription'
 
@@ -72,7 +73,7 @@ const invoice = {
   subtotal: { currency: 'SAR', exponent: 2, minor: 9900 }, tax: { currency: 'SAR', exponent: 2, minor: 0 }, total: { currency: 'SAR', exponent: 2, minor: 9900 },
 }
 
-async function renderPage(bankTransfer: () => Promise<unknown>, payload: Record<string, unknown>, reuse: boolean) {
+async function renderPage(bankTransfer: () => Promise<unknown>, payload: Record<string, unknown>, reuse: boolean, returnTo?: string) {
   const api = { invoice: vi.fn(async () => invoice), bankTransfer: vi.fn(bankTransfer) }
   const asyncData = async (key: string | (() => string), fetcher: () => Promise<unknown>) => {
     const name = typeof key === 'function' ? key() : key
@@ -81,10 +82,10 @@ async function renderPage(bankTransfer: () => Promise<unknown>, payload: Record<
   }
   const component = loadShared(page, {
     messages: { 'subscription.bankTransfer.error': 'transfer failed', 'subscription.bankTransfer.unavailable': 'transfer unavailable' },
-    globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' } }), definePageMeta: () => {} },
+    globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' }, query: { returnTo } }), definePageMeta: () => {} },
     modules: {
       '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true, vendorSupport: Vue.ref(false) }) },
-      '@/utils/subscription': subscription,
+      '@/utils/subscription': subscription, '@/composables/useRouteListFilters': routeListFilters,
       '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument,
     },
   })
@@ -145,8 +146,8 @@ describe('the customer claim on the invoice page', () => {
     const render = async (can: boolean) => {
       const api = { invoice: vi.fn(async () => invoice), bankTransfer: vi.fn(async () => ({ ...instructions, claim })), claimBankTransfer: vi.fn() }
       const asyncData = async (key: string | (() => string), fetcher: () => Promise<unknown>) => ({ data: Vue.ref(await fetcher()), error: Vue.ref(undefined), pending: Vue.ref(false), refresh: () => {} })
-      const component = loadShared(page, { messages, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' } }), definePageMeta: () => {} },
-        modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: (capability: string) => capability === 'billing.read' || can, vendorSupport: Vue.ref(false) }) }, '@/utils/subscription': subscription, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
+      const component = loadShared(page, { messages, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' }, query: {} }), definePageMeta: () => {} },
+        modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: (capability: string) => capability === 'billing.read' || can, vendorSupport: Vue.ref(false) }) }, '@/utils/subscription': subscription, '@/composables/useRouteListFilters': routeListFilters, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
       const slotted = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
       const app = Vue.createSSRApp(component)
       app.config.warnHandler = () => {}
@@ -167,8 +168,8 @@ describe('a transfer recorded with a receipt, and the due date a rejection moves
   async function render(answer: Record<string, unknown>, invoiceOverride: Record<string, unknown> = {}) {
     const api = { invoice: vi.fn(async () => ({ ...invoice, ...invoiceOverride })), bankTransfer: vi.fn(async () => ({ ...instructions, claim: null, transfer_under_review: false, ...answer })), claimBankTransfer: vi.fn() }
     const asyncData = async (_key: string | (() => string), fetcher: () => Promise<unknown>) => ({ data: Vue.ref(await fetcher()), error: Vue.ref(undefined), pending: Vue.ref(false), refresh: () => {} })
-    const component = loadShared(page, { messages: { 'subscription.bankTransfer.review.title': 'review title', 'subscription.invoices.dueBy': 'pay by {date}' }, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' } }), definePageMeta: () => {} },
-      modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true, vendorSupport: Vue.ref(false) }) }, '@/utils/subscription': subscription, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
+    const component = loadShared(page, { messages: { 'subscription.bankTransfer.review.title': 'review title', 'subscription.invoices.dueBy': 'pay by {date}' }, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' }, query: {} }), definePageMeta: () => {} },
+      modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true, vendorSupport: Vue.ref(false) }) }, '@/utils/subscription': subscription, '@/composables/useRouteListFilters': routeListFilters, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
     const slotted = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
     const app = Vue.createSSRApp(component)
     app.config.warnHandler = () => {}
@@ -212,5 +213,14 @@ describe('a transfer recorded with a receipt, and the due date a rejection moves
     // While a recorded transfer waits for finance there is nothing to pay by a date.
     expect(await render({ transfer_under_review: true }, { due_at: '2026-12-21T22:30:00.000Z' })).not.toContain('data-testid="invoice-due"')
     expect(await render({}, { due_at: null })).not.toContain('data-testid="invoice-due"')
+  })
+})
+
+describe('the way back from an invoice', () => {
+  it('is the list page it was opened from, and the list itself for any other address', async () => {
+    const back = async (returnTo?: string) => /back-to="([^"]*)"/.exec((await renderPage(async () => instructions, {}, false, returnTo)).html)?.[1]
+    expect(await back('/subscription/invoices?page=2')).toBe('/subscription/invoices?page=2')
+    expect(await back()).toBe('/subscription/invoices')
+    for (const foreign of ['//external.test', 'https://external.test/subscription/invoices', '/settings']) expect(await back(foreign)).toBe('/subscription/invoices')
   })
 })

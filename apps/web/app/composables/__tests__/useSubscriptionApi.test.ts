@@ -39,6 +39,13 @@ const refusal = (status: number, code: string) => ({ statusCode: status, data: {
 const csrfHeaders = (transport: { mock: { calls: Array<[string, Headers]> } }) => transport.mock.calls.map(([, init]) => init.headers?.['x-liwan-csrf'])
 
 describe('useSubscriptionApi', () => {
+  it('asks for one page of the invoices', async () => {
+    const transport = vi.fn(async () => ({ items: [], total: 80 }))
+    vi.stubGlobal('useRequestFetch', () => transport)
+    expect(await useSubscriptionApi().invoices({ page: 2, limit: 50 })).toEqual({ items: [], total: 80 })
+    expect(transport).toHaveBeenCalledWith('/api/commercial/v1/invoices', expect.objectContaining({ method: 'GET', query: { page: 2, limit: 50 } }))
+  })
+
   it('reads the subscription through the page request on the server, so the release pin reaches the BFF', async () => {
     const transport = vi.fn(async (_path: string, _init: { headers: Record<string, string> }) => ({ state: 'ready' }))
     const useCookie = vi.fn()
