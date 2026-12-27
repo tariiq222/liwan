@@ -2,8 +2,10 @@
 """The bell rows a tenant's AI settings managers get: once a month per message limit when usage reaches 80% of it, and per
 granted balance total when the prepaid balance falls below 20% of it and again when it can no longer pay a run.
 
-No sudo: a limit warning is delivered in the environment of the message that crossed the threshold, and the balance warnings by
-a cron as the superuser, because the recorder that deducts the charges holds one capability and cannot read the managers. A row
+One lookup is elevated: the users who may be managers, because a record rule hides the users of the root company from a branch
+sender who reads users. Everything after it runs unelevated: who still manages the tenant's settings is judged, and a limit
+warning is delivered, in the environment of the message that crossed the threshold. The balance warnings are delivered by a cron
+as the superuser, because the recorder that deducts the charges holds one capability and cannot deliver to the managers. A row
 shows only to a user who still holds ``ai.settings.manage`` in the tenant's root company, from whichever company they work in.
 """
 from odoo import api, fields, models
@@ -116,9 +118,14 @@ class LiwanAiLimitAudit(models.Model):
     @api.model
     def _liwan_deliver_warnings(self, reached, period=None):
         """One bell row per manager of the tenant (never vendor support) for each of ``reached``, once per ``period``
-        (default: this month) and manager."""
+        (default: this month) and manager.
+
+        The candidates are found elevated, since `rule_access_users_company` shows a sender who holds ``access.users.read`` only
+        the users homed in the working company. Their capability is judged in the caller's environment, and only their contacts
+        go on to the delivery.
+        """
         access = self.env['liwan.access.service']
-        managers = self.env.ref('liwan_ai.group_cap_ai_settings_manage').user_ids.filtered(
+        managers = self.env.ref('liwan_ai.group_cap_ai_settings_manage').sudo().user_ids.filtered(
             lambda user: user.active and not access._liwan_is_vendor_support(user)
             and self._liwan_manages_tenant_ai(user),
         )
@@ -128,7 +135,7 @@ class LiwanAiLimitAudit(models.Model):
         for name in reached:
             for user in managers:
                 notify._liwan_deliver(
-                    SETTINGS_MODEL, settings.id, KIND, user.partner_id, BODIES[name],
+                    SETTINGS_MODEL, settings.id, KIND, user.partner_id.with_env(self.env), BODIES[name],
                     key=f'{KIND}:{name}:{period}:{user.id}',
                 )
 
@@ -140,8 +147,8 @@ class LiwanAiLimitUsage(models.Model):
     def _liwan_cron_warn_balance(self):
         """Warn once when the balance falls below 20% of the granted total, and once when it can no longer pay a run.
 
-        A cron runs it, because the usage recorder that deducts the charges cannot read the managers it would tell (it holds one
-        capability and nothing else) and nothing here may be elevated. Each warning is keyed by the granted total it was judged
+        A cron runs it, because the usage recorder that deducts the charges cannot deliver to the managers it would tell (it holds
+        one capability and nothing else) and the delivery may not be elevated. Each warning is keyed by the granted total it was judged
         against, so a top-up (a larger total) arms both again; running it again changes nothing until the balance crosses a
         threshold. A tenant without a balance never warns. "Empty" is judged against ``RUN_RESERVE``, the amount every new paid run
         must find (``liwan.ai.balance._liwan_ai_blocked``), and only once the free allowance cannot cover it either: a balance

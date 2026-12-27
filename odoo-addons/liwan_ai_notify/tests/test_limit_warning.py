@@ -257,6 +257,17 @@ class TestAiLimitWarningFromABranch(LimitWarningCase):
         ]))
 
     def test_a_message_from_a_branch_warns_the_root_managers_alone(self):
+        self._assert_a_message_warns_the_root_managers()
+
+    def test_a_branch_sender_who_reads_users_still_warns_the_root_managers(self):
+        # `rule_access_users_company` hides the users homed in the root company from this sender. The message goes over HTTP:
+        # a call in this process could reuse the group's users cached by the fixtures and pass by accident.
+        self.sender = self._member(
+            'ai_warn_reader', self.branch, self.branch, 'ai.use', 'access.users.read', 'access.roles.read',
+        )
+        self._assert_a_message_warns_the_root_managers()
+
+    def _assert_a_message_warns_the_root_managers(self):
         self._set_feature('ai.messages.monthly', 1)
         self.authenticate(self.sender.login, f'{self.sender.login}_pass_123')
         response = self.api('POST', '/api/v1/ai/audit', MESSAGE)
