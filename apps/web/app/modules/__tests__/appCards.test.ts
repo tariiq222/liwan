@@ -26,9 +26,8 @@ describe('manifest app cards', () => {
     for (const id of ['crm', 'inbox', 'pmo', 'hr', 'finance', 'appointments']) expect(planOf(id), id).toBe('addon')
   })
 
-  it('declares at most two figures per card, with unique query keys and captions in both locales', () => {
+  it('declares at most two figures per card, with captions in both locales', () => {
     for (const manifest of withRail) expect(manifest.appCard!.figures?.length ?? 0, manifest.id).toBeLessThanOrEqual(2)
-    expect(new Set(figures.map(item => JSON.stringify(item.queryKey))).size).toBe(figures.length)
     for (const item of figures) {
       expect(lookup(locale('ar'), item.labelKey), item.labelKey).toEqual(expect.any(String))
       expect(lookup(locale('en'), item.labelKey), item.labelKey).toEqual(expect.any(String))
@@ -56,7 +55,7 @@ describe('manifest app cards', () => {
       asked.push({ url, query: options.query })
       return options.schema.parse(responses[url])
     }) as unknown as AppSearchApi
-    const values = await Promise.all(figures.map(async item => [item.labelKey, await item.load(api)] as const))
+    const values = await Promise.all(figures.map(async item => [item.labelKey, item.select(await item.load(api))] as const))
     expect(Object.fromEntries(values)).toEqual({
       'launcher.figures.tasks.open': 5, 'launcher.figures.tasks.overdue': 2,
       'launcher.figures.crm.due': 6, 'launcher.figures.crm.today': 3,
