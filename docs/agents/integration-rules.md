@@ -365,11 +365,18 @@ head. A commit that is no longer the head and has no complete run is not release
 an older `main` push run while another one is queued or in progress: it joins the same concurrency group and cancels that
 run, and a cancelled head run can open a `ci-red` alert.
 
-Before a release reaches an environment (before pushing the tag, which starts staging, and before the production job is
-started), confirm on that environment's control plane that no workspace reserved under an earlier catalog version has
-unfinished provisioning (not started, queued, running or waiting for intervention). The catalog file is edited in place, so
-after the release such a job fails with `catalog_source_unavailable` (shared) or `catalog_source_changed` (dedicated). A
-release whose catalog file is byte-identical to the served one needs no check.
+A release that changes the catalog file's bytes needs this check on each environment's control plane, before it reaches
+that environment (before pushing the tag, which starts staging, and before the production job is started):
+
+- no workspace reserved under an earlier catalog version has unfinished provisioning, listed by
+  `SELECT o.request_id, t.catalog_version, o.stage FROM shared_onboardings o JOIN tenants t ON t.id = o.control_tenant_id WHERE o.stage <> 'active';`;
+- no paid order still waits for its workspace, and no open new-subscription order or quote is priced on an earlier release.
+
+Right after the release, rebuild the bundles for sale on it, including add-ons made by hand, before accepting new orders;
+`catalog-sync` does not move them.
+
+Otherwise the provisioning job fails after the release: `catalog_source_unavailable` on shared; a dedicated create job
+shows `worker_error` and the workspace becomes `needs_intervention`.
 
 Inspect the immutable tags before choosing the next final numeric component.
 Release tags do not alter addon schema
