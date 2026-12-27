@@ -25,6 +25,8 @@ function customer(res, path) {
   if (rest === 'subscription') return json(res, 200, withSavedCard(fixtures.subscription))
   if (rest === 'catalog') return json(res, 200, fixtures.catalog)
   if (rest === 'usage') return json(res, 200, fixtures.usage)
+  if (rest === 'payment-methods') { const card = withSavedCard(fixtures.subscription).auto_renew.payment_method; return json(res, 200, { items: card ? [card] : [], total: card ? 1 : 0 }) }
+  if (rest === 'deletion') return json(res, 200, { deletion: null })
   if (rest === 'branches') return json(res, 200, fixtures.branches)
   if (rest === 'invoices') return json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
   const transfer = /^invoices\/([^/]+)\/bank-transfer$/.exec(rest)

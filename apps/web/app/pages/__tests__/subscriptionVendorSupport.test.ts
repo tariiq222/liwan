@@ -45,6 +45,7 @@ async function mountPage(file: string, session: Session, view: Record<string, un
   const writes = Object.fromEntries(['quote', 'accept', 'branchQuote', 'cancelOrder', 'startCardPayment', 'cancelSubscription', 'resumeSubscription', 'setAutoRenew', 'removeCard', 'convertTrial', 'retryTrialEnd', 'claimBankTransfer', 'requestDeletion', 'confirmDeletion', 'withdrawDeletion'].map(name => [name, vi.fn()]))
   const api = {
     ...writes, done: vi.fn(), preview: vi.fn(async () => null),
+    paymentMethods: vi.fn(async () => ({ items: [], total: 0 })), deletion: vi.fn(async () => ({ deletion: null })),
     subscription: vi.fn(async () => { if (!view) throw Object.assign(new Error('none'), { statusCode: 404 }); return view }),
     catalog: vi.fn(async () => ({ plans: [{ id: 'p', name: 'Plan', prices: [] }], bundles: [] })), usage: vi.fn(async () => null),
     branches: vi.fn(async () => ({ items: [] })), trialEndPreview: vi.fn(async () => null),
