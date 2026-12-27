@@ -313,6 +313,45 @@ class TestStaffRefundBesideAnUnpaidFinal(StaffRefundCase):
             (10.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (60.0, 0.0, 'posted', 'SAR'),
         ], [])
 
+    def test_a_final_finance_credited_as_its_lines_less_another_is_credited_to_the_end(self):
+        """They wrote the 100, the deducted 30 and 20 more they keep as lines of their own: 50 of the sold line are left, and the last note
+        of the final gives its deducted deposit back whole."""
+        self.captured(self.order, 70.0)
+        by_hand = self.credit_in_finance(self.final, *(
+            {'name': name, 'quantity': 1, 'price_unit': price, 'tax_ids': self.vat.ids}
+            for name, price in (('Sold', 100.0), ('Deposit', -30.0), ('Cancellation fee', -20.0))
+        ))
+        self.cancel(self.order)
+        refunds = self.refund(self.order, 100.0, 'BY-HAND-3')
+        self.assert_books(self.order, refunds, [
+            (20.0, 0.0, 'posted', 'SAR'), (30.0, 0.0, 'posted', 'SAR'), (50.0, 0.0, 'posted', 'SAR'),
+        ], [])
+        rest = self.notes(self.order).filtered(lambda note: note.reversed_entry_id == self.final) - by_hand
+        self.assertEqual(
+            sorted((line.is_downpayment, line.price_total) for line in rest.invoice_line_ids.filtered(lambda line: line.display_type == 'product')),
+            [(False, 50.0), (True, -30.0)],
+        )
+        self.assertAlmostEqual(sum(self.notes(self.order).mapped('amount_tax')), sum((self.deposit | self.final).mapped('amount_tax')))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStaffRefundOfAPaidInvoice(StaffRefundCase):
+
+    def test_a_note_of_finance_less_a_negative_line_leaves_the_rest_of_the_line(self):
+        order = self.confirm(self.staff_order(percent=1.0))
+        invoice = self.billed(order)
+        self.captured(order, 100.0)
+        self.assertEqual((invoice.amount_total, invoice.amount_residual), (100.0, 0.0))
+        by_hand = self.credit_in_finance(
+            invoice, {'name': invoice.invoice_line_ids.name, 'quantity': 1, 'price_unit': 100.0, 'tax_ids': self.vat.ids},
+            {'name': 'Cancellation fee', 'quantity': 1, 'price_unit': -40.0, 'tax_ids': self.vat.ids},
+        )
+        self.cancel(order)
+        refund = self.refund(order, 100.0, 'LESS-1')
+        self.assert_books(order, refund, [(40.0, 0.0, 'posted', 'SAR'), (60.0, 0.0, 'posted', 'SAR')], [])
+        rest = (self.notes(order) - by_hand).invoice_line_ids
+        self.assertEqual((rest.quantity, rest.price_unit), (0.4, 100.0))
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestStaffRefundOfTwoRates(StaffRefundCase):

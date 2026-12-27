@@ -47,6 +47,11 @@ def apportion(amount, weights, rounding):
     return parts
 
 
+def overlap(amounts, others):
+    """What two amounts of each part have in common: the smaller one, and nothing where their signs differ."""
+    return {part: min(amount, others[part], key=abs) if amount * others[part] > 0 else 0.0 for part, amount in amounts.items()}
+
+
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
@@ -168,45 +173,63 @@ class AccountMove(models.Model):
         """The lines of this invoice (``BookedLine``) less what the credit notes ``credited`` give back of each, never below zero.
 
         A line of a note gives back the lines of the same taxes, the nearest first: the same product and text, then the same order line.
-        One that staff wrote in Finance names no order line, and its text may be new. A deducted deposit is given back by a deduction alone."""
-        left = self._liwan_booked_lines()
+        One that staff wrote in Finance names no order line, and its text may be new. A deducted deposit is given back by a deduction alone.
+        What no line can take, as a negative line that lowers a note, is put back on the lines the note took off."""
+        whole = self._liwan_booked_lines()
+        left, over = list(whole), []
         for note in credited.filtered(lambda note: note.currency_id == self.currency_id):
-            for given_back in note._liwan_booked_lines():
-                line = given_back.base_line['record']
-
-                def distance(number, line=line):
-                    own = left[number].base_line['record']
-                    return (own.product_id, own.name) != (line.product_id, line.name), own.sale_line_ids != line.sale_line_ids
-                same_taxes = [
-                    number for number, booked in enumerate(left)
-                    if booked.base_line['record'].tax_ids == line.tax_ids
-                    and self._liwan_deducts(booked.base_line['record']) == self._liwan_deducts(line)
-                ]
-                for number in sorted(same_taxes, key=distance):
-                    left[number], given_back = self._liwan_take_off(left[number], given_back)
+            over = [booked for booked in over if any(booked.amounts.values())]
+            over += sorted(note._liwan_booked_lines(), key=lambda booked: (booked.base_line['record'].name or '', booked.total, booked.quantity))
+            nearest = self._liwan_nearest_lines(whole, over)
+            for number, other in nearest:
+                left[number], over[other] = self._liwan_take_off(left[number], whole[number], over[other])
+            net = defaultdict(lambda: defaultdict(float))
+            for booked in over:
+                total = net[self._liwan_kind(booked)]
+                for part, amount in booked.amounts.items():
+                    total[part] = self.currency_id.round(total[part] + amount)
+            for number, other in nearest:
+                left[number], over[other] = self._liwan_put_back(left[number], whole[number], over[other], net[self._liwan_kind(whole[number])])
         return left
+
+    def _liwan_nearest_lines(self, lines, others):
+        """The pairs ``(number, other)`` of the ``lines`` of this invoice and the ``others`` of its notes of the same kind, the nearest first."""
+        def distance(number, other):
+            own, line = lines[number].base_line['record'], others[other].base_line['record']
+            return (own.product_id, own.name) != (line.product_id, line.name), own.sale_line_ids != line.sale_line_ids
+
+        return sorted(
+            (
+                (number, other) for number, own in enumerate(lines) for other, booked in enumerate(others)
+                if self._liwan_kind(own) == self._liwan_kind(booked)
+            ),
+            key=lambda pair: distance(*pair),
+        )
+
+    def _liwan_kind(self, booked):
+        """What a line of this invoice and one of its notes must share to stand for each other."""
+        line = booked.base_line['record']
+        return line.tax_ids, self._liwan_deducts(line)
 
     def _liwan_deducts(self, line):
         """Whether ``line``, of this invoice or of a note of it, stands for a deposit this invoice deducts."""
         return line.is_downpayment and not self._is_downpayment()
 
-    def _liwan_take_off(self, booked, given_back):
-        """``booked`` less ``given_back``, and what of ``given_back`` is over it: two ``BookedLine`` of the same taxes.
+    def _liwan_take_off(self, booked, whole, given_back):
+        """``booked``, what is left of the line ``whole`` of the invoice, less ``given_back``, and what of ``given_back`` is over it: each a
+        ``BookedLine`` of the same taxes.
 
         The quantity goes with the amount where that of ``given_back`` would leave none for the amount that is left: staff lower a price by
         a note of the whole quantity."""
         rounding = self.currency_id.round
-        taken = {
-            part: min(amount, given_back.amounts[part], key=abs) if amount * given_back.amounts[part] > 0 else 0.0
-            for part, amount in booked.amounts.items()
-        }
+        taken = overlap(booked.amounts, given_back.amounts)
         # A line worth nothing gives back the quantity of another one worth nothing.
         share = sum(taken.values()) / given_back.total if given_back.total else float(not booked.total)
         digits = self.env['decimal.precision'].precision_get('Product Unit')
         left = {part: rounding(amount - taken[part]) for part, amount in booked.amounts.items()}
         quantity = float_round(booked.quantity - given_back.quantity * share, precision_digits=digits)
         if any(left.values()) and quantity * booked.quantity <= 0:
-            quantity = float_round(booked.quantity * sum(left.values()) / booked.total, precision_digits=digits)
+            quantity = self._liwan_quantity_of(whole, left)
         return (
             booked._replace(quantity=quantity, amounts=left),
             given_back._replace(
@@ -214,6 +237,28 @@ class AccountMove(models.Model):
                 amounts={part: rounding(amount - taken[part]) for part, amount in given_back.amounts.items()},
             ),
         )
+
+    def _liwan_put_back(self, booked, whole, given_back, net):
+        """``booked`` with what ``given_back``, of the opposite sign, puts back on it, and what of ``given_back`` is over that.
+
+        Never more than was taken off the line ``whole`` of the invoice, nor than ``net``, all that is over: that sum is lowered by it."""
+        rounding = self.currency_id.round
+        taken_off = {part: rounding(amount - whole.amounts[part]) for part, amount in booked.amounts.items()}
+        put_back = overlap(overlap(taken_off, given_back.amounts), net)
+        if not any(put_back.values()):
+            return booked, given_back
+        for part, amount in put_back.items():
+            net[part] = rounding(net[part] - amount)
+        amounts = {part: rounding(amount - put_back[part]) for part, amount in booked.amounts.items()}
+        return (
+            booked._replace(quantity=self._liwan_quantity_of(whole, amounts), amounts=amounts),
+            given_back._replace(amounts={part: rounding(amount - put_back[part]) for part, amount in given_back.amounts.items()}),
+        )
+
+    def _liwan_quantity_of(self, whole, amounts):
+        """The quantity of the line ``whole`` that makes ``amounts`` at its own price."""
+        digits = self.env['decimal.precision'].precision_get('Product Unit')
+        return float_round(whole.quantity * sum(amounts.values()) / whole.total, precision_digits=digits)
 
     def _liwan_credit_shares(self, amount, left, last):
         """``amount`` shared among the lines ``left`` by what is left of each: the ``amounts`` of every line, exactly ``amount`` in all.
@@ -244,7 +289,7 @@ class AccountMove(models.Model):
 
     def _liwan_credited_line_values(self, booked, share, line_count):
         """The values of the credit note line that gives back ``share`` of ``booked``: as much of its quantity (stock books the cost of the
-        goods by it), the unit price that makes the amount without taxes, and the amounts themselves.
+        goods by it), the unit price that makes the amount with the taxes it includes, and the amounts themselves.
 
         The price has the fewest decimals that do. A line without a tax has no other amount than its price makes, so the
         ``line_count`` lines of the note may not miss by a cent together either."""
@@ -253,11 +298,8 @@ class AccountMove(models.Model):
         quantity = float_round(booked.quantity * sum(share.values()) / booked.total, precision_digits=digits)
         if quantity * base_line['quantity'] <= 0:
             quantity = copysign(10 ** -digits, base_line['quantity'])
-        engine = base_line['tax_ids']._get_tax_details(
-            untaxed / quantity, quantity, precision_rounding=self.currency_id.rounding, rounding_method='round_globally',
-            product=base_line['product_id'], product_uom=base_line['product_uom_id'], special_mode='total_excluded',
-        )
-        priced = untaxed + sum(data['tax_amount'] for data in engine['taxes_data'] if data['tax'].price_include)
+        taxes_data = [data for data in base_line['tax_details']['taxes_data'] if not data['is_reverse_charge']]
+        priced = untaxed + sum(share[data['tax'].id] for data in taxes_data if data['tax'].price_include)
         units = quantity * (1 - base_line['discount'] / 100)
         price = priced / units if units else base_line['price_unit']
         for price_digits in range(self.env['decimal.precision'].precision_get('Product Price'), MAX_PRICE_DIGITS):
@@ -265,7 +307,6 @@ class AccountMove(models.Model):
             if abs(rounded * units - price * units) < self.currency_id.rounding / 2 / (line_count + 1):
                 price = rounded
                 break
-        taxes_data = [data for data in base_line['tax_details']['taxes_data'] if not data['is_reverse_charge']]
         fixed = {
             str(data['tax'].id): {
                 'tax_amount_currency': share[data['tax'].id],

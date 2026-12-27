@@ -1,5 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A partial credit note totals exactly what is given back, and the last one of an invoice what is left of each of its lines."""
+from collections import defaultdict
+from random import Random
+
 from odoo import Command
 from odoo.tests import tagged
 
@@ -8,6 +11,8 @@ from .test_vat_registered import SAUDI_VAT
 
 # How far stock's own rounding takes a tax of 15% from its base times 15%, when the tax is rounded from the total.
 TAX_ROUNDING = 0.00576
+# Prices in steps of 0.20 make a tax of 15% in whole cents: stock then has no rounding to put on one line or another.
+EXACT_STEP = 0.2
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -165,3 +170,117 @@ class TestCreditNoteAmounts(LiwanPayerCase):
         rest = invoice._liwan_reversal(92.0, by_hand)
         self.assertEqual((rest.amount_total, rest.amount_untaxed, rest.amount_tax), (92.0, 80.0, 12.0))
         self.assertEqual((rest.invoice_line_ids.quantity, rest.invoice_line_ids.price_unit), (0.8, 100.0))
+
+    def staff_note(self, invoice, lines):
+        """The draft credit note of ``invoice`` with ``lines`` of staff instead of its own: ``(text, quantity, price, taxes)`` each."""
+        note = invoice._reverse_moves([invoice._liwan_reversal_values()])
+        note.invoice_line_ids = [Command.clear(), *(
+            Command.create({'name': name, 'quantity': quantity, 'price_unit': price, 'tax_ids': [Command.set(taxes.ids)]})
+            for name, quantity, price, taxes in lines
+        )]
+        return note
+
+    def by_tax(self, booked_lines):
+        """The sum of ``booked_lines`` by their taxes and part, without the empty ones."""
+        totals = defaultdict(float)
+        for booked in booked_lines:
+            for part, amount in booked.amounts.items():
+                totals[booked.base_line['record'].tax_ids, part] += amount
+        return {key: round(amount, 2) for key, amount in totals.items() if round(amount, 2)}
+
+    def assert_left(self, invoice, notes):
+        """What is left of each line lies between nothing and the line, and all of it is the invoice less ``notes`` at each tax."""
+        left = invoice._liwan_left_to_credit(notes)
+        for booked, line in zip(left, invoice._liwan_booked_lines(), strict=True):
+            for part, amount in line.amounts.items():
+                self.assertTrue(min(amount, 0.0) <= booked.amounts[part] <= round(max(amount, 0.0), 2), (booked.amounts, line.amounts))
+        expected = defaultdict(float, self.by_tax(invoice._liwan_booked_lines()))
+        for key, amount in self.by_tax(booked for note in notes for booked in note._liwan_booked_lines()).items():
+            expected[key] -= amount
+        self.assertEqual(self.by_tax(left), {key: round(amount, 2) for key, amount in expected.items() if round(amount, 2)})
+        return left
+
+    def mixed_sign_case(self, random, step):
+        """An invoice of one to three lines at 15% and 0%, and the lines of a staff note with some negative ones, in random order,
+        that gives back a part of it: no more than it holds at either tax."""
+        def price(highest):
+            return round(random.randint(1, int(highest / step)) * step, 2)
+
+        excluded, zero, _same = self.taxes['two rates']
+        while True:
+            lines = [(random.randint(1, 3), price(100), 0.0, random.choice((excluded, zero))) for _line in range(random.randint(1, 3))]
+            staff = [(random.choice((f'Line {number}', 'By hand')), random.randint(1, 3), price(100), taxes) for number, (*_line, taxes) in enumerate(lines)]
+            staff += [
+                (random.choice((name, 'Fee')), random.randint(1, 2), -price(40), taxes)
+                for name, _quantity, _price, taxes in random.choices(staff, k=random.randint(1, 3))
+            ]
+            held = {taxes: sum(line[0] * line[1] for line in lines if line[3] == taxes) for taxes in (excluded, zero)}
+            given = {taxes: sum(line[1] * line[2] for line in staff if line[3] == taxes) for taxes in (excluded, zero)}
+            if all(0 <= round(given[taxes], 2) <= round(held[taxes], 2) for taxes in held) and 1 < sum(given.values()) < sum(held.values()) - 1:
+                random.shuffle(staff)
+                return self.posted(lines), staff
+
+    def test_a_negative_line_of_staff_leaves_its_vat_to_the_next_note(self):
+        """100 at 15% and 50 without VAT: their note gives 100 less 40 at 15% back, so 40 at 15% and the 50 are left."""
+        excluded, zero, _same = self.taxes['two rates']
+        invoice = self.posted([(1, 100.0, 0.0, excluded), (1, 50.0, 0.0, zero)])
+        by_hand = self.staff_note(invoice, [('Line 0', 1, 100.0, excluded), ('Cancellation fee', 1, -40.0, excluded)])
+        by_hand.action_post()
+        self.assertEqual((by_hand.amount_total, by_hand.amount_tax), (69.0, 9.0))
+        self.assert_left(invoice, by_hand)
+        rest = invoice._liwan_reversal(96.0, by_hand)
+        self.assertEqual((rest.amount_total, rest.amount_tax, rest.amount_tax + by_hand.amount_tax), (96.0, 6.0, invoice.amount_tax))
+        self.assertEqual([(line.quantity, line.price_unit) for line in rest.invoice_line_ids.sorted('id')], [(0.4, 100.0), (1.0, 50.0)])
+
+    def test_what_a_negative_line_puts_back_on_a_line_makes_its_price(self):
+        excluded, *_same = self.taxes['excluded']
+        invoice = self.posted([(3, 100.0, 0.0, excluded), (1, 50.0, 0.0, excluded)])
+        for case, lines, left in (
+            ('its own line', [('Line 0', 3, 100.0), ('Line 1', 1, 50.0), ('Line 1', 2, -10.0)], [(0.4, 20.0)]),
+            ('then the next line', [('By hand', 1, 350.0), ('Line 1', 1, -80.0)], [(0.3, 30.0), (1.0, 50.0)]),
+            ('what is over the invoice first', [('Line 0', 1, 400.0), ('Fee', 1, -60.0)], [(0.1, 10.0)]),
+        ):
+            for ordered in (lines, lines[::-1]):
+                with self.subTest(case=case, first=ordered[0]):
+                    note = self.staff_note(invoice, [(*line, excluded) for line in ordered])
+                    self.assertEqual([(booked.quantity, booked.amounts[None]) for booked in self.assert_left(invoice, note) if booked.total], left)
+
+    def test_a_negative_line_waits_for_a_later_note_that_credits_its_tax(self):
+        """Their first note gives the 50 without VAT back less 20 at 15%, of which nothing is credited yet: 120 at 15% are left."""
+        excluded, zero, _same = self.taxes['two rates']
+        invoice = self.posted([(1, 100.0, 0.0, excluded), (1, 50.0, 0.0, zero)])
+        first = self.staff_note(invoice, [('Line 1', 1, 50.0, zero), ('Fee', 1, -20.0, excluded)])
+        second = self.staff_note(invoice, [('Line 0', 0.3, 100.0, excluded)])
+        left = self.assert_left(invoice, first | second)
+        self.assertEqual([(booked.quantity, booked.amounts[None]) for booked in left], [(0.9, 90.0), (0.0, 0.0)])
+
+    def test_mixed_sign_notes_of_staff_leave_what_is_left_of_the_invoice(self):
+        random = Random(20261227)
+        self.tax_rounding = 0.05
+        for case in range(30):
+            invoice, lines = self.mixed_sign_case(random, 0.01)
+            with self.subTest(case=case, invoice=invoice.invoice_line_ids.mapped('price_subtotal'), note=[line[:3] for line in lines]):
+                notes = self.staff_note(invoice, lines)
+                notes.action_post()
+                self.assert_left(invoice, notes)
+                rest = invoice.currency_id.round(invoice.amount_total - notes.amount_total)
+                for amount in (invoice.currency_id.round(rest / 3), rest - invoice.currency_id.round(rest / 3)):
+                    note = invoice._liwan_reversal(amount, notes)
+                    self.assertAlmostEqual(note.amount_total, amount)
+                    self.assert_plain(note)
+                    note.action_post()
+                    notes |= note
+                    left = self.assert_left(invoice, notes)
+                self.assertEqual(self.by_tax(left), {})
+                self.assertAlmostEqual(sum(notes.mapped('amount_tax')), invoice.amount_tax)
+
+    def test_the_order_of_the_lines_of_a_staff_note_changes_nothing(self):
+        random = Random(20261228)
+        for case in range(10):
+            invoice, lines = self.mixed_sign_case(random, EXACT_STEP)
+            with self.subTest(case=case, note=[line[:3] for line in lines]):
+                left = [
+                    [(booked.quantity, booked.amounts) for booked in invoice._liwan_left_to_credit(self.staff_note(invoice, ordered))]
+                    for ordered in (lines, lines[::-1], random.sample(lines, len(lines)))
+                ]
+                self.assertEqual(left[1:], left[:1] * 2)
