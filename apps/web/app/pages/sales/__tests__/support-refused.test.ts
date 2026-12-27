@@ -18,7 +18,7 @@ const block = Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { r
 const rowActions = Vue.defineComponent({ props: { actions: { type: Array, required: true } }, setup(props) { return () => Vue.h('ul', (props.actions as { label: string }[]).map(action => Vue.h('li', action.label))) } })
 const component = { __esModule: true, default: block }
 const mutation = () => ({ mutateAsync: async () => undefined, isPending: Vue.ref(false), variables: Vue.ref(undefined) })
-const SECTIONS = ['CustomerAnswer', 'OrderAssign', 'OrderDelivery', 'OrderDetails', 'OrderInvoiceForm', 'OrderInvoicing', 'OrderLinesPanel', 'OrderOpportunity', 'OrderPayment', 'OrderRefund']
+const SECTIONS = ['CustomerAnswer', 'OrderAssign', 'OrderDelivery', 'OrderDetails', 'OrderInvoiceForm', 'OrderInvoicing', 'OrderLinesPanel', 'OrderOpportunity', 'OrderPayment', 'OrderRefund', 'OrderSubscription', 'OrderSubscriptionForm']
 
 const render = (order: typeof ORDER) => renderShared(PAGE, {}, {}, {
   modules: {
@@ -34,6 +34,9 @@ const render = (order: typeof ORDER) => renderShared(PAGE, {}, {}, {
     '@/composables/sales/useSalesOrders': {
       useSalesOrder: () => ({ data: Vue.ref(order), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: () => undefined }),
       useSalesTransition: mutation, useDuplicateSalesOrder: mutation, useShareSalesOrderLink: mutation,
+    },
+    '@/composables/sales/useSalesSubscriptionTerms': {
+      useSalesSubscriptionTerms: () => ({ data: Vue.ref(null), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: () => undefined }),
     },
   },
   globals: {

@@ -116,6 +116,7 @@ useEventListener('pageshow', (event: PageTransitionEvent) => {
       <UAlert role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.processing.title')" :description="t('payments.pay.states.processing.body')" data-testid="pay-processing" />
       <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="fetching" :disabled="!hydrated" :label="t('payments.pay.refresh')" data-testid="pay-refresh" @click="() => refetch()" />
     </template>
+    <UAlert v-else-if="payable.status === 'under_review'" role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.underReview.title')" :description="t('payments.pay.states.underReview.body')" data-testid="pay-under-review" />
     <UAlert v-else role="status" color="warning" variant="subtle" icon="i-lucide-ban" :title="text('states.notPayable.title')" :description="text('states.notPayable.body')" data-testid="pay-not-payable" />
   </div>
 </template>

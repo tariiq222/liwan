@@ -158,6 +158,8 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/layout/SubCard.vue', 'shared/layout/KpiStrip.vue', 'shared/data/Progress.vue', 'shared/layout/LinkCard.vue', 'shared/layout/IdentityCard.vue', 'shared/layout/HeaderTags.vue',
     'shared/data/FilterPopover.vue', 'shared/feedback/SaduLoader.vue', 'shared/layout/SaduDivider.vue', 'shared/layout/KpiToggle.vue',
     'shared/form/LinesEditor.vue', 'shared/form/ProductPicker.vue', 'shared/form/CustomFieldsEditor.vue', 'shared/data/CustomFieldRows.vue',
+    'sales/SalesOrderSubscription.vue', 'sales/SalesOrderSubscriptionForm.vue',
+    'subscriptions/SubscriptionsContract.vue',
 ))
 STORY_CONTEXT = re.compile(r'''\bstoryContext\(\s*(['"])([^'"]+)\1''')
 META_COMPONENT = re.compile(r'\bcomponent:\s*(\w+)')

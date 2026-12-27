@@ -5875,6 +5875,20 @@
       "handler": "list_conversations",
       "no_capability_reason": null
     },
+    "GET /api/v1/inbox/conversations/counts": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.conversations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "conversation_counts",
+      "no_capability_reason": null
+    },
     "GET /api/v1/inbox/conversations/export.csv": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -13863,6 +13877,20 @@
         "finance.enabled"
       ],
       "handler": "reset_invoice_to_draft",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/invoices/{invoice_id}/send": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "send_invoice",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/invoices/{invoice_id}/zatca/retry": {

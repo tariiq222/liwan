@@ -7,6 +7,7 @@ from .parsing import (
     require_nonempty,
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.serializers.common import ref
 
 ACCOUNT_CREATE_FIELDS = frozenset({'code', 'name', 'account_type', 'reconcile', 'currency'})
 ACCOUNT_PATCH_FIELDS = ACCOUNT_CREATE_FIELDS
@@ -26,6 +27,18 @@ def dump_account(account):
 
 def dump_accounts(accounts):
     return [dump_account(account) for account in accounts]
+
+
+def dump_booking_line(env, line):
+    """The preview of ``line``, the values of an entry line not created yet that names at most one analytic account."""
+    account = env['account.account'].browse(line['account_id'])
+    analytic = env['account.analytic.account'].browse(int(next(iter(line.get('analytic_distribution', {})), 0)))
+    return {
+        'account': {'id': account.id, 'code': account.code, 'name': account.name},
+        'analytic_account': ref(analytic),
+        'debit': line['debit'],
+        'credit': line['credit'],
+    }
 
 
 def _parse_account_type(value, allowed):

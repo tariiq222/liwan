@@ -13,7 +13,7 @@ import { runEvaluatePass } from '../evaluate-pass.js'
 import { packCreditTotal, recordPaidInvoice, resolveHeldCredits, storageCreditMb } from '../credits.js'
 import type { BillingSourceContext, BillingSourceMapping } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
-import { MAPPING, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 
@@ -26,7 +26,7 @@ suite('billing source: pack credits', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source credits tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source credits tests' }, NO_PRODUCTS)
   })
   afterAll(async () => { await pool.end() })
 

@@ -109,7 +109,7 @@ const ProductRef = {
 // `cart`: received or built, still editable; `ordered`: an online order exists; `dismissed`: dropped by an agent.
 export const InboxOrderStateSchema = z.enum(['cart', 'ordered', 'dismissed'])
 // The payer's status of the online order (liwan.payments.service summary), or `cancelled` (expired or cancelled).
-export const InboxOrderPaymentStatusSchema = z.enum(['payable', 'processing', 'paid', 'not_payable', 'cancelled'])
+export const InboxOrderPaymentStatusSchema = z.enum(['payable', 'processing', 'under_review', 'paid', 'not_payable', 'cancelled'])
 
 export const InboxOrderSummarySchema = z.object({
   id: Id,
@@ -286,7 +286,8 @@ export const InboxCatalogPickItemListSchema = list(InboxCatalogPickItemSchema)
 // ---- orders (bridge) ----
 
 // The payment of the online order (liwan.payments.service summary). `refund_due`: money was received that must be
-// given back; `needs_attention`: money was received but not recorded on the order for an hour.
+// given back; `needs_attention`: money received an hour ago is not recorded on the order, or the order's
+// confirmation or invoice still waits.
 export const InboxOrderPaymentSchema = z.object({
   status: InboxOrderPaymentStatusSchema,
   refund_due: z.boolean(),

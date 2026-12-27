@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import os
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -6,6 +7,7 @@ from odoo import Command
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase, record_contract_fixture
+from odoo.addons.liwan_finance.models.zatca_runtime import TEST_DOCUMENTS_VARIABLE
 
 MANAGER_LOGIN = 'finance_manager'
 MANAGER_PASSWORD = 'finance_manager_pass_123'
@@ -27,6 +29,11 @@ TAX_EXCLUDED = 'tax_excluded'
 TAX_INCLUDED = 'tax_included'
 # A number stock accepts for a Saudi company (15 digits, first and last 3): the fixture companies are registered for VAT.
 SAUDI_VAT = '300000000000003'
+
+
+def zatca_test_documents(value='1'):
+    """The operator variable that lets a link to a ZATCA test environment count, as a patch; an empty ``value`` takes it away."""
+    return patch.dict(os.environ, {TEST_DOCUMENTS_VARIABLE: value})
 
 
 def company_values(name, price_mode=TAX_EXCLUDED, **values):

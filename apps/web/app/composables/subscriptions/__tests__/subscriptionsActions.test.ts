@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Subscription } from '@liwan/contracts'
 import { activeSubscription, endedSubscription, foundingSubscription, overdueSubscription, suspendedSubscription } from '../../../../stories/subscriptions/subscriptionsFixtures'
-import { SUBSCRIPTION_ACTIONS, companyDay, subscriptionActions } from '../subscriptionsActions'
+import { companyDay } from '../../../utils/companyDay'
+import { SUBSCRIPTION_ACTIONS, subscriptionActions } from '../subscriptionsActions'
 
 const everything = (_capability: string) => true
 const holds = (...capabilities: string[]) => (capability: string) => capabilities.includes(capability)

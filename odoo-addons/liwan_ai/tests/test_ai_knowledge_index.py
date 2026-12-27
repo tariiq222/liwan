@@ -128,9 +128,9 @@ class TestAiKnowledgeIndex(AiProbe, TransactionCase):
     def test_marking_follows_the_declared_fields_only(self):
         partner = self._partner()
         pending = self.env['liwan.ai.knowledge.pending']
-        self._mark(partner, {'ref': 'x', 'color': 3})
+        self._mark(partner, {'website': 'x', 'color': 3})
         self.assertFalse(pending.search([]))
-        for vals in ({'function': 'x'}, {'name': 'y'}, {'comment': 'z'}, {'active': False}, {'company_id': False}):
+        for vals in ({'function': 'x'}, {'name': 'y'}, {'ref': 'z'}, {'active': False}, {'company_id': False}):
             with self.subTest(vals=vals):
                 pending.search([]).unlink()
                 self._mark(partner, vals)

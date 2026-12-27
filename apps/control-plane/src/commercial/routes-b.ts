@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { actorName } from '../admin-auth/accounts.js'
 import type { Pool } from 'pg'
 import type { IncomingHttpHeaders } from 'node:http'
-import { quoteRequestSchema, acceptQuoteRequestSchema, customerTermsRevisionSchema, invoiceExportSchema, invoiceStatusSchema, recordReturnedRefundRequestSchema, refundCreditNoteRequestSchema, releaseRefundHoldRequestSchema, voidRenewalInvoiceRequestSchema, tenantDeletionStateSchema, type Principal } from '@liwan/commercial-contracts'
+import { branchNameSchema, quoteRequestSchema, acceptQuoteRequestSchema, customerTermsRevisionSchema, invoiceExportSchema, invoiceStatusSchema, recordReturnedRefundRequestSchema, refundCreditNoteRequestSchema, releaseRefundHoldRequestSchema, voidRenewalInvoiceRequestSchema, tenantDeletionStateSchema, type Principal } from '@liwan/commercial-contracts'
 import { parseBody, need, needGrant, type CommercialInput } from './http.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import { appliedTermsOf, createCustomerTerms } from './customer-terms.js'
@@ -226,7 +226,7 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
   }
   if(m==='POST'&&path==='/branch-quotes'){
     need(input,'vendor.subscriptions.manage')
-    const body=parseBody(input.raw,z.strictObject({customer_id:z.uuid(),add:z.array(z.strictObject({name:z.string()})).default([]),archive:z.array(z.uuid()).default([]),restore:z.array(z.uuid()).default([])}));const {customer_id,...request}=body
+    const body=parseBody(input.raw,z.strictObject({customer_id:z.uuid(),add:z.array(z.strictObject({name:branchNameSchema})).default([]),archive:z.array(z.uuid()).default([]),restore:z.array(z.uuid()).default([])}));const {customer_id,...request}=body
     await assertCustomerNotRetiring(pool,customer_id)
     return {status:201,data:await createBranchQuote(pool,customer_id,JSON.stringify(request))}
   }

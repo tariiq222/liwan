@@ -85,23 +85,36 @@ it('keeps the accepted invitation effect deadline separate from the short upload
   } finally { vi.restoreAllMocks() }
 })
 
-it.each([[401, 401], [403, 401], [500, 503], [503, 503]] as const)('classifies a real upstream principal status %s as %s', async (upstreamStatus, expected) => {
+// A cold session meets the failure on its admission check, a warm one on the route's own read of the principal.
+let visitors = 0
+const readSubscription = (session: string) => fetch(base + '/api/commercial/v1/subscription', { headers: { ...headers, cookie: `session_id=${session}` } })
+async function visitor(state: 'cold' | 'warm') {
+  const session = `visitor-${++visitors}`
+  if (state === 'warm') expect((await readSubscription(session)).status).toBe(200)
+  return session
+}
+it.each([
+  ['cold', 401, 401, 'session_required'], ['cold', 403, 401, 'session_required'], ['cold', 500, 503, 'session_validation_unavailable'], ['cold', 503, 503, 'session_validation_unavailable'],
+  ['warm', 401, 401, 'unauthorized'], ['warm', 403, 401, 'unauthorized'], ['warm', 500, 503, 'commercial_unavailable'], ['warm', 503, 503, 'commercial_unavailable'],
+] as const)('classifies for a %s session a real upstream principal status %s as %s %s', async (state, upstreamStatus, expected, code) => {
+  const session = await visitor(state)
   principalStatus = upstreamStatus
   try {
     const before = forwarded
-    const response = await fetch(base + '/api/commercial/v1/subscription', { headers })
+    const response = await readSubscription(session)
     expect(response.status).toBe(expected)
-    expect((await response.json()).data.code).toBe(expected === 401 ? 'unauthorized' : 'commercial_unavailable')
+    expect((await response.json()).data.code).toBe(code)
     expect(forwarded).toBe(before)
   } finally { principalStatus = 200 }
 })
-it('keeps a reset principal connection transient without forwarding a commercial request', async () => {
+it.each([['cold', 'session_validation_unavailable'], ['warm', 'commercial_unavailable']] as const)('keeps a reset principal connection transient for a %s session without forwarding a commercial request', async (state, code) => {
+  const session = await visitor(state)
   principalReset = true
   try {
     const before = forwarded
-    const response = await fetch(base + '/api/commercial/v1/subscription', { headers })
+    const response = await readSubscription(session)
     expect(response.status).toBe(503)
-    expect((await response.json()).data.code).toBe('commercial_unavailable')
+    expect((await response.json()).data.code).toBe(code)
     expect(forwarded).toBe(before)
   } finally { principalReset = false }
 })

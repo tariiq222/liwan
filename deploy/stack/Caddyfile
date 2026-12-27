@@ -119,6 +119,8 @@
 			}
 		}
 		rate_limit {
+			# The module's metrics keep one series per client address and never drop it: unbounded edge memory.
+			disable_metrics
 			zone liwan_auth {
 				match {
 					path /api/auth/* /api/v1/auth/* /web/session/* /web/login
@@ -383,6 +385,8 @@
 		# platform-wide: the budget is the tenant-side hook zone's (1200/min), because TikTok delivers in bursts
 		# after an outage and a 429 delays or loses deliveries it retries.
 		rate_limit {
+			# The module's metrics keep one series per client address and never drop it: unbounded edge memory.
+			disable_metrics
 			zone liwan_tiktok {
 				match {
 					path /tiktok/*
