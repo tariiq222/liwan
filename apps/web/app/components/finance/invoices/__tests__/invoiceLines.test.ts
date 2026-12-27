@@ -103,10 +103,21 @@ describe('editor state', () => {
     lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   }
 
+  it.each(['out_invoice', 'in_invoice', 'out_refund', 'in_refund'] as const)('preserves each stored analytic percentage through header and tax-only edits of %s', (moveType) => {
+    const distribution = [{ account: { id: 8, name: 'Riyadh', code: 'R' }, percent: 65 }, { account: { id: 9, name: 'Jeddah', code: 'J' }, percent: 35 }]
+    const draft = invoiceDraftFromRecord({ ...record, move_type: moveType, lines: [{ ...record.lines[0]!, analytic_distribution: distribution }] })
+    draft.ref = 'changed header'
+    expect(FinanceInvoicePatchSchema.parse(buildInvoicePatch(draft)).lines?.[0]?.analytic_distribution).toEqual({ 8: 65, 9: 35 })
+    draft.lines[0]!.taxIds = [7]
+    const payload = FinanceInvoicePatchSchema.parse(buildInvoicePatch(draft))
+    expect(payload.lines?.[0]).toMatchObject({ tax_ids: [7], analytic_distribution: { 8: 65, 9: 35 } })
+    expect(distribution[0]!.percent).toBe(65)
+  })
+
   it('loads a record with its taxes and account so a patch keeps them', () => {
     const draft = invoiceDraftFromRecord(record)
     expect(draft).toMatchObject({ partnerId: 5, invoiceDate: '2026-04-01', invoiceDateDue: null, ref: 'R1' })
-    expect(buildLinePayload(draft.lines[0]!)).toEqual({ name: 'Item', quantity: 3, price_unit: 10, discount: 0, tax_ids: [2], account_id: 40 })
+    expect(buildLinePayload(draft.lines[0]!)).toEqual({ name: 'Item', quantity: 3, price_unit: 10, discount: 0, tax_ids: [2], account_id: 40, analytic_distribution: {} })
   })
 
   it('reopens a line whose only tax is withholding as a no-VAT line that still carries it', () => {
