@@ -1,0 +1,79 @@
+import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
+import { refDebounced } from '@vueuse/core'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { ProjectDetailSchema, type ProjectRefSchema } from '@liwan/contracts'
+import type { z } from 'zod'
+import { projectKeys } from './projectKeys'
+import { ApiError } from './useApi'
+import { fetchProjectOptions, PROJECT_OPTIONS_PAGE } from '../modules/pmo/projectOptions'
+
+type ProjectRef = z.infer<typeof ProjectRefSchema>
+
+/** Task filters browse small pages only when opened; a linked selection resolves independently. */
+export function useTaskProjectChoices(available: MaybeRefOrGetter<boolean>, open: MaybeRefOrGetter<boolean>, selectedId: MaybeRefOrGetter<number | undefined>) {
+  const { $api } = useApi()
+  const client = useQueryClient()
+  const search = ref('')
+  const debounced = refDebounced(search, () => search.value.trim() ? 250 : 0)
+  const term = computed(() => debounced.value.trim())
+  const allowed = computed(() => toValue(available))
+  const active = computed(() => allowed.value && toValue(open))
+  const suggestions = useInfiniteQuery({
+    queryKey: computed(() => [...projectKeys.minimal, 'task-filter', term.value] as const),
+    enabled: active,
+    queryFn: ({ queryKey, pageParam, signal }) => fetchProjectOptions($api, queryKey[3], pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => last.hasMore ? pages.length * PROJECT_OPTIONS_PAGE : undefined,
+    staleTime: 5 * 60 * 1000,
+  })
+  watch(active, async (value) => {
+    if (value) return
+    search.value = ''
+    const filters = { queryKey: [...projectKeys.minimal, 'task-filter'] }
+    await client.cancelQueries(filters)
+    if (!active.value) await client.resetQueries(filters)
+  }, { flush: 'post' })
+  const pendingSearch = computed(() => search.value.trim() !== term.value)
+  const projects = computed(() => allowed.value && !pendingSearch.value ? suggestions.data.value?.pages.flatMap(page => page.items) ?? [] : [])
+  const known = ref<ProjectRef>()
+  let knownUpdatedAt = 0
+  const id = computed(() => {
+    const value = toValue(selectedId)
+    return allowed.value && value && Number.isInteger(value) && value > 0 ? value : undefined
+  })
+  const selectedQuery = useQuery({
+    queryKey: computed(() => projectKeys.detail(id.value ?? 0)),
+    enabled: computed(() => !!id.value && !projects.value.some(project => project.id === id.value)
+      && (known.value?.id !== id.value || (active.value && suggestions.isSuccess.value && !pendingSearch.value))),
+    queryFn: ({ queryKey, signal }) => $api(`/api/v1/projects/${queryKey[2]}`, { signal, schema: ProjectDetailSchema }),
+    select: detail => ({ id: detail.id, name: detail.name }),
+    staleTime: 5 * 60 * 1000,
+  })
+  watch([id, projects, selectedQuery.data, suggestions.dataUpdatedAt, selectedQuery.dataUpdatedAt], () => {
+    let next = known.value?.id === id.value ? known.value : undefined
+    if (!next) knownUpdatedAt = 0
+    const detail = selectedQuery.data.value
+    if (detail?.id === id.value && (!next || selectedQuery.dataUpdatedAt.value >= knownUpdatedAt)) {
+      next = detail
+      knownUpdatedAt = selectedQuery.dataUpdatedAt.value
+    }
+    const choice = projects.value.find(project => project.id === id.value)
+    if (choice && (!next || suggestions.dataUpdatedAt.value >= knownUpdatedAt)) {
+      next = choice
+      knownUpdatedAt = suggestions.dataUpdatedAt.value
+    }
+    known.value = next
+  }, { immediate: true, flush: 'sync' })
+  const hidden = computed(() => selectedQuery.error.value instanceof ApiError && [403, 404].includes(selectedQuery.error.value.status)
+    && (!projects.value.some(project => project.id === id.value) || selectedQuery.errorUpdatedAt.value >= suggestions.dataUpdatedAt.value))
+  const selected = computed(() => allowed.value && !hidden.value && known.value?.id === id.value ? known.value : undefined)
+  const items = computed(() => {
+    const choices = hidden.value ? projects.value.filter(project => project.id !== id.value) : projects.value
+    return selected.value && !choices.some(project => project.id === selected.value?.id) ? [selected.value, ...choices] : choices
+  })
+  function remember(value: number | undefined) {
+    known.value = projects.value.find(project => project.id === value)
+    knownUpdatedAt = suggestions.dataUpdatedAt.value
+  }
+  return { search, suggestions, selectedQuery, selected, items, pendingSearch, remember }
+}
