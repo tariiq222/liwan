@@ -39,7 +39,7 @@ ODOO_ROOT = Path(os.environ.get('ODOO_ROOT', '/Users/tariq/code/odoo'))
 SCRATCH_DB = re.compile(r'liwan_scratch_[a-z0-9_]{1,42}')
 GC_DB = re.compile(r'liwan_scratch_(tplb|run|tpl)_[a-z0-9_]{1,42}')
 RESULT_RE = re.compile(r'(\d+) failed, (\d+) error\(s\) of (\d+) tests')
-TEMPLATE_FORMAT = 3
+TEMPLATE_FORMAT = 4
 PORTS = range(8170, 8200)
 MAX_SHARDS = 4
 FAILED_SHARD_LOG = 'last-failure-shard-%d.log'
@@ -352,6 +352,8 @@ class Pg:
 
     def create(self, name):
         self._run(['createdb', require_scratch(name)])
+        # Odoo finds the database already there and skips its own setup; without pg_trgm it drops every trigram index.
+        self.execute(name, 'CREATE EXTENSION IF NOT EXISTS pg_trgm')
 
     def rename(self, old, new):
         sql = 'alter database %s rename to %s' % (require_scratch(old), require_scratch(new))

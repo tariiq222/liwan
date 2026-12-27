@@ -112,6 +112,14 @@ class TestOdooTest(unittest.TestCase):
         finally:
             odoo_test.TEMPLATE_FORMAT = old
 
+    def test_a_created_database_gets_pg_trgm(self):
+        with mock.patch.object(odoo_test.Pg, '_run') as run:
+            odoo_test.Pg().create('liwan_scratch_x')
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ['createdb', 'liwan_scratch_x'],
+            ['psql', '-d', 'liwan_scratch_x', '-c', 'CREATE EXTENSION IF NOT EXISTS pg_trgm'],
+        ])
+
     def test_parse_result_uses_last_line(self):
         log = '... 1 failed, 0 error(s) of 5 tests\n... 0 failed, 2 error(s) of 9 tests\n'
         self.assertEqual(parse_result(log), (0, 2, 9))

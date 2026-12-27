@@ -20,7 +20,7 @@ export const IntegrationKeyScopeListSchema = z.object({
   total: z.number().int().nonnegative(),
 }).strict()
 
-/** One record of the current company a key can be bound to. */
+/** One record a key can be bound to: a record of the current company, or a customer of a scope that needs one. */
 export const IntegrationKeyBindingOptionSchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1),

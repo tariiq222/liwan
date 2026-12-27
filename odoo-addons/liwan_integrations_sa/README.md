@@ -218,8 +218,19 @@ the keyset pull (422 naming the field otherwise; `limit` 1 to 200, default 100).
 `/api/v1/integrations/` `keys` (`GET` list, `POST` create: 201 with the value), `keys/<id>` (`PATCH`: name, limit,
 origins of a publishable key, active; `DELETE`: 204), `keys/<id>/rotate` (`POST`: the new value), `key-scopes`
 (`GET`: the registered scopes whose owner feature is open) and `key-scopes/<scope>/binding-options` (`GET`).
-Reads need `integrations.read`, writes `integrations.manage`, all behind `integrations.enabled`, in the current
-company only: another company's key answers 404.
+Reads need `integrations.read`; writes and the binding-options lookup used to create a key need
+`integrations.manage`. All are behind `integrations.enabled`, in the current company only: another company's key
+answers 404. The binding lookup uses the owning application's ordinary record rules and does not grant access to
+its other settings.
+`key-scopes/<scope>/customer-options?q=` (`GET`) is the matching lookup for a scope that needs a customer (404 for any
+other scope). Who: a holder of `integrations.manage`, without any customers capability; `integrations.read` alone is 403.
+What: the `id` and the `name` of a customer and no other field, at most 50 rows, with `total` counting every match. Why:
+naming the customer is part of making the key. The owning application answers from `_liwan_key_customer_options` under
+the caller's ordinary record rules, and nothing else of the customers service opens. Helpdesk lists the active
+registered customers of the company and the shared ones; the create route and every request of the key accept exactly
+those, and its machine request reads only the one customer of its key. The default for a scope that says nothing else is a contact of the key's company.
+A key answers its customer as `{id, name}`; `name` is given to a holder of `integrations.manage`
+whose own access reads that customer, and is null for anyone else, a holder of `integrations.read` only included.
 
 ## Signed outbound events
 
