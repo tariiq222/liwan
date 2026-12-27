@@ -211816,7 +211816,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The channels the caller works on (conversations, templates, forms or automation), as minimal references.",
+        "summary": "The channels the caller works on (conversations, templates, forms, automation or the catalog), as minimal references.",
         "tags": [
           "liwan_inbox"
         ],

@@ -1,5 +1,8 @@
 import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mountScript } from '../../../components/inbox/__tests__/scriptHarness'
+import * as presentation from '../inboxCampaignPresentation'
+import * as campaignRoute from '../../../utils/inboxCampaignRoute'
 
 type Options = {
   queryKey?: unknown; enabled?: unknown; refetchInterval?: unknown; queryFn?: (context?: { signal?: AbortSignal }) => unknown; mutationFn?: (input: never) => unknown
@@ -72,7 +75,7 @@ describe('campaign queries', () => {
     expect(Vue.toValue(last().enabled as never)).toBe(false)
   })
 
-  it('parses Meta and Twilio references and offers only connected WhatsApp channels across every page', async () => {
+  it('parses Meta and Twilio references and lists the WhatsApp channels of every state across every page', async () => {
     const entries = [
       { id: 1, name: 'Meta', kind: 'whatsapp', state: 'connected' },
       { id: 2, name: 'Twilio', kind: 'whatsapp', state: 'connected', provider: 'twilio', has_meta: false },
@@ -85,8 +88,21 @@ describe('campaign queries', () => {
     $api.mockImplementationOnce(async (_path, options) => (options as { schema: { parse: (v: unknown) => unknown } }).schema.parse({ items: entries.slice(2), total: 6 }))
     hooks.useInboxCampaignChannels()
     const result = await last().queryFn!({})
-    expect(result).toEqual({ items: entries.slice(0, 2), total: 2 })
+    expect(result).toEqual({ items: entries.filter(entry => entry.kind === 'whatsapp'), total: 5 })
     expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/automation/channels', expect.objectContaining({ query: { limit: 200, offset: 2 } }))
+  })
+
+  it('lets the campaign list filter past campaigns of a channel that was disabled since', async () => {
+    $api.mockResolvedValueOnce({ items: [{ id: 1, name: 'Main', kind: 'whatsapp', state: 'connected' }, { id: 4, name: 'Retired', kind: 'whatsapp', state: 'disabled' }], total: 2 })
+    hooks.useInboxCampaignChannels()
+    const channels = await last().queryFn!({})
+    const { state } = mountScript(new URL('../../../components/inbox/campaigns/InboxCampaignList.vue', import.meta.url), {
+      ...presentation, ...campaignRoute, formatDateTime: String, returnToQuery: () => ({}), TEMPLATE_CATEGORY_TONE: {},
+      useRoute: () => ({ path: '/inbox/campaigns', fullPath: '/inbox/campaigns', query: { channel_id: '4' } }), useRouter: () => ({ replace: vi.fn() }),
+      useInboxCampaignChannels: () => ({ data: Vue.ref(channels) }),
+      useInboxCampaignList: () => ({ data: Vue.ref({ items: [], total: 0 }), error: Vue.ref(null), isLoading: Vue.ref(false), isFetching: Vue.ref(false) }),
+    }, {})
+    expect(state.channelItems).toContainEqual({ value: String(state.filters.channelId), label: 'Retired' })
   })
 
   it('propagates channel request failures instead of turning them into empty choices', async () => {

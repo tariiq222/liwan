@@ -176,10 +176,10 @@ class ChannelController(http.Controller):
     @requires_feature('inbox.enabled', operation='read')
     @requires_capability(READ, MANAGE_TEMPLATES, MANAGE_FLOWS, MANAGE_AUTOMATION, CATALOG_MANAGE, match='any')
     def list_work_channels(self, **_):
-        """The channels the caller works on (conversations, templates, forms or automation), as minimal references.
+        """The channels the caller works on (conversations, templates, forms, automation or the catalog), as minimal references.
 
-        The channel list itself needs the channels capability; this one names only what a conversation filter or a template, form or
-        automation page needs to pick a channel, for the companies where the caller holds that work's capability
+        The channel list itself needs the channels capability; this one names only what a conversation filter or a template, form,
+        automation or catalog page needs to pick a channel, for the companies where the caller holds that work's capability
         and the matching sub-feature is readable.
         """
         limit, offset = parse_page(request.httprequest.args)

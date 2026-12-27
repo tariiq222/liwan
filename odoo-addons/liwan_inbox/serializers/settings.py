@@ -116,7 +116,7 @@ def dump_template(template):
 
 
 def dump_channel_work(channel):
-    """A channel the caller works on (its templates, forms or automation): id, name, kind and department only.
+    """A channel the caller works on (its conversations, templates, forms, automation or catalog): id, name, kind and department only.
 
     Nothing an administrator sees (provider ids, secrets, health) belongs in this reference list.
     """

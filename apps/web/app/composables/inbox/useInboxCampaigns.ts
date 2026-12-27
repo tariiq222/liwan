@@ -63,7 +63,7 @@ export function useInboxCampaignsEnabled() {
 
 // ---------------------------------------------------------------- campaigns
 
-/** The channels a campaign may be sent from (id and name): the automation route lists them without channel administration. */
+/** Every WhatsApp channel, whatever its state (a past campaign's may be disabled since): the automation route lists them without channel administration. */
 export function useInboxCampaignChannels() {
   const { $api } = useApi()
   return useQuery({
@@ -73,7 +73,7 @@ export function useInboxCampaignChannels() {
       const result = await fetchAllPages(offset => $api('/api/v1/inbox/automation/channels', {
         signal, query: { limit: MAX_PICKER, offset }, schema: InboxAutomationChannelListSchema,
       }), signal)
-      const items = result.items.filter(channel => channel.kind === 'whatsapp' && channel.state === 'connected')
+      const items = result.items.filter(channel => channel.kind === 'whatsapp')
       return { items, total: items.length }
     },
   })

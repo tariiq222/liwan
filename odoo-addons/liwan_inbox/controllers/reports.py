@@ -24,6 +24,7 @@ from odoo.addons.liwan_inbox.controllers.report_parsing import (
     retention_start,
 )
 from odoo.addons.liwan_inbox.models.access_service import REPORTS_READ
+from odoo.addons.liwan_inbox.models.integration_registry import CHANNEL_PROVIDERS
 from odoo.addons.liwan_inbox.serializers.refs import dump_ref
 from odoo.addons.liwan_inbox.serializers.reports import (
     dump_breakdown_row,
@@ -90,8 +91,8 @@ class ReportController(http.Controller):
         reject_unknown(args, {'by', 'kind', 'limit', 'offset'})
         by = parse_by(args)
         kind = args.get('kind')
-        if kind is not None and (by != 'channel' or kind not in ('whatsapp', 'tiktok')):
-            reject('kind filters channel options as whatsapp or tiktok only', 'kind')
+        if kind is not None and (by != 'channel' or kind not in CHANNEL_PROVIDERS):
+            reject(f'kind filters channel options as {" or ".join(CHANNEL_PROVIDERS)} only', 'kind')
         limit, offset = parse_page(args)
         if by == 'agent':
             records = reply_agents().sorted('name')

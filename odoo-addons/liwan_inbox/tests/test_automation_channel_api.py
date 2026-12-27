@@ -82,6 +82,16 @@ class TestChannelAutomationApi(AutomationCase):
         ):
             self.assertError(self.patch_settings(bad), 422, 'invalid')
 
+    def test_a_tiktok_channel_takes_no_product_message(self):
+        tiktok = self.make_tiktok_channel()
+        products = {'commerce': {'type': 'catalog_message', 'body': 'Our products', 'footer': None, 'thumbnail_product_retailer_id': None}}
+        for purpose in ('welcome', 'away'):
+            with self.subTest(purpose=purpose):
+                response = self.api('PATCH', f'{BASE}/channels/{tiktok.id}/automation', {purpose: {'content': products}})
+                self.assertError(response, 422, 'invalid')
+                self.assertEqual(response.json()['details'], {'reason': 'inbox_tiktok_unsupported_kind'}, response.text)
+                self.assertFalse(tiktok._liwan_auto_message(purpose))
+
     def test_the_channel_lookup_lists_references_only(self):
         body = self.get(f'{BASE}/automation/channels').json()
         self.assertEqual(body['total'], len(body['items']))

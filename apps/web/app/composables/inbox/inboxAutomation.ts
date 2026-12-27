@@ -127,6 +127,9 @@ function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, w
 
 type InboxRuleHours = InboxRule['hours']
 export const RULE_MATCH_KINDS: readonly InboxRuleMatchKind[] = ['any', 'contains', 'exact', 'starts_with', 'option', 'flow', 'order']
+/** The matches a channel kind can produce: a submitted form and a cart come from WhatsApp alone. */
+export const ruleMatchKinds = (kind: InboxChannelKind): readonly InboxRuleMatchKind[] =>
+  kind === 'tiktok' ? RULE_MATCH_KINDS.filter(match => match !== 'flow' && match !== 'order') : RULE_MATCH_KINDS
 export const RULE_HOURS: readonly InboxRuleHours[] = ['any', 'inside', 'outside']
 export const TEXT_MATCH_KINDS: readonly InboxRuleMatchKind[] = ['contains', 'exact', 'starts_with']
 
@@ -166,6 +169,12 @@ export function ruleToDraft(rule: InboxRule): RuleDraft {
     hours: rule.hours, stop: rule.stop, replyEnabled: rule.reply !== null, reply: autoContentToDraft(rule.reply),
     departmentId: rule.department?.id ?? null, assigneeId: rule.assignee?.id ?? null, tagIds: rule.tags.map(tag => tag.id), priority: rule.priority, resolve: rule.resolve,
   }
+}
+
+/** Drops from a rule draft what its channel kind does not carry: a TikTok rule has no form or cart match and no product reply. */
+export function fitRuleDraft(draft: RuleDraft, kind: InboxChannelKind): void {
+  if (!ruleMatchKinds(kind).includes(draft.matchKind)) draft.matchKind = 'contains'
+  if (kind === 'tiktok' && draft.reply.mode === 'commerce') draft.reply.mode = 'text'
 }
 
 /** The write body for a draft: keywords only for a text match, the option id only for an option match, and a form (with optional field/answer pair) only for a flow match. */

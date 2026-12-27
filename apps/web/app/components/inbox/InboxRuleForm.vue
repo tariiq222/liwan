@@ -2,7 +2,7 @@
 import type { InboxRule } from '@liwan/contracts'
 import InboxAutoContentEditor from '@/components/inbox/InboxAutoContentEditor.vue'
 import InboxFlowPicker from '@/components/inbox/InboxFlowPicker.vue'
-import { RULE_HOURS, RULE_MATCH_KINDS, TEXT_MATCH_KINDS, emptyRuleDraft, flowInputFields, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
+import { RULE_HOURS, TEXT_MATCH_KINDS, emptyRuleDraft, fitRuleDraft, flowInputFields, ruleMatchKinds, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
 import { PRIORITIES } from '@/composables/inbox/inboxPresentation'
 import { useInboxAgents, useInboxTags } from '@/composables/inbox/useInbox'
 import { useInboxAutomationChannels, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
@@ -25,8 +25,9 @@ const tags = useInboxTags()
 const agents = useInboxAgents()
 
 const draft = reactive(props.rule ? ruleToDraft(props.rule) : emptyRuleDraft())
-const initial = JSON.stringify(ruleWriteCandidate(draft))
-const dirty = computed(() => !props.readonly && !saved.value && JSON.stringify(ruleWriteCandidate(draft)) !== initial)
+const draftState = computed(() => JSON.stringify(ruleWriteCandidate(draft)))
+const initial = ref(draftState.value)
+const dirty = computed(() => !props.readonly && !saved.value && draftState.value !== initial.value)
 const saved = ref(false)
 const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
@@ -50,11 +51,17 @@ const selectedField = computed(() => inputFields.value.find(field => field.key =
 
 watch(() => draft.channelId, (next, before) => {
   if (next === before) return
-  if (channelKind.value === 'tiktok' && (draft.matchKind === 'flow' || draft.matchKind === 'order')) draft.matchKind = 'contains'
   draft.flowId = null
   draft.flowFieldKey = null
   draft.flowAnswerValue = ''
 }, { flush: 'sync' })
+// The channel's kind is known once the channels load, or changes with the chosen channel. Fitting a stored rule to its
+// kind is not an edit: an untouched form stays unchanged.
+watch(channelKind, (kind) => {
+  const untouched = draftState.value === initial.value
+  fitRuleDraft(draft, kind)
+  if (untouched) initial.value = draftState.value
+}, { immediate: true, flush: 'sync' })
 watch(() => draft.flowId, (next, before) => {
   if (next === before) return
   draft.flowFieldKey = null
@@ -90,10 +97,7 @@ const departmentItems = computed(() => [{ value: NONE, label: t('inbox.automatio
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
 const catalogOn = useInboxCatalogEnabled()
 // The cart match belongs to the catalog feature; a stored cart rule keeps its kind.
-const matchItems = computed(() => RULE_MATCH_KINDS.filter(value => {
-  if (channelKind.value === 'tiktok' && (value === 'order' || value === 'flow')) return false
-  return value !== 'order' || catalogOn.value || draft.matchKind === 'order'
-}).map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
+const matchItems = computed(() => ruleMatchKinds(channelKind.value).filter(value => value !== 'order' || catalogOn.value || draft.matchKind === 'order').map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
 const hoursItems = computed(() => RULE_HOURS.map(value => ({ value, label: t(`inbox.automation.rules.hours.${value}`) })))
 const tagItems = computed(() => tags.data.value?.items ?? [])
 
@@ -115,6 +119,8 @@ const replyError = computed(() => (
     ? t('inbox.automation.contentRequired')
     : undefined
 ))
+// The stored product reply of a TikTok rule is not shown as text: say why the reply is empty.
+const productReplyDropped = computed(() => channelKind.value === 'tiktok' && !!props.rule?.reply && 'commerce' in props.rule.reply && !draft.reply.body.trim() && draft.reply.mode === 'text')
 const hasAction = computed(() => draft.replyEnabled || draft.departmentId !== null || draft.assigneeId !== null || draft.tagIds.length > 0 || draft.priority !== null || draft.resolve)
 const actionError = computed(() => attempted.value && !hasAction.value ? t('inbox.automation.rules.actionRequired') : undefined)
 const fieldError = (field: string) => serverError.value?.field === field ? serverError.value.message : undefined
@@ -237,6 +243,7 @@ async function submit() {
         <USwitch v-model="draft.replyEnabled" :disabled="off" data-testid="inbox-rule-reply-enabled" />{{ t('inbox.automation.rules.replyAction') }}
       </label>
       <template v-if="draft.replyEnabled">
+        <UAlert v-if="productReplyDropped" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('inbox.automation.rules.productReplyDropped')" data-testid="inbox-rule-product-reply-dropped" />
         <fieldset class="min-w-0" :disabled="props.readonly">
           <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" :kind="channelKind" :twilio="draft.active ? twilio : undefined" />
         </fieldset>
