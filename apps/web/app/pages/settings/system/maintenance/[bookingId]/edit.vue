@@ -10,7 +10,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const { shows } = useSettingsPage('system')
 const { me } = useMe()
-const canAccess = computed(() => shows('maintenance') && me.value?.is_root_company === true && me.value.read_only === false)
+const canAccess = computed(() => shows('maintenance') && me.value?.read_only === false)
 const bookingId = computed(() => {
   const raw = typeof route.params.bookingId === 'string' ? route.params.bookingId : ''
   if (!/^\d+$/.test(raw)) return null

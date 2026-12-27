@@ -73,6 +73,24 @@ describe('staff appointment booking contract', () => {
     expect(mutateAsync.mock.calls[0]![0].body).not.toHaveProperty('notes')
     expect(mutateAsync.mock.calls[0]![0].body.requester).not.toHaveProperty('phone')
   })
+  it('names each missing required field on the field and in the summary', async () => {
+    const data = Vue.ref({ phone_field: 'required', email_field: 'required', national_id_field: 'required', notes_field: 'required', visit_reason_field: 'required', walk_in_allowed: false })
+    const { state } = setup('../new.vue', {
+      useAppointmentSettings: () => ({ data, isLoading: Vue.ref(false), error: Vue.ref(null) }),
+      useI18n: () => ({ t: (key: string, params?: { field: string }) => params ? `${key}:${params.field}` : key, locale: Vue.ref('en') }),
+    })
+    fill(state)
+    await state.save()
+    const messages = [state.phoneError, state.emailError, state.nationalIdError, state.notesError, state.visitReasonError]
+    expect(messages).toEqual([
+      'appointments.form.fieldRequired:appointments.form.phone',
+      'appointments.form.fieldRequired:appointments.settings.requester.fields.email_field',
+      'appointments.form.fieldRequired:appointments.settings.requester.fields.national_id_field',
+      'appointments.form.fieldRequired:appointments.record.notes',
+      'appointments.form.fieldRequired:appointments.form.visitReason',
+    ])
+    expect(state.summaryErrors.map((error: { message: string }) => error.message)).toEqual(messages)
+  })
   it('retries customer conflicts with the selected requester id', async () => {
     const { state, mutateAsync } = setup('../new.vue')
     fill(state)

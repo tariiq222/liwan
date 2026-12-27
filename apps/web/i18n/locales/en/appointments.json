@@ -211,7 +211,7 @@
       "timeRequired": "Choose the appointment time.",
       "walkIn": "Walk-in",
       "walkInHint": "Records an appointment for someone who arrived without booking.",
-      "fieldRequired": "This field is required",
+      "fieldRequired": "{field} is required",
       "visitReason": "Visit reason"
     },
     "record": {

@@ -43,6 +43,19 @@ describe('ChatRecipientPicker', () => {
     } finally { view.stop(); vi.useRealTimers() }
   })
 
+  it('keeps a pick when choosing it resets the search term while the next fetch is pending', async () => {
+    vi.useFakeTimers()
+    const { view, menu } = await open({ multiple: true })
+    try {
+      view.state.recipientQ.value = 'سارة'
+      await vi.advanceTimersByTimeAsync(250)
+      // The menu clears its search box before it reports the new value.
+      view.state.recipientQ.value = ''
+      ;(await menu()).props['onUpdate:modelValue']([7])
+      expect(view.emit).toHaveBeenLastCalledWith('update:selected', [{ id: 7, name: 'سارة' }])
+    } finally { view.stop(); vi.useRealTimers() }
+  })
+
   it('leaves out the excluded users', async () => {
     const { view, menu } = await open({ excludeIds: [7] })
     expect((await menu()).props.items).toEqual([])

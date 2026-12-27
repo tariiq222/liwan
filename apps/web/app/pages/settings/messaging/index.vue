@@ -3,7 +3,6 @@ import type { IconTint } from '@liwan/ui/app/types/shell'
 import MailDomainCard from '@/components/settings/MailDomainCard.vue'
 import MessageTemplatesListCard from '@/components/settings/MessageTemplatesListCard.vue'
 import { visibleSettingsPages } from '@/composables/nav/shellModules'
-import { isCustomerCommercialEnabled } from '@/utils/accessPolicy'
 
 // The messaging & communications domain: automated reminders across applications, tenant mail domain (SaaS only, R8),
 // SMS/outbound communications, customer channels, internal chat, and response working hours. Links to application
@@ -33,7 +32,7 @@ const hasVisiblePart = (pageId: string, partId: string) =>
   visiblePages.value.some(entry => entry.page.id === pageId && entry.parts.some(part => part.id === partId))
 
 // R8: tenant mail domain is SaaS-only (hidden in non_saas) and requires mail.domain.manage.
-const mailShown = computed(() => shows('mail') && can('mail.domain.manage') && isCustomerCommercialEnabled(me.value) && me.value?.commercial?.mode === 'saas')
+const mailShown = computed(() => shows('mail') && can('mail.domain.manage'))
 const hasInboxChannels = computed(() => hasVisiblePart('inbox', 'channels'))
 const hasChat = computed(() => hasVisiblePage('chat'))
 const hasWorkingHours = computed(() => hasVisiblePart('inbox', 'working-hours'))

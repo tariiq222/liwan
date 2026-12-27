@@ -8,7 +8,7 @@ const router = useRouter()
 const { t } = useI18n()
 const { shows } = useSettingsPage('system')
 const { me } = useMe()
-const canAccess = computed(() => shows('maintenance') && me.value?.is_root_company === true && me.value.read_only === false)
+const canAccess = computed(() => shows('maintenance') && me.value?.read_only === false)
 const { data, isLoading, error, refetch } = useMaintenance(() => canAccess.value)
 const { booking } = useMaintenanceActions()
 </script>

@@ -31,11 +31,10 @@ const { title, description, icon, buildTabs } = useSettingsDomain('system')
 const { can } = useAccess()
 const { me } = useMe()
 const { $api } = useApi()
-const canReadMaintenance = computed(() => shows('maintenance') && me.value?.is_root_company === true)
-const canEditMaintenance = computed(() => canReadMaintenance.value && can('settings.maintenance.manage') && me.value?.read_only === false)
+const canEditMaintenance = computed(() => shows('maintenance') && can('settings.maintenance.manage') && me.value?.read_only === false)
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isSubPage = computed(() => normalizedPath.value !== '/settings/system' && normalizedPath.value !== '/settings/system/maintenance/new')
-const { data, isLoading, error, refetch } = useMaintenance(() => !isSubPage.value && canReadMaintenance.value)
+const { data, isLoading, error, refetch } = useMaintenance(() => !isSubPage.value && shows('maintenance'))
 const { preference, update } = useMaintenanceActions()
 async function reloadSnapshot() {
   const { data: snapshot, error: failure } = await refetch()
@@ -83,7 +82,7 @@ const auditRows = computed<SystemAuditRow[]>(() => {
   return rows
 })
 const hasAuditTab = computed(() => shows('audit') && auditRows.value.length > 0)
-const hasSettingsTab = canReadMaintenance
+const hasSettingsTab = computed(() => shows('maintenance'))
 const hasAnySystemTab = computed(() => hasStorageTab.value || hasAuditTab.value || hasSettingsTab.value)
 
 const visibleTabIds = computed<SystemTabId[]>(() => [

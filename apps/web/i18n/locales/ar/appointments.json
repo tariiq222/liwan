@@ -211,7 +211,7 @@
       "timeRequired": "اختر وقت الموعد.",
       "walkIn": "زيارة بلا موعد مسبق",
       "walkInHint": "يُسجَّل الموعد لمن حضر مباشرة دون حجز.",
-      "fieldRequired": "هذا الحقل مطلوب",
+      "fieldRequired": "الحقل «{field}» مطلوب",
       "visitReason": "سبب الزيارة"
     },
     "record": {

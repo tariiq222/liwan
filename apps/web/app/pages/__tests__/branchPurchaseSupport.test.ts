@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
-import { isVendorSupportSession } from '../../utils/customerCapabilities'
+import { isRootCompanySession, isVendorSupportSession } from '../../utils/customerCapabilities'
 
 // The branches settings page over a session that holds every capability: only the role and the commercial mode differ.
 const box = Vue.defineComponent({ setup: (_, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, slots.default?.()) })
@@ -19,6 +19,7 @@ function render(role: string, mode: 'saas' | 'non_saas') {
       '@/components/access/branches/BranchPresetCard.vue': { __esModule: true, default: nothing },
       '@/components/access/branches/BranchMembersCard.vue': { __esModule: true, default: nothing },
       '@/composables/useApi': { ApiError: class extends Error {} },
+      '@/utils/customerCapabilities': { isRootCompanySession },
       '@/composables/useAdminRoles': { useAdminRoles: query },
       '@/composables/useMemberships': { useMembershipBranches: query },
       '@/composables/useBranchAccess': { useBranchPolicy: query, useBranchSeats: query },

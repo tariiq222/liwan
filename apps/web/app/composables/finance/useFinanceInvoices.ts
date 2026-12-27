@@ -106,15 +106,19 @@ function withoutWarnings(answer: InvoiceWriteAnswer): FinanceInvoiceDetail {
   return detail
 }
 
+/** The company and user a write, or its retry key, belongs to. */
+function identityKey(me: ReturnType<typeof useMe>['me']['value']): string {
+  return me ? `${me.company.id}:${me.id}` : 'anonymous'
+}
+
 function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDetail>(request: (input: T) => Promise<Answer>, sourceId?: (input: T) => number) {
   const qc = useQueryClient()
   const { me } = useMe()
-  const identity = () => me.value ? `${me.value.company.id}:${me.value.id}` : 'anonymous'
   return useMutation({
     mutationFn: request,
-    onMutate: () => identity(),
+    onMutate: () => identityKey(me.value),
     onSuccess: (answer, input, owner) => {
-      if (owner !== undefined && owner !== identity()) return
+      if (owner !== undefined && owner !== identityKey(me.value)) return
       const detail = withoutWarnings(answer)
       void qc.cancelQueries({ queryKey: financeInvoiceKeys.record(detail.id) })
       qc.setQueryData(financeInvoiceKeys.record(detail.id), detail)
@@ -203,8 +207,7 @@ function useNoteRetryKey() {
   let intent = ''
   let key = ''
   return (id: number, body: FinanceCreditNoteCreate | FinanceDebitNoteCreate) => {
-    const owner = me.value ? `${me.value.company.id}:${me.value.id}` : 'anonymous'
-    const next = JSON.stringify([owner, id, Object.entries(body).sort(([a], [b]) => a.localeCompare(b))])
+    const next = JSON.stringify([identityKey(me.value), id, Object.entries(body).sort(([a], [b]) => a.localeCompare(b))])
     if (next !== intent) {
       intent = next
       key = crypto.randomUUID()

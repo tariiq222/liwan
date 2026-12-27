@@ -92,7 +92,11 @@
               "role.deleted",
               "support.approval_settings_changed",
               "support.line_credentials_issued",
-              "migration.legacy_admin_preserved"
+              "migration.legacy_admin_preserved",
+              "company.maintenance_changed",
+              "login_throttled",
+              "ai.agent.update",
+              "ai.setting.apply"
             ],
             "type": "string"
           },
@@ -259,7 +263,11 @@
                     "role.deleted",
                     "support.approval_settings_changed",
                     "support.line_credentials_issued",
-                    "migration.legacy_admin_preserved"
+                    "migration.legacy_admin_preserved",
+                    "company.maintenance_changed",
+                    "login_throttled",
+                    "ai.agent.update",
+                    "ai.setting.apply"
                   ],
                   "type": "string"
                 },
@@ -399,7 +407,11 @@
               "role.deleted",
               "support.approval_settings_changed",
               "support.line_credentials_issued",
-              "migration.legacy_admin_preserved"
+              "migration.legacy_admin_preserved",
+              "company.maintenance_changed",
+              "login_throttled",
+              "ai.agent.update",
+              "ai.setting.apply"
             ],
             "type": "string"
           },
@@ -9341,7 +9353,11 @@
           "role.deleted",
           "support.approval_settings_changed",
           "support.line_credentials_issued",
-          "migration.legacy_admin_preserved"
+          "migration.legacy_admin_preserved",
+          "company.maintenance_changed",
+          "login_throttled",
+          "ai.agent.update",
+          "ai.setting.apply"
         ],
         "type": "string"
       },
@@ -10867,15 +10883,8 @@
             "type": "string"
           },
           "secondary_color": {
-            "anyOf": [
-              {
-                "pattern": "^#[0-9a-fA-F]{6}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
           }
         },
         "type": "object"

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadShared, DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { canReach, canReachPath } from '../../../utils/accessPolicy'
 import { useNav } from '../../../composables/nav/shellModules'
+import { settingsPages } from '../../../composables/nav/settingsSections'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 import { saveErrorMessage } from '../../../utils/formFeedback'
@@ -126,7 +127,10 @@ function pageHarness(file: string, setup: {
   const query = { data: Vue.ref(setup.data ?? null), isPending: Vue.ref(false), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
   const storageQuery = { data: Vue.ref(setup.storageData ?? null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
   const exportList = { data: Vue.ref(setup.exportsData ?? null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
-  const visibleParts = setup.visibleParts ?? (setup.canAccess ? ['maintenance'] : [])
+  // As `visibleSettingsPages` does: a branch session is offered no root-only part.
+  const rootOnlyParts = settingsPages().find(page => page.id === 'system')!.parts.filter(part => part.rootOnly).map(part => part.id)
+  const visibleParts = (setup.visibleParts ?? (setup.canAccess ? ['maintenance'] : []))
+    .filter(id => (setup.isRootCompany ?? true) || !rootOnlyParts.includes(id))
   let formProps: Record<string, any> | null = null
   const pageStubs: Record<string, Vue.Component> = {
     ...stubs,
@@ -201,7 +205,9 @@ describe('maintenance settings', () => {
   it('gates direct navigation, settings links and the booking routes on the maintenance capability', () => {
     expect(canReachPath({ capabilities: [] }, '/settings/system')).toBe(false)
     expect(canReachPath({ capabilities: ['settings.maintenance.manage'] }, '/settings/system')).toBe(true)
-    expect(useNav({ capabilities: ['settings.maintenance.manage'] }).map(item => item.to)).toContain('/settings/system?tab=settings#maintenance')
+    const navPaths = (is_root_company: boolean) => useNav({ capabilities: ['settings.maintenance.manage'], is_root_company }).map(item => item.to)
+    expect(navPaths(true)).toContain('/settings/system?tab=settings#maintenance')
+    expect(navPaths(false)).not.toContain('/settings/system?tab=settings#maintenance')
     for (const path of ['/settings/system/maintenance/new', '/settings/system/maintenance/3/edit']) {
       expect(canReachPath({ capabilities: [] }, path)).toBe(false)
       expect(canReachPath({ capabilities: ['settings.maintenance.manage'] }, path)).toBe(true)

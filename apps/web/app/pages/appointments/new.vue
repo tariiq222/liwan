@@ -59,21 +59,33 @@ const timeError = computed(() => {
   return undefined
 })
 
+// The fields the company's policy may require, each named in its own message.
+const policyLabels = {
+  phone: 'appointments.form.phone',
+  email: 'appointments.settings.requester.fields.email_field',
+  national_id: 'appointments.settings.requester.fields.national_id_field',
+  notes: 'appointments.record.notes',
+  visit_reason: 'appointments.form.visitReason',
+} as const
+const requiredError = (field: keyof typeof policyLabels, value: string) => policy(field) === 'required' && !value.trim()
+  ? t('appointments.form.fieldRequired', { field: t(policyLabels[field]) })
+  : undefined
+const phoneError = computed(() => requiredError('phone', requesterPhone.value))
+const emailError = computed(() => requiredError('email', requesterEmail.value))
+const nationalIdError = computed(() => requiredError('national_id', nationalId.value))
+const notesError = computed(() => requiredError('notes', notes.value))
+const visitReasonError = computed(() => requiredError('visit_reason', visitReasonId.value))
+
 const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (!submitted.value) return []
   const list: ErrorSummaryItem[] = []
   if (typeError.value) list.push({ field: 'appointments-type', message: typeError.value })
   if (nameError.value) list.push({ field: 'appointments-requester', message: nameError.value })
-  const required = [
-    ['phone', requesterPhone.value, 'appointments-phone'],
-    ['email', requesterEmail.value, 'appointments-email'],
-    ['national_id', nationalId.value, 'appointments-national-id'],
-    ['notes', notes.value, 'appointments-notes'],
-    ['visit_reason', visitReasonId.value, 'appointments-visit-reason'],
-  ] as const
-  for (const [field, value, target] of required) {
-    if (policy(field) === 'required' && !value.trim()) list.push({ field: target, message: t('appointments.form.fieldRequired') })
-  }
+  if (phoneError.value) list.push({ field: 'appointments-phone', message: phoneError.value })
+  if (emailError.value) list.push({ field: 'appointments-email', message: emailError.value })
+  if (nationalIdError.value) list.push({ field: 'appointments-national-id', message: nationalIdError.value })
+  if (notesError.value) list.push({ field: 'appointments-notes', message: notesError.value })
+  if (visitReasonError.value) list.push({ field: 'appointments-visit-reason', message: visitReasonError.value })
   if (dayError.value) list.push({ field: 'appointments-day', message: dayError.value })
   if (timeError.value) list.push({ field: 'appointments-time', message: timeError.value })
   return list
@@ -149,16 +161,16 @@ async function save(choice: CustomerLink = {}) {
         <SharedFormField :label="t('appointments.form.requester')" name="appointments-requester" required :error="nameError" :submitted="submitted">
           <UInput id="appointments-requester" v-model="requesterName" class="w-full" :disabled="!hydrated || saving" data-testid="appointments-form-name" />
         </SharedFormField>
-        <SharedFormField v-if="policy('phone') !== 'hidden'" :required="policy('phone') === 'required'" :label="t('appointments.form.phone')" name="appointments-phone">
+        <SharedFormField v-if="policy('phone') !== 'hidden'" :required="policy('phone') === 'required'" :label="t('appointments.form.phone')" name="appointments-phone" :error="phoneError" :submitted="submitted">
           <UInput id="appointments-phone" v-model="requesterPhone" dir="ltr" class="w-full tabular-nums" :disabled="!hydrated || saving" data-testid="appointments-form-phone" />
         </SharedFormField>
-        <SharedFormField v-if="policy('email') !== 'hidden'" :required="policy('email') === 'required'" :label="t('appointments.settings.requester.fields.email_field')" name="appointments-email">
+        <SharedFormField v-if="policy('email') !== 'hidden'" :required="policy('email') === 'required'" :label="t('appointments.settings.requester.fields.email_field')" name="appointments-email" :error="emailError" :submitted="submitted">
           <UInput id="appointments-email" v-model="requesterEmail" type="email" dir="ltr" class="w-full" :disabled="!hydrated || saving" />
         </SharedFormField>
-        <SharedFormField v-if="policy('national_id') !== 'hidden'" :required="policy('national_id') === 'required'" :label="t('appointments.settings.requester.fields.national_id_field')" name="appointments-national-id">
+        <SharedFormField v-if="policy('national_id') !== 'hidden'" :required="policy('national_id') === 'required'" :label="t('appointments.settings.requester.fields.national_id_field')" name="appointments-national-id" :error="nationalIdError" :submitted="submitted">
           <UInput id="appointments-national-id" v-model="nationalId" :maxlength="32" dir="ltr" class="w-full" :disabled="!hydrated || saving" />
         </SharedFormField>
-        <SharedFormField v-if="policy('visit_reason') !== 'hidden'" :required="policy('visit_reason') === 'required'" :label="t('appointments.form.visitReason')" name="appointments-visit-reason">
+        <SharedFormField v-if="policy('visit_reason') !== 'hidden'" :required="policy('visit_reason') === 'required'" :label="t('appointments.form.visitReason')" name="appointments-visit-reason" :error="visitReasonError" :submitted="submitted">
           <USelect id="appointments-visit-reason" v-model="visitReasonId" :items="visitReasonItems" class="w-full" :disabled="!hydrated || saving || reasons.isLoading.value" />
         </SharedFormField>
         <div v-if="!walkIn" class="liwan-auto-grid gap-4">
@@ -172,7 +184,7 @@ async function save(choice: CustomerLink = {}) {
         <SharedFormField v-if="settings.data.value?.walk_in_allowed" :label="t('appointments.form.walkIn')" name="appointments-walk-in" :help="t('appointments.form.walkInHint')">
           <USwitch v-model="walkIn" :disabled="!hydrated || saving" data-testid="appointments-form-walk-in" />
         </SharedFormField>
-        <SharedFormField v-if="policy('notes') !== 'hidden'" :required="policy('notes') === 'required'" :label="t('appointments.record.notes')" name="appointments-notes">
+        <SharedFormField v-if="policy('notes') !== 'hidden'" :required="policy('notes') === 'required'" :label="t('appointments.record.notes')" name="appointments-notes" :error="notesError" :submitted="submitted">
           <UTextarea id="appointments-notes" v-model="notes" class="w-full" :rows="3" :maxlength="2000" :disabled="!hydrated || saving" data-testid="appointments-form-notes" />
         </SharedFormField>
         <SharedPageState :loading="settings.isLoading.value" :error="settings.error.value ?? reasons.error.value" @retry="settings.refetch(); reasons.refetch()" />

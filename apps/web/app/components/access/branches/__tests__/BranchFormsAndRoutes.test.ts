@@ -3,6 +3,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { MAX_SEAT_PRIORITY } from '@liwan/contracts'
 import { ApiError } from '../../../../composables/useApi'
+import { isRootCompanySession } from '../../../../utils/customerCapabilities'
 import { accessErrorMessage } from '../../../../utils/accessErrors'
 import { saveErrorMessage } from '../../../../utils/formFeedback'
 import { mutation, setupSfc } from '../../__tests__/sfcSetup'
@@ -145,7 +146,7 @@ describe('branch routes', () => {
     const mountNew = (over: { caps?: string[]; readOnly?: boolean; mode?: 'saas' | 'non_saas'; isRootCompany?: boolean } = {}) => {
       const caps = over.caps ?? ['settings.company.manage']
       return setupSfc(resolve(import.meta.dirname, '../../../../pages/settings/team/branches/new.vue'), {}, {
-        BranchCreateForm: {},
+        BranchCreateForm: {}, isRootCompanySession,
         useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
         useAccess: () => ({ can: (key: string) => caps.includes(key) }),
         useMe: () => ({ me: Vue.ref({ id: 7, company: { id: 1 }, read_only: over.readOnly ?? false, is_root_company: over.isRootCompany ?? true, commercial: { mode: over.mode ?? 'non_saas' } }) }),
@@ -173,7 +174,7 @@ describe('branch routes', () => {
       const enabledCalls: Vue.Ref<boolean>[] = []
       const { state } = setupSfc(resolve(import.meta.dirname, '../../../../pages/settings/team/branches/[branchId]/edit.vue'), {}, {
         ApiError,
-        BranchSeatForm: {},
+        BranchSeatForm: {}, isRootCompanySession,
         useRoute: () => ({ params: { branchId: over.branchId ?? '7' } }),
         useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
         useAccess: () => ({ can: (key: string) => caps.includes(key) }),
