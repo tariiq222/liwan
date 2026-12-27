@@ -30,6 +30,7 @@ export interface CallChipHostOptions {
   context?: AppCallChipHostContext
   hydrated?: Ref<boolean>
   client?: boolean
+  refreshMe?: () => Promise<void>
 }
 
 /**
@@ -42,6 +43,10 @@ export interface CallChipHostOptions {
  * Layout unmount releases tab leadership for sibling failover without revoking the server session or broadcasting
  * session teardown; only session-ending transitions (logout, company switch, capability/identity loss) revoke and
  * broadcast teardown.
+ *
+ * Leaving the page releases the phone like an unmount. A page restored from the back/forward cache holds the identity
+ * it left with, while another tab may have switched the session's user or company since, so it reads `me` again before
+ * anything is mounted.
  */
 export function useCallChipHost(options: CallChipHostOptions = {}) {
   const surface = 'surface' in options ? options.surface : callChipSurface()
@@ -64,6 +69,7 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
     }
   })()
 
+  const refreshMe = options.refreshMe ?? (() => refreshNuxtData('me'))
   const hydrated = options.hydrated ?? useHydrated()
   const seam = shallowRef<CallChipSeam | null>(null)
   provideCallChip(seam)
@@ -74,6 +80,8 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
   let activeKey: string | null = null
   let generation = 0
   let disposed = false
+  let pageLeft = false
+  let pageVisit = 0
 
   async function stopHandle(handle: AppCallChipHandle, stopOptions: CallChipStopOptions) {
     await (handle.stop as StopHandleWithOptions)(stopOptions)
@@ -111,7 +119,7 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
   }
 
   async function sync() {
-    if (disposed || !isClient) return
+    if (disposed || pageLeft || !isClient) return
     const ready = hydrated.value
     const allowed = canUse.value
     const userId = context.me.value?.id ?? null
@@ -129,6 +137,26 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
     }
   }
 
+  function onPageHide() {
+    pageLeft = true
+    pageVisit += 1
+    void teardown(UNMOUNT_STOP_OPTIONS)
+  }
+
+  async function onPageShow(event: PageTransitionEvent) {
+    if (!event.persisted) return
+    const visit = pageVisit
+    await refreshMe()
+    if (visit !== pageVisit) return
+    pageLeft = false
+    await sync()
+  }
+
+  // Not `beforeunload`: it is unreliable, and the user can cancel it and keep the tab.
+  const page = isClient && typeof window !== 'undefined' ? window : null
+  page?.addEventListener('pagehide', onPageHide)
+  page?.addEventListener('pageshow', onPageShow)
+
   const unregisterTeardown = registerSessionTeardown({
     teardown: () => teardown(SESSION_TEARDOWN_OPTIONS),
     restore: () => sync(),
@@ -142,6 +170,8 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
 
   function dispose() {
     disposed = true
+    page?.removeEventListener('pagehide', onPageHide)
+    page?.removeEventListener('pageshow', onPageShow)
     stopWatch()
     unregisterTeardown()
     return teardown(UNMOUNT_STOP_OPTIONS)

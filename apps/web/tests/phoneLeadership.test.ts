@@ -22,7 +22,8 @@ function openTab({ hub, locks }: Browser, tabId: string, now = () => Date.now())
       scope: '7:1', tabId, locks, now, heartbeatMs: HEARTBEAT_MS,
       createChannel: (name) => { channel = hub.open(name); return channel },
       isOnCall: () => tab.onCall,
-      onLeader: async () => { tab.leads = true; tab.timesLed += 1 },
+      // The previous leader's call stays in its tab.
+      onLeader: async () => { tab.leads = true; tab.timesLed += 1; tab.onCall = false },
       onFollower: () => { tab.leads = false },
       onUnavailable: () => { tab.unavailable = true },
       onMessage: () => {},
@@ -134,6 +135,42 @@ describe('phone leadership', () => {
     await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
     expect(leaders([old, successor])).toEqual(['b'])
     expect(old.timesLed).toBe(1)
+  })
+
+  it('without Web Locks, a leader that wakes with its call still up takes over from a successor that mirrored that call', async () => {
+    const browser = { hub: new FakeBroadcastHub(LATENCY_MS), locks: null }
+    const old = openTab(browser, 'b')
+    const successor = openTab(browser, 'a')
+    await startTogether([old])
+    await startTogether([successor])
+    old.onCall = true
+    successor.onCall = true
+    old.freeze()
+    await vi.advanceTimersByTimeAsync(70_000)
+    expect(successor.leads).toBe(true)
+    old.wake()
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
+    expect(leaders([old, successor])).toEqual(['b'])
+    expect(old.timesLed).toBe(1)
+    old.leadership.stop(false)
+    successor.leadership.stop(false)
+  })
+
+  it('with Web Locks, a replaced leader steps down on its successor\'s message, before its lost lock is reported', async () => {
+    const browser = { hub: new FakeBroadcastHub(LATENCY_MS), locks: new FakePhoneLocks(60_000) }
+    const old = openTab(browser, 'b')
+    const successor = openTab(browser, 'a')
+    await startTogether([old])
+    await startTogether([successor])
+    old.freeze()
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(leaders([old, successor])).toEqual(['b', 'a'])
+    old.wake()
+    expect(leaders([old, successor])).toEqual(['a'])
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(leaders([old, successor])).toEqual(['a'])
+    old.leadership.stop(false)
+    successor.leadership.stop(false)
   })
 
   it('without Web Locks, a candidate that was blocked asks again instead of trusting its late timer', async () => {

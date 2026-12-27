@@ -1,4 +1,4 @@
-import type { PhoneChannel, PhoneLocks } from '../../app/composables/telephony/phoneLeadership'
+import type { PhoneChannel, PhoneLocks } from '../app/composables/telephony/phoneLeadership'
 
 interface QueuedLock { name: string; run: () => void }
 
@@ -8,12 +8,17 @@ export class FakePhoneLocks implements PhoneLocks {
   held = new Map<string, (reason: Error) => void>()
   private queue: QueuedLock[] = []
 
+  /** How late a robbed holder learns about it, as when its tab was frozen. */
+  constructor(private evictionDelayMs = 0) {}
+
   async request(name: string, options: Parameters<PhoneLocks['request']>[1], callback: Parameters<PhoneLocks['request']>[2]) {
     await Promise.resolve()
     if (options.steal) {
       const evict = this.held.get(name)
       this.held.delete(name)
-      evict?.(new DOMException('The lock was stolen', 'AbortError'))
+      const reason = new DOMException('The lock was stolen', 'AbortError')
+      if (this.evictionDelayMs) setTimeout(() => evict?.(reason), this.evictionDelayMs)
+      else evict?.(reason)
     }
     if (this.held.has(name)) {
       if (options.ifAvailable) return callback(null)

@@ -79,15 +79,16 @@ export function createPhoneLeadership(options: LeadershipOptions) {
     post(message)
   }
 
-  function announce() {
-    send({ type: 'leader', tabId, since, onCall: options.isOnCall() })
+  function announce(onCall = options.isOnCall()) {
+    send({ type: 'leader', tabId, since, onCall })
   }
 
   async function lead() {
     role = 'leading'
     since = now()
     endCandidacy?.(false)
-    announce()
+    // Until onLeader runs, isOnCall still mirrors the previous leader's call, which this tab does not carry.
+    announce(false)
     await options.onLeader()
   }
 
@@ -96,6 +97,7 @@ export function createPhoneLeadership(options: LeadershipOptions) {
     role = 'following'
     unansweredPings = 0
     options.onFollower()
+    releaseLock?.()
     if (locks) queueForLock()
   }
 
@@ -192,8 +194,13 @@ export function createPhoneLeadership(options: LeadershipOptions) {
     send({ type: 'ping', tabId })
   }
 
-  /** Two leaders can meet only without Web Locks, when a frozen one wakes: the call wins, then the newer leader. */
+  /**
+   * Whether this leader stays when a frozen one wakes and meets its successor. Without Web Locks the call wins, then
+   * the newer leader. With them the newer leader already took the lock, so nothing can be kept: the accepted price is
+   * that a leader whose main thread was blocked for about a minute during a call loses that call when it wakes.
+   */
   function outranks(rival: { tabId: string; since: number; onCall: boolean }) {
+    if (locks) return since >= rival.since
     const onCall = options.isOnCall()
     if (onCall !== rival.onCall) return onCall
     if (since !== rival.since) return since > rival.since
@@ -202,9 +209,8 @@ export function createPhoneLeadership(options: LeadershipOptions) {
 
   function onLeaderHeard(rival: { tabId: string; since: number; onCall: boolean }) {
     if (is('leading')) {
-      if (locks) return
-      if (outranks(rival)) announce()
-      else follow()
+      if (!outranks(rival)) follow()
+      else if (!locks) announce()
       return
     }
     unansweredPings = 0

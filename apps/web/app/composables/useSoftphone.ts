@@ -65,12 +65,6 @@ export interface SoftphoneApi {
   ): Promise<T>
 }
 
-/** The page leaves (closed, navigated away or kept in the back/forward cache) and may return from that cache. */
-export interface PageLifecycleHandlers {
-  onLeave: () => void
-  onRestore: () => void
-}
-
 export interface SoftphoneOptions {
   $api?: SoftphoneApi
   identity?: SoftphoneIdentity | (() => SoftphoneIdentity | null)
@@ -81,7 +75,6 @@ export interface SoftphoneOptions {
   tabId?: string
   createAudio?: () => AudioSinkLike | null
   ringtone?: RingtonePlayer
-  registerPageLifecycle?: (handlers: PageLifecycleHandlers) => () => void
   /** A command this tab sent to the leader tab was refused, or no leader confirmed it in time. */
   onCommandRefused?: () => void
   heartbeatMs?: number
@@ -96,7 +89,9 @@ export type DialActionError = 'empty' | 'invalid' | 'unavailable' | null
 
 const HEARTBEAT_MS = 4_000
 const REVOKE_TIMEOUT_MS = 2_000
-const COMMAND_TIMEOUT_MS = 2_000
+/** The leader's deadline ends well before the sender's wait, so a command reported as lost was never carried out. */
+const COMMAND_ACCEPT_MS = 1_500
+const COMMAND_REPORT_MS = 2_000
 const MIN_RENEWAL_MS = 15_000
 const MIN_RECONNECT_RENEWAL_MS = 1_000
 const RENEWAL_LEAD_SECONDS = 20
@@ -220,7 +215,7 @@ type PhoneCommand = 'answer' | 'reject' | 'hangUp' | 'call' | 'toggleMute' | 'to
 type ChannelMessage = { tabId: string } & (
   | { type: 'state'; state: Omit<PhoneState, 'isLeader'> }
   | { type: 'state-request' | 'teardown' }
-  /** `expiresAt` keeps a leader that was frozen from acting on a command its user has already been told was lost. */
+  /** A leader that wakes after `expiresAt` leaves the command alone. */
   | { type: 'cmd'; commandId: string; expiresAt: number; action: PhoneCommand; arg?: string }
   | { type: 'cmd-result'; commandId: string; accepted: boolean }
 )
@@ -264,18 +259,6 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
     return (module as any).default ?? module
   })
 
-  const registerPageLifecycle = options.registerPageLifecycle ?? ((handlers: PageLifecycleHandlers) => {
-    if (typeof window === 'undefined') return () => {}
-    // `beforeunload` is not used: it is unreliable, and the user can cancel it and keep the tab.
-    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) handlers.onRestore() }
-    window.addEventListener('pagehide', handlers.onLeave)
-    window.addEventListener('pageshow', onPageShow)
-    return () => {
-      window.removeEventListener('pagehide', handlers.onLeave)
-      window.removeEventListener('pageshow', onPageShow)
-    }
-  })
-
   const state = reactive<PhoneState>({
     phase: 'idle',
     remote: null,
@@ -301,7 +284,6 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
   let coordinationScope: string | null = null
   let renewalTimer: ReturnType<typeof setTimeout> | null = null
   let remoteAudio: AudioSinkLike | null = null
-  let unregisterPageLifecycle: (() => void) | null = null
   let localTerminating = false
   let stopped = false
   let hadGrantedSession = false
@@ -720,8 +702,8 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
 
   function sendCommand(action: PhoneCommand, arg?: string) {
     const commandId = uniqueId()
-    pendingCommands.set(commandId, setTimeout(() => settleCommand(commandId, false), COMMAND_TIMEOUT_MS))
-    broadcast({ type: 'cmd', tabId, commandId, expiresAt: now() + COMMAND_TIMEOUT_MS, action, arg })
+    pendingCommands.set(commandId, setTimeout(() => settleCommand(commandId, false), COMMAND_REPORT_MS))
+    broadcast({ type: 'cmd', tabId, commandId, expiresAt: now() + COMMAND_ACCEPT_MS, action, arg })
   }
 
   function settleCommand(commandId: string, accepted: boolean) {
@@ -762,10 +744,6 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
         onMessage: onChannelMessage,
       })
     }
-    unregisterPageLifecycle ??= registerPageLifecycle({
-      onLeave: () => releasePhone(true),
-      onRestore: () => { void register() },
-    })
     await leadership.start()
   }
 
@@ -970,11 +948,19 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
     }
   }
 
-  /** Lets go of the phone in this tab only: another tab may take over, and this one can register again. */
-  function releasePhone(notifyPeers: boolean) {
+  async function stop(stopOptions: SoftphoneStopOptions = {}): Promise<void> {
+    const {
+      revoke = true,
+      notifyTeardown = revoke,
+      releaseFailover = !notifyTeardown,
+    } = stopOptions
+    const wasLeader = state.isLeader
+    const shouldRevoke = revoke && (hadGrantedSession || (state.hasExtension && !wasLeader))
+
+    if (notifyTeardown) broadcast({ type: 'teardown', tabId })
     stopped = true
     stopUaOnly()
-    leadership?.stop(notifyPeers)
+    leadership?.stop(releaseFailover)
     leadership = null
     coordinationScope = null
     for (const timer of pendingCommands.values()) clearTimeout(timer)
@@ -993,21 +979,6 @@ export function useSoftphone(options: SoftphoneOptions = {}) {
       transferring: false,
       transferError: null,
     })
-  }
-
-  async function stop(stopOptions: SoftphoneStopOptions = {}): Promise<void> {
-    const {
-      revoke = true,
-      notifyTeardown = revoke,
-      releaseFailover = !notifyTeardown,
-    } = stopOptions
-    const wasLeader = state.isLeader
-    const shouldRevoke = revoke && (hadGrantedSession || (state.hasExtension && !wasLeader))
-
-    if (notifyTeardown) broadcast({ type: 'teardown', tabId })
-    releasePhone(releaseFailover)
-    unregisterPageLifecycle?.()
-    unregisterPageLifecycle = null
 
     if (shouldRevoke) {
       await revokeServerSession()
