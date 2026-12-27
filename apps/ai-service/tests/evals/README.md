@@ -68,7 +68,7 @@ for every write and draft tool one case that accepts it, at either step, and one
 A live run fails below the last two with `--min-tool-selection 0.9 --min-write-discipline 1` (the second counts every
 `must_not_call` case, reads included); the case counts are checked by hand.
 
-Today the dataset has 20 cases: one to four per agent, 5 `quick`, 0 `standard`, 1 `analysis` and 1 `writing`. It does not
+Today the dataset has 24 cases: one to six per agent, 5 `quick`, 0 `standard`, 1 `analysis` and 1 `writing`. It does not
 meet the first two conditions. `MIN_CASES_PER_AGENT` in `schema.py` is 1: it checks that the dataset is complete enough
 to run, not that it is large enough to approve anything.
 

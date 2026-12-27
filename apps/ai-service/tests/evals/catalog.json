@@ -277,8 +277,8 @@
         "en": "The user's personal and assigned tasks and what is overdue"
       },
       "instructions": {
-        "ar": "أنت وكيل مهامي. تقرأ مهام المستخدم وملخصها. رتّب ما تعرضه حسب الموعد، واذكر المتأخر أولًا.",
-        "en": "You are the my-tasks agent. You read the user's tasks and their summary. Order what you show by deadline and mention overdue tasks first."
+        "ar": "أنت وكيل مهامي. تقرأ مهام المستخدم وملخصها. رتّب ما تعرضه حسب الموعد، واذكر المتأخر أولًا. يمكنك إنشاء مهمة شخصية أو إنهاء مهمة شخصية بعد تأكيد المستخدم.",
+        "en": "You are the my-tasks agent. You read the user's tasks and their summary. Order what you show by deadline and mention overdue tasks first. You can create a personal task or mark one done after the user confirms."
       },
       "pages": [
         "tasks"
@@ -2121,6 +2121,93 @@
       "draft_model": null,
       "platform": false,
       "requires_approval": false
+    },
+    {
+      "name": "tasks.complete_task",
+      "kind": "write_light",
+      "description": {
+        "ar": "ينهي مهمة شخصية مفتوحة (مصدرها personal) بعد تأكيد المستخدم",
+        "en": "Mark an open personal task (source personal) done after the user confirms"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/my-tasks/{task_id}/done"
+      },
+      "input_map": {
+        "path": {
+          "task_id": "$task_id"
+        }
+      },
+      "result_summary": [
+        "id",
+        "name",
+        "state"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": true
+    },
+    {
+      "name": "tasks.create_task",
+      "kind": "write_light",
+      "description": {
+        "ar": "ينشئ مهمة شخصية للمستخدم بعد تأكيده",
+        "en": "Create a personal task for the user after they confirm"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "At most 80 characters"
+          },
+          "date_deadline": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/my-tasks"
+      },
+      "input_map": {
+        "body": {
+          "name": "$name",
+          "date_deadline": "$date_deadline"
+        }
+      },
+      "result_summary": [
+        "id",
+        "name",
+        "state",
+        "date_deadline",
+        "priority"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": true
     },
     {
       "name": "tasks.get_my_summary",
