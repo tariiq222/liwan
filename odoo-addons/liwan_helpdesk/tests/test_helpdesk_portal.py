@@ -90,6 +90,19 @@ class PortalApiTest(HttpCase):
         self.assertEqual(len(answered.json()['messages']), 2)
         self.assertTrue(all(message['from_customer'] for message in answered.json()['messages']))
 
+    def test_customer_reply_escapes_text_once_and_keeps_line_breaks(self):
+        ticket = self.ticket()
+        page = self.env['liwan.helpdesk.portal']._liwan_reply(
+            ticket.id, ticket[TOKEN_FIELD], 'A & B\n<script>alert(1)</script>',
+        )
+        body = page['messages'][0]['body']
+        self.assertIn('A &amp; B', body)
+        self.assertIn('<br', body)
+        self.assertIn('&lt;script&gt;', body)
+        self.assertNotIn('&amp;amp;', body)
+        self.assertNotIn('&lt;br', body)
+        self.assertNotIn('<script>', body)
+
     def test_an_employee_only_comment_stays_off_the_customer_page(self):
         """Odoo's employee-only flag hides a comment whatever its subtype says; so does an internal subtype."""
         ticket = self.ticket()

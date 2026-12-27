@@ -404,6 +404,17 @@ SINGLETON_RECORD_404 = frozenset({
     ("liwan_telephony", "patch_settings"),
 })
 
+# Routes that read a record named by a query parameter: the parameter is documented, and with it the 404 `not_found` of a
+# record that is missing or that the caller does not see. Declared one route at a time, by addon and handler, as above.
+RECORD_QUERY_ROUTES = {
+    ("liwan_helpdesk", "reference"): [{
+        "in": "query", "name": "ticket_id", "required": False,
+        "description": "Serve the lists of the company that owns this ticket, with the stages its team may use; "
+                       "absent serves the session company.",
+        "schema": {"type": "integer", "minimum": 1},
+    }],
+}
+
 # Routes whose query parameters and `{items, total}` response schema are documented. Declared one route at a time, by
 # addon and handler, as above; a renamed handler or a missing contract schema stops the generator instead of dropping them.
 # Every list route takes the shared `limit`/`offset` page (docs/api/pagination.md); `query` adds the route's own parameters.
@@ -471,13 +482,18 @@ def auth_requirement(route: dict) -> dict:
 
 def documents_missing_record(route: dict) -> bool:
     """Whether this handler answers 404 for a missing record although its path names no parameter."""
-    return (route["addon"], route["handler"]) in SINGLETON_RECORD_404
+    key = (route["addon"], route["handler"])
+    return key in SINGLETON_RECORD_404 or key in RECORD_QUERY_ROUTES
 
 
 def refuse_stale_declarations(routes: list[dict]) -> None:
-    """Stop the generator when a declared handler is gone, so its documented 404 or page is not silently dropped."""
+    """Stop the generator when a declared handler is gone, so its documented 404, query or page is not silently dropped."""
     handlers = {(route["addon"], route["handler"]) for route in routes}
-    for name, declared in (("SINGLETON_RECORD_404", SINGLETON_RECORD_404), ("PAGED_ROUTES", PAGED_ROUTES)):
+    for name, declared in (
+        ("SINGLETON_RECORD_404", SINGLETON_RECORD_404),
+        ("RECORD_QUERY_ROUTES", RECORD_QUERY_ROUTES),
+        ("PAGED_ROUTES", PAGED_ROUTES),
+    ):
         stale = sorted(set(declared) - handlers)
         if stale:
             raise SystemExit(
@@ -551,6 +567,7 @@ def build_document(routes: list[dict], contract_schemas: dict) -> dict:
     paths: dict = {}
     for route in sorted(routes, key=lambda r: (r["addon"], r["paths"][0], r["handler"])):
         paged = PAGED_ROUTES.get((route["addon"], route["handler"]))
+        record_query = RECORD_QUERY_ROUTES.get((route["addon"], route["handler"]), [])
         if paged and paged["schema"] not in contract_schemas:
             raise SystemExit(
                 "api_surface: %s.%s documents the contract schema %r, which the contracts do not define"
@@ -580,7 +597,7 @@ def build_document(routes: list[dict], contract_schemas: dict) -> dict:
                     },
                     "responses": {"200": {"description": "Success (serializer-whitelisted shape)."}},
                 }
-                parameters = path_params + (paged_parameters(paged) if paged else [])
+                parameters = path_params + record_query + (paged_parameters(paged) if paged else [])
                 if parameters:
                     operation["parameters"] = parameters
                 if paged:
