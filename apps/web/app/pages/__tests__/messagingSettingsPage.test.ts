@@ -6,6 +6,8 @@ import { canUse, featureForCapability } from '../../modules/registry'
 import { canReach, isCustomerCommercialEnabled, type AccessIdentity } from '../../utils/accessPolicy'
 import { visibleSettingsPages } from '../../composables/nav/shellModules'
 
+type MessagingIdentity = Exclude<AccessIdentity, null | undefined> & { commercial?: { mode: 'saas' | 'non_saas' } }
+
 const file = resolve(import.meta.dirname, '../settings/messaging/index.vue')
 const passthrough = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
 
@@ -37,7 +39,7 @@ const SharedSettingsNavRow = Vue.defineComponent({
 })
 
 function renderMessaging(options: {
-  identity: AccessIdentity
+  identity: MessagingIdentity
   saas?: boolean
   query?: Record<string, string>
   hash?: string
@@ -106,7 +108,8 @@ const FULL_FEATURES = [
   'finance.enabled', 'subscriptions.enabled', 'pmo.enabled', 'appointments.enabled',
   'inbox.enabled', 'inbox.automation', 'chat.enabled',
 ]
-const FULL_SAAS_ADMIN: AccessIdentity = {
+const FULL_SAAS_ADMIN: MessagingIdentity = {
+  commercial: { mode: 'saas' },
   capabilities: [
     'settings.company.read',
     'mail.domain.manage',
@@ -127,6 +130,10 @@ const FULL_SAAS_ADMIN: AccessIdentity = {
 }
 
 describe('settings/messaging page', () => {
+  it('keeps a non-SaaS tenant mail domain hidden in a commercial-enabled deployment', async () => {
+    const html = await renderMessaging({ identity: { ...FULL_SAAS_ADMIN, commercial: { mode: 'non_saas' } }, saas: true })
+    expect(html).not.toContain('data-testid="mail-domain-card"')
+  })
   it('treats mail.* as featureless in registry.ts so mail.domain.manage and mail.templates.manage work on real SaaS sessions with identity.platform', () => {
     expect(featureForCapability('mail.domain.manage')).toBeNull()
     expect(featureForCapability('mail.templates.manage')).toBeNull()
@@ -169,12 +176,13 @@ describe('settings/messaging page', () => {
   })
 
   it('enforces R8: hides MailDomainCard in non_saas even when mail.domain.manage is held, and shows forbidden for mail-only users', async () => {
-    const nonSaasAdmin = await renderMessaging({ identity: FULL_SAAS_ADMIN, saas: false })
+    const nonSaasAdmin = await renderMessaging({ identity: { ...FULL_SAAS_ADMIN, commercial: { mode: 'non_saas' } }, saas: true })
     expect(nonSaasAdmin).not.toContain('data-testid="mail-domain-card"')
     expect(nonSaasAdmin).toContain('data-testid="messaging-row-communications"')
     expect(nonSaasAdmin).toContain('data-testid="message-templates-list-card"')
 
-    const mailOnlyIdentity: AccessIdentity = {
+    const mailOnlyIdentity: MessagingIdentity = {
+      commercial: { mode: 'non_saas' },
       capabilities: ['mail.domain.manage'],
       platform: { readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] },
     }
@@ -182,7 +190,7 @@ describe('settings/messaging page', () => {
     expect(mailOnlyNonSaas).toContain('data-testid="forbidden"')
     expect(mailOnlyNonSaas).not.toContain('data-testid="mail-domain-card"')
 
-    const mailOnlySaas = await renderMessaging({ identity: mailOnlyIdentity, saas: true })
+    const mailOnlySaas = await renderMessaging({ identity: { ...mailOnlyIdentity, commercial: { mode: 'saas' } }, saas: true })
     expect(mailOnlySaas).not.toContain('data-testid="forbidden"')
     expect(mailOnlySaas).not.toContain('data-testid="route-tabs"')
     expect(mailOnlySaas).toContain('data-testid="mail-domain-card"')

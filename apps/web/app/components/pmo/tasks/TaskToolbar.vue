@@ -28,11 +28,10 @@ const props = withDefaults(defineProps<{
 }>(), { variant: 'mine' })
 const emit = defineEmits<{ 'update:modelValue': [TaskListParams]; 'update:scope': [TaskScope]; search: [string] }>()
 const { t } = useI18n()
+const { can } = useAccess()
 const hydrated = useHydrated()
 const listView = inject(LIST_VIEW_KEY, null)
 const columns = useTaskColumns(props.variant)
-
-const { data: projects } = useProjects()
 
 const scopeValue = computed<TaskScope>(() => props.scope ?? (props.modelValue.closed ? 'closed' : 'open'))
 const view = computed(() => listView?.view.value)
@@ -40,7 +39,8 @@ const timeline = computed(() => view.value === 'timeline')
 const archived = computed(() => scopeValue.value === 'archived')
 const filterable = computed(() => !timeline.value && !archived.value)
 const showColumns = computed(() => filterable.value && (view.value === undefined || view.value === 'table'))
-const projectFilter = computed(() => !props.hideProjectFilter)
+const projectFilter = computed(() => !props.hideProjectFilter && can('pmo.projects.read'))
+const { data: projects } = useProjects(() => projectFilter.value && filterable.value)
 
 function patch(changes: Partial<TaskListParams>) {
   emit('update:modelValue', { ...props.modelValue, ...changes })
@@ -50,7 +50,7 @@ function patch(changes: Partial<TaskListParams>) {
 const ALL_STATES = computed(() => (props.modelValue.closed ? CLOSED_TASK_STATES : OPEN_TASK_STATES))
 const selectedStates = computed(() => props.modelValue.state ?? [])
 const selectedPriorities = computed(() => props.modelValue.priority ?? [])
-const chips = computed(() => taskFilterChips(props.modelValue, projectFilter.value))
+const chips = computed(() => taskFilterChips(props.modelValue, !props.hideProjectFilter))
 const filterCount = computed(() => chips.value.length)
 
 const stateItems = computed(() => ALL_STATES.value.map((s) => ({ value: s, label: t(STATE_LABEL_KEY[s]) })))

@@ -61,6 +61,17 @@ class ConversationTicketTest(LiwanInboxCase):
         self.assertEqual(ticket.liwan_conversation_id, conversation)
         self.assertEqual(body['number'], ticket.number)
 
+    def test_wire_priorities_are_stored_as_engine_selections(self):
+        self.login(self.agent)
+        for priority, stored in (('low', '0'), ('medium', '1'), ('high', '2'), ('urgent', '3')):
+            with self.subTest(priority=priority):
+                created = self.raise_ticket(self.make_conversation().id, priority=priority)
+                self.assertEqual(created.status_code, 200, created.text)
+                ticket = self.env['helpdesk.ticket'].browse(created.json()['id'])
+                self.assertEqual(ticket.priority, stored)
+        refused = self.raise_ticket(self.make_conversation().id, priority='3')
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'priority'))
+
     def linked_customer(self, conversation, phone):
         customer = self.env['liwan.customers.service']._liwan_create({'name': 'Linked customer', 'phone': phone})
         conversation.contact_id.partner_id = customer

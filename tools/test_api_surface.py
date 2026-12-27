@@ -588,6 +588,24 @@ class TestMissingRecord404(unittest.TestCase):
             self.assertEqual(entry[method]['responses']['404'], {'$ref': '#/components/responses/NotFound'})
 
 
+class TestRecordQueryRoutes(unittest.TestCase):
+    """A route that reads a record named by a query parameter documents that parameter and its 404."""
+
+    def test_the_helpdesk_reference_documents_ticket_id_and_its_404(self):
+        document = api_surface.build_document(api_surface.extract_routes(), paged_contract_schemas())
+        operation = document['paths']['/api/v1/helpdesk/reference']['get']
+        [parameter] = operation['parameters']
+        self.assertEqual((parameter['in'], parameter['name'], parameter['required']), ('query', 'ticket_id', False))
+        self.assertEqual(parameter['schema'], {'type': 'integer', 'minimum': 1})
+        self.assertEqual(operation['responses']['404'], {'$ref': '#/components/responses/NotFound'})
+
+    def test_a_declaration_that_matches_no_route_stops_the_generator(self):
+        with mock.patch.object(api_surface, 'RECORD_QUERY_ROUTES', {('liwan_x', 'renamed'): []}):
+            with self.assertRaises(SystemExit) as raised:
+                api_surface.refuse_stale_declarations(api_surface.extract_routes())
+        self.assertIn('liwan_x.renamed', str(raised.exception))
+
+
 class TestPagedRoutes(unittest.TestCase):
     """A declared list route documents its page and filter parameters and its `{items, total}` response."""
 

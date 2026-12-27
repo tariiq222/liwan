@@ -58,12 +58,12 @@ export async function setHrPayrollCostCenter($api: Api, qc: QueryClient, departm
  * The finance mapping of payroll. A 404 or 403 (bridge absent, or no finance access) is the answer the page reads as
  * "no finance section", so it is not retried.
  */
-export function useHrPayrollFinanceSettings() {
+export function useHrPayrollFinanceSettings(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { can } = useAccess()
   return useQuery({
     queryKey: hrPayrollKeys.financeSettings,
-    enabled: computed(() => can('hr.payroll.read')),
+    enabled: computed(() => toValue(enabled) && can('hr.payroll.read')),
     retry: false,
     queryFn: () => $api(SETTINGS_PATH, { schema: HrPayrollFinanceSettingsSchema }),
   })

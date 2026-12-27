@@ -8,6 +8,8 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 const props = defineProps<{ config: AiTenantConfig; reloadConfig: () => Promise<AiTenantConfig> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canWrite = computed(() => can('ai.settings.manage'))
 const toast = useToast()
 const { mutateAsync: saveRetention } = useSaveAiRetention()
 const { mutateAsync: saveLeaverRetention } = useSaveAiLeaverRetention()
@@ -30,17 +32,17 @@ const { draft, state, save, revert, reload } = useSettingsForm<AiTenantConfig, D
 const within = (value: number, range: { min: number; max: number }) => Number.isInteger(value) && value >= range.min && value <= range.max
 const valid = computed(() => within(draft.value.retention_days, bounds))
 const leaverValid = computed(() => within(draft.value.leaver_retention_days, leaverBounds))
-const submit = () => { if (valid.value && leaverValid.value) return save() }
+const submit = () => { if (canWrite.value && valid.value && leaverValid.value) return save() }
 </script>
 
 <template>
-  <SharedSettingsCard id="retention" v-bind="state" :title="t('ai.settings.retention.title')" :description="t('ai.settings.retention.hint')" :can-edit="true" data-testid="ai-settings-retention" @save="submit" @revert="revert" @reload="reload">
+  <SharedSettingsCard id="retention" v-bind="state" :title="t('ai.settings.retention.title')" :description="t('ai.settings.retention.hint')" :can-edit="canWrite" data-testid="ai-settings-retention" @save="submit" @revert="revert" @reload="reload">
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField :label="t('ai.settings.retention.label')" name="retention_days" :help="t('ai.settings.retention.bounds', bounds)" :error="valid ? undefined : t('ai.settings.retention.invalid', bounds)">
-        <UInputNumber id="ai-retention-days" v-model="draft.retention_days" class="w-full" :min="bounds.min" :max="bounds.max" :disabled="!hydrated || state.saving" />
+        <UInputNumber id="ai-retention-days" v-model="draft.retention_days" class="w-full" :min="bounds.min" :max="bounds.max" :disabled="!canWrite || !hydrated || state.saving" />
       </UFormField>
       <UFormField :label="t('ai.settings.retention.leaverLabel')" name="leaver_retention_days" :help="t('ai.settings.retention.leaverHint', leaverBounds)" :error="leaverValid ? undefined : t('ai.settings.retention.invalid', leaverBounds)">
-        <UInputNumber id="ai-leaver-retention-days" v-model="draft.leaver_retention_days" class="w-full" :min="leaverBounds.min" :max="leaverBounds.max" :disabled="!hydrated || state.saving" />
+        <UInputNumber id="ai-leaver-retention-days" v-model="draft.leaver_retention_days" class="w-full" :min="leaverBounds.min" :max="leaverBounds.max" :disabled="!canWrite || !hydrated || state.saving" />
       </UFormField>
     </div>
   </SharedSettingsCard>

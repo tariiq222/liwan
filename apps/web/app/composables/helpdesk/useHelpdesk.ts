@@ -45,12 +45,15 @@ export function useHelpdeskMessages(id: MaybeRefOrGetter<number | null>) {
   })
 }
 
-export function useHelpdeskReference() {
+export function useHelpdeskReference(ticketId?: MaybeRefOrGetter<number | null>) {
   const { $api } = useApi()
   const { me } = useMe()
   return useQuery({
-    queryKey: computed(() => helpdeskKeys.reference(me.value?.company.id)),
-    queryFn: () => $api('/api/v1/helpdesk/reference', { schema: HelpdeskReferenceSchema }),
+    // No ticket is one key whether the caller names none or passes null, so the create form reuses the list's copy.
+    queryKey: computed(() => helpdeskKeys.reference(me.value?.company.id, toValue(ticketId) ?? undefined)),
+    queryFn: () => $api('/api/v1/helpdesk/reference', {
+      query: toValue(ticketId) ? { ticket_id: toValue(ticketId) } : undefined, schema: HelpdeskReferenceSchema,
+    }),
   })
 }
 
@@ -89,6 +92,7 @@ function useTicketWrite<Args, Saved extends { id: number }>(
         qc.invalidateQueries({ queryKey: helpdeskKeys.all, predicate: query => query.queryKey[1] === 'list' }),
         qc.invalidateQueries({ queryKey: helpdeskKeys.all, predicate: query => query.queryKey[1] === 'summary' }),
         qc.invalidateQueries({ queryKey: helpdeskKeys.messages(saved.id) }),
+        qc.invalidateQueries({ queryKey: ['helpdesk', 'reference'] }),
       ])
     },
     onError: async (_failure, args) => {

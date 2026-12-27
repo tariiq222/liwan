@@ -241,7 +241,7 @@ class LiwanApiLoginThrottle(models.Model):
             return
         env['liwan.access.audit']._liwan_log(AUDIT_ACTION, user, after=audit, actor=users)
         if not env['liwan.access.service']._liwan_is_vendor_support(user):
-            env['liwan.account.mail']._liwan_send_notice(user.login, user.name, NOTICE_PURPOSE)
+            env['liwan.account.mail']._liwan_send_notice(user._liwan_account_address(), user.name, NOTICE_PURPOSE)
 
     @api.model
     def _liwan_clear(self, key, origins=None):

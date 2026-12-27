@@ -92,7 +92,11 @@
               "role.deleted",
               "support.approval_settings_changed",
               "support.line_credentials_issued",
-              "migration.legacy_admin_preserved"
+              "migration.legacy_admin_preserved",
+              "company.maintenance_changed",
+              "login_throttled",
+              "ai.agent.update",
+              "ai.setting.apply"
             ],
             "type": "string"
           },
@@ -259,7 +263,11 @@
                     "role.deleted",
                     "support.approval_settings_changed",
                     "support.line_credentials_issued",
-                    "migration.legacy_admin_preserved"
+                    "migration.legacy_admin_preserved",
+                    "company.maintenance_changed",
+                    "login_throttled",
+                    "ai.agent.update",
+                    "ai.setting.apply"
                   ],
                   "type": "string"
                 },
@@ -399,7 +407,11 @@
               "role.deleted",
               "support.approval_settings_changed",
               "support.line_credentials_issued",
-              "migration.legacy_admin_preserved"
+              "migration.legacy_admin_preserved",
+              "company.maintenance_changed",
+              "login_throttled",
+              "ai.agent.update",
+              "ai.setting.apply"
             ],
             "type": "string"
           },
@@ -9341,7 +9353,11 @@
           "role.deleted",
           "support.approval_settings_changed",
           "support.line_credentials_issued",
-          "migration.legacy_admin_preserved"
+          "migration.legacy_admin_preserved",
+          "company.maintenance_changed",
+          "login_throttled",
+          "ai.agent.update",
+          "ai.setting.apply"
         ],
         "type": "string"
       },
@@ -10867,15 +10883,8 @@
             "type": "string"
           },
           "secondary_color": {
-            "anyOf": [
-              {
-                "pattern": "^#[0-9a-fA-F]{6}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
           }
         },
         "type": "object"
@@ -122165,6 +122174,62 @@
         ],
         "type": "string"
       },
+      "InventoryProductPickListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "InventoryProductPickSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "InventoryProductStockSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -197454,12 +197519,27 @@
     "/api/v1/helpdesk/reference": {
       "get": {
         "operationId": "liwan_helpdesk.HelpdeskSettingsController.reference.get",
+        "parameters": [
+          {
+            "description": "Serve the lists of the company that owns this ticket, with the stages its team may use; absent serves the session company.",
+            "in": "query",
+            "name": "ticket_id",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success (serializer-whitelisted shape)."
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "422": {
             "$ref": "#/components/responses/Invalid"
@@ -220692,6 +220772,46 @@
           "feature_operation": "write",
           "handler": "validate_picking",
           "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inventory/products/pick": {
+      "get": {
+        "operationId": "liwan_inventory.InventoryStockController.pick_products.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "pick_products",
+        "tags": [
+          "liwan_inventory"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inventory",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inventory",
+          "controller": "InventoryStockController",
+          "feature_keys": [
+            "inventory.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "pick_products",
+          "readonly": true,
           "route_type": "json2"
         }
       }

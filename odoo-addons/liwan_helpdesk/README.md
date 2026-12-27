@@ -100,11 +100,11 @@ the four values of the one `POST /api/v1/helpdesk/tickets/{id}/{action}` route (
 | `POST /api/v1/helpdesk/tickets/{id}/{assign,stage,close,reopen}` | `helpdesk.tickets.assign`, `.write`, `.close`, `.close` |
 | `POST /api/v1/helpdesk/tickets/{id}/merge` | `helpdesk.tickets.merge` (needs `helpdesk.merge`) |
 | `GET`, `POST /api/v1/helpdesk/tickets/{id}/messages` | read or requests read; an internal note needs the write capability |
-| `GET`, `POST /api/v1/helpdesk/tickets/{id}/attachments` | read or requests read (a requester lists the visible files only); an upload needs the write or requests-create capability, and a closed ticket refuses it with 422 `invalid` |
+| `GET`, `POST /api/v1/helpdesk/tickets/{id}/attachments` | read or requests read (a requester lists the visible files only); an upload needs the write or requests-create capability in the ticket's company, a caller without the write one must also be the ticket's requester (403 `forbidden` otherwise), and a closed ticket refuses it with 422 `invalid` |
 | `DELETE .../attachments/{attachment_id}` | read or requests read for the lookup, then `helpdesk.tickets.write` |
 | `GET .../attachments/{attachment_id}/download` (`type='http'`) | read or requests read; a requester gets a 404 for a file only internal messages carry |
 | `GET`, `PATCH /api/v1/helpdesk/settings` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
-| `GET /api/v1/helpdesk/reference`, `/summary` | read or requests read |
+| `GET /api/v1/helpdesk/reference`, `/summary` | read or requests read; `/reference?ticket_id=` answers for that ticket's company and team, and 404 for a ticket the caller does not see |
 | `GET /api/v1/helpdesk/settings/resources` | `helpdesk.settings.read` |
 | `POST /api/v1/helpdesk/settings/teams` (and `/stages`, `/categories`, `/tags`, `/channels`, `/types`) | `helpdesk.settings.manage` |
 | `GET`, `POST /api/v1/helpdesk/sla` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
@@ -128,7 +128,9 @@ The list envelopes are `{items, total}` for `GET /tickets`, `GET /tickets/{id}/m
 `GET /tickets/{id}/attachments`; the two `POST` routes of a ticket's thread and attachments answer `{items}`
 alone. `GET /sla` answers `{items, targets}` (the two label keys `first_response` and `resolution`), `/reference`
 answers the six named lists (teams, stages, categories, types, channels, tags) and `/summary` the four open
-counters (`open`, `unassigned`, `mine`, `overdue`). Ticket priorities travel as names (`low`…`urgent`) while the
+counters (`open`, `unassigned`, `mine`, `overdue`). `/reference` serves the session company; with the optional
+`ticket_id` it serves the company that owns the ticket, keeps only the stages the ticket's team may use and fills
+`types` when the caller holds `helpdesk.tickets.read` in that company. Ticket priorities travel as names (`low`…`urgent`) while the
 engine stores `0`…`3`; references travel as `{id, name}` and the requester as `{kind, name, id?}` where kind is
 `employee`, `customer` or `guest`. A subject is at most 200 characters, a description 20000 and a comment
 5000. Unknown fields, an unknown filter value or a value a screen cannot express answer 422 `invalid`; a

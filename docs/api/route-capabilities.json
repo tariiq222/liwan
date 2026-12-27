@@ -6728,6 +6728,20 @@
       "handler": "get_picking",
       "no_capability_reason": null
     },
+    "GET /api/v1/inventory/products/pick": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "pick_products",
+      "no_capability_reason": null
+    },
     "GET /api/v1/inventory/scraps": {
       "addon": "liwan_inventory",
       "auth": "user",
