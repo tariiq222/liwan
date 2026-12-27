@@ -54,6 +54,7 @@ export function useAppSearch(options: {
       queryFn: ({ pageParam, signal }) => provider.search(withSignal(api, signal), provider.serverSearch ? debounced.value : '', pageParam),
       initialPageParam: 0,
       getNextPageParam: (last, pages) => {
+        if (last.nextOffset !== undefined) return last.nextOffset
         if (last.total === undefined) return undefined
         const loaded = pages.reduce((count, page) => count + page.rows.length, 0)
         return loaded < last.total ? loaded : undefined
