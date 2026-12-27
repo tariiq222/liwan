@@ -120,19 +120,20 @@ class TaskPageCounts(dict):
 
 
 def _task_access(task, memo):
-    """(can_write, can_approve, allowed_transitions) of `task` for the caller, resolved once per project.
+    """Page permission flags per project, with transitions resolved per project and task state.
 
-    The answers depend on the caller and the project (its manager, completion approval, company); the
-    transitions also on the task's own state. Every task of a page is already readable by the caller.
+    The DTO flags keep the first task's answers for its project. A new state's transitions use that
+    task's own permission hooks, which extensions may specialize. Every task of a page is already readable by the caller.
     A task without a project is its own group. The project id is read without project read access,
     unlike the task's company, which a private project's task may not expose."""
     group = memo.setdefault(task.project_id.id or -task.id, {'transitions': {}})
-    if 'can_write' not in group:
-        group['can_write'] = task._liwan_can_write()
-        group['can_approve'] = task._liwan_can_decide_state()
     if task.state not in group['transitions']:
+        can_write = task._liwan_can_write()
+        can_approve = task._liwan_can_decide_state()
+        group.setdefault('can_write', can_write)
+        group.setdefault('can_approve', can_approve)
         group['transitions'][task.state] = task._liwan_allowed_transitions(
-            can_write=group['can_write'], can_approve=group['can_approve'],
+            can_write=can_write, can_approve=can_approve,
         )
     return group['can_write'], group['can_approve'], list(group['transitions'][task.state])
 

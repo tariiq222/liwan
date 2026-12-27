@@ -93,7 +93,7 @@ class TestTaskTransitionProjection(TransactionCase):
             self.assertEqual(_task_access(task, memo), (True, False, self._expected(task, True, False)))
         self.assertFalse(project.has_access('read'))
 
-    def test_each_permission_hook_is_resolved_once_for_one_and_twelve_projects(self):
+    def test_each_permission_hook_is_resolved_once_per_project_and_state(self):
         model = type(self.env['project.task'])
         write, approve = model._liwan_can_write, model._liwan_can_decide_state
         calls = Counter()
@@ -114,9 +114,10 @@ class TestTaskTransitionProjection(TransactionCase):
                 for task in tasks:
                     _project_ref(task.project_id)
                     _task_access(task, memo)
-            self.assertEqual(calls, {'write': project_count, 'approve': project_count})
+            decisions = project_count * len(API_TO_STATE)
+            self.assertEqual(calls, {'write': decisions, 'approve': decisions})
 
-    def test_manager_existence_queries_are_not_repeated_for_each_state(self):
+    def test_manager_existence_queries_are_not_duplicated_for_first_state(self):
         model = type(self.env['project.task'])
         search_count = model.search_count
         for project_count in (1, 12):
@@ -141,9 +142,66 @@ class TestTaskTransitionProjection(TransactionCase):
                 for task in tasks:
                     _task_access(task, memo)
             queries = self.cr.sql_log_count - before
-            self.assertEqual(len(calls), project_count)
-            self.assertGreaterEqual(queries, project_count)
-            self.assertLessEqual(queries, project_count + 1)
+            decisions = project_count * len(API_TO_STATE)
+            self.assertEqual(len(calls), decisions)
+            self.assertGreaterEqual(queries, decisions)
+            self.assertLessEqual(queries, decisions + 1)
+
+    def test_homogeneous_page_resolves_each_permission_once_for_twenty_five_projects(self):
+        projects = self.projects | self.env['project.project'].create([
+            {'name': f'Homogeneous projection {index}', 'company_id': self.env.company.id, 'user_id': self.owner.id}
+            for index in range(13)
+        ])
+        tasks = self.env['project.task'].create([
+            {
+                'name': f'Homogeneous task {project.id}', 'project_id': project.id,
+                'user_ids': [(4, self.employee.id)],
+            }
+            for project in projects
+        ]).with_user(self.employee)
+        model = type(tasks)
+        write, approve = model._liwan_can_write, model._liwan_can_decide_state
+        calls = Counter()
+
+        def can_write(task):
+            calls['write'] += 1
+            return write(task)
+
+        def can_approve(task):
+            calls['approve'] += 1
+            return approve(task)
+
+        memo = {}
+        with patch.object(model, '_liwan_can_write', can_write), patch.object(model, '_liwan_can_decide_state', can_approve):
+            for task in tasks:
+                _project_ref(task.project_id)
+                _task_access(task, memo)
+                _task_access(task, memo)
+        self.assertEqual(calls, {'write': 25, 'approve': 25})
+
+    def test_distinct_states_use_their_own_hooks_while_dto_flags_keep_first_task(self):
+        model = type(self.env['project.task'])
+        first, second = self.tasks[:2].with_user(self.manager)
+        self.assertEqual(first.project_id, second.project_id)
+        self.assertNotEqual(first.state, second.state)
+        for first_flags, second_flags in (
+            ((True, False), (False, False)), ((False, False), (True, False)),
+            ((True, False), (True, True)), ((True, True), (True, False)),
+        ):
+            flags = {first.id: first_flags, second.id: second_flags}
+            with self.subTest(first=first_flags, second=second_flags), patch.object(
+                model, '_liwan_can_write', lambda task: flags[task.id][0],
+            ), patch.object(model, '_liwan_can_decide_state', lambda task: flags[task.id][1]):
+                memo = {}
+                first_result = _task_access(first, memo)
+                self.assertEqual(first_result, (*first_flags, self._expected(first, *first_flags)))
+                self.assertEqual(_task_access(second, memo), (
+                    *first_flags, self._expected(second, *second_flags),
+                ))
+                # An already projected state keeps its first answer, matching
+                # the previous page memo even if a hook later changes.
+                flags[first.id] = second_flags
+                self.assertEqual(_task_access(first, memo), first_result)
 
     def test_projection_uses_overridden_permission_hooks_and_copies_memoized_lists(self):
         model = type(self.env['project.task'])
