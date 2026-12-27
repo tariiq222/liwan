@@ -143,12 +143,21 @@ export function useEligibleDepositCheques(params: MaybeRefOrGetter<{ journal_id:
       const value = toValue(params)
       return toValue(enabled) && !!value.journal_id && !!value.deposit_date
     }),
-    queryFn: () => {
-      const value = toValue(params)
-      return $api('/api/v1/finance/cheques/deposits/eligible', {
-        query: { journal_id: value.journal_id, deposit_date: value.deposit_date },
+    queryFn: async ({ queryKey, signal }) => {
+      // Capture the selection before the first await: later pages must belong to this query's owner.
+      const { journal_id, deposit_date } = queryKey[4]
+      const page = (offset: number) => $api('/api/v1/finance/cheques/deposits/eligible', {
+        query: { journal_id, deposit_date, limit: 200, offset },
+        signal,
         schema: FinanceChequeListSchema,
       })
+      let result = await page(0)
+      const items = [...result.items]
+      while (items.length < result.total && result.items.length > 0) {
+        result = await page(items.length)
+        items.push(...result.items)
+      }
+      return { items, total: result.total }
     },
   })
 }

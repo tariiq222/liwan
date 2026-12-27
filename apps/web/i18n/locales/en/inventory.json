@@ -390,6 +390,11 @@
         "totals": "For {amount}",
         "open": "Open the entry in Finance"
       }
+    },
+    "productPicker": {
+      "search": "Search by product name or code",
+      "listLabel": "Stock-tracked products",
+      "empty": "No stock-tracked products are available. Enable inventory tracking on the product page."
     }
   }
 }

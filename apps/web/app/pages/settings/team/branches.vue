@@ -7,6 +7,7 @@ import { useBranchPolicy, useBranchSeats } from '@/composables/useBranchAccess'
 import { useAdminRoles } from '@/composables/useAdminRoles'
 import { useMembershipBranches } from '@/composables/useMemberships'
 import { useCustomerCapabilities } from '@/composables/useSubscription'
+import { isRootCompanySession } from '@/utils/customerCapabilities'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -16,7 +17,7 @@ const { vendorSupport } = useCustomerCapabilities()
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isSubPage = computed(() => normalizedPath.value !== '/settings/team/branches' && normalizedPath.value !== '/settings/team/branches/new')
 const identity = computed(() => me.value ? `${me.value.id}:${me.value.company.id}` : null)
-const canSeeSeats = computed(() => can('settings.company.manage'))
+const canSeeSeats = computed(() => can('settings.company.manage') && isRootCompanySession(me.value))
 const canCreate = computed(() => canSeeSeats.value && me.value?.read_only === false)
 // Owner decision 2026-10-29, option c: in SaaS a branch is bought, and the paid order creates it.
 const purchaseOnly = computed(() => me.value?.commercial?.mode === 'saas')

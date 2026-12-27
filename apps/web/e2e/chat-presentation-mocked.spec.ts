@@ -5,13 +5,17 @@ test.setTimeout(90_000)
 
 const conversation = { id: 42, type: 'direct', name: 'محادثة تجريبية', unread_count: 0, last_message_at: '2026-09-09T10:00:00Z', last_message_preview: 'رسالة ثانية', member_count: 2, muted: true, notifications: null, peer_seen_message_id: null, im_status: 'online', can_manage: true, can_remove_members: false }
 const messages = ['رسالة أولى', 'رسالة ثانية'].map((body, index) => ({ id: index + 1, conversation_id: 42, author: { id: 7, name: 'سارة' }, body, created_at: '2026-09-09T10:00:00Z', attachments: [], parent: null, edited: false, deleted: false, pinned: false, starred: false, reactions: [], notice: null }))
+const recipients = [{ id: 7, name: 'سارة' }, { id: 8, name: 'خالد' }]
 
 async function setup(page: Page) {
   const creates: unknown[] = []
   await page.route('**/api/v1/chat/**', async route => {
     const url = new URL(route.request().url())
     let body: unknown = { items: [], total: 0 }
-    if (url.pathname.endsWith('/messages')) {
+    if (url.pathname.endsWith('/recipients')) {
+      const items = recipients.filter(person => person.name.includes(url.searchParams.get('q') || ''))
+      body = { items, total: items.length }
+    } else if (url.pathname.endsWith('/messages')) {
       const filtered = messages.filter(item => item.body.includes(url.searchParams.get('q') || ''))
       body = { items: filtered, total: filtered.length }
     } else if (url.pathname.endsWith('/conversations')) {
@@ -20,7 +24,6 @@ async function setup(page: Page) {
     } else if (/\/42(\/read)?$/.test(url.pathname)) body = conversation
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
-  await page.route('**/api/v1/people**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: 7, user_id: 7, name: 'سارة' }, { id: 8, user_id: 8, name: 'خالد' }]) }))
   expect((await page.request.post('/api/auth/login', { data: { login: 'admin', password: 'admin' } })).status()).toBe(200)
   return creates
 }
@@ -65,10 +68,13 @@ test('closing message search restores the thread and muted conversations stay ma
 })
 
 // The recipient field is a multi-select menu: open it, choose the option, close the menu again.
-async function pickRecipient(page: Page, name: RegExp, multiple = true) {
-  await page.getByTestId('person-picker').click()
-  // Search after hydration so the client fixture is used even when SSR supplied the initial directory.
-  await page.getByRole('combobox', { name: 'بحث', exact: true }).fill(name.source)
+async function pickRecipient(page: Page, name: string, multiple = true) {
+  await page.getByTestId('chat-recipient-picker').locator('#chat-recipient-search').click()
+  // Search after hydration so the client fixture is requested.
+  await page.getByPlaceholder('بحث عن أشخاص').fill(name)
+  // The mock filters by the query, so the other person leaving the list proves the server search ran.
+  const other = recipients.find(person => person.name !== name)!
+  if (!multiple) await expect(page.getByRole('option', { name: other.name })).toHaveCount(0)
   await page.getByRole('option', { name }).click()
   if (multiple) await page.keyboard.press('Escape')
 }
@@ -86,11 +92,11 @@ test('explicit group creation requires two recipients and preserves their ids', 
   await expect(form.getByRole('alert')).toContainText('شخصين على الأقل')
   await expect(form.locator('#chat-recipient-search')).toBeFocused()
   expect(creates).toEqual([])
-  await pickRecipient(page, /سارة/)
+  await pickRecipient(page, 'سارة')
   await create.click()
   await expect(form.getByRole('alert')).toContainText('شخصين على الأقل')
   expect(creates).toEqual([])
-  await pickRecipient(page, /خالد/)
+  await pickRecipient(page, 'خالد')
   await expect(create).toBeEnabled()
   await create.click()
   await expect(page).toHaveURL(/\/chat\/42/)
@@ -106,7 +112,7 @@ test('direct conversation selects one person and never exposes a group name', as
   await page.locator('button[form="chat-create-form"][type="submit"]').click()
   await expect(form.getByRole('alert')).toContainText('اختر شخصًا واحدًا')
   expect(creates).toEqual([])
-  await pickRecipient(page, /سارة/, false)
+  await pickRecipient(page, 'سارة', false)
   await expect(form).toBeVisible()
   await page.locator('button[form="chat-create-form"][type="submit"]').click()
   await expect(page).toHaveURL(/\/chat\/42/)
@@ -118,7 +124,7 @@ test('channel creation asks for its own name and sends an explicit channel paylo
   await open(page, '/chat/new?kind=channel')
   const form = page.getByTestId('chat-create-form')
   await expect(page.getByRole('heading', { name: 'قناة جديدة', exact: true })).toBeVisible()
-  await expect(form.getByTestId('person-picker')).toHaveCount(0)
+  await expect(form.getByTestId('chat-recipient-picker')).toHaveCount(0)
   await page.locator('button[form="chat-create-form"][type="submit"]').click()
   await expect(form.getByRole('alert')).toContainText('أدخل اسم القناة')
   await expect(form.locator('#chat-group-name')).toBeFocused()
@@ -149,6 +155,7 @@ test('cancelling group creation protects its draft and returns to the filtered l
 test('switching creation kind protects the draft and discarding clears fields from the previous kind', async ({ page }) => {
   const creates = await setup(page)
   await open(page, '/chat/new?kind=group')
+  await expect(page.getByTestId('chat-recipient-picker')).toBeVisible()
   await page.locator('#chat-group-name').fill('مسودة المجموعة')
   await page.getByTestId('chat-list').getByRole('button', { name: 'غير مقروء', exact: true }).click()
   await expect(page).toHaveURL(/filter=unread/)
@@ -169,7 +176,7 @@ test('switching creation kind protects the draft and discarding clears fields fr
   await guard.getByRole('button', { name: 'المغادرة بدون حفظ', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'قناة جديدة', exact: true })).toBeVisible()
   await expect(page.locator('#chat-group-name')).toHaveValue('')
-  await expect(page.getByTestId('person-picker')).toHaveCount(0)
+  await expect(page.getByTestId('chat-recipient-picker')).toHaveCount(0)
   expect(creates).toEqual([])
 })
 

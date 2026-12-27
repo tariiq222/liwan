@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import ChatRecipientPicker from '@/components/chat/ChatRecipientPicker.vue'
 import ConversationList from '@/components/chat/ConversationList.vue'
 import { owningListBack } from '@/utils/recordListOrigin'
 import { ApiError } from '@/composables/useApi'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import { parseChatListRoute, serializeChatListRoute, type ChatListRoute } from '@/utils/chatState'
+import { useChatWritable } from '@/composables/useChat'
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+const writable = useChatWritable()
 const route = useRoute()
 const routeState = computed(() => parseChatListRoute(route.query))
 const listQuery = computed(() => serializeChatListRoute(routeState.value))
@@ -41,7 +44,6 @@ const submitError = ref('')
 const errorField = ref<'recipient' | 'name' | null>(null)
 let submitting = false
 const { mutateAsync: create, isPending } = useCreateConversation()
-const selectedIds = computed(() => selected.value.map(item => item.id))
 function snapshot() {
   return JSON.stringify([selected.value.map(item => item.id), groupName.value])
 }
@@ -56,6 +58,7 @@ watch(kind, () => {
 })
 
 function setSelected(people: { id: number; name: string }[]) {
+  if (!hydrated.value || !writable.value) return
   selected.value = people
   if (errorField.value === 'recipient') { submitError.value = ''; errorField.value = null }
 }
@@ -69,7 +72,7 @@ watch(groupName, () => {
 })
 
 async function submit() {
-  if (!hydrated.value || submitting || isPending.value) return
+  if (!hydrated.value || !writable.value || submitting || isPending.value) return
   submitError.value = ''
   errorField.value = null
   const type = kind.value
@@ -103,8 +106,9 @@ async function submit() {
 
 <template>
   <SharedPageContainer>
-    <SharedPageHeader :title="t(copy.title)" :back-to="backTo" :back-label="t('chat.title')" compact />
-    <SharedConversationLayout :has-selection="true" data-testid="chat-create-layout">
+    <SharedForbiddenState v-if="!writable" :description="t('chat.readOnlyDescription')" />
+    <SharedPageHeader v-if="writable" :title="t(copy.title)" :back-to="backTo" :back-label="t('chat.title')" compact />
+    <SharedConversationLayout v-if="writable" :has-selection="true" data-testid="chat-create-layout">
       <template #list>
         <ConversationList class="min-h-0 flex-1" :route-state="routeState" @update:route-state="updateList" />
       </template>
@@ -134,14 +138,13 @@ async function submit() {
             <UAlert v-if="submitError" role="alert" color="error" variant="subtle" :title="submitError" />
             <SharedFormSection v-if="kind !== 'channel'" :title="t('chat.recipients')" class="space-y-4">
               <UFormField :label="t('chat.recipientSearch')" name="recipientSearch" required :error="errorField === 'recipient' ? submitError : undefined">
-                <SharedPersonPicker
+                <ChatRecipientPicker
                   id="chat-recipient-search"
-                  :model-value="kind === 'group' ? selectedIds : selectedIds[0] ?? null"
+                  :key="kind"
+                  :selected="selected"
                   :multiple="kind === 'group'"
-                  value-key="user_id"
-                  :known="selected"
-                  :placeholder="t('chat.recipientSearch')"
-                  @resolve="setSelected"
+                  :disabled="isPending"
+                  @update:selected="setSelected"
                 />
               </UFormField>
               <ul v-if="selected.length" class="flex flex-wrap gap-2" :aria-label="t('chat.selected')">

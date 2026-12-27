@@ -40,16 +40,20 @@ export function appointmentHeroTone(state: AppointmentBookingState): Appointment
 }
 
 /**
- * Attendance transitions open for a confirmed booking, matching backend `ATTENDANCE_TRANSITIONS`:
+ * Attendance transitions open for a scheduled or confirmed booking, matching backend `ATTENDANCE_TRANSITIONS`:
  * `null -> arrived | no_show`, `arrived -> in_service | done`, `in_service -> done`, `no_show -> arrived`
  * (allowing late arrival correction); `done` is final.
  */
 export function appointmentAttendanceOptions(
   state: AppointmentBookingState,
   attendance: AppointmentAttendance | null,
+  context: { tracking: boolean; start: string | null; now?: number },
 ): AppointmentAttendance[] {
-  if (state !== 'confirmed') return []
-  if (attendance === null) return ['arrived', 'no_show']
+  if (!context.tracking || (state !== 'confirmed' && state !== 'scheduled')) return []
+  if (attendance === null) {
+    const started = context.start !== null && Date.parse(context.start) <= (context.now ?? Date.now())
+    return started ? ['arrived', 'no_show'] : ['arrived']
+  }
   if (attendance === 'arrived') return ['in_service', 'done']
   if (attendance === 'in_service') return ['done']
   if (attendance === 'no_show') return ['arrived']

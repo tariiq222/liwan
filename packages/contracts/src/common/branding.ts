@@ -11,6 +11,6 @@ export type Branding = z.infer<typeof BrandingSchema>
 
 export const BrandingPatchSchema = z.object({
   primary_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  secondary_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  secondary_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
 }).strict().refine(value => value.primary_color !== undefined || value.secondary_color !== undefined, 'A color is required')
 export type BrandingPatch = z.infer<typeof BrandingPatchSchema>

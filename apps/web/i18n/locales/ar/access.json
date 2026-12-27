@@ -407,6 +407,10 @@
         "userSecondStepReset": "إعادة ضبط التحقق بخطوتين",
         "companyProfileChanged": "تعديل بيانات الشركة",
         "companyBrandingChanged": "تعديل هوية الشركة",
+        "companyMaintenanceChanged": "تعديل صيانة الشركة",
+        "loginThrottled": "تقييد محاولات تسجيل الدخول",
+        "aiAgentUpdated": "تعديل إعدادات المساعد",
+        "aiSettingApplied": "تطبيق إعداد المساعد",
         "companyVatRegistrationChanged": "تعديل التسجيل في ضريبة القيمة المضافة",
         "accessPolicyChanged": "تغيير سياسة منح الصلاحيات للنفس"
       }

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
+import os
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
@@ -7,6 +8,10 @@ from odoo.exceptions import AccessError, UserError
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_payments.const import REPLACEMENT_KEY
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
+
+# Set to exactly ``1`` in the environment of the Odoo process by the operator of a test installation (staging), and only there.
+# The bring-up refuses it outside staging (deploy/release/bringup.py). Never a database setting.
+TEST_CHECKOUT_VARIABLE = 'LIWAN_PAYMENTS_TEST_CHECKOUT'
 
 _payment_provider_logger = logging.getLogger('odoo.addons.payment.models.payment_provider')
 
@@ -20,6 +25,11 @@ CARD_REMOVAL_BATCH = 50
 MANAGER_GROUP = 'liwan_payments.group_cap_payments_providers_manage'
 # The scope of the advisory lock a gateway's saved cards and charges share (``_liwan_payments_hold_shared``).
 PROVIDER_LOCK_SCOPE = 'liwan.payment.provider'
+
+
+def test_checkout_allowed():
+    """Whether this installation takes payments through a gateway in test mode."""
+    return os.environ.get(TEST_CHECKOUT_VARIABLE) == '1'
 
 
 class ChargesUnresolved(UserError):
@@ -169,6 +179,16 @@ class PaymentProvider(models.Model):
     def _liwan_payments_configured(self):
         return not self._liwan_payments_missing_credentials()
 
+    def _liwan_takes_payments(self):
+        """Whether payers may pay with this gateway now: it is live, or in test mode on an installation that allows it.
+
+        A payment in test mode still posts and reconciles a real payment entry, so a test card must never settle a real
+        invoice: only the operator of a test installation allows it (``TEST_CHECKOUT_VARIABLE``). The one rule for the
+        payer's options, saved cards and off-session charges.
+        """
+        self.ensure_one()
+        return self.state == 'enabled' or (self.state == 'test' and test_checkout_allowed())
+
     def _liwan_supports_saved_cards(self):
         """Whether this gateway can keep a payer's card and charge it later without the payer (the registry says)."""
         self.ensure_one()
@@ -197,8 +217,9 @@ class PaymentProvider(models.Model):
     def _liwan_payments_set_state(self, state):
         """Switch between ``disabled``, ``test`` and ``enabled``; only a live provider is published.
 
-        As in stock, only a live gateway is offered to customers: a payment in test mode still
-        posts and reconciles a real payment entry, so a test card must never settle a real invoice.
+        As in stock, only a live gateway is published. Whether payers are offered this one is
+        ``_liwan_takes_payments``, which leaves no trace here: the operator's variable for test
+        checkouts takes effect, and stops, with the Odoo process, whatever was switched before.
 
         Stock ``write`` on a state change archives the provider's saved tokens, toggles its payment
         methods and the payment post-processing cron, all system-only models. The switch itself is
@@ -234,7 +255,7 @@ class PaymentProvider(models.Model):
         return self.env.cr.fetchone()[0]
 
     def _liwan_payments_committed_key_state(self):
-        """``(state, key fingerprint)`` of this gateway as committed now, read on a cursor of its own.
+        """``(takes payments, key fingerprint)`` of this gateway as committed now, read on a cursor of its own.
 
         Read under the shared lock, it is what a change will find: a change that committed before the lock was taken
         shows here, whatever the caller's own snapshot says.
@@ -243,7 +264,7 @@ class PaymentProvider(models.Model):
         self.env.flush_all()
         with self.env.registry.cursor() as cursor:
             provider = self.env(cr=cursor)['payment.provider'].browse(self.id)
-            return provider.state, provider._liwan_moyasar_key_fingerprint()
+            return provider._liwan_takes_payments(), provider._liwan_moyasar_key_fingerprint()
 
     def _liwan_payments_vet_new_key(self, values, state):
         """Check, before anything is removed or looked up with it, that the keys of a request suit the mode ``state`` and
@@ -260,9 +281,9 @@ class PaymentProvider(models.Model):
     def _liwan_payments_release_cards(self, values, state, remove):
         """Free the saved cards of this gateway before a change that would strand them: its mode or its secret key.
 
-        A change that leaves ``enabled``, or replaces the Moyasar secret key, strands every saved card: the cards are
-        archived by stock, or the new key cannot delete them. With cards present and ``remove`` false nothing is done
-        and the caller refuses the change. A secret key the gateway already holds replaces nothing and looks up nothing.
+        A change of the mode, or of the Moyasar secret key, strands every saved card: the cards are archived by stock, or
+        the new key cannot delete them. With cards present and ``remove`` false nothing is done and the caller refuses
+        the change. A secret key the gateway already holds replaces nothing and looks up nothing.
         With ``remove`` true the local checks run first (the keys that will be in force must match the target mode:
         nothing is removed for a request that cannot succeed), then at most ``CARD_REMOVAL_BATCH`` cards are removed with
         the keys still in force, one cursor per card that commits at once, so a later failure never restores a card the
@@ -294,7 +315,7 @@ class PaymentProvider(models.Model):
         elevated = self.sudo()
         secret_key = values.get('moyasar_secret_key')
         renewing = secret_key is not None
-        if state == 'enabled' and not renewing:
+        if state == self.state and not renewing:
             return 0, 0, []
         count = elevated._liwan_payments_card_count()
         if count and not remove:

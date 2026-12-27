@@ -407,6 +407,10 @@
         "userSecondStepReset": "Second sign-in step reset",
         "companyProfileChanged": "Company profile changed",
         "companyBrandingChanged": "Company branding changed",
+        "companyMaintenanceChanged": "Company maintenance changed",
+        "loginThrottled": "Sign-in attempts limited",
+        "aiAgentUpdated": "Assistant settings updated",
+        "aiSettingApplied": "Assistant setting applied",
         "companyVatRegistrationChanged": "VAT registration changed",
         "accessPolicyChanged": "Self-grant policy changed"
       }

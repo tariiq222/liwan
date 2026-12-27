@@ -4,9 +4,9 @@ import { appRootFallback, canReach, canReachPath, hasCapability, firstAllowedPat
 
 describe('access policy navigation', () => {
   it('keeps SaaS settings access bound to each identity when requests interleave', async () => {
-    const saas = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: true }
-    const dedicated = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: false }
-    const denied = { capabilities: [], customerCommercialEnabled: true }
+    const saas = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
+    const dedicated = { ...saas, customerCommercialEnabled: false }
+    const denied = { ...saas, capabilities: [] }
     const check = async (identity: typeof saas, expected: boolean) => {
       await Promise.resolve()
       expect(canReachPath(identity, '/settings/messaging')).toBe(expected)
@@ -15,6 +15,11 @@ describe('access policy navigation', () => {
       expect(canReachPath(identity, '/settings/team/users')).toBe(false)
     }
     await Promise.all([check(saas, true), check(dedicated, false), check(denied, false), check(saas, true)])
+  })
+  it('offers the SaaS-only mail part to no non_saas tenant of a commercial deployment', () => {
+    const tenant = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'non_saas' as const } }
+    expect(canReachPath(tenant, '/settings/messaging')).toBe(false)
+    expect(firstAllowedPath(tenant)).toBe('/account')
   })
   it('fails closed for legacy role names without server capabilities', () => {
     expect(hasCapability({ role: 'admin' }, 'access.users.read')).toBe(false)
