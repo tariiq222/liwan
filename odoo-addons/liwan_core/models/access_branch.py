@@ -463,8 +463,19 @@ class LiwanBranchAccessService(models.AbstractModel):
         if catalog_key not in cache:
             # Permission catalog is our security metadata; no elevated ORM or stock SQL.
             self.env.cr.execute('SELECT key, group_xmlid FROM liwan_access_permission')
-            cache[catalog_key] = {key: self.env.ref(xmlid, raise_if_not_found=False).id
-                                  for key, xmlid in self.env.cr.fetchall()}
+            group_by_key = {}
+            metadata = self.env['ir.model.data']
+            for key, xmlid in self.env.cr.fetchall():
+                model, group_id = metadata._xmlid_to_res_model_res_id(xmlid, raise_if_not_found=False)
+                if model != 'res.groups' or not group_id:
+                    msg = f'Invalid permission group XMLID: {xmlid}'
+                    raise ValueError(msg)
+                group_by_key[key] = group_id
+            group_ids = set(group_by_key.values())
+            if group_ids != set(self.env['res.groups'].browse(sorted(group_ids)).exists().ids):
+                msg = 'Permission catalog references a missing group'
+                raise ValueError(msg)
+            cache[catalog_key] = group_by_key
         group_by_key = cache[catalog_key]
         internal = self.env.ref('base.group_user').id
         managed, main_company_id = self._liwan_identity_management_state(self.env.user)
