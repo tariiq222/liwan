@@ -135,7 +135,7 @@ class OperationsPmoRequest(models.Model):
         return True
 
     def _operations_target(self):
-        if not self.target_ref:
+        if self.execution_kind != 'pmo_completion' or not self.target_ref:
             return super()._operations_target()
         try:
             task = self._operations_task(self.target_ref.get('id'))
@@ -148,6 +148,8 @@ class OperationsPmoRequest(models.Model):
             result = super().action_withdraw(revision, comment)
             if self.execution_kind == 'pmo_completion' and self.target_ref:
                 task = self._operations_task(self.target_ref.get('id'))
-                if task.liwan_completion_pending:
-                    task._liwan_withdraw_completion(self.target_ref.get('revision'))
+                task_revision = self.target_ref.get('revision')
+                task._liwan_refresh_completion(task_revision)
+                if task._liwan_completion_request_is_current(task_revision):
+                    task._liwan_withdraw_completion(task_revision)
             return result
