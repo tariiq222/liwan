@@ -1,9 +1,11 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { renderToString } from '@vue/server-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
-import { loadShared } from '@liwan/ui/test/helpers/renderShared'
-import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
+import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
+import { createHostNode, findNode, findNodes, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
+import * as kpiTile from '@liwan/ui/app/utils/kpiTile'
 import * as taskFilters from '../../../../composables/taskFilterParams'
 import * as taskSort from '../../../../composables/taskSort'
 import { useTaskSummary } from '../../../../composables/useTasks'
@@ -12,7 +14,7 @@ const taskRoot = resolve(import.meta.dirname, '..')
 const empty = { __esModule: true, default: Vue.defineComponent({ render: () => Vue.h('div') }) }
 afterEach(() => vi.unstubAllGlobals())
 
-function mountTasks(initiallyShown = true, initiallyHydrated = true) {
+function mountTasks(initiallyShown = true, initiallyHydrated = true, ssr = false, storedSearch?: string) {
   const shown = Vue.ref(initiallyShown)
   const hydrated = Vue.ref(initiallyHydrated)
   const filters = Vue.ref({ closed: false, q: 'first' })
@@ -23,7 +25,12 @@ function mountTasks(initiallyShown = true, initiallyHydrated = true) {
     return new Promise<never>(() => {})
   } }))
   const globals = {
-    useKpiVisibility: () => ({ shown }), useHydrated: () => hydrated,
+    useKpiVisibility: () => ({ shown }), useHydrated: () => {
+      if (storedSearch === undefined) return hydrated
+      const local = Vue.ref(false)
+      Vue.onMounted(() => { local.value = true })
+      return local
+    },
     useRoute: () => ({ path: '/tasks', fullPath: '/tasks', query: {} }),
     useRouter: () => ({ replace: () => {}, push: () => {} }),
     useAccess: () => ({ can: () => true }),
@@ -37,7 +44,10 @@ function mountTasks(initiallyShown = true, initiallyHydrated = true) {
     '@/components/pmo/tasks/TaskTable.vue': empty, '@/components/pmo/tasks/TaskToolbar.vue': empty,
     '@/components/pmo/tasks/TaskVisibleKpiStrip.vue': { __esModule: true, default: loadShared(resolve(taskRoot, 'TaskVisibleKpiStrip.vue'), { globals, modules: { './TaskKpiStrip.vue': kpiModule } }) },
     '@/composables/taskFilterParams': taskFilters, '@/composables/taskSort': taskSort,
-    '@/composables/useTaskFilters': { useTaskFilters: () => filters },
+    '@/composables/useTaskFilters': { useTaskFilters: () => {
+      if (storedSearch !== undefined) Vue.onMounted(() => { filters.value = { closed: false, q: storedSearch } })
+      return filters
+    } },
     '@/utils/taskCreatePolicy': { taskCreatePresetQuery: () => ({}) },
     '@liwan/ui/app/utils/safeReturnTo': { returnToQuery: () => ({}) },
   } })
@@ -50,11 +60,11 @@ function mountTasks(initiallyShown = true, initiallyHydrated = true) {
   const app = hostRenderer.createApp(page)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   app.use(VueQueryPlugin, { queryClient: client })
-  for (const [name, component] of Object.entries({ SharedListPage: container, SharedListCard: pass, SharedLoadingSkeleton: empty.default, SharedErrorState: empty.default, NuxtPage: empty.default,
-    SharedKpiStrip: Vue.defineComponent({ render: () => Vue.h('section', { 'data-kpi': true }) }) })) app.component(name, component)
+  for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, SharedListPage: container, SharedListCard: pass, SharedLoadingSkeleton: empty.default, SharedErrorState: empty.default, NuxtPage: empty.default,
+    SharedKpiStrip: loadShared('KpiStrip', { globals, modules: { '../../../utils/kpiTile': kpiTile } }) })) app.component(name, component)
   const root = createHostNode()
-  app.mount(root)
-  return { root, shown, hydrated, filters, requests, renders: () => containerRenders, close: () => { app.unmount(); client.clear() } }
+  if (!ssr) app.mount(root)
+  return { root, shown, hydrated, filters, requests, ssrHtml: () => renderToString(app), renders: () => containerRenders, close: () => { if (!ssr) app.unmount(); client.clear() } }
 }
 
 it('toggling task KPIs leaves the enclosing slot and unrelated create link unrendered', async () => {
@@ -62,14 +72,14 @@ it('toggling task KPIs leaves the enclosing slot and unrelated create link unren
   try {
     await Vue.nextTick()
     const renders = view.renders()
-    expect(findNode(view.root, node => node.props['data-kpi'] === true)).toBeDefined()
+    expect(findNode(view.root, node => node.props['data-slot'] === 'kpi-strip')).toBeDefined()
     view.shown.value = false
     await Vue.nextTick()
-    expect(findNode(view.root, node => node.props['data-kpi'] === true)).toBeUndefined()
+    expect(findNode(view.root, node => node.props['data-slot'] === 'kpi-strip')).toBeUndefined()
     expect(view.renders()).toBe(renders)
     view.shown.value = true
     await Vue.nextTick()
-    expect(findNode(view.root, node => node.props['data-kpi'] === true)).toBeDefined()
+    expect(findNode(view.root, node => node.props['data-slot'] === 'kpi-strip')).toBeDefined()
     expect(view.renders()).toBe(renders)
   } finally { view.close() }
 })
@@ -95,15 +105,37 @@ it('hidden tasks request no summary; hiding aborts and re-show uses current filt
   } finally { view.close() }
 })
 
-it('initially shown task KPIs request their summary only after hydration', async () => {
+it('reserves all four shown KPI tiles before hydration without querying default filters', async () => {
   const view = mountTasks(true, false)
   try {
     await Vue.nextTick()
     expect(view.requests).toHaveLength(0)
-    expect(findNode(view.root, node => node.props['data-kpi'] === true)).toBeUndefined()
+    expect(findNode(view.root, node => node.props['data-slot'] === 'kpi-strip')).toBeDefined()
+    expect(findNodes(view.root, node => String(node.props.class).includes('h-[4.5rem]'))).toHaveLength(4)
+    view.filters.value = { closed: false, q: 'stored filter' }
     view.hydrated.value = true
     await Vue.nextTick()
     expect(view.requests).toHaveLength(1)
-    expect(findNode(view.root, node => node.props['data-kpi'] === true)).toBeDefined()
+    expect(view.requests[0]!.query).toMatchObject({ q: 'stored filter' })
+    expect(findNode(view.root, node => node.props['data-slot'] === 'kpi-strip')).toBeDefined()
+  } finally { view.close() }
+})
+
+it.each([true, false])('SSR respects the KPI visibility preference (%s) without summary requests', async shown => {
+  const view = mountTasks(shown, false, true)
+  try {
+    const html = await view.ssrHtml()
+    expect(html.includes('data-slot="kpi-strip"')).toBe(shown)
+    expect((html.match(/h-\[4.5rem\]/g) ?? [])).toHaveLength(shown ? 4 : 0)
+    expect(view.requests).toEqual([])
+  } finally { view.close() }
+})
+
+it('waits for parent-mounted stored filters before the child summary starts', async () => {
+  const view = mountTasks(true, false, false, 'restored from browser')
+  try {
+    await Vue.nextTick()
+    expect(view.requests).toHaveLength(1)
+    expect(view.requests[0]!.query).toMatchObject({ q: 'restored from browser' })
   } finally { view.close() }
 })
