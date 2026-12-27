@@ -7,7 +7,7 @@ import { loadShared, renderShared } from '../../../../test/helpers/renderShared'
 
 const file = (name: string) => resolve(import.meta.dirname, `../${name}.vue`)
 const passthrough = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) } })
-const slotOnly = Vue.defineComponent({ props: { label: String, always: Boolean, disabled: Boolean }, setup(_, { slots }) { return () => slots.default?.() } })
+const slotOnly = Vue.defineComponent({ props: { label: String, disabled: Boolean }, setup(_, { slots }) { return () => slots.default?.() } })
 const countModule = { modules: { '../../utils/shellCount': shellCount } }
 const stubs = { ShellAppTile: passthrough('span'), ShellTip: slotOnly }
 // The real ShellTip over a UTooltip stand-in that draws its tooltip text (role=tooltip) only while the tooltip is enabled.
@@ -241,7 +241,7 @@ describe('ShellFooterBar', () => {
   const tools = [
     { id: 'apps', label: 'التطبيقات', tip: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
     { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: true },
-    { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
+    { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة', icon: 'i-lucide-circle-help', to: '/help', active: false },
   ]
   const render = (props: Record<string, unknown> = {}) =>
     renderShared(file('ShellFooterBar'), { label: 'اختصارات عامة', tools, ...props }, {}, { stubs: { ...stubs, NuxtLink: passthrough('a') } })
@@ -254,22 +254,21 @@ describe('ShellFooterBar', () => {
     expect([...html.matchAll(/data-slot="caption"[^>]*>([^<]+)</g)].map(match => match[1])).toEqual(['التطبيقات', 'الإعدادات', 'المساعدة'])
   })
 
-  it('makes a tool with a page a link and one without a page a plain button, the open page marked', async () => {
+  it('makes every tool a link, the open page marked', async () => {
     const html = await render()
     expect(html).toContain('to="/settings"')
+    expect(html).toContain('to="/help"')
+    expect(html).not.toContain('<button')
     expect(html.match(/aria-current="page"/g)).toHaveLength(1)
-    expect(html).toMatch(/<button[^>]*aria-label="مركز المساعدة \(قريبًا\)"[^>]*aria-disabled="true"/)
-    expect(html).not.toMatch(/<button[^>]*aria-label="مركز المساعدة \(قريبًا\)"[^>]*\sdisabled/)
-    expect(html).not.toMatch(/<a[^>]*aria-label="مركز المساعدة/)
   })
 
-  it('names a button by its tip, and keeps the tooltip of the disabled one on at every width, while the others show theirs only in the strip', async () => {
+  it('names a link by its tip, and shows the tooltips only in the icon strip', async () => {
     const withTips = (collapsed: boolean) => ({ stubs: { ...stubs, NuxtLink: passthrough('a'), UTooltip: tooltipStub, ShellTip: loadShared(resolve(import.meta.dirname, '../ShellTip.vue'), tipOptions(collapsed)) } }) as never
     const renderTips = (collapsed: boolean) => renderShared(file('ShellFooterBar'), { label: 'اختصارات عامة', tools }, {}, withTips(collapsed))
-    const expanded = await renderTips(false)
-    expect(expanded.match(/role="tooltip"/g)).toHaveLength(1)
-    expect(expanded).toContain('>مركز المساعدة (قريبًا)</span>')
-    expect((await renderTips(true)).match(/role="tooltip"/g)).toHaveLength(3)
+    expect(await renderTips(false)).not.toContain('role="tooltip"')
+    const strip = await renderTips(true)
+    expect(strip.match(/role="tooltip"/g)).toHaveLength(3)
+    expect(strip).toContain('>مركز المساعدة</span>')
   })
 
   it('has no expand button and no vertical list, and prefixes the test ids for the drawer copy', async () => {
