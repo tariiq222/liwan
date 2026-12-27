@@ -66,6 +66,7 @@ class LiwanFinanceAuditEvent(models.Model):
         ('invoice_posted', 'Invoice posted'),
         ('invoice_cancelled', 'Invoice cancelled'),
         ('invoice_reset_to_draft', 'Invoice reset to draft'),
+        ('invoice_sent', 'Invoice sent to the customer'),
         ('entry_created', 'Journal entry created'),
         ('entry_changed', 'Journal entry changed'),
         ('entry_deleted', 'Journal entry deleted'),

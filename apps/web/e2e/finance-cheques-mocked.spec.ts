@@ -68,7 +68,7 @@ function makeBill(id: number, overrides: Record<string, unknown> = {}) {
     id, name, move_type: 'in_invoice', state: 'posted', payment_state: 'not_paid', partner: VENDOR,
     journal: { id: 2, name: 'المشتريات' }, date: '2026-12-10', invoice_date: '2026-12-10', invoice_date_due: '2026-12-31',
     payment_term: null, currency: 'SAR', amount_untaxed: 1000, amount_tax: 0, amount_total: 1000, amount_residual: 1000,
-    zatca_environment: null, ref: `REF-${id}`, fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, zatca: null,
+    zatca_environment: null, ref: `REF-${id}`, fiscal_position: null, debit_origin: null, credit_origin: null, reminder_email_missing: false, delivery: { status: 'not_sent', at: null, to: null, with_document: null }, zatca: null,
     schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null }, lines: [],
     approval: { ...approval, steps: null, events: null, cycle: null, process_revision: null },
     allowed_actions: ['register_payment'], blocked_actions: [],
@@ -85,7 +85,7 @@ const bills = {
   35: makeBill(35, { name: 'INV/2026/0035', move_type: 'out_invoice' }),
 } as const
 const billListItems = Object.values(bills).map((bill) => {
-  const { lines: _lines, allowed_actions: _allowed, blocked_actions: _blocked, fiscal_position: _fp, debit_origin: _debit, credit_origin: _credit, reminder_email_missing: _reminder, zatca: _zatca, ref: _ref, ...summary } = bill
+  const { lines: _lines, allowed_actions: _allowed, blocked_actions: _blocked, fiscal_position: _fp, debit_origin: _debit, credit_origin: _credit, reminder_email_missing: _reminder, delivery: _delivery, zatca: _zatca, ref: _ref, ...summary } = bill
   return { ...summary, approval }
 })
 const deducted = { tax: { id: 61, name: 'استقطاع 5% إيجار (مخصوم)' }, kind: 'D', base: 1000, amount: 50, currency: 'SAR', stage: 'estimated' }

@@ -34,9 +34,12 @@ from odoo.addons.liwan_finance.serializers.zatca import (
     zatca_content_final,
     zatca_document,
 )
+from odoo.addons.liwan_notify.models.mail_send import document_mail_address
 
 DEBITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice')
 CREDITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice')
+# The documents mailed to their customer; a debit note is an ``out_invoice``.
+CUSTOMER_MOVE_TYPES = ('out_invoice', 'out_refund')
 LIVE_PAYMENT_EXCLUDED = ('canceled', 'rejected')
 FIRST_SEND_STATES = ('pending',)
 RESEND_STATES = ('retry', 'rejected', 'blocked', 'unauthorized')
@@ -124,13 +127,27 @@ class LiwanFinanceActions(models.AbstractModel):
         return 'zatca_not_onboarded' if zatca_blocks_posting(invoice) else None
 
     @api.model
+    def _liwan_send_block(self, invoice):
+        """Why a posted customer document cannot be mailed to its customer now, else ``None``; its route refuses with the same code."""
+        if not invoice._is_ready_to_be_sent():
+            return 'zatca_pending'
+        if not document_mail_address(invoice.partner_id, invoice.commercial_partner_id):
+            return 'customer_email_missing'
+        if invoice._liwan_mail_delivery()[invoice.id]['status'] == 'waiting':
+            return 'mail_waiting'
+        return None
+
+    @api.model
     def _liwan_posted_invoice_offers(self, invoice):
         offers = [('pdf', 'finance.invoices.read', None)]
-        # An invoice of another ZATCA environment has no note: the routes refuse it with 422 ``zatca_test_document``.
-        noted = not is_other_environment_invoice(invoice)
-        if noted and invoice.move_type in DEBITABLE_MOVE_TYPES and not invoice.debit_origin_id:
+        # An invoice of another ZATCA environment has no note and is not mailed: the routes refuse it with 422
+        # ``zatca_test_document``.
+        genuine = not is_other_environment_invoice(invoice)
+        if genuine and invoice.move_type in CUSTOMER_MOVE_TYPES:
+            offers.append(('send', 'finance.invoices.post', self._liwan_send_block(invoice)))
+        if genuine and invoice.move_type in DEBITABLE_MOVE_TYPES and not invoice.debit_origin_id:
             offers.append(('debit_note', 'finance.invoices.manage', None))
-        if noted and invoice.move_type in CREDITABLE_MOVE_TYPES:
+        if genuine and invoice.move_type in CREDITABLE_MOVE_TYPES:
             offers.append(('credit_note', 'finance.invoices.manage', None))
         if invoice.amount_residual > 0 and invoice.payment_state != 'paid':
             mode = self.env['liwan.finance.settings']._liwan_choice('payment_posting_mode', invoice.company_id)
