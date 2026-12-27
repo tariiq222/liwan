@@ -30,7 +30,8 @@ class TestCampaignListCost(CampaignCase):
         ]
 
     def actual_can(self, campaigns):
-        campaigns._compute_can()
+        campaigns = campaigns.with_prefetch(campaigns._ids)
+        campaigns.invalidate_recordset(['can_edit', 'can_delete'])
         return [(campaign.can_edit, campaign.can_delete) for campaign in campaigns]
 
     def test_list_checks_do_not_add_one_query_per_campaign(self):
@@ -152,6 +153,6 @@ class TestCampaignListCost(CampaignCase):
         running = Campaign.new({'state': 'running'})
         records = Campaign.browse([transient.id, from_origin.id, running.id])
         # Odoo 19 warns when the existing predicate receives a NewId domain value.
-        with mute_logger('odoo.orm.domains'):
+        with mute_logger('odoo.domains'):
             self.assertEqual(self.expected_can(records), [(True, True), (True, True), (False, False)])
             self.assertEqual(self.actual_can(records), [(True, True), (True, True), (False, False)])
