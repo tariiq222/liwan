@@ -10,6 +10,9 @@ const canPurchase = computed(() => can('subscription.manage'))
 const { data: sub, error, pending, refresh } = await useAsyncData('subscription:branch-new', () => api.subscription(), { immediate: allowed.value })
 const names = ref<string[]>(['']); const quote = ref<Quote | null>(null); const quoting = ref(false); const accepting = ref(false); const busy = computed(() => quoting.value || accepting.value); const failure = ref<unknown>(null); const placed = ref(false)
 const failureCode = computed(() => refusalCode(failure.value))
+// The taken name is one the customer typed here, so the text differs from the restore refusal, which names the other branch.
+const BRANCH_REFUSALS: Record<string, string> = { branch_name_taken: 'subscription.branches.refusals.new_name_taken', branch_limit_exceeded: 'subscription.branches.refusals.branch_limit_exceeded' }
+const failureMessage = computed(() => t(refusalKey(failureCode.value) ?? BRANCH_REFUSALS[failureCode.value ?? ''] ?? 'subscription.change.failed'))
 const trialBlock = computed(() => failureCode.value === 'lock_pending' || failureCode.value === 'trial_ending')
 const dirty = computed(() => !placed.value && names.value.some(n => n.trim()))
 const clean = computed(() => names.value.map(n => n.trim()).filter(Boolean))
@@ -56,7 +59,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           <UButton v-if="names.length > 1" type="button" color="neutral" variant="ghost" icon="i-lucide-x" :disabled="!hydrated || busy" :aria-label="t('subscription.branches.remove')" @click="names.splice(i, 1)" />
         </div>
         <UButton type="button" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated || busy" @click="names.push('')">{{ t('subscription.branches.addName') }}</UButton>
-        <UAlert v-if="failure" color="error" variant="subtle" :title="t(refusalKey(failureCode) ?? 'subscription.change.failed')">
+        <UAlert v-if="failure" color="error" variant="subtle" :title="failureMessage">
           <template v-if="trialBlock" #actions><UButton to="/subscription#trial-end" size="sm" color="neutral" variant="outline">{{ t('subscription.trialEnd.openRecovery') }}</UButton></template>
         </UAlert>
         <SharedCommercePriceBreakdown v-if="quote || quoting" :quote="quote" :pending="quoting" />
