@@ -1617,6 +1617,46 @@
       ]
     },
     {
+      "addon": "liwan_helpdesk",
+      "file": "odoo-addons/liwan_helpdesk/models/ir_rule.py",
+      "line": 44,
+      "class": "LiwanHelpdeskIntegrationRule",
+      "model": "ir.rule",
+      "method": "_eval_context",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_rule.py",
+          "line": 38,
+          "class": "IrRule",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self",
+          "body_sha256": "f0838d2cdf2fadba"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_helpdesk",
+      "file": "odoo-addons/liwan_helpdesk/models/ir_rule.py",
+      "line": 49,
+      "class": "LiwanHelpdeskIntegrationRule",
+      "model": "ir.rule",
+      "method": "_compute_domain_context_values",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_rule.py",
+          "line": 175,
+          "class": "IrRule",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "15245a724ffdd9c8"
+        }
+      ]
+    },
+    {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_applicant.py",
       "line": 31,
@@ -1944,7 +1984,7 @@
     {
       "addon": "liwan_integrations_sa",
       "file": "odoo-addons/liwan_integrations_sa/models/ir_http.py",
-      "line": 146,
+      "line": 149,
       "class": "LiwanIntegrationsIrHttp",
       "model": "ir.http",
       "method": "_authenticate",

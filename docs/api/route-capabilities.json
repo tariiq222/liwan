@@ -6469,7 +6469,7 @@
       "addon": "liwan_integrations_sa",
       "auth": "user",
       "capability_keys": [
-        "integrations.read"
+        "integrations.manage"
       ],
       "capability_match": "all",
       "capability_source": "decorator",
@@ -6477,6 +6477,20 @@
         "integrations.enabled"
       ],
       "handler": "list_binding_options",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/key-scopes/{scope}/customer-options": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_customer_options",
       "no_capability_reason": null
     },
     "GET /api/v1/integrations/keys": {

@@ -103,7 +103,7 @@ export const IntegrationConnectionCreateSchema = z.object({
 /** PATCH body. `pending` asks the server to check the connection again; `disabled` switches it off. */
 export const IntegrationConnectionUpdateSchema = z.object({
   label: z.string().trim().max(128).optional(),
-  app_id: z.string().trim().min(1).max(128).optional(),
+  app_id: z.string().trim().min(1).max(128).nullable().optional(),
   secrets: SecretValuesSchema.optional(),
   state: z.enum(['pending', 'disabled']).optional(),
 }).strict().refine(body => Object.keys(body).length > 0, {

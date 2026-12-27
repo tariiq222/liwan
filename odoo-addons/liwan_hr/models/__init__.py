@@ -57,6 +57,7 @@ from . import (
     leave_approval_role_grants,
     leave_approver_recipients,
     leave_cancellation,
+    leave_notifications,
     leave_settings,
     mail_activity_plan,
     mail_message,

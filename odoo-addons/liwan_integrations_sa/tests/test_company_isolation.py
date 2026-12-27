@@ -16,12 +16,17 @@ from odoo.addons.liwan_api.tests.common import (
 
 CONNECTION_ROUTE = '/api/v1/integrations/connections/<int:connection_id>'
 CALLBACK_ROUTE = '/api/v1/integrations/oauth/<string:provider>/callback'
-EXPECTED_GET_RECORD_ROUTES = 7
+EXPECTED_GET_RECORD_ROUTES = 8
 cover_isolation_routes([CONNECTION_ROUTE], 'liwan_integrations_sa test_company_isolation')
 exempt_isolation_route(CALLBACK_ROUTE, 'the company comes from the signed state and must equal the session company')
 exempt_isolation_route(
     '/api/v1/integrations/key-scopes/<string:scope>/binding-options',
     'the path names a registered scope, not a record; the owning application lists the current company\'s records',
+)
+exempt_isolation_route(
+    '/api/v1/integrations/key-scopes/<string:scope>/customer-options',
+    'the path names a registered scope, not a record; the owning application lists the customers of the current company and '
+    'the shared ones (liwan_helpdesk test_helpdesk_intake refuses another company\'s)',
 )
 
 

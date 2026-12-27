@@ -5,6 +5,7 @@ from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
 from .leave_approval_case import (
+    APPROVE_ONLY,
     LEAVES,
     STAGE_MANAGER,
     STAGE_OFFICERS,
@@ -36,6 +37,31 @@ class TestLeaveProcessRules(LeaveApprovalCase):
         officer = self._user('lao_off2', 'Officer Two', ['liwan_core.role_employee', 'liwan_hr.role_hr_manager', 'liwan_operations.role_operations_reviewer'])
         process = self.publish_process([STAGE_MANAGER, {'name': 'Named', 'reviewer_ids': [officer.id]}])
         self.assertEqual(process.state, 'published')
+
+    def test_named_reviewers_of_the_last_stage_must_be_able_to_settle_the_leave(self):
+        self.archive_process()
+        partial = self.custom_user('lao_partial', (*APPROVE_ONLY, 'operations.requests.read', 'operations.requests.review'))
+        named = {'name': 'Named', 'reviewer_ids': [partial.id]}
+        with self.assertRaisesRegex(ValidationError, 'manage employees'):
+            self.publish_process([STAGE_MANAGER, named])
+        self.assertEqual(self.publish_process([named, STAGE_OFFICERS]).state, 'published')
+
+    def test_a_leave_nobody_can_settle_is_refused_at_submission(self):
+        self.custom_user('lao_partial', APPROVE_ONLY)
+        self.assertEqual(self.approval_request(self.file_leave()).state, 'pending')
+        for user in (self.officer, self.officer_two):
+            self.service._liwan_replace_assignments(user, [
+                {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+            ])
+        self.login_as(self.employee)
+        before = self.env['hr.leave'].search_count([])
+        start = next_monday(2)
+        response = self.api('POST', LEAVES, json={
+            'leave_type_id': self.annual.id, 'date_from': start.isoformat(), 'date_to': start.isoformat(), 'notes': '',
+        })
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'no_reviewer'), response.text)
+        self.assertIn('manage employees', response.json()['message'])
+        self.assertEqual(self.env['hr.leave'].search_count([]), before)
 
     def test_the_process_is_an_employee_affairs_process(self):
         self.archive_process()
