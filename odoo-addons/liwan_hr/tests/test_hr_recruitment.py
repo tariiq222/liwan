@@ -342,6 +342,7 @@ class TestHrRecruitment(LiwanHrCase):
         for method, suffix, payload in (
             ('POST', '/reset', {}),
             ('PATCH', '', {'stage_id': self.env.ref('hr_recruitment.stage_job2').id}),
+            ('PATCH', '', {'stage_id': None}),
         ):
             response = self.api(method, f'/api/v1/hr/recruitment/applicants/{applicant.id}{suffix}', json=payload)
             self.assertEqual((response.status_code, response.json().get('field')), (422, 'employee_id'), response.text)

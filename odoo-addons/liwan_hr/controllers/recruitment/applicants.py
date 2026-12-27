@@ -108,9 +108,9 @@ class HrRecruitmentApplicantController(http.Controller):
         applicant = scoped_record('hr.applicant', applicant_id, active_test=False)
         payload.pop('applicant_id', None)
         vals = parse_applicant_patch(payload)
+        if 'stage_id' in vals and applicant.employee_id:
+            raise ApiError(422, 'invalid', 'a hired applicant cannot change stage', field='employee_id')
         if vals.get('stage_id'):
-            if applicant.employee_id:
-                raise ApiError(422, 'invalid', 'a hired applicant cannot change stage', field='employee_id')
             vals['stage_id'] = stage_of(vals['stage_id'], applicant.job_id).id
         applicant.write(vals)
         return _dump(applicant)

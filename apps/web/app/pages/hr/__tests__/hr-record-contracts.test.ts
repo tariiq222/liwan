@@ -64,6 +64,51 @@ describe('HR record capability boundaries', () => {
     expect(refusal).not.toHaveBeenCalled()
   })
 
+  const applicantPage = (applicant: Record<string, unknown>, can: (key: string) => boolean) => {
+    const calls = { update: vi.fn(async (_input: unknown) => ({})), reset: vi.fn(async (_input: unknown) => ({})), refusal: vi.fn(async (_input: unknown) => ({})) }
+    const filename = file('recruitment/[applicantId].vue')
+    const { state } = setupSfc(filename, {}, {
+      ...base, useRoute: () => ({ ...route, params: { applicantId: '7' } }), useAccess: () => ({ can }),
+      useHrRecruitmentApplicant: () => query({ id: 7, active: true, employee: null, refuse_reason: null, job: null, stage: null, priority: '0', ...applicant }),
+      useHrRecruitmentStages: () => query({ items: [] }), useHrRecruitmentRefuseReasons: () => query({ items: [] }),
+      useUpdateHrApplicant: () => mutation(calls.update), useResetHrApplicant: () => mutation(calls.reset), useRefuseHrApplicant: () => mutation(calls.refusal), useHireHrApplicant: () => mutation(vi.fn()),
+      HR_APPLICANT_PRIORITIES: ['0', '1', '2', '3'], hrApplicantPriorityKey: String, hrApplicantBadge: () => ({ tone: 'neutral', labelKey: 'hired' }),
+      formatDate: String, formatDateTime: String,
+    })
+    return { filename, state, calls }
+  }
+
+  it('keeps every action for an applicant in a hired stage with no employee', async () => {
+    const { filename, state, calls } = applicantPage({ status: 'hired' }, () => true)
+    const html = await render(filename, { ...state })
+    for (const action of ['hire', 'reset', 'refuse']) expect(html).toContain(`data-testid="hr-recruitment-${action}"`)
+    await state.changeStage('1')
+    await state.confirmReset()
+    state.refuseReasonId.value = 1
+    await state.confirmRefuse()
+    expect(calls.update).toHaveBeenCalled()
+    expect(calls.reset).toHaveBeenCalled()
+    expect(calls.refusal).toHaveBeenCalled()
+  })
+
+  it('locks an applicant that has an employee', async () => {
+    const { filename, state, calls } = applicantPage({ status: 'ongoing', employee: { id: 3, name: 'Hired' } }, () => true)
+    const html = await render(filename, { ...state, NuxtLink: 'a' })
+    for (const action of ['hire', 'reset', 'refuse']) expect(html).not.toContain(`data-testid="hr-recruitment-${action}"`)
+    await state.changeStage('1')
+    expect(calls.update).not.toHaveBeenCalled()
+  })
+
+  it('lets a recruiter without employee read refuse an applicant', async () => {
+    const { filename, state, calls } = applicantPage({ status: 'ongoing' }, key => key === 'hr.recruitment.manage')
+    const html = await render(filename, { ...state })
+    expect(html).toContain('data-testid="hr-recruitment-refuse"')
+    expect(html).not.toContain('data-testid="hr-recruitment-hire"')
+    state.refuseReasonId.value = 1
+    await state.confirmRefuse()
+    expect(calls.refusal).toHaveBeenCalled()
+  })
+
   it.each(['departments/new.vue', 'departments/[departmentId]/edit.vue'])('%s does not load or wait for employees without employee read', (path) => {
     let employeeEnabled = true
     const { state } = setupSfc(file(path), {}, {
