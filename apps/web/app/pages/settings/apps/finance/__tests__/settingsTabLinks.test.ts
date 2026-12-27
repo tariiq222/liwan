@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, createSSRApp, defineComponent, h, ref, watch, type Component } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -74,6 +76,15 @@ describe('links to finance settings cards', () => {
       modeErrorLink(new ApiError(422, 'zatca_backlog_pending', 'x'))!.to,
     ]
     tabbed.forEach(expectRealTab)
+  })
+
+  it('name the tab of the card in every story', () => {
+    const stories = resolve(import.meta.dirname, '../../../../../../stories')
+    const links = readdirSync(stories, { recursive: true, encoding: 'utf8' })
+      .filter(file => file.endsWith('.ts'))
+      .flatMap(file => readFileSync(resolve(stories, file), 'utf8').match(/\/settings\/apps\/finance\?tab=[^'"`\s]+/g) ?? [])
+    expect(links.length).toBeGreaterThan(0)
+    links.forEach(expectRealTab)
   })
 
   it.each([
