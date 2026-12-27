@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { InboxConversationCountsSchema } from '@liwan/contracts'
+import type { AppSearchApi } from '../../modules/types'
 import {
   INBOX_CAMPAIGN_KPI_KEYS,
   INBOX_CONVERSATION_KPI_KEYS,
@@ -6,29 +8,47 @@ import {
   inboxCampaignKpiFilters,
   inboxCampaignKpiLinks,
   inboxCampaignTiles,
-  inboxConversationKpiFilters,
+  inboxConversationCountsKey,
+  inboxConversationCountsQuery,
   inboxConversationKpiLinks,
   inboxConversationTiles,
   inboxOrderKpiFilters,
   inboxOrderKpiLinks,
   inboxOrderTiles,
+  loadInboxConversationCounts,
 } from '../inboxKpis'
 
 const t = (key: string) => `t:${key}`
 
-describe('conversation KPI filters and links', () => {
-  it('asks one row per tile under the scope, each tile adding its own owner or state', () => {
-    const filters = inboxConversationKpiFilters({ q: 'سعر', priority: 'high', channel: 'whatsapp', channelId: 4, departmentId: 2, csat: 'bad', unreadOnly: true })
-    expect(filters.open).toEqual({ q: 'سعر', priority: 'high', channel_kind: 'whatsapp', channel_id: 4, department_id: 2, csat: 'bad', unread: 'true', state: 'open', limit: 1 })
-    expect(filters.pending).toMatchObject({ state: 'pending', limit: 1 })
-    expect(filters.unassigned).toMatchObject({ state: 'open', assignee: 'unassigned', limit: 1 })
-    expect(filters.mine).toMatchObject({ state: 'open', assignee: 'me', limit: 1 })
-    expect(Object.keys(filters)).toEqual([...INBOX_CONVERSATION_KPI_KEYS])
+describe('conversation KPI counts and links', () => {
+  it('builds the counts query from the scope without state, assignee or limit', () => {
+    const query = inboxConversationCountsQuery({ q: 'سعر', priority: 'high', channel: 'whatsapp', channelId: 4, departmentId: 2, csat: 'bad', unreadOnly: true })
+    expect(query).toEqual({ q: 'سعر', priority: 'high', channel_kind: 'whatsapp', channel_id: 4, department_id: 2, csat: 'bad', unread: 'true' })
+    expect(inboxConversationCountsQuery({})).toEqual({})
+    expect(inboxConversationCountsKey(query)).toEqual(['inbox', 'conversations', 'counts', query])
+  })
+
+  it('loads the four counts in one request keyed by the sidebar row ids', async () => {
+    const api = vi.fn().mockResolvedValueOnce({ open: 12, pending: 4, unassigned: 3, mine: 5 })
+    const query = inboxConversationCountsQuery({ priority: 'high' })
+    const controller = new AbortController()
+    expect(await loadInboxConversationCounts(api as unknown as AppSearchApi, query, controller.signal)).toEqual({
+      'inbox-open': 12,
+      'inbox-pending': 4,
+      'inbox-unassigned': 3,
+      'inbox-mine': 5,
+    })
+    expect(api).toHaveBeenCalledExactlyOnceWith('/api/v1/inbox/conversations/counts', {
+      query,
+      schema: InboxConversationCountsSchema,
+      signal: controller.signal,
+    })
   })
 
   it('leaves the page owner and state out of the shared scope, and names the kind `channel` in links', () => {
-    const filters = inboxConversationKpiFilters({ channel: 'whatsapp' })
-    expect(filters.open.assignee).toBeUndefined()
+    const query = inboxConversationCountsQuery({ channel: 'whatsapp' })
+    expect(query.state).toBeUndefined()
+    expect(query.assignee).toBeUndefined()
     const links = inboxConversationKpiLinks({ channel: 'whatsapp', departmentId: 3 })
     expect(links.base).toBe('/inbox?channel=whatsapp&department_id=3')
     expect(links.open).toBe('/inbox?channel=whatsapp&department_id=3&state=open')

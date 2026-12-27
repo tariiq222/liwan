@@ -345,6 +345,7 @@
     },
     "codes": {
       "request_context_changed": "The company you work in was changed in another tab, so this page was refreshed to match.",
+      "order_held": "This order cannot be confirmed now, so no payment of it is taken. Check the customer’s credit limit and the terms of the order, then try again.",
       "root_company_required": "This is done from the root company only. Switch to it and try again.",
       "stale_write": "The data changed since you opened it. Refresh the page and try again.",
       "wrong_password": "The password is incorrect.",

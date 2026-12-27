@@ -278,7 +278,8 @@ class StatementBooksCase(StatementCase):
     def open_books(cls, company, chart_of=None, series='49'):
         """The accounts and journals an invoice and a payment of ``company`` need.
 
-        The accounts are ``chart_of``'s, or its own; ``series`` starts their codes, which are unique in an establishment.
+        The accounts are ``chart_of``'s, or its own; ``series`` starts their codes, which are unique in an establishment, and
+        ends the code of the sales journal, which is unique there too.
         """
         env = cls.env['res.company'].with_company(company).env
         chart = chart_of or company
@@ -289,7 +290,7 @@ class StatementBooksCase(StatementCase):
             })
             for kind, code in (('income', '0100'), ('asset_receivable', '0200'), ('asset_cash', '0300'), ('asset_current', '0400'))
         }
-        env['account.journal'].create({'name': 'Statement sales', 'code': 'SSTM', 'type': 'sale', 'company_id': company.id})
+        env['account.journal'].create({'name': 'Statement sales', 'code': f'SS{series}', 'type': 'sale', 'company_id': company.id})
         bank = env['account.journal'].create({
             'name': 'Statement bank', 'code': 'BSTM', 'type': 'bank', 'company_id': company.id,
             'default_account_id': accounts['asset_cash'].id,

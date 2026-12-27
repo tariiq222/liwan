@@ -163,6 +163,7 @@ class TestDemoReadOnly(LiwanCatalogCase):
             (f'{INBOX}/contacts/<int:contact_id>', (f'{INBOX}/contacts/{contact.id}', contact.id)),
             (f'{INBOX}/contacts/<int:contact_id>/marketing', (f'{INBOX}/contacts/{contact.id}/marketing', None)),
             same(f'{INBOX}/conversations', conversation.id),
+            same(f'{INBOX}/conversations/counts'),
             same(f'{INBOX}/conversations/export.csv'),
             (of_conversation, (thread, conversation.id)),
             (f'{of_conversation}/messages', (f'{thread}/messages', message.id)),

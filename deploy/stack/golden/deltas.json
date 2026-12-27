@@ -92,6 +92,7 @@
    "services.odoo.environment.LIWAN_TWILIO_VERIFY_API_KEY_SECRET": "",
    "services.odoo.environment.LIWAN_TWILIO_VERIFY_API_KEY_SID": "",
    "services.odoo.environment.LIWAN_TWILIO_VERIFY_SERVICE_SID": "",
+   "services.odoo.environment.LIWAN_ZATCA_TEST_DOCUMENTS": "",
    "services.odoo.environment.ODOO_EMAIL_FROM": "REPLACE_WITH_PLATFORM_MAIL_SENDER",
    "services.odoo.mem_limit": "10737418240",
    "services.odoo.mem_reservation": "8053063680",

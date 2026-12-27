@@ -835,8 +835,6 @@ def _step_companies(env, profile):
         'default_country_id': sa.id,
         'default_currency_id': sar.id,
     }
-    if 'l10n_sa_api_mode' in root._fields:
-        branch_ctx['default_l10n_sa_api_mode'] = 'sandbox'
     applied = profile.with_context(**branch_ctx)._liwan_apply_branches(
         'demo-seed', 'demo-seed', [{'branch_id': BRANCH_UID, 'name': BRANCH_NAME}],
     )

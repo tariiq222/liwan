@@ -152,6 +152,7 @@
       "approval_stale": "The order changed after it was approved, so the approval no longer holds. Send it for approval again.",
       "approval_frozen": "The order is frozen while it awaits approval and cannot be edited. Withdraw the request first.",
       "approval_process_missing": "No purchase approval process is published. Ask a settings manager to create one.",
+      "approval_branches_unverified": "Switching approval on needs the «Manage purchase settings» right in the main company and in every branch. Ask someone who holds it.",
       "invalid_state": "This action is not possible in the order's current state.",
       "over_receipt": "A received quantity is above what is left on a line.",
       "already_received": "An order that has received goods cannot be cancelled.",

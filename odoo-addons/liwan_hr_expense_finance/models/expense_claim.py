@@ -20,12 +20,8 @@ class LiwanHrExpenseClaim(models.Model):
         selection_add=[('posted', 'Posted'), ('paid', 'Paid')],
         ondelete={'posted': lambda claims: claims.write({'state': 'approved'}), 'paid': lambda claims: claims.write({'state': 'approved'})},
     )
-    liwan_move_id = fields.Many2one(
-        'account.move', string='Journal entry', copy=False, readonly=True, index='btree_not_null', ondelete='restrict',
-    )
-    liwan_payment_id = fields.Many2one(
-        'account.payment', string='Payment', copy=False, readonly=True, index='btree_not_null', ondelete='restrict',
-    )
+    liwan_move_id = fields.Many2one('account.move', string='Journal entry', copy=False, readonly=True, index='btree_not_null', ondelete='restrict')
+    liwan_payment_id = fields.Many2one('account.payment', string='Payment', copy=False, readonly=True, index='btree_not_null', ondelete='restrict')
 
     @api.depends_context('uid')
     def _compute_staged(self):
