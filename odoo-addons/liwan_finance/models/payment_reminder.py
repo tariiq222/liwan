@@ -17,6 +17,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools import format_amount
 
+from odoo.addons.liwan_finance.serializers.zatca import is_other_environment_invoice
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 from odoo.addons.liwan_notify.models.mail_send import document_mail_address
 from odoo.addons.liwan_platform.models.usage_window import BILLING_TIMEZONE
@@ -323,11 +324,13 @@ class AccountMove(models.Model):
     _inherit = 'account.move'
 
     def _liwan_remindable(self):
-        """Whether something of this posted customer invoice is still to be paid."""
+        """Whether something of this posted customer invoice is still to be paid. One of another ZATCA environment than its
+        company's is no real invoice, so nobody is asked to pay it."""
         self.ensure_one()
         return (
             self.move_type == 'out_invoice' and self.state == 'posted'
             and self.payment_state in REMINDABLE_PAYMENT_STATES and self.amount_residual > 0
+            and not is_other_environment_invoice(self)
         )
 
     def _liwan_reminder_email(self):

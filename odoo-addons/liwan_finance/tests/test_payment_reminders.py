@@ -148,6 +148,24 @@ class TestPaymentReminders(LiwanFinanceWriteCase):
         self.customer.email = False
         self.assertIs(self.email_missing(invoice), True)
 
+    def test_an_invoice_of_another_zatca_environment_is_never_reminded(self):
+        self.enable()
+        silent = self.env['res.partner'].create({'name': 'Silent Customer', 'liwan_party': True})
+        zatca = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        for company_mode, document_mode in (('prod', 'sandbox'), ('sandbox', 'prod')):
+            with self.subTest(company=company_mode, document=document_mode):
+                self.env.cr.execute('UPDATE res_company SET l10n_sa_api_mode = %s WHERE id = %s', [company_mode, self.company.id])
+                self.company.invalidate_recordset(['l10n_sa_api_mode'])
+                other, own, unreachable = self.new_invoice(), self.new_invoice(), self.new_invoice(partner=silent)
+                for move, mode in ((other, document_mode), (own, company_mode), (unreachable, document_mode)):
+                    self.env['account.edi.document'].create({
+                        'move_id': move.id, 'edi_format_id': zatca.id, 'state': 'sent',
+                    }).liwan_zatca_environment = mode
+                self.run_reminders()
+                self.assertEqual((len(self.mails(other)), len(self.logs(other))), (0, 0))
+                self.assertEqual(len(self.mails(own)), 1)
+                self.assertIs(unreachable._liwan_reminder_email_missing(), False)
+
     def test_the_same_step_is_not_sent_twice(self):
         self.enable()
         move = self.new_invoice()
