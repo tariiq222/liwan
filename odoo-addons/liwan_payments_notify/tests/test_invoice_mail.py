@@ -21,7 +21,7 @@ from odoo.addons.liwan_payments_notify.models.invoice_mail import (
     INVOICE_REPORT,
     MAIL_KIND,
 )
-from odoo.addons.liwan_payments_notify.models.missing_address import KIND
+from odoo.addons.liwan_payments_notify.models.unmailed_notice import KIND
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.sale.models.payment_transaction import (
     PaymentTransaction as StockTransaction,
@@ -72,17 +72,17 @@ class InvoiceMailCase(LiwanRefundCase):
             ('model', '=', 'account.move'), ('res_id', 'in', invoices.ids), ('liwan_kind', '=', MAIL_KIND),
         ])
 
-    def bells(self, invoice):
+    def bells(self, invoice, kind=KIND):
         return self.env['mail.message'].search([
-            ('model', '=', 'account.move'), ('res_id', '=', invoice.id), ('liwan_notification_kind', '=', KIND),
+            ('model', '=', 'account.move'), ('res_id', '=', invoice.id), ('liwan_notification_kind', '=', kind),
         ])
 
-    def bell_titles(self, user, companies=None):
-        """The titles of the rows of this kind ``user`` sees while working in ``companies`` (its own by default)."""
+    def bell_titles(self, user, companies=None, kind=KIND):
+        """The titles of the rows of ``kind`` ``user`` sees while working in ``companies`` (its own by default)."""
         service = self.env['liwan.notify.service'].with_user(user).with_context(
             allowed_company_ids=(companies or user.company_id).ids,
         )
-        return [item['title'] for item in service._liwan_list(50)['items'] if item['kind'] == KIND]
+        return [item['title'] for item in service._liwan_list(50)['items'] if item['kind'] == kind]
 
     def assert_mailed(self, invoice, address='payer@example.test'):
         invoice.invalidate_recordset(['is_move_sent'])
@@ -106,6 +106,11 @@ class InvoiceMailCase(LiwanRefundCase):
     def woken(self):
         """Captures the wake-ups of the stock cron."""
         cron = self.env.ref('sale.send_invoice_cron')
+        return RecordCapturer(self.env['ir.cron.trigger'], [('cron_id', '=', cron.id)])
+
+    def woken_to_finish(self):
+        """Captures the wake-ups of the finishing cron, which mails the credit notes of refunds."""
+        cron = self.env.ref('liwan_payments.ir_cron_finish_due_invoices')
         return RecordCapturer(self.env['ir.cron.trigger'], [('cron_id', '=', cron.id)])
 
 

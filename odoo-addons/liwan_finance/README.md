@@ -1697,7 +1697,9 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   reminders on never sends old steps) and the step was not sent for this due date; a step whose day lies before the
   invoice date is ignored. The invoice is locked (a busy one waits for the next run) and its payment state read again
   just before sending. An invoice whose ZATCA document belongs to another environment than its company's is never reminded
-  (`is_other_environment_invoice`, the rule that also keeps it from being mailed), and asks for no address below. The mails are committed after each company and every 50 invoices, and the run stops once the
+  (`is_other_environment_invoice`, the rule that also keeps it from being mailed), and asks for no address below. The rule is asked again
+  just before each reminder leaves (`mail.mail._send`), so one that waited while the company switched its environment (a ceiling, a
+  retry, a held domain) is cancelled instead. The mails are committed after each company and every 50 invoices, and the run stops once the
   cron's time is up.
 - **Mail.** Through `liwan.mail.send._liwan_send` (kind `finance.payment_reminder`, the tenant's own sender), to the
   invoice partner's email or that of the customer it is booked on (`document_mail_address`); no deliverable email skips the invoice, and

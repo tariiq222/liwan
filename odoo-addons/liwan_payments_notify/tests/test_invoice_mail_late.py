@@ -5,11 +5,14 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from odoo import fields
-from odoo.tests import RecordCapturer, tagged
+from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from .test_invoice_mail import InvoiceMailCase
+from .test_invoice_mail import PDF, InvoiceMailCase
+from odoo.addons.liwan_notify.models.mail_mail import MAX_ENCODED_BYTES
+from odoo.addons.liwan_payments.models.access_service import ORDERS_READ
 from odoo.addons.liwan_payments.tests.invoice_mail_common import MailRuns
+from odoo.addons.liwan_payments_notify.models.unmailed_notice import TOO_LARGE_KIND
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MAIL_LOGGER = 'odoo.addons.liwan_payments_notify.models.invoice_mail'
@@ -152,8 +155,7 @@ class TestCreditNoteMail(LateMailCase):
 
     def test_the_credit_note_of_a_refund_is_mailed_once_by_the_run_its_recording_asks_for(self):
         order = self.cancelled(115.0)
-        finishing = self.env.ref('liwan_payments.ir_cron_finish_due_invoices')
-        with RecordCapturer(self.env['ir.cron.trigger'], [('cron_id', '=', finishing.id)]) as asked:
+        with self.woken_to_finish() as asked:
             refund, note = self.refund(order)
         self.assertEqual(len(asked.records), 1)
         self.assertFalse(self.rendered, 'no PDF is made in the request of staff')
@@ -220,8 +222,10 @@ class TestCreditNoteMail(LateMailCase):
         _refund, note = self.refund(self.cancelled(115.0))
         self.run_jobs()
         old = self.assert_mailed(note)
-        self.customer.email = 'corrected@example.test'
-        note._liwan_redirect_customer_mail()
+        with self.woken_to_finish() as asked:
+            self.customer.email = 'corrected@example.test'
+            note._liwan_redirect_customer_mail()  # what Finance does by itself when it is installed
+        self.assertEqual(len(asked.records), 1)
         self.run_jobs()
         self.assertEqual((old.state, note.is_move_sent), ('cancel', True))
         self.assertEqual((self.mails(note) - old).mapped('email_to'), ['corrected@example.test'])
@@ -233,6 +237,32 @@ class TestCreditNoteMail(LateMailCase):
         self.run_jobs()
         [title] = self.bell_titles(self.refunder)
         self.assertIn(f'الإشعار الدائن «{note.name}»', title)
+
+    def test_a_note_too_large_to_mail_rings_the_readers_once_and_is_rendered_once(self):
+        self.pdf = b'x' * MAX_ENCODED_BYTES
+        _refund, note = self.refund(self.cancelled(115.0))
+        with self.assertLogs(MAIL_LOGGER, 'WARNING') as logs:
+            for _hour in range(3):
+                self.run_jobs()
+        self.assert_not_mailed(note)
+        self.assertEqual(len(self.rendered), 1)
+        self.assertEqual([record.getMessage() for record in logs.records], [
+            f'payment document {note.id} not mailed: its PDF is over the mail limit',
+        ])
+        readers = self.env['liwan.access.service']._liwan_users_with_capability(note.company_id, ORDERS_READ)
+        bells = self.bells(note, TOO_LARGE_KIND)
+        self.assertEqual((len(bells), bells.partner_ids), (len(readers), readers.partner_id))
+        [title] = self.bell_titles(self.refunder, kind=TOO_LARGE_KIND)
+        self.assertIn(f'الإشعار الدائن «{note.name}» من «{note.company_id.name}»', title)
+        self.assertNotIn(self.customer.name, title)
+        self.assertFalse(self.bells(note))
+        # Another note is not held back, and staff may still send this one.
+        self.pdf = PDF
+        _refund, other = self.refund(self.cancelled(115.0))
+        self.run_jobs()
+        self.assert_mailed(other)
+        self.assert_not_mailed(note)
+        self.assertEqual(note._liwan_mail_to_customer()[note.id].code, 'queued')
 
     def test_a_tenant_that_invoices_by_hand_mails_its_notes_by_hand(self):
         _refund, note = self.refund(self.cancelled(115.0))

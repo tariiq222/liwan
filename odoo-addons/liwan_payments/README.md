@@ -118,12 +118,13 @@ waits, fails serialization and runs again on what the first one left.
 Stock mails an invoice only within two days of the payment. What holds one back may end later: no mail sender, a customer without an
 address, a tenant that was not active, a ZATCA answer. So the same cron, once its receipts and refunds are done, offers the posted
 documents that were not mailed (`is_move_sent`) to `account.move._liwan_mail_online_documents`, the shared entry of "Mail of a document"
-that also tells the staff of a customer without an address:
+that also tells the staff of a document only they can deliver:
 
 - It takes the invoices of the recorded payments of confirmed orders, and the credit notes linked to the recorded refunds of any
   order (`MAILED_DOCUMENTS`). This run is the only one that mails a credit note by itself; recording a refund wakes it.
 - The payment or refund is of the last 30 days (`MAIL_WINDOW`), or its last try is. A try can match an old payment with an old
-  document, so it counts only for a document dated inside those 30 days. Each document is judged by itself: an old invoice is
+  document, so it counts only for a document dated inside those 30 days. The date of the document plays no part when the payment or
+  refund itself is recent: a credit note older than 30 days is mailed when its refund is recorded within the last 30 days. Each document is judged by itself: an old invoice is
   left out and never hides a newer one of the same payment.
 - It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward. That holds for the credit notes too:
   such a tenant mails its documents itself.

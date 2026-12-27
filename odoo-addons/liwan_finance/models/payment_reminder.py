@@ -17,6 +17,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools import format_amount
 
+from .res_company import ZATCA_MODE_FIELD
 from odoo.addons.liwan_finance.serializers.zatca import is_other_environment_invoice
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 from odoo.addons.liwan_notify.models.mail_send import document_mail_address
@@ -370,6 +371,40 @@ class AccountMove(models.Model):
         result = super().button_draft()
         self._liwan_cancel_payment_reminders()
         return result
+
+
+class MailMail(models.Model):
+    _inherit = 'mail.mail'
+
+    def _send(self, auto_commit=False, raise_exception=False, smtp_session=None, alias_domain_id=False,
+              mail_server=False, post_send_callback=None):
+        """Check each reminder again right before it leaves: a mail that waited while its company moved to another ZATCA
+        environment would ask the customer to pay a test invoice. It is cancelled, and stock skips it.
+
+        Reminders pass one at a time over the same connection. With ``auto_commit`` stock commits after each, so every check
+        reads what was committed by then; the first commit here ends a snapshot older than the connection.
+        """
+        reminders = self.filtered(lambda mail: mail.liwan_kind == MAIL_KIND and mail.model == 'account.move')
+        options = {
+            'auto_commit': auto_commit, 'raise_exception': raise_exception, 'smtp_session': smtp_session,
+            'alias_domain_id': alias_domain_id, 'mail_server': mail_server, 'post_send_callback': post_send_callback,
+        }
+        others = self - reminders
+        result = super(MailMail, others)._send(**options) if others or not reminders else True
+        if reminders and auto_commit:
+            self.env.cr.commit()
+        for mail in reminders:
+            mail._liwan_cancel_foreign_reminder()
+            super(MailMail, mail)._send(**options)
+        return result
+
+    def _liwan_cancel_foreign_reminder(self):
+        """Cancel this reminder when its invoice belongs to another ZATCA environment than its company is in now."""
+        move = self.env['account.move'].browse(self.res_id).exists()
+        move.company_id.invalidate_recordset([ZATCA_MODE_FIELD])
+        if move and is_other_environment_invoice(move):
+            move._liwan_cancel_payment_reminders()
+            _logger.info('finance payment reminder mail %s of invoice %s cancelled: another ZATCA environment', self.id, move.id)
 
 
 class AccountMoveLine(models.Model):
