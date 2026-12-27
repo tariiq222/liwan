@@ -63,15 +63,17 @@ describe('branchBillingCounts', () => {
     expect(branchBillingCounts([b('hq', 'active'), b('extra', 'active'), b('extra', 'active'), b('extra', 'pending'), b('extra', 'archived'), b('extra', 'failed')], 1)).toEqual({ hq: 1, extra_active: 3, free_used: 1, paid: 2 })
     expect(branchBillingCounts([b('hq', 'active')], 2)).toEqual({ hq: 1, extra_active: 0, free_used: 0, paid: 0 })
   })
-  it('quote request needs a change', () => {
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [], archive: [] }).success).toBe(false)
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'جدة' }], archive: [] }).success).toBe(true)
+  it('quote request carries only the branch operations, each empty by default', () => {
+    expect(branchQuoteRequestSchema.parse({ add: [{ name: 'جدة' }] })).toEqual({ add: [{ name: 'جدة' }], archive: [], restore: [] })
+    expect(branchQuoteRequestSchema.parse({})).toEqual({ add: [], archive: [], restore: [] })
+    for (const extra of [{ subscription_id: 's' }, { expected_subscription_revision: 1 }])
+      expect(branchQuoteRequestSchema.safeParse({ add: [{ name: 'جدة' }], ...extra }).success).toBe(false)
   })
   it('bounds added branch names to BRANCH_NAME_MAX_LENGTH (120) and refuses control characters while reading stored longer names', () => {
     expect(BRANCH_NAME_MAX_LENGTH).toBe(120)
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'a'.repeat(120) }], archive: [] }).success).toBe(true)
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'a'.repeat(121) }], archive: [] }).success).toBe(false)
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'Riyadh\tNorth' }], archive: [] }).success).toBe(false)
+    expect(branchQuoteRequestSchema.safeParse({ add: [{ name: 'a'.repeat(120) }] }).success).toBe(true)
+    expect(branchQuoteRequestSchema.safeParse({ add: [{ name: 'a'.repeat(121) }] }).success).toBe(false)
+    expect(branchQuoteRequestSchema.safeParse({ add: [{ name: 'Riyadh\tNorth' }] }).success).toBe(false)
     expect(branchNameSchema.safeParse('Riyadh\tNorth').success).toBe(false)
     expect(branchNameSchema.parse('  Riyadh North  ')).toBe('Riyadh North')
     expect(branchSchema.safeParse({ id: id(1), subscription_id: 's', tenant_id: 't', name: 'a'.repeat(200), kind: 'extra', billing: 'paid', state: 'active', odoo_company_id: 2, order_id: null, activated_at: null, archived_at: null }).success).toBe(true)

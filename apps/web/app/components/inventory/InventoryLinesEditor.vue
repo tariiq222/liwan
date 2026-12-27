@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ProductPick } from '@liwan/contracts'
+import type { InventoryProductPick } from '@liwan/contracts'
 import { INVENTORY_LIMITS } from '@liwan/contracts'
 import { addDraftLine, removeDraftLine, type DraftLine } from '@/composables/inventory/inventoryLines'
 
@@ -14,7 +14,7 @@ const picked = ref<number | null>(null)
 const excluded = computed(() => props.lines.map(line => line.productId))
 const full = computed(() => props.lines.length >= props.maxLines)
 
-function onPick(product: ProductPick | null) {
+function onPick(product: InventoryProductPick | null) {
   if (!product || full.value) return
   emit('update:lines', addDraftLine(props.lines, { productId: product.id, name: product.name }, props.initial))
   picked.value = null
@@ -38,7 +38,7 @@ const invalid = (line: DraftLine) => props.submitted && (line.quantity === null 
     </ul>
     <p v-else class="text-sm text-muted" :class="{ 'text-error': submitted }">{{ t('inventory.lines.empty') }}</p>
     <UFormField :label="t('inventory.lines.add')" :help="full ? t('inventory.lines.full', { count: maxLines }) : t('inventory.lines.addHint')">
-      <SharedProductPicker v-model="picked" :exclude="excluded" :disabled="disabled || full" :aria-label="t('inventory.lines.add')" @resolve="onPick" />
+      <InventoryProductPicker v-model="picked" :exclude="excluded" :disabled="disabled || full" :aria-label="t('inventory.lines.add')" @resolve="onPick" />
     </UFormField>
   </div>
 </template>

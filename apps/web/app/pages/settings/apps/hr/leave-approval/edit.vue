@@ -7,7 +7,7 @@ import { hrLeaveKeys } from '@/composables/useHrLeave'
 
 const editorSchema = OperationProcessSchema.nullable()
 const editor = '/api/v1/hr/leave/approval-process/editor'
-const backTo = '/settings/apps/hr?area=leave'
+const backTo = '/settings/apps/hr?tab=leave#leave'
 const { $api } = useApi()
 const { t } = useI18n()
 const cache = useQueryClient()

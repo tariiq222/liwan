@@ -23,6 +23,7 @@ const shell = useShellModel()
 const locationLabel = computed(() => {
   if (route.path === '/') return t('nav.home')
   if (route.path === '/apps') return t('nav.allApps')
+  if (route.path === '/help') return t('help.title')
   if (route.path === '/account' || route.path.startsWith('/account/')) return t('nav.account')
   const current = shell.rail.value.all.find(item => item.id === shell.activeModule.value)
   return current ? t(current.labelKey) : ''

@@ -47,7 +47,7 @@ watch([clone.data, catalog.data], ([role, permissionCatalog]) => {
   description.value = builtinRoleDescription(role, t, te)
   const allowed = new Set((permissionCatalog?.items ?? []).filter((item) => item.custom_role_allowed).map((item) => item.key))
   selected.value = role.permissions.filter((permission): permission is Capability => allowed.has(permission))
-})
+}, { immediate: true })
 
 function togglePermission(key: Capability, checked: boolean) {
   const definition = permissionByKey.value.get(key)

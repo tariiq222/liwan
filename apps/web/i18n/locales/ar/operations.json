@@ -113,7 +113,8 @@
       "executed": "اكتمل الطلب",
       "execution_failed": "تعذر إكمال الطلب",
       "stage_skipped": "تخطى مرحلة بلا معتمد",
-      "updated": "حدّث الطلب"
+      "updated": "حدّث الطلب",
+      "closed_externally": "أُغلق الطلب بقرار خارجي"
     },
     "errors": {
       "required": "هذا الحقل مطلوب",
@@ -187,6 +188,8 @@
     },
     "archivedNotEditable": "لا يمكن تعديل إجراء مؤرشف.",
     "ineligibleReviewers": "لا يملك صلاحية المراجعة: {names}",
-    "createAndSubmit": "إنشاء وإرسال للموافقة"
+    "createAndSubmit": "إنشاء وإرسال للموافقة",
+    "draftCreated": "حُفظ الطلب كمسودة",
+    "draftCreatedHelp": "يمكنك تعديل الاسم والوصف وإعادة محاولة الإرسال. الإجراء والسجل المرتبط ثابتان للمسودة المحفوظة."
   }
 }

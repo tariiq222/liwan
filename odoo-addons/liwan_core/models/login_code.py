@@ -9,7 +9,6 @@ from typing import NamedTuple
 from odoo import api, fields, models
 from odoo.exceptions import LockError
 from odoo.tools import SQL, escape_psql
-from odoo.tools.mail import email_split
 
 from .account_fence import ALL_FIELDS
 from .sms_gateway import SmsDeliveryError
@@ -130,8 +129,7 @@ class LiwanLoginCode(models.Model):
         user.lock_for_update(allow_referencing=True)
         gateway = self.env['liwan.sms.gateway']
         if channel == 'email':
-            recipients = email_split(user.email)
-            destination = recipients[0] if len(recipients) == 1 else ''
+            destination = user._liwan_account_address()
         else:
             destination = user.liwan_mobile
             if purpose == 'signin' and not user.liwan_mobile_verified_at:

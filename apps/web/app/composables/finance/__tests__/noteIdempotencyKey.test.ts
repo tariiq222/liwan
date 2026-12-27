@@ -59,3 +59,22 @@ it.each([
   expect(keys[1]).toBeTruthy()
   expect(keys[0]).not.toBe(keys[1])
 })
+
+
+it.each([['debit', useCreateFinanceDebitNote], ['credit', useCreateFinanceCreditNote]] as const)('scopes the %s retry key to the source invoice, body and identity', async (_label, hook) => {
+  const api = harness()
+  const identity = { value: { id: 2, company: { id: 3 } } }
+  vi.stubGlobal('useMe', () => ({ me: identity }))
+  const mutation = hook() as any
+  await mutation.mutationFn({ id: 5, body: {} })
+  await mutation.mutationFn({ id: 6, body: {} })
+  await mutation.mutationFn({ id: 6, body: { reason: 'correction' } })
+  await mutation.mutationFn({ id: 6, body: { reason: 'correction' } })
+  identity.value = { id: 2, company: { id: 4 } }
+  await mutation.mutationFn({ id: 6, body: { reason: 'correction' } })
+  const keys = (api.mock.calls as unknown as [string, { headers: Record<string, string> }][]).map(call => call[1].headers['Idempotency-Key'])
+  expect(keys[0]).not.toBe(keys[1])
+  expect(keys[1]).not.toBe(keys[2])
+  expect(keys[2]).toBe(keys[3])
+  expect(keys[3]).not.toBe(keys[4])
+})
