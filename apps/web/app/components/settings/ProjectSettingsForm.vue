@@ -17,6 +17,8 @@ const toast = useToast()
 const hydrated = useHydrated()
 const { me } = useMe()
 const featureAvailable = (key: string) => hasFeature(me.value, key)
+// The change control mode and the baseline gate act only while their feature is writable; a retained read turns them off.
+const featureWritable = (key: string) => hasFeature(me.value, key, true)
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { refetch } = useProjectSettings()
 const { mutateAsync: updateSettings, isPending } = useUpdateProjectSettings()
@@ -278,10 +280,10 @@ function onDeleteStage(id: number | string) {
     <SharedSettingRow id="project-register-transitions" :label="t('settings.projects.registerTransitions.label')" :description="t('settings.projects.registerTransitions.hint')">
       <SharedSegmentedControl v-model="approval.draft.value.register_status_transitions" data-testid="settings-register-transitions" :items="registerTransitionItems" :label="t('settings.projects.registerTransitions.label')" :disabled="approvalLocked" />
     </SharedSettingRow>
-    <SharedSettingRow v-if="featureAvailable('pmo.change_control')" id="project-change-control" stacked :label="t('settings.projects.changeControl.label')" :description="supportReason ?? t('settings.projects.changeControl.hint')">
+    <SharedSettingRow v-if="featureWritable('pmo.change_control')" id="project-change-control" stacked :label="t('settings.projects.changeControl.label')" :description="supportReason ?? t('settings.projects.changeControl.hint')">
       <SharedOptionCards v-model="approval.draft.value.change_control_mode" data-testid="settings-change-control-mode" :options="changeControlOptions" :label="t('settings.projects.changeControl.label')" :disabled="approvalLocked || supportLocked" />
     </SharedSettingRow>
-    <SharedSettingRow v-if="featureAvailable('pmo.baselines')" id="project-baseline-gate" stacked :label="t('settings.projects.baselineGate.label')" :description="t('settings.projects.baselineGate.hint')">
+    <SharedSettingRow v-if="featureWritable('pmo.baselines')" id="project-baseline-gate" stacked :label="t('settings.projects.baselineGate.label')" :description="t('settings.projects.baselineGate.hint')">
       <SharedOptionCards v-model="approval.draft.value.baseline_gate" data-testid="settings-baseline-gate" :options="baselineGateOptions" :label="t('settings.projects.baselineGate.label')" :disabled="approvalLocked" />
     </SharedSettingRow>
   </SharedSettingsCard>

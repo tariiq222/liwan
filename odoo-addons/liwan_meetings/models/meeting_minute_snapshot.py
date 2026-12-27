@@ -95,7 +95,7 @@ class LiwanMeetingMinuteSnapshot(models.Model):
         readable = {}
         if all_resolution_ids:
             resolutions = self.env['liwan.meeting.resolution'].browse(all_resolution_ids).exists()
-            readable = links._liwan_readable_links(resolutions)
+            readable = links._liwan_snapshot_links(resolutions)
 
         resolutions = []
         for origin, resolution in origins:

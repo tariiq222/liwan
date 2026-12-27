@@ -58,7 +58,7 @@ const settings = (extensions: unknown[] = []) => ({
 })
 
 const toastAdd = vi.fn()
-function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async (patch: object) => ({ ...settings(), ...patch })), features?: Record<string, boolean>) {
+function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async (patch: object) => ({ ...settings(), ...patch })), identity?: object) {
   const hydrated = Vue.ref(true)
   return {
     updateSettings,
@@ -77,7 +77,7 @@ function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async 
           useUpdateProjectSettings: () => ({ mutateAsync: updateSettings, isPending: Vue.ref(false) }),
         },
       },
-      globals: { useMe: () => ({ me: Vue.ref(features ? { entitlements: features } : undefined) }), useHydrated: () => hydrated, useToast: () => ({ add: toastAdd }) },
+      globals: { useMe: () => ({ me: Vue.ref(identity) }), useHydrated: () => hydrated, useToast: () => ({ add: toastAdd }) },
     }),
   }
 }
@@ -92,12 +92,16 @@ async function render(props: { settings: ReturnType<typeof settings>; canEdit: b
 beforeEach(() => { toastAdd.mockClear(); vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
 
 describe('ProjectSettingsForm production template', () => {
-  it('omits unavailable change control, baseline and earned value controls', async () => {
-    const app = Vue.createSSRApp({ render: () => Vue.h(load(undefined, { 'pmo.enabled': true }).component, { settings: settings(), canEdit: true }) })
+  const retained = ['pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm']
+  it.each([
+    ['not included', { entitlements: { 'pmo.enabled': true } }, ['project-change-control', 'project-baseline-gate', 'project-evm-progress']],
+    ['only retained for reading', { platform: { readable_features: retained, writable_features: ['pmo.enabled'] } }, ['project-change-control', 'project-baseline-gate']],
+  ])('omits the controls of a sub-feature that is %s', async (_, identity, hidden) => {
+    const app = Vue.createSSRApp({ render: () => Vue.h(load(undefined, identity).component, { settings: settings(), canEdit: true }) })
     app.config.globalProperties.$t = fakeT() as never
     for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
     const html = await renderToString(app)
-    for (const id of ['project-change-control', 'project-baseline-gate', 'project-evm-progress']) expect(html).not.toContain(`id="${id}"`)
+    for (const id of hidden) expect(html).not.toContain(`id="${id}"`)
   })
   it('replaces the saved settings and makes create defaults ask the server again', async () => {
     const queryClient = new QueryClient()

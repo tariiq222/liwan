@@ -62,8 +62,11 @@ class LiwanMeetingLinks(models.AbstractModel):
         raise ApiError(422, 'invalid', UNSUPPORTED_PROJECT, field='project_id')
 
     @api.model
-    def _liwan_check_topic_project(self, project_id):
-        """Validate the project of a minutes topic; raise ValidationError when it is not usable."""
+    def _liwan_check_topic_project(self, project_id, stored_project_id=None):
+        """Validate the project of a minutes topic; raise ValidationError when it is not usable.
+
+        ``stored_project_id`` is the project the topic holds now: sending it back is no new link.
+        """
         raise ValidationError(self.env._('Minutes topic projects need the projects application.'))
 
     @api.model
@@ -74,6 +77,14 @@ class LiwanMeetingLinks(models.AbstractModel):
     @api.model
     def _liwan_readable_links(self, resolutions):
         """``{resolution_id: {'task_id', 'state', 'company_id', 'project_id'}}`` of links the caller can read now."""
+        return {}
+
+    @api.model
+    def _liwan_snapshot_links(self, resolutions):
+        """Like ``_liwan_readable_links`` for the frozen minutes, whatever the other application's feature is now.
+
+        A snapshot is written once, so a link left out of it is lost; the serializers apply the feature on read.
+        """
         return {}
 
     @api.model
