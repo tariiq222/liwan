@@ -29,7 +29,7 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_project_id(self, record):
-        return record.project_id.id or None
+        return (record.project_id.id or None) if self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE) else None
 
     @api.model
     def _liwan_project_ref(self, record):
@@ -43,7 +43,7 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_visible_project_ref(self, project):
-        if not project:
+        if not project or not self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE):
             return None
         if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'pmo.projects.read'):
             return None
@@ -91,6 +91,7 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_check_topic_project(self, project_id):
+        self.env['liwan.entitlement.service'].require(PMO_FEATURE)
         project = self.env['project.project'].browse(project_id).exists()
         if not project or project.company_id != self.env.company:
             raise ValidationError(self.env._('Minutes topic project is not available in the current company.'))
@@ -125,6 +126,8 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_readable_task_domain(self):
+        if not self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE):
+            return None
         Task = self.env['project.task']
         if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'pmo.tasks.read') or not Task.has_access('read'):
             return None

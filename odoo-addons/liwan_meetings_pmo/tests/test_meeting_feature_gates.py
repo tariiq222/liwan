@@ -2,6 +2,7 @@
 from odoo.tests import tagged
 
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_pmo.tests.common import LiwanPmoCase
 
@@ -77,3 +78,13 @@ class TestMeetingFeatureGates(LiwanPmoCase):
         self.assertEqual((patched.status_code, patched.json()['code']), (403, 'feature_not_included'), patched.text)
         without = self.api('POST', '/api/v1/meetings', {'name': 'No project', 'meeting_date': '2026-11-20'})
         self.assertEqual(without.status_code, 201, without.text)
+
+    def test_project_read_projections_and_topic_validation_require_pmo(self):
+        links = self.env['liwan.meeting.links'].with_user(self.manager)
+        self.assertEqual(links._liwan_visible_project_ref(self.project.with_user(self.manager))['id'], self.project.id)
+        set_probe_feature(self, key='pmo.enabled', enabled=False)
+        self.assertIsNone(links._liwan_visible_project_ref(self.project.with_user(self.manager)))
+        self.assertIsNone(links._liwan_readable_task_domain())
+        with self.assertRaises(LiwanAccessRule) as refused:
+            links._liwan_check_topic_project(self.project.id)
+        self.assertEqual(refused.exception.code, 'feature_not_included')

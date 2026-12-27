@@ -7,6 +7,7 @@ import { DEFAULT_STUBS, fakeT, loadShared } from '@liwan/ui/test/helpers/renderS
 import { invalidateProjectSettingsCaches, projectSettingsKeys } from '../../../composables/useProjectSettings'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
+import { hasFeature } from '../../../modules/registry'
 import { saveErrorMessage } from '../../../utils/formFeedback'
 
 const filename = resolve(import.meta.dirname, '../ProjectSettingsForm.vue')
@@ -57,13 +58,14 @@ const settings = (extensions: unknown[] = []) => ({
 })
 
 const toastAdd = vi.fn()
-function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async (patch: object) => ({ ...settings(), ...patch }))) {
+function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async (patch: object) => ({ ...settings(), ...patch })), features?: Record<string, boolean>) {
   const hydrated = Vue.ref(true)
   return {
     updateSettings,
     component: loadShared(filename, {
       messages: {},
       modules: {
+        '@/modules/registry': { hasFeature },
         '@/components/pmo/projects/StageListEditor.vue': { __esModule: true, default: passthrough },
         '@/components/pmo/projects/settings/ChangeCategoriesPanel.vue': { __esModule: true, default: passthrough },
         '@/composables/settings/useSettingsForm': { useSettingsForm },
@@ -75,7 +77,7 @@ function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async 
           useUpdateProjectSettings: () => ({ mutateAsync: updateSettings, isPending: Vue.ref(false) }),
         },
       },
-      globals: { useHydrated: () => hydrated, useToast: () => ({ add: toastAdd }) },
+      globals: { useMe: () => ({ me: Vue.ref(features ? { entitlements: features } : undefined) }), useHydrated: () => hydrated, useToast: () => ({ add: toastAdd }) },
     }),
   }
 }
@@ -90,6 +92,13 @@ async function render(props: { settings: ReturnType<typeof settings>; canEdit: b
 beforeEach(() => { toastAdd.mockClear(); vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
 
 describe('ProjectSettingsForm production template', () => {
+  it('omits unavailable change control, baseline and earned value controls', async () => {
+    const app = Vue.createSSRApp({ render: () => Vue.h(load(undefined, { 'pmo.enabled': true }).component, { settings: settings(), canEdit: true }) })
+    app.config.globalProperties.$t = fakeT() as never
+    for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
+    const html = await renderToString(app)
+    for (const id of ['project-change-control', 'project-baseline-gate', 'project-evm-progress']) expect(html).not.toContain(`id="${id}"`)
+  })
   it('replaces the saved settings and makes create defaults ask the server again', async () => {
     const queryClient = new QueryClient()
     await queryClient.prefetchQuery({ queryKey: projectSettingsKeys.all, queryFn: async () => ({ project_creators: 'managers' }) })

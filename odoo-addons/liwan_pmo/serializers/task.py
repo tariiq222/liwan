@@ -261,6 +261,11 @@ def dump_task_detail(task, today=None):
             *(['write_percent'] if _can_write_percent(task, method) else []),
         ],
         'planning_enabled': planning,
+        'can_read_project': bool(
+            task.project_id
+            and task.env['liwan.access.service']._liwan_has_capability(task.env.user, 'pmo.projects.read')
+            and task.project_id.has_access('read'),
+        ),
         'can_manage_dependencies': bool(planning and task._liwan_can_manage_dependencies()),
         'created_at': iso(task.create_date),
         'updated_at': iso(task.write_date, timespec='microseconds'),

@@ -10,6 +10,7 @@ from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanPmoCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_pmo.models.project_phase import LiwanPhaseGate
 
@@ -200,6 +201,19 @@ class TestProjectBaseline(LiwanPmoCase):
         self.assertEqual((body['number'], body['change']['id']), (2, change.id))
         change.with_user(self.manager)._liwan_implement()
         self.assertEqual(self._take(body={'change_id': change.id}).status_code, 409, 'an implemented request no longer unlocks')
+
+    def test_linked_change_is_redacted_after_change_control_is_disabled(self):
+        self._approve_charter()
+        change = self._approved_change()
+        baseline = self._taken(change_id=change.id)
+        set_probe_feature(self, key='pmo.change_control', enabled=False)
+        for path in (self.base, f'{self.base}/{baseline["number"]}', f'{self.base}/variance'):
+            response = self._call('api_mgr', 'GET', path)
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            item = body['items'][0] if 'items' in body else body.get('baseline', body)
+            self.assertIsNone(item['change'])
+        self.assertEqual(self._call('api_mgr', 'GET', self.base).json()['coverable_changes'], [])
 
     def test_optional_mode_and_other_phases_need_no_change(self):
         self._approve_charter()

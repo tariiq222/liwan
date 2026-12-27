@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasFeature } from '@/modules/registry'
 import type { ProjectSettings, ProjectSettingsPatch } from '@liwan/contracts'
 import StageListEditor from '@/components/pmo/projects/StageListEditor.vue'
 import ChangeCategoriesPanel from '@/components/pmo/projects/settings/ChangeCategoriesPanel.vue'
@@ -14,6 +15,8 @@ const props = defineProps<{ settings: ProjectSettings; canEdit: boolean; inTab?:
 const { t } = useI18n()
 const toast = useToast()
 const hydrated = useHydrated()
+const { me } = useMe()
+const featureAvailable = (key: string) => hasFeature(me.value, key)
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { refetch } = useProjectSettings()
 const { mutateAsync: updateSettings, isPending } = useUpdateProjectSettings()
@@ -275,10 +278,10 @@ function onDeleteStage(id: number | string) {
     <SharedSettingRow id="project-register-transitions" :label="t('settings.projects.registerTransitions.label')" :description="t('settings.projects.registerTransitions.hint')">
       <SharedSegmentedControl v-model="approval.draft.value.register_status_transitions" data-testid="settings-register-transitions" :items="registerTransitionItems" :label="t('settings.projects.registerTransitions.label')" :disabled="approvalLocked" />
     </SharedSettingRow>
-    <SharedSettingRow id="project-change-control" stacked :label="t('settings.projects.changeControl.label')" :description="supportReason ?? t('settings.projects.changeControl.hint')">
+    <SharedSettingRow v-if="featureAvailable('pmo.change_control')" id="project-change-control" stacked :label="t('settings.projects.changeControl.label')" :description="supportReason ?? t('settings.projects.changeControl.hint')">
       <SharedOptionCards v-model="approval.draft.value.change_control_mode" data-testid="settings-change-control-mode" :options="changeControlOptions" :label="t('settings.projects.changeControl.label')" :disabled="approvalLocked || supportLocked" />
     </SharedSettingRow>
-    <SharedSettingRow id="project-baseline-gate" stacked :label="t('settings.projects.baselineGate.label')" :description="t('settings.projects.baselineGate.hint')">
+    <SharedSettingRow v-if="featureAvailable('pmo.baselines')" id="project-baseline-gate" stacked :label="t('settings.projects.baselineGate.label')" :description="t('settings.projects.baselineGate.hint')">
       <SharedOptionCards v-model="approval.draft.value.baseline_gate" data-testid="settings-baseline-gate" :options="baselineGateOptions" :label="t('settings.projects.baselineGate.label')" :disabled="approvalLocked" />
     </SharedSettingRow>
   </SharedSettingsCard>
@@ -287,12 +290,12 @@ function onDeleteStage(id: number | string) {
     <SharedSettingRow id="project-finance-readers" :label="t('settings.projects.financeReaders.label')" :description="supportReason ?? t('settings.projects.financeReaders.hint')">
       <SharedSegmentedControl v-model="finance.draft.value.finance_readers" data-testid="settings-finance-readers" :items="financeReadersItems" :label="t('settings.projects.financeReaders.label')" :disabled="financeLocked || supportLocked" />
     </SharedSettingRow>
-    <SharedSettingRow id="project-evm-progress" stacked :label="t('settings.projects.evmProgress.label')" :description="t('settings.projects.evmProgress.hint')">
+    <SharedSettingRow v-if="featureAvailable('pmo.evm')" id="project-evm-progress" stacked :label="t('settings.projects.evmProgress.label')" :description="t('settings.projects.evmProgress.hint')">
       <SharedOptionCards v-model="finance.draft.value.evm_progress_method" data-testid="settings-evm-progress" :options="evmProgressOptions" :label="t('settings.projects.evmProgress.label')" :disabled="financeLocked" />
     </SharedSettingRow>
   </SharedSettingsCard>
 
-  <ChangeCategoriesPanel v-show="visible('project-change-categories')" :can-edit="canEdit" />
+  <ChangeCategoriesPanel v-if="featureAvailable('pmo.change_control')" v-show="visible('project-change-categories')" :can-edit="canEdit" />
 
   <SharedSettingsCard id="project-reminders" v-show="visible('project-reminders')" v-bind="reminders.state.value" :title="t('settings.projects.reminders.label')" :description="t('settings.projects.reminders.hint')" :can-edit="canEdit" @save="reminders.save" @revert="reminders.revert" @reload="reminders.reload">
     <!-- The switch gates one field: the days field opens in the next cell. -->

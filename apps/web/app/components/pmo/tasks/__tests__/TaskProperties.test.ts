@@ -44,6 +44,16 @@ describe('task deadline edit path',()=>{
   }
   return {task,mutate,...loadSetup(import.meta.dirname,'../TaskProperties.vue','task-properties',bindings,{task})}
  }
+ it('does not fetch project dates and milestones for a task-only reader',()=>{
+  const {state,stop}=load({can_read_project:false,planning_enabled:true})
+  expect(state.projectId.value).toBeNull()
+  stop()
+ })
+ it('does not grant global tag creation from task approval',()=>{
+  const {state,stop}=load({can_approve:true})
+  expect(state.canCreateTags.value).toBe(false)
+  stop()
+ })
  it('writes the picked local day at its own wall clock, not the UTC day',()=>{
   const {task,mutate,state,stop}=load()
   state.timeDraft.value='23:59'

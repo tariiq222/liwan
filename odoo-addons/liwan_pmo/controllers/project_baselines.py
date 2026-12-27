@@ -54,7 +54,8 @@ def _coverable_changes(project):
 
     A request that already covers a baseline is left out: the server answers 409 ``change_already_used`` for it.
     """
-    if not project._liwan_can_manage() or not project._liwan_tool_enabled('governance'):
+    if not project._liwan_can_manage() or not project._liwan_tool_enabled('governance') \
+            or not project.env['liwan.entitlement.service']._liwan_feature_read('pmo.change_control'):
         return []
     used = request.env['liwan.project.baseline'].search([('project_id', '=', project.id), ('change_id', '!=', False)]).change_id
     changes = request.env['liwan.project.change'].search([
