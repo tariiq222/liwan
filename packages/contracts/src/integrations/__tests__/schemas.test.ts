@@ -118,6 +118,11 @@ describe('IntegrationConnectionCreateSchema', () => {
 })
 
 describe('IntegrationConnectionUpdateSchema', () => {
+  it('clears an optional app id explicitly while rejecting a blank string', () => {
+    expect(IntegrationConnectionUpdateSchema.parse({ app_id: null })).toEqual({ app_id: null })
+    expect(() => IntegrationConnectionUpdateSchema.parse({ app_id: ' ' })).toThrow()
+  })
+
   it('accepts a label, secrets or the two allowed states', () => {
     expect(IntegrationConnectionUpdateSchema.parse({ state: 'disabled' }).state).toBe('disabled')
     expect(IntegrationConnectionUpdateSchema.parse({ state: 'pending' }).state).toBe('pending')
