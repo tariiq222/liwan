@@ -80,6 +80,11 @@ class LiwanMeetingLinks(models.AbstractModel):
         return {}
 
     @api.model
+    def _liwan_snapshot_project_id(self, record):
+        """Like ``_liwan_project_id`` for the frozen minutes, for the reason of ``_liwan_snapshot_links``."""
+        return
+
+    @api.model
     def _liwan_snapshot_links(self, resolutions):
         """Like ``_liwan_readable_links`` for the frozen minutes, whatever the other application's feature is now.
 

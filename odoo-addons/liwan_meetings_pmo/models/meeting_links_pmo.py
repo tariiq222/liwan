@@ -29,7 +29,7 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_project_id(self, record):
-        return record.project_id.id or None
+        return (record.project_id.id or None) if self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE) else None
 
     @api.model
     def _liwan_project_ref(self, record):
@@ -112,6 +112,10 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
     @api.model
     def _liwan_readable_links(self, resolutions):
         return super()._liwan_readable_links(resolutions) | self._liwan_task_links(resolutions, self._liwan_readable_task_domain())
+
+    @api.model
+    def _liwan_snapshot_project_id(self, record):
+        return record.project_id.id or None
 
     @api.model
     def _liwan_snapshot_links(self, resolutions):

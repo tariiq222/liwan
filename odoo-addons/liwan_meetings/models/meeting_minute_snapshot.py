@@ -120,7 +120,7 @@ class LiwanMeetingMinuteSnapshot(models.Model):
                 'result': resolution.result or '',
                 'meeting_name': origin.name,
                 'execution_period': resolution.execution_period or '',
-                'project_id': links._liwan_project_id(resolution),
+                'project_id': links._liwan_snapshot_project_id(resolution),
                 'task_provenance': provenance,
             })
         minutes_form = self.sudo().minutes_form_data
