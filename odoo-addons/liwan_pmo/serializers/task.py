@@ -131,7 +131,9 @@ def _task_access(task, memo):
         group['can_write'] = task._liwan_can_write()
         group['can_approve'] = task._liwan_can_decide_state()
     if task.state not in group['transitions']:
-        group['transitions'][task.state] = task._liwan_allowed_transitions()
+        group['transitions'][task.state] = task._liwan_allowed_transitions(
+            can_write=group['can_write'], can_approve=group['can_approve'],
+        )
     return group['can_write'], group['can_approve'], list(group['transitions'][task.state])
 
 
