@@ -6,8 +6,6 @@ from odoo.tests import tagged
 
 from .common import LiwanPmoCase
 from odoo.addons.liwan_pmo.controllers.project_search import (
-    fold_project_name,
-    project_name_candidate_domain,
     search_project_options,
 )
 
@@ -56,36 +54,39 @@ class TestProjectSearch(LiwanPmoCase):
             self.assertEqual(len(page), 1)
             self.assertEqual(set(page[0]), {'id', 'name'})
 
-    def test_helper_walks_bounded_candidates_beyond_201_and_1001(self):
-        records = [SimpleNamespace(id=index, name=f'إِدَارَة {index:04d}') for index in range(1, 1002)]
+    def test_helper_requests_one_bounded_result_page(self):
         calls = []
 
-        class Candidates:
+        class Projects:
             def search_fetch(self, domain, fields, *, order, limit, offset):
-                if fields != ['name']:
-                    raise AssertionError(fields)
-                calls.append((domain, order, limit, offset))
-                return records[offset:offset + limit]
+                calls.append((domain, fields, order, limit, offset))
+                return [SimpleNamespace(id=1001, name='إدارة 1001')]
 
-        self.assertEqual(search_project_options(Candidates(), [], 'اداره 1001', 21, 0), [
-            {'id': 1001, 'name': records[1000].name},
+        self.assertEqual(search_project_options(Projects(), [], 'اداره', 21, 1000), [
+            {'id': 1001, 'name': 'إدارة 1001'},
         ])
-        self.assertTrue(all(limit == 200 for _domain, _order, limit, _offset in calls))
-        self.assertEqual([offset for _domain, _order, _limit, offset in calls], [0, 200, 400, 600, 800, 1000])
-        calls.clear()
-        page = search_project_options(Candidates(), [], 'اداره', 21, 200)
-        self.assertEqual([item['id'] for item in page], list(range(201, 222)))
-        self.assertEqual([offset for _domain, _order, _limit, offset in calls], [0, 200])
-        self.assertEqual(search_project_options(Candidates(), [], 'اداره', 21, 1000), [
-            {'id': 1001, 'name': records[1000].name},
-        ])
-        self.assertEqual(search_project_options(Candidates(), [], 'اداره', 21, 1001), [])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:], (['name'], 'name, id', 21, 1000))
 
-    def test_fold_and_candidate_domain_are_bounded_for_marks_and_repeated_letters(self):
-        self.assertEqual(fold_project_name('آأإٱ ا ىئ ي ةه ؤو ـَُِّْٰ TEST'), 'اااا ا يي ي هه وو  test')
-        domain = project_name_candidate_domain(fold_project_name('آ' * 1000 + '%_'))
-        self.assertEqual(len(domain), 11)  # one alef alternative group and two literal characters
-        self.assertIn(('name', 'ilike', r'\%'), domain)
-        self.assertIn(('name', 'ilike', r'\_'), domain)
-        self.assertEqual(project_name_candidate_domain(fold_project_name('َـ')), [])
-        self.assertLessEqual(len(project_name_candidate_domain('abcdefghijklmnopqrstuvwxyz')), 8)
+    def test_folded_domain_filters_before_limit_and_uses_active_translation(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        Project = self.env['project.project']
+        unrelated = Project.create([
+            {'name': f'إدارة مختلف {index}', 'privacy_visibility': 'employees', 'company_id': self.env.company.id}
+            for index in range(3)
+        ])
+        wanted = Project.create({
+            'name': 'Translated project', 'privacy_visibility': 'employees', 'company_id': self.env.company.id,
+        })
+        wanted.with_context(lang='ar_001').name = 'إِدَارَة مَطْلُوب %_'
+        caller = Project.with_user(self.employee).with_context(lang='ar_001')
+        scope = [('id', 'in', (unrelated | wanted).ids)]
+        self.assertEqual(search_project_options(caller, scope, 'اداره مطلوب %_', 1, 0), [
+            {'id': wanted.id, 'name': 'إِدَارَة مَطْلُوب %_'},
+        ])
+        self.assertEqual(search_project_options(caller, scope, 'اداره مطلوب %_', 1, 1), [])
+        self.assertEqual(search_project_options(caller, scope, 'Translated', 1, 0), [])
+        english = caller.with_context(lang='en_US')
+        self.assertEqual(search_project_options(english, scope, 'Translated', 1, 0), [
+            {'id': wanted.id, 'name': 'Translated project'},
+        ])
