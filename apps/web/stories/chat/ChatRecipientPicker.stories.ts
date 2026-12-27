@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { http, HttpResponse, delay } from 'msw'
 import ChatRecipientPicker from '../../app/components/chat/ChatRecipientPicker.vue'
+import { me } from '../fixtures/pmo'
 import { storyContext } from '../support/context'
 
 const people = [{ id: 7, name: 'سارة' }, { id: 8, name: 'خالد' }]
@@ -8,7 +9,9 @@ const recipients = http.get('/api/v1/chat/recipients', ({ request }) => {
   const items = people.filter(person => person.name.includes(new URL(request.url).searchParams.get('q') ?? ''))
   return HttpResponse.json({ items, total: items.length })
 })
-const served = (handler: typeof recipients) => ({ parameters: { msw: { handlers: { api: [handler] } } } })
+// A story's `api` list replaces the shared one, so the session the search waits for is served here too.
+const session = http.get('/api/v1/me', () => HttpResponse.json(me))
+const served = (handler: typeof recipients) => ({ parameters: { msw: { handlers: { api: [session, handler] } } } })
 
 const meta = {
   title: 'Chat/ChatRecipientPicker',
@@ -16,7 +19,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     ...storyContext('apps/web/app/pages/chat/new.vue:141', 'اختيار المستلمين من المستخدمين المؤهلين للمحادثة، مع البحث في الخادم وإعادة المحاولة عند الفشل.'),
-    msw: { handlers: { api: [recipients] } },
+    msw: { handlers: { api: [session, recipients] } },
   },
   args: { selected: [] },
 } satisfies Meta<typeof ChatRecipientPicker>
