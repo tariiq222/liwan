@@ -215,15 +215,10 @@ describe('SettingsSearch', () => {
     expect(nonSaasMail).not.toContain('settings-search-result-part-messaging-mail')
 
     // SaaS: both billing and mail domain appear in search results.
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      const saasBilling = await renderSearch({ identity: adminIdentity, query: 'الفواتير' })
-      expect(saasBilling).toContain('settings-search-result-part-billing-subscription-invoices')
-      const saasMail = await renderSearch({ identity: adminIdentity, query: 'نطاق شركتك' })
-      expect(saasMail).toContain('settings-search-result-part-messaging-mail')
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    const saasBilling = await renderSearch({ identity: { ...adminIdentity, customerCommercialEnabled: true }, query: 'الفواتير' })
+    expect(saasBilling).toContain('settings-search-result-part-billing-subscription-invoices')
+    const saasMail = await renderSearch({ identity: { ...adminIdentity, customerCommercialEnabled: true }, query: 'نطاق شركتك' })
+    expect(saasMail).toContain('settings-search-result-part-messaging-mail')
   })
 
   it('supports keyboard ArrowDown/ArrowUp/Enter/Escape navigation, clear button, and emits navigate', async () => {

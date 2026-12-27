@@ -11,7 +11,7 @@ const refused = (id: number, path: string, body: object, status: number) => ({ m
 const meta = {
   title: 'Subscriptions/SubscriptionsReasonPanel',
   component: SubscriptionsReasonPanel,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:89', 'سؤال داخل الصفحة لإجراء يحتاج سببًا: نهاية التأسيس، التجديد، التفعيل اليدوي، التغطية، والإنهاء.'), ...accepted('end', endedSubscription) },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:90', 'سؤال داخل الصفحة لإجراء يحتاج سببًا: نهاية التأسيس، التجديد، التفعيل اليدوي، التغطية، والإنهاء.'), ...accepted('end', endedSubscription) },
   args: { subscription: activeSubscription, kind: 'end' },
 } satisfies Meta<typeof SubscriptionsReasonPanel>
 export default meta

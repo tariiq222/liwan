@@ -179,15 +179,18 @@ All four are methods of `liwan.subscription` (`models/subscription_integration.p
   equal to** the stored one (`delivery_reported_at`, `usage_reported_at`; the two are independent) is ignored: nothing changes,
   `applied` is False. A newer one applies even when nothing differs (idempotent).
 - Delivery replaces `delivery_state` and `delivery_reason` (a report without a reason clears it) and sets `workspace_url` only when the
-  report brings one (an https address). Only a change of state bumps the revision and emits `subscription.updated`.
+  report brings one (an https address). Only a change of state bumps the revision, emits `subscription.updated`, and writes one
+  `delivery` row to the log (old state in `from_status`, new state in `to_status`, trigger `system`, and the reported reason in
+  `detail` when one was given).
 - Usage writes `usage_used` of each reported line and `usage_limit` only when the report gives a limit. A `product_code` that is
   not a line of the subscription is ignored and the others apply; a line left out keeps its numbers. No revision, no event.
 - **Ended subscriptions.** A delivery report on one writes nothing and is answered `applied` True with the current revision (a
   False would make the caller restamp and send it again for ever); nothing is reopened. A usage report is still recorded: usage is
   not in the snapshot and describes real consumption.
-- **Machine identity.** Its ACL rows let it write the subscription and its lines; `write()` refuses (AccessError) every field but
-  the ones the two reports write (`MACHINE_FIELDS`, `MACHINE_LINE_FIELDS`). A key bound to a record is refused (404) before the
-  body or query is read. A malformed address, a NUL character or a lone surrogate in a string is 422.
+- **Machine identity.** Its ACL rows let it write the subscription and its lines, and create rows of the subscription log with
+  nothing else on the log (no read, write or delete); `write()` refuses (AccessError) every field but the ones the two reports
+  write (`MACHINE_FIELDS`, `MACHINE_LINE_FIELDS`). A key bound to a record is refused (404) before the body or query is read. A
+  malformed address, a NUL character or a lone surrogate in a string is 422.
 - **Its contacts.** A group rule (`rule_res_partner_subscriptions_integration_key`) opens `res.partner` to it for the customers of the
   subscriptions of the key's company only, shared customers included. Other applications hold rules for the same group; group rules
   add up, so the pull does not depend on which of them are installed.
@@ -241,7 +244,8 @@ mark; it does not refund (the billing bridge reads the mark).
   (`_liwan_delivery_had_failed()`) the period was not delivered, so either payment is late money like any other.
 - An automatic charge captured after the end is late money too, unless its invoice is that of a period served unpaid. When its invoice was already paid another way, the
   charge stays as open credit of the customer in Finance, nothing is marked and only the seller is told (`double_payment`). Once the bridge has cancelled the invoice of the ended subscription
-  Finance records no such payment, so nothing is marked: the team is told `charge_unknown` and the seller `unknown_payment`.
+  no charge carries that payment: it stays open on the customer in Finance and nothing is marked, the team is told `charge_unknown` and
+  the seller `unknown_payment`.
 - A payment from the pay link of an invoice that is already paid stays as open credit of the customer in Finance too, and nobody is
   told: it settles nothing, so nothing is reported here, and only the automatic charge checks for money beyond the invoice.
 - **What is owed back** has one definition in two parts. `_liwan_holds_unearned_money()`: prepaid money that is open or on the
@@ -383,14 +387,16 @@ invoice to its ordinary pay link, and the coverage moves only when the bridge re
 - **Notices**, in the transaction of the state they tell of. `charge_failed` rings the seller, unless the row was settled
   meanwhile (the failure is then only logged). `charge_unknown` tells the team (bell and mail) for `unknown`, for a `pending`
   one that is overdue (no outcome for a day), for money received and not recorded for an hour, a given-up row included, and
-  for a `paid` row whose payment was deleted before the run read the attempt (`payment_missing`).
+  for a `paid` row whose payment was deleted before the run read the attempt (`payment_missing`) or paid an invoice the row no longer
+  carries on an ended subscription (`paid_after_end`).
   Both are keyed by `due_on` and the row, so the team is told once per row; each distinct outcome still writes one `alert`
   row in the log, which names the invoice id and the reason code.
 - **Money in the wrong place.** Every row that becomes `paid` is checked. The seller gets `unknown_payment` when the attempt paid
   an invoice the row no longer carries (a deleted one is named by the row's latest `void` log entry), and `double_payment` when
   the period was covered by hand or the invoice received more than it asks (a part payment before the charge of the rest is
-  not that). They are the events and keys of the billing reports, so neither is repeated. A capture on an invoice that was cancelled meanwhile is refused by Finance (`not_posted`) and
-  never recorded: the row stays as it is, and after an hour the team gets `charge_unknown` and the seller `unknown_payment`.
+  not that). They are the events and keys of the billing reports, so neither is repeated. A capture on an invoice that was cancelled meanwhile is recorded
+  on the customer, open, and the row becomes `paid`: the invoice that replaced it is not charged, and the seller gets
+  `unknown_payment`; on an ended subscription the team is told too.
 - **Known limit.** When a run dies after the attempt is stored and before it is sent, the payments cron may still send it after
   the subscription ended or was suspended: the payments service checks the invoice and the card only.
 
@@ -450,11 +456,11 @@ day), `payment_overdue` (when the grace date is set), `suspended`, `suspension_e
 the cron for subscriptions ended in the last three days whose mail a closed outward door held back). The seller gets a bell of
 the kind `subscriptions.notice` whose `event` is one of: those five, `activated`, `await_invoice`,
 `period_mismatch`, `void_after_settlement`, `unknown_payment`, `double_payment`, `refund_ignored`, `refund_old_period`,
-`charge_failed`, `owed_invoice_paid`. The team
+`charge_failed`, `owed_invoice_paid`, `invoice_not_mailed` (a billing bridge could not mail a paid invoice). The team
 (audience `team`: the seller and the holders of `subscriptions.manage`) gets a bell each and one mail for `delivery_failed`,
 `refund_due`, `delivery_unpaid` and `payment_on_ended` (see the refund clock) and for `charge_unknown` (see the automatic charge). A seller
 alert the system found (a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, a missing
-invoice) also writes one `alert` row in the log.
+invoice, a paid invoice that did not reach the customer) also writes one `alert` row in the log.
 
 ## Data model
 
@@ -477,6 +483,8 @@ All models are company scoped except the settings (one per tenant).
   `detail`, `trigger` (`seller`, `timer`, `invoice_paid`, `system`), `reason` (required for a seller), `user_id`, `at`,
   `charge_id`, `invoice_id` (voided numbers), `revision_after`. Money edits keep their old and new values; an edit of the
   administrator's name or login or of the address records only that it changed, so an erase leaves no personal value in the log.
+  Each change of `delivery_state` (a delivery report or an end that marks a pending retry as `failed`) writes one `delivery` row
+  (trigger `system`), with the old and new delivery states in `from_status` and `to_status` and the reported reason in `detail`.
 - `liwan.subscriptions.settings`: see below.
 
 A privacy export lists a customer's subscriptions; an erase is refused (409 `erase_incomplete`) while one is live and for the
@@ -495,7 +503,7 @@ the working and the root company writes.
 | `default_cycle` | monthly, quarterly, yearly | monthly |
 | `default_founding_days` | 0 to 365 | 14 |
 | `one_live_per_customer` | boolean | true |
-| `customer_notices_enabled` | boolean | true |
+| `customer_notices_enabled` (every customer mail: the notices, and the paid invoices a billing bridge mails) | boolean | true |
 | `founding_notice_days_first`, `_second` | 1 to 90, 0 to 89, first greater than second | 7, 1 |
 | `suspension_notice_days_first`, `_second` | 1 to 90, 0 to 89, first greater than second | 3, 1 |
 
@@ -509,7 +517,9 @@ Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines,
 `subscriptions.enabled` and works in `saas` and `non_saas`. A record rule limits every model to the working company.
 
 Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
-`customer_id`, `q`, paging); POST create; GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
+`customer_id`, `seller_id`, `q`, paging); POST create (when `user_id` is omitted, the salesperson defaults to the customer's
+responsible user, `res.partner.user_id`, if they are an internal user of the company who reads subscriptions, otherwise the
+caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
 `today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
 `/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.

@@ -6,7 +6,7 @@ import { activeSubscription, foundingSubscription, overdueSubscription } from '.
 const meta = {
   title: 'Subscriptions/SubscriptionsCharges',
   component: SubscriptionsCharges,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:93', 'رسوم الاشتراك: فترة كل رسم وتاريخ استحقاقه وفاتورته وكيف سُوّي.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:94', 'رسوم الاشتراك: فترة كل رسم وتاريخ استحقاقه وفاتورته وكيف سُوّي.') },
   args: { subscription: overdueSubscription },
 } satisfies Meta<typeof SubscriptionsCharges>
 export default meta

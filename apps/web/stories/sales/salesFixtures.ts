@@ -1,4 +1,4 @@
-import { MeSchema, type SalesCustomerAnswer, type SalesOrder, type SalesOrderDelivery, type SalesOrderInvoicing, type SalesOrderListItem, type SalesOrderPayment, type SalesPublicPayment, type SalesPublicQuotation, type SalesSettings } from '@liwan/contracts'
+import { MeSchema, type SalesCustomerAnswer, type SalesOrder, type SalesOrderDelivery, type SalesOrderInvoicing, type SalesOrderListItem, type SalesOrderPayment, type SalesOrderSubscription, type SalesPublicPayment, type SalesPublicQuotation, type SalesSettings, type SalesSubscriptionTerms } from '@liwan/contracts'
 import { me } from '../fixtures/pmo'
 
 // The wire shapes the sales stories share: a draft quotation, a confirmed order, a cancelled one and an online order.
@@ -100,4 +100,28 @@ export const orderReadyToDeliver: SalesOrderDelivery = {
   lines: orderDelivery.lines.map(line => ({ ...line, delivered: 0 })),
   pickings: [],
   can_deliver: true,
+}
+
+/** Subscription terms attached to the draft quotation (`liwan_sales_subscriptions`). */
+export const orderSubscriptionTerms: SalesSubscriptionTerms = {
+  cycle: 'monthly',
+  founding_ends_on: '2027-01-15',
+  admin_name: 'سارة القحطاني',
+  admin_login: 'sara@nakheel.sa',
+  workspace_slug: 'al-nakheel',
+  currency: 'SAR',
+  lines: [
+    { product_id: 1, name: 'باقة أساسية', quantity: 2, unit_price: 108 },
+  ],
+}
+export const orderSubscription: SalesOrderSubscription = { terms: orderSubscriptionTerms, problem: null, subscription: null }
+export const orderSubscriptionWithProblem: SalesOrderSubscription = {
+  terms: orderSubscriptionTerms,
+  problem: { reason: 'customer_has_live_subscription', message: 'this customer already has a live subscription' },
+  subscription: null,
+}
+export const orderSubscriptionOpened: SalesOrderSubscription = {
+  terms: { ...orderSubscriptionTerms, admin_name: null, admin_login: null, workspace_slug: null },
+  problem: null,
+  subscription: { id: 12, reference: 'SUB-00012', status: 'founding' },
 }

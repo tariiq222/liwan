@@ -6,7 +6,7 @@ import { activeSubscription, endedSubscription, foundingSubscription, suspendedS
 const meta = {
   title: 'Subscriptions/SubscriptionsDetails',
   component: SubscriptionsDetails,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:96', 'تفاصيل الاشتراك: العميل والبائع والمسؤول والدورة وكل تاريخ يحرّكه.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/subscriptions/[id].vue:97', 'تفاصيل الاشتراك: العميل والبائع والمسؤول والدورة وكل تاريخ يحرّكه.') },
   args: { subscription: foundingSubscription },
 } satisfies Meta<typeof SubscriptionsDetails>
 export default meta

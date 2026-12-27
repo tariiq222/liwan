@@ -1,7 +1,9 @@
 import {
   MeSchema,
   ProductPickListSchema,
+  SubscriptionContractSchema,
   type Subscription,
+  type SubscriptionContract,
   type SubscriptionLogRow,
   type SubscriptionSummary,
   type SubscriptionsSettings,
@@ -79,6 +81,7 @@ export const subscriptionRows: SubscriptionSummary[] = [
 ]
 
 export const subscriptionLog: SubscriptionLogRow[] = [
+  { id: 4, kind: 'delivery', from_status: 'pending', to_status: 'delivered', old_date: null, new_date: null, detail: null, trigger: 'system', reason: null, user: null, at: '2026-12-20T09:05:00Z', charge_id: null, revision_after: 4 },
   { id: 3, kind: 'founding_end', from_status: null, to_status: null, old_date: '2027-01-01', new_date: '2027-01-15', detail: null, trigger: 'seller', reason: 'العميل طلب أسبوعين إضافيين للتجهيز.', user: seller, at: '2026-12-20T09:00:00Z', charge_id: null, revision_after: 3 },
   { id: 2, kind: 'line', from_status: null, to_status: null, old_date: null, new_date: null, detail: 'LIWAN-CRM: quantity 5 -> 10', trigger: 'seller', reason: 'زيادة عدد المستخدمين.', user: seller, at: '2026-12-19T10:30:00Z', charge_id: null, revision_after: 2 },
   { id: 1, kind: 'created', from_status: null, to_status: 'founding', old_date: null, new_date: null, detail: null, trigger: 'seller', reason: null, user: seller, at: '2026-12-18T08:00:00Z', charge_id: null, revision_after: 1 },
@@ -94,3 +97,17 @@ export const customerPicks = [
   { id: 1, name: 'منى العتيبي', is_company: false, phone_last4: '0001' },
   { id: 2, name: 'مؤسسة النخيل', is_company: true, phone_last4: '0002' },
 ]
+
+export const signedContract: SubscriptionContract = SubscriptionContractSchema.parse({
+  order: { id: 42, number: 'S00042', state: 'confirmed' },
+  cycle: 'monthly',
+  founding_ends_on: '2027-01-01',
+  currency: 'SAR',
+  amount_total: 1495,
+  prepaid: 1495,
+  answer: 'accepted',
+  answered_at: '2026-12-18T07:45:00Z',
+  signed_by: 'منى العتيبي',
+  signed_at: '2026-12-18T07:45:00Z',
+  signature_method: 'drawn',
+})

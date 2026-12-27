@@ -92,7 +92,7 @@ const capabilityTargetPath = (capability: string, fallbackPath: string | undefin
 /** Whether the identity may see a nav or context target: the customer commercial capabilities are derived and flag-gated. */
 function navAllowed(identity: AccessIdentity, capability: string, to?: string, feature?: string): boolean {
   return COMMERCIAL_CAPABILITIES.includes(capability)
-    ? isCustomerCommercialEnabled() && (sessionCustomerCapabilities(identity) as string[]).includes(capability)
+    ? isCustomerCommercialEnabled(identity) && (sessionCustomerCapabilities(identity) as string[]).includes(capability)
     : canReach(identity, capability, to, feature) && (!to || canReachPath(identity, to.split(/[?#]/, 1)[0]!))
 }
 export function useNav(identity: AccessIdentity): NavItem[] {
@@ -105,7 +105,7 @@ export function useNav(identity: AccessIdentity): NavItem[] {
   }
   return allNavItems().filter((item) => {
     if (item.rootOnly && !isRootCompanySession(identity)) return false
-    if (item.saasOnly && !isCustomerCommercialEnabled()) return false
+    if (item.saasOnly && !isCustomerCommercialEnabled(identity)) return false
     if (item.capability === 'liwan.internal') return internalAccess(item)
     return [item.capability, ...(item.anyCapabilities ?? [])].some(key =>
       navAllowed(identity, key, capabilityTargetPath(key, item.to, item.capabilityPaths), item.feature),
@@ -211,7 +211,7 @@ export function visibleSettingsPages(identity?: AccessIdentity): VisibleSettings
         // A root-only part (the data export) needs the root company; without an identity the breadcrumb lists every part.
         .filter(part => !part.rootOnly || !identity || isRootCompanySession(identity))
         // A SaaS-only part (tenant mail domain) stays hidden in non_saas deployments (R8).
-        .filter(part => !part.saasOnly || !identity || isCustomerCommercialEnabled())
+        .filter(part => !part.saasOnly || !identity || isCustomerCommercialEnabled(identity))
         // A card the tenant switched off (analytic accounting) is not listed; a part with its own page is gated by its route rule.
         .filter(part => !identity || sectionOpen(identity, part.section))
         .filter(part => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { trialEndPreviewSchema, branchBillingCounts, branchQuoteRequestSchema, principalSchema, renewalKey, subscriptionDisplayState, subscriptionViewSchema, usageSnapshotSchema, type Order, type SubscriptionView } from '../commercial/index.js'
+import { BRANCH_NAME_MAX_LENGTH, branchNameSchema, sharedReconfigureJobSchema } from '../index.js'
+import { trialEndPreviewSchema, branchBillingCounts, branchQuoteRequestSchema, branchSchema, principalSchema, renewalKey, subscriptionDisplayState, subscriptionViewSchema, usageSnapshotSchema, type Order, type SubscriptionView } from '../commercial/index.js'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
@@ -65,6 +66,24 @@ describe('branchBillingCounts', () => {
   it('quote request needs a change', () => {
     expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [], archive: [] }).success).toBe(false)
     expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'جدة' }], archive: [] }).success).toBe(true)
+  })
+  it('bounds added branch names to BRANCH_NAME_MAX_LENGTH (120) and refuses control characters while reading stored longer names', () => {
+    expect(BRANCH_NAME_MAX_LENGTH).toBe(120)
+    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'a'.repeat(120) }], archive: [] }).success).toBe(true)
+    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'a'.repeat(121) }], archive: [] }).success).toBe(false)
+    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'Riyadh\tNorth' }], archive: [] }).success).toBe(false)
+    expect(branchNameSchema.safeParse('Riyadh\tNorth').success).toBe(false)
+    expect(branchNameSchema.parse('  Riyadh North  ')).toBe('Riyadh North')
+    expect(branchSchema.safeParse({ id: id(1), subscription_id: 's', tenant_id: 't', name: 'a'.repeat(200), kind: 'extra', billing: 'paid', state: 'active', odoo_company_id: 2, order_id: null, activated_at: null, archived_at: null }).success).toBe(true)
+    expect(sharedReconfigureJobSchema.safeParse({
+      schemaVersion: 1, requestId: id(1), binding: { tenantId: 't1', database: 'liwan_t1', filestore: 'liwan_t1', registryRevision: 1 },
+      operation: 'reconfigure', controlTenantId: id(2), host: 't1.example.test',
+      authority: {
+        order_id: id(3), operation_id: id(4), previous_revision_id: null, target_revision_id: id(5),
+        entitlement: { modules: ['liwan_core'], features: {}, digest: 'a'.repeat(64), compiler_version: '1' },
+        branches: { apply: [{ branch_id: id(6), name: 'Riyadh\u202bNorth' }], archive: [] },
+      },
+    }).success).toBe(true)
   })
 })
 describe('usage + principal', () => {

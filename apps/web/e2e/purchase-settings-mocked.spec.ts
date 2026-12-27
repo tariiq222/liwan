@@ -30,11 +30,14 @@ const PROCESS = { id: 7, name: 'اعتماد أوامر الشراء' }
 function makeSettings(overrides: Partial<PurchaseSettings> = {}): PurchaseSettings {
   return PurchaseSettingsSchema.parse({
     order_approval: 'off', order_threshold: 0, currency: CURRENCY, receipt_mode: 'manual', receipt_mode_effective: 'manual',
-    approval: { process: null, ready: false }, revision: 1, can_manage: true, ...overrides,
+    approval: { process: null, ready: false, blocked_companies: [{ ...COMPANY, reason: 'no_process' }] }, revision: 1, can_manage: true, ...overrides,
   })
 }
 
 let settings: PurchaseSettings = makeSettings()
+const servedSettings = (): PurchaseSettings => mode === 'manager'
+  ? { ...settings, can_manage: true }
+  : { ...settings, can_manage: false, approval: { ...settings.approval, blocked_companies: null } }
 let presets: PurchaseSettingsPreset[] = []
 let patches: Array<{ headers: Record<string, string>; body: PurchaseSettingsPatch }> = []
 let processRequests = 0
@@ -74,7 +77,7 @@ function me() {
 function jsonFor(pathname: string): unknown {
   if (pathname === '/api/v1/me') return me()
   if (pathname === '/api/v1/branding') return { name: 'ليوان', logo_url: null, primary_color: '#14102a', font: 'IBM_Plex_Sans_Arabic' }
-  if (pathname === '/api/v1/purchase/settings') return { ...settings, can_manage: mode === 'manager' }
+  if (pathname === '/api/v1/purchase/settings') return servedSettings()
   if (pathname === '/api/v1/purchase/settings/presets') return PurchaseSettingsPresetListSchema.parse({ items: presets, total: presets.length })
   if (pathname.startsWith('/api/v1/')) return { items: [], total: 0 }
   return null
@@ -135,13 +138,13 @@ async function handleApi(route: Route) {
     }
     const { revision: _revision, ...changes } = body
     settings = { ...settings, ...changes, revision: settings.revision + 1 }
-    await json(route, 200, { ...settings, can_manage: mode === 'manager' })
+    await json(route, 200, servedSettings())
     return
   }
   if (req.method() === 'POST' && path === '/api/v1/purchase/settings/approval/default-process') {
     processRequests += 1
-    settings = { ...settings, approval: { process: PROCESS, ready: true } }
-    await json(route, 200, { ...settings, can_manage: mode === 'manager' })
+    settings = { ...settings, approval: { process: PROCESS, ready: true, blocked_companies: [] } }
+    await json(route, 200, servedSettings())
     return
   }
   await json(route, 404, { code: 'not_found', message: 'not found' })
@@ -264,7 +267,7 @@ test('approval without a published process is refused at the mode, then the defa
   await chooseOption(card, /اعتماد كل الأوامر/)
   rejectNextPatch = { status: 422, body: { code: 'approval_process_missing', field: 'order_approval', message: 'No approval process is published' } }
   await saveButton(page).click()
-  await expect(card.getByRole('alert')).toContainText('لا توجد عملية اعتماد منشورة لأوامر الشراء')
+  await expect(card.getByRole('alert')).toContainText('بلا عملية اعتماد منشورة لأوامر الشراء')
   await expect(card.getByRole('radio', { name: /اعتماد كل الأوامر/ })).toBeChecked()
 
   await card.getByTestId('purchase-create-default-process').click()

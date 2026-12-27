@@ -67,7 +67,7 @@ it was sent under. This applies to Liwan's own workspace too.
 | Expired | nothing opens. When the validity date passes between the acceptance and the staff confirm, Sales refuses the confirm (422 `quotation_expired`): staff reopen the quotation, which clears the answer and the signature and keeps the terms, extend its validity date and send it to be answered again |
 | Answered, notified or confirmed again | nothing more opens: an order has at most one subscription |
 | Raced | the order row is locked first: the second one gets 409 `conflict` (`details.reason` `being_confirmed`), or fails serialization and is run again |
-| Cannot open (held) | the order stays `sent`, the acceptance or the payment stays recorded, `problem` names the reason, and staff confirm it once it is fixed. A staff confirm answers 422 `subscription_not_opened` with `details.reason`. A paid one asks for attention (`payment_awaits_confirmation`) |
+| Cannot open (held) | the order stays `sent`, the acceptance or the payment stays recorded, `problem` names the reason, and staff confirm it once it is fixed; a paid one is also confirmed by the next hourly run (cause `order_held` of `liwan_payments`). While it cannot open no payment of it is offered (`_liwan_confirmation_held`). A staff confirm answers 422 `subscription_not_opened` with `details.reason`. A paid one asks for attention (`payment_awaits_confirmation`) |
 | The agreed first billing day passed before the confirmation | the subscription bills from the day of the confirmation |
 | Subscription opened | the order is never reopened (a returning customer gets a new quotation) and is not cancelled; nothing of its money is refundable in Sales, except [once it ended with a refund due](#what-sales-gives-back) |
 | Subscription ended before its first billing day, no charge invoiced or settled | the order may be cancelled, and Sales' own rule then lets all its money that is still open go back |
@@ -86,8 +86,12 @@ invoice does not count it.
 `account.payment.liwan_subscription_id` is the subscription a payment prepays. The payments of the order's own done
 transactions are handed over once each, when the subscription opens and after each later payment is recorded. The
 subscription is locked before they are written, so an invoice being posted and a payment being handed over never miss each
-other. A refund recorded in Sales is reconciled with the payment it gives back, at the hand-over when it came before the
-confirmation and as it is recorded afterwards, so only the money kept prepays.
+other. A refund recorded in Sales is finished by `liwan_payments` ("Refunds"). An order that was invoiced, cancelled and reopened
+with terms has an invoice of its own: its credit note comes first, and only the rest is matched with the payment it gives back,
+then with the other money of the order. While that note is refused, what it needs of the refund stays open. The hand-over matches
+the refunds that came before it by the same rule, so only the money kept prepays. A hand-over that is refused after the payment
+is recorded never undoes the payment: it is tried again every hour, also once the order is cancelled, while the money is open
+(`liwan_payments`, "A receipt is always recorded").
 
 When an invoice of the subscription is reported created (inside its posting), the open lines of the handed payments are
 reconciled with it on the same receivable account, whoever posts it: the hourly run or an accountant. An invoice settled whole
@@ -116,7 +120,8 @@ The mark only announces; a person gives the money back:
   outbound payment to the customer that the accountant allocates to it.
 
 A refund recorded in Sales, or the refund of a charge, that leaves nothing clears the mark, and the clock of an ended
-subscription with it.
+subscription with it. A refund whose credit note waits clears nothing: the mark goes when the hourly run posts that note
+(`_liwan_finish_one_refund`).
 
 ### Money that arrives after the end
 
@@ -227,15 +232,8 @@ quotations.
 - The money is settled only on the receivable account it was recorded on; an invoice on another one is refused at posting.
   No LiwanOS route or screen changes a customer's receivable account: it changes only through server-side work, such as a
   script or a chart load, and is set back the same way.
-  Once the subscription is open (ended early, the order cancelled), recording a refund in Sales after the account changed is
-  refused whole (422 `invalid`): set the account back, then record it again.
-- A refund recorded on another account before the confirmation is accepted, and the hand-over that the confirmation runs is
-  refused: a staff confirm answers 422 `invalid`; an acceptance that would confirm the order is refused the same way and not
-  recorded; a payment that would confirm it stays done at the gateway with no payment entry, and stock retries it for four days.
-  Within four days: set the customer's account back, cancel the refund's payment in Finance, record the same amount there as a
-  new outbound payment to the customer, allocate it to the prepayment, then confirm. After that nothing records a waiting
-  payment, and the order's refund stays refused while it is unrecorded. `liwan_payments` posting a refund on the account of the
-  payment it gives back would end both refusals (follow-up).
+  A refund recorded in Sales is booked on the account of the payment it gives back (`liwan_payments`), whatever the customer's
+  account is by then.
 - After an activation or a cover by hand, money the customer adds on the order does not go to the invoice left open: it waits
   for the next invoice or for an accountant who allocates it.
 

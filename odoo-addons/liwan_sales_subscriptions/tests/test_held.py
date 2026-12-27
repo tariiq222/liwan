@@ -58,6 +58,20 @@ class TestHeldConfirmation(DealCase):
                 self.assertEqual(tx.payment_id.liwan_subscription_id, self.opened(order))
                 self.assertIsNone(self.staff_payment(order)['attention'])
 
+    def test_a_quotation_that_cannot_open_is_not_offered_for_payment(self):
+        first = self.deal('full')
+        second = self.deal('full', partner_id=first.partner_id.id)
+        self.assertEqual((first._liwan_pay_state(), second._liwan_pay_state()), ('payable', 'payable'))
+        self.pay(first, 300.0)
+        self.opened(first)
+        self.assertEqual((second._liwan_pay_state(), self.staff_payment(second)['link']), ('not_payable', 'unavailable'))
+        started = self.api('POST', f'/api/v1/public/payments/orders/{second.id}/transactions', json={
+            'access_token': second._portal_ensure_token(), 'provider_id': self.paymob.id, 'payment_method_id': self.card.id,
+        })
+        self.assertEqual((started.status_code, started.json()['code']), (409, 'not_payable'))
+        first.liwan_subscription_id.with_user(self.seller)._liwan_end('moved to another plan')
+        self.assertEqual(second._liwan_pay_state(), 'payable')
+
     def test_staff_read_the_reason_when_they_confirm(self):
         order = self.deal()
         self.live_subscription(order)

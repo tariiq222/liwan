@@ -2,7 +2,7 @@
 import type { TaskState } from '@liwan/contracts'
 import TaskArchivedList from '@/components/pmo/tasks/TaskArchivedList.vue'
 import TaskBoard from '@/components/pmo/tasks/TaskBoard.vue'
-import TaskKpiStrip from '@/components/pmo/tasks/TaskKpiStrip.vue'
+import TaskVisibleKpiStrip from '@/components/pmo/tasks/TaskVisibleKpiStrip.vue'
 import TaskTable from '@/components/pmo/tasks/TaskTable.vue'
 import TaskToolbar from '@/components/pmo/tasks/TaskToolbar.vue'
 import { taskListQuery, withTaskListFilters } from '@/composables/taskFilterParams'
@@ -19,7 +19,6 @@ const { can } = useAccess()
 
 // The SSR-rendered toolbar is clickable before hydration attaches its listeners (see useHydrated()).
 const hydrated = useHydrated()
-const { shown: kpisShown } = useKpiVisibility()
 
 const isBoard = computed(() => route.query.view === 'board')
 // Archived tasks are a scope of this list (`?scope=archived`), not a page of their own.
@@ -91,7 +90,7 @@ function columnCreateTo(column: { state?: TaskState; stageId?: number }) {
   >
     <!-- Settled query data renders on the server; controls stay disabled until hydration.
          The draggable board and its viewer-clock labels mount after hydration. -->
-    <TaskKpiStrip v-if="hydrated && kpisShown" :params="params" />
+    <TaskVisibleKpiStrip v-if="hydrated" :params="params" />
     <SharedListCard :fill="isBoard">
       <template #filters><TaskToolbar v-model="params" /></template>
       <TaskTable v-if="!isBoard" :params="params" :row-to="task => taskTo(task.id)" @create="openCreate" @clear-filters="clearTaskFilters" @update:sort="onSort" />

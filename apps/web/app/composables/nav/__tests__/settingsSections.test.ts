@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   appSettingsPages,
   partIsExact,
@@ -179,12 +179,7 @@ describe('settings pages', () => {
 
     // R8: mail.domain.manage only opens /settings/messaging in SaaS builds.
     expect(canReachPath({ capabilities: ['mail.domain.manage'] }, '/settings/messaging')).toBe(false)
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
-    try {
-      expect(canReachPath({ capabilities: ['mail.domain.manage'] }, '/settings/messaging')).toBe(true)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    expect(canReachPath({ capabilities: ['mail.domain.manage'], customerCommercialEnabled: true }, '/settings/messaging')).toBe(true)
   })
 
   it('opens /settings/system for audit-only roles while keeping storage, export and maintenance booking routes denied', () => {

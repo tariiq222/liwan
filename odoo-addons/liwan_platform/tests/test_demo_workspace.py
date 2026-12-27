@@ -233,6 +233,7 @@ class TestDemoTransports(DemoCase):
             for call in (
                 lambda: gateway._liwan_send('sms', '+966500000001', '123456'),
                 lambda: gateway._liwan_send_authentica('+966500000001', '123456'),
+                lambda: gateway._liwan_send_twilio('+966500000001', '123456'),
             ):
                 with self.assertRaises(ValidationError) as refusal:
                     call()
