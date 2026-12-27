@@ -61,12 +61,13 @@ class LiwanSalesSettings(models.Model):
 
     def _liwan_wire_extras(self):
         extras = super()._liwan_wire_extras()
-        if not self.env['liwan.entitlement.service']._liwan_feature_read(FEATURE):
+        entitlements = self.env['liwan.entitlement.service']
+        if not entitlements._liwan_feature_read(FEATURE):
             return extras
         return {
             **extras, 'delivery_mode': self.delivery_mode, 'goods_invoice_policy_default': self.goods_invoice_policy_default,
-            # The Inventory half of the right to write the two keys above.
-            'can_manage_delivery': self.env['liwan.inventory.settings']._liwan_can_manage(),
+            # The Inventory half of the right to write the two keys above; a retained feature is read only.
+            'can_manage_delivery': entitlements._liwan_feature_write(FEATURE) and self.env['liwan.inventory.settings']._liwan_can_manage(),
         }
 
     def _liwan_preset_extras(self):

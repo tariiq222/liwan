@@ -72,7 +72,8 @@ async function downloadPdf() {
   if (!order.value || busy.value) return
   actionError.value = null
   try { await pdf.mutateAsync({ id: order.value.id, locale: locale.value }) }
-  catch (failure) { actionError.value = failure }
+  // A download saves nothing, so a lost answer is not an unconfirmed save.
+  catch (failure) { actionError.value = (failure as { status?: number }).status === 0 ? {} : failure }
 }
 
 type Move = { name: keyof PurchaseOrderActions; label: string; icon: `i-lucide-${string}`; run?: () => void }

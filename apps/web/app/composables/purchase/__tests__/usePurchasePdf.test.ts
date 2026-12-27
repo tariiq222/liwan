@@ -17,6 +17,14 @@ describe('purchase order PDF', () => {
     expect(saveBlob).toHaveBeenCalledWith(blob, 'PO-7.pdf')
   })
 
+  it('saves under a fallback name when the server names no file', async () => {
+    const blob = new Blob(['pdf'])
+    vi.stubGlobal('useApi', () => ({ $download: vi.fn().mockResolvedValue({ blob, filename: null }) }))
+    const mutation = usePurchasePdf() as unknown as { mutationFn: (args: { id: number; locale: string }) => Promise<void> }
+    await mutation.mutationFn({ id: 7, locale: 'en' })
+    expect(saveBlob).toHaveBeenCalledWith(blob, 'purchase-order.pdf')
+  })
+
   it('keeps a refused PDF in the action error flow without saving a file', async () => {
     const failure = new Error('pdf unavailable')
     vi.stubGlobal('useApi', () => ({ $download: vi.fn().mockRejectedValue(failure) }))

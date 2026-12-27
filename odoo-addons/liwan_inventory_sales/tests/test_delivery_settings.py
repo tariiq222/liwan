@@ -89,7 +89,9 @@ class TestDeliverySettings(InventorySalesCase):
 
     def test_a_retained_feature_keeps_the_keys_readable_and_still_refuses_the_write(self):
         self.feature('inventory.enabled', False, retained=True)
-        self.assertLessEqual(DELIVERY_KEYS, set(self.read(self.owner)))
+        body = self.read(self.owner)
+        self.assertLessEqual(DELIVERY_KEYS, set(body))
+        self.assertFalse(body['can_manage_delivery'])
         self.refused(self.owner, 403, 'feature_not_included', None, delivery_mode='picking')
         self.assertEqual(self.settings()._liwan_effective_delivery_mode(), 'none')
 
