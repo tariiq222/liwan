@@ -7,11 +7,13 @@ import { joinList } from '@/utils/listFormat'
 import { useHrLeaveApproval, useHrLeaveRequest, useMyHrLeaveRequest, useLeaveDecision, useLeaveApprovalDecision, useCancellationDecision, useWithdrawLeaveRequest, type HrLeave, type HrLeaveDecision } from '@/composables/useHrLeave'
 import type { LeaveConfirmKind } from '@/components/hr/LeaveDecisionConfirm.vue'
 import { hrLeaveBadge } from '@/utils/hrLeaveBadge'
+import { hrLeaveDecisionFeedback } from '@/utils/hrLeaveDecisionFeedback'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 
 const props = defineProps<{ personal?: boolean }>()
 const route = useRoute()
 const { t } = useI18n()
+const toast = useToast()
 const { can } = useAccess()
 const { me } = useMe()
 const hydrated = useHydrated()
@@ -74,22 +76,26 @@ async function decide(kind: HrLeaveDecision, reason?: string) {
   if (!leave.value || !hydrated.value || writing.value) return
   decisionError.value = ''
   try {
+    let feedbackKey: ReturnType<typeof hrLeaveDecisionFeedback> = null
     if (canReview.value && approval.value && (kind === 'approve' || kind === 'refuse')) {
-      await approvalDecision.mutateAsync({ id: leave.value.id, action: kind === 'approve' ? 'approve' : 'reject', revision: approval.value.revision, comment: reason })
+      const updated = await approvalDecision.mutateAsync({ id: leave.value.id, action: kind === 'approve' ? 'approve' : 'reject', revision: approval.value.revision, comment: reason })
+      feedbackKey = hrLeaveDecisionFeedback(updated.state)
     } else {
       // Approve acts on the record as shown now; the others act on what their confirmation opened with.
       const state = kind === 'approve' ? leave.value.state : confirmationState.value ?? leave.value.state
-      await decision.mutateAsync({ id: leave.value.id, decision: kind, state, reason, mine: !!props.personal })
+      const updated = await decision.mutateAsync({ id: leave.value.id, decision: kind, state, reason, mine: !!props.personal })
+      if (kind === 'approve' || kind === 'refuse') feedbackKey = hrLeaveDecisionFeedback(updated.state)
     }
     confirming.value = null
+    if (feedbackKey) toast.add({ title: t(feedbackKey), color: 'success' })
   } catch (cause) {
     decisionError.value = cause instanceof ApiError && cause.status === 409 && !canReview.value
       ? t('hr.leave.cancellationConflict')
       : cause instanceof ApiError ? cause.message : t('errors.generic')
-    if (cause instanceof ApiError && cause.status === 409) {
+    if (cause instanceof ApiError && (cause.status === 409 || cause.status === 403)) {
       await Promise.all([query.value.refetch(), approvalQuery.refetch()])
       // A reviewer who may still review keeps the open confirmation and the comment typed in it.
-      if (!canReview.value) confirming.value = null
+      if (cause.status === 403 || !canReview.value) confirming.value = null
     }
   }
 }

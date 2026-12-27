@@ -241,6 +241,15 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
   env.cr.commit()
   ```
 
+- `liwan_hr` 19.0.1.31.1: اعتماد واحد يغطي المراحل المتتالية للشخص نفسه في مسار اعتماد الإجازات. الترحيل لا يوقف الترقية. يحوّل
+  `post-one-leave-approval.py` كل مسار إجازات غير مؤرشف من `per_stage` إلى `single`، والطلبات المقدَّمة قبله تبقى على وضعها. من أراد
+  مرحلتين للشخص نفسه يختارهما من محرر المسار بعد الترقية. المسارات التي ستتغير:
+
+  ```sql
+  SELECT id, company_id, name, state FROM liwan_operation_process
+   WHERE execution_kind = 'hr_leave' AND state <> 'archived' AND stage_approval_mode = 'per_stage';
+  ```
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).
