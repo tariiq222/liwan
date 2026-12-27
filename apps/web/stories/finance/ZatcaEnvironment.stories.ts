@@ -14,18 +14,19 @@ const as = (capabilities: string[]) => ({ msw: { handlers: { me: [http.get('/api
 
 const meta = {
   title: 'Finance/ZatcaEnvironment', component: ZatcaEnvironment,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/governance/ZatcaView.vue:17', 'بيئة زاتكا للشركة وتحويلها باتجاه واحد: اختيار بيئة لاحقة، وكتابة اسمها للتأكيد، وفي الإنتاج قبول تقسيم المسؤولية، ثم تأكيد داخل الصفحة. لا تحويل بعد الإنتاج.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/governance/ZatcaView.vue:18', 'بيئة زاتكا للشركة وتحويلها باتجاه واحد: اختيار بيئة لاحقة، وكتابة اسمها للتأكيد، وفي الإنتاج قبول تقسيم المسؤولية، ثم تأكيد داخل الصفحة. لا تحويل بعد الإنتاج، ولا من فرع: بيئته بيئة الشركة الرئيسية.') },
   render: args => ({ components: { ZatcaEnvironment }, setup: () => ({ args }), template: '<div class="max-w-xl"><ZatcaEnvironment v-bind="args" /></div>' }),
 } satisfies Meta<typeof ZatcaEnvironment>
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Sandbox: Story = { name: 'تجريبية مع صلاحية التحويل', args: { mode: 'sandbox', testDocuments: 0 }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
-export const ReadOnly: Story = { name: 'بلا صلاحية التحويل', args: { mode: 'preprod', testDocuments: 0 }, parameters: as(['finance.zatca.read']) }
-export const Production: Story = { name: 'الإنتاج مقفلة', args: { mode: 'prod', testDocuments: 0 }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const Sandbox: Story = { name: 'تجريبية مع صلاحية التحويل', args: { mode: 'sandbox', testDocuments: 0, editable: true }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const ReadOnly: Story = { name: 'بلا صلاحية التحويل', args: { mode: 'preprod', testDocuments: 0, editable: true }, parameters: as(['finance.zatca.read']) }
+export const Production: Story = { name: 'الإنتاج مقفلة', args: { mode: 'prod', testDocuments: 0, editable: true }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const Branch: Story = { name: 'فرع يتبع الشركة الرئيسية', args: { mode: 'sandbox', testDocuments: 0, editable: false }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
 export const WithTestDocuments: Story = {
   name: 'مستندات تجريبية تحتاج إقرارًا',
-  args: { mode: 'sandbox', testDocuments: 4 },
+  args: { mode: 'sandbox', testDocuments: 4, editable: true },
   parameters: as(['finance.zatca.read', 'finance.zatca.environment']),
   play: async ({ canvasElement }) => {
     // Open the switch: the count line and the acknowledgement box show before the request can be reviewed.

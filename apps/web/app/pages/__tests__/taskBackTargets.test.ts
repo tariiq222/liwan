@@ -42,7 +42,7 @@ function loadSetupState(rel: string, router: Router, extraBindings: Record<strin
     ApiError: class ApiError extends Error {},
     returnToQuery: (value: string) => ({ returnTo: value }),
     safeReturnTo: (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback),
-    ProjectNotFoundState: {}, StakeholderForm: {}, RegisterForm: {}, TaskCreateForm: {}, TaskDetailPage: {}, ProjectTaskScheduleSection: {}, TaskBoard: {}, TaskArchivedList: {}, TaskArchivedTable: {}, ScheduleGantt: {}, TaskTable: {}, TaskToolbar: {}, TaskKpiStrip: {},
+    ProjectNotFoundState: {}, StakeholderForm: {}, RegisterForm: {}, TaskCreateForm: {}, TaskDetailPage: {}, ProjectTaskScheduleSection: {}, TaskBoard: {}, TaskArchivedList: {}, TaskArchivedTable: {}, ScheduleGantt: {}, TaskTable: {}, TaskToolbar: {}, TaskKpiStrip: {}, TaskVisibleKpiStrip: {},
     ...extraBindings,
   }
   const component = new Function(...Object.keys(bindings), js)(...Object.values(bindings))

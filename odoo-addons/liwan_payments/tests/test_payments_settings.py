@@ -19,6 +19,8 @@ class TestPaymentsSettings(LiwanOrderCase):
         return self.api('PATCH', SETTINGS, json=body)
 
     def test_the_defaults_are_read_until_a_company_saves_its_own(self):
+        # A registered company keeps invoice when paid on (test_receipt_always_recorded covers it).
+        self.env['res.company'].search([('liwan_vat_registered', '=', True)]).liwan_vat_registered = False
         self.login_admin()
         self.assertEqual(self.api('GET', SETTINGS).json(), {
             'unpaid_order_expiry_minutes': 60, 'invoice_when_paid': True, 'refund_policy': 'full', 'refund_amounts': 'due',

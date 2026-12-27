@@ -5,6 +5,7 @@ import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
 import { owningListBack } from '@/utils/recordListOrigin'
 import { ApiError } from '@/composables/useApi'
 import SubscriptionsCharges from '@/components/subscriptions/SubscriptionsCharges.vue'
+import SubscriptionsContract from '@/components/subscriptions/SubscriptionsContract.vue'
 import SubscriptionsCyclePanel from '@/components/subscriptions/SubscriptionsCyclePanel.vue'
 import SubscriptionsDelivery from '@/components/subscriptions/SubscriptionsDelivery.vue'
 import SubscriptionsDetails from '@/components/subscriptions/SubscriptionsDetails.vue'
@@ -94,6 +95,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     <SubscriptionsLog v-if="subscription" :subscription-id="subscription.id" />
     <template v-if="subscription" #aside>
       <SubscriptionsDetails :subscription="subscription" />
+      <SubscriptionsContract :subscription-id="subscription.id" />
       <SubscriptionsDelivery :subscription="subscription" />
     </template>
   </SharedRecordPage>

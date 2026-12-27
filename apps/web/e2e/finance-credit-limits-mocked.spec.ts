@@ -70,6 +70,7 @@ const SETUP = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },
   ready: true,
   blockers: [],
+  warnings: [],
 }
 
 const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
@@ -180,6 +181,7 @@ function makeInvoice(id: number, moveType: 'out_invoice' | 'out_refund'): Financ
     debit_origin: null,
     credit_origin: null,
     reminder_email_missing: false,
+    delivery: { status: 'not_sent', at: null, to: null, with_document: null },
     zatca: null,
     lines: [{
       id: id * 10 + 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000,

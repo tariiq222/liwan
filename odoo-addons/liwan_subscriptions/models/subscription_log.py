@@ -6,7 +6,7 @@ from .gated import GatedMixin
 
 LOG_KINDS = (
     'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
-    'void', 'refund', 'invoice', 'alert', 'refund_due',
+    'void', 'refund', 'invoice', 'alert', 'refund_due', 'delivery',
 )
 TRIGGERS = ('seller', 'timer', 'invoice_paid', 'system')
 # The detail of a ``payment`` row of money that arrived after the end and went to a period that was served: nothing of it was

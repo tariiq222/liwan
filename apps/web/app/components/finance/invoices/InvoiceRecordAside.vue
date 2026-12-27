@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import type { FinanceMoveType } from './invoiceKinds'
 import InvoiceZatcaPanel from './InvoiceZatcaPanel.vue'
 import Money from './Money.vue'
@@ -11,6 +12,13 @@ const { t } = useI18n()
 const { can } = useAccess()
 const purchase = computed(() => props.record.invoice?.move_type.startsWith('in_'))
 const canReadTaxes = computed(() => can('finance.taxes.read'))
+// The mail of a document to its customer: shown once a customer document is posted, or once a mail of it is on record.
+const delivery = computed(() => {
+  const invoice = props.record.invoice
+  if (!invoice || invoice.move_type.startsWith('in_')) return null
+  return invoice.state === 'posted' || invoice.delivery.status !== 'not_sent' ? invoice.delivery : null
+})
+const DELIVERY_TIME_LABEL = { not_sent: 'sentAt', waiting: 'plannedAt', sent: 'sentAt', failed: 'triedAt' } as const
 </script>
 
 <template>
@@ -42,6 +50,12 @@ const canReadTaxes = computed(() => can('finance.taxes.read'))
       <SharedPropertyRow v-if="record.invoice.source_order && record.sourceOrderTo" :label="t('financeDocuments.record.sourceOrder')"><NuxtLink :to="record.sourceOrderTo" class="font-semibold text-primary hover:underline" data-testid="finance-invoice-source-order"><bdi>{{ record.invoice.source_order.number }}</bdi></NuxtLink></SharedPropertyRow>
       <SharedPropertyRow v-if="record.invoice.debit_origin && record.debitOriginTo" :label="t('financeDocuments.record.debitOrigin')"><NuxtLink :to="record.debitOriginTo" class="font-semibold text-primary hover:underline"><bdi>{{ record.invoice.debit_origin.name }}</bdi></NuxtLink></SharedPropertyRow>
       <SharedPropertyRow v-if="record.invoice.credit_origin && record.creditOriginTo" :label="t('financeDocuments.record.creditOrigin')"><NuxtLink :to="record.creditOriginTo" class="font-semibold text-primary hover:underline"><bdi>{{ record.invoice.credit_origin.name }}</bdi></NuxtLink></SharedPropertyRow>
+    </SharedPropertiesPanel>
+    <SharedPropertiesPanel v-if="delivery" :title="t('financeDocuments.delivery.title')" data-testid="finance-invoice-delivery">
+      <SharedPropertyRow :label="t('financeDocuments.delivery.status')" :value="t(`financeDocuments.delivery.statuses.${delivery.status}`)" />
+      <SharedPropertyRow v-if="delivery.to" :label="t('financeDocuments.delivery.to')"><bdi dir="ltr" class="break-all">{{ delivery.to }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow v-if="delivery.at" :label="t(`financeDocuments.delivery.${DELIVERY_TIME_LABEL[delivery.status]}`)"><bdi class="tabular-nums">{{ formatDateTime(delivery.at) }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow v-if="delivery.with_document === false" :label="t('financeDocuments.delivery.content')" :value="t('financeDocuments.delivery.asLink')" />
     </SharedPropertiesPanel>
     <FinanceScheduleSummary family="invoices" :record-id="record.invoice.id" :record-date="record.invoice.date" :schedule="record.invoice.schedule" :schedule-to="record.scheduleTo" :origin-to="record.scheduleOriginTo" :can-schedule="record.actions?.can('schedule')" :offers-schedule="record.actions?.offers('schedule')" :schedule-blocked-reason="record.actions?.blockedReason('schedule')" :can-unschedule="record.actions?.can('unschedule')" :offers-unschedule="record.actions?.offers('unschedule')" :disabled="record.busy" />
     <InvoiceZatcaPanel v-if="record.invoice.zatca" :zatca="record.invoice.zatca" />

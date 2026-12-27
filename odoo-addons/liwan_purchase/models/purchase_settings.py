@@ -41,11 +41,15 @@ class LiwanPurchaseSettings(models.Model):
     @api.model
     def _liwan_can_manage(self):
         """Whether the caller holds ``purchase.settings.manage`` in the working company and in the root company: the
-        settings bind every branch, so the manager of one branch only reads them."""
+        settings bind every branch, so the manager of one branch only reads them.
+
+        Each grant is read in the company's own session: a branch's session knows nothing of the root."""
         root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
         access = self.env['liwan.access.service']
+        if root.id not in access._liwan_membership_company_ids():
+            return False
         return all(
-            access._liwan_has_capability(self.env.user, SETTINGS_MANAGE, company=company)
+            access.with_company(company)._liwan_has_capability(self.env.user, SETTINGS_MANAGE, company=company)
             for company in (self.env.company, root)
         )
 
@@ -61,10 +65,11 @@ class LiwanPurchaseSettings(models.Model):
         return self.receipt_mode
 
     def _liwan_approval_wire(self):
-        """``{process: {id, name} | None, ready}``: the approval process the gate uses and whether it can decide now.
-        None here: the approval process (``models/purchase_order_approval.py``) overrides this with ``super()``."""
+        """``{process: {id, name} | None, ready, blocked_companies}``: the approval process the gate uses in the working
+        company, whether it can decide now, and the companies whose orders it cannot (None for a caller who does not manage
+        them all). None here: ``models/purchase_settings_approval.py`` overrides this."""
         self.ensure_one()
-        return {'process': None, 'ready': False}
+        return {'process': None, 'ready': False, 'blocked_companies': None}
 
     @api.model
     def _liwan_patch_parsers(self):
@@ -88,8 +93,8 @@ class LiwanPurchaseSettings(models.Model):
 
     def _liwan_validate_changes(self, changes):
         """Refuse a write of ``changes`` (``{key: value}``, only what differs from the stored values) before it is
-        made: nothing here; the approval process refuses an approval mode without a published process, and a bridge
-        refuses what its own keys need, with ``super()``."""
+        made: nothing here; the approval process refuses an approval mode while a company has no published process, and a
+        bridge refuses what its own keys need, with ``super()``."""
         self.ensure_one()
 
     def _liwan_apply(self, values, revision):

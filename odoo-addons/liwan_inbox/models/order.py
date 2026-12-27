@@ -282,12 +282,16 @@ class LiwanInboxOrder(models.Model):
         return self.sudo()
 
     def _liwan_on_paid(self):
-        """The online order was paid: tell the agents, and the customer when the window is open."""
+        """The online order was paid: tell the agents, and the customer when the window is open. The note of an earlier call
+        says it was told."""
         self.ensure_one()
         order = self._liwan_elevated()
         conversation, channel = order.conversation_id, order.conversation_id.channel_id
         Message = order.env['liwan.inbox.message']
-        Message._liwan_post_system_note(conversation, NOTE_PAID % order.reference)
+        note = NOTE_PAID % order.reference
+        if Message.search_count([('conversation_id', '=', conversation.id), ('direction', '=', 'note'), ('body', '=', note)], limit=1):
+            return
+        Message._liwan_post_system_note(conversation, note)
         window_open = conversation.reply_window_ends_at and fields.Datetime.now() <= conversation.reply_window_ends_at
         if channel.paid_notice_enabled and channel.paid_notice_text and window_open:
             try:

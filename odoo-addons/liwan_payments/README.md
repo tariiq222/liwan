@@ -6,7 +6,7 @@ tenant money. Feature `payments.enabled` (catalog tier `payments`).
 
 A customer pays a posted invoice or an online order on the public pay page (`/pay/<kind>/<id>`)
 through the tenant's own live gateway (Paymob or Moyasar); the gateway's webhook and return are relayed
-to the provider's controller. Refunds come in a later step.
+to the provider's controller. Staff record the refunds the tenant makes at its gateway ("Refunds").
 
 ## Online orders
 
@@ -29,14 +29,109 @@ establishment not registered for VAT carries no tax, lives in `liwan_orders` on 
 
 An order still unpaid at its deadline (the company's unpaid-order expiry, 60 minutes by default) is
 cancelled by a cron every five minutes through stock `_action_cancel`; an order with a payment on its
-way, or a checkout opened in the last 15 minutes, waits for a later run. A payment that arrives after
+way or not recorded yet, or a checkout opened in the last 15 minutes, waits for a later run. A payment that arrives after
 cancellation is recorded and makes the refund due; it is never refused or refunded automatically.
 
 Money is never left in limbo. A payment the gateway reported as pending or authorized holds its
-order for a day; a received payment whose recording on the order keeps failing holds it while stock
-retries (four days) and is shown as needing attention after an hour; after that the order is
-released and the money is due back. No pay link is offered for an order that could not be invoiced
-once paid (invoice when paid on, and no sales journal in the company).
+order for a day. A received payment holds it until it is recorded, however long that takes, and is shown as
+needing attention after an hour. No pay link is offered for an order that could not be invoiced once paid (invoice when
+paid on, and no sales journal in the company), nor for one that its payment could not confirm
+(`sale.order._liwan_confirmation_held`, 422 `order_held` for the staff who ask for the link).
+
+"Invoice when paid" is one choice for the tenant. While a company is registered for VAT it cannot be switched off (422
+`invoice_when_paid_required`), and registering a company switches it on: an advance it receives owes a tax invoice.
+
+### A receipt is always recorded
+
+A captured amount always ends as one posted payment entry (`models/payment_receipt.py`). Stock confirms the order and makes and
+posts its invoice before it creates that entry, so a refusal of either undid the entry too. Here each of the two runs in a
+savepoint of its own (`_check_amount_and_confirm_order`, `_invoice_sale_orders`), and so does what listens to a recorded
+payment (`_liwan_after_receipt`). A refusal is undone alone and leaves its cause on the receipt; a conflict with another
+transaction is no refusal: the whole recording is undone and runs again. The confirmation e-mail is sent once the savepoint is out.
+Applications take their own orders over through `_liwan_confirm_paid_order`, `_liwan_make_order_invoices` and
+`_liwan_mail_confirmation`.
+
+| `liwan_invoice_cause` of a receipt | The order | What the payer reads |
+| --- | --- | --- |
+| empty | nothing waits | `paid`, invoice `issued` (null when none is made: the tenant invoices by hand, or the order owes none) |
+| `pending`: not tried yet, or not by whoever brought the payment | confirmed | `paid`, invoice `preparing` |
+| `not_linked` of `liwan_finance`: the sales journal is not linked to ZATCA | confirmed | `paid`, invoice `preparing` |
+| `other`: the invoice was refused, or nothing could take the money although the order owes it something | confirmed | `paid`, invoice `preparing` |
+| any of these: the order was cancelled and keeps money that has no invoice | cancelled | `cancelled` |
+| `follow_up`: what listens to the payment (`_liwan_after_receipt`) refused it | confirmed, or cancelled with money due back | `paid`, invoice `issued` or null; `cancelled` |
+| `order_refused`, and `order_held` of `liwan_sales` | open until its deadline | `under_review` |
+
+The payer never reads the cause. The cron `ir_cron_finish_due_invoices` (hourly, and at once for a `pending` receipt) records
+every captured payment and refund that has no entry yet and finishes every receipt and refund with a cause, the longest untried first
+(a new one before all), each once a run and in a transaction of its own, without an age limit. Stock's own retry stops after four
+days; this one does not. One tried less than `RETRY_AFTER` (55 minutes) ago rests until the next run: Odoo calls a cron again at once
+while records remain, so a backlog that only fails would never let it end. Only the first refusal of each is logged as an error.
+
+`needs_attention` of an order, and its list filter, name both kinds once the money is an hour old: not recorded yet, or recorded and
+still waiting for a cause. A refund of the order counts by the same rule, an hour after it was made (`needs_a_person`).
+
+#### What a receipt waits for
+
+One rule decides it, `sale.order._liwan_due_receipts()`: a receipt waits while some of its own money is open
+(`_liwan_open_amount`: its residual after what it was matched with and what was given back) and its order owes it something. A
+receipt with nothing open never waits, whatever its order owes. With money open:
+
+| The order | It owes | The receipt | The next run | What ends the wait |
+| --- | --- | --- | --- | --- |
+| open, holds what it asks | its confirmation, refused | waits, `order_refused` | confirms again | the confirmation, the deadline, a refund below what it asks |
+| the same, held (`_liwan_confirmation_held`) | its confirmation | waits, `order_held` | nothing | the release, the deadline, the expiry or reopening of the quotation, a refund below what it asks |
+| open, holds less than it asks, or has to be signed first | nothing yet | no cause | nothing | (the next payment or the signature confirms it) |
+| a staff quotation that expired, or was reopened | nothing: the money is due back | no cause; a held one that expired gets one note | nothing | |
+| confirmed | the match with a posted invoice | `pending` until it is tried | matches it | the match; what is left of the receipt is read again |
+| confirmed | a draft invoice | waits | nothing is made beside it | the draft is posted (matched), cancelled or deleted (invoiced) |
+| confirmed | an invoice | waits: `pending`, or why it was refused | invoices the open money, for no more than the order owes | the invoice |
+| confirmed | any of the three, and nothing can take the money (the invoice is on another account) | waits, `other` | tries again | a person |
+| confirmed | nothing (paid twice, or invoiced by another addon) | no cause | nothing | |
+| cancelled | nothing: the money is due back | no cause, but `order_held` and `follow_up` stay | tells who listens (`follow_up`) | the refund |
+| cancelled, keeps money (`liwan_retained_amount`) | an invoice for it (`_liwan_invoice_owed`) | keeps its cause, or gets `pending` | nothing: it stays flagged; issuing its invoice comes with the final-invoice part | nothing yet: a refund takes only what is due back, never the kept part, so the order stays flagged (`needs_attention`) until the final-invoice part ships and issues the invoice of what it keeps |
+
+"Confirmed" reads as "owes nothing" while the tenant invoices by hand. `ReceiptTable` in `tests/receipt_common.py` runs these rows
+for an online order here and for a staff order in `liwan_sales`.
+
+`liwan.payments.service._liwan_finish_order(order)` is the run: it confirms the order if it is still open, then uses the open money
+of each receipt that waits, the oldest first. A deposit invoice is linked to that receipt alone; the final one is made when the
+payments up to it pay the order whole. The first refusal stops the rest and is the cause of every receipt that waits, and of no other.
+Who listens to a receipt is told in every run, also while its invoice is refused.
+
+`payment.transaction._liwan_reconcile_own_refunds()` takes what went back of a payment off it in the ledger, before an invoice is
+posted for it or matched with it. A payment recorded without a journal entry can be matched with nothing: its posted invoices count
+as paid by it, and claim no other receipt. A refund is no receipt: the rule neither gives it a cause nor clears one. Its own
+cause means that nobody finished it yet or that its credit note waits ("Refunds"); the same cron finishes it through
+`_liwan_finish_refund`. A refund of a payment without an order never has one.
+
+An order is invoiced only for what `sale.order._liwan_invoice_owed()` answers: by default what it received and must invoice, less
+what it invoiced and has not credited. `_liwan_make_order_invoices`, the one step that makes an invoice at the payment and in the
+cron, asks it. An addon that invoices its orders itself overrides it to answer zero for them: the payment is
+recorded and stays open, the order is confirmed, and nothing waits or is tried again. A staff order of `liwan_sales` answers with the
+room of its own billing plan, which asks the same question before it makes an invoice.
+
+Every recording and every finish changes the order's row first (`liwan_finish_revision`), so of two at once the second
+waits, fails serialization and runs again on what the first one left.
+
+#### An invoice that could not be mailed at once
+
+Stock mails an invoice only within two days of the payment. What holds one back may end later: no mail sender, a customer without an
+address, a tenant that was not active, a ZATCA answer. So the same cron, once its receipts are done, offers the issued invoices that
+were not mailed to `payment.transaction._send_invoice` (stock's, or that of `liwan_payments_notify`):
+
+- It takes the recorded payments of confirmed orders of the last 30 days (`MAIL_WINDOW`), counted from the payment or from the last
+  try of its receipt, whichever is later. A try can match an old payment with an old invoice, so it counts only while the receipt has
+  no unmailed invoice dated before those 30 days. An older invoice is never mailed by itself.
+- It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward.
+- It offers `MAIL_BATCH` receipts a call, in random order, and commits after each. A batch that mailed something is offered again for
+  what the call left; one that mailed nothing is over for this run. If a call fails, each of its receipts is offered alone.
+- The receipts take the time of the run first. When the time is over, Odoo is asked to call again at once only if something was mailed
+  or there was no time to try, so a backlog that can never be mailed lets the run end and waits for the next hour.
+
+While the confirmation is held (`_liwan_confirmation_held`) no run tries it; the first run after it is released does. An order that
+received what it asks and is still open at its deadline is finished once more, then cancelled, and the money is due back. A cancelled order owes no invoice, so its causes are cleared, unless it keeps money that has
+none; `order_held` and `follow_up` stay until nothing is due back. The cron tries only the second again, so what listens to the payment
+of a cancelled order hears of it once it can.
 
 ## Gateway keys
 
@@ -436,8 +531,7 @@ are not invoices, never below zero. Currencies are not mixed.
 - Debits always reduce it: a refund paid out, an opening debt.
 - The money of an online order is netted per order (per set of orders, when one payment covers several) and currency. A net
   credit is held for the order's own invoice and is no credit of the customer. A net debit reduces the customer's credit:
-  when staff credited the paid invoice first, the refund of the order finds nothing left to credit and stays open, and must
-  use up that note.
+  a refund whose credit note was refused stays open until that note is posted, and must use it up.
 - Nobody's: a credit matched with another customer's item, a payment that names another customer's document, a note that
   reverses one.
 - Not in the ledger yet, so not counted: drafts and gateway payments that are pending or authorized. Money on a liability
@@ -560,13 +654,50 @@ is the stored `liwan_refund_due_amount`.
 Stock Paymob has no refund API, so the tenant refunds in its gateway dashboard and staff with
 `payments.refund` record it with the gateway's reference: the whole amount due at once, or any part of
 it where every product allows partial amounts (`refund_amounts`). The refund is a refund child of each
-paid transaction it takes from; stock post-processing records the outbound payment and reconciles it
-with the credit notes this addon builds for a cancelled order's posted invoices (a full reversal, or
-proportional lines for a partial refund); what the merchant keeps stays invoiced. Stock posts the credit
-notes during post-processing and, with invoice when paid on, emails them to the customer; under the Saudi
-localization each carries the ZATCA reason "cancellation". A partial credit note that misses the amount by a
-rounding cent says so in the order's chatter. Release gate: an accountant reviews partial credit notes before
-the first release (spec 6.4).
+paid transaction it takes from, newest first; stock post-processing records its outbound payment, on the account of
+the payment it gives back. That is the whole record: the money has left, so the amount due falls at once and
+nothing that follows undoes it.
+
+`liwan.payments.service._liwan_finish_refund(refunds)` then does the rest, at once and as often as it is called again. A refund
+of an order that another path records, stock's own cron included, gets the cause `pending`, and the finishing cron does the rest.
+The parts that one refund took from several payments are one refund.
+
+1. An open credit note that staff posted for the order in the currency of the refund is matched with the refund that waits,
+   the oldest first, and linked to it. No second one is made for that money, and what it leaves goes to the next refund.
+2. On a cancelled order, what the refund still has open is credited: a full reversal, or proportional lines for a part. It
+   is never more than what the order invoiced above what the merchant keeps, less what earlier refunds of it still wait to
+   credit. The notes are made, linked to the refund, posted through `_liwan_post_order_documents` and matched with
+   the outbound payment in one savepoint. They are posted one at a time, the newest invoice first: the note of a deposit
+   invoice is refused while the final invoice that deducts it is not credited. A refusal leaves no note at all and stores its
+   cause in `liwan_invoice_cause` of every part of the refund; the next call computes the amount again. A conflict with another
+   transaction is no refusal: it is raised, and the recording runs again.
+   An invoice in another currency than the refund (staff changed its draft) is never credited here: a refund that reaches one
+   makes no note and waits with the cause `other`, until staff credit that invoice by hand.
+   Nothing is made beside a draft credit note of an invoice that is not credited whole: it is someone's work in progress and may
+   be the note of this refund. The refund waits (`other`) until the draft is posted, cancelled or deleted.
+3. What no credit note takes is matched with the payment it gives back, then with the other open payments of the order, also
+   while the note waits. Stock matches no less than all that is open, so a payment that would take money the waiting note
+   needs is left until the note is posted.
+
+A refund of a cancelled order is finished once the ledger holds nothing of it open and its credit note is posted; until then it
+keeps the cause `other` and `needs_attention` shows the order. A note that the ledger matched with something else, such as what
+its invoice still asked, is the note of the refund all the same: no further one is made, and a person settles the rest. The same
+holds for a note that misses the refund by a rounding cent. A refund without a journal entry counts by its note alone.
+
+A posted credit note may be reset to a draft, cancelled or deleted after its refund was finished. Each hourly run first looks for
+such refunds (`_liwan_lost_refunds`) and puts them back in line: while the note is a draft the refund waits, and once it is
+cancelled or gone a new note is made for what is not credited.
+
+A refund before any invoice, or of money received twice, has only the last step. No credit note is emailed to the customer.
+Under the Saudi localization each carries the ZATCA reason "cancellation". A partial credit note that misses the amount by a
+rounding cent says so in the order's chatter. Release gate: an accountant reviews partial credit notes before the first
+release (spec 6.4).
+
+## Mail of a document
+
+`models/account_move.py` declares the hooks through which an application mails an invoice or a credit note to its customer
+and reads how that mail stands: `_liwan_mail_to_customer`, `_liwan_mail_delivery` and `_liwan_redirect_customer_mail`. Their
+docstrings are the contract. This addon sends nothing; `liwan_payments_notify` fills them. `_liwan_pdf_filename` names the PDF.
 
 ## Install footprint
 
@@ -589,7 +720,7 @@ Settings, behind `payments.enabled` and `payments.settings.manage` (granted to `
 Online orders of the current company, behind `payments.enabled`:
 
 - `GET /api/v1/payments/orders` (`payments.orders.read`, granted to `system_admin`) — `{items, total}`,
-  newest first; filters `refund_due` and `needs_attention` (`true`/`false`), `state` (`open`, `confirmed`,
+  newest first; filters `refund_due` and `needs_attention` (`true`/`false`, "A receipt is always recorded"), `state` (`open`, `confirmed`,
   `cancelled`), `limit`, `offset`.
 - `GET /api/v1/payments/orders/<id>` — the order with its lines, every payment and refund, and whether
   partial refunds are allowed. Another company's order and an order that is not online answer 404.

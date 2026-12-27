@@ -9,6 +9,7 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.credit_limit import (
     CREDIT_LIMIT_WARNING,
+    confirmation_blocked,
     is_credit_limit_blocking,
     prepare_confirm_credit_check,
     prepare_deliver_credit_check,
@@ -38,34 +39,33 @@ class SaleOrderCreditLimit(models.Model):
     def _liwan_delivery_hold(self):
         """Hold the delivery of a confirmed order whose customer is above the limit without it, in block mode only."""
         super()._liwan_delivery_hold()
-        if not self._liwan_credit_bridge_active():
-            return
-        if prepare_deliver_credit_check(self) == 'block':
+        if self._liwan_credit_bridge_active() and prepare_deliver_credit_check(self) == 'block':
             code = 'credit_limit_hold'
             raise LiwanAccessRule(code, DELIVERY_HELD_MSG, status=422)
+
+    def _liwan_confirmation_held(self):
+        """Also when the credit limit would refuse the confirmation. An online order that asks to be paid whole is exempt then."""
+        whole = self._liwan_open_online() and self.currency_id.compare_amounts(self._get_prepayment_required_amount(), self.amount_total) >= 0
+        return super()._liwan_confirmation_held() or (not whole and self._liwan_credit_bridge_active() and confirmation_blocked(self))
+
+    def _liwan_open_online(self):
+        """Whether this is an open online order with a total to pay: the kind that its own payment may exempt."""
+        return bool(
+            not self.liwan_staff_document and self.liwan_payment_deadline and self.require_payment
+            and self.state in ('draft', 'sent') and self.currency_id.compare_amounts(self.amount_total, 0.0) > 0,
+        )
 
     def _liwan_exempt_paid(self):
         """True iff this non-staff online order is fully collected in the same currency via verified captures."""
         self.ensure_one()
-        if not self.env.su or self.liwan_staff_document or not (self.liwan_payment_deadline and self.require_payment):
-            return False
-        if self.state not in ('draft', 'sent') or self.currency_id.compare_amounts(self.amount_total, 0.0) <= 0:
+        if not self.env.su or not self._liwan_open_online():
             return False
         self.env.flush_all()
         lock(self)
-        self.invalidate_recordset()
-        lines = self.order_line
-        lock(lines)
-        lines.invalidate_recordset()
-        txs = self.transaction_ids
-        lock(txs)
-        txs.invalidate_recordset()
-        children = txs.child_transaction_ids
-        lock(children)
-        children.invalidate_recordset()
-        if self.liwan_staff_document or not (self.liwan_payment_deadline and self.require_payment):
-            return False
-        if self.state not in ('draft', 'sent') or self.currency_id.compare_amounts(self.amount_total, 0.0) <= 0:
+        lock(self.order_line)
+        lock(self.transaction_ids)
+        lock(self.transaction_ids.child_transaction_ids)
+        if not self._liwan_open_online():
             return False
         registered = set(self.env['liwan.payments.provider.registry']._liwan_provider_map())
         payments = self.transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
@@ -80,7 +80,7 @@ class SaleOrderCreditLimit(models.Model):
                 self.currency_id.compare_amounts(tx.amount, 0.0) <= 0 or tx.operation != 'online_redirect'
                 or tx.provider_code not in registered or not tx.provider_reference or identity in seen
                 or tx.sale_order_ids != self or tx.company_id != self.company_id
-                # Stock confirms before it records the payment: refusing one still to be recorded would roll it back forever.
+                # The order is confirmed before the payment is recorded, or by a later run after it: both count.
                 or not (tx.partner_id == self.partner_id or tx._liwan_will_be_booked_on(self.partner_id)
                         or tx.payment_id._liwan_records_money_of(tx, self.partner_id))
                 or tx.currency_id != self.currency_id or tx.source_transaction_id or (tx.invoice_ids - self.invoice_ids)

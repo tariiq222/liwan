@@ -14,6 +14,7 @@ import {
   type FinanceInvoiceDetail,
   type FinanceInvoicePatch,
   type FinanceInvoicePost,
+  type FinanceInvoiceSend,
   type FinanceInvoiceTaxPreviewRequest,
 } from '@liwan/contracts'
 import type { InvoiceListParams } from '@/components/finance/invoices/invoiceListParams'
@@ -169,6 +170,15 @@ export function useDeleteFinanceInvoice() {
       qc.removeQueries({ queryKey: financeInvoiceKeys.record(id) })
       void qc.invalidateQueries({ queryKey: financeInvoiceKeys.all, predicate: q => q.queryKey[2] !== 'record' })
     },
+  })
+}
+
+/** Mails the document to its customer; the answer is the record with the mail's new state. */
+export function useSendFinanceInvoice() {
+  const { $api } = useApi()
+  return useInvoiceWrite(({ id, resend }: { id: number; resend: boolean }) => {
+    const body: FinanceInvoiceSend = resend ? { resend } : {}
+    return $api(`/api/v1/finance/invoices/${id}/send`, { method: 'POST', body, schema: FinanceInvoiceDetailSchema })
   })
 }
 

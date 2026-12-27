@@ -37,12 +37,13 @@ from odoo.addons.liwan_payments.models.order_service import (
     NoGateway,
     NotInvoiceable,
     NotPayable,
+    OrderHeld,
 )
 from odoo.addons.liwan_payments.models.payer_service import CheckoutOpen
 
 # The most recent ordered orders a payment status filter looks through.
 STATUS_SCAN = 500
-PAYMENT_STATUSES = ('payable', 'processing', 'paid', 'not_payable', 'cancelled')
+PAYMENT_STATUSES = ('payable', 'processing', 'under_review', 'paid', 'not_payable', 'cancelled')
 
 
 def get_order(order_id):
@@ -77,6 +78,7 @@ REFUSALS = {
     OrderLinesInvalid: (422, 'invalid', 'lines'),
     PayTemplateInvalid: (422, 'invalid', 'template_id'),
     NotInvoiceable: (422, 'not_invoiceable', None),
+    OrderHeld: (422, 'order_held', None),
     NotPayable: (409, 'not_payable', None),
     NoGateway: (422, 'no_gateway', None),
     CheckoutOpen: (409, 'payment_in_progress', None),

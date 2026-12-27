@@ -149,11 +149,14 @@ class SaleOrder(models.Model):
             return {'reason': error.details['reason'], 'message': error.message}
         return None
 
+    def _liwan_confirmation_held(self):
+        """Also while its subscription could not open: no payment of it is offered then."""
+        return super()._liwan_confirmation_held() or bool(self._liwan_subscription_problem())
+
     def _liwan_open_subscription(self):
         """Open the subscription of this order, just confirmed in the same transaction; nothing when it has one. The person
-        who confirms creates it when they hold ``subscriptions.manage``, else the salesperson. A refusal is a
-        ``ConfirmationHeld``: the confirmation is undone and the acceptance or payment stays recorded. A lost lock is not a
-        refusal: it is retried."""
+        who confirms creates it when they hold ``subscriptions.manage``, else the salesperson. A refusal is a ``ConfirmationHeld``:
+        the confirmation is undone and the acceptance or payment stays recorded. A lost lock is not a refusal: it is retried."""
         self.ensure_one()
         if self.liwan_subscription_id:
             return
@@ -179,9 +182,8 @@ class SaleOrder(models.Model):
         self._liwan_prepay_subscription()
 
     def _liwan_prepay_subscription(self):
-        """Hand the recorded payments of this order, even a cancelled one, to the subscription it opened, once each. It is locked
-        before they are written, so an invoice being posted and a payment being handed over never miss each other: the later one
-        fails serialization and runs again on what the first one left."""
+        """Hand this order's recorded payments, even a cancelled order's, to its subscription, once each. It is locked before they
+        are written, so an invoice posting and a hand-over never miss each other: the later one fails serialization and reruns."""
         self.ensure_one()
         if not self.liwan_subscription_id:
             return
@@ -192,7 +194,9 @@ class SaleOrder(models.Model):
         if not received:
             return
         subscription = self.liwan_subscription_id.with_env(received.env)._liwan_lock()
-        for transaction in received:
-            transaction._liwan_settle_own_refunds()
+        # Earlier refunds take back their money first, so only the money kept prepays; what a credit note still needs stays open.
+        order, service = self.with_env(received.env), self.env['liwan.payments.service']
+        for refund in order._liwan_recorded_refunds():
+            service._liwan_return_payments(order, refund, service._liwan_refund_to_credit(order, refund))
         received.payment_id.write({'liwan_subscription_id': subscription.id})
         subscription._liwan_receive_payment()

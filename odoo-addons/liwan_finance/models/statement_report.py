@@ -108,9 +108,7 @@ class LiwanFinanceStatementReport(models.AbstractModel):
         """The profit and loss of the fiscal years before ``fiscal_start`` becomes the opening balance of the
         company's unaffected earnings account, which is listed even when it has no item of its own. Asking for
         that account alone gives the same row as the full ledger (the OCA engine leaves the add-back out then)."""
-        earnings = account or self.env['account.account'].search([
-            ('company_ids', 'parent_of', company.ids), ('account_type', '=', 'equity_unaffected'),
-        ], limit=1)
+        earnings = account or self.env['account.account']._liwan_retained_earnings(company)[:1]
         if not earnings:
             return
         earlier = self.env['account.move.line']._read_group(

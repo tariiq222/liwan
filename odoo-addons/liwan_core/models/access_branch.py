@@ -210,7 +210,7 @@ class LiwanBranchAccessService(models.AbstractModel):
         return self._liwan_capability_keys(user, company=company)
 
     @api.model
-    def _liwan_holds_in_every_branch(self, holds):
+    def _liwan_holds_in_every_branch(self, holds, leave_out=None):
         """Whether the caller holds a right in the root of the working company and in every active branch below it.
 
         For an answer that covers them all. A company the caller is no member of refuses too. Each company is judged by the
@@ -218,12 +218,14 @@ class LiwanBranchAccessService(models.AbstractModel):
         inherited role, which the company's own session does not know).
 
         :param holds: ``holds(access, company)`` answers for one company; ``access`` is this service in the session to ask.
+        :param leave_out: active branches the answer does not cover: neither the right nor the membership is asked there.
         """
         root = self.env.company.root_id
         if root.id not in self._liwan_membership_company_ids():
             return False
-        companies = self.with_company(root)._liwan_descendant_memberships() | root
-        return companies._all_branches_selected() and all(
+        leave_out = self.env['res.company'] if leave_out is None else leave_out
+        companies = (self.with_company(root)._liwan_descendant_memberships() | root) - leave_out
+        return (companies | leave_out)._all_branches_selected() and all(
             any(
                 holds(self.with_context(allowed_company_ids=(session | company).ids), company)
                 for session in company.parent_ids & companies
