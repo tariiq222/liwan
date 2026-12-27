@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../../../composables/useApi'
 import { useSettingsForm } from '../../../../../composables/settings/useSettingsForm'
 import * as setupComposables from '../../../../../composables/finance/useFinanceSetup'
+import { createFinanceIdentityGeneration } from '../../../../../composables/finance/financeIdentityGeneration'
 import * as fiscalRules from '../../../../../composables/finance/financeFiscalSetup'
 
 // The real <script setup> of the fiscal card, driven without a DOM: the real composables run on a real query client, and
@@ -37,7 +38,7 @@ function mountCard() {
   const focused: string[] = []
   const toasts: unknown[] = []
   const emitted: unknown[][] = []
-  const identity = setupComposables.createFinanceIdentityGeneration(me)
+  const identity = createFinanceIdentityGeneration(me)
   cleanups.push(identity.stop)
   const nuxtApp = { $financeIdentityGeneration: identity.generation }
   vi.stubGlobal('useApi', () => ({ $api: api }))
