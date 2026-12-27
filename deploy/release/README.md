@@ -1192,6 +1192,45 @@ no staging key pair, or the two gates would wait for each other. That also means
 `LIWAN_RELEASE_TAG_POLICY=explicit`, which needs a staging pair to name its tag: it must be `highest`. This is an owner decision
 to confirm.
 
+## First rollout of the line modules (one time)
+
+The release that carries `options` on subscription lines (`liwan_subscriptions` 19.0.1.6.0) leaves every existing line with `[]`,
+which the control plane reads as the base only
+([billing source](../../apps/control-plane/src/billing-source/README.md)).
+
+Precondition: the Liwan instance runs the vendor Odoo image with `liwan_platform_center` installed. Without it the fill of
+step 4 answers 422 `invalid` on `lines`, so every subscription grants the base only until that image exists. Meanwhile an
+application is opened per tenant with `entitlement-grant <tenant-id> --permanent --apps ... --replaces billing_source`
+([break-glass commands](../control-plane/OPERATIONS.md#break-glass-commands)). The grant moves the tenant to the `manual`
+source; `billing-source-adopt` hands it back.
+
+1. On the control host, count the tenants this source feeds (read only):
+   `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d liwan_control -c "SELECT count(*) FROM billing_source_subscriptions s JOIN entitlement_state e USING (control_tenant_id) WHERE e.source='billing_source' AND s.status<>'ended'"`.
+   Zero means nothing can close: run the release and skip the other steps.
+2. On the Liwan instance, still on the old release, disable the control plane's integration key and its outbound endpoint:
+   `PATCH /api/v1/integrations/keys/{id}` and `PATCH /api/v1/integrations/endpoints/{id}`, each with `{"active": false}`.
+   Within 300 seconds `journalctl -u liwan-shared-worker` on the control host shows
+   `billing source pull of subscriptions failed: http_404`. The hold is at the source because a refused key stores nothing and
+   applies nothing restrictive, and a disabled endpoint sends no event that carries `[]`.
+3. Run the release as usual and wait for `RESULT: committed`. The run starts the worker of its own host; its pull keeps
+   failing and stores nothing. Do not stop the worker by hand.
+4. Fill the modules. Read each subscription's `product_lines[].application` and the module catalog from the control plane
+   (`POST /v1/platform/subscriptions/{id}/state`), then `PUT /api/v1/subscriptions/{id}/lines` on the Liwan instance. The call
+   replaces the lines: send each one with its `product_id`, `quantity` and `free_until` as they are and its `options`, with a
+   `reason` for the call. A `suspended` subscription answers 409 `not_editable`: fill it once it is `active` again.
+5. Check with `GET /api/v1/subscriptions/{id}` that every application line of every `founding` or `active` subscription
+   carries its list.
+6. Enable the endpoint and the key again (`{"active": true}`).
+7. On the control host, `systemctl restart liwan-shared-worker`, because each further failed pass doubled the wait, up to one
+   hour. Never do this while a release run is in progress. Then run these two queries with the `psql` command of step 1.
+   `SELECT feed, last_success_at, consecutive_failures, last_error FROM billing_source_pull_state` shows a
+   success later than step 6 and no failures.
+   `SELECT subscription_id, held_since FROM billing_source_subscriptions WHERE hold='compile_refused'` returns no row.
+
+If the run rolls back, the key and endpoint are still disabled, because step 2 came before the run: do steps 6 and 7 by hand.
+While they are off, write-backs and usage reports wait in their rows and the `pull_failing` issue opens. The issue closes after
+a successful pass, and the waiting write-backs go on their own retry, at most 60 minutes apart.
+
 ## arm64 vendor host (owner decision 2026-12-22)
 
 The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool stays `linux/amd64`.
