@@ -121,6 +121,8 @@ describe('InvoiceDocument', () => {
       modules: { '../../../utils/commercial': commercial, '../../../utils/invoiceDocument': invoiceDocument },
     })
     const headings = html.match(/<th[\s>]/g)!.length
+    // Description, quantity, free, amount: no paid column, which would only repeat the quantity.
+    expect(headings).toBe(4)
     const rows = html.match(/<tbody[\s\S]*<\/tbody>/)![0].split('</tr>').slice(0, -1)
     expect(rows.map(row => row.match(/<td[\s>]/g)!.length)).toEqual([headings, headings])
   })
