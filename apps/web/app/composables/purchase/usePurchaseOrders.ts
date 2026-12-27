@@ -16,10 +16,11 @@ const TRANSITION_PATH: Record<PurchaseTransition, string> = {
   cancel: 'cancel',
 }
 
-export function usePurchaseOrders(state: MaybeRefOrGetter<PurchaseListState>) {
+export function usePurchaseOrders(state: MaybeRefOrGetter<PurchaseListState>, enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   return useQuery({
     queryKey: computed(() => purchaseOrderKeys.list(toValue(state))),
+    enabled: computed(() => toValue(enabled)),
     placeholderData: keepPreviousData,
     queryFn: () => $api('/api/v1/purchase/orders', { query: purchaseApiQuery(toValue(state)), schema: PurchaseOrderListSchema }),
   })

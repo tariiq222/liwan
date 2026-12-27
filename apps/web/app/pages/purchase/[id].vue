@@ -13,6 +13,7 @@ import PurchaseOrderLinesPanel from '@/components/purchase/PurchaseOrderLinesPan
 import PurchaseReceivePanel from '@/components/purchase/PurchaseReceivePanel.vue'
 import { PURCHASE_BILLING_TONE, PURCHASE_RECEIPT_TONE, PURCHASE_STATE_TONE } from '@/components/purchase/purchaseStatus'
 import { purchaseRefusalKey } from '@/composables/purchase/purchaseErrors'
+import { usePurchasePdf } from '@/composables/purchase/usePurchasePdf'
 import { useRejectPurchaseOrder, usePurchaseOrder, usePurchaseTransition, type PurchaseTransition } from '@/composables/purchase/usePurchaseOrders'
 
 // A purchase order. The buttons are exactly what the server says the caller may do now (`order.actions`); the receipt and the
@@ -33,7 +34,8 @@ const backTo = computed(() => owningListBack(route.query, sourcePaths.value, rou
 
 const { mutateAsync: transition, isPending: moving, variables: moveArgs } = usePurchaseTransition()
 const { mutateAsync: rejectOrder, isPending: rejecting } = useRejectPurchaseOrder()
-const busy = computed(() => !hydrated.value || moving.value || rejecting.value)
+const pdf = usePurchasePdf()
+const busy = computed(() => !hydrated.value || moving.value || rejecting.value || pdf.isPending.value)
 const actionError = ref<unknown>(null)
 const actionMessage = computed(() => {
   const key = purchaseRefusalKey(actionError.value)
@@ -66,6 +68,12 @@ async function reject() {
     closePanels()
   } catch (failure) { actionError.value = failure }
 }
+async function downloadPdf() {
+  if (!order.value || busy.value) return
+  actionError.value = null
+  try { await pdf.mutateAsync({ id: order.value.id, locale: locale.value }) }
+  catch (failure) { actionError.value = failure }
+}
 
 type Move = { name: keyof PurchaseOrderActions; label: string; icon: `i-lucide-${string}`; run?: () => void }
 // The order a button may be the page's main one: confirming is the buyer's next step, then deciding, then sending, receiving, editing.
@@ -93,7 +101,7 @@ const secondaryActions = computed<RowAction[]>(() => {
     disabled: busy.value,
     ...(item.name === 'edit' ? { to: editTo.value } : { onSelect: item.run }),
   }))
-  items.push({ label: t('purchase.actions.pdf'), icon: 'i-lucide-download', onSelect: () => { window.location.assign(`/api/v1/purchase/orders/${current.id}/pdf?lang=${locale.value === 'en' ? 'en' : 'ar'}`) } })
+  items.push({ label: t('purchase.actions.pdf'), icon: 'i-lucide-download', disabled: busy.value, onSelect: () => { void downloadPdf() } })
   return items
 })
 

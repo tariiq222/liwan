@@ -47,6 +47,9 @@ class TestDeliverySettings(InventorySalesCase):
         self.assertFalse(self.read(self.branch_owner)['can_manage'])
         self.refused(self.branch_owner, 403, 'forbidden', None, delivery_mode='picking')
         self.assertTrue(self.read(self.owner)['can_manage'])
+        self.assertFalse(self.read(self.branch_owner)['can_manage_delivery'])
+        self.assertTrue(self.read(self.owner)['can_manage_delivery'])
+        self.assertFalse(self.read(self.manager)['can_manage_delivery'])
 
     def test_a_stale_revision_is_a_409_and_changes_nothing(self):
         response = self.api_as(self.owner, 'PATCH', '/api/v1/sales/settings', {'revision': 99, 'delivery_mode': 'picking', 'goods_invoice_policy_default': 'delivered'})

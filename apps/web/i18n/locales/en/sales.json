@@ -771,6 +771,7 @@
         "off": "Order delivery is turned off in the Sales settings.",
         "locked": "The order is locked, so no delivery is created for it. Unlock it and try again.",
         "nothingToDeliver": "A delivery was already created for all the goods of this order. Refresh the page.",
+        "creditLimitHold": "The delivery cannot be created because the customer is above the credit limit. Contact finance to review the limit.",
         "forbidden": "Creating the delivery needs the rights to confirm orders and to manage inventory, and being the order's salesperson or holding the right to assign orders."
       },
       "pickingStates": {

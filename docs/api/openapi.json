@@ -155594,6 +155594,9 @@
           "can_manage": {
             "type": "boolean"
           },
+          "can_manage_delivery": {
+            "type": "boolean"
+          },
           "customer_answer": {
             "enum": [
               "none",
