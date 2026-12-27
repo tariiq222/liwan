@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A customer invoice or credit note reaches the customer through ``liwan.mail.send``: the mail hooks of ``liwan_payments``.
 
-The invoice of an online payment uses them by itself. Stock ends every such path (the post-processing and its own cron) in
+The invoice of an online payment and the credit note of its refund use them by themselves, from the hourly run of
+``liwan_payments``. Stock mails the invoice too: every such path (the post-processing and its own cron) ends in
 ``payment.transaction._send_invoice``, which marks the invoice sent and builds stock mail; ``liwan_notify`` cancels that mail.
 The override here queues a contract mail instead and marks the invoice sent only with it, in the same transaction.
 
@@ -18,6 +19,7 @@ from odoo import fields, models
 from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from odoo.tools import format_amount
 
+from .unmailed_notice import NOTICES
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 from odoo.addons.liwan_notify.models.mail_mail import MAX_ENCODED_BYTES
 from odoo.addons.liwan_notify.models.mail_send import (
@@ -52,16 +54,12 @@ class PaymentTransaction(models.Model):
         an invoice link has invoices too, and none of them is mailed here.
 
         It wakes the cron for the invoices the call did not reach only when it queued one: each immediate rerun leaves fewer
-        invoices waiting, and a call that queued nothing leaves them to the next wake-up or the daily run. The readers of
-        online orders are told of the invoices whose customer has no address.
+        invoices waiting, and a call that queued nothing leaves them to the next wake-up or the daily run.
 
         A local workaround over stock Odoo (docs/odoo-update-assessment.md, section 9), so ``super()`` is not called.
         """
         invoices = self.filtered(lambda tx: 'sale' in tx.sale_order_ids.mapped('state')).invoice_ids
-        outcomes = invoices._liwan_mail_to_customer()
-        for invoice in invoices:
-            if outcomes[invoice.id].code == 'no_address':
-                invoice._liwan_mail_step(invoice.with_company(invoice.company_id)._liwan_tell_missing_address)
+        outcomes = invoices._liwan_mail_online_documents()
         if {'queued', 'busy'} <= {outcome.code for outcome in outcomes.values()}:
             self.env.ref('sale.send_invoice_cron')._trigger()
 
@@ -105,6 +103,16 @@ class AccountMove(models.Model):
             outcomes[move.id] = mail if refused else move._liwan_mail_step(move._liwan_queue_mail, mail)
         return outcomes
 
+    def _liwan_mail_online_documents(self):
+        """The readers of online orders are told once of each document whose customer has no address or whose PDF is too large. One
+        they know to be too large is not rendered again: only staff send it."""
+        told = self._liwan_told_too_large()
+        outcomes = super(AccountMove, self - told)._liwan_mail_online_documents()
+        for move in self - told:
+            if outcomes[move.id].code in NOTICES:
+                move._liwan_mail_step(move.with_company(move.company_id)._liwan_tell_unmailed, outcomes[move.id].code)
+        return outcomes | dict.fromkeys(told.ids, MailOutcome('too_large'))
+
     def _liwan_mail_delivery(self):
         """The latest mail of each document that was not cancelled decides; without one, the sent flag does."""
         delivery = super()._liwan_mail_delivery()
@@ -123,8 +131,9 @@ class AccountMove(models.Model):
         return delivery
 
     def _liwan_redirect_customer_mail(self):
-        """The mail that waits for an address its document no longer has is cancelled, and the cron woken: it mails the
-        invoice of an online payment again, to the new address. Any other document may be sent again by whoever sent it."""
+        """The mail that waits for an address its document no longer has is cancelled, and the crons woken: they mail the invoice
+        of an online payment and the credit note of its refund again, to the new address. Any other document may be sent again
+        by whoever sent it."""
         super()._liwan_redirect_customer_mail()
         delivery = self._liwan_mail_delivery()
         astray = self.filtered(
@@ -133,7 +142,13 @@ class AccountMove(models.Model):
         )
         if astray:
             astray._liwan_take_back_mail()
-            self.env.ref('sale.send_invoice_cron')._trigger()
+            astray._liwan_wake_mail()
+
+    def _liwan_wake_mail(self):
+        """Wake the crons that mail these documents by themselves: stock's never looks at a refund, the finishing one does."""
+        self.env.ref('sale.send_invoice_cron')._trigger()
+        if 'out_refund' in self.mapped('move_type'):
+            self.env['liwan.payments.service']._liwan_finish_soon()
 
     def _liwan_take_back_mail(self):
         """Cancel the mail of these documents that has not left. One with no mail that left counts as not sent again."""
@@ -204,6 +219,7 @@ class AccountMove(models.Model):
         # The pay page serves invoices only, so a large credit note has no link to go with instead.
         has_page = invoice._liwan_is_pay_document()
         if not has_page and invoice.env['liwan.mail.send']._liwan_encoded_size(body, attachments) > MAX_ENCODED_BYTES:
+            _logger.warning('payment document %s not mailed: its PDF is over the mail limit', self.id)
             return MailOutcome('too_large')
         return {
             'recipients': [invoice._liwan_mail_address()],

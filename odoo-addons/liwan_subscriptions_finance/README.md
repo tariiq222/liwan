@@ -76,8 +76,8 @@ of the billing. A call that made no progress hands that turn over once and then 
   sent before, by staff too, is left out (`is_move_sent`).
 - **Not by itself**, only by staff: a payment on an ended subscription (`paid_on_ended`, `owed_invoice_paid`), and one the seller was
   told to look at (`double_payment`, `period_mismatch`). A founding or free period has no invoice.
-- **Held back.** While `customer_notices_enabled` is off, the tenant may not act outward, there is no sender or ZATCA has not
-  accepted the invoice, nothing is queued or marked. The run tries again each hour until the 30 days are over.
+- **Held back.** While `customer_notices_enabled` is off, the tenant may not act outward, there is no sender, ZATCA has not
+  accepted the invoice or it belongs to another ZATCA environment than the company's, nothing is queued or marked. The run tries again each hour until the 30 days are over.
 - **The seller is told** once per invoice (`invoice_not_mailed`) when the customer has no deliverable address or the mail failed for
   good. An invoice without an address is mailed once the customer has one; a failed mail is sent again by staff only.
 - A call queues at most 20 invoices and asks for another run when some are left. A failure is logged and never undoes the

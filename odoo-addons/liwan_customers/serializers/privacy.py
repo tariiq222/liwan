@@ -2,11 +2,12 @@
 import unicodedata
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.serializers.common import parse_iso_date
 from odoo.addons.liwan_customers.models.privacy_request import REASON_MAX
 from odoo.addons.liwan_customers.models.privacy_service import TOKEN_TTL
 
 ALLOWED_CONTROL = ('\n', '\t')
-ERASE_KEYS = frozenset({'token', 'confirmation', 'reason'})
+ERASE_KEYS = frozenset({'token', 'confirmation', 'reason', 'received_on'})
 EXPORT_KEYS = frozenset({'reason'})
 
 
@@ -33,10 +34,11 @@ def _only(payload, keys):
 
 
 def parse_erase(payload):
-    """``(token, confirmation, reason)`` of an erase request."""
+    """``(token, confirmation, reason, received_on)`` of an erase request; ``received_on`` is a date or None."""
     _only(payload, ERASE_KEYS)
     # The confirmation is compared exactly, so it is neither stripped nor reshaped.
-    return _text(payload, 'token'), _text(payload, 'confirmation'), _reason(payload)
+    received_on = parse_iso_date(payload.get('received_on'), 'received_on')
+    return _text(payload, 'token'), _text(payload, 'confirmation'), _reason(payload), received_on
 
 
 def parse_export(payload):
@@ -71,10 +73,15 @@ def dump_preview(customer_id, preview):
 
 
 def dump_erase(customer_id, request, counts):
-    """``{customer_id, erased, request_id, items: [{key, count}]}``; ``erased`` is false for a no-op on an erased customer."""
+    """``{customer_id, erased, request_id, items: [{key, count}], received_on, reply_due, retained: [key]}``; ``erased`` is
+    false for a no-op on an erased customer, whose dates are null and ``retained`` empty.
+    """
     return {
         'customer_id': customer_id,
         'erased': bool(request),
         'request_id': request.id or None,
         'items': [{'key': key, 'count': count} for key, count in counts.items()],
+        'received_on': request.received_on.isoformat() if request.received_on else None,
+        'reply_due': request.reply_due.isoformat() if request.reply_due else None,
+        'retained': request.retained or [],
     }

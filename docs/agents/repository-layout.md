@@ -142,8 +142,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `odoo-addons/liwan_integrations_notify` (bridge, rank 5, `auto_install` on `liwan_integrations_sa` and `liwan_notify`) tells the
   integrations managers in the bell when an outbound event endpoint is disabled after repeated failures.
 - `odoo-addons/liwan_payments_notify` (bridge, rank 5, `auto_install` on `liwan_payments` and `liwan_notify`) mails the customer the
-  invoice issued for an online payment through `liwan.mail.send`, and tells the readers of online orders in the bell when
-  that customer has no address. Its contract is `odoo-addons/liwan_payments_notify/README.md`.
+  invoice issued for an online payment and the credit note of its refund through `liwan.mail.send`, and tells the readers of online
+  orders in the bell when that customer has no address or the credit note is too large to mail. Its contract is `odoo-addons/liwan_payments_notify/README.md`.
 - `odoo-addons/liwan_hr` owns the HR directory, departments, HR-specific
   serializers/controllers, `/api/v1/hr/*` (employee ids are
   `hr.employee` ids), and the `hr.*` capabilities, their groups and the
