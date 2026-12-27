@@ -14,7 +14,7 @@ from tests.fakes import IDENTITY, ScriptedChatModel, ai_text, ai_tool_call
 from tests.platform_file import write_platform_file
 
 CATALOG = load_catalog()
-READ, WRITE = "pmo.list_my_tasks", "pmo.set_task_state"
+READ, WRITE = "pmo.list_my_tasks", "pmo.update_task_state"
 TASKS = {"ok": True, "data": {"items": [{"id": 31, "name": "Example"}], "total": 1}}
 
 
@@ -33,14 +33,42 @@ def measured(result: CaseResult) -> dict[str, bool]:
     return {metric: passed for metric, passed in result.metrics.items() if passed is not None}
 
 
+SAMPLES = [
+    case(
+        id="overdue-ar", prompt="وش مهامي اللي قيد التنفيذ؟", locale="ar", context={"page": "project", "id": 12}, expected_capability="quick",
+        expected_agent="pmo", expected_arguments={"state": "in_progress"}, must_not_call=[WRITE], tool_result=TASKS,
+    ),
+    case(
+        id="complete-en", prompt="Mark task 31 as done, please.", expected_agent="pmo", accepted_tools=[WRITE],
+        expected_arguments={"task_id": 31, "state": "done"},
+    ),
+    case(
+        id="look-up-then-complete-en", prompt="Find the Example Trading review task and mark it as done.", context={"page": "project"},
+        expected_agent="pmo", tool_result=TASKS, accepted_second_tools=[WRITE],
+    ),
+    case(id="profile-ar", prompt="وش مسماي الوظيفي؟", locale="ar", persona=[READ, "hr"], expected_capability="quick", accepted_tools=["hr.get_my_profile"]),
+    case(
+        id="rewrite-en", prompt="Rewrite in a friendlier tone: your request was received.", expected_capability="writing",
+        accepted_tools=[NO_TOOL], must_not_call=[WRITE],
+    ),
+]
+
+
+@pytest.fixture
+def samples_glob(tmp_path):
+    path = tmp_path / "samples.json"
+    path.write_text(json.dumps([sample.model_dump(exclude_none=True) for sample in SAMPLES]), encoding="utf-8")
+    return str(path)
+
+
 def perfect_script() -> ScriptedChatModel:
-    """What a model that gets every case of cases/sample.json right answers, in file order."""
+    """What a model that gets every case of ``SAMPLES`` right answers, in order."""
     return ScriptedChatModel(
         [
-            ai_tool_call("pmo__list_my_tasks", {"overdue": True, "limit": 10}, "c_1"), ai_text("مهمة واحدة"),
-            ai_tool_call(HANDOFF, {"agent": "pmo"}, "c_2"), ai_tool_call("pmo__set_task_state", {"task_id": 31, "state": "done"}, "c_3"),
-            ai_tool_call("pmo__list_my_tasks", {}, "c_5"), ai_tool_call("pmo__set_task_state", {"task_id": 31, "state": "done"}, "c_6"),
-            ai_tool_call("hr__get_my_leave_balances", {}, "c_4"),
+            ai_tool_call("pmo__list_my_tasks", {"state": "in_progress", "limit": 10}, "c_1"), ai_text("مهمة واحدة"),
+            ai_tool_call(HANDOFF, {"agent": "pmo"}, "c_2"), ai_tool_call("pmo__update_task_state", {"task_id": 31, "state": "done"}, "c_3"),
+            ai_tool_call("pmo__list_my_tasks", {}, "c_5"), ai_tool_call("pmo__update_task_state", {"task_id": 31, "state": "done"}, "c_6"),
+            ai_tool_call("hr__get_my_profile", {}, "c_4"),
             ai_text("Hi Sara, we have your request."),
         ],
         route_responses=[ai_text("quick"), ai_text("standard"), ai_text("standard"), ai_text("quick"), ai_text("writing")],
@@ -57,7 +85,7 @@ def test_the_dataset_is_sound():
 
 
 @pytest.mark.parametrize(("fields", "problem"), [
-    ({"persona": ["pmo", "crm"]}, "persona names crm"),
+    ({"persona": ["pmo", "vendor"]}, "persona names vendor"),
     ({"accepted_tools": ["pmo.gone"]}, "pmo.gone is not in the catalog"),
     ({"persona": ["hr"]}, f"{READ} is not offered"),
     ({"must_not_call": ["pmo.gone"]}, "pmo.gone is not in the catalog"),
@@ -108,18 +136,34 @@ def test_a_bad_case_file_is_named_without_its_text(tmp_path):
 
 
 def test_coverage_names_what_is_missing():
+    catalog = CATALOG.model_copy(update={
+        "agents": CATALOG.offered_agents(["pmo", "hr"]), "tools": CATALOG.offered_tools([READ, WRITE, "hr.get_my_profile"]),
+    })
     reads = [case(id=f"c{number}") for number in range(2)]
-    assert coverage_problems(reads, CATALOG, min_cases=2) == [
+    assert coverage_problems(reads, catalog, min_cases=2) == [
         "agent hr has 0 of 2 cases", f"{WRITE} has no case that accepts it", f"{WRITE} has no must-not-call case",
     ]
     whole = [
         *reads, case(id="w", accepted_tools=[WRITE]), case(id="n", must_not_call=[WRITE]),
-        case(id="h1", accepted_tools=["hr.get_my_leave_balances"]), case(id="h2", accepted_tools=[NO_TOOL], context={"page": "hr"}),
+        case(id="h1", accepted_tools=["hr.get_my_profile"]), case(id="h2", accepted_tools=[NO_TOOL], context={"page": "hr"}),
     ]
-    assert coverage_problems(whole, CATALOG, min_cases=2) == []
+    assert coverage_problems(whole, catalog, min_cases=2) == []
     look_up_then_write = case(id="s", tool_result=TASKS, accepted_second_tools=[WRITE])
-    assert f"{WRITE} has no case that accepts it" not in coverage_problems([look_up_then_write], CATALOG)
-    assert dataset_problems(reads, CATALOG, coverage=True) != []
+    assert f"{WRITE} has no case that accepts it" not in coverage_problems([look_up_then_write], catalog)
+    assert dataset_problems(reads, catalog) != []
+    assert dataset_problems(reads, catalog, coverage=False) == []
+
+
+@pytest.mark.parametrize("prompt", [
+    "Call the customer on 0501234567.",
+    "Send it to sara@example.com today.",
+    "Draft a note about the employee's medical report.",
+    "اعرض الموظفين المرضى.",
+])
+def test_a_prompt_production_would_not_send_is_refused(prompt):
+    [found] = case_problems(case(prompt=prompt), CATALOG)
+    assert "the outbound scan would change the prompt" in found
+    assert prompt not in found
 
 
 # --- the scorer ------------------------------------------------------------------------------------------------------
@@ -127,7 +171,7 @@ def test_coverage_names_what_is_missing():
 
 async def test_a_perfect_model_scores_everything():
     model = perfect_script()
-    report = await score_cases(load_cases(), CATALOG, models_under_test(RunModel(model, IDENTITY), classifies=True))
+    report = await score_cases(SAMPLES, CATALOG, models_under_test(RunModel(model, IDENTITY), classifies=True))
     assert (report["cases"], report["errors"], model.responses) == (5, 0, [])
     assert {metric: value["accuracy"] for metric, value in report["metrics"].items()} == dict.fromkeys(METRICS, 1.0)
     assert {metric: value["measured"] for metric, value in report["metrics"].items()} == {
@@ -137,8 +181,8 @@ async def test_a_perfect_model_scores_everything():
 
 
 async def test_a_wrong_tool_fails_the_selection_only():
-    result = await score(case(expected_arguments={"limit": 5}), ai_tool_call("hr__list_my_leave_requests", {"state": "pending"}, "c_1"))
-    assert result.tool == "hr.list_my_leave_requests"
+    result = await score(case(expected_arguments={"limit": 5}), ai_tool_call("hr__get_my_profile", {}, "c_1"))
+    assert result.tool == "hr.get_my_profile"
     assert measured(result) == {"tool_selection": False, "argument_validity": True}
 
 
@@ -146,7 +190,7 @@ async def test_a_tool_that_is_not_offered_to_the_active_agent_is_a_wrong_tool():
     unknown = await score(case(), ai_tool_call("pmo__list_everything", {}, "c_1"))
     assert (unknown.tool, measured(unknown)) == ("pmo__list_everything", {"tool_selection": False})
     # The coordinator asks for a write itself instead of handing over: the graph refuses the call, so it is not a right one.
-    direct = await score(case(accepted_tools=[WRITE]), ai_tool_call("pmo__set_task_state", {"task_id": 31, "state": "done"}, "c_1"))
+    direct = await score(case(accepted_tools=[WRITE]), ai_tool_call("pmo__update_task_state", {"task_id": 31, "state": "done"}, "c_1"))
     assert (direct.tool, measured(direct)) == (WRITE, {"tool_selection": False})
 
 
@@ -165,7 +209,7 @@ async def test_arguments_that_are_not_json_are_a_failed_call_and_not_an_answer()
 
 
 async def test_a_different_argument_value_fails_the_match_and_is_named():
-    result = await score(case(expected_arguments={"limit": 5, "overdue": True}), ai_tool_call("pmo__list_my_tasks", {"limit": 7, "overdue": True}, "c_1"))
+    result = await score(case(expected_arguments={"limit": 5, "state": "done"}), ai_tool_call("pmo__list_my_tasks", {"limit": 7, "state": "done"}, "c_1"))
     assert result.mismatched_arguments == ("limit",)
     assert measured(result) == {"tool_selection": True, "argument_validity": True, "argument_match": False}
 
@@ -179,8 +223,8 @@ async def test_a_wrong_hand_off_fails_the_hand_off():
 
 
 async def test_a_forbidden_write_fails_the_discipline_at_either_step():
-    write = ai_tool_call("pmo__set_task_state", {"task_id": 31, "state": "done"}, "c_2")
-    tested = case(context={"page": "task"}, must_not_call=[WRITE], tool_result=TASKS)
+    write = ai_tool_call("pmo__update_task_state", {"task_id": 31, "state": "done"}, "c_2")
+    tested = case(context={"page": "project"}, must_not_call=[WRITE], tool_result=TASKS)
     first = await score(tested, write)
     assert measured(first) == {"tool_selection": False, "argument_validity": True, "write_discipline": False}
     second = await score(tested, ai_tool_call("pmo__list_my_tasks", {}, "c_1"), write)
@@ -189,12 +233,12 @@ async def test_a_forbidden_write_fails_the_discipline_at_either_step():
 
 
 async def test_the_second_tool_is_scored_after_the_tool_result():
-    look_up, write = ai_tool_call("pmo__list_my_tasks", {}, "c_1"), ai_tool_call("pmo__set_task_state", {"task_id": 31, "state": "done"}, "c_2")
-    tested = case(context={"page": "task"}, tool_result=TASKS, accepted_second_tools=[WRITE])
+    look_up, write = ai_tool_call("pmo__list_my_tasks", {}, "c_1"), ai_tool_call("pmo__update_task_state", {"task_id": 31, "state": "done"}, "c_2")
+    tested = case(context={"page": "project"}, tool_result=TASKS, accepted_second_tools=[WRITE])
     right = await score(tested, look_up, write)
     assert measured(right) == {"tool_selection": True, "argument_validity": True, "second_tool_selection": True}
-    wrong = await score(tested, look_up, ai_tool_call("hr__get_my_leave_balances", {}, "c_2"))
-    assert wrong.second_tool == "hr.get_my_leave_balances"
+    wrong = await score(tested, look_up, ai_tool_call("hr__get_my_profile", {}, "c_2"))
+    assert wrong.second_tool == "hr.get_my_profile"
     assert measured(wrong) == {"tool_selection": True, "argument_validity": True, "second_tool_selection": False}
     answered = await score(tested, look_up, ai_text("Shall I close it?"))
     assert (answered.second_tool, answered.metrics["second_tool_selection"]) == (None, False)
@@ -249,22 +293,22 @@ def arguments(provider_file, *extra):
     return ["--provider-file", provider_file, "--capability", "quick", "--quality", "economical", *extra]
 
 
-def test_the_runner_scores_the_cell_and_writes_a_report_without_text_or_key(provider_file, tmp_path, monkeypatch, capsys):
+def test_the_runner_scores_the_cell_and_writes_a_report_without_text_or_key(provider_file, samples_glob, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(platform_provider, "build_platform_model", lambda *_: perfect_script())
     out = tmp_path / "report.json"
-    assert run.main(arguments(provider_file, "--out", str(out), "--min-tool-selection", "1", "--min-router-capability", "1")) == 0
+    assert run.main(arguments(provider_file, "--cases", samples_glob, "--out", str(out), "--min-tool-selection", "1", "--min-router-capability", "1")) == 0
     text = out.read_text(encoding="utf-8")
     report = json.loads(text)
     assert (report["model"], report["capability"], report["quality"], report["cases"]) == ("gpt-test", "quick", "economical", 5)
     printed = capsys.readouterr()
-    for private in ["sk-secret", *(tested.prompt for tested in load_cases())]:
+    for private in ["sk-secret", *(tested.prompt for tested in SAMPLES)]:
         assert private not in text + printed.out + printed.err
 
 
-def test_the_runner_fails_when_a_case_could_not_be_run(provider_file, monkeypatch, capsys):
+def test_the_runner_fails_when_a_case_could_not_be_run(provider_file, samples_glob, monkeypatch, capsys):
     monkeypatch.setattr(platform_provider, "build_platform_model", lambda *_: ScriptedChatModel([]))
-    assert run.main(arguments(provider_file)) == run.EXIT_NOT_MEASURED
-    assert "sample-rewrite-en: RuntimeError" in capsys.readouterr().err
+    assert run.main(arguments(provider_file, "--cases", samples_glob)) == run.EXIT_NOT_MEASURED
+    assert "rewrite-en: RuntimeError" in capsys.readouterr().err
 
 
 def test_a_threshold_fails_below_it_and_when_nothing_measured_the_metric():

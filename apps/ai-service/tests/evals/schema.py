@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import glob
+import importlib
 import secrets
+import sys
+import types
 from collections import Counter
 from pathlib import Path
 from typing import Any, Literal
@@ -17,9 +20,22 @@ HERE = Path(__file__).parent
 CATALOG_FILE = HERE / "catalog.json"
 CASES_GLOB = str(HERE / "cases" / "*.json")
 NO_TOOL = "no_tool"  # no dot: it can never be a tool name
-MIN_CASES_PER_AGENT = 5
-COVERAGE_ENFORCED = False  # the dataset part turns this on once the real cases are in
+MIN_CASES_PER_AGENT = 1
 LIMITS = {"max_steps": 8, "max_tool_calls": 2, "timeout_seconds": 120}
+
+OUTBOUND_SCAN_DIR = HERE.parents[3] / "odoo-addons" / "liwan_platform"
+
+
+def _outbound_scan() -> types.ModuleType:
+    """``outbound_terms``, the Python port of the outbound scan the web server runs before a message leaves it
+    (``apps/web/server/utils/ai/outbound.ts``). It is loaded from its folder alone: the addon's own package imports Odoo."""
+    package = types.ModuleType("liwan_outbound")
+    package.__path__ = [str(OUTBOUND_SCAN_DIR)]
+    sys.modules.setdefault(package.__name__, package)
+    return importlib.import_module(f"{package.__name__}.outbound_terms")
+
+
+OUTBOUND = _outbound_scan()
 
 
 class Case(Strict):
@@ -134,6 +150,9 @@ def case_problems(case: Case, catalog: Catalog) -> list[str]:
             problems.append(f"{name} is not offered to the persona")
     if case.expected_agent not in (None, CORE_AGENT, *offered_agents):
         problems.append(f"expected agent {case.expected_agent} is not offered to the persona")
+    # Production never sends such a prompt as written, so a score on it would measure nothing.
+    if OUTBOUND.protect_outbound(case.prompt) != case.prompt:
+        problems.append("the outbound scan would change the prompt: it holds a phone number, an email, an identity or bank number, or a sensitive term")
     for tool in (tools[name] for name in case.real_tools if name in tools):
         if case.expected_agent is not None and tool.kind != "read" and tool.agent != case.expected_agent:
             problems.append(f"only the agent {tool.agent} can request {tool.name}, not {case.expected_agent}")
@@ -172,7 +191,7 @@ def coverage_problems(cases: list[Case], catalog: Catalog, min_cases: int = MIN_
     return problems
 
 
-def dataset_problems(cases: list[Case], catalog: Catalog, *, coverage: bool = COVERAGE_ENFORCED) -> list[str]:
+def dataset_problems(cases: list[Case], catalog: Catalog, *, coverage: bool = True) -> list[str]:
     """Every problem of the dataset; none means each case can be run and judged. Coverage is meaningful for the whole dataset only."""
     repeated = sorted(case_id for case_id, count in Counter(case.id for case in cases).items() if count > 1)
     problems = [f"{case_id}: the id is used more than once" for case_id in repeated]

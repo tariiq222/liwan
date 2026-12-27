@@ -1,0 +1,17 @@
+[
+  {
+    "id": "operations-processes-ar",
+    "prompt": "وش العمليات اللي أقدر أقدم عليها طلب؟",
+    "locale": "ar",
+    "context": {
+      "page": "operations"
+    },
+    "persona": [
+      "operations"
+    ],
+    "expected_agent": "operations",
+    "accepted_tools": [
+      "operations.list_requestable_processes"
+    ]
+  }
+]

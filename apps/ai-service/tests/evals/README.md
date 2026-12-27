@@ -22,13 +22,18 @@ then every case by id. The memory tools and the knowledge index are not part of 
 - `schema.py`: the case and catalog models, the static checks and the coverage rule.
 - `score.py`: runs a case and scores it.
 - `run.py`: the live runner.
-- `catalog.json`: the agents and tools the cases are written against, in the shape of a `RunRequest`. **A hand-written
-  placeholder** (its `source` says so) until the snapshot of the real catalog replaces it.
-- `cases/*.json`: the cases, one file per agent, each a JSON list. `sample.json` only shows the format.
+- `catalog.json`: the agents and tools the cases are written against, in the shape of a `RunRequest`: a snapshot of what
+  the Odoo addons register, never edited by hand. From the repository root, `python3 tools/ai_eval_catalog.py` rewrites it
+  and `--check` fails when it is stale; `tools/test_ai_eval_catalog.py` runs that check.
+- `cases/*.json`: the cases, one file per agent, each a JSON list.
 
 ## Adding a case
 
 Add an object to the agent's file in `cases/`, then run the static checks. Use invented names and data only: live runs send prompts to a provider.
+
+A prompt must be one production would send as written. The static checks run it through the outbound scan
+(`odoo-addons/liwan_platform/outbound_terms.py`, the port of what the web server applies) and refuse a case the scan would
+change: a phone number, an email, an identity, bank or card number, or a sensitive term.
 
 | Field | Meaning |
 |---|---|
@@ -47,7 +52,8 @@ Add an object to the agent's file in `cases/`, then run the static checks. Use i
 
 The static checks refuse a case that names a tool or agent the catalog lacks or the persona is not offered, and expected
 arguments that do not fit the tool's schema (a required argument may be left out). The coverage rule (`MIN_CASES_PER_AGENT` cases per agent, and
-for every write and draft tool one case that accepts it, at either step, and one that forbids it) applies once `COVERAGE_ENFORCED` in `schema.py` is true.
+for every write and draft tool one case that accepts it, at either step, and one that forbids it) is checked on the whole dataset, not on a
+`--cases` selection.
 
 ## Running
 
