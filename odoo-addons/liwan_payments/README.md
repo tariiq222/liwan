@@ -664,11 +664,11 @@ The parts that one refund took from several payments are one refund.
 
 1. An open credit note that staff posted for the order in the currency of the refund is matched with the refund that waits,
    the oldest first, and linked to it. No second one is made for that money, and what it leaves goes to the next refund.
-2. On a cancelled order, what the refund still has open is credited: a full reversal, or proportional lines for a part. It
-   is never more than what the order invoiced above what the merchant keeps, less what earlier refunds of it still wait to
-   credit. The notes are made, linked to the refund, posted through `_liwan_post_order_documents` and matched with
-   the outbound payment in one savepoint. They are posted one at a time, the newest invoice first: the note of a deposit
-   invoice is refused while the final invoice that deducts it is not credited. A refusal leaves no note at all and stores its
+2. On a cancelled order, what the refund still has open is credited. It is never more than what the order invoiced above what
+   the merchant keeps, less what earlier refunds of it still wait to credit. With it, and before it, everything the order
+   invoiced and nobody paid is credited ("What nobody paid"). The notes are made, posted through
+   `_liwan_post_order_documents` and matched in one savepoint. They are posted one at a time, the newest invoice first: the note of
+   a deposit invoice is refused while the final invoice that deducts it is not credited. A refusal leaves no note at all and stores its
    cause in `liwan_invoice_cause` of every part of the refund; the next call computes the amount again. A conflict with another
    transaction is no refusal: it is raised, and the recording runs again.
    An invoice in another currency than the refund (staff changed its draft) is never credited here: a refund that reaches one
@@ -679,18 +679,50 @@ The parts that one refund took from several payments are one refund.
    while the note waits. Stock matches no less than all that is open, so a payment that would take money the waiting note
    needs is left until the note is posted.
 
+#### What nobody paid
+
+A deposit of 30 is paid, the final invoice of 70 is not, the order is cancelled and the 30 go back: the final is credited whole, then
+the deposit. `_liwan_unpaid_to_credit` computes the part of the final: what the order invoiced and has not credited, less what the
+merchant keeps, less what this refund and those that wait still credit, less the money received that is neither kept nor given back
+yet. That is credited of what each invoice still asks (`amount_residual`), the newest first, and the refund is credited of what that
+leaves. The sum decides, not the residuals: an invoice paid without a journal entry, or whose payment is not matched with it, looks
+unpaid and is not. With money still due back the rest waits for its own refund.
+
+The note of the unpaid part is a note of its own, also of an invoice paid in part. It gives no money back, so it is linked to no
+refund: a linked note counts as credit of its refund. Its reference reads "Unpaid part of" its invoice, and the order's chatter
+says once why more is credited than was refunded. The ledger matches it with its invoice. Staff may reset, cancel or delete it later:
+the refund stays finished and no run makes the note again, but a draft of it holds back the note of a later refund, and once it is
+gone a later refund of the order credits the unpaid part again. For a staff order the guard of `liwan_sales_finance` refuses to take
+it away while the deposit it freed is credited.
+
+#### What a partial credit note states
+
+`account.move._liwan_reversal` makes a note for exactly the amount given back. The lines share it by what is left of each, and the
+note that credits the rest of an invoice takes what is left of every line: its quantity, its amount and its tax. The amounts are fixed on
+the lines in `extra_tax_data`, as stock fixes those of a deposit invoice, because no price reaches every total: with a tax of 15% about
+one cent total in eight does not exist. Each tax is rounded once from its share of the total, as stock rounds a tax included in the
+price, so it is within a cent of its base times its rate; the last note of an invoice also takes the roundings of those before it. A line gives
+back its share of the quantity, at least the smallest one, at the price that makes its amount, so the price of a note may
+differ from the one of the invoice.
+
+A partial note of a final invoice that deducts a deposit credits the sold lines alone, and the last note gives the whole deduction back.
+The ZATCA document states a deposit whole or not at all, so its payable amount is then the total of the note in both.
+
+#### When a refund is finished
+
 A refund of a cancelled order is finished once the ledger holds nothing of it open and its credit note is posted; until then it
-keeps the cause `other` and `needs_attention` shows the order. A note that the ledger matched with something else, such as what
-its invoice still asked, is the note of the refund all the same: no further one is made, and a person settles the rest. The same
-holds for a note that misses the refund by a rounding cent. A refund without a journal entry counts by its note alone.
+keeps the cause `other` and `needs_attention` shows the order. A note that the ledger matched with something else is the note
+of the refund all the same: no further one is made, and a person settles the rest. The same holds for a note of staff that misses the
+refund by a cent. One for more than the refund leaves an open credit on the customer: the refund waits too, unless another refund is due
+that can take it. A refund without a journal entry counts by its notes alone, those of staff included.
 
 A posted credit note may be reset to a draft, cancelled or deleted after its refund was finished. Each hourly run first looks for
 such refunds (`_liwan_lost_refunds`) and puts them back in line: while the note is a draft the refund waits, and once it is
-cancelled or gone a new note is made for what is not credited.
+cancelled or gone a new note is made for what is not credited. One that cannot be read is logged and does not stop the run.
 
 A refund before any invoice, or of money received twice, has only the last step. No credit note is emailed to the customer.
-Under the Saudi localization each carries the ZATCA reason "cancellation". A partial credit note that misses the amount by a
-rounding cent says so in the order's chatter. Release gate: an accountant reviews partial credit notes before the first
+Under the Saudi localization each carries the ZATCA reason "cancellation". If the notes of a refund do not total it, the
+order's chatter says so. Release gate: an accountant reviews partial credit notes before the first
 release (spec 6.4).
 
 ## Mail of a document

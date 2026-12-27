@@ -319,27 +319,46 @@ class SaleOrder(models.Model):
             waiting = order._liwan_receipts().filtered(lambda tx, kept=kept: tx.liwan_invoice_cause and tx.liwan_invoice_cause not in kept)
             (waiting - order._liwan_due_receipts()).liwan_invoice_cause = False
 
-    def _liwan_credit_notes(self, amount):
-        """Draft credit notes for ``amount`` of what this cancelled order invoiced, newest invoice first.
+    def _liwan_unpaid(self):
+        """What the posted invoices of this order still ask of the customer and nothing credits yet, in its currency."""
+        return sum(self._liwan_asked(invoice, left) for invoice, _credited, left in self._liwan_uncredited())
 
-        An invoice is reversed in full when the refund covers all of it, else by proportional lines.
+    def _liwan_asked(self, invoice, left):
+        """What ``invoice``, of which ``left`` is not credited, still asks of the customer, in the currency of this order."""
+        return max(self._liwan_converted(invoice, min(invoice.amount_residual, left), self.currency_id), 0.0)
 
-        :raise OtherCurrency: when ``amount`` reaches an invoice in another currency than the order: a person credits that one.
+    def _liwan_credit_notes(self, amount, unpaid=0.0, refund=None):
+        """Draft credit notes of what this cancelled order invoiced, in the order they may be posted: the newest invoice first.
+
+        ``unpaid`` is what nobody paid: it is credited of what each invoice still asks. ``amount`` is what is given back: it is credited
+        of what that leaves, by notes of its own, which are linked to ``refund``. The others give no money back and are linked to none.
+
+        :raise OtherCurrency: when either reaches an invoice in another currency than the order: a person credits that one.
         """
         self.ensure_one()
         drafts = self.env['account.move']
-        left = amount
         for invoice, credited, uncredited in self._liwan_uncredited():
             if invoice.currency_id.compare_amounts(uncredited, 0.0) <= 0:
+                continue
+            asked = min(unpaid, self._liwan_asked(invoice, uncredited))
+            given_back = min(amount, self._liwan_converted(invoice, uncredited, self.currency_id) - asked)
+            if self.currency_id.compare_amounts(asked + given_back, 0.0) <= 0:
                 continue
             if invoice.currency_id != self.currency_id:
                 message = 'an invoice to credit is in another currency than its order'
                 raise OtherCurrency(message)
-            part = min(left, uncredited)
-            drafts |= invoice._liwan_reversal(part, credited)
-            left -= part
-            if self.currency_id.compare_amounts(left, 0.0) <= 0:
-                break
+            if self.currency_id.compare_amounts(asked, 0.0) > 0:
+                note = invoice._liwan_reversal(asked, credited)
+                note.ref = self.env._("Unpaid part of %s", invoice.name)
+                credited |= note
+                drafts |= note
+                unpaid -= asked
+            if self.currency_id.compare_amounts(given_back, 0.0) > 0:
+                note = invoice._liwan_reversal(given_back, credited)
+                if refund:
+                    note.transaction_ids = refund
+                drafts |= note
+                amount -= given_back
         return drafts
 
     def _liwan_payment_recordable(self):
