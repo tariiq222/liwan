@@ -701,7 +701,7 @@ class BringupTest(unittest.TestCase):
         self.assertIsNone(re.search(r"(==|!=|\bin\b)\s*\(?['\"](staging|production)['\"]", source))
         self.assertIsNone(re.search(r"environment\s*(==|!=)", source))
         # The one exception, stated beside its constant: a test installation is known by its name alone.
-        self.assertEqual(['ZATCA_TEST_ENVIRONMENTS'], re.findall(r'(\w+)\.\w*match\(ctx\.environment\)', source))
+        self.assertEqual(['TEST_ENVIRONMENTS'], re.findall(r'(\w+)\.\w*match\(ctx\.environment\)', source))
 
     def test_paths_default_to_the_release_command_paths(self):
         paths = Paths()
@@ -1723,8 +1723,13 @@ class PostRunTest(unittest.TestCase):
                 self.assertNotIn(SECRET_RING, ' '.join(lines))
                 self.assertNotIn(extended, ' '.join(lines))
 
-    def test_zatca_test_documents_are_refused_outside_staging_wherever_they_are_set(self):
-        key = 'LIWAN_ZATCA_TEST_DOCUMENTS'
+    def test_the_zatca_test_documents_switch_is_refused_outside_staging_wherever_it_is_set(self):
+        self.assert_refused_outside_staging('LIWAN_ZATCA_TEST_DOCUMENTS')
+
+    def test_the_test_checkout_switch_is_refused_outside_staging_wherever_it_is_set(self):
+        self.assert_refused_outside_staging('LIWAN_PAYMENTS_TEST_CHECKOUT')
+
+    def assert_refused_outside_staging(self, key):
         line = f'{key}=1\n'
         for name, environment, policy, shared, config, process, expected in (
                 ('production, empty', 'production', 'explicit', f'{key}=\n', '', {}, 'ok'),
