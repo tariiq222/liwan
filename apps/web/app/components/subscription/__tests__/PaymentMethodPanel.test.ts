@@ -69,7 +69,7 @@ describe('PaymentMethodPanel', () => {
     const failed = await withStubs({ card: saved, autoRenew: true, now: before, canManage: true, removeFailure: 'not_removed' })
     expect(failed).toContain('data-testid="remove-card-failed"')
     expect(failed).toContain(messages['subscription.paymentMethod.remove.not_removed'])
-    expect(messages['subscription.paymentMethod.remove.not_removed']).toContain('NOT removed')
+    expect(messages['subscription.paymentMethod.remove.not_removed']).toContain('was not removed')
     expect(messages['subscription.paymentMethod.remove.descriptionAutoRenew']).toContain('automatic renewal stops')
   })
   it('without a card, says none is saved and that paying an invoice by card offers to save one', async () => {
