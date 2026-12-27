@@ -1028,6 +1028,13 @@ class TestCommandLine(unittest.TestCase):
         self.assertEqual(stdout, '')
         self.assertIn('percentage', stderr)
         self.assertEqual(email.calls, [])
+        for measurement in (['--path', '/var/lib/docker', '--used-percent', '90'], []):
+            with self.subTest(measurement=measurement):
+                with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+                    self.run_main(['disk_high', '--host', 'app-1', *measurement], env=full_environment(),
+                                  transports=Transports(email=email, telegram=FakeTransport()))
+                self.assertEqual(raised.exception.code, alerts.EXIT_REFUSED)
+                self.assertEqual(email.calls, [])
 
     def test_a_disabled_channel_is_reported_in_the_payload_with_its_reason(self):
         code, stdout, _ = self.run_main(

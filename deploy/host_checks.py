@@ -83,7 +83,7 @@ PROVISIONING_WORST_CASE_SECONDS = (tenant_template.CLONE_TIMEOUT_SECONDS + 2 * t
 # The same alert is repeated after this long even when nothing changed, so a problem nobody answered is not forgotten.
 RENOTIFY_AFTER = timedelta(hours=24)
 STATE_VERSION = 1
-# Events whose text is a count or a closed reason: a change of it is news. The others (certificate days, inode and connection
+# Events whose text is a count or a closed reason: a change of it is news. The others (certificate days, disk, inode and connection
 # percentages, a backup's age) drift every run, so only the interval repeats them.
 VALUE_TRACKED_EVENTS = frozenset({
     alerts.AlertEvent.QUEUE_STUCK.value.name, alerts.AlertEvent.CRON_STUCK.value.name,
