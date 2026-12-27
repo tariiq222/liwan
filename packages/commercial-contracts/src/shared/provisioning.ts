@@ -26,11 +26,17 @@ export const sharedBackupSchema = z.strictObject({
 })
 const common = { schemaVersion: z.literal(1), requestId: z.uuid(), binding: tenantBindingSchema }
 export const sharedJobSchema = z.discriminatedUnion('operation', [
-  z.strictObject({ ...common, operation: z.literal('provision'), catalog: z.strictObject({ version: label, tier: label, sourceSha256: digest }), policy: sharedPolicySchema }),
+  z.strictObject({ ...common, operation: z.literal('provision'), catalog: z.strictObject({ version: label, tier: label, sourceSha256: digest }), policy: sharedPolicySchema,
+    // Digest of the founding payload the effect gets beside the job. A job without a payload has no key, so its own digest is unchanged.
+    foundingSha256: digest.optional() }),
   z.strictObject({ ...common, operation: z.literal('backup') }),
+  // A workspace's scheduled capture run now, asked for on the platform API. It has no artifact the control plane records.
+  z.strictObject({ ...common, operation: z.literal('capture') }),
   z.strictObject({ ...common, operation: z.literal('restore'), backup: sharedBackupSchema, approvalId: z.uuid() }),
 ])
 export type SharedJob = z.infer<typeof sharedJobSchema>
+
+export const BRANCH_NAME_MAX_LENGTH = 120
 
 /** Commercial reconfiguration has its own receipt protocol; legacy jobs keep
  * their existing reconciliation schema and behavior. */
@@ -42,7 +48,7 @@ export const sharedReconfigureJobSchema = z.strictObject({
     entitlement: z.strictObject({ modules: sharedPolicySchema.shape.modules,
       features: z.record(z.string(), z.union([z.boolean(), z.number().int().nonnegative(), z.null()])),
       digest, compiler_version: z.union([z.string(), z.number().int()]) }),
-    branches: z.strictObject({ apply: z.array(z.strictObject({ branch_id: z.uuid(), name: z.string().min(1).max(120) })), archive: z.array(z.uuid()), restore: z.array(z.uuid()).optional() }),
+    branches: z.strictObject({ apply: z.array(z.strictObject({ branch_id: z.uuid(), name: z.string().min(1).max(BRANCH_NAME_MAX_LENGTH) })), archive: z.array(z.uuid()), restore: z.array(z.uuid()).optional() }),
     // Commercial subscription expiry written by the control plane; the classification
     // cutoff `valid_until` stays untouched. Optional so older jobs still parse.
     commercial_valid_until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
@@ -76,13 +82,17 @@ export const sharedJournalSchema = z.strictObject({
   stage: z.enum(['prepared', 'started', 'verified', 'needs_intervention', 'waiting_commercial_reconcile']),
 })
 export const sharedReceiptSchema = z.strictObject({
-  schemaVersion: z.literal(1), operation: z.enum(['provision', 'backup', 'restore']),
+  schemaVersion: z.literal(1), operation: z.enum(['provision', 'backup', 'capture', 'restore']),
   binding: tenantBindingSchema, businessKey: z.string().min(1).max(256), payloadDigest: digest,
   attemptId: z.uuid(), sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), status: z.literal('verified'),
 })
+/** The founding names an effect may report as skipped: FOUNDING_SKIPPABLE of tools/shared_saas_lifecycle/effect_schema.py. A test compares the two lists. */
+export const FOUNDING_SKIPPABLE = ['legalName', 'taxNumber', 'commercialRegistration', 'street', 'street2', 'city', 'zip', 'phone', 'website', 'email', 'logo', 'vatRegistered'] as const
 export const sharedObservationSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('absent') }),
   z.strictObject({ state: z.literal('unknown') }),
   z.strictObject({ state: z.literal('partial') }),
-  z.strictObject({ state: z.literal('present'), binding: tenantBindingSchema, businessKey: z.string().min(1).max(256), payloadDigest: digest, verified: z.boolean() }),
+  z.strictObject({ state: z.literal('present'), binding: tenantBindingSchema, businessKey: z.string().min(1).max(256), payloadDigest: digest, verified: z.boolean(),
+    // Only of a workspace built with a founding payload: names, never values.
+    foundingSkipped: z.array(z.enum(FOUNDING_SKIPPABLE)).optional() }),
 ])

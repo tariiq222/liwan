@@ -17,6 +17,7 @@ class LiwanProductsSettings(models.Model):
     _description = 'LiwanOS products settings'
     # Every branch reads the same policy.
     _liwan_scope = 'tenant'
+    _liwan_approval_fields = frozenset({'sharing'})
 
     # establishment: a new product has no company and every branch finds it; branch: it belongs to the company the
     # session works in.

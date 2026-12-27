@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Shared fixtures of the outbound event tests: two registered test event types, a fake DNS and a fake network seam."""
+"""Shared fixtures of the outbound event tests: three registered test event types, a fake DNS and a fake network seam."""
 import ipaddress
 import logging
 import socket
@@ -15,9 +15,13 @@ from odoo.addons.liwan_integrations_sa.models.webhook_sender import SendFailure
 
 INVOICE = 'test_events.invoice.paid'
 LEAD = 'test_events.lead.created'
+# The one test type that carries personal data, at the top level and nested.
+PROFILE = 'test_events.profile.changed'
+PROFILE_PERSONAL = {'customer': {'name': 'Erased', 'ref': None}, 'portal_url': None}
 TYPES = (
-    {'type': INVOICE, 'owner': 'liwan_integrations_sa', 'feature': PROBE_FEATURE},
-    {'type': LEAD, 'owner': 'liwan_integrations_sa', 'feature': PROBE_FEATURE},
+    {'type': INVOICE, 'owner': 'liwan_integrations_sa', 'feature': PROBE_FEATURE, 'personal': {}},
+    {'type': LEAD, 'owner': 'liwan_integrations_sa', 'feature': PROBE_FEATURE, 'personal': {}},
+    {'type': PROFILE, 'owner': 'liwan_integrations_sa', 'feature': PROBE_FEATURE, 'personal': PROFILE_PERSONAL},
 )
 URL = 'https://hooks.example.com/in'
 PUBLIC_ADDRESS = '93.184.216.34'
@@ -93,7 +97,7 @@ class FakeConnection:
 
 
 class EventsCase(LiwanIntegrationsCase):
-    """Two registered event types, a fake DNS (public by default) and a fake network seam; nothing reaches the network."""
+    """Three registered event types, a fake DNS (public by default) and a fake network seam; nothing reaches the network."""
 
     def setUp(self):
         super().setUp()
@@ -146,9 +150,17 @@ class EventsCase(LiwanIntegrationsCase):
         endpoint = self.Endpoint.with_company(company or self.env.company)
         return endpoint._liwan_create_endpoint({'name': name, 'url': url, 'event_types': list(types)})
 
-    def emit(self, event_type=INVOICE, data=None, company=None):
+    def emit(self, event_type=INVOICE, data=None, company=None, partners=None):
         model = self.Event.with_company(company or self.env.company)
-        return model._liwan_emit(event_type, {'invoice_id': 7} if data is None else data)
+        partners = self.env['res.partner'] if partners is None else partners
+        return model._liwan_emit(event_type, {'invoice_id': 7} if data is None else data, partners)
+
+    def emit_profile(self, partner, company=None):
+        """An event about ``partner`` that carries its name, its reference and a portal address."""
+        return self.emit(PROFILE, {
+            'customer': {'id': partner.id, 'name': partner.name, 'ref': partner.ref or None}, 'plan': 'yearly',
+            'portal_url': f'https://portal.example.com/{partner.ref}',
+        }, company=company, partners=partner)
 
     def dispatch_of(self, event, endpoint):
         return self.Dispatch.search([('event_id', '=', event.id), ('endpoint_id', '=', endpoint.id)])

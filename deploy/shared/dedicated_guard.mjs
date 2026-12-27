@@ -7,13 +7,12 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
-import { ODOO_SESSION_ROUTES, admitOdooRoute, hopCookies, hostPrefixedCookie, isIntegrationApiRequest, isIntegrationBearer, pipeReplyReleasingLease, resemblesIntegrationApi } from './guard.mjs'
+import { ODOO_SESSION_ROUTES, admitOdooRoute, carriesBody, createExportDownloads, devicePair, forbidden as privateHeader, hopCookies, hostPrefixedCookie, isExportDownloadRequest, isIntegrationApiRequest, isIntegrationBearer, odooCookieHeader, pipeReplyReleasingLease, resemblesIntegrationApi, sessionCookieName, sessionPairs } from './guard.mjs'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
 // Client forwarding headers are dropped by cleanHeaders, not refused (owner decision 2026-12-08).
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
-const privateHeader = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 const selectors = /^(db|database|session_id|sid)$/i
 // Match the BFF's fixed public auth budgets before this edge buffers JSON.
 // Separate hop pools avoid a public BFF request deadlocking its internal continuation.
@@ -47,11 +46,6 @@ export function readLocalBinding(path) {
   return Object.freeze(value)
 }
 
-/** Whether the request carries exactly one non-empty session cookie (a browser's under its `__Host-` name; an unprefixed pair from a browser is planted and dropped by hopCookies).
- * It refuses a socket with no session cookie. It does not validate the value: the dedicated edge has no session codec, Odoo authenticates the session. */
-const hasSession = (cookie, internal) => { const sessions = hopCookies(cookie, internal).filter(value => value.startsWith('session_id=')); return sessions.length === 1 && sessions[0].length > 'session_id='.length }
-// A GET or HEAD never carries a body here: the body checks below run for other methods only, so a body on these would pass them unread.
-const carriesBody = req => req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== 0)
 function cleanHeaders(headers) {
   const result = { ...headers }
   const nominated = String(result.connection ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean)
@@ -106,7 +100,7 @@ function statusEvidence(root, binding) {
     maintenance: route.state === 'maintenance' || existsSync(join(root, `${binding.tenantId}.maintenance`)), leases }
 }
 
-export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken, trustedEdgeAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'], releaseAssetsDir }) {
+export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken, trustedEdgeAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'], releaseAssetsDir, exportDownload = {} }) {
   if (typeof proxyToken !== 'string' || Buffer.byteLength(proxyToken) < 32) throw fail()
   if (!Array.isArray(trustedEdgeAddresses) || !trustedEdgeAddresses.length || trustedEdgeAddresses.some(ip => !isIP(ip))) throw fail()
   if (releaseAssetsDir !== undefined) validateAssetStore(releaseAssetsDir)
@@ -117,6 +111,14 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   readReleasePools(releaseRoutesDir)
   const tenant = { tenantId: binding.tenantId, registryRevision: binding.identityRevision }
   const createReleaseLease = orderedReleaseLeases()
+  const serveExportDownload = createExportDownloads(exportDownload)
+  /** Whether the route generation a download was admitted on still serves: a barrier or a new generation ends it. */
+  const downloadStillServed = ({ poolId, routeRevision, fence }) => {
+    try {
+      const current = readReleaseRoute(releaseRoutesDir, binding.tenantId)
+      return current.identityRevision === binding.identityRevision && current.poolId === poolId && current.routeRevision === routeRevision && current.fence === fence
+    } catch { return false }
+  }
   const plan = async req => {
     const hostFields = (req.rawHeaders ?? []).filter((_, index) => index % 2 === 0 && req.rawHeaders[index].toLowerCase() === 'host')
     if (hostFields.length !== 1 || req.headers.host !== binding.host) throw fail()
@@ -134,6 +136,12 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     // The integration namespace (as on the shared edge): a well-formed target keeps a bearer key and no cookie; a lookalike is refused.
     const integration = isIntegrationApiRequest(req.url)
     if (!integration && resemblesIntegrationApi(req.url)) throw fail()
+    // The hops behind this edge take Odoo's cookie names. Which of two sessions they would read is their parser's choice, so a second one is refused.
+    const cookies = integration ? [] : hopCookies(req.headers.cookie, internal)
+    const [session = '', ...otherSessions] = sessionPairs(cookies)
+    if (otherSessions.length) throw fail()
+    // Presence only: this edge has no session codec, Odoo authenticates the value.
+    const signedIn = session.length > sessionCookieName.length
     for (const key of url.searchParams.keys()) if (selectors.test(key)) throw fail()
     const method = req.method ?? 'GET'
     if (['GET', 'HEAD'].includes(method) && carriesBody(req)) throw fail()
@@ -149,14 +157,15 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const websocket = url.pathname === '/websocket'
     if (websocket && req.headers.origin !== `https://${binding.host}`) throw fail()
     // The bus is a signed-in browser's GET upgrade and nothing else (as on the shared edge): no plain request, no other method, no anonymous socket.
-    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !hasSession(req.headers.cookie, internal))) throw fail()
+    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !signedIn)) throw fail()
     // The shared edge's explicit list; any other Odoo prefix is refused before a lease is taken.
     const odoo = admitOdooRoute(req, url, internal)
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
     const headers = cleanHeaders(req.headers)
-    // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names.
-    headers.cookie = hopCookies(req.headers.cookie, internal).join('; ')
-    if (!headers.cookie || integration) delete headers.cookie
+    const download = isExportDownloadRequest(req.url)
+    // A download takes the session alone.
+    headers.cookie = odoo ? odooCookieHeader(session, download ? null : devicePair(cookies)) : cookies.join('; ')
+    if (!headers.cookie) delete headers.cookie
     // A credential passes only as an integration key, or as the AI usage report's derived bearer on the trusted hop to Odoo (as on the shared edge).
     const serviceBearer = req.headers.authorization
     const usageReport = internal && odoo && isServiceAuthorizedRequest(req.method, req.url) && typeof serviceBearer === 'string' && BEARER_KEY.test(serviceBearer)
@@ -181,7 +190,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       headers['x-liwan-release-fence'] = String(lease.context.fence)
       headers['x-liwan-release-admission'] = lease.context.admissionId
     } else if (integration) headers['x-liwan-client-ip'] = headers['x-forwarded-for']
-    return { internal, odoo, websocket, path, headers, lease }
+    return { internal, odoo, websocket, download, signedIn, path, headers, lease }
   }
   const server = http.createServer(async (req, res) => {
     let p
@@ -202,6 +211,13 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       if (!asset) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end('release_asset_not_found'); return }
       if (req.headers['if-none-match'] === asset.headers.etag) { res.writeHead(304, asset.headers); res.end(); return }
       res.writeHead(200, asset.headers); res.end(req.method === 'HEAD' ? undefined : asset.body); return
+    }
+    if (p.download) {
+      serveExportDownload(req, res, {
+        tenantId: binding.tenantId, signedIn: p.signedIn, headers: p.headers, closeLease: p.lease.release,
+        target: new URL(p.lease.context.wsUrl), replyHeaders: headers => browserReplyHeaders(headers, p.internal), stillServed: () => downloadStillServed(p.lease.context),
+      })
+      return
     }
     let body
     let releaseBody = () => {}
@@ -232,13 +248,14 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       // A browser document from Nuxt gets the edge's security headers; Odoo's JSON,
       // reports and downloads do not, matching the shared guard (issue #480).
       if (!p.odoo) {
-        applyDocumentHeaders(headers, binding.commercialMode === 'saas' ? p.path : '')
+        applyDocumentHeaders(headers, p.path, { commercial: binding.commercialMode === 'saas' })
         if (p.headers['x-forwarded-proto'] !== 'https') delete headers['strict-transport-security']
       }
       res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.lease.release)
     })
     upstream.once('close', releaseBody)
-    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('dedicated_upstream_unavailable') })
+    // After the headers a failure also breaks the reply, and its pipe cuts the caller.
+    upstream.on('error', () => { if (!res.headersSent) { res.writeHead(502); res.end('dedicated_upstream_unavailable') } })
     destroyUpstreamWhenCallerCloses(res, upstream, p.internal)
     if (body !== null) upstream.end(body); else req.pipe(upstream)
   })

@@ -14,6 +14,12 @@ from odoo.addons.liwan_hr.serializers.payroll.compensation import (
     dump_compensation,
     parse_compensation,
 )
+from odoo.addons.liwan_hr.serializers.payroll.revision import (
+    require_revision,
+    split_revision,
+)
+
+COMPENSATION_CONFLICT = 'the compensation of this employee changed; reload before saving'
 
 
 class HrPayrollCompensationController(http.Controller):
@@ -41,10 +47,13 @@ class HrPayrollCompensationController(http.Controller):
     @requires_capability('hr.payroll.manage')
     def put_compensation(self, employee_id, **payload):
         employee = payroll_employee(employee_id)
+        revision, payload = split_revision(payload, minimum=0)
         vals = parse_compensation(payload)
         if vals['bank_id'] and not request.env['res.bank'].search_count([('id', '=', vals['bank_id'])]):
             raise ApiError(422, 'invalid', 'bank_id does not reference a bank', field='bank_id')
         record = request.env['liwan.hr.compensation'].search([('employee_id', '=', employee.id)], limit=1)
+        record._liwan_lock()
+        require_revision(record, revision, COMPENSATION_CONFLICT)
         Audit = request.env['liwan.hr.audit.event']
         before = Audit._liwan_policy_snapshot(record)
         with unique_conflict('a compensation record was created for this employee at the same time'):

@@ -1,4 +1,5 @@
 {
   "cancellation_policy": "manager_approval",
+  "approval_mode": "manager_then_hr",
   "revision": 0
 }

@@ -16,6 +16,11 @@ class ProjectTaskTransitions(models.Model):
             self.env.user, 'pmo.tasks.approve', record=self,
         )
 
+    def _liwan_can_decide_state(self):
+        """Whether the approve / request-changes states are the caller's to set: vendor support holds the capability but decides none."""
+        self.ensure_one()
+        return self._liwan_can_approve() and self.env['liwan.access.service']._liwan_may_decide()
+
     def _liwan_allowed_transitions(self):
         self.ensure_one()
         api_to_state = {
@@ -30,7 +35,7 @@ class ProjectTaskTransitions(models.Model):
         current = state_to_api.get(self.state)
         allowed = []
         can_write = self._liwan_can_write()
-        can_approve = self._liwan_can_approve()
+        can_approve = self._liwan_can_decide_state()
         required = self._liwan_completion_required()
         for api_state, odoo_state in api_to_state.items():
             if api_state == current:

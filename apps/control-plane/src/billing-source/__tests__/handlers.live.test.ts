@@ -8,7 +8,7 @@ import { createApp } from '../../http.js'
 import { LIWAN_EVENTS_PATH } from '../../events/receiver.js'
 import { fixture, FIXTURE_SECRET, signatureHeader, type EventFixture } from '../../events/__tests__/fixtures.js'
 import { billingSourceHandlers } from '../handlers.js'
-import { MAPPING, seedTenant } from './support.js'
+import { MAPPING, NO_PRODUCTS, seedTenant } from './support.js'
 
 const suite = url ? describe : describe.skip
 const FIXTURE_SUBSCRIPTION = 41
@@ -17,13 +17,13 @@ suite('billing source: event handlers', () => {
   const pool = new Pool({ connectionString: url })
   const baseConfig = { installationId: 'vendor-scratch', key, inventoryPath: '', repositoryRoot: '/nonexistent', python: 'python3', stateDir: '/nonexistent-state' }
   const config = { ...baseConfig, liwanEvents: { secret: FIXTURE_SECRET, sourceUrl: 'https://liwan.example.com' },
-    billingSource: { sourceUrl: 'https://liwan.example.com', mapping: MAPPING, pullIntervalMs: 300_000, alertAfterMs: 1_800_000 } } as unknown as Config
+    billingSource: { sourceUrl: 'https://liwan.example.com', mapping: MAPPING, pullIntervalMs: 300_000, alertAfterMs: 1_800_000, invoicesFrom: new Date('2027-01-01T00:00:00Z') } } as unknown as Config
   const servers: Array<{ close: (done: () => void) => void }> = []
   let clock = 0
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' }, NO_PRODUCTS)
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE received_events')

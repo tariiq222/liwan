@@ -4,8 +4,8 @@
 An agent answers the tickets their visibility policy shows, a supervisor also dispatches and closes
 them, and a manager owns the settings. Every employee may open a request of their own and follow it
 (``helpdesk.requests.create`` and ``helpdesk.requests.read``), which is the self-service half of an
-internal helpdesk. The vendor support identity never reaches a tenant's tickets, exactly as it never
-reaches CRM opportunities: the application grants the support role no key.
+internal helpdesk. The vendor support account administers the application with every key while the tenant
+keeps support access on, and is never one of the desk's people: no assignee, team member or leader.
 
 The catalog grows with the pull request that first uses a key; SLA, ratings, merging and reports add
 theirs when their routes exist.
@@ -66,6 +66,7 @@ class LiwanHelpdeskAccessService(models.AbstractModel):
             ('liwan_helpdesk.role_helpdesk_supervisor', SUPERVISOR_PERMISSIONS),
             ('liwan_helpdesk.role_helpdesk_manager', PERMISSIONS),
             ('liwan_core.role_employee', SELF_SERVICE_PERMISSIONS),
+            ('liwan_core.role_vendor_support', PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants

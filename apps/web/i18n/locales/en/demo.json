@@ -1,0 +1,30 @@
+{
+  "demo": {
+    "siteLink": "The demo page on the Liwan website",
+    "loginNotice": "This is a Liwan demo with sample data.",
+    "notice": {
+      "active": "Demo: {time} left. This is sample data and it is deleted when the time ends, so do not enter real data.",
+      "activeReadOnly": "@:demo.notice.active This application is shown for reading because its outside channel is not connected in a demo.",
+      "requestQuote": "Request a quote"
+    },
+    "enter": {
+      "title": "Entering the demo",
+      "entering": "Opening the demo",
+      "failed": "This link was already used or has run out.",
+      "unavailable": "The demo could not be opened right now. Ask to enter again from the demo page in a moment."
+    },
+    "quote": {
+      "title": "Request a quote",
+      "description": "The Liwan team will contact you about the offer.",
+      "message": "Your message (optional)",
+      "submit": "Send request",
+      "received": "We received your request. The Liwan team will contact you.",
+      "refused": "The request was not accepted from this page. Refresh the page and try again.",
+      "invalid": "The message was not accepted. Check it and try again.",
+      "support": {
+        "title": "The support account does not request a quote",
+        "description": "The quote request is sent by the person who owns the demo. The LiwanOS support account only views this page."
+      }
+    }
+  }
+}

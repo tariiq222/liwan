@@ -12,7 +12,7 @@ def dump_approval(record):
 def dump_approval_process(process, env):
     access = env['liwan.access.service']
     entitlement = env['liwan.entitlement.service']
-    can_manage = entitlement._liwan_feature_write('hr.enabled') and access._liwan_has_capability(env.user, 'hr.leave.config')
+    can_manage = entitlement._liwan_leave_writable() and access._liwan_has_capability(env.user, 'hr.leave.config')
     if not process:
         return {'process': None, 'href': None, 'can_manage': can_manage}
     steps = []

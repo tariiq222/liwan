@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
     from pbx_agent.cell_db import CellStore, RecordingConfigRow
     from pbx_agent.esl import EslClient
-    from pbx_agent.object_storage import RecordingObjectStore
+    from pbx_agent.object_storage import RecordingDeletions, RecordingObjectStore
     from pbx_agent.queue import EventQueue
     from pbx_agent.tenants import TenantConfig, TenantRegistry
 
@@ -329,22 +329,23 @@ def sweep_recordings(
     )
     deleted: list[str] = []
     failed: list[str] = []
-    for _mtime, call_id in expired:
-        if len(deleted) == limit:
-            break
-        if live_call(tenant_id, call_id) or (queue is not None and queue.has_pending_upload(tenant_id, call_id)):
-            continue
-        try:
-            if tenant.recording_storage is not None:
-                assert object_store is not None
-                removed = delete_tenant_recording(root, tenant, call_id, object_store=object_store, queue=None)
-            else:
-                removed = delete_recording(root, tenant_id, call_id)
-        except (ObjectStorageError, OSError):
-            failed.append(call_id)
-            continue
-        if removed:
-            deleted.append(call_id)
+    with contextlib.nullcontext() if object_store is None else object_store.deletions() as deletions:
+        for _mtime, call_id in expired:
+            if len(deleted) == limit:
+                break
+            if live_call(tenant_id, call_id) or (queue is not None and queue.has_pending_upload(tenant_id, call_id)):
+                continue
+            try:
+                if tenant.recording_storage is not None:
+                    assert deletions is not None
+                    removed = delete_tenant_recording(root, tenant, call_id, object_store=deletions, queue=None)
+                else:
+                    removed = delete_recording(root, tenant_id, call_id)
+            except (ObjectStorageError, OSError):
+                failed.append(call_id)
+                continue
+            if removed:
+                deleted.append(call_id)
     return deleted, failed[:limit]
 
 
@@ -353,7 +354,7 @@ def delete_tenant_recording(
     tenant: TenantConfig,
     call_id: str,
     *,
-    object_store: RecordingObjectStore,
+    object_store: RecordingDeletions,
     queue: EventQueue | None = None,
 ) -> bool:
     """Delete from the tenant's bucket (if configured), cancel any pending upload, and unlink local temp file."""

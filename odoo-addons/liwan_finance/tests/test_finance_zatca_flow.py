@@ -4,6 +4,7 @@ import json
 from unittest.mock import patch
 
 from freezegun import freeze_time
+from lxml import etree
 
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
@@ -26,6 +27,7 @@ from .zatca_common import (
 from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.serializers.zatca import (
+    MAX_LOCAL_TEXT,
     RETRY_SPACING_SECONDS,
     retry_allowed_at,
     zatca_document,
@@ -596,6 +598,249 @@ class TestFinanceZatcaAcceptedDocumentIsFinal(LiwanZatcaCase):
         body = self.api('GET', f'{self.INVOICES}/{invoice["id"]}').json()
         self.assertNotIn('reset_to_draft', body['allowed_actions'])
         self.assertNotIn('cancel', body['allowed_actions'])
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceZatcaChangedBuyer(LiwanZatcaCase):
+    """A document is sent only while its contact still belongs to the customer the invoice was booked on.
+
+    The refusal is in Arabic, the language of the UI, although the users and the company of the fixture keep English.
+    """
+
+    CLEARANCE = 'invoices/clearance/single'
+    OLD = 'Al Noor Company'
+    NEW = 'Al Fajr & <Sons> (Trading)'
+    MOVED = (
+        f'جهة اتصاله تتبع الآن {NEW}. تراجع عن ذلك وأعد الإرسال، أو أعده إلى مسودة إن أمكن واختر {OLD}، '
+        'وهو العميل المسجّل عليه، ثم احفظ ورحّل.'
+    )
+    MOVED_UNANSWERED = (
+        f'مسجّل على {OLD} لكن جهة اتصاله تتبع الآن {NEW}. لا يمكن إعادته إلى مسودة: تراجع عن تغيير جهة الاتصال ثم أعد الإرسال.'
+    )
+    NOTE = (
+        f'مسجّل على {NEW} لا على عميل الفاتورة التي يصحّحها. أعده إلى مسودة (ألغِ مدفوعاته أولًا إن وُجدت) واختر {OLD} '
+        'ثم احفظ ورحّل.'
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['res.lang']._activate_lang('ar_001')
+        cls.contact = cls.env['res.partner'].create({
+            'name': 'Sami Contact', 'parent_id': cls.b2b_buyer.id, 'type': 'contact', 'liwan_party': True,
+        })
+        # A name that is HTML and looks like a dumped response: it is stored as HTML and must reach the API whole.
+        cls.new_customer = cls.b2b_buyer.copy({'name': 'Al Fajr & <Sons> {Trading}', 'vat': '399999999700003'})
+        cls.new_customer.liwan_party = True
+
+    def setUp(self):
+        super().setUp()
+        self.onboarded_journal()
+        self.invoice = self.sale_invoice(self.contact)
+        self.move = self.env['account.move'].browse(self.invoice['id'])
+
+    def _move_contact(self, customer):
+        """Put the contact under ``customer`` behind the ORM: the gate is the last check, whatever a write of the contact
+        does to its documents."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            'UPDATE res_partner SET parent_id = %s, commercial_partner_id = %s WHERE id = %s',
+            [customer.id, customer.id, self.contact.id],
+        )
+        self.env.invalidate_all()
+
+    def _next_chain_index(self):
+        sequence = self.sale_journal.sudo().l10n_sa_chain_sequence_id
+        sequence.invalidate_recordset()
+        return sequence.number_next_actual
+
+    def _refused_message(self, move, action='submit'):
+        """Send ``move``, expect a blocked document without a network call or a chain index, and return its message."""
+        calls, next_index, kept_index = len(self.zatca.calls), self._next_chain_index(), move.l10n_sa_chain_index
+        if action == 'retry':
+            self.elapse_retry_spacing({'id': move.id})
+        result = self.submit({'id': move.id}, action)
+        self.assertEqual(result.status_code, 422, result.text)
+        self.assertRefused(result, 422, 'zatca_local_error')
+        submission = result.json()['details']['submission']
+        self.assertEqual((submission['state'], len(submission['errors'])), ('blocked', 1))
+        self.assertIsNone(submission['errors'][0]['code'])
+        self.assertEqual(len(self.zatca.calls), calls)
+        move.invalidate_recordset()
+        self.assertEqual((self._next_chain_index(), move.l10n_sa_chain_index), (next_index, kept_index))
+        document = zatca_document(move)
+        self.assertEqual((document.state, document.blocking_level), ('to_send', 'error'))
+        return submission['errors'][0]['message']
+
+    def _accepted(self, move, action='submit'):
+        if action == 'retry':
+            self.elapse_retry_spacing({'id': move.id})
+        result = self.submit({'id': move.id}, action)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['state'], 'accepted')
+
+    def _book_again(self, move, customer):
+        """What the advice says: back to draft, choose ``customer``, save and post."""
+        url = f'/api/v1/finance/invoices/{move.id}'
+        for method, route, body in (
+            ('POST', f'{url}/reset-to-draft', {}), ('PATCH', url, {'partner_id': customer.id}), ('POST', f'{url}/post', {}),
+        ):
+            answered = self.api(method, route, json=body)
+            self.assertEqual(answered.status_code, 200, answered.text)
+        move.invalidate_recordset()
+
+    def _posted_note(self, route, body):
+        created = self.api('POST', f'/api/v1/finance/invoices/{self.move.id}/{route}', json=body)
+        self.assertEqual(created.status_code, 201, created.text)
+        note = self.env['account.move'].browse(created.json()['id'])
+        note.l10n_sa_reason = 'BR-KSA-17-reason-1'
+        self.post_invoice(note.id)
+        note.invalidate_recordset()
+        return note
+
+    def _note_as_stock_books_it(self, route, body):
+        """A posted note without ``account.move._liwan_note_values`` of ``liwan_payments``, which addresses it to the customer
+        of its original: the gate is the last check, whatever the addons before it do."""
+        with patch.object(self.registry['account.move'], '_liwan_note_values', lambda _moves, vals: vals):
+            return self._posted_note(route, body)
+
+    def test_an_invoice_whose_contact_kept_its_customer_is_sent(self):
+        self.assertEqual(self.move.commercial_partner_id, self.b2b_buyer)
+        self._accepted(self.move)
+        self.assertEqual(self.zatca.endpoints()[-1], self.CLEARANCE)
+
+    def test_an_invoice_whose_contact_moved_is_blocked_until_its_customer_is_saved_again(self):
+        self._move_contact(self.new_customer)
+        self.assertEqual(self.move.commercial_partner_id, self.b2b_buyer)
+        self.assertEqual(self._refused_message(self.move), self.MOVED)
+        self.assertFalse(self.move.l10n_sa_chain_index)
+        self._book_again(self.move, self.b2b_buyer)
+        self._accepted(self.move)
+
+    def test_a_paid_invoice_cannot_return_to_draft_and_is_sent_once_the_contact_is_back(self):
+        paid = self.api('POST', '/api/v1/finance/payments', json=self.pay_body([self.invoice], payment_date=self.today()))
+        self.assertEqual(paid.status_code, 201, paid.text)
+        self._move_contact(self.new_customer)
+        self.assertEqual(self._refused_message(self.move), self.MOVED)
+        reset = self.api('POST', f'/api/v1/finance/invoices/{self.move.id}/reset-to-draft', json={})
+        self.assertRefused(reset, 422, 'has_payments')
+        self._move_contact(self.b2b_buyer)
+        self._accepted(self.move, 'retry')
+
+    def test_the_cron_refuses_the_moved_contact_without_marking_the_document_sent(self):
+        self._move_contact(self.new_customer)
+        calls, next_index = len(self.zatca.calls), self._next_chain_index()
+        with self.zatca.patched():
+            self.env['account.edi.document'].with_context(lang=None)._cron_process_documents_web_services(job_count=1)
+        document = zatca_document(self.move)
+        self.assertEqual((document.state, document.blocking_level), ('to_send', 'error'))
+        self.assertEqual((len(self.zatca.calls), self._next_chain_index()), (calls, next_index))
+        self.assertFalse(self.move.l10n_sa_chain_index)
+        submission = self.api('GET', f'/api/v1/finance/invoices/{self.move.id}/zatca').json()
+        self.assertEqual(submission['errors'], [{'code': None, 'message': self.MOVED}])
+
+    def test_an_unanswered_invoice_is_blocked_after_the_move_and_sent_once_the_contact_is_back(self):
+        self.zatca.answers[self.CLEARANCE] = unreachable
+        self.assertRefused(self.submit(self.invoice), 502, 'zatca_unavailable')
+        self.move.invalidate_recordset()
+        self.assertTrue(self.move.l10n_sa_chain_index)
+        self.zatca.answers.clear()
+        self._move_contact(self.new_customer)
+        self.assertEqual(self._refused_message(self.move, 'retry'), self.MOVED_UNANSWERED)
+        self._move_contact(self.b2b_buyer)
+        self._accepted(self.move, 'retry')
+
+    def test_a_note_booked_on_the_new_customer_of_the_contact_is_blocked_until_it_is_booked_on_the_original_one(self):
+        self._accepted(self.move)
+        for route, body in (('credit-note', {}), ('debit-note', {'copy_lines': True})):
+            with self.subTest(route):
+                self._move_contact(self.new_customer)
+                note = self._note_as_stock_books_it(route, body)
+                self.assertEqual(
+                    note.commercial_partner_id, self.new_customer,
+                    'Stock now books a note on the customer of the document it corrects: remove the check of the original in '
+                    '_liwan_buyer_error (models/zatca_runtime.py) and its entry in docs/odoo-update-assessment.md, section 9.',
+                )
+                self.assertEqual(self._refused_message(note), self.NOTE)
+                # Undoing the change of the contact books nothing again: the note still names the customer to choose.
+                self._move_contact(self.b2b_buyer)
+                self.assertEqual(self._refused_message(note, 'retry'), self.NOTE)
+                self._book_again(note, self.b2b_buyer)
+                self._accepted(note)
+
+    def test_a_note_of_an_invoice_whose_customer_joined_a_company_goes_to_that_company(self):
+        """Stock re-books the items of the invoice on the company its customer joined and leaves its header on the customer."""
+        self._accepted(self.move)
+        self.new_customer.vat = self.b2b_buyer.vat  # stock joins only parties of one VAT number
+        # Data written before the refusal of a customer with documents may hold it.
+        with patch.object(self.registry['res.partner'], '_liwan_owns_documents', lambda _self: False):
+            self.b2b_buyer.write({'is_company': False, 'parent_id': self.new_customer.id})
+        self.assertEqual((self.move.commercial_partner_id, self.move.line_ids.partner_id), (self.b2b_buyer, self.new_customer))
+        for route, body in (('credit-note', {}), ('debit-note', {'copy_lines': True})):
+            with self.subTest(route):
+                note = self._posted_note(route, body)
+                self.assertEqual(note.commercial_partner_id, self.new_customer)
+                self._accepted(note)
+        third = self.new_customer.copy({'name': 'Third Company', 'liwan_party': True})
+        self._move_contact(third)
+        wrong = self._note_as_stock_books_it('credit-note', {})
+        self.assertEqual(wrong.commercial_partner_id, third)
+        self.assertEqual(self._refused_message(wrong), self.NOTE.replace(self.NEW, third.name).replace(self.OLD, self.NEW))
+        self._book_again(wrong, self.new_customer)
+        self._accepted(wrong)
+
+    def test_an_ordinary_note_is_sent(self):
+        self._accepted(self.move)
+        for route, body in (('credit-note', {}), ('debit-note', {'copy_lines': True})):
+            with self.subTest(route):
+                self._accepted(self._posted_note(route, body))
+
+    def test_an_unanswered_note_is_sent_again_after_its_original_was_booked_on_another_customer(self):
+        note = self._posted_note('credit-note', {})
+        self.zatca.answers[self.CLEARANCE] = unreachable
+        self.assertRefused(self.submit({'id': note.id}), 502, 'zatca_unavailable')
+        note.invalidate_recordset()
+        self.assertTrue(note.l10n_sa_chain_index)
+        self.zatca.answers.clear()
+        self._book_again(self.move, self.new_customer)
+        self.assertEqual((self.move.commercial_partner_id, note.commercial_partner_id), (self.new_customer, self.b2b_buyer))
+        self._accepted(note, 'retry')
+
+    def test_every_refusal_fits_the_api_text_with_long_names_and_is_in_english_without_arabic(self):
+        note = self._posted_note('credit-note', {})
+        self.b2b_buyer.name, self.new_customer.name = 'A' * 120, 'B' * 120
+        self._move_contact(self.new_customer)
+        wrong_note = self._note_as_stock_books_it('credit-note', {})
+        old, new = 'A' * 35 + '…', 'B' * 35 + '…'
+        english = {
+            (self.move, 0): f'Its contact is now under {new}. Undo that change and send again, or, if it can return to draft, '
+                            f'choose {old} as booked, save and post.',
+            (note, 7): f'Booked for {old} but its contact is now under {new}. '
+                       'It cannot return to draft: undo the change of the contact, then send again.',
+            (wrong_note, 0): f'Booked for {new}, not the customer of the invoice it corrects. '
+                             f'Reset it to draft (cancel any payment first), choose {old}, save and post.',
+        }
+        for (move, chain_index), text in english.items():
+            with self.subTest(text):
+                move.l10n_sa_chain_index = chain_index
+                arabic = self._refused_message(move, 'retry')
+                self.assertTrue(old in arabic and new in arabic, arabic)
+                # The serializer cuts at the limit: a text that ends its sentence was not cut.
+                self.assertTrue(arabic.endswith('.') and len(arabic) <= MAX_LOCAL_TEXT, arabic)
+                with patch('odoo.addons.liwan_finance.models.zatca_runtime.DEFAULT_LANG', 'fr_FR'):
+                    self.assertEqual(self._refused_message(move, 'retry'), text)
+
+    def test_stock_still_names_the_present_customer_of_the_contact_to_zatca(self):
+        self._move_contact(self.new_customer)
+        xml = self.env.ref('l10n_sa_edi.edi_sa_zatca')._l10n_sa_generate_zatca_template(self.move)
+        names = etree.fromstring(xml).xpath(
+            '//*[local-name()="AccountingCustomerParty"]//*[local-name()="PartyLegalEntity"]/*[local-name()="RegistrationName"]/text()',
+        )
+        self.assertEqual(
+            names, [self.new_customer.name],
+            'Stock now names the booked customer: remove the check of the present customer in _liwan_buyer_error '
+            '(models/zatca_runtime.py), its texts and tests, and its entry in docs/odoo-update-assessment.md, section 9.',
+        )
 
 
 @tagged('post_install', '-at_install', 'liwan')

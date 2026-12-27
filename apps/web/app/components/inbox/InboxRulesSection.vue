@@ -14,6 +14,8 @@ const emit = defineEmits<{ clearTest: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
+const { can } = useAccess()
+const manage = computed(() => can('inbox.automation.manage'))
 const { data, isLoading, error, refetch } = useInboxRules()
 const { mutate: reorder, isPending: reordering } = useReorderInboxRules()
 const { mutate: patch, isPending: patching } = useSaveInboxRule()
@@ -78,7 +80,7 @@ const replyPreview = (content: InboxAutoContent) => ruleReplyPreview(content)
         data-testid="inbox-rule-clear-test"
         @click="emit('clearTest')"
       />
-      <UButton to="/inbox/rules/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.automation.rules.add')" data-testid="inbox-rule-add" />
+      <UButton v-if="manage" to="/inbox/rules/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.automation.rules.add')" data-testid="inbox-rule-add" />
     </template>
 
     <SharedLoadingSkeleton v-if="isLoading" class="m-4" />
@@ -116,7 +118,7 @@ const replyPreview = (content: InboxAutoContent) => ruleReplyPreview(content)
               </span>
               <p class="min-w-0 truncate text-sm font-semibold text-highlighted">{{ t('inbox.automation.flow.hoursTitle') }}</p>
             </div>
-            <UButton to="/settings/apps/inbox/working-hours" color="neutral" variant="ghost" size="xs" icon="i-lucide-settings-2" :label="t('inbox.automation.flow.editHours')" />
+            <UButton v-if="manage" to="/settings/apps/inbox/working-hours" color="neutral" variant="ghost" size="xs" icon="i-lucide-settings-2" :label="t('inbox.automation.flow.editHours')" />
           </div>
           <div class="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
             <span
@@ -210,11 +212,13 @@ const replyPreview = (content: InboxAutoContent) => ruleReplyPreview(content)
                   <SharedStatusBadge v-else-if="!rule.active" size="sm" tone="neutral" :label="t('inbox.automation.flow.paused')" />
                 </div>
                 <div class="flex shrink-0 items-center gap-1">
-                  <USwitch :model-value="rule.active" :aria-label="t('inbox.automation.rules.toggle', { name: rule.name })" :disabled="locked" @update:model-value="toggle(rule, $event)" />
-                  <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-arrow-up" :disabled="locked || index === 0" :aria-label="t('inbox.automation.rules.moveUp', { name: rule.name })" :data-testid="`inbox-rule-up-${rule.id}`" @click="move(rule, -1)" />
-                  <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-arrow-down" :disabled="locked || index === items.length - 1" :aria-label="t('inbox.automation.rules.moveDown', { name: rule.name })" :data-testid="`inbox-rule-down-${rule.id}`" @click="move(rule, 1)" />
-                  <UButton :to="`/inbox/rules/${rule.id}`" color="neutral" variant="ghost" square icon="i-lucide-pencil" :aria-label="t('app.edit')" />
-                  <UButton type="button" color="error" variant="ghost" square icon="i-lucide-trash-2" :disabled="locked" :aria-label="t('inbox.settings.remove', { name: rule.name })" :data-testid="`inbox-rule-delete-${rule.id}`" @click="deleting = rule" />
+                  <USwitch :model-value="rule.active" :aria-label="t('inbox.automation.rules.toggle', { name: rule.name })" :disabled="locked || !manage" @update:model-value="toggle(rule, $event)" />
+                  <template v-if="manage">
+                    <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-arrow-up" :disabled="locked || index === 0" :aria-label="t('inbox.automation.rules.moveUp', { name: rule.name })" :data-testid="`inbox-rule-up-${rule.id}`" @click="move(rule, -1)" />
+                    <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-arrow-down" :disabled="locked || index === items.length - 1" :aria-label="t('inbox.automation.rules.moveDown', { name: rule.name })" :data-testid="`inbox-rule-down-${rule.id}`" @click="move(rule, 1)" />
+                    <UButton :to="`/inbox/rules/${rule.id}`" color="neutral" variant="ghost" square icon="i-lucide-pencil" :aria-label="t('app.edit')" />
+                    <UButton type="button" color="error" variant="ghost" square icon="i-lucide-trash-2" :disabled="locked" :aria-label="t('inbox.settings.remove', { name: rule.name })" :data-testid="`inbox-rule-delete-${rule.id}`" @click="deleting = rule" />
+                  </template>
                 </div>
               </div>
 
@@ -375,7 +379,7 @@ const replyPreview = (content: InboxAutoContent) => ruleReplyPreview(content)
               <p class="text-xs text-muted">{{ t('inbox.automation.flow.endHint') }}</p>
             </div>
           </div>
-          <UButton to="/inbox/rules/new" color="neutral" variant="outline" size="sm" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.automation.rules.add')" />
+          <UButton v-if="manage" to="/inbox/rules/new" color="neutral" variant="outline" size="sm" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.automation.rules.add')" />
         </div>
       </div>
     </div>

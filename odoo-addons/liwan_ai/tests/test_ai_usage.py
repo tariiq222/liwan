@@ -274,6 +274,7 @@ class TestAiUsage(AiProbe, LiwanApiCase):
         self.assertEqual(self.Usage.search_count([]), 1)
 
     def test_ai_disabled_still_records_the_call_of_a_started_run(self):
+        self._set_feature('ai.knowledge', False)
         self._set_feature('ai.enabled', False)
         self.assertEqual(self._post(ITEM).status_code, 200)
         self.assertEqual(self.Usage.search_count([]), 1)

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { setup, client, money, monthly } from './commercial-helpers.js'
 import { seedAttempt, seedCustomer, seedInvoice } from './analytics-fixtures.js'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { getAnalytics } from '../commercial/analytics.js'
+import { grantPermanentEntitlement } from '../entitlements/manual.js'
 import { bookAt, monthEnds, periodBounds, previousPeriod, recurringOf, riyadhDay, settleTrials, toTimelines, type AppliedOrder } from '../commercial/analytics-model.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -238,6 +239,41 @@ suite('live PostgreSQL vendor analytics', () => {
         VALUES($1,$2,'2026-10-02','2026-10-08T09:00:00Z','refund','pending')`, [paid.subscription_id, revision])
       const after = await getAnalytics(solo, period, now)
       expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr))
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('keeps a trial an operator ended by a grant out of the book, and a paying tenant granted by hand in it', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      // The grant's own transaction runs inside this one, so nothing of the test stays.
+      const nested = { query: solo.query.bind(solo), connect: async () => ({ release() {}, query: (sql: string, params?: unknown[]) =>
+        solo.query(({ BEGIN: 'SAVEPOINT granting', COMMIT: 'RELEASE SAVEPOINT granting', ROLLBACK: 'ROLLBACK TO SAVEPOINT granting' } as Record<string, string>)[sql] ?? sql, params) }) as unknown as PoolClient } as unknown as Pool
+      const grant = async (tenant: string) => {
+        const slug = `t${tenant.replaceAll('-', '').slice(0, 20)}`
+        // A tenant with an enabled shared route is on the shared runtime; the fixture seeds a dedicated one.
+        await solo.query("UPDATE tenants SET hosting_model='shared_managed' WHERE id=$1", [tenant])
+        await solo.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$2,$2,true,1)', [tenant, slug, `${slug}.example.test`])
+        return grantPermanentEntitlement(nested, { tenantId: tenant, apps: 'all', replaces: 'billing', actor: 'cli:alice', reason: 'opened by hand', dryRun: false })
+      }
+      const book = async () => {
+        const { current, previous, trend, snapshot } = await getAnalytics(solo, period, now)
+        return { revenue: [current.revenue, previous.revenue], customers: [current.customers, previous.customers], trend, plans: snapshot.plans, renewals: snapshot.renewals }
+      }
+      const empty = await book()
+      const trial = await seedCustomer(solo, { name: 'N on trial', state: 'trialing', trial_ends_at: '2026-10-29T09:00:00Z', renewal_at: '2026-10-29', steps: [
+        { at: '2026-10-12T09:00:00Z', plan_revision_id: p1, base_minor: 7000, payment_state: 'not_required' }] })
+      expect(await book()).toEqual(empty)
+      expect(await grant(trial.tenant_id!)).toMatchObject({ outcome: 'granted', endedTrial: new Date('2026-10-29T09:00:00Z') })
+      expect((await solo.query('SELECT state FROM subscriptions WHERE id=$1', [trial.subscription_id])).rows[0].state).toBe('active')
+      expect(await book()).toEqual(empty)
+
+      const paying = await seedCustomer(solo, { name: 'O paying', state: 'active', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 5000 }] })
+      const booked = await book()
+      expect(minor(booked.revenue[0]!.mrr) - minor(empty.revenue[0]!.mrr)).toBe(5000)
+      expect(await grant(paying.tenant_id!)).toMatchObject({ outcome: 'granted', endedTrial: null })
+      expect(await book()).toEqual(booked)
       await solo.query('ROLLBACK')
     } finally { await solo.end() }
   })

@@ -12,14 +12,16 @@ from odoo import api, models
 from . import gate
 from .access_service import READ
 from .errors import conflict, invalid
-from .periods import CYCLES
+from .integration_registry import EVENT_CREATED
+from .periods import CYCLE_MONTHS, CYCLES, next_period
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
-from .subscription_billing import MISMATCH
+from .subscription_timers import SETTLE_FREE
+from .subscription_workspace import clean_workspace_slug
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
-# What the administrator's name and login say about a person: kept out of the append-only log.
-PERSONAL_FIELDS = ('admin_name', 'admin_login')
+# What may name a person or the customer (an address often is the company's name): kept out of the append-only log.
+PERSONAL_FIELDS = ('admin_name', 'admin_login', 'workspace_slug')
 
 
 def _shown(value):
@@ -93,7 +95,7 @@ class LiwanSubscriptionActions(models.Model):
     def _liwan_create_subscription(self, values):
         """A new founding subscription. ``values``: ``customer_id``, ``lines`` (``product_id`` of the product service,
         ``quantity``, optional ``unit_price`` and ``free_until``), ``admin_name``, ``admin_login``, and optionally
-        ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
+        ``workspace_slug``, ``cycle``, ``founding_ends_on``, ``external_ref``, ``user_id``. The customer must be a commercial party the caller
         can pick; the first billing day is not before today; with the setting on, a customer has one live subscription."""
         customers = self.env['liwan.customers.service']
         customers._liwan_require_pick()
@@ -123,31 +125,42 @@ class LiwanSubscriptionActions(models.Model):
         external_ref = clean_text(values.get('external_ref'), 'external_ref', REF_MAX)
         self._liwan_check_external_ref(external_ref, company)
         lines = self._liwan_line_values(values['lines'], partner, company)
-        seller = self._liwan_seller(values.get('user_id'), company)
+        seller = self._liwan_seller(values.get('user_id'), company, partner=partner)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
-            'user_id': seller.id, 'external_ref': external_ref,
-            'admin_name': clean_text(values.get('admin_name'), 'admin_name', NAME_MAX, required=True),
-            'admin_login': clean_login(values.get('admin_login')),
+            'user_id': seller.id, 'external_ref': external_ref, **self._liwan_clean_workspace_terms(values),
             'cycle': cycle, 'founding_ends_on': founding_ends_on,
         })
         with gate.opened('liwan.subscription.line'):
             self.env['liwan.subscription.line'].create([
                 {'subscription_id': subscription.id, 'product_id': variant.id, **line} for variant, line in lines
             ])
+        subscription._liwan_emit_revision(EVENT_CREATED)
         subscription._liwan_log('created', 'seller')
         return subscription
 
     @api.model
-    def _liwan_seller(self, user_id, company):
-        """The salesperson: the caller, or the internal user ``user_id`` names when they belong to ``company`` and read
-        its subscriptions (422 on ``user_id`` otherwise)."""
-        if user_id is None:
-            return self.env.user
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1)
-        if not user or not self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
-            invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
-        return user
+    def _liwan_valid_seller(self, user_id, company):
+        """The internal user ``user_id`` names when they belong to ``company`` and read its subscriptions, else empty."""
+        user = self.env['res.users'].search(
+            [('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1,
+        )
+        if user and self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
+            return user
+        return self.env['res.users']
+
+    @api.model
+    def _liwan_seller(self, user_id, company, partner=None):
+        """The salesperson: when ``user_id`` is given, that internal user in ``company`` who reads its subscriptions
+        (422 on ``user_id`` otherwise); when omitted, the customer's responsible user if they pass the same rule,
+        otherwise the caller."""
+        if user_id is not None:
+            user = self._liwan_valid_seller(user_id, company)
+            if not user:
+                invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
+            return user
+        responsible = self._liwan_valid_seller(partner.user_id.id, company) if partner and partner.user_id else None
+        return responsible or self.env.user
 
     # ---- the state ----
 
@@ -202,37 +215,75 @@ class LiwanSubscriptionActions(models.Model):
         self._liwan_log('renewal', 'seller', reason, detail='resumed')
         return self
 
-    def _liwan_manual_settle(self, reason, mode):
+    def _liwan_settle_answer(self, today, step=None):
+        """What a manual settlement on ``today`` meets once the due timer ``step`` is performed: ``(refusals, period)``.
+        ``refusals`` holds the ``(reason, message)`` that refuses ``activate`` and ``cover``, None for the one that is
+        accepted; ``period`` is the ``(start, end)`` that one covers, None when both are refused. The one judge of the
+        two actions and of the detail. A pure read."""
+        self.ensure_one()
+        status, overdue = self._liwan_state_after(step, today)
+        activate = cover = blocked = None
+        if status == 'founding' and today < self.founding_ends_on:
+            activate = ('founding_not_ended', 'the founding period has not ended')
+        elif status not in ('founding', 'suspended'):
+            activate = ('not_activatable', 'only a founding or suspended subscription is activated')
+        if status != 'active':
+            cover = ('not_active', 'only an active subscription is covered')
+        elif not overdue:
+            cover = ('nothing_due', 'no payment is overdue')
+        if activate and cover:
+            return {'activate': activate, 'cover': cover}, None
+        charge = self._liwan_unsettled_charge()
+        expected = self._liwan_expected_period(strict=False)
+        if step == SETTLE_FREE:
+            # Overdue still, so the free period kept its past dates: the one after it is due.
+            charge = charge.browse()
+            expected = next_period(self.anchor_date or self.founding_ends_on, CYCLE_MONTHS[self.cycle], expected[1])
+        if expected is None or (charge.invoice_id and (charge.period_start, charge.period_end) != expected):
+            blocked = ('period_mismatch', 'the due charge is not the period after the coverage')
+        elif not charge.invoice_id and not self._liwan_due_charge(today):
+            blocked = ('nothing_due', 'no payment is due')
+        period = None if blocked else self._liwan_covered_period(charge, *expected, today, status == 'suspended')[:2]
+        return {'activate': activate or blocked, 'cover': cover or blocked}, period
+
+    def _liwan_offered_period(self):
+        """The period a manual settlement asked for now would cover, for the reader to name in the request; None when both
+        actions would be refused. The action first performs the due timer step, so that step already counts."""
+        self.ensure_one()
+        today = self._liwan_today(self.company_id)
+        return self._liwan_settle_answer(today, self._liwan_timer_decision(today))[1]
+
+    def _liwan_manual_settle(self, reason, mode, period_start, period_end):
         """Settle the due period by hand. ``activate``: a founding subscription after its first billing day, or a
-        suspended one, becomes active; ``cover``: an active subscription whose payment is overdue is covered."""
+        suspended one, becomes active; ``cover``: an active subscription whose payment is overdue is covered.
+        ``period_start`` and ``period_end`` name the period the caller means: 409 ``period_changed`` when the settlement
+        would cover another one, so a repeated or stale request never settles an unnamed period. The ``details`` of every
+        409 name the requested period and the one a settlement would cover now (both days None when there is none)."""
         reason = clean_reason(reason)
         self._liwan_begin()
         today = self._liwan_today(self.company_id)
-        if mode == 'activate':
-            if self.status == 'founding' and today < self.founding_ends_on:
-                conflict('founding_not_ended', 'the founding period has not ended')
-            if self.status not in ('founding', 'suspended'):
-                conflict('not_activatable', 'only a founding or suspended subscription is activated')
-        else:
-            if self.status != 'active':
-                conflict('not_active', 'only an active subscription is covered')
-            if not self._liwan_is_overdue(today):
-                conflict('nothing_due', 'no payment is overdue')
+        refusals, period = self._liwan_settle_answer(today)
+        refused = refusals[mode]
+        if not refused and period != (period_start, period_end):
+            refused = ('period_changed', 'the settlement would cover another period than the one the request names')
+        if refused:
+            start, end = period or (None, None)
+            conflict(
+                *refused, requested_period_start=period_start.isoformat(), requested_period_end=period_end.isoformat(),
+                period_start=start and start.isoformat(), period_end=end and end.isoformat(),
+            )
         charge = self._liwan_unsettled_charge()
         if not charge.invoice_id:
             # No live invoice: the charge row, if a voided invoice left one, is rebuilt from today's lines and period.
-            due = self._liwan_due_charge(today)
-            if not due:
-                conflict('nothing_due', 'no payment is due')
-            charge = self._liwan_new_charge(due)
-        if self._liwan_settle_charge(charge, 'manual', 'seller', reason) == MISMATCH:
-            conflict('period_mismatch', 'the charge is not the period after the coverage')
+            charge = self._liwan_new_charge(self._liwan_due_charge(today))
+        self._liwan_settle_charge(charge, 'manual', 'seller', reason, today)
         return self
 
     # ---- the content ----
 
     def _liwan_edit(self, values, reason):
-        """Change the administrator, the external reference or the salesperson. Never the customer."""
+        """Change the administrator, the chosen address, the external reference or the salesperson. Never the customer. A login
+        sent back as it is stored is no change, so one from before the email rule does not stop the others."""
         reason = clean_reason(reason)
         self._liwan_begin()
         if self.status == 'ended':
@@ -242,8 +293,10 @@ class LiwanSubscriptionActions(models.Model):
         vals = {}
         if 'admin_name' in values:
             vals['admin_name'] = clean_text(values['admin_name'], 'admin_name', NAME_MAX, required=True)
-        if 'admin_login' in values:
+        if 'admin_login' in values and (values['admin_login'] or '').strip() != self.admin_login:
             vals['admin_login'] = clean_login(values['admin_login'])
+        if 'workspace_slug' in values:
+            vals['workspace_slug'] = clean_workspace_slug(values['workspace_slug'])
         if 'external_ref' in values:
             vals['external_ref'] = clean_text(values['external_ref'], 'external_ref', REF_MAX)
             self._liwan_check_external_ref(vals['external_ref'], self.company_id, exclude=self)

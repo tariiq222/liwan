@@ -53,9 +53,16 @@ through it) and `liwan_integrations_sa` (the integration keys; see "Product inta
 
 The three roles are `liwan_helpdesk.role_helpdesk_agent` (`helpdesk_agent`), `role_helpdesk_supervisor`
 (`helpdesk_supervisor`) and `role_helpdesk_manager` (`helpdesk_manager`). The self-service half is granted to
-the built-in `liwan_core.role_employee`: every employee reads and answers the requests they opened. The
-vendor support identity (`liwan_core.group_vendor_support`) never reaches a tenant's tickets:
-this application grants it no key.
+the built-in `liwan_core.role_employee`: every employee reads and answers the requests they opened.
+
+The vendor support account (`liwan_core.group_vendor_support`) holds every key while the tenant keeps support access
+on: it changes the settings and reads and corrects the tickets. The visibility policy, the members, leader and
+archiving of a team, and another default team, intake team or request type team wait for the tenant's switch
+(`_liwan_approval_fields`, the approval fence of `liwan_core`); naming the first of those teams is setup. It never gets the
+customer's link of a ticket (`portal_link` is null), and it is never one of the desk's people
+(`liwan.helpdesk.service._liwan_staff`): naming it as an assignee, a team member or a leader answers 422, a ticket it
+opens waits unassigned, and it receives no notice. Its reply is not the ticket's first response.
+The upgrade to `19.0.1.5.0` takes it out of the teams, tickets and followers that already name it.
 
 Dependencies between keys follow what the operation needs: a write reads first, close and merge need read
 and write, `helpdesk.requests.create` needs `helpdesk.requests.read`, and settings manage needs settings
@@ -93,11 +100,11 @@ the four values of the one `POST /api/v1/helpdesk/tickets/{id}/{action}` route (
 | `POST /api/v1/helpdesk/tickets/{id}/{assign,stage,close,reopen}` | `helpdesk.tickets.assign`, `.write`, `.close`, `.close` |
 | `POST /api/v1/helpdesk/tickets/{id}/merge` | `helpdesk.tickets.merge` (needs `helpdesk.merge`) |
 | `GET`, `POST /api/v1/helpdesk/tickets/{id}/messages` | read or requests read; an internal note needs the write capability |
-| `GET`, `POST /api/v1/helpdesk/tickets/{id}/attachments` | read or requests read (a requester lists the visible files only); an upload needs the write or requests-create capability, and a closed ticket refuses it with 422 `invalid` |
+| `GET`, `POST /api/v1/helpdesk/tickets/{id}/attachments` | read or requests read (a requester lists the visible files only); an upload needs the write or requests-create capability in the ticket's company, a caller without the write one must also be the ticket's requester (403 `forbidden` otherwise), and a closed ticket refuses it with 422 `invalid` |
 | `DELETE .../attachments/{attachment_id}` | read or requests read for the lookup, then `helpdesk.tickets.write` |
 | `GET .../attachments/{attachment_id}/download` (`type='http'`) | read or requests read; a requester gets a 404 for a file only internal messages carry |
 | `GET`, `PATCH /api/v1/helpdesk/settings` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
-| `GET /api/v1/helpdesk/reference`, `/summary` | read or requests read |
+| `GET /api/v1/helpdesk/reference`, `/summary` | read or requests read; `/reference?ticket_id=` answers for that ticket's company and team, and 404 for a ticket the caller does not see |
 | `GET /api/v1/helpdesk/settings/resources` | `helpdesk.settings.read` |
 | `POST /api/v1/helpdesk/settings/teams` (and `/stages`, `/categories`, `/tags`, `/channels`, `/types`) | `helpdesk.settings.manage` |
 | `GET`, `POST /api/v1/helpdesk/sla` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
@@ -121,7 +128,9 @@ The list envelopes are `{items, total}` for `GET /tickets`, `GET /tickets/{id}/m
 `GET /tickets/{id}/attachments`; the two `POST` routes of a ticket's thread and attachments answer `{items}`
 alone. `GET /sla` answers `{items, targets}` (the two label keys `first_response` and `resolution`), `/reference`
 answers the six named lists (teams, stages, categories, types, channels, tags) and `/summary` the four open
-counters (`open`, `unassigned`, `mine`, `overdue`). Ticket priorities travel as names (`low`…`urgent`) while the
+counters (`open`, `unassigned`, `mine`, `overdue`). `/reference` serves the session company; with the optional
+`ticket_id` it serves the company that owns the ticket, keeps only the stages the ticket's team may use and fills
+`types` when the caller holds `helpdesk.tickets.read` in that company. Ticket priorities travel as names (`low`…`urgent`) while the
 engine stores `0`…`3`; references travel as `{id, name}` and the requester as `{kind, name, id?}` where kind is
 `employee`, `customer` or `guest`. A subject is at most 200 characters, a description 20000 and a comment
 5000. Unknown fields, an unknown filter value or a value a screen cannot express answer 422 `invalid`; a
@@ -174,12 +183,17 @@ without a session: `POST /api/v1/integration/helpdesk/tickets`. The key is the w
   the intake does not need either), `next_step` the request type's text in English when the first tag of
   `Accept-Language` is `en` (or `en-*`), else Arabic.
 - **Refusals.** A wrong, disabled or rotated key, the application off, an archived intake or one of another company,
-  and a key whose customer is archived are the same 404 as every integration refusal. Validation runs after those.
+  and a key whose customer is archived, moved to another
+  company or no longer registered are the same 404 as every integration refusal. Validation runs after those.
 - **Machine identity access** (`security/`): it creates tickets and SLA rows and reads back only the tickets it created
   (record rule on `create_uid`), reads the intake, request type, settings, team, category, stage, SLA policy, the
-  ticket sequence code (the company's and the engine's company-less one, so a number is never `/`) and the contacts of
-  its company, and has no write or delete on anything. No `sudo()`.
-  `liwan_integrations_sa`'s key managers read the intake list to bind a key.
+  ticket sequence code (the company's and the engine's company-less one, so a number is never `/`), and has no write or
+  delete on anything. Of the contacts it reads one: the customer its key names, while it is an active registered
+  customer (`liwan_customers`) of the key's company or a shared one. No other contact of the same company is found.
+  No `sudo()`.
+  `liwan_integrations_sa`'s key managers read the intake list to bind a key, and choose its customer from that same set.
+  One rule decides it, `_liwan_key_customer_domain`: for the list, the create route, the key's own constraint and every
+  request. The record rule `rule_res_partner_helpdesk_key_binding` states the same set, and a test compares the two.
 
 Tenants shape it through `GET`, `POST /api/v1/helpdesk/intakes` and `PATCH .../intakes/{id}` (`enabled` false disables an
 intake; there is no delete) and `GET /api/v1/helpdesk/request-types`, `PATCH .../request-types/{code}` (always the five
@@ -328,11 +342,14 @@ with the explicit field list of `models/tenant_export.py` and `helpdesk_settings
 `liwan.helpdesk.settings`. Neither filters rows; the chatter is not exported.
 
 `liwan.customers.privacy.hooks` gains `helpdesk_tickets`: it declares the coverage (`helpdesk.ticket`,
-`partner_id in partners`), and both the subject export and the erase read the tickets only through a helper that
-answers an empty recordset unless the caller holds `helpdesk.tickets.read` (archived tickets included). The erase
-preview counts them with `ACTION_ERASE`, and the erase clears only the contact copies the engine keeps on the
-ticket (`partner_name`, `partner_email`) with tracking disabled, so it leaves the service record — number, team,
-stages, SLA answers and dates — intact.
+`partner_id in partners`), and both the subject export and the erase read the tickets through a helper that
+searches as the caller (archived tickets included): the ACL and the record rules decide what is reached, in every
+company of the session, and a caller with no read ACL reaches none. The erase preview counts them with
+`ACTION_ERASE`. The erase is refused (409 `erase_incomplete`, before any hook writes) when the caller reaches a
+ticket they may not change: without write access to it, or without `helpdesk.tickets.write` in its company. It
+clears only the copies of the person the ticket keeps (`partner_name`, `partner_email` and the
+`liwan_requester_name`, `liwan_requester_email`, `liwan_requester_login` and `liwan_request_page` an integration key
+sent) with tracking disabled, so it leaves the service record — number, team, stages, SLA answers and dates — intact.
 
 ## Installation
 

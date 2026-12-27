@@ -3,7 +3,7 @@ import { canonicalPayRedirect, CARD_CONSENT_KEY, type CardFormSession, clearPaym
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { formatSubscriptionMoney, invoiceUnderReview, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, locale } = useI18n(); const toast = useToast(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, locale } = useI18n(); const toast = useToast(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const canPay = computed(() => can('subscription.manage'))
 // A branch session reads the order but buys nothing: the purchase is the root company's alone (owner decision 2026-11-29).
@@ -127,21 +127,23 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
           </SharedPropertiesPanel>
         </SharedRecordSection>
 
+        <SubscriptionSupportNotice v-if="vendorSupport" />
+
         <div v-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
-          <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="t('subscription.pay.checkoutExpired.description')" />
+          <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="vendorSupport ? undefined : t('subscription.pay.checkoutExpired.description')" />
           <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
         </div>
 
-        <UAlert v-else-if="rootRequired" color="warning" variant="subtle" role="status" data-testid="pay-root-company-required" :title="t('subscription.change.rootCompanyRequired')">
+        <UAlert v-else-if="rootRequired && !vendorSupport" color="warning" variant="subtle" role="status" data-testid="pay-root-company-required" :title="t('subscription.change.rootCompanyRequired')">
           <template #actions><UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton></template>
         </UAlert>
 
-        <UAlert v-else-if="!canPay" color="warning" variant="subtle" role="status" data-testid="pay-no-permission" :title="t('subscription.pay.noPermission.title')" :description="t('subscription.pay.noPermission.description')" />
+        <UAlert v-else-if="!canPay && !vendorSupport" color="warning" variant="subtle" role="status" data-testid="pay-no-permission" :title="t('subscription.pay.noPermission.title')" :description="t('subscription.pay.noPermission.description')" />
 
         <!-- A receipt recorded for this invoice waits for finance: neither the card nor the bank details are offered, only this notice. -->
         <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" />
 
-        <template v-else>
+        <template v-else-if="canPay">
           <UAlert v-if="trialCheckout" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.trialPaidStarts')" />
           <UAlert v-if="lastAttemptOpened && phase === 'choose'" color="warning" variant="subtle" role="status" data-testid="pay-not-completed" :title="t('subscription.status.notCompleted.title')" :description="t('subscription.status.notCompleted.description')" />
           <UAlert v-if="forbidden" color="error" variant="subtle" role="alert" :title="t('subscription.pay.forbidden')" />

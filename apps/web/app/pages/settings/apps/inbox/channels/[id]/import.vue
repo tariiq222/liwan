@@ -8,6 +8,7 @@ import { useInboxChannel } from '@/composables/inbox/useInboxSettings'
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -33,7 +34,7 @@ const channel = channelQuery.data
         :back-to="`/settings/apps/inbox/channels/${id}`"
         :back-label="t('inbox.settings.channels.title')"
       />
-      <InboxTikTokImport v-else :channel-id="id" />
+      <InboxTikTokImport v-else :channel-id="id" :readonly="!can('inbox.channels.manage')" />
     </template>
   </SharedRecordPage>
 </template>

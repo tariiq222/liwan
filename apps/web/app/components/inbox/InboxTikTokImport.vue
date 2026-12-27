@@ -7,7 +7,7 @@ import { inboxTikTokErrorKey, useInboxTikTokSync, useStartInboxTikTokSync } from
 // The channel's history import (D11): the last 90 days of conversations, the newest messages of each, imported by a
 // cron one step at a time. The page shows the latest job; the button queues another one, which the server refuses
 // while one is still running (`inbox_tiktok_sync_running`).
-const props = defineProps<{ channelId: number }>()
+const props = defineProps<{ channelId: number; readonly?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -45,7 +45,7 @@ function runImport() {
   <SharedRecordSection variant="panel" :title="t('inbox.tiktok.import.title')" :description="t('inbox.tiktok.import.hint')">
     <template #actions>
       <UButton type="button" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="!hydrated" :label="t('inbox.tiktok.import.refresh')" @click="query.refetch()" />
-      <UButton type="button" icon="i-lucide-cloud-download" :disabled="off" :loading="starting" :label="t('inbox.tiktok.import.action')" data-testid="inbox-tiktok-import-start" @click="runImport" />
+      <UButton v-if="!props.readonly" type="button" icon="i-lucide-cloud-download" :disabled="off" :loading="starting" :label="t('inbox.tiktok.import.action')" data-testid="inbox-tiktok-import-start" @click="runImport" />
     </template>
     <div class="flex flex-col gap-3" data-testid="inbox-tiktok-import">
       <SharedLoadingSkeleton v-if="!hydrated || query.isPending.value" />

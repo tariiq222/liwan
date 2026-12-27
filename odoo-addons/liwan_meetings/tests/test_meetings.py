@@ -87,6 +87,32 @@ class TestMeetingsApi(LiwanMeetingsCase):
         self.assertEqual(rejected.status_code, 422)
         self.assertEqual(rejected.json()['field'], 'data')
 
+    def test_unlinked_meeting_attachment_download_and_delete_answer_404_with_same_message(self):
+        self._grant_meeting_create()
+        meeting = self.env['liwan.meeting.minute'].create({
+            'state': 'draft', 'name': 'Target meeting', 'organizer_id': self.employee.id,
+        })
+        other = self.env['liwan.meeting.minute'].create({
+            'state': 'draft', 'name': 'Source meeting', 'organizer_id': self.employee.id,
+        })
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        created = self.api('POST', f'/api/v1/meetings/{other.id}/attachments', {
+            'name': 'other.txt', 'mimetype': 'text/plain',
+            'data': base64.b64encode(b'other notes').decode(),
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        other_attachment_id = created.json()['id']
+        url = f'/api/v1/meetings/{meeting.id}/attachments/{other_attachment_id}'
+        for method, path in (('GET', f'{url}/download'), ('DELETE', url)):
+            response = self.api(method, path)
+            self.assertEqual(response.status_code, 404, (method, response.text))
+            self.assertEqual(response.json(), {
+                'code': 'not_found',
+                'message': 'Attachment is not linked to this meeting.',
+            })
+        linked = self.api('GET', f'/api/v1/meetings/{other.id}/attachments/{other_attachment_id}/download')
+        self.assertEqual((linked.status_code, linked.content), (200, b'other notes'))
+
     def test_patch_title_only_normalizes_existing_odoo_datetimes(self):
         self._grant_meeting_create()
         meeting = self.env['liwan.meeting.minute'].create({

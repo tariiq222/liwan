@@ -49,7 +49,7 @@ LAYER_COMPONENTS = frozenset(
     ['shared/feedback/' + name + '.vue' for name in ('EmptyState', 'ErrorState', 'ForbiddenState', 'LoadingSkeleton', 'NotFoundState', 'PageState', 'SaduLoader')]
     + ['shared/layout/' + name + '.vue' for name in (
         'BrandWordmark', 'ConversationLayout', 'CreatePanel', 'DashboardPage', 'FormSection', 'KpiStrip', 'KpiToggle', 'ListPage', 'PageContainer', 'SaduDivider',
-        'PageHeader', 'ListCard', 'PropertiesPanel', 'PropertyRow', 'RecordHero', 'RecordPage', 'RecordSection', 'RecordWorkspace', 'RouteTabs', 'SettingRow', 'SettingsCard', 'SettingsSection', 'TimelineControls', 'SettingsList', 'SettingsListRow', 'SettingsPage',
+        'PageHeader', 'ListCard', 'PropertiesPanel', 'PropertyRow', 'RecordHero', 'RecordPage', 'RecordSection', 'RecordWorkspace', 'RouteTabs', 'SettingRow', 'SettingsCard', 'SettingsSection', 'TimelineControls', 'SettingsList', 'SettingsListRow', 'SettingsNavList', 'SettingsNavRow', 'SettingsPage',
         'SettingsSaveBar',
         'StandalonePage', 'SubCard', 'TimelineFrame', 'LinkCard', 'IdentityCard', 'HeaderTags')]
     + ['shared/data/' + name + '.vue' for name in (
@@ -90,6 +90,7 @@ LOCALE_ROOTS = (
 # component starts being reused across pages, together with its story.
 STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'access/branches/BranchRoleAssignments.vue',
+    'auth/LoginCodeStep.vue',
     'hr/shifts/ShiftSettingsForm.vue',
     'hr/warnings/WarningSettingsForm.vue', 'hr/warnings/WarningTypesCard.vue',
     'hr/insurance/InsuranceSettingsForm.vue', 'hr/insurance/InsuranceProvidersCard.vue',
@@ -124,7 +125,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'meetings/MeetingResolutionsTab.vue', 'meetings/MeetingAttachmentsTab.vue',
     'shared/form/FileField.vue', 'pmo/projects/ProjectFieldHelp.vue',
     'pmo/tasks/PrioritySelect.vue', 'pmo/tasks/StateMenu.vue', 'shared/form/TagPicker.vue',
-    'pmo/projects/ProjectMenu.vue', 'shell/ShellFrame.vue', 'shell/ShellSidebar.vue', 'shell/ShellTip.vue', 'shell/ShellNavSection.vue', 'shell/ShellNavRow.vue', 'shell/ShellAppTile.vue', 'shell/ShellOrgCard.vue', 'shell/ShellCoreApps.vue', 'shell/ShellFooterBar.vue', 'shell/ShellTopBar.vue', 'shell/ShellCallChip.vue', 'shell/ShellToolButton.vue', 'shell/ShellSlideOver.vue', 'shell/ShellPanelRow.vue', 'shell/ShellPanelStatus.vue', 'shell/ShellTabBar.vue', 'shell/AppSidebar.vue', 'shell/AppTopBar.vue', 'shell/ShellBreadcrumb.vue', 'shell/GlobalSearch.vue', 'chat/ChatAttachment.vue', 'pmo/tasks/TaskCard.vue',
+    'pmo/projects/ProjectMenu.vue', 'shell/ShellFrame.vue', 'shell/ShellSidebar.vue', 'shell/ShellTip.vue', 'shell/ShellNavSection.vue', 'shell/ShellNavRow.vue', 'shell/ShellAppTile.vue', 'shell/ShellOrgCard.vue', 'shell/ShellCoreApps.vue', 'shell/ShellFooterBar.vue', 'shell/ShellTopBar.vue', 'shell/ShellCallChip.vue', 'shell/ShellToolButton.vue', 'shell/ShellSlideOver.vue', 'shell/ShellPanelRow.vue', 'shell/ShellPanelStatus.vue', 'shell/ShellTabBar.vue', 'shell/AppSidebar.vue', 'shell/AppTopBar.vue', 'shell/ShellBreadcrumb.vue', 'shell/GlobalSearch.vue', 'chat/ChatAttachment.vue', 'chat/ChatRecipientPicker.vue', 'pmo/tasks/TaskCard.vue',
     'pmo/projects/dashboard/DashboardChartPanel.vue', 'shared/data/DashboardChart.client.vue', 'charts/ChartContainer.vue',
     'pmo/projects/workspace/ProjectWorkspaceTabs.vue', 'pmo/projects/governance/RaciMatrix.vue',
     'shared/form/RichText.vue', 'shared/data/Pagination.vue', 'shared/data/MetricTile.vue', 'shared/form/InlineConfirm.vue',
@@ -135,7 +136,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/data/AttachmentList.vue', 'shared/form/CommentComposer.vue', 'shared/data/CommentThread.vue', 'shared/data/Checklist.vue',
     'shared/commerce/PriceBreakdown.vue',
     'subscription/UsagePanel.vue', 'subscription/AutoRenewControl.vue', 'subscription/PaymentForm.vue',
-    'subscription/BranchSummary.vue', 'subscription/TrialEndPanel.vue',
+    'subscription/BranchSummary.vue', 'subscription/TrialEndPanel.vue', 'subscription/SupportNotice.vue',
     'shared/data/ChartPanel.vue', 'shared/layout/DashboardPage.vue',
     'shared/layout/TimelineFrame.vue', 'shared/layout/TimelineControls.vue', 'shared/layout/ConversationLayout.vue',
     'shared/data/InvoiceLines.vue', 'shared/data/InvoiceDocument.vue', 'shared/data/PersonAvatar.vue', 'pmo/tasks/TaskKpiStrip.vue', 'pmo/projects/ProjectKpiStrip.vue',
@@ -145,7 +146,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'finance/currency/CurrencyRecordBody.vue', 'finance/currency/FxRevaluationLines.vue', 'finance/currency/FxRevaluationList.vue',
     'finance/currency/FxRevaluationPreview.vue', 'finance/currency/FxRevaluationRecordActions.vue', 'finance/currency/FxRevaluationRecordAside.vue',
     'finance/currency/FxRevaluationRecordBody.vue', 'finance/currency/FxRevaluationSummary.vue',
-    'shared/layout/SettingsCard.vue', 'shared/layout/SettingRow.vue', 'shared/layout/SettingsSection.vue', 'shared/form/OptionCards.vue', 'shared/layout/SettingsList.vue', 'shared/layout/SettingsListRow.vue', 'shared/layout/SettingsSaveBar.vue',
+    'shared/layout/SettingsCard.vue', 'shared/layout/SettingRow.vue', 'shared/layout/SettingsSection.vue', 'shared/form/OptionCards.vue', 'shared/layout/SettingsList.vue', 'shared/layout/SettingsListRow.vue', 'shared/layout/SettingsNavList.vue', 'shared/layout/SettingsNavRow.vue', 'shared/layout/SettingsSaveBar.vue',
     'telephony/TelephonyQueueOverview.vue',
     'telephony/TelephonyQueuesCard.vue', 'telephony/TelephonyQueueForm.vue', 'telephony/TelephonyQueueSettingsCard.vue',
     'telephony/TelephonyBreakReasonsCard.vue', 'telephony/TelephonyDestinationField.vue',
@@ -158,6 +159,8 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/layout/SubCard.vue', 'shared/layout/KpiStrip.vue', 'shared/data/Progress.vue', 'shared/layout/LinkCard.vue', 'shared/layout/IdentityCard.vue', 'shared/layout/HeaderTags.vue',
     'shared/data/FilterPopover.vue', 'shared/feedback/SaduLoader.vue', 'shared/layout/SaduDivider.vue', 'shared/layout/KpiToggle.vue',
     'shared/form/LinesEditor.vue', 'shared/form/ProductPicker.vue', 'shared/form/CustomFieldsEditor.vue', 'shared/data/CustomFieldRows.vue',
+    'sales/SalesOrderSubscription.vue', 'sales/SalesOrderSubscriptionForm.vue',
+    'subscriptions/SubscriptionsContract.vue',
 ))
 STORY_CONTEXT = re.compile(r'''\bstoryContext\(\s*(['"])([^'"]+)\1''')
 META_COMPONENT = re.compile(r'\bcomponent:\s*(\w+)')

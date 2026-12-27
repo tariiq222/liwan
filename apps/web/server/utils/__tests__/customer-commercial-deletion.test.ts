@@ -3,6 +3,8 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { customerRoute, forwardCustomerRequest, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
 import { deriveCustomerCapabilities } from '../../../app/utils/customerCapabilities'
 
+// These events are bare objects, so the session's admission is answered here; the apiSessionAdmission suites run the real one on this route.
+vi.mock('../apiSessionAdmission', () => ({ requireRequestSession: vi.fn(async () => undefined) }))
 vi.mock('../tenantRequest', async (orig) => ({ ...(await orig<typeof import('../tenantRequest')>()), tenantRequest: vi.fn(() => undefined) }))
 vi.mock('../tenantTransport', async original => ({
   ...(await original<typeof import('../tenantTransport')>()), boundedTenantBody: vi.fn(), withTenantBody: async (_event: unknown, _scope: unknown, run: () => unknown) => run(),
@@ -38,13 +40,14 @@ describe('tenant.delete in the customer BFF', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('is derived from the system administrator capability only, on top of the manager capabilities', () => {
-    expect(deriveCustomerCapabilities(ADMIN)).toContain('tenant.delete')
-    expect(deriveCustomerCapabilities(MANAGER)).not.toContain('tenant.delete')
-    expect(deriveCustomerCapabilities(['settings.branding.manage'])).not.toContain('tenant.delete')
-    expect(deriveCustomerCapabilities(['access.roles.manage', 'access.users.read'])).not.toContain('tenant.delete')
+    const derive = (capabilities: string[] | undefined) => deriveCustomerCapabilities({ role: 'employee', capabilities })
+    expect(derive(ADMIN)).toContain('tenant.delete')
+    expect(derive(MANAGER)).not.toContain('tenant.delete')
+    expect(derive(['settings.branding.manage'])).not.toContain('tenant.delete')
+    expect(derive(['access.roles.manage', 'access.users.read'])).not.toContain('tenant.delete')
     // The VAT capability alone is not a manager: the deletion screen also needs the subscription capabilities.
-    expect(deriveCustomerCapabilities(['settings.company.vat.manage'])).toEqual([])
-    expect(deriveCustomerCapabilities(undefined)).toEqual([])
+    expect(derive(['settings.company.vat.manage'])).toEqual([])
+    expect(derive(undefined)).toEqual([])
   })
 
   it('allows only the four deletion routes and ties each write to tenant.delete', () => {

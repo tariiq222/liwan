@@ -19,8 +19,11 @@ BASE_PATH_PREFIXES = (
     '/api/v1/auth/',
     '/api/v1/admin/',
 )
-# This platform reader remains available when application features close.
-PLATFORM_READ_CAPABILITIES = {'/api/v1/settings/storage': ('settings.company.manage',)}
+# These platform readers remain available when application features close.
+PLATFORM_READ_CAPABILITIES = {
+    '/api/v1/settings/storage': ('settings.company.manage',),
+    '/api/v1/platform/features': ('settings.company.read',),
+}
 # Mixed-owner writes keep controller-level resource checks instead of a
 # single feature key. Reads still declare keys.
 NOTIFICATION_WRITE_ENDPOINTS = frozenset({

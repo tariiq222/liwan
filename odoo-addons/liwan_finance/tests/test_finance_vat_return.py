@@ -8,6 +8,8 @@ RETURN = '/api/v1/finance/reports/vat-return'
 PERIOD_START = '2026-10-01'
 PERIOD_END = '2026-10-31'
 OCTOBER = f'date_from={PERIOD_START}&date_to={PERIOD_END}'
+# The three sale taxes of box 2 (private education, private healthcare, and the 15% of those two and the first house); stock archives them.
+BOX_2_TAXES = ('sa_private_education_tax_0', 'sa_private_healthcare_tax_0', 'sa_ph_pe_hs_tax_15')
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -76,6 +78,54 @@ class TestFinanceVatReturn(LiwanFinanceWriteCase):
             self.assertEqual(sum(boxes), 500)
         november = self.get('date_from=2026-11-01&date_to=2026-11-30')
         self.assertEqual([box['base'] or 0 for box in november['boxes']] + [box['tax'] or 0 for box in november['boxes']], [0] * 32)
+
+    def box_2_tax(self, reference):
+        tax = self.env.ref(f'account.{self.company.id}_{reference}')
+        tax.active = True
+        return tax
+
+    def post_box_2(self, tax, amount, move_type='out_invoice'):
+        self.posted_invoice(self.invoice_body(move_type=move_type, lines=[
+            {'name': 'Tuition', 'quantity': 1, 'price_unit': amount, 'tax_ids': [tax.id]},
+        ]))
+
+    def assert_box_2(self, base):
+        """Box 2 is ``base``, box 6 adds the fixture's 1000 to it, box 13 keeps the fixture's 150, and the items sum to box 2."""
+        report = self.get()
+        self.assertEqual(self.box(report, 'sa_2')['base'], base)
+        self.assertIsNone(self.box(report, 'sa_2')['tax'])
+        self.assertEqual((self.box(report, 'sa_6')['base'], self.box(report, 'sa_6')['tax']), (1000 + base, 150))
+        self.assertEqual(self.box(report, 'sa_13')['tax'], 150)
+        items = self.api('GET', f'{RETURN}/items?code=sa_2&column=base&{OCTOBER}').json()['items']
+        self.assertEqual(sum(row['amount'] for row in items), base)
+        return items
+
+    def test_a_private_education_sale_and_its_credit_note_fill_box_2_and_total_sales(self):
+        tax = self.box_2_tax('sa_private_education_tax_0')
+        self.post_box_2(tax, 1000)
+        self.assert_box_2(1000)
+        self.post_box_2(tax, 200, 'out_refund')
+        items = self.assert_box_2(800)
+        self.assertEqual(sorted((row['entry_type'], row['amount']) for row in items), [('out_invoice', 1000), ('out_refund', -200)])
+
+    def test_every_box_2_tax_counts_a_sale_up_and_its_credit_note_down(self):
+        for reference in BOX_2_TAXES:
+            with self.subTest(tax=reference):
+                tax = self.box_2_tax(reference)
+                self.post_box_2(tax, 1000)
+                self.assert_box_2(1000)
+                self.post_box_2(tax, 1000, 'out_refund')
+                self.assert_box_2(0)
+
+    def test_stock_box_2_still_lacks_the_minus(self):
+        """Canary: when stock writes box 2 with the minus of the other sales boxes, delete ``SALES_BOX_WITHOUT_MINUS``."""
+        formulas = {code: self.box_expression(code, 'base').formula for code in ('sa_1', 'sa_2', 'sa_3', 'sa_4', 'sa_5')}
+        self.assertEqual(formulas, {'sa_1': '-1(B)', 'sa_2': '2(B)', 'sa_3': '-3(B)', 'sa_4': '-4(B)', 'sa_5': '-5(B)'})
+
+    def test_box_2_keeps_its_sign_once_stock_adds_the_minus(self):
+        self.post_box_2(self.box_2_tax('sa_private_education_tax_0'), 1000)
+        self.box_expression('sa_2', 'base').formula = '-2(B)'
+        self.assert_box_2(1000)
 
     def test_the_items_behind_a_box_open_down_to_the_documents(self):
         listing = self.api('GET', f'{RETURN}/items?code=sa_1&column=tax&{OCTOBER}')

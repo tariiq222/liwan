@@ -468,6 +468,8 @@
         "orderNoCustomer": "Link the opportunity to a customer first, then write its quotation.",
         "winByOrder": "An opportunity is won with a quotation now. Write a quotation and confirm its order.",
         "noSales": "Your plan does not include Sales, so a quotation cannot be written.",
+        "assignees": "Someone you chose cannot take the task. Choose from your company's own people.",
+        "organizer": "The opportunity's agent organizes its meetings. Assign the opportunity to one of the company's people first.",
         "notFound": "This opportunity no longer exists, or you cannot read it."
       },
       "customer": {
@@ -511,6 +513,18 @@
           "closed": "Closed"
         },
         "count": "Showing {shown} of {total} conversations"
+      },
+      "references": {
+        "title": "External records",
+        "expires": "Expires: {date}",
+        "open": "Open link",
+        "state": {
+          "pending": "Pending",
+          "active": "Active",
+          "ended": "Ended",
+          "failed": "Failed",
+          "refused": "Refused"
+        }
       },
       "orders": {
         "title": "Quotations and orders",
@@ -693,7 +707,8 @@
   },
   "errors": {
     "reasons": {
-      "crm_agent_not_eligible": "This person cannot take opportunities. They need to work on opportunities in this company.",
+      "crm_agent_not_eligible": "Someone you chose cannot take opportunities. Choose from the company's people who work on them.",
+      "crm_meeting_person_not_eligible": "Someone you chose cannot take part in the meeting. Choose from your company's own people.",
       "crm_lost_reason_system": "This reason is used by the system and cannot be picked manually.",
       "crm_price_above_list_forbid": "Selling a plan above its price is not allowed in this company.",
       "crm_price_above_list_managers": "Selling a plan above its price is allowed for the CRM manager only."

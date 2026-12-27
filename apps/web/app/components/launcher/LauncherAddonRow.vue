@@ -4,7 +4,7 @@ import type { AvailableAddonModel, CatalogPrice } from '@/composables/useAvailab
 
 // One sellable add-on on the all-applications page: its identity tile, title, description, live catalog pricing, and
 // (for billing managers) the button that opens `/subscription/change` with this bundle pre-selected.
-const props = defineProps<{ addon: AvailableAddonModel; canManage?: boolean; actionPending?: boolean }>()
+const props = defineProps<{ addon: AvailableAddonModel; canManage?: boolean; vendorSupport?: boolean; actionPending?: boolean }>()
 const { t, te, locale } = useI18n()
 const id = useId()
 const title = computed(() => (
@@ -33,7 +33,7 @@ const formatPrice = (price: CatalogPrice) => `${formatCommercialMoney(price.amou
           <span class="text-muted">{{ formatPrice(props.addon.secondaryPrice) }}</span>
         </template>
       </p>
-      <p v-if="!props.canManage" class="mt-1 text-xs text-muted" data-testid="launcher-addon-readonly">{{ t('subscription.addons.readOnlyHint') }}</p>
+      <p v-if="!props.canManage" class="mt-1 text-xs text-muted" data-testid="launcher-addon-readonly">{{ t(props.vendorSupport ? 'subscription.support.title' : 'subscription.addons.readOnlyHint') }}</p>
     </div>
     <div v-if="props.canManage" class="flex shrink-0 items-center gap-2">
       <UButton

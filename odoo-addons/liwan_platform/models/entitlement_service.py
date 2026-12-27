@@ -11,6 +11,7 @@ from odoo.addons.liwan_core.models.access_service import (
     SYSTEM_PERMISSIONS,
     LiwanAccessRule,
 )
+from odoo.addons.liwan_platform.models.usage_window import BILLING_TIMEZONE
 
 TRIAL_POLICY_FIELDS = frozenset({'trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest'})
 POLICY_FIELDS = TRIAL_POLICY_FIELDS | frozenset({
@@ -56,6 +57,15 @@ class LiwanEntitlementService(models.AbstractModel):
     @api.model
     def _liwan_utc_today(self):
         return datetime.now(timezone.utc).date()
+
+    @api.model
+    def _liwan_company_today(self, company):
+        """The current calendar day of ``company``: in the timezone of its contact, else the platform default.
+
+        Not the day of the user (``fields.Date.context_today``): a date the company answers for must not depend on who
+        acts, and a user without a timezone gets the UTC day, which is yesterday during the first hours of a Riyadh day.
+        """
+        return fields.Date.context_today(self.with_context(tz=company.partner_id.tz or BILLING_TIMEZONE))
 
     @api.model
     def _liwan_profile(self):
@@ -111,6 +121,13 @@ class LiwanEntitlementService(models.AbstractModel):
                 # No tenant profile yet (a fresh install): there is no demo to fence.
                 return True
         return not profile.is_demo
+
+    @api.model
+    def _liwan_require_external_comms(self):
+        """403 ``demo_external_disabled`` where ``_liwan_external_comms_allowed`` is False."""
+        if not self._liwan_external_comms_allowed():
+            code = 'demo_external_disabled'
+            raise LiwanAccessRule(code, 'a demo workspace sends nothing outward', status=403)
 
     @api.model
     def _liwan_may_act_outward(self):
@@ -647,7 +664,23 @@ class LiwanEntitlementService(models.AbstractModel):
                 'liwan_platform: features payload is missing required keys: %(keys)s',
                 keys=', '.join(missing),
             ))
+        self._liwan_assert_modules_consistent(cleaned, registry)
         return cleaned
+
+    @api.model
+    def _liwan_assert_modules_consistent(self, features, registry):
+        """A module that is on needs its application and every module it requires on; nothing is completed for the caller."""
+        for key, value in features.items():
+            if value is not True:
+                continue
+            definition = registry[key]
+            needed = (definition.get('parent'), *definition.get('requires', ()))
+            closed = [other for other in needed if other and features.get(other) is not True]
+            if closed:
+                raise ValidationError(self.env._(
+                    'liwan_platform: feature %(key)s is on but needs these keys on: %(needed)s',
+                    key=key, needed=', '.join(closed),
+                ))
 
     @api.model
     def _liwan_validate_retained(self, retained, features):

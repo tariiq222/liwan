@@ -27,8 +27,12 @@ class TestFinanceCompanyProfile(LiwanApiCase):
         super().setUp()
         self.authenticate(ADMIN, PASSWORD)
 
+    def finance_extensions(self, response):
+        """Finance's own extensions of the profile, by name: other addons (the legal name of liwan_customers) add theirs."""
+        return {item['name']: item for item in response.json()['extensions'] if item['name'] in EXTENSIONS}
+
     def test_the_profile_lists_the_four_saudi_fields_as_extensions(self):
-        extensions = {item['name']: item for item in self.api('GET', ROUTE).json()['extensions']}
+        extensions = self.finance_extensions(self.api('GET', ROUTE))
         self.assertEqual({name: (item['section'], item['kind']) for name, item in extensions.items()}, EXTENSIONS)
         scheme = extensions['l10n_sa_edi_additional_identification_scheme']
         self.assertIn('CRN', [option['value'] for option in scheme['options']])
@@ -48,7 +52,7 @@ class TestFinanceCompanyProfile(LiwanApiCase):
             'l10n_sa_edi_additional_identification_number': '1010000000',
         })
         self.assertEqual(response.status_code, 200, response.text)
-        values = {item['name']: item['value'] for item in response.json()['extensions']}
+        values = {name: item['value'] for name, item in self.finance_extensions(response).items()}
         self.assertEqual(values, {
             'l10n_sa_edi_building_number': '1234', 'l10n_sa_edi_plot_identification': '5678',
             'l10n_sa_edi_additional_identification_scheme': 'CRN',

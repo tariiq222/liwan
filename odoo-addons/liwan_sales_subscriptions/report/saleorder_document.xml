@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The customer signs the quotation, so the subscription terms are printed on it. -->
+    <template id="report_saleorder_document" inherit_id="sale.report_saleorder_document">
+        <xpath expr="//div[@id='informations']" position="inside">
+            <t t-if="doc.liwan_subscription_cycle">
+                <div class="col" name="liwan_subscription_cycle">
+                    <strong>Billing Cycle</strong>
+                    <div t-if="doc.liwan_subscription_cycle == 'monthly'">Monthly</div>
+                    <div t-elif="doc.liwan_subscription_cycle == 'quarterly'">Quarterly</div>
+                    <div t-else="">Yearly</div>
+                </div>
+                <div class="col" name="liwan_founding_ends_on">
+                    <strong>First Billing Day</strong>
+                    <div t-field="doc.liwan_founding_ends_on">2023-12-31</div>
+                    <div class="small">Founding period: free before this day</div>
+                </div>
+            </t>
+        </xpath>
+    </template>
+</odoo>

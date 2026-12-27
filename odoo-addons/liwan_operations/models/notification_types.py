@@ -70,11 +70,11 @@ class LiwanOperationsNotificationDelivery(models.Model):
         in their own pending list instead of a notice of their own action.
         """
         self.ensure_one()
-        open_reviews = self.review_ids.filtered(lambda r: r.status in ('pending', 'waiting')).sorted('sequence')
-        if not open_reviews:
+        stages = self._operations_open_stages()
+        if not stages:
             return
-        sequence = open_reviews[0].sequence
-        reviewers = self.env['res.users'].browse(self.stage_snapshot[sequence - 1]['reviewer_ids']) - self.env.user
+        sequence = stages[0]['sequence']
+        reviewers = self.env['res.users'].browse(stages[0]['reviewer_ids']) - self.env.user
         service = self.env['liwan.notify.service']
         for reviewer in reviewers:
             service._liwan_deliver(
@@ -85,10 +85,10 @@ class LiwanOperationsNotificationDelivery(models.Model):
             )
 
     def _notify_requester(self):
-        """Bell row for the requester once the request is approved, rejected or returned."""
+        """Bell row for the requester once the request is approved, rejected or returned; none for vendor support."""
         self.ensure_one()
         kind = DECISION_KINDS[self.state]
-        if self.requester_id == self.env.user:
+        if self.requester_id == self.env.user or self.env['liwan.access.service']._liwan_is_vendor_support(self.requester_id):
             return
         self.env['liwan.notify.service']._liwan_deliver(
             self._name, self.id, kind, self.requester_id.partner_id,

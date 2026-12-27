@@ -64,7 +64,10 @@ export async function insertCustomer(pool: Pool, tenant: string, markers: string
   return customer
 }
 
-/** A shared registry binding (required by a shared job) and an onboarding row whose host, login and database names are markers. */
+/**
+ * A shared registry binding (required by a shared job). The row is permanent (a trigger refuses its delete) and every later publication
+ * on the database validates every binding, so the host must be a valid hostname.
+ */
 export async function insertBinding(pool: Pool, tenant: string, host: string, database: string) {
   const slug = `b${randomUUID().replaceAll('-', '')}`
   await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, host, database])
@@ -72,9 +75,11 @@ export async function insertBinding(pool: Pool, tenant: string, host: string, da
 }
 
 export async function insertOnboarding(pool: Pool, tenant: string, secrets: { host: string; database: string; slug: string; adminLogin: string; adminName: string }, job: string | null) {
+  const request = randomUUID()
   await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,stage,error_code)
     VALUES($1,$2,'fixture-issuer',7,$3,$4,$5,$6,$7,$8,$9,'verifying','onboarding_pending')`,
-    [randomUUID(), tenant, 'a'.repeat(64), secrets.adminName, secrets.adminLogin, secrets.host, secrets.slug, secrets.database, job])
+    [request, tenant, 'a'.repeat(64), secrets.adminName, secrets.adminLogin, secrets.host, secrets.slug, secrets.database, job])
+  return request
 }
 
 type LegacyOperation = { tenant: string; type?: string; status?: string; stage?: string; createdAt?: string; result?: Record<string, unknown> | null; secret?: string }

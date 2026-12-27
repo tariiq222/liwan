@@ -32,6 +32,14 @@ class PayrollCase(LiwanHrCase):
         """The revision a settings PATCH sends: the stored row's, 0 before the company's first save."""
         return self.env['liwan.hr.payroll.settings'].search([('company_id', '=', self.env.company.id)]).revision or 0
 
+    def compensation_revision(self, employee):
+        """The revision a compensation PUT sends: the stored record's, 0 before the first save."""
+        return self.env['liwan.hr.compensation'].search([('employee_id', '=', employee.id)]).revision or 0
+
+    def settlement_revision(self, employee):
+        """The revision a settlement PUT or confirmation sends: the current settlement's, 0 before the first save."""
+        return self.env['liwan.hr.payroll.eos.settlement']._liwan_current(employee).revision or 0
+
     def make_employee(self, name, *, country='SA', start=date(2024, 1, 1), department=None, user=None):
         vals = {'name': name, 'company_id': self.env.company.id}
         if department:

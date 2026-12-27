@@ -1,7 +1,7 @@
 import { dayBefore, riyadhDay, trialDaysRemaining } from './subscription'
 
 /**
- * The one subscription notice the shell may show. `selectNotice` is pure: the composable `useShellNotice` gathers
+ * The one notice the shell may show: the subscription's, or a demo workspace's countdown. `selectNotice` is pure: the composable `useShellNotice` gathers
  * the inputs, a layout renders the result. Dates in `params` are ISO calendar days; the renderer formats them.
  */
 export type ShellNoticeSeverity = 'info' | 'warning' | 'error'
@@ -16,7 +16,7 @@ export interface ShellNotice {
   /** `false` cannot be dismissed; `{ hours }` hides this notice (and band) that long. */
   dismissible: false | { hours: number }
 }
-export type ShellNoticeKey = 'payment_suspended' | 'user_read_only' | 'payment_overdue' | 'trial_ending' | 'workspace_deletion' | 'cancellation_scheduled' | 'free_base_lock_pending'
+export type ShellNoticeKey = 'payment_suspended' | 'user_read_only' | 'payment_overdue' | 'trial_ending' | 'workspace_deletion' | 'cancellation_scheduled' | 'free_base_lock_pending' | 'demo_active'
 
 /** Exactly the fields of the subscription view the rules read (declared here so this file imports no commercial contract). */
 export interface NoticeSubscription {
@@ -39,12 +39,16 @@ export interface ShellNoticeInputs {
   platformState: string | null | undefined
   /** `/me` `read_only`: this user is read-only (for example above the seat limit). */
   userReadOnly: boolean
-  /** The user derives `subscription.manage`; managers alone see billing detail. */
+  /** The user derives `subscription.manage`; managers and vendor support alone see billing detail. */
   canManage: boolean
+  /** The vendor support account: it is told the same facts as a manager, about the customer, and is offered nothing that changes them. */
+  vendorSupport: boolean
   /** The subscription view, only ever loaded for a user who derives `subscription.read`. */
   subscription: NoticeSubscription | null
   /** Whether a dismissal of this notice is still in force. */
   isDismissed: (notice: ShellNotice) => boolean
+  /** A demo workspace (`/me` `platform`): when it ends, and whether the open page belongs to an application it only shows. Null outside a demo. */
+  demo: { expiresAt: string, readOnlyApplication: boolean } | null
 }
 
 export const NOTICE_DISMISS_HOURS = 24
@@ -54,6 +58,8 @@ export const TRIAL_NOTICE_DAYS = 7
 export const OVERDUE_FINAL_DAYS = 3
 /** From this many days before the end (inclusive) the trial notice can no longer be dismissed: the last day. */
 export const TRIAL_FINAL_DAYS = 1
+/** From this many minutes before the end (inclusive) the demo notice takes the warning tone. */
+export const DEMO_WARNING_MINUTES = 120
 
 /** The one text every tenant place shows while a recorded transfer waits for finance. */
 const REVIEW_MESSAGE = 'subscription.bankTransfer.review.pending'
@@ -61,7 +67,9 @@ const PAY = { labelKey: 'subscription.notice.actions.pay', to: '/subscription' }
 const CHOOSE_PLAN = { labelKey: 'subscription.notice.actions.choosePlan', to: '/subscription/change' }
 const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }
 const RESUME = { labelKey: 'subscription.notice.actions.resume', to: '/subscription' }
+const READ_SUBSCRIPTION = { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' }
 const DAILY = { hours: NOTICE_DISMISS_HOURS }
+const REQUEST_QUOTE = { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }
 
 /** The dismissal id: the key, plus the band when the notice has one. */
 export function noticeId(notice: Pick<ShellNotice, 'key' | 'level'>): string {
@@ -88,14 +96,26 @@ function deletionNotice(deletion: NoticeSubscription['deletion']): ShellNotice |
   return null
 }
 
+/** The time left as `HH:MM`, in whole minutes rounded up, so `00:00` appears only once the time is over. */
+function demoNotice(demo: NonNullable<ShellNoticeInputs['demo']>, now: Date): ShellNotice {
+  const minutes = Math.max(0, Math.ceil((Date.parse(demo.expiresAt) - now.getTime()) / 60_000))
+  const time = [Math.floor(minutes / 60), minutes % 60].map(part => String(part).padStart(2, '0')).join(':')
+  return {
+    key: 'demo_active', severity: minutes <= DEMO_WARNING_MINUTES ? 'warning' : 'info', dismissible: false, action: REQUEST_QUOTE,
+    params: { time }, messageKey: demo.readOnlyApplication ? 'demo.notice.activeReadOnly' : 'demo.notice.active',
+  }
+}
+
 /**
  * Candidates in priority order (highest first). Implemented from today's inputs: every rule. Not produced yet:
  * the trial end for a plain member (waits for `/me` to carry the date) and the overdue grace date for a member
  * (same). A candidate whose input is missing is simply absent.
  */
 function candidates(input: ShellNoticeInputs): ShellNotice[] {
-  const { subscription: sub, canManage, now } = input
-  const list: ShellNotice[] = []
+  const { subscription: sub, canManage, vendorSupport, now } = input
+  // A demo's countdown outranks everything, and it is not a subscription notice: `non_saas` shows it too.
+  const list: ShellNotice[] = input.demo ? [demoNotice(input.demo, now)] : []
+  if (input.commercialMode === 'non_saas') return list
   if (input.platformState === 'payment_suspended') {
     // While a recorded transfer waits for finance there is nothing to pay: the notice says so and offers no action.
     const review = input.subscription?.transfer_under_review === true
@@ -108,7 +128,7 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
   if (input.userReadOnly) {
     list.push({ key: 'user_read_only', severity: 'warning', params: {}, dismissible: false, messageKey: 'subscription.notice.userReadOnly' })
   }
-  if (canManage && sub) {
+  if ((canManage || vendorSupport) && sub) {
     const grace = sub.state === 'past_due' ? trialDaysRemaining(sub.grace_ends_at, now) : null
     if (grace !== null) {
       const final = grace <= OVERDUE_FINAL_DAYS
@@ -146,10 +166,33 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
   return list
 }
 
+const SUPPORT_MESSAGES: Record<Exclude<ShellNoticeKey, 'demo_active'>, string> = {
+  payment_suspended: 'subscription.notice.support.paymentSuspended',
+  user_read_only: 'subscription.notice.support.userReadOnly',
+  payment_overdue: 'subscription.notice.support.paymentOverdue',
+  trial_ending: 'subscription.notice.support.trialEnding',
+  workspace_deletion: 'subscription.notice.support.workspaceDeletion',
+  cancellation_scheduled: 'subscription.notice.support.cancellationScheduled',
+  free_base_lock_pending: 'subscription.notice.support.freeBaseLockPending',
+}
+
+/**
+ * The same fact as the vendor support account reads it: about the customer, with a link that only opens the subscription.
+ * A demo's countdown keeps its words and loses its quote request: a demo has no subscription to open.
+ */
+function forSupport({ action: _action, ...fact }: ShellNotice): ShellNotice {
+  if (fact.key === 'demo_active' || fact.messageKey === REVIEW_MESSAGE) return fact
+  const message = SUPPORT_MESSAGES[fact.key]
+  return {
+    ...fact, messageKey: fact.key === 'workspace_deletion' ? `${message}.${fact.level}` : message,
+    ...(fact.key === 'user_read_only' ? {} : { action: READ_SUBSCRIPTION }),
+  }
+}
+
 /** The single notice to show, or null. A dismissed notice steps aside for the next one in priority order. */
 export function selectNotice(input: ShellNoticeInputs): ShellNotice | null {
-  if (input.commercialMode === 'non_saas') return null
-  return candidates(input).find(notice => !input.isDismissed(notice)) ?? null
+  const notice = candidates(input).find(candidate => !input.isDismissed(candidate)) ?? null
+  return notice && input.vendorSupport ? forSupport(notice) : notice
 }
 
 const STORAGE_PREFIX = 'liwan:shell-notice:'

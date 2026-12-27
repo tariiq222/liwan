@@ -7,6 +7,7 @@ import { lstat, open, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
+import { maintenanceOpenSql } from './workspace-maintenance-read.js'
 
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)
 const resource = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)
@@ -18,13 +19,14 @@ export const registryTargetSchema = z.strictObject({
   /** The workspace is being or has been deleted. Only the tenant deletion authority publishes it; a retired target is never enabled, and a backup capture refuses it. */
   retired: z.boolean().default(false),
 }).refine(t => t.database === t.filestore).refine(t => !(t.retired && t.enabled))
+type RegistryTarget = z.infer<typeof registryTargetSchema>
 /** The registry file the control plane publishes. `snapshot()` builds it and recovery validates the file on disk against it. */
 const registrySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), snapshotRevision: revision, targets: z.array(registryTargetSchema) })
 export const registryMutationSchema = z.strictObject({ controlTenantId: z.uuid(), expectedSnapshotRevision: revision, target: registryTargetSchema, reason: z.string().trim().min(3).max(1000) })
 export type RegistryActor = { issuer: string; actorUid: number }
 // The host operator (the break-glass commands; root on the host can already write the registry file) is recognised two ways,
 // and each gate uses exactly one:
-// - By object identity, a WeakSet capability no HTTP issuer/UID can forge (`isHostOperator`): registry recovery and publication.
+// - By object identity, a WeakSet capability no HTTP issuer/UID can forge (`isHostOperator`): registry recovery and a tenant's move.
 // - By value (`isHostOperatorIdentity`): only the gates that must accept the actor back from a stored request row, which is
 //   `requireJobRequestAuthority` for a shared job's recovery or abandonment, asked for and carried out by the worker.
 const hostOperators = new WeakSet<RegistryActor>()
@@ -86,9 +88,11 @@ export async function resolveRegistryBinding(client: PoolClient, controlTenantId
   if (retired) throw new RegistryError('tenant_retiring')
   return binding
 }
+/** What the database says the registry file holds: the workspaces of the shared runtime. One hosted elsewhere keeps its binding row and is left out,
+ * so nothing that reads the file routes, upgrades or backs up its old copy. */
 async function snapshot(client: PoolClient) {
   const state = await client.query('SELECT revision::float8 AS revision FROM shared_registry_state WHERE singleton=true')
-  const targets = await client.query(`SELECT ${fields} FROM shared_registry_bindings ORDER BY tenant_id`)
+  const targets = await client.query(`SELECT ${fields} FROM shared_registry_bindings JOIN tenants ON tenants.id=control_tenant_id WHERE hosting_model='shared_managed' ORDER BY tenant_id`)
   if (!state.rowCount) throw new RegistryError('registry_state_unavailable', 503)
   // Revision zero / empty targets is a deny-all bootstrap artifact. Runtime
   // readers reject it, but recovery can finish and a new authorized create can proceed.
@@ -105,6 +109,31 @@ async function locked<T>(pool: Pool, action: (client: PoolClient) => Promise<T>)
     client.release(broken)
   }
 }
+/** The registry's revision, its row locked to the end of the transaction. */
+async function lockedRevision(client: PoolClient): Promise<number | undefined> {
+  return (await client.query('SELECT revision::float8 AS revision FROM shared_registry_state WHERE singleton=true FOR UPDATE')).rows[0]?.revision
+}
+function revisionAfter(current: number): number {
+  if (current >= Number.MAX_SAFE_INTEGER - 1) throw new RegistryError('registry_revision_exhausted')
+  return current + 1
+}
+/** The tenant's registry target, its row locked, or null when it has none. */
+async function lockedTarget(client: PoolClient, controlTenantId: string): Promise<RegistryTarget | null> {
+  const found = await client.query(`SELECT ${fields} FROM shared_registry_bindings WHERE control_tenant_id=$1 FOR UPDATE`, [controlTenantId])
+  return found.rowCount ? registryTargetSchema.parse(found.rows[0]) : null
+}
+type TargetChange = { controlTenantId: string; previous: RegistryTarget | null; target: RegistryTarget; snapshotRevision: number; actor: RegistryActor; reason: string }
+/** Every row one publication writes: the binding, its host reservation, the registry's revision and the registry's audit row. */
+async function writeTarget(client: PoolClient, { controlTenantId, previous, target, snapshotRevision, actor, reason }: TargetChange) {
+  if (previous) {
+    await client.query('UPDATE shared_registry_bindings SET host=$1,enabled=$2,registry_revision=$3,retired=$5 WHERE control_tenant_id=$4', [target.host,target.enabled,target.registryRevision,controlTenantId,target.retired])
+  } else {
+    await client.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision,retired) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [controlTenantId,target.tenantId,target.host,target.database,target.filestore,target.enabled,target.registryRevision,target.retired])
+  }
+  await client.query('INSERT INTO shared_registry_hosts(host,control_tenant_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [target.host,controlTenantId])
+  await client.query('UPDATE shared_registry_state SET revision=$1 WHERE singleton=true', [snapshotRevision])
+  await client.query('INSERT INTO shared_registry_audit(snapshot_revision,control_tenant_id,actor_uid,issuer,reason,before_target,after_target) VALUES($1,$2,$3,$4,$5,$6,$7)', [snapshotRevision,controlTenantId,actor.actorUid,actor.issuer,reason,previous,target])
+}
 export async function publishRegistryMutation(pool: Pool, path: string, actor: RegistryActor, value: unknown, options: { runner?: CommercialRestoreRunner } = {}) {
   const input = registryMutationSchema.parse(value)
   return withPublicationLock(path, () => locked(pool, async client => {
@@ -118,37 +147,67 @@ export async function publishRegistryMutation(pool: Pool, path: string, actor: R
     if (!commercial.ready) throw new RegistryError('commercial_reconciliation_pending')
     await client.query('BEGIN')
     await authorizeFor(client, actor, input)
-    const state = await client.query('SELECT revision::float8 AS revision FROM shared_registry_state WHERE singleton=true FOR UPDATE')
-    if (state.rows[0]?.revision !== input.expectedSnapshotRevision) throw new RegistryError('registry_revision_conflict')
-    if (input.expectedSnapshotRevision >= Number.MAX_SAFE_INTEGER - 1) throw new RegistryError('registry_revision_exhausted')
-    const owner = await client.query("SELECT id FROM tenants WHERE id=$1 AND commercial_mode='saas' FOR SHARE", [input.controlTenantId])
+    if (await lockedRevision(client) !== input.expectedSnapshotRevision) throw new RegistryError('registry_revision_conflict')
+    const next = revisionAfter(input.expectedSnapshotRevision)
+    const owner = await client.query("SELECT hosting_model FROM tenants WHERE id=$1 AND commercial_mode='saas' FOR SHARE", [input.controlTenantId])
     if (!owner.rowCount) throw new RegistryError('tenant_binding_unavailable', 404)
-    const old = await client.query(`SELECT ${fields} FROM shared_registry_bindings WHERE control_tenant_id=$1 FOR UPDATE`, [input.controlTenantId])
-    const previous = old.rowCount ? registryTargetSchema.parse(old.rows[0]) : null
+    // Enabling the target of a moved workspace would bring its old copy back beside the live one: only `tenant-hosting` returns it.
+    if (owner.rows[0].hosting_model !== 'shared_managed') throw new RegistryError('tenant_hosted_elsewhere')
+    const previous = await lockedTarget(client, input.controlTenantId)
     const target = input.target
     await requireNotRetiring(client, actor, input.controlTenantId, previous, target)
+    // A workspace closed for maintenance is published by `workspace-maintenance` alone, whoever asks: its database may be half switched.
+    if ((await client.query(`SELECT 1 WHERE ${maintenanceOpenSql('$1')}`, [input.controlTenantId])).rowCount) throw new RegistryError('workspace_maintenance_open')
     if (target.enabled) await requireOnboardingPublicationAuthority(client, input.controlTenantId, actor)
     if (previous && (previous.tenantId !== target.tenantId || previous.database !== target.database || previous.filestore !== target.filestore)) throw new RegistryError('tenant_binding_immutable')
     if (target.registryRevision !== (previous?.registryRevision ?? 0) + 1) throw new RegistryError('registry_revision_conflict')
     const reserved = await client.query('SELECT control_tenant_id FROM shared_registry_hosts WHERE host=$1', [target.host])
     if (reserved.rowCount && reserved.rows[0].control_tenant_id !== input.controlTenantId) throw new RegistryError('registry_host_reserved')
     if (!await revalidateCommercialRestorePublication(client, input.controlTenantId, commercial.snapshot)) throw new RegistryError('commercial_reconciliation_pending')
-    const next = input.expectedSnapshotRevision + 1
     // Barrier precedes SQL writes/commit and names the snapshot revision it will publish, so offline
     // recovery can tell a registry file that already carries it from one that predates the commit.
     await beginPublication(path, next)
-    if (previous) {
-      await client.query('UPDATE shared_registry_bindings SET host=$1,enabled=$2,registry_revision=$3,retired=$5 WHERE control_tenant_id=$4', [target.host,target.enabled,target.registryRevision,input.controlTenantId,target.retired])
-    } else {
-      await client.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision,retired) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [input.controlTenantId,target.tenantId,target.host,target.database,target.filestore,target.enabled,target.registryRevision,target.retired])
-    }
-    await client.query('INSERT INTO shared_registry_hosts(host,control_tenant_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [target.host,input.controlTenantId])
-    await client.query('UPDATE shared_registry_state SET revision=$1 WHERE singleton=true', [next])
-    await client.query('INSERT INTO shared_registry_audit(snapshot_revision,control_tenant_id,actor_uid,issuer,reason,before_target,after_target) VALUES($1,$2,$3,$4,$5,$6,$7)', [next,input.controlTenantId,actor.actorUid,actor.issuer,input.reason,previous,target])
+    await writeTarget(client, { controlTenantId: input.controlTenantId, previous, target, snapshotRevision: next, actor, reason: input.reason })
     await client.query('COMMIT')
     const current = await snapshot(client)
     await completePublication(path, current)
     return current
+  }))
+}
+/** What a tenant's move writes into the registry, or null when the tenant already is where it should be. */
+export type RegistryMove<T> = { result: T; change: { controlTenantId: string; target: RegistryTarget } | null }
+/**
+ * Publishes one tenant's move onto or off the shared runtime, for the host operator only. `move` checks the tenant and writes its own
+ * rows in the publication's transaction, after the registry's locks; the registry rows follow in the same transaction. The snapshot is
+ * built and checked before the barrier is raised, so a refused move and a dry run leave neither a change nor a barrier. A move that
+ * finds nothing to change still refuses while the published file is not at the database's revision: `registry-recover` finishes it.
+ */
+export async function publishTenantMove<T>(pool: Pool, path: string, actor: RegistryActor, input: { reason: string; dryRun: boolean }, move: (client: PoolClient) => Promise<RegistryMove<T>>): Promise<T> {
+  if (!isHostOperator(actor)) throw new RegistryError('registry_forbidden', 403)
+  return withPublicationLock(path, () => locked(pool, async client => {
+    if (await fileExists(`${path}.pending`)) throw new RegistryError('registry_publication_incomplete')
+    await client.query('BEGIN')
+    const revision = await lockedRevision(client)
+    if (revision === undefined) throw new RegistryError('registry_state_unavailable', 503)
+    const { result, change } = await move(client)
+    if (!change) {
+      if (await publishedRevision(path) !== revision) throw new RegistryError('registry_publication_incomplete')
+      await client.query('ROLLBACK')
+      return result
+    }
+    const next = revisionAfter(revision)
+    await writeTarget(client, { ...change, previous: await lockedTarget(client, change.controlTenantId), snapshotRevision: next, actor, reason: input.reason })
+    const current = await snapshot(client)
+    // Readers refuse a file above revision zero without targets, which would close every host of the shared edge.
+    if (!current.targets.length) throw new RegistryError('registry_would_be_empty')
+    if (input.dryRun) {
+      await client.query('ROLLBACK')
+      return result
+    }
+    await beginPublication(path, next)
+    await client.query('COMMIT')
+    await completePublication(path, current)
+    return result
   }))
 }
 export async function recoverRegistry(pool: Pool, path: string, actor: RegistryActor, reason: string) {

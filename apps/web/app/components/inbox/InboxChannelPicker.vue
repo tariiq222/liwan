@@ -10,9 +10,9 @@ import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useIn
 const props = defineProps<{ section: 'templates' | 'flows' }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
-const canAdmin = computed(() => can('inbox.channels.manage'))
-const allowed = computed(() => canAdmin.value || can(`inbox.${props.section}.manage`))
+const { can, canView } = useAccess()
+const canAdmin = computed(() => canView('inbox.channels.manage'))
+const allowed = computed(() => canAdmin.value || canView(`inbox.${props.section}.manage`))
 const admin = useInboxChannels(computed(() => allowed.value && canAdmin.value))
 const work = useInboxChannelWork(computed(() => allowed.value && !canAdmin.value))
 const source = computed(() => (canAdmin.value ? admin : work))
@@ -32,7 +32,7 @@ watch([settled, channels], () => {
   <SharedLoadingSkeleton v-else-if="source.isLoading.value || (settled && channels.length === 1)" />
   <SharedPageState v-else-if="source.error.value" :error="source.error.value" @retry="source.refetch()" />
   <SharedEmptyState v-else-if="!channels.length" icon="i-lucide-plug-zap" bordered :title="t(props.section === 'flows' ? 'inbox.settings.channels.twilio.flowsEmpty' : 'inbox.settings.channels.pickEmpty')" :description="t(props.section === 'flows' ? 'inbox.settings.channels.twilio.flowsEmptyDescription' : 'inbox.settings.channels.pickEmptyDescription')" data-testid="inbox-channel-picker-empty">
-    <template v-if="canAdmin" #action><UButton to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-picker-connect" /></template>
+    <template v-if="can('inbox.channels.manage')" #action><UButton to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-picker-connect" /></template>
   </SharedEmptyState>
   <SharedRecordSection v-else variant="list" :description="props.section === 'templates' ? t('inbox.settings.channels.pickTemplatesHint') : t('inbox.settings.channels.pickFlowsHint')">
     <NuxtLink

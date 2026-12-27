@@ -151,6 +151,7 @@ function saveCredentials() {
 
 const canTest = computed(() => !locked.value && !state.value.dirty && props.provider.configured && props.provider.state !== 'disabled')
 const testHint = computed(() => {
+  if (!props.canEdit) return ''
   if (state.value.dirty || !props.provider.configured) return t('payments.sync.saveFirst')
   return props.provider.state === 'disabled' ? t('payments.sync.turnOn') : ''
 })
@@ -176,6 +177,7 @@ function credentialLabel(field: string): string {
     <template #actions>
       <SharedStatusBadge :tone="stateBadge.tone" :label="badgeLabel(stateBadge, provider.state, t)" data-testid="payments-state" />
       <UButton
+        v-if="canEdit"
         type="button"
         color="neutral"
         variant="outline"

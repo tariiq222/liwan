@@ -13,7 +13,7 @@ const meta = {
   component: CustomerAutoLinkCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/customers/index.vue:35', 'بطاقة الربط التلقائي: تربط جهة الاتصال الجديدة بالعميل الوحيد المطابق لرقمها دون تدخل الموظف. مطفأة افتراضيًا ولا تغيّر جهات الاتصال الحالية.'),
+    ...storyContext('apps/web/app/pages/settings/apps/customers/index.vue:70', 'بطاقة الربط التلقائي: تربط جهة الاتصال الجديدة بالعميل الوحيد المطابق لرقمها دون تدخل الموظف. مطفأة افتراضيًا ولا تغيّر جهات الاتصال الحالية.'),
     msw: { handlers: { api: [manage, save] } },
   },
   args: { settings, canEdit: true, reloadSettings: async () => ({ ...settings, revision: 4 }) },

@@ -61,7 +61,7 @@ export const AiPolicySchema = z.object({
   /** The tenant signed the current AI acknowledgement: no provider runs a request without it (spec 2026-11-04 §6.8). */
   consent_signed: z.boolean(),
   /**
-   * The refusal a paid or setup run meets now, or null: the tenant may not act outward (`tenant_read_only`), the caller's seat
+   * The refusal a paid or setup run meets now, or null: the tenant is not active (`tenant_read_only`), the caller's seat
    * is read-only (`user_read_only`) or their current company is a read-only branch (`branch_read_only`). Such a caller
    * starts or resumes only the free help run; Odoo refuses the audit row of any other the same way.
    */
@@ -169,6 +169,8 @@ export const AiEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('agent'), data: z.object({ agent: AiAgentKeySchema, name: AiTextSchema }).strict() }),
   z.object({ event: z.literal('tool_request'), data: AiToolRequestSchema }),
   z.object({ event: z.literal('tool_result'), data: z.object({ call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, ok: z.boolean() }).strict() }),
+  /** Something of the user's message or of a tool's result was withheld from the assistant for good; the event never says what. */
+  z.object({ event: z.literal('withheld'), data: z.object({ source: z.enum(['message', 'tool']) }).strict() }),
   z.object({ event: z.literal('answer'), data: z.object({ text: z.string(), records: z.array(AiRecordRefSchema) }).strict() }),
   z.object({ event: z.literal('limit_reached'), data: z.object({ limit: z.enum(['max_tool_calls', 'max_steps', 'timeout', 'messages_monthly', 'output_tokens', 'input_tokens']) }).strict() }),
   z.object({ event: z.literal('error'), data: z.object({ code: z.string(), message: z.string() }).strict() }),

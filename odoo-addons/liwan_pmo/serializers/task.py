@@ -129,7 +129,7 @@ def _task_access(task, memo):
     group = memo.setdefault(task.project_id.id or -task.id, {'transitions': {}})
     if 'can_write' not in group:
         group['can_write'] = task._liwan_can_write()
-        group['can_approve'] = task._liwan_can_approve()
+        group['can_approve'] = task._liwan_can_decide_state()
     if task.state not in group['transitions']:
         group['transitions'][task.state] = task._liwan_allowed_transitions()
     return group['can_write'], group['can_approve'], list(group['transitions'][task.state])
@@ -254,7 +254,7 @@ def dump_task_detail(task, today=None):
             'read',
             *(['write'] if task._liwan_can_write() else []),
             *(['archive'] if task._liwan_can_archive() else []),
-            *(['approve'] if task._liwan_can_approve() else []),
+            *(['approve'] if task._liwan_can_decide_state() else []),
             *(['request_completion'] if task._liwan_can_request_completion() else []),
             *(['accept_completion', 'return_completion'] if task._liwan_can_decide_completion() else []),
             *(['withdraw_completion'] if task._liwan_can_withdraw_completion() else []),

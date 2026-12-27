@@ -16,6 +16,11 @@ describe('buildHelpdeskSettingsPatch', () => {
       expect(patch).not.toHaveProperty(key)
     }
   })
+  it('keeps the visibility beside a changed preset when asked to', () => {
+    const patch = buildHelpdeskSettingsPatch(draft, 'general', 3, true)
+    expect(patch).toMatchObject({ preset: 'it', visibility: draft.visibility })
+    expect(patch).not.toHaveProperty('resolution_hours')
+  })
   it('sends the whole draft when the preset is unchanged', () => {
     expect(buildHelpdeskSettingsPatch(draft, 'it', 3)).toEqual({ revision: 3, ...draft })
   })

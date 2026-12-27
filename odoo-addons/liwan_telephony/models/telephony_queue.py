@@ -59,6 +59,9 @@ _logger = logging.getLogger(__name__)
 
 class LiwanTelephonyQueue(models.Model):
     _name = 'liwan.telephony.queue'
+    # Whether the calls of a queue are recorded is the tenant's choice, as in the settings.
+    _liwan_approval_fields = frozenset({'recording'})
+    _liwan_approval_open = {'active': 'An archived queue takes no call, so there is none to record.'}
     _description = 'Telephony queue'
     _liwan_scope = 'company'
     _order = 'number'

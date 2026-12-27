@@ -281,6 +281,21 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         assert_refused(self, self.api('GET', f'{LOOKUP}?number='), 422, 'invalid', 'number')
         assert_refused(self, self.api('GET', f'{LOOKUP}?number=abc'), 422, 'invalid', 'number')
 
+    def test_the_lookup_names_the_customer_only_when_exactly_one_matches(self):
+        for reason, number in self.create_numbers_naming_nobody().items():
+            with self.subTest(reason=reason):
+                card = self.api('GET', f'{LOOKUP}?number=%2B{number[1:]}')
+                self.assertEqual((card.status_code, card.json()), (200, {'number': number, 'partner': None, 'calls': []}))
+        # A contact that is no customer does not hide the one customer who has the number.
+        self.env['res.partner'].create({'name': 'Supplier', 'phone': PARTNER_NUMBER})
+        self.assertEqual(self.api('GET', f'{LOOKUP}?number=0500000000').json()['partner']['id'], self.partner.id)
+
+    def test_the_lookup_reads_a_national_number_in_the_companys_country(self):
+        self.company.country_id = self.env.ref('base.sa')
+        self.env['liwan.customers.settings']._liwan_current().phone_country_id = self.env.ref('base.ae')
+        card = self.api('GET', f'{LOOKUP}?number=0500000000').json()
+        self.assertEqual((card['number'], card['partner']['id']), (PARTNER_NUMBER, self.partner.id))
+
     def test_a_use_only_user_reads_no_customer_name_and_a_customers_reader_does(self):
         """The number, the call and its times are the telephony log's own; the customer behind the number is the
         customers application's, so it is named only for a holder of ``customers.read``."""
@@ -367,6 +382,7 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         not the complete name that appends its company, which the card already carries as its own field."""
         contact = self.env['res.partner'].create({
             'name': 'Sara Contact', 'type': 'contact', 'parent_id': self.partner.id, 'phone': '+966500000001',
+            'liwan_party': True,
         })
         # A contact of a company is exactly the case where the two names differ.
         self.assertNotEqual(contact.display_name, contact.name)

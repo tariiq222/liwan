@@ -29,7 +29,7 @@ export function purchaseFormField(error: unknown): PurchaseFieldRef | null {
 /** The codes the purchase screens explain in their own words, each under `purchase.errors.<code>`. */
 export const PURCHASE_REFUSAL_CODES = [
   'forbidden', 'not_found', 'conflict',
-  'approval_required', 'approval_stale', 'approval_frozen', 'approval_process_missing',
+  'approval_required', 'approval_stale', 'approval_frozen', 'approval_process_missing', 'approval_branches_unverified',
   'invalid_state', 'over_receipt', 'already_received', 'has_bills',
   'product_not_purchasable', 'vendor_unavailable', 'pdf_unavailable',
 ] as const

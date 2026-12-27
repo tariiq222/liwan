@@ -56,9 +56,11 @@ const priorityOptions = computed(() => HR_APPLICANT_PRIORITIES.map(priority => (
   label: t(hrApplicantPriorityKey(priority)),
 })))
 
-// The record page only offers the actions the engine still accepts: a hired applicant has
-// nothing left to hire, and a refused or archived one is not in the pipeline.
-const openToPipeline = computed(() => !!applicant.value?.active && !applicant.value?.refuse_reason)
+// The record page only offers the actions the engine still accepts: an applicant linked to an employee is locked, and a
+// refused or archived one is not in the pipeline. A hired stage alone does not lock: hiring is what creates the employee.
+// The employee reference is hidden without employee read, so the hired status is then the only sign of the link.
+const locked = computed(() => !!applicant.value?.employee || (applicant.value?.status === 'hired' && !can('hr.employees.read')))
+const openToPipeline = computed(() => !locked.value && (applicant.value?.status === 'ongoing' || applicant.value?.status === 'hired'))
 const refused = computed(() => !!applicant.value?.refuse_reason)
 
 async function run(action: () => Promise<unknown>) {
@@ -74,12 +76,14 @@ function priorityValue(value: string): HrApplicantPriority {
   return HR_APPLICANT_PRIORITIES.find(candidate => candidate === value) ?? '0'
 }
 async function changeStage(value: string) {
+  if (locked.value) return
   await run(() => update.mutateAsync({ id: id.value, body: { stage_id: Number(value) } }))
 }
 async function changePriority(value: string) {
   await run(() => update.mutateAsync({ id: id.value, body: { priority: priorityValue(value) } }))
 }
 async function confirmRefuse() {
+  if (!openToPipeline.value) return
   const reasonId = refuseReasonId.value
   if (!reasonId) return
   await run(async () => {
@@ -88,6 +92,7 @@ async function confirmRefuse() {
   })
 }
 async function confirmReset() {
+  if (!openToPipeline.value && !refused.value) return
   await run(async () => {
     await reset.mutateAsync(id.value)
     resetting.value = false
@@ -113,7 +118,7 @@ async function confirmHire() {
   >
     <template v-if="applicant && canManage" #actions>
       <UButton
-        v-if="openToPipeline && !applicant.employee && canHire"
+        v-if="openToPipeline && canHire"
         color="primary"
         :disabled="!hydrated || writing"
         :label="t('hrRecruitment.hire.action')"
@@ -130,7 +135,7 @@ async function confirmHire() {
         @click="resetting = true"
       />
       <UButton
-        v-if="openToPipeline && !applicant.employee"
+        v-if="openToPipeline"
         color="error"
         variant="outline"
         :disabled="!hydrated || writing"
@@ -228,7 +233,7 @@ async function confirmHire() {
             :model-value="applicant.stage ? String(applicant.stage.id) : undefined"
             :items="stageOptions"
             :placeholder="t('hrRecruitment.noStage')"
-            :disabled="!hydrated || !canManage || writing"
+            :disabled="!hydrated || !canManage || writing || locked"
             data-testid="hr-recruitment-stage"
             @update:model-value="changeStage(String($event))"
           />

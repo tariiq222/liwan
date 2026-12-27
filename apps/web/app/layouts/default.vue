@@ -23,7 +23,7 @@ const { rail, activeModule, identity } = useShellModel()
 const { branding } = useBranding()
 const routeError = useError()
 useCallChipHost()
-// The one subscription notice (payment suspended, seat read-only, overdue, trial, cancellation, lock): the selection is `useShellNotice`.
+// The one shell notice (a demo's countdown, or payment suspended, seat read-only, overdue, trial, cancellation, lock): the selection is `useShellNotice`.
 const { notice, dismiss } = useShellNotice()
 // The phone drawer opens from the tab bar's last tab and holds the sidebar content.
 const drawerOpen = ref(false)

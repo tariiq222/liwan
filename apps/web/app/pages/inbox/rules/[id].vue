@@ -6,7 +6,7 @@ import { useInboxRule } from '@/composables/inbox/useInboxAutomation'
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -24,7 +24,7 @@ const query = useInboxRule(id)
     :error="id === null ? { status: 404 } : query.error.value"
     @retry="hydrated && query.refetch()"
   >
-    <InboxRuleForm v-if="query.data.value && can('inbox.automation.manage')" :key="query.data.value.id" :rule="query.data.value" :back-to="backTo" @saved="navigateTo(backTo)" />
+    <InboxRuleForm v-if="query.data.value && canView('inbox.automation.manage')" :key="query.data.value.id" :readonly="!can('inbox.automation.manage')" :rule="query.data.value" :back-to="backTo" @saved="navigateTo(backTo)" />
     <SharedForbiddenState v-else-if="query.data.value" />
   </SharedRecordPage>
 </template>

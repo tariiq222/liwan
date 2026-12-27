@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 from odoo.tests import new_test_user, tagged
 
-from .common import LiwanHrCase
+from .common import LiwanHrCase, set_hr_feature
 
 KINDS = ('hr.leave_approved', 'hr.leave_refused')
 
@@ -55,9 +55,15 @@ class TestLeaveBell(LiwanHrCase):
         self.assertEqual(res.status_code, 201, res.text)
         return res.json()['id']
 
-    def _decide(self, leave_id, action):
-        self._login('hr_bell_mgr')
-        return self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{action}', json={})
+    def _use_a_direct_manager(self):
+        self.env['liwan.access.service']._liwan_replace_assignments(self.other, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+        ])
+        self.staff.leave_manager_id = self.other
+
+    def _decide(self, leave_id, action, expected_state='confirm', login='hr_bell_mgr'):
+        self._login(login)
+        return self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{action}', json={'expected_state': expected_state})
 
     def _rows(self, login):
         self._login(login)
@@ -69,11 +75,22 @@ class TestLeaveBell(LiwanHrCase):
         ])
 
     def test_approval_reaches_only_the_employee(self):
+        self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
         leave_id = self._request_leave()
         self.assertEqual(self._decide(leave_id, 'approve').status_code, 200)
         rows = self._rows('api_emp')
         self.assertEqual([(r['kind'], r['leave_id'], r['is_read']) for r in rows], [('hr.leave_approved', leave_id, False)])
         self.assertIn(self.monday.isoformat(), rows[0]['title'])
+        self.assertEqual(self._rows('hr_bell_mgr'), [])
+        self.assertEqual(self._rows('hr_bell_other'), [])
+
+    def test_only_the_final_of_two_approvals_reaches_the_employee(self):
+        self._use_a_direct_manager()
+        leave_id = self._request_leave()
+        self.assertEqual(self._decide(leave_id, 'approve', login='hr_bell_other').json()['state'], 'validate1')
+        self.assertEqual(self._rows('api_emp'), [])
+        self.assertEqual(self._decide(leave_id, 'approve', 'validate1').json()['state'], 'validate')
+        self.assertEqual([(r['kind'], r['leave_id']) for r in self._rows('api_emp')], [('hr.leave_approved', leave_id)])
         self.assertEqual(self._rows('hr_bell_mgr'), [])
         self.assertEqual(self._rows('hr_bell_other'), [])
 
@@ -84,10 +101,26 @@ class TestLeaveBell(LiwanHrCase):
         self.assertEqual([(r['kind'], r['leave_id']) for r in rows], [('hr.leave_refused', leave_id)])
         self.assertEqual(self._rows('hr_bell_mgr'), [])
 
-    def test_a_retried_decision_adds_no_second_row(self):
+    def test_the_rows_follow_the_leave_module(self):
         leave_id = self._request_leave()
-        self.assertEqual(self._decide(leave_id, 'approve').status_code, 200)
-        self._decide(leave_id, 'approve')
+        self._login('hr_bell_mgr')
+        kinds = [item['kind'] for item in self.api('GET', '/api/v1/notifications').json()['items']]
+        self.assertIn('hr.leave_awaits_final_approval', kinds)
+        self.assertEqual(self._decide(leave_id, 'refuse').status_code, 200)
+        set_hr_feature(self, 'hr.leave', False)
+        self.assertEqual(self._rows('api_emp'), [])
+        self._login('hr_bell_mgr')
+        kinds = [item['kind'] for item in self.api('GET', '/api/v1/notifications').json()['items']]
+        self.assertFalse([kind for kind in kinds if kind.startswith('hr.leave')])
+        set_hr_feature(self, 'hr.leave', False, retained=True)
+        self.assertEqual([row['leave_id'] for row in self._rows('api_emp')], [leave_id])
+
+    def test_a_retried_decision_adds_no_second_row(self):
+        self._use_a_direct_manager()
+        leave_id = self._request_leave()
+        self.assertEqual(self._decide(leave_id, 'approve', login='hr_bell_other').status_code, 200)
+        self.assertEqual(self._decide(leave_id, 'approve', 'validate1').status_code, 200)
+        self.assertEqual(self._decide(leave_id, 'approve', 'validate1').status_code, 409)
         leave = self.env['hr.leave'].browse(leave_id)
         leave._liwan_notify_decision()
         self.assertEqual(self._bell_count(leave_id, 'hr.leave_approved'), 1)

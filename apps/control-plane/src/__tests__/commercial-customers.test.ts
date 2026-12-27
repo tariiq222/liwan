@@ -2,10 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
+import { attention } from '../commercial/attention.js'
+import { listClients } from '../commercial/clients.js'
 import { customerView, listCustomers } from '../commercial/customers.js'
 import { cancelledFirstOrderSql, latestUnresolvedOrderSql } from '../commercial/subscriptions.js'
-import { migrate } from '../db.js'
+import { migrate, transaction } from '../db.js'
+import { switchSource } from '../entitlements/source.js'
+import { seedTenant } from '../billing-source/__tests__/support.js'
 import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { foundedWorkspace } from './helpers/founded-workspace.js'
 
 function listUrl(query: Record<string, string>) {
   return new URL(`/v1/commercial/customers?${new URLSearchParams(query)}`, 'http://example.test')
@@ -72,6 +77,29 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
       opts.applied ? 'applied' : 'queued', opts.cancelled ?? false, at])
     return id
   }
+
+  it('asks for the setup of a customer billing feeds, and never of a founded or an adopted one, in all three lists', async () => {
+    const own = `customer-setup-${randomUUID()}` // not the marker the other cases count
+    const flagged = async (name: string) => {
+      const id = randomUUID(), tenant = await seedTenant(pool, 'billing')
+      await pool.query('INSERT INTO customers(id,name,tenant_id,commercial_setup_required) VALUES($1,$2,$3,true)', [id, `${own} ${name}`, tenant])
+      const { id: billing } = await subscription(id)
+      await pool.query('UPDATE subscriptions SET tenant_id=$2,revision=revision+1 WHERE id=$1', [billing, tenant])
+      return { id, tenant }
+    }
+    const billed = await flagged('billed'), adopted = await flagged('adopted')
+    await transaction(pool, client => switchSource(client, { tenantId: adopted.tenant, to: 'billing_source', actor: 'cli:test', reason: 'adopted by the Liwan instance' }))
+    const founded = await foundedWorkspace(pool, `${own} founded`, { delivered: true })
+
+    const listed = (await listCustomers(pool, listUrl({ q: own }))).items as { id: string; display_state: string | null }[]
+    // A founded customer has no subscription here, so it has no state of one; an adopted customer keeps the state of the one it had.
+    expect(Object.fromEntries(listed.map(item => [item.id, item.display_state]))).toEqual({ [billed.id]: 'setup_required', [adopted.id]: 'active', [founded.customer]: null })
+    expect((await listCustomers(pool, listUrl({ q: own, state: 'setup_required' }))).items.map(item => item.id)).toEqual([billed.id])
+    expect((await listClients(pool, listUrl({ q: own, state: 'setup_required' }))).items.map(item => item.customer_id)).toEqual([billed.id])
+    const kinds = async (id: string) => (await attention(pool, false, id)).items.map(item => item.kind)
+    expect(await kinds(billed.id)).toContain('setup_required')
+    for (const id of [adopted.id, founded.customer]) expect(await kinds(id)).not.toContain('setup_required')
+  })
 
   it('matches the per-customer view and preserves revisions, card, trial, deletion and cancellation policy', async () => {
     const absent = await customer('setup')

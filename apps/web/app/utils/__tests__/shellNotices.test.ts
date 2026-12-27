@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import demoAr from '../../../i18n/locales/ar/demo.json'
+import demoEn from '../../../i18n/locales/en/demo.json'
 import { dismissNotice, isNoticeDismissed, noticeId, selectNotice, type NoticeSubscription, type ShellNoticeInputs } from '../shellNotices'
 
 const NOW = new Date('2026-11-13T09:00:00Z')
 const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString()
 const sub = (over: Partial<NoticeSubscription> = {}): NoticeSubscription => ({ state: 'active', trial_ends_at: null, grace_ends_at: null, cancellation: null, pending_free_base_lock: null, ...over })
 const inputs = (over: Partial<ShellNoticeInputs> = {}): ShellNoticeInputs => ({
-  now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, subscription: sub(), isDismissed: () => false, ...over,
+  now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, vendorSupport: false, subscription: sub(), isDismissed: () => false, demo: null, ...over,
 })
 const key = (over: Partial<ShellNoticeInputs>) => selectNotice(inputs(over))?.key ?? null
 const memoryStorage = () => {
@@ -106,6 +109,42 @@ describe('workspace deletion notice', () => {
   })
 })
 
+describe('the vendor support account', () => {
+  const asSupport = (over: Partial<ShellNoticeInputs>) => selectNotice(inputs({ canManage: false, vendorSupport: true, ...over }))
+  const deletion = (state: string) => sub({ deletion: { state, due_at: '2027-02-11T21:30:00Z', hold_until: '2027-02-14T08:00:00Z' } })
+  const FACTS: Array<[string, Partial<ShellNoticeInputs>, string]> = [
+    ['a payment suspension', { platformState: 'payment_suspended' }, 'paymentSuspended'],
+    ['an overdue payment', { subscription: sub({ state: 'past_due', grace_ends_at: day(5) }) }, 'paymentOverdue'],
+    ['an overdue payment in its last days', { subscription: sub({ state: 'past_due', grace_ends_at: day(2) }) }, 'paymentOverdue'],
+    ['a trial that ends', { subscription: sub({ state: 'trialing', trial_ends_at: day(5) }) }, 'trialEnding'],
+    ['a confirmed workspace deletion', { subscription: deletion('confirmed') }, 'workspaceDeletion.scheduled'],
+    ['a workspace deletion in its final hold', { subscription: deletion('due') }, 'workspaceDeletion.hold'],
+    ['a scheduled cancellation', { subscription: sub({ cancellation: { effective_on: '2026-12-12' } }) }, 'cancellationScheduled'],
+    ['a pending free-base lock', { subscription: sub({ pending_free_base_lock: 'trial_end' }) }, 'freeBaseLockPending'],
+  ]
+  it.each(FACTS)('is told of %s like a manager, in its own words, with only a link to read the subscription', (_name, over, message) => {
+    const { action: _action, messageKey: _messageKey, ...fact } = selectNotice(inputs(over))!
+    expect(asSupport(over)).toEqual({ ...fact, messageKey: `subscription.notice.support.${message}`, action: { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' } })
+  })
+  it('is told its own account is read-only without being sent to an administrator', () => {
+    const notice = asSupport({ userReadOnly: true })!
+    expect(notice).toMatchObject({ key: 'user_read_only', messageKey: 'subscription.notice.support.userReadOnly' })
+    expect(notice.action).toBeUndefined()
+  })
+  it('reads the one review text, with nothing to press, while a transfer waits for finance', () => {
+    for (const over of [{ platformState: 'payment_suspended', subscription: sub({ state: 'suspended', transfer_under_review: true }) }, { subscription: sub({ state: 'past_due', grace_ends_at: day(5), transfer_under_review: true }) }]) {
+      const notice = asSupport(over)!
+      expect(notice.messageKey).toBe('subscription.bankTransfer.review.pending')
+      expect(notice.action).toBeUndefined()
+    }
+  })
+  it('has nothing to read for a healthy subscription, in non_saas or once dismissed', () => {
+    expect(asSupport({})).toBeNull()
+    expect(asSupport({ commercialMode: 'non_saas', platformState: 'payment_suspended' })).toBeNull()
+    expect(asSupport({ subscription: deletion('confirmed'), isDismissed: n => noticeId(n) === 'workspace_deletion:scheduled' })).toBeNull()
+  })
+})
+
 describe('selectNotice priority and audience', () => {
   const everything = sub({ state: 'past_due', grace_ends_at: day(2), cancellation: { effective_on: '2026-12-12' }, pending_free_base_lock: 'refund' })
   it('returns the highest-priority notice only', () => {
@@ -121,6 +160,60 @@ describe('selectNotice priority and audience', () => {
     expect(key({ subscription: everything, isDismissed: n => n.key === 'payment_overdue' })).toBe('cancellation_scheduled')
     const early = sub({ state: 'past_due', grace_ends_at: day(6) })
     expect(key({ subscription: early, isDismissed: n => n.key === 'payment_overdue' })).toBeNull()
+  })
+})
+
+describe('the demo countdown', () => {
+  const after = (minutes: number, seconds = 0) => new Date(NOW.getTime() + minutes * 60_000 + seconds * 1000).toISOString()
+  const demo = (minutes: number, over: Partial<NonNullable<ShellNoticeInputs['demo']>> = {}) => ({ expiresAt: after(minutes), readOnlyApplication: false, ...over })
+
+  it('cannot be dismissed and offers the quote request', () => {
+    expect(selectNotice(inputs({ demo: demo(24 * 60) }))).toEqual({
+      key: 'demo_active', severity: 'info', dismissible: false, params: { time: '24:00' }, messageKey: 'demo.notice.active',
+      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' },
+    })
+    expect(isNoticeDismissed(memoryStorage(), selectNotice(inputs({ demo: demo(60) }))!, NOW)).toBe(false)
+  })
+
+  it('states the time left as HH:MM, rounded up to the minute, and never below zero', () => {
+    const time = (expiresAt: string) => selectNotice(inputs({ demo: { expiresAt, readOnlyApplication: false } }))!.params.time
+    expect(time(after(9 * 60 + 5))).toBe('09:05')
+    expect(time(after(0, 30))).toBe('00:01')
+    expect(time(after(0))).toBe('00:00')
+    expect(time(after(-90))).toBe('00:00')
+  })
+
+  it('turns to the warning tone in the last two hours', () => {
+    const severity = (minutes: number) => selectNotice(inputs({ demo: demo(minutes) }))!.severity
+    expect(severity(121)).toBe('info')
+    expect(severity(120)).toBe('warning')
+    expect(severity(1)).toBe('warning')
+  })
+
+  it('adds the read-only sentence on an application the demo only shows', () => {
+    expect(selectNotice(inputs({ demo: demo(60, { readOnlyApplication: true }) }))!.messageKey).toBe('demo.notice.activeReadOnly')
+  })
+
+  it.each(['ar', 'en'] as const)('words the read-only message as the countdown sentence followed by its own (%s)', locale => {
+    const { t } = createI18n({ legacy: false, locale, messages: { ar: demoAr, en: demoEn } }).global
+    const countdown = t('demo.notice.active', { time: '01:20' })
+    expect(countdown).toContain('01:20')
+    expect(t('demo.notice.activeReadOnly', { time: '01:20' }).startsWith(`${countdown} `)).toBe(true)
+  })
+
+  it('outranks every subscription notice and shows in non_saas', () => {
+    const busy = { platformState: 'payment_suspended', userReadOnly: true, subscription: sub({ state: 'past_due', grace_ends_at: day(2) }) }
+    expect(key({ ...busy, demo: demo(60) })).toBe('demo_active')
+    expect(key({ ...busy, commercialMode: 'non_saas', demo: demo(60) })).toBe('demo_active')
+  })
+
+  it.each(['saas', 'non_saas'] as const)('tells vendor support the same countdown, above every subscription notice, with no quote to request (%s)', commercialMode => {
+    for (const readOnlyApplication of [false, true]) {
+      const over = { commercialMode, platformState: 'payment_suspended', userReadOnly: true, canManage: false, demo: demo(60, { readOnlyApplication }) }
+      const { action, ...fact } = selectNotice(inputs(over))!
+      expect(action).toEqual({ labelKey: 'demo.notice.requestQuote', to: '/demo/quote' })
+      expect(selectNotice(inputs({ ...over, vendorSupport: true }))).toEqual(fact)
+    }
   })
 })
 

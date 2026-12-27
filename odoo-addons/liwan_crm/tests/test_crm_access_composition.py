@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.tests import new_test_user, tagged
+from odoo.tests import tagged
 
 from odoo.addons.liwan_crm.models.access_service import AGENT_PERMISSIONS, PERMISSIONS
 from odoo.addons.liwan_crm.tests.common import LiwanCrmCase
@@ -65,10 +65,3 @@ class TestCrmAccessComposition(LiwanCrmCase):
         self.assertFalse(self.agent.has_group('sales_team.group_sale_salesman_all_leads'))
         self.assertTrue(self.manager.has_group('sales_team.group_sale_salesman_all_leads'))
         self.assertFalse(self.outsider.has_group('sales_team.group_sale_salesman'))
-
-    def test_vendor_support_holds_no_crm_key(self):
-        support = new_test_user(
-            self.env, login='crm_support', groups='liwan_core.group_vendor_support',
-            company_id=self.company.id,
-        )
-        self.assertFalse(self.capabilities_of(support) & CRM_KEYS)

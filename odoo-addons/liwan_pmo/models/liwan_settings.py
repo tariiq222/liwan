@@ -50,6 +50,10 @@ PMO_SETTINGS_COMPANY_FIELDS = {
     'liwan_pmo_project_creators',
     'liwan_pmo_default_stages',
 }
+# The company-suffixed parameters that say who approves in a project, or who reads its budget.
+APPROVAL_PARAMS = frozenset({
+    PARAM_DEFAULT_APPROVAL, PARAM_REQUIRE_CHARTER_APPROVAL, PARAM_CHANGE_CONTROL_MODE, PARAM_FINANCE_READERS,
+})
 # The res.company field types a settings extension may declare, by the kind the API reports.
 EXTENSION_KINDS = {'selection': 'selection', 'boolean': 'boolean'}
 PSC_DEFAULTS = {
@@ -71,6 +75,7 @@ PSC_DEFAULTS = {
 
 class ResCompany(models.Model):
     _inherit = 'res.company'
+    _liwan_approval_fields = frozenset({'liwan_pmo_project_creators'})
 
     liwan_pmo_project_creators = fields.Selection(
         selection=[('managers', 'Managers'), ('employees', 'Employees')],
@@ -121,6 +126,38 @@ class ResCompany(models.Model):
                 marker[PMO_SETTINGS_COMPANY_MARKER] = previous
 
 
+class IrConfigParameter(models.Model):
+    _inherit = 'ir.config_parameter'
+    _liwan_approval_fields = frozenset({'key', 'value'})
+
+    @api.model
+    def _liwan_is_approval_param(self, key):
+        return bool(key) and key.rpartition('.')[0] in APPROVAL_PARAMS
+
+    def _liwan_approval_changes(self, vals):
+        """The key goes with every change: a write of the value alone would not say in the access log which policy it is.
+
+        The value goes only when every key the row has or takes is a policy: another parameter may hold a secret.
+        """
+        changes = super()._liwan_approval_changes(vals)
+        if not changes:
+            return changes
+        changes = {'key': (self.key, self.key), **changes}
+        if not all(self._liwan_is_approval_param(key) for key in changes['key'] if key):
+            changes.pop('value', None)
+        return changes
+
+    def _liwan_approval_matters(self, changes):
+        return any(self._liwan_is_approval_param(key) for key in changes['key'])
+
+    @api.model
+    def _liwan_audited_value(self, name, value):
+        """The log leaves out a text field; a policy's value is a short choice, the only one ``_liwan_approval_changes`` keeps."""
+        if name == 'value':
+            return value or None
+        return super()._liwan_audited_value(name, value)
+
+
 class LiwanPmoSettings(models.AbstractModel):
     """Company-scoped project policies.
 
@@ -131,6 +168,7 @@ class LiwanPmoSettings(models.AbstractModel):
     _name = 'liwan.pmo.settings'
     _description = 'liwan project policies'
     _liwan_scope = 'global'
+    _liwan_approval_exempt = 'It stores nothing itself: res.company and ir.config_parameter, where the policies are kept, declare them.'
 
     def _params(self):
         return self.env['ir.config_parameter'].sudo()
@@ -286,10 +324,12 @@ class LiwanPmoSettings(models.AbstractModel):
 
     def get_create_defaults(self):
         values = self._company_psc_values()
+        mode = values['default_completion_approval']
         return {
             'require_manager_on_create': values['require_manager_on_create'],
             'require_end_date_on_create': values['require_end_date_on_create'],
-            'default_manager_id': self.env.uid,
+            'default_completion_approval': mode,
+            'default_manager_id': self.env['project.project']._liwan_default_manager(mode).id or None,
         }
 
     def _can_edit(self):
@@ -389,7 +429,9 @@ class LiwanPmoSettings(models.AbstractModel):
             effective['project_creators'] = vals['project_creators']
         if 'default_stages' in vals:
             effective['default_stages'] = self._clean_stages(vals['default_stages'])
-        psc_writes = self._validate_psc_payload(vals)
+        self._validate_psc_payload(vals)
+        # Only what changes is stored: the form sends every policy, and an untouched default is not a choice.
+        psc_writes = self._validate_psc_payload({key: value for key, value in vals.items() if value != before.get(key)})
         combined = {**before, **vals}
         if combined['require_charter_approval'] or combined['change_control_mode'] == 'required':
             if combined['governance_tool_policy'] != 'enabled':

@@ -11,6 +11,9 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_payments.models.access_service import SETTINGS_MANAGE
+from odoo.addons.liwan_payments.models.payments_settings import (
+    DEFAULT_STATEMENT_OPTIONS,
+)
 from odoo.addons.liwan_payments.serializers.settings import (
     dump_settings,
     parse_settings,
@@ -21,15 +24,14 @@ STALE_MESSAGE = 'payments settings changed; reload before saving'
 
 
 class PaymentSettingsController(http.Controller):
-    """The current company's payments settings, plus the one tenant-wide setting (invoice when paid)."""
+    """The current company's payments settings, plus the tenant-wide one (invoice when paid) and the root company's two (statement portal)."""
 
     @http.route('/api/v1/payments/settings', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature(FEATURE, operation='read')
     @requires_capability(SETTINGS_MANAGE)
     def get_settings(self, **_):
-        model = request.env['liwan.payments.settings']
-        return dump_settings(model._liwan_for(request.env.company), model._liwan_invoices_when_paid())
+        return self._dump(request.env['liwan.payments.settings']._liwan_for(request.env.company))
 
     @http.route('/api/v1/payments/settings', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
@@ -38,6 +40,9 @@ class PaymentSettingsController(http.Controller):
     def patch_settings(self, **payload):
         parsed = parse_settings(payload)
         revision = parsed['revision']
+        rooted = sorted(DEFAULT_STATEMENT_OPTIONS.keys() & parsed['values'].keys())
+        if rooted and request.env.company != request.env.company.root_id:
+            raise ApiError(422, 'root_company_required', 'the statement portal is set in the root company', field=rooted[0])
         model = request.env['liwan.payments.settings']
         row = model._liwan_for(request.env.company)
         if revision != (row.revision if row else 0):
@@ -52,4 +57,9 @@ class PaymentSettingsController(http.Controller):
                     row = model.create({**parsed['values'], 'company_id': request.env.company.id})
         except UniqueViolation as error:
             raise ApiError(409, 'conflict', STALE_MESSAGE) from error
-        return dump_settings(row, model._liwan_invoices_when_paid())
+        return self._dump(row)
+
+    @staticmethod
+    def _dump(row):
+        model = request.env['liwan.payments.settings']
+        return dump_settings(row, model._liwan_invoices_when_paid(), model._liwan_statement_options(request.env.company))

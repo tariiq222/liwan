@@ -9,7 +9,7 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -17,7 +17,7 @@ const id = computed(() => {
 const channel = useInboxChannelRef(id)
 const requiresMeta = computed(() => channel.data.value?.provider === 'twilio' && !channel.data.value.has_meta)
 const { mutate: sync, isPending: syncing } = useSyncInboxFlows(() => id.value ?? 0)
-const readable = computed(() => can('inbox.channels.manage') || can('inbox.flows.manage'))
+const readable = computed(() => canView('inbox.channels.manage') || canView('inbox.flows.manage'))
 const manage = computed(() => can('inbox.flows.manage'))
 function runSync() {
   sync(undefined, {

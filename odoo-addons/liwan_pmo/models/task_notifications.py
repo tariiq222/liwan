@@ -57,10 +57,14 @@ class ProjectTaskNotifications(models.Model):
         return result
 
     def _liwan_internal_users(self, users=None):
+        """The people to tell among USERS (the assignees by default), never vendor support."""
         users = users if users is not None else self.user_ids
+        service = self.env['liwan.access.service']
+        # Support first: it is homed in the root, so a branch administrator may not read its other fields.
         return users.filtered(
             lambda user: (
-                user.active and not user.share and user.partner_id
+                not service._liwan_is_vendor_support(user)
+                and user.active and not user.share and user.partner_id
                 and self.env.company in user.company_ids
             ),
         )
@@ -123,8 +127,10 @@ class ProjectTaskNotifications(models.Model):
             return
         # The reviewer was proved eligible by the request and the requester by the accept, so only the account
         # itself is checked here: the bell shows the row in whichever allowed company the person works in.
+        service = self.env['liwan.access.service']
         recipients = user.filtered(
-            lambda recipient: recipient.active and not recipient.share and recipient.partner_id and recipient != self.env.user,
+            lambda recipient: not service._liwan_is_vendor_support(recipient)
+            and recipient.active and not recipient.share and recipient.partner_id and recipient != self.env.user,
         )
         for recipient in recipients:
             self._liwan_create_notification(
@@ -285,11 +291,12 @@ class ProjectTaskNotifications(models.Model):
             ('company_id', '=', company.id),
             ('user_id', '!=', False),
         ]
+        service = self.env['liwan.access.service']
         by_manager = {}
         for batch in _liwan_iter_records(self.env['project.project'], project_domain):
             for project in batch:
                 manager = project.user_id
-                if not manager or not manager.active or manager.share:
+                if not manager or not manager.active or manager.share or service._liwan_is_vendor_support(manager):
                     continue
                 if company.id not in manager.company_ids.ids:
                     continue

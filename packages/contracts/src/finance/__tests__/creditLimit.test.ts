@@ -42,6 +42,8 @@ const INVOICE_DETAIL = {
   fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
+  reminder_email_missing: false,
+  delivery: { status: 'not_sent', at: null, to: null, with_document: null },
   zatca: null,
   lines: [],
   allowed_actions: [],

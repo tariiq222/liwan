@@ -1,17 +1,19 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { ConversationTicketListSchema, ConversationTicketSchema, type ConversationTicketCreate } from '@liwan/contracts'
+import { useInboxWritable } from './inbox/inboxFeatures'
 
 // The tickets raised from a conversation (the inbox bridge to helpdesk). They are read and raised only while the tenant has
-// helpdesk and the user holds both applications' capabilities.
+// helpdesk and the user holds both applications' capabilities; raising one also needs the inbox writable.
 
 const ticketsKey = (conversationId: number) => ['inbox', 'conversation-tickets', conversationId] as const
 
 export function useInboxTicketsAccess() {
   const { can } = useAccess()
+  const writable = useInboxWritable()
   return {
     read: computed(() => can('inbox.conversations.read') && can('helpdesk.tickets.read')),
-    create: computed(() => can('inbox.conversations.read') && can('helpdesk.tickets.write')),
+    create: computed(() => writable.value && can('inbox.conversations.read') && can('helpdesk.tickets.write')),
   }
 }
 

@@ -22,6 +22,7 @@ psql=("$@")
 # Only a plain word goes into the psql variable inside quotes; anything else is refused.
 read_password() {
   local variable="$1" file="${!2:?$2 is required}" value
+  local LC_ALL=C  # the ranges below mean ASCII only; psql runs outside this function and keeps the caller's locale
   [[ -f "$file" ]] || { printf 'ensure-roles: %s is not a file\n' "$2" >&2; exit 2; }
   value="$(<"$file")"
   [[ "$value" =~ ^[A-Za-z0-9._~-]{16,}$ ]] || { printf 'ensure-roles: the password in %s must be 16 or more of A-Z a-z 0-9 . _ ~ -\n' "$2" >&2; exit 2; }

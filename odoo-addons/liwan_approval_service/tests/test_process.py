@@ -162,6 +162,16 @@ class TestProcessLifecycle(ApprovalCase):
         self.assertEqual(caught.exception.code, 'reviewer_not_eligible')
         self.assertEqual(process.state, 'draft')
 
+    def test_publish_refuses_vendor_support_as_a_named_reviewer_of_every_kind(self):
+        support = self.support_with_the_review_key()
+        for kind in ('approval', KIND):
+            process = self._draft()
+            process.action_configure(0, 'S', '', kind, [{'name': 'One', 'reviewer_ids': [self.reviewer.id, support.id]}])
+            self.assertEqual(process._ineligible_reviewers(process.step_ids.reviewer_ids), support)
+            with self.subTest(kind=kind), self.assertRaises(LiwanAccessRule) as caught:
+                process.action_publish(1)
+            self.assertEqual(caught.exception.code, 'reviewer_not_eligible')
+
     def test_a_published_process_can_be_reconfigured_back_to_a_draft_revision(self):
         process = self.published_process()
         process.action_configure(1, 'Approval', '', 'approval', [{'name': 'Other', 'reviewer_ids': [self.reviewer2.id]}])

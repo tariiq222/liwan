@@ -14,7 +14,7 @@ export class CatalogGateError extends CommercialHttpError {
   readonly affected_count: number
   readonly details?: Record<string, unknown>
 
-  constructor(code: CatalogGateCode, affectedCount: number, details?: Record<string, unknown>, message = code) {
+  constructor(code: CatalogGateCode, affectedCount: number, details?: Record<string, unknown>, message: string = code) {
     super(code, 409, undefined, [], { affected_count: String(affectedCount) })
     this.name = 'CatalogGateError'
     this.message = message

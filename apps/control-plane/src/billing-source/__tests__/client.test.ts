@@ -24,6 +24,15 @@ describe('source client requests', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal)
   })
 
+  it('pulls one page of paid invoices from its own route with the same query', async () => {
+    const send = vi.fn(async () => json({ items: [{ announced_at: 'x' }], total: 3 }))
+    expect(await clientWith(send as unknown as typeof fetch).pullPaidInvoices({ updatedSince: '2026-12-20T10:00:00Z', afterId: 7781, limit: 200 })).toEqual({ items: [{ announced_at: 'x' }], total: 3 })
+    const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit]
+    expect(new URL(url).pathname).toBe('/api/v1/integration/finance/paid-invoices')
+    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ updated_since: '2026-12-20T10:00:00Z', after_id: '7781', limit: '200' })
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual', headers: { Authorization: `Bearer ${KEY}` } })
+  })
+
   it('keeps a path on the source URL', async () => {
     const send = vi.fn(async () => json({ items: [], total: 0 }))
     await clientWith(send as unknown as typeof fetch, 'https://liwan.example.com/base').pullPage({ updatedSince: 'x', afterId: 0, limit: 1 })
@@ -49,6 +58,17 @@ describe('source client requests', () => {
     const send = vi.fn()
     for (const id of ['0', '-1', '1/delivery', '01', '', 'abc']) await expect(clientWith(send as unknown as typeof fetch).putUsage(id, { lines: [] }, 'x')).rejects.toThrow('billing_source_subscription_id_invalid')
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it('gets the logo of a subscription from its own route with the bearer key, and answers the bytes and their type as sent', async () => {
+    const send = vi.fn(async () => new Response(Buffer.from([0x89, 0x00, 0xff]), { headers: { 'content-type': 'image/png' } }))
+    const address = `${SOURCE}/base/api/v1/integration/subscriptions/41/logo`
+    const logo = await clientWith(send as unknown as typeof fetch, `${SOURCE}/base`).getLogo('41', address)
+    expect(logo).toEqual({ contentType: 'image/png', bytes: Buffer.from([0x89, 0x00, 0xff]) })
+    const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(address)
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual' })
+    expect(init.headers).toEqual({ Authorization: `Bearer ${KEY}`, Accept: 'image/png, image/jpeg' })
   })
 
   it('accepts https, and http only on a loopback host, without credentials, query or fragment', () => {
@@ -96,6 +116,20 @@ describe('source client failure classes', () => {
     expect((await failure(clientWith((async () => json({ items: [], total: -1 })) as unknown as typeof fetch).pullPage(page))).code).toBe('invalid_body')
     expect((await failure(clientWith((async () => json({ ok: true })) as unknown as typeof fetch).putDelivery('1', { state: 'pending' }, 'x'))).code).toBe('invalid_body')
     expect((await failure(clientWith((async () => new Response('x', { headers: { 'content-length': '99999999' } })) as unknown as typeof fetch).pullPage(page))).code).toBe('invalid_body')
+  })
+
+  it('takes a logo from status 200 only', async () => {
+    const error = await failure(clientWith((async () => new Response('x', { status: 203, headers: { 'content-type': 'image/png' } })) as unknown as typeof fetch).getLogo('41', `${SOURCE}/api/v1/integration/subscriptions/41/logo`))
+    expect(error.code).toBe('http_203')
+  })
+
+  it('stops a request that is waiting when the worker stops', async () => {
+    const stop = new AbortController()
+    const send = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => { init.signal!.addEventListener('abort', () => reject(init.signal!.reason)) })) as unknown as typeof fetch
+    const client = createSourceClient({ sourceUrl: SOURCE, key: KEY, fetch: send, signal: stop.signal })
+    const calls = [client.pullPage({ updatedSince: 'x', afterId: 0, limit: 1 }), client.getLogo('41', `${SOURCE}/api/v1/integration/subscriptions/41/logo`)].map(failure)
+    stop.abort()
+    for (const error of await Promise.all(calls)) expect(error.code).toBe('timeout')
   })
 
   it('caps the body as a stream: past the cap the stream is cancelled after the chunk that crossed it', async () => {

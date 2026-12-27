@@ -5,10 +5,50 @@ import { usePaymentProviders } from '@/composables/usePaymentProviders'
 import { usePaymentSettings } from '@/composables/usePaymentSettings'
 
 // The payments of the tenant: its payment gateways (each one is its own merchant account, connected here with its own
-// keys) and the settings of the online orders customers pay. Every part is shown to the holder of its capability only.
+// keys) and the settings of the online orders customers pay. Paired with Integrations under the `integrations` domain
+// via shared domain metadata, with zero cross-app imports (R3).
 const { t } = useI18n()
 const { can } = useAccess()
 const { parts, shows } = useSettingsPage('payments')
+const { domain, title, description, icon, hasPage, buildTabs } = useSettingsDomain('integrations')
+
+const integrationsParts = computed(() =>
+  domain.value?.entries.find(entry => entry.page.id === 'integrations')?.parts.map(part => part.id) ?? [],
+)
+const hasDevelopersTab = computed(() =>
+  ['connections', 'keys', 'providers'].some(id => integrationsParts.value.includes(id)),
+)
+const hasSettingsTab = computed(() =>
+  ['endpoints', 'deliveries'].some(id => integrationsParts.value.includes(id)),
+)
+const domainTabs = computed(() => buildTabs([
+  {
+    id: 'payments',
+    labelKey: 'settings.domains.integrations.tabs.payments',
+    to: '/settings/apps/payments',
+    visible: hasPage('payments'),
+    active: true,
+  },
+  {
+    id: 'developers',
+    labelKey: 'settings.domains.integrations.tabs.developers',
+    to: '/settings/integrations',
+    visible: hasPage('integrations') && hasDevelopersTab.value,
+    active: false,
+  },
+  {
+    id: 'settings',
+    labelKey: 'settings.domains.integrations.tabs.settings',
+    to: { path: '/settings/integrations', query: { tab: 'settings' } },
+    visible: hasPage('integrations') && hasSettingsTab.value,
+    active: false,
+  },
+]))
+
+const headerTitle = computed(() => (hasPage('integrations') ? title.value : t('payments.title')))
+const headerDescription = computed(() => (hasPage('integrations') ? description.value : undefined))
+const headerIcon = computed(() => (hasPage('integrations') ? icon.value : 'i-lucide-credit-card'))
+
 const providers = usePaymentProviders(() => shows('providers'))
 const items = computed(() => providers.data.value?.items ?? [])
 const orders = usePaymentSettings(() => shows('orders'))
@@ -29,9 +69,10 @@ async function reloadOrderSettings() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('payments.title')" />
+    <SharedPageHeader :title="headerTitle" :description="headerDescription" :icon="headerIcon" />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
+      <SharedRouteTabs v-if="domainTabs.length" :items="domainTabs" :ariaLabel="t('settings.domains.integrations.title')" />
       <SharedRecordSection v-if="shows('providers')" id="providers" class="liwan-settings-anchor" :title="t('payments.providers.title')" :description="t('payments.providers.hint')">
         <SharedPageState empty-icon="i-lucide-plug-zap" :loading="providers.isLoading.value" :error="providers.error.value" :empty="items.length === 0" :empty-text="t('payments.providers.empty')" @retry="providers.refetch()">
           <div class="grid gap-(--liwan-gap-card)" data-testid="payments-providers">

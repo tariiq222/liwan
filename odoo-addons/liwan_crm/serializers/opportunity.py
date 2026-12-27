@@ -42,6 +42,20 @@ def dump_opportunity_ref(lead):
     }
 
 
+def dump_reference(reference):
+    """One external record of a lead, as its page shows it."""
+    return {
+        'kind': reference.kind,
+        'id': reference.external_id,
+        'title': reference.title,
+        'state': reference.state,
+        'detail': reference.detail or None,
+        'url': reference.url or None,
+        'expires_at': iso(reference.expires_at),
+        'reported_at': iso(reference.reported_at),
+    }
+
+
 def dump_opportunity(lead, visible_customers=None, win=None):
     """``win`` is ``lead._liwan_win_shape()``; a list reads it once for every row."""
     return {
@@ -72,6 +86,7 @@ def dump_opportunity(lead, visible_customers=None, win=None):
         'active': lead.active,
         'created_at': iso(lead.create_date),
         'properties': dump_record_properties(lead, PROPERTIES_FIELD),
+        'references': [dump_reference(reference) for reference in lead.liwan_reference_ids],
     }
 
 

@@ -9,11 +9,13 @@ import { parseMoneyInput } from '@/utils/moneyInput'
 import { payrollFieldError } from '@/utils/payrollErrors'
 
 // The compensation editor of one employee. The bank is picked from the bank catalog, and the nationality is
-// read-only: the server derives it from the employee record.
+// read-only: the server derives it from the employee record. A save carries the revision of the record the form was
+// seeded from; a 409 keeps what was typed and blocks another save until the user reloads the latest record.
 const props = defineProps<{
   employeeId: number
   compensation: HrCompensation | null
   backTo: RouteLocationRaw
+  reloadCompensation: () => Promise<HrCompensation | null>
 }>()
 const emit = defineEmits<{ saved: [compensation: HrCompensation] }>()
 
@@ -46,8 +48,10 @@ const bankItems = computed(() => {
   return current && !items.some(item => item.value === current.id) ? [{ value: current.id, label: current.name }, ...items] : items
 })
 const savedState = ref('')
+// The revision of the record the fields were filled from (0 before the first save), never a newer one from the cache.
+const revision = ref(0)
 const attempted = ref(false)
-const formError = ref<unknown>(null)
+const { failure: formError, conflict, reloading, reloadFailure, reload } = usePayrollConflict(() => props.reloadCompensation(), seed)
 
 const amountText = (value: number | undefined) => value === undefined ? '' : String(value)
 // A field may hold text or a number (a numeric input emits numbers), so the parse accepts both.
@@ -66,6 +70,7 @@ function seed(record: HrCompensation | null) {
   relationshipType.value = record?.relationship_type ?? 'employee'
   statutoryBenefits.value = record?.statutory_benefits_apply ?? benefitsDefault(relationshipType.value)
   switchReset.value = false
+  revision.value = record?.revision ?? 0
   savedState.value = state()
 }
 // A new type brings its own default for the switch; the customer may still override it.
@@ -97,6 +102,7 @@ const body = computed(() => ({
   gosi_registration_date: gosiRegistrationDate.value,
   relationship_type: relationshipType.value,
   statutory_benefits_apply: statutoryBenefits.value,
+  revision: revision.value,
 }))
 const parsed = computed(() => HrCompensationWriteSchema.safeParse(body.value))
 function invalid(key: keyof typeof body.value) {
@@ -131,7 +137,10 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   }
   return list
 })
-const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
+const errorMessage = computed(() => {
+  if (conflict.value) return t('hrPayroll.compensation.conflict')
+  return formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined
+})
 const showAlert = computed(() => !!formError.value && !(formError.value instanceof ApiError && formError.value.field))
 
 async function focusFirstInvalid(field?: string) {
@@ -142,7 +151,7 @@ async function focusFirstInvalid(field?: string) {
 }
 
 async function submit() {
-  if (!hydrated.value || isPending.value) return
+  if (!hydrated.value || isPending.value || reloading.value || conflict.value) return
   attempted.value = true
   formError.value = null
   if (!parsed.value.success) {
@@ -152,6 +161,7 @@ async function submit() {
   try {
     const record = await save(parsed.value.data)
     savedState.value = state()
+    revision.value = record.revision
     attempted.value = false
     switchReset.value = false
     emit('saved', record)
@@ -167,6 +177,8 @@ async function submit() {
   <SharedUnsavedChanges :dirty="dirty" />
   <UForm :state="{ relationshipType, statutoryBenefits, basicWage, housingAllowance, transportAllowance, otherAllowance, iban, bankId, gosiNumber, gosiRegistrationDate }" class="liwan-form" method="post" novalidate data-testid="hr-compensation-form" @submit="submit">
     <UAlert v-if="showAlert" role="alert" color="error" variant="subtle" :title="t('hrPayroll.compensation.saveError')" :description="errorMessage" />
+    <UButton v-if="conflict" type="button" class="justify-self-start" color="neutral" variant="outline" :label="t('hrPayroll.revision.reload')" :loading="reloading" :disabled="!hydrated || reloading" data-testid="hr-compensation-reload" @click="reload" />
+    <UAlert v-if="reloadFailure" role="alert" color="error" variant="subtle" :title="t('hrPayroll.revision.reloadError')" />
     <SharedErrorSummary v-if="summaryErrors.length > 1" :title="t('hr.form.errorSummary')" :errors="summaryErrors" />
     <SharedFormSection panel :title="t('hrPayroll.compensation.relationshipSection')" :description="t('hrPayroll.compensation.relationshipHint')">
       <div class="liwan-auto-grid">
@@ -251,7 +263,7 @@ async function submit() {
     <SharedFormActions>
       <span class="me-auto text-xs text-muted">{{ t('hrPayroll.compensation.formHint') }}</span>
       <UButton type="button" color="neutral" variant="outline" :to="props.backTo" :label="t('app.cancel')" />
-      <UButton type="submit" color="primary" :disabled="!hydrated || isPending" :loading="isPending" :label="t('app.saveChanges')" data-testid="hr-compensation-submit" />
+      <UButton type="submit" color="primary" :disabled="!hydrated || isPending || reloading || conflict" :loading="isPending" :label="t('app.saveChanges')" data-testid="hr-compensation-submit" />
     </SharedFormActions>
   </UForm>
 </template>

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Execute the CI stage scripts against controlled process boundaries."""
+import ast
 import hashlib
 import importlib.util
 import json
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from tools.test_ci_workflow import workflow_jobs, workflow_run, workflow_runs
+from tools.test_ci_workflow import partial_dispatch_jobs, workflow_jobs, workflow_run, workflow_runs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -77,7 +78,9 @@ if 'tools/app_isolation.py' in args and 'foundation' in args: print('liwan_api')
 if 'tools/app_isolation.py' in args and 'rank' in args:
  if args[-1] == 'account': sys.exit(1)  # The stock side of liwan_api_account has no LiwanOS rank.
  print({'liwan_api': 2, 'liwan_products': 3}.get(args[-1], 4))
-if 'tools/contract_fixtures.py' in args and '--addons' in args: print('liwan_tasks,liwan_pmo')
+if 'tools/contract_fixtures.py' in args and '--tags' in args: print('/liwan_tasks,/liwan_pmo')
+if 'tools/odoo_shards.py' in args and 'tags' in args: print('/liwan_tasks')
+if 'tools/odoo_shards.py' in args and 'extras-shard' in args: print('3')
 if 'deploy/image_pins.py' in args: os.execv(sys.executable, [sys.executable, *args])
 if 'deploy/classification.py' in args:
  output=Path(args[args.index('--output')+1]); output.parent.mkdir(parents=True, exist_ok=True); output.write_text('{}')
@@ -86,7 +89,7 @@ if 'deploy/classification.py' in args:
         self.fake('dropdb', '')
         self.fake('docker', '''
 joined = ' '.join(args)
-if args[:1] == ['inspect']: print('true')
+if args[:1] == ['inspect']: print('healthy' if 'Health' in joined else 'true')
 if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
 if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
 if args[:1] == ['exec'] and 'wget' in joined: print('wget: server returned error: HTTP/1.1 502 Bad Gateway')  # the proxy answers; its upstreams are absent
@@ -120,16 +123,19 @@ elif "SELECT state" in ' '.join(args): print('installed')
         self.environment = {**os.environ, **config, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}
         # The runner's own job summary file must not capture a stage's output; tests that want it set it.
         self.environment.pop('GITHUB_STEP_SUMMARY', None)
-        # The odoo stage sets the signatures flag itself; one inherited from the caller must not satisfy its test.
+        # The odoo stage sets the signatures and selector flags itself; one inherited from the caller must not satisfy its test.
         self.environment.pop('LIWAN_REQUIRE_ODOO_SIGNATURES', None)
+        self.environment.pop('LIWAN_REQUIRE_ODOO_SELECTOR', None)
+        self.environment.pop('ODOO_TEST_MODULES', None)
 
     def fake(self, name, body):
         file = self.bin / name
         if name == 'odoo-python':
             # `-m unittest` is a unit run of the stage, not an Odoo run: the launcher test (deploy/security) records the checkout it is given; all pass.
             body = ("if 'unittest' in args:\n if 'deploy/security' in args: Path(%r).write_text(os.environ.get('LIWAN_ODOO_ROOT', ''))\n"
-                    " if 'test_odoo_override_signatures.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SIGNATURES', ''))\n sys.exit(0)\n"
-                    % (str(self.root / 'launcher-root'), str(self.root / 'signatures-required'))) + body
+                    " if 'test_odoo_override_signatures.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SIGNATURES', ''))\n"
+                    " if 'test_odoo_shards.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SELECTOR', ''))\n sys.exit(0)\n"
+                    % (str(self.root / 'launcher-root'), str(self.root / 'signatures-required'), str(self.root / 'selector-required'))) + body
         file.write_text(f'#!{sys.executable}\nimport os,sys,json\nfrom pathlib import Path\n'
                         f'args=sys.argv[1:]\nwith open({str(self.calls)!r}, "a") as out: '
                         f'out.write(json.dumps([{name!r}, *args])+"\\n")\n' + body)
@@ -160,6 +166,17 @@ elif "SELECT state" in ' '.join(args): print('installed')
                 self.assertEqual(len(probes), {'odoo': 0, 'odoo-app-standalone': 1, 'odoo-bridge': 3}[name])
                 for drop in (x for x in calls if x[0] == 'dropdb'):
                     self.assertEqual(drop[drop.index('-p') + 1], '55432')
+
+    def test_a_part_of_an_application_installs_the_application_and_runs_the_tags_of_that_part(self):
+        self.calls.write_text('')
+        process = self.execute('odoo-app-standalone', 'liwan_tasks:1/2')
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        odoo = next(x for x in calls if x[0] == 'odoo-python' and 'shell' not in x)
+        self.assertEqual(odoo[odoo.index('-i') + 1], 'liwan_tasks')
+        self.assertEqual(odoo[odoo.index('--test-tags') + 1], '/liwan_tasks:1/2')  # the fake prints the run it was asked for
+        self.assertEqual(odoo[odoo.index('-d') + 1], 'liwan_scratch_ci_iso_liwan_tasks_123')
+        self.assertIn(['python3', '-B', 'tools/app_isolation.py', 'check', 'liwan_tasks'], [x[:5] for x in calls])
 
     def test_a_bridge_with_one_stock_side_installs_and_checks_it_without_a_probe_of_its_own(self):
         self.calls.write_text('')
@@ -202,7 +219,7 @@ elif "SELECT state" in ' '.join(args): print('installed')
     def odoo_calls(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
-    def test_contract_fixtures_run_the_shard_addons_alone_record_into_the_output_and_mark_it(self):
+    def test_contract_fixtures_run_the_shard_test_tags_alone_record_into_the_output_and_mark_it(self):
         self.fake('odoo-python', """
 log = next(a.split('=',1)[1] for a in args if a.startswith('--logfile='))
 Path(log).write_text('odoo.tests.result: 0 failed, 0 error(s) of 12 tests when loading database\\n')
@@ -216,7 +233,7 @@ Path(os.environ['LIWAN_CONTRACT_FIXTURES'], 'recorded.json').write_text('{}')
         self.assertEqual(odoo[odoo.index('--test-tags') + 1], '/liwan_tasks,/liwan_pmo')
         self.assertTrue(odoo[odoo.index('-d') + 1].startswith('liwan_scratch_'))
         self.assertTrue(odoo[odoo.index('-d') + 1].endswith('_s2'))
-        self.assertIn(['python3', '-B', 'tools/contract_fixtures.py', '--addons', '--shard', '2/4'], calls)
+        self.assertIn(['python3', '-B', 'tools/contract_fixtures.py', '--tags', '--shard', '2/4'], calls)
         # The recording lands in CONTRACT_FIXTURES_OUT, outside the scratch root that the script removes, then is marked.
         self.assertEqual((self.root / 'recorded' / 'recorded.json').read_text(), '{}')
         marked = calls.index(['python3', '-B', 'tools/contract_fixtures.py', '--mark', '2/4', str(self.root / 'recorded')])
@@ -267,7 +284,7 @@ sys.exit(3)
         self.assertEqual(sorted(path.name for path in busy.iterdir()), ['old.json'])
 
     def test_contract_fixtures_stop_before_odoo_when_the_tool_refuses_the_shard(self):
-        self.fake('python3', "if 'tools/contract_fixtures.py' in args and '--addons' in args: sys.exit(1)\n"
+        self.fake('python3', "if 'tools/contract_fixtures.py' in args and '--tags' in args: sys.exit(1)\n"
                   "if 'tools/catalog_check.py' in args: print('liwan_tasks')\nif 'tools/oca_addons.py' in args: print('/oca/repo')\n")
         self.assertNotEqual(self.contract_fixtures('--shard', '9/4').returncode, 0)
         self.assertFalse(any(x[0] == 'odoo-python' for x in self.odoo_calls()))
@@ -431,7 +448,8 @@ if args[:2] == ['-m','venv']:
             with self.subTest(shard=shard):
                 marker = self.root / 'launcher-root'
                 required = self.root / 'signatures-required'
-                for leftover in (marker, required):
+                selector_required = self.root / 'selector-required'
+                for leftover in (marker, required, selector_required):
                     if leftover.exists():
                         leftover.unlink()
                 self.calls.write_text('')
@@ -439,24 +457,67 @@ if args[:2] == ['-m','venv']:
                 self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
                 unit_runs = [json.loads(line) for line in self.calls.read_text().splitlines()
                              if json.loads(line)[0] == 'odoo-python' and 'unittest' in json.loads(line)]
-                # The stage's other unittest runs are the real-Odoo cases of the shared database selection and the recorded
-                # stock signatures of our overrides; the launcher test is the discover run of deploy/security and must
-                # still run exactly once.
+                # The stage's other unittest runs are the real-Odoo cases of the shared database selection, the recorded
+                # stock signatures of our overrides, and the file-tag selector check in test_odoo_shards.py; the launcher
+                # test is the discover run of deploy/security and must still run exactly once.
                 launcher = [run for run in unit_runs if 'deploy/security' in run]
                 database_selection = [run for run in unit_runs if 'deploy/shared/test_dbselect.py' in run]
                 signatures = [run for run in unit_runs if 'test_odoo_override_signatures.py' in run]
+                shards = [run for run in unit_runs if 'test_odoo_shards.py' in run]
                 self.assertEqual(len(database_selection), 1 if expected else 0)
                 self.assertEqual(len(signatures), 1 if expected else 0)
-                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection) + len(signatures))
+                self.assertEqual(len(shards), 1 if expected else 0)
+                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection) + len(signatures) + len(shards))
                 self.assertEqual(len(launcher), 1 if expected else 0)
                 if expected:
                     self.assertEqual(launcher[0][launcher[0].index('-s') + 1], 'deploy/security')
                     self.assertEqual(launcher[0][launcher[0].index('-p') + 1], 'test_odoo_secure.py')
                     self.assertEqual(marker.read_text(), str(self.odoo))
-                    # Without the flag a missing or wrong checkout would skip the signatures test and pass the stage.
+                    # Without the flag a missing or wrong checkout would skip the signatures or selector test and pass the stage.
                     self.assertEqual(required.read_text(), '1')
+                    self.assertEqual(shards[0][shards[0].index('-s') + 1], 'tools')
+                    self.assertEqual(shards[0][shards[0].index('-p') + 1], 'test_odoo_shards.py')
+                    self.assertEqual(selector_required.read_text(), '1')
                 else:
                     self.assertFalse(required.exists())
+                    self.assertFalse(selector_required.exists())
+
+    def test_the_odoo_stage_runs_extras_on_the_shard_named_by_odoo_shards_and_forwards_modules(self):
+        self.fake('python3', '''
+if 'tools/catalog_check.py' in args: print('liwan_tasks')
+if 'tools/oca_addons.py' in args: print('/oca/repo')
+if 'tools/odoo_shards.py' in args and 'tags' in args: print('/liwan_tasks')
+if 'tools/odoo_shards.py' in args and 'extras-shard' in args: print('2' if '--modules' in args else '3')
+if 'deploy/classification.py' in args:
+ output=Path(args[args.index('--output')+1]); output.parent.mkdir(parents=True, exist_ok=True); output.write_text('{}')
+''')
+        cases = (
+            (None, '2/3', ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3'], False),
+            (None, '3/3', ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3'], True),
+            ('liwan_tasks,liwan_pmo', '2/3',
+             ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3', '--modules', 'liwan_tasks,liwan_pmo'], True),
+            ('liwan_tasks,liwan_pmo', '3/3',
+             ['python3', '-B', 'tools/odoo_shards.py', 'extras-shard', '3', '--modules', 'liwan_tasks,liwan_pmo'], False),
+        )
+        for modules, shard, expected_call, expects_extras in cases:
+            with self.subTest(modules=modules, shard=shard):
+                if modules is None:
+                    self.environment.pop('ODOO_TEST_MODULES', None)
+                else:
+                    self.environment['ODOO_TEST_MODULES'] = modules
+                self.calls.write_text('')
+                process = self.execute('odoo', '--shard', shard)
+                self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+                calls = self.odoo_calls()
+                self.assertIn(expected_call, calls)
+                expected_tags_call = ['python3', '-B', 'tools/odoo_shards.py', 'tags', shard]
+                if modules is not None:
+                    expected_tags_call += ['--modules', modules]
+                self.assertIn(expected_tags_call, calls)
+                odoo_runs = [x for x in calls if x[0] == 'odoo-python' and 'unittest' not in x]
+                tags = [run[run.index('--test-tags') + 1] for run in odoo_runs]
+                self.assertEqual(tags, ['/liwan_tasks', '/liwan_registry_probe', '/liwan_platform_center']
+                                 if expects_extras else ['/liwan_tasks'])
 
     def test_restore_drill_uses_the_isolated_port_in_backup_restore_and_odoo(self):
         self.fake('curl', '')
@@ -626,7 +687,7 @@ if 'deploy.backup' in args and 'verify' in args:
         # A check that cannot run must fail this stage, not the release that syncs a catalog months later.
         self.fake('docker', """
 joined = ' '.join(args)
-if args[:1] == ['inspect']: print('true')
+if args[:1] == ['inspect']: print('healthy' if 'Health' in joined else 'true')
 if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
 if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
 if args[:1] == ['exec'] and 'wget' in joined: print('wget: server returned error: HTTP/1.1 502 Bad Gateway')
@@ -715,6 +776,23 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertIn('| liwan-guard:ci-123 | 0 | 0 |', text)
         self.assertIn('liwan-web:ci-123: HIGH CVE-2099-0 libfake 1.0 -> fixed in 1.1', process.stderr)
 
+    def test_image_gate_appends_the_listed_findings_to_the_findings_file_when_set(self):
+        findings = self.root / 'scan-findings.txt'
+        self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('HIGH', 2)},
+                                                     'liwan-guard:ci-123': {'report': self.trivy_report('CRITICAL')}})
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(findings.exists())
+        self.environment['LIWAN_SCAN_FINDINGS'] = str(findings)
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        lines = ['liwan-web:ci-123: HIGH CVE-2099-0 libfake 1.0 -> fixed in 1.1',
+                 'liwan-web:ci-123: HIGH CVE-2099-1 libfake 1.0 -> fixed in 1.1',
+                 'liwan-guard:ci-123: CRITICAL CVE-2099-0 libfake 1.0 -> fixed in 1.1']
+        self.assertEqual(findings.read_text().splitlines(), lines)
+        for line in lines:
+            self.assertIn(line, process.stderr)
+
     def test_image_gate_fails_on_a_critical_finding_after_scanning_every_image(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('CRITICAL')}})
         process = self.execute('image')
@@ -742,7 +820,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
     def test_image_gate_fails_when_the_scanner_report_is_unreadable(self):
         self.fake('docker', """
 joined = ' '.join(args)
-if args[:1] == ['inspect']: print('true')
+if args[:1] == ['inspect']: print('healthy' if 'Health' in joined else 'true')
 if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
 if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
 if args[:1] == ['exec'] and 'wget' in joined: print('HTTP/1.1 502 Bad Gateway')
@@ -752,6 +830,38 @@ if args[:1] == ['start'] and args[-1] == 'liwan-ci-123-trivy': print('not json')
         process = self.execute('image')
         self.assertNotEqual(process.returncode, 0)
         self.assertIn('scan failed: unreadable trivy report', process.stderr)
+
+    def test_image_gate_waits_for_hardened_proxy_healthcheck_and_fails_when_not_healthy(self):
+        process = self.execute('image')
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        proxy_run = next(
+            x for x in calls
+            if x[:3] == ['docker', 'run', '-d'] and x[x.index('--name') + 1] == 'liwan-ci-123-proxy-hardened'
+        )
+        self.assertEqual(
+            proxy_run[proxy_run.index('--health-cmd') + 1],
+            'wget -q -T 3 -O /dev/null http://127.0.0.1:2019/reverse_proxy/upstreams',
+        )
+        health_inspects = [
+            x for x in calls
+            if x[:2] == ['docker', 'inspect'] and x[-1] == 'liwan-ci-123-proxy-hardened' and 'Health' in ' '.join(x)
+        ]
+        self.assertTrue(health_inspects)
+
+        self.fake('sleep', '')
+        for status in ('unhealthy', 'starting', 'none'):
+            with self.subTest(status=status):
+                self.fake('docker', f"""
+joined = ' '.join(args)
+if args[:1] == ['inspect']: print({status!r} if 'Health' in joined else 'true')
+if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
+if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
+if args[:1] == ['exec'] and 'wget' in joined: print('HTTP/1.1 502 Bad Gateway')
+""")
+                failed = self.execute('image')
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(f'hardened proxy is not healthy (status: {status})', failed.stderr)
 
 
 class TestE2EOdooStage(unittest.TestCase):
@@ -969,7 +1079,18 @@ class TestPublishWorkflow(unittest.TestCase):
                          ['LIWAN_STAGING_HOOK_TOKEN', 'LIWAN_STAGING_HOOK_URL'])
         self.assertEqual(staging['needs'], ['plan', 'release'])
         run = staging['steps'][0]['run']
-        self.assertIn('curl -fsS -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL"', run)
+        self.assertIn('curl -fs -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \\\n', run)
+        self.assertNotRegex(run, r'(?m)^[^#\n]*--retry')  # curl would resend a POST the panel may already have accepted
+        self.assertIn('2> /dev/null', run)  # curl's own error names the host of the secret URL
+        self.assertIn('for attempt in 1 2 3; do', run)
+        self.assertIn("-w '%{http_code} %{time_pretransfer}'", run)
+        self.assertIn('[[ "$pretransfer" =~ ^0(\\.0+)?$ ]]', run)  # what counts as never sent
+        self.assertIn('[ "$status" -eq 0 ] && [[ "$code" == 2?? ]]', run)  # a redirect started no job
+        # Resent only when never sent or answered 502/503, and never when curl could not use the address.
+        self.assertIn('[[ "$status" == [23] ]] || { [ "$sent" = true ] && [[ "$code" != 50[23] ]]; }', run)
+        self.assertIn('ARE published, but staging was NOT told', run)
+        self.assertIn('A7. Openship job and hook', run)
+        self.assertEqual(staging['timeout-minutes'], 3)
         self.assertNotIn('--data', run)
         self.assertNotIn('-d ', run)
         self.assertIn('exit 1', run)
@@ -1215,6 +1336,8 @@ esac
             return subprocess.check_output(['git', '-C', str(checkout), *args], text=True, env=env).strip()
 
         git('init', '--quiet', '-b', 'main')
+        # A commit would start a repack in the background, which removes objects while migration_history clones them.
+        git('config', 'maintenance.auto', 'false')
         commit = ('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet')
         git(*commit, '--allow-empty', '-m', 'previous')
         cls.previous_sha = git('rev-parse', 'HEAD')
@@ -1250,7 +1373,7 @@ esac
         return folder, covered
 
     def ci_run(self, **changes):
-        """The push run of main for the tagged commit, green unless a test changes it."""
+        """A push run of main for the tagged commit, green unless a test changes it."""
         return workflow_run(self.main_sha, **changes)
 
     def ci_jobs(self, run=None, omit=(), **conclusions):
@@ -1395,19 +1518,54 @@ esac
     def test_a_tag_on_a_commit_without_a_completed_ci_run_on_main_is_refused(self):
         for name, runs in (('in progress', workflow_runs(self.ci_run(status='in_progress', conclusion=None))),
                            ('other branch', workflow_runs(self.ci_run(head_branch='feature'))),
-                           ('other event', workflow_runs(self.ci_run(event='workflow_dispatch'))),
+                           ('manual run of another branch',
+                            workflow_runs(self.ci_run(event='workflow_dispatch', head_branch='feature'))),
+                           ('other event', workflow_runs(self.ci_run(event='pull_request'))),
                            ('no run', workflow_runs())):
             with self.subTest(run=name):
                 process = self.run_publish('check', self.tag, ci_runs=runs)
                 self.assertEqual(process.returncode, 1)
-                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push run of main', process.stderr)
+                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push or workflow_dispatch run of main',
+                              process.stderr)
                 self.assertEqual(self.outputs(), {})
 
     def test_a_green_run_of_another_commit_refuses_the_tag(self):
         process = self.run_publish('check', self.tag, ci_runs=workflow_runs(self.ci_run(head_sha=self.other_sha)))
         self.assertEqual(process.returncode, 1)
-        self.assertIn(f'no push run of main for {self.main_sha}', process.stderr)
+        self.assertIn(f'no push or workflow_dispatch run of main for {self.main_sha}', process.stderr)
         self.assertEqual(self.outputs(), {})
+
+    def test_a_complete_manual_full_run_of_main_is_evidence_even_after_a_cancelled_push_run(self):
+        cancelled = self.ci_run(id=4241, conclusion='cancelled', created_at='2026-11-30T00:00:00Z')
+        manual = self.ci_run(event='workflow_dispatch')
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(manual, cancelled), ci_jobs=self.ci_jobs(manual))
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('ci run 4242', process.stdout)
+        self.assertEqual(self.outputs(), {'state': 'build'})
+        requests = [call for call in self.calls() if '/actions/workflows/ci.yml/runs' in call]
+        self.assertEqual(len(requests), 2)
+        for call in requests:
+            self.assertIn(f'/runs?head_sha={self.main_sha}&branch=main&per_page=100', call)
+
+    def test_a_partial_manual_run_refuses_the_tag(self):
+        run = self.ci_run(event='workflow_dispatch')
+        jobs = partial_dispatch_jobs(run)
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(run),
+                                   ci_jobs={'total_count': len(jobs), 'jobs': jobs})
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('contract-fixtures', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_newer_run_that_is_not_green_blocks_an_older_green_one_of_the_other_event(self):
+        for older_event, newer_event in (('push', 'workflow_dispatch'), ('workflow_dispatch', 'push')):
+            older = self.ci_run(id=4241, event=older_event, created_at='2026-11-30T00:00:00Z')
+            for conclusion in ('cancelled', 'failure'):
+                with self.subTest(newer=newer_event, conclusion=conclusion):
+                    newer = self.ci_run(event=newer_event, conclusion=conclusion)
+                    process = self.run_publish('check', self.tag, ci_runs=workflow_runs(newer, older))
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn(f'concluded {conclusion}', process.stderr)
+                    self.assertEqual(self.outputs(), {})
 
     def test_a_stage_job_that_is_not_green_refuses_the_tag_and_is_named(self):
         for conclusion in ('failure', 'cancelled', 'skipped'):
@@ -1436,6 +1594,94 @@ esac
         self.assertIn('ci run 4242', process.stdout)
         self.assertIn('is green', process.stdout)
         self.assertEqual(self.outputs(), {'state': 'build'})
+
+    def migration_history(self, **tags):
+        """Two merged branches bump one addon to the same version, each with its own migration file, then an unrelated merge.
+
+        `tags` names the release tags of a point: `start`, `first` and `second` (that bump is merged) or `last` (the
+        release commit).
+        The test then runs against this clone, checked out at the release commit.
+        """
+        clone = Path(tempfile.mkdtemp(dir=self.root))
+        env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(clone), '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
+                                            '-c', 'core.hooksPath=/dev/null', *args], text=True, env=env).strip()
+
+        def land(branch, files):
+            git('checkout', '--quiet', '-b', branch, start)
+            for name, text in files.items():
+                (clone / name).parent.mkdir(parents=True, exist_ok=True)
+                (clone / name).write_text(text)
+            git('add', '--force', '--all')
+            git('commit', '--quiet', '-m', branch)
+            git('checkout', '--quiet', 'main')
+            git('merge', '--quiet', '--no-ff', '-m', f'merge {branch}', branch)
+            return git('rev-parse', 'HEAD')
+
+        subprocess.run(['git', 'clone', '--quiet', '-c', 'maintenance.auto=false', str(self.checkout), str(clone)], check=True, env=env)
+        start = git('rev-parse', 'HEAD')
+        addon = 'odoo-addons/liwan_core'
+        manifest = (clone / addon / '__manifest__.py').read_text()
+        old = ast.literal_eval(manifest)['version']
+        new = '.'.join([*old.split('.')[:-1], str(int(old.split('.')[-1]) + 1)])
+        bumped = manifest.replace(f"'version': '{old}'", f"'version': '{new}'")
+        self.assertNotEqual(bumped, manifest)
+        points = {'start': start}
+        points['first'], points['second'], points['last'] = (
+            land('first', {f'{addon}/__manifest__.py': bumped, f'{addon}/migrations/{new}/post-first.py': ''}),
+            land('second', {f'{addon}/__manifest__.py': bumped, f'{addon}/migrations/{new}/post-second.py': ''}),
+            land('unrelated', {'unrelated.txt': ''}))
+        for point, names in tags.items():
+            for name in names:
+                git('tag', f'release/{name}', points[point])
+        git('update-ref', 'refs/remotes/origin/main', points['last'])
+        self.checkout, self.main_sha = clone, points['last']
+
+    def test_a_migration_added_to_an_already_released_version_refuses_the_release(self):
+        # The run that would have compared the second bump with the first was cancelled; the last merge shows nothing.
+        self.migration_history(start=['19.0.1.0.9'], first=['19.0.1.0.10'])
+        blind = subprocess.run([sys.executable, '-B', 'tools/migration_guard.py', '--base', 'HEAD^1'], cwd=self.checkout, check=False)
+        self.assertEqual(blind.returncode, 0)
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('is new but the base is already at', process.stderr)
+                self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_the_same_migrations_pass_when_neither_was_released(self):
+        self.migration_history(start=['19.0.1.0.9'])
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertIn('hold against every earlier release tag (1 checked)', process.stdout)
+
+    def test_a_refused_tag_does_not_hide_its_violation_from_the_next_release(self):
+        # The refused tag already carries the second migration, so a comparison with it alone shows nothing.
+        self.migration_history(first=['19.0.1.0.10'], second=['19.0.1.0.11'], last=['19.0.1.0.12'])
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_tag_on_the_release_commit_is_not_an_earlier_release(self):
+        self.migration_history(first=['19.0.1.0.10'], last=['19.0.1.0.11'])
+        process = self.run_publish('check', self.tag)
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('do not hold against the earlier release tag release/19.0.1.0.10', process.stderr)
+
+    def test_a_commit_without_an_earlier_release_passes_and_says_so(self):
+        for command, ref in (('check', self.tag), ('verify-ci', '')):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertIn(f'no release tag before {self.main_sha}: no earlier release to compare', process.stdout)
 
     def test_gate_cli_selects_and_verifies_only_complete_successful_evidence(self):
         gate = self.checkout / 'deploy/ci/lib/ci_gate.py'

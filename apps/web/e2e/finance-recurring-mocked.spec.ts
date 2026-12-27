@@ -205,6 +205,8 @@ const makeBaseInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
+    delivery: { status: 'not_sent', at: null, to: null, with_document: null },
     zatca: null,
     schedule: { auto_post: 'monthly', until: null, origin_id: 51, author: { id: 2, name: 'سارة القحطاني' }, held: null },
     approval: NO_APPROVAL_DETAIL,
@@ -234,6 +236,8 @@ const makeBaseInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
+    delivery: { status: 'not_sent', at: null, to: null, with_document: null },
     zatca: null,
     schedule: { auto_post: 'monthly', until: null, origin_id: 61, author: { id: 2, name: 'سارة القحطاني' }, held: { reason: 'supplier_invoice_required' } },
     approval: NO_APPROVAL_DETAIL,
@@ -259,6 +263,7 @@ const SETUP = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },
   ready: true,
   blockers: [],
+  warnings: [],
 }
 
 let settings: FinanceSettings = makeInitialSettings()
@@ -274,7 +279,7 @@ function entrySummary(item: JournalEntryDetail) {
 }
 
 function invoiceSummary(item: FinanceInvoiceDetail) {
-  const { lines: _l, ref: _r, fiscal_position: _f, debit_origin: _d, credit_origin: _c, zatca: _z, allowed_actions: _a, blocked_actions: _b, ...rest } = item
+  const { lines: _l, ref: _r, fiscal_position: _f, debit_origin: _d, credit_origin: _c, reminder_email_missing: _reminder, delivery: _delivery, zatca: _z, allowed_actions: _a, blocked_actions: _b, ...rest } = item
   return { ...rest, approval: NO_APPROVAL_SUMMARY }
 }
 
@@ -536,7 +541,7 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
 
   test('saves recurring_on_lock policy and requires inline confirmation before disabling recurring', async ({ page }) => {
     await interceptApi(page)
-    await page.goto(`${baseUrl}/settings/apps/finance?tab=sections`)
+    await page.goto(`${baseUrl}/settings/apps/finance?tab=compliance`)
     const lockSelect = page.getByTestId('finance-recurring-on-lock-select')
     await expect(lockSelect).toBeVisible()
     await expect(lockSelect).toBeEnabled()
@@ -545,6 +550,7 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
     await expect.poll(() => settingsPatches.length).toBe(1)
     expect(settingsPatches[0]).toEqual({ recurring_on_lock: 'next_open_day', revision: 1 })
 
+    await page.getByTestId('settings-tab-settings').click()
     const recurringSwitch = page.getByTestId('finance-module-switch-recurring')
     await expect(recurringSwitch).toBeEnabled()
     await recurringSwitch.click()

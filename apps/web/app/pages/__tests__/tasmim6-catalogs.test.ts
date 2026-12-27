@@ -10,9 +10,10 @@ describe('project settings and catalogs', () => {
     for (const needle of ['<SharedListPage', ':create-to=', '<SharedDataTable', '#mobile-row', '<SharedForbiddenState', '<SharedNotFoundState']) expect(page).toContain(needle)
     for (const gone of ['<ul>', 'border-default/80', '<SharedSettingsPage']) expect(page).not.toContain(gone)
   })
-  it('the settings page frames the catalogs as a record section and loads the form through the shared page state', () => {
+  it('the settings page frames the catalogs as a settings nav list and loads the form through the shared page state', () => {
     const page = read('pages/settings/apps/projects.vue')
-    expect(page).toContain('<SharedRecordSection v-if="shows(\'catalogs\')" id="catalogs"')
+    expect(page).toContain('<SharedSettingsNavList v-if="shows(\'catalogs\')" v-show="inTab(\'catalogs\')" id="catalogs"')
+    expect(page).toContain('<SharedSettingsNavRow')
     expect(page).toContain('<SharedPageState')
     expect(read('components/settings/ProjectSettingsForm.vue')).not.toContain('<USkeleton')
   })

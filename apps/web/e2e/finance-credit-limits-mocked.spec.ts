@@ -70,6 +70,7 @@ const SETUP = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },
   ready: true,
   blockers: [],
+  warnings: [],
 }
 
 const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
@@ -150,6 +151,7 @@ function makeOrder(id: number, number: string, overrides: Partial<SalesOrder> = 
     }],
     actions: { edit: true, confirm: true, cancel: true, reopen: false, lock: false, unlock: false, duplicate: false, assign: false, send: false },
     resend_refused: false,
+    support_refused: false,
     ...overrides,
   }
 }
@@ -178,6 +180,8 @@ function makeInvoice(id: number, moveType: 'out_invoice' | 'out_refund'): Financ
     fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
+    reminder_email_missing: false,
+    delivery: { status: 'not_sent', at: null, to: null, with_document: null },
     zatca: null,
     lines: [{
       id: id * 10 + 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000,
@@ -521,7 +525,7 @@ const partnerSection = (page: Page) => page.getByTestId('finance-partner-credit-
 const chooseOption = (root: Locator, label: string | RegExp) => root.locator('label.liwan-option-card', { hasText: label }).click()
 
 async function openCreditSettings(page: Page) {
-  await openPage(page, '/settings/apps/finance?tab=accounting#credit-limits')
+  await openPage(page, '/settings/apps/finance?tab=compliance#credit-limits')
   await expect(settingsCard(page)).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('#credit-limits')).toHaveCount(1)
 }
@@ -630,7 +634,7 @@ test('an empty or non-numeric default is refused before sending and focuses the 
 })
 
 test('the trading preset previews the credit-limit mode change and applies it with the section switches', async ({ page }) => {
-  await openPage(page, '/settings/apps/finance?tab=sections')
+  await openPage(page, '/settings/apps/finance?tab=settings')
   const presets = page.getByTestId('finance-presets')
   await expect(presets).toBeVisible({ timeout: 15_000 })
   await chooseOption(presets, /^تجارة/)

@@ -67,6 +67,7 @@ function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async 
         '@/components/pmo/projects/StageListEditor.vue': { __esModule: true, default: passthrough },
         '@/components/pmo/projects/settings/ChangeCategoriesPanel.vue': { __esModule: true, default: passthrough },
         '@/composables/settings/useSettingsForm': { useSettingsForm },
+        '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
         '@/composables/useApi': { ApiError },
         '@/utils/formFeedback': { saveErrorMessage },
         '@/composables/useProjectSettings': {

@@ -28,6 +28,7 @@ const backTo = computed(() => safeReturnTo(route.query.returnTo, '/inbox/campaig
 const { mutate: run, isPending: running } = useInboxCampaignAction(() => id.value ?? 0)
 const { mutate: remove, isPending: removing } = useDeleteInboxCampaign()
 const canOpenConversation = computed(() => can('inbox.conversations.read'))
+const manage = computed(() => can('inbox.campaigns.manage'))
 
 const confirming = ref<CampaignAction | 'delete' | null>(null)
 const editVersion = ref(0)
@@ -79,7 +80,7 @@ const showTest = computed(() => !!campaign.value && ['draft', 'scheduled', 'paus
     :error="id === null ? { status: 404 } : query.error.value"
     @retry="hydrated && query.refetch()"
   >
-    <template v-if="campaign" #actions>
+    <template v-if="campaign && manage" #actions>
       <InboxCampaignActions :campaign="campaign" :busy="busy" @action="ask" @remove="confirming = 'delete'" />
     </template>
 
@@ -96,10 +97,10 @@ const showTest = computed(() => !!campaign.value && ['draft', 'scheduled', 'paus
         @cancel="confirming = null"
       />
       <InboxCampaignStats :campaign="campaign" />
-      <InboxChannelSending :channel-id="campaign.channel.id" :can-edit="false" show-health />
-      <InboxCampaignTestSend v-if="showTest" :campaign="campaign" :can-open-conversation="canOpenConversation" />
+      <InboxChannelSending :channel-id="campaign.channel.id" :can-edit="false" :readonly="!manage" show-health />
+      <InboxCampaignTestSend v-if="showTest && manage" :campaign="campaign" :can-open-conversation="canOpenConversation" />
       <InboxCampaignRecipients v-if="showRecipients" :campaign-id="campaign.id" :poll="campaign.state === 'running' || campaign.state === 'scheduled'" :can-open-conversation="canOpenConversation" />
-      <SharedRecordSection v-if="campaign.can_edit" variant="panel" :title="t('inbox.campaigns.edit')" :description="t('inbox.campaigns.editHint')">
+      <SharedRecordSection v-if="campaign.can_edit && manage" variant="panel" :title="t('inbox.campaigns.edit')" :description="t('inbox.campaigns.editHint')">
         <InboxCampaignForm :key="`${campaign.id}-${editVersion}`" :campaign="campaign" :back-to="backTo" @saved="editVersion += 1" />
       </SharedRecordSection>
     </template>

@@ -1,11 +1,12 @@
 import type { Pool } from 'pg'
 import { SourceError, type DeliveryBody, type SourceClient, type UsageLine } from './client.js'
+import type { FoundingHold } from './founding-state.js'
 import type { Queryable } from './mapping.js'
 
 // The flow back to the Liwan instance (README sections 6 and 8): an outbox of one coalesced row per subscription and kind, written by
 // the evaluation and the sink in their own transaction, sent by the runner. Delivery to a tenant never waits for it.
 
-export type WritebackReason = 'awaiting_workspace' | 'unmapped_product_code' | 'configuration_refused' | 'delivery_failed'
+export type WritebackReason = 'awaiting_workspace' | 'unmapped_product_code' | 'configuration_refused' | 'delivery_failed' | 'founding_failed' | FoundingHold
 
 /** A report of a usage row older than this is sent again even when nothing changed. */
 export const USAGE_REPORT_INTERVAL_MS = 60 * 60 * 1000

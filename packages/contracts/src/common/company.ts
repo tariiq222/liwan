@@ -45,6 +45,7 @@ export const CompanyProfileSchema = z.object({
   vat_registration_editable: z.boolean(),
   /** Whether the session company is the establishment's root (it has no parent): a branch cannot change `vat_registered`. */
   is_root_company: z.boolean(),
+  /** The establishment's VAT number, set on its root company: a branch answers its root's, as it does for the country. */
   vat: text,
   address: z.object({
     street: text,
@@ -74,6 +75,10 @@ export const CompanyProfilePatchSchema = z.object({
   company_registry: patchText,
   /** Turning VAT registration on requires a valid VAT number, in the same body or already saved: the server answers 422 `invalid_vat`. */
   vat_registered: z.boolean(),
+  /**
+   * A branch may only resend its root's number: another one answers 403 `vat_is_set_on_the_root`. So may a root session
+   * without `settings.company.vat.manage`: another number, the first one or a cleared one answers 403 `forbidden`.
+   */
   vat: patchText,
   street: patchText,
   street2: patchText,

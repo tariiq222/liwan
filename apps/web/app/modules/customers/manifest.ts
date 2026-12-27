@@ -15,6 +15,7 @@ const manifest: AppManifest = {
   nav: [{ to: '/customers', labelKey: 'customers.title', icon: 'i-lucide-contact-round', shortcut: '4', capability: 'customers.read' }],
   settings: {
     id: 'customers', labelKey: 'customers.title', icon: 'i-lucide-contact-round', to: '/settings/apps/customers',
+    domain: 'sales-customers', tint: 'blue',
     parts: [
       { id: 'sharing', labelKey: 'customers.settings.sharing.title', icon: 'i-lucide-share-2', capability: 'customers.settings.manage' },
       { id: 'partyKinds', labelKey: 'customers.settings.partyKinds.title', icon: 'i-lucide-users-round', capability: 'customers.settings.manage' },

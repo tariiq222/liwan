@@ -1,10 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Launch stock Odoo with pypdf's bounded stream decompressor preserved."""
+"""Launch stock Odoo with pypdf's bounded stream decompressor preserved and the PDF trailer /ID written."""
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import inspect
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -63,6 +64,7 @@ def _load_odoo_cli(odoo_root: Path) -> Callable[[], object]:
         # decompressobj callback. Restore the installed pypdf implementation.
         pypdf_filters.decompress = original_decompress
 
+    _wrap_pdf_set_id(pdf_module)
     _install_reexec_adapter(odoo_root)
     cli_module = importlib.import_module("odoo.cli")
     cli_main = getattr(cli_module, "main", None)
@@ -120,6 +122,43 @@ def _verify_pypdf_adapter(pdf_module: ModuleType) -> None:
     filters_name = getattr(adapter_filters, "__name__", "")
     if filters_name.split(".", 1)[0] != "pypdf":
         fail("Odoo PDF adapter is not pypdf; PyPDF2 precedence is unsupported")
+
+
+# Local workaround over Odoo: the PDF trailer /ID (listed in docs/odoo-update-assessment.md).
+# Works around: OdooPdfFileWriter._set_id in odoo/tools/pdf/__init__.py, which stores the identifier in ``self._ID``.
+# Cause: pypdf 7.2.0 renamed that private attribute to ``_file_identifiers``, so ``convert_to_pdfa()`` (ZATCA and
+# Factur-X invoices) wrote a PDF/A file without the /ID that PDF/A requires, with no error.
+# Upstream state checked 2026-12-23: the Odoo 19.0 branch still assigns ``self._ID``, and its requirements.txt never
+# goes above PyPDF 5.4.0.
+# Removal rule: When Odoo or pypdf changes this, remove this code and follow Odoo.
+def _wrap_pdf_set_id(pdf_module: ModuleType) -> None:
+    """Run Odoo's ``_set_id``, then set pypdf's identifier only when that call left it unwritten."""
+    writer_class = getattr(pdf_module, "OdooPdfFileWriter", None)
+    stock_set_id = getattr(writer_class, "_set_id", None)
+    if stock_set_id is None:
+        fail("OdooPdfFileWriter._set_id is gone; review the PDF /ID shim in odoo_secure.py")
+    if list(inspect.signature(stock_set_id).parameters) != ["self", "pdf_id"]:
+        fail("OdooPdfFileWriter._set_id is not (self, pdf_id); review the PDF /ID shim in odoo_secure.py")
+    if not hasattr(pdf_module.PdfWriter(), "_file_identifiers"):
+        fail("pypdf's writer has no _file_identifiers; review the PDF /ID shim in odoo_secure.py")
+
+    def set_id(self: object, pdf_id: object) -> None:
+        before = self._file_identifiers
+        stock_set_id(self, pdf_id)
+        if not pdf_id or self._file_identifiers is not before:
+            return
+        # A source file's /ID can be anything: one that is not an array of strings is left unwritten.
+        identifier = pdf_id.get_object()
+        if not isinstance(identifier, pdf_module.ArrayObject):
+            return
+        parts = [part.get_object() for part in identifier]
+        if all(isinstance(part, (pdf_module.ByteStringObject, pdf_module.generic.TextStringObject)) for part in parts):
+            # encrypt() cannot hash a text string.
+            self._file_identifiers = pdf_module.ArrayObject(
+                pdf_module.ByteStringObject(part.original_bytes) for part in parts
+            )
+
+    writer_class._set_id = set_id
 
 
 def _parse_args(argv: Sequence[str]) -> tuple[Path, list[str]]:

@@ -20,8 +20,11 @@ class SaleOrderLine(models.Model):
         delivery was ever made for while deliveries are off for its company, which is billed as ordered; and one billed
         ahead of a delivery that is still to come, which owes the customer no credit until that delivery is closed. Any
         other line keeps stock's figure, one whose delivery was cancelled included: its order is cancelled and made again.
+        A line of an order billed elsewhere keeps the figure Sales gave it.
         """
         self.ensure_one()
+        if self.order_id.liwan_billed_elsewhere:
+            return as_delivered
         product = self.product_id
         if self.state != 'sale' or self.display_type or product.type != 'consu' or product.invoice_policy != 'delivery':
             return as_delivered

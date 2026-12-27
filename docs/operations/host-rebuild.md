@@ -48,12 +48,12 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 | A1 DNS, A2 edge route | Do not move DNS yet. Both are step 13. Production follows the section C differences instead: its stack's own Caddy terminates TLS on ports 80 and 443 with no Openship edge (C2), so rows A2.1 to A2.7 do not apply and its step 13 is DNS only. |
 | A3.1 to A3.6 | As written. |
 | A3.2 `init-host.sh` | As written, but only after step 2 below is prepared. It creates the control private directory and the three control database password files that `restore-keys` replaces. |
-| A4.1 to A4.3, A4.5 to A4.23 | Fill every env file from its template. Leave the rings (`LIWAN_SECRET_KEYS`, `AI_KEY_ENCRYPTION_KEYS`, `AI_TOKEN_KEY`, `ADMIN_SECRET_KEYS`, `PAYMENT_TOKEN_KEYS`) as the templates ship them. Leave `CONTROL_DATABASE_URL`, `CONTROL_MIGRATION_DATABASE_URL` and the pgpass line for `liwan_control` as placeholders until step 3. Do not run the `ensure_secrets.sh` part of A4.8 yet: it would generate `AI_TOKEN_KEY` and `AI_KEY_ENCRYPTION_KEYS`. Step 3 runs it for the values the bundle does not hold. |
+| A4.1 to A4.3, A4.5 to A4.25 | Fill every env file from its template. Leave the rings (`LIWAN_SECRET_KEYS`, `AI_KEY_ENCRYPTION_KEYS`, `AI_TOKEN_KEY`, `ADMIN_SECRET_KEYS`, `PAYMENT_TOKEN_KEYS`) as the templates ship them. Leave `CONTROL_DATABASE_URL`, `CONTROL_MIGRATION_DATABASE_URL` and the pgpass line for `liwan_control` as placeholders until step 3. Do not run the `ensure_secrets.sh` part of A4.8 yet: it would generate `AI_TOKEN_KEY` and `AI_KEY_ENCRYPTION_KEYS`. Step 3 runs it for the values the bundle does not hold. |
 | A4.4 release config | Set `LIWAN_BACKUP_KEYRING_DIR` and `LIWAN_BACKUP_KEY_ID` as the old host did, but create the keyring directory empty (mode 0700) and put no key in it. |
 | A6.1c backup keyring | Create `/etc/liwan/backup-keys` and `/etc/liwan/effect.env` as the row says, but skip the `openssl rand` that writes `k1`. |
 | A3.2b tenant storage files | Skip `oci_naming_key` generation. `restore-keys` writes it. |
 | A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. Set the verifying pair (`LIWAN_RELEASE_REQUIRE_PROOF_URL`, `LIWAN_RELEASE_PROOF_PUBLIC_KEY`) and copy the other environment's `.pub` as the row says; `release-proof-public-key` and `release-proof-egress` read them. |
-| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3 and the timers of A6.4 to A6.6 yet (step 11). |
+| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3, A6.4b and the timers of A6.4 to A6.6 yet (step 11). |
 | A8 first release | Do not run it. A rebuilt host is brought up by steps 4 and 10, not by a first deploy. |
 
 Do not start `control-db` in this step. Its bootstrap password is read only when its volume is first created, so it must
@@ -97,6 +97,9 @@ Then, as the recovery-keys.md page says:
 ```sh
 python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply
 ```
+
+This also enables `liwan-snapshot-prune@<env>.timer` (row A6.8). It changes nothing on a host that is being rebuilt, but its unit shows
+failed every hour while the rebuild waits: see "Rebuild from pinned approvals" in the README for what it answers and how to silence it.
 
 Then make the verification record that `post-run-recovery-record` reads (row A6.1e). The host lost its record with the
 rest of `/var/lib/liwan-release`, and `--apply` does not write it. Do not export a new bundle: use the one from step 2.
@@ -150,8 +153,9 @@ recovery paragraphs. It also covers a restore that is older than the build (migr
 
 ### 6. Reconcile the control database
 
-Run steps 1 to 4 of control-plane-backup-restore.md, "Reconcile after a restore up to one hour old", with the workers
-stopped: the invoice sequence, payments in the window, tenant status markers and entitlements. Write down the capture start
+Run steps 1 to 5 of control-plane-backup-restore.md, "Reconcile after a restore up to one hour old", with the workers
+stopped: the invoice sequence, payments in the window, tenant status markers, entitlements and founding switched off. Its
+step 7 turns founding on again, once the shared worker runs and has pulled. Write down the capture start
 time and the time the old host stopped. The width of that window is the control plane's data loss (step 15).
 
 ### 7. Republish the registry
@@ -212,10 +216,11 @@ migration, have their own recovery in the README; follow it there.
 
 ### 11. Service alert and timers
 
-Install and enable A6.3 (the service health alert) and the timers of A6.4, A6.5 and A6.6 as those rows say. A6.3 needs the
+Install and enable A6.3 (the service health alert), the timers of A6.4, A6.5 and A6.6 and the on-demand backup socket of A6.4b as those rows say. A6.3 needs the
 first release done, because the role login it describes is given after the first release. Steps 12 and 14 need the timers:
 `bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
-`liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
+`liwan-host-watch` as readiness items, and `tenant-backup-now` for the socket. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
+`snapshot-prune-timer` is a readiness item too; `bringup.py --apply` installs and enables it (A6.8), so run that again if you disabled it.
 
 ### 12. Verify on the host
 
@@ -228,7 +233,7 @@ step 10 has ended `committed` and step 11 has installed the timers:
    permit commands; step 14 runs its `--post-run` command), A8.3a, A8.4, A8.4a, A8.4b, A8.7, A8.8, A4.4a and A3.4b. `--post-run` cannot be
    limited to some items, so these rows are how a failure is found before DNS moves.
 3. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
-   (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
+   (A6.4). A tenant restored from an older artifact stays stale until its next scheduled capture.
 4. The compose health checks (`docker ps`) show every container of the stack healthy. No tenant readiness route is
    documented (gap 3).
 
@@ -255,8 +260,8 @@ Run these in order, after step 13 and after the edge answers with its certificat
 
 ### 15. Record what was lost
 
-Data written between the last capture and the loss is gone. The target is one hour (RPO), from hourly captures at minute
-15; there is no point-in-time recovery. Write the loss for each part:
+Data written between the last capture and the loss is gone. The target is one hour (RPO), from captures every 30
+minutes (minutes 15 and 45); there is no point-in-time recovery. Write the loss for each part:
 
 - Each tenant: `data_loss_window_seconds` from its record (step 9). It is larger than one hour when that tenant's newest
   artifact was older than the last scheduled run.

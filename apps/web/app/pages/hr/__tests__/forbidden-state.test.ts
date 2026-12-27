@@ -79,11 +79,11 @@ const MODULES: Record<string, unknown> = {
 }
 
 /** The Nuxt auto-imports these pages call. */
-function autoImports(can: (capability: string) => boolean, file: string): Record<string, unknown> {
+function autoImports(can: (capability: string) => boolean, file: string, mayDecide: boolean): Record<string, unknown> {
   return {
     ref: Vue.ref, computed: Vue.computed, nextTick: Vue.nextTick,
     useI18n: () => ({ t: fakeT() }),
-    useAccess: () => ({ can, canPersonal: can }),
+    useAccess: () => ({ can, canPersonal: can, mayDecide: Vue.ref(mayDecide) }),
     useHydrated: () => Vue.ref(true),
     useRoute: () => ({ params: { employeeId: '7', departmentId: '3' }, query: {}, hash: '', path: `/hr/${file}` }),
     useRouter: () => ({ resolve: () => ({ fullPath: '/hr' }), replace: () => undefined }),
@@ -100,7 +100,7 @@ function autoImports(can: (capability: string) => boolean, file: string): Record
   }
 }
 
-function loadPage(file: string, can: (capability: string) => boolean): Vue.Component {
+function loadPage(file: string, can: (capability: string) => boolean, mayDecide = true): Vue.Component {
   const filename = resolve(import.meta.dirname, '..', file)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
   const code = ts.transpileModule(compileScript(descriptor, { id: 'page', inlineTemplate: true }).content, {
@@ -110,7 +110,7 @@ function loadPage(file: string, can: (capability: string) => boolean): Vue.Compo
     if (specifier in MODULES) return MODULES[specifier]
     throw new Error(`${file} imports ${specifier}; declare it in MODULES`)
   }
-  const globals = autoImports(can, file)
+  const globals = autoImports(can, file, mayDecide)
   const exports: { default?: Vue.Component } = {}
   new Function('require', 'exports', ...Object.keys(globals), code)(require, exports, ...Object.values(globals))
   return exports.default!
@@ -123,8 +123,8 @@ const TAGS = Object.fromEntries([
   'UForm', 'UFormField', 'UInput', 'UInputNumber', 'USelect', 'UTextarea',
 ].map(name => [name, Stub(name)]))
 
-async function render(file: string, can: (capability: string) => boolean) {
-  const app = Vue.createSSRApp({ render: () => Vue.h(loadPage(file, can)) })
+async function render(file: string, can: (capability: string) => boolean, mayDecide = true) {
+  const app = Vue.createSSRApp({ render: () => Vue.h(loadPage(file, can, mayDecide)) })
   app.config.globalProperties.$t = fakeT() as never
   const real = { SharedForbiddenState: loadShared('ForbiddenState'), SharedEmptyState: loadShared('EmptyState') }
   for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, ...TAGS, SharedCreatePanel: layout, SharedPageContainer: layout, ...real })) app.component(tag, stub)
@@ -143,5 +143,10 @@ describe('HR pages gated on a capability show the forbidden state, not an empty 
   it.each(PAGES)('%s with %s renders no forbidden state', async (file, capability) => {
     const html = await render(file, granted => granted === capability)
     expect(html).not.toContain('data-slot="forbidden-state"')
+  })
+
+  it('refuses the leave grant form, and only it, to a vendor support account that holds the capability', async () => {
+    expect(await render('leave/allocations/new.vue', () => true, false)).toContain('data-slot="forbidden-state"')
+    expect(await render('leave/allocations/index.vue', () => true, false)).not.toContain('data-slot="forbidden-state"')
   })
 })

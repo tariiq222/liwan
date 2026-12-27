@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
+import arCommon from '../../../i18n/locales/ar/common.json'
+import enCommon from '../../../i18n/locales/en/common.json'
+import arOffboarding from '../../../i18n/locales/ar/hr-offboarding.json'
 
 // `me` is not loaded unless a test states it.
 beforeEach(() => vi.stubGlobal('useNuxtData', () => ({ data: { value: null } })))
@@ -169,6 +176,40 @@ describe('localized server refusals', () => {
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'unknown_reason' } })).message).toBe(ar['errors.api.invalid'])
   })
 
+  // What the server refuses someone who cannot do the customer's work with (vendor support among them), in the texts the
+  // application merges: a reason lives in one namespace alone, or the later file would silently win.
+  it.each([
+    'crm_agent_not_eligible', 'crm_meeting_person_not_eligible', 'helpdesk_person_not_eligible', 'telephony_user_not_eligible',
+  ])('words %s once in both languages', async (reason) => {
+    const localesDir = fileURLToPath(new URL('../../../i18n/locales', import.meta.url))
+    for (const [language, files] of Object.entries(discoverLocaleFiles(localesDir))) {
+      const defined = files
+        .map(file => JSON.parse(readFileSync(join(localesDir, file), 'utf8')).errors?.reasons?.[reason] as string | undefined)
+        .filter(text => text !== undefined)
+      expect(defined, `${language} ${reason}`).toHaveLength(1)
+      const key = `errors.reasons.${reason}`
+      vi.stubGlobal('useI18n', () => ({ t: (asked: string) => (asked === key ? defined[0] : asked), te: (asked: string) => asked === key, locale: { value: language } }))
+      vi.stubGlobal('$fetch', vi.fn().mockRejectedValue({ statusCode: 422, data: { code: 'invalid', message: 'English text', details: { reason } } }))
+      const error = await useApi().$api('/api/v1/crm/settings', { method: 'PATCH' }).catch(value => value) as ApiError
+      expect(error.message).toBe(defined[0])
+      expect(/[\u0600-\u06FF]/.test(error.message)).toBe(language === 'ar')
+    }
+  })
+
+  it('shows why support may not record a departure, over the text of the code', async () => {
+    ar['errors.codes.support_cannot_decide'] = arCommon.errors.codes.support_cannot_decide
+    ar['errors.reasons.departure_needs_customer_hr'] = arOffboarding.errors.reasons.departure_needs_customer_hr
+    const error = await fail(403, { code: 'support_cannot_decide', message: 'x', details: { reason: 'departure_needs_customer_hr' } })
+    expect(error.message).toBe(arOffboarding.errors.reasons.departure_needs_customer_hr)
+  })
+
+  it('says why no payment of an order that cannot be confirmed is offered', async () => {
+    ar['errors.codes.order_held'] = arCommon.errors.codes.order_held
+    const error = await fail(422, { code: 'order_held', message: 'This order cannot be confirmed now, so no payment of it is taken.' })
+    expect(error.message).toBe(arCommon.errors.codes.order_held)
+    expect(enCommon.errors.codes.order_held).toBeTruthy()
+  })
+
   it('shows a server message already written in the UI language', async () => {
     expect((await fail(422, { code: 'invalid', message: 'الاسم مستخدم من قبل', field: 'name' })).message).toBe('الاسم مستخدم من قبل')
     locale = 'en'
@@ -184,7 +225,7 @@ describe('localized server refusals', () => {
   })
 })
 
-describe('useApi tenant suspension', () => {
+describe('useApi session end', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.stubGlobal('window', {})
@@ -199,9 +240,9 @@ describe('useApi tenant suspension', () => {
 
   it('reports the suspension once and reads every later session refusal as the suspension', async () => {
     const { useApi: freshUseApi } = await import('../useApi')
-    const { onTenantSuspension } = await import('../../utils/tenantSuspension')
+    const { onSessionEnd } = await import('../../utils/tenantSuspension')
     const listener = vi.fn()
-    onTenantSuspension(listener)
+    onSessionEnd(listener)
     ;(globalThis as any).$fetch = vi.fn()
       .mockRejectedValueOnce({ statusCode: 403, data: { code: 'tenant_suspended', message: 'this tenant is suspended' } })
       .mockRejectedValueOnce({ statusCode: 401, data: { data: { code: 'session_required', message: 'A valid session is required.' } } })
@@ -216,11 +257,27 @@ describe('useApi tenant suspension', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
+  it('reports an expired demo once, and reads a later 401 as the same reason', async () => {
+    const { useApi: freshUseApi } = await import('../useApi')
+    const { onSessionEnd } = await import('../../utils/tenantSuspension')
+    const listener = vi.fn()
+    onSessionEnd(listener)
+    ;(globalThis as any).$fetch = vi.fn()
+      .mockRejectedValueOnce({ statusCode: 403, data: { code: 'demo_expired', message: 'this demo has expired' } })
+      .mockRejectedValueOnce({ statusCode: 401, data: { code: 'unauthorized', message: 'A valid session is required.' } })
+    const { $api } = freshUseApi()
+    const first = await $api('/api/v1/projects').catch(value => value)
+    const second = await $api('/api/v1/tasks').catch(value => value)
+    for (const refusal of [first, second]) expect(refusal).toMatchObject({ status: 403, code: 'demo_expired', message: 'errors.codes.demo_expired' })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith('demo_expired')
+  })
+
   it('detects a first suspension that the Nitro admission wraps in its H3 envelope', async () => {
     const { useApi: freshUseApi } = await import('../useApi')
-    const { onTenantSuspension } = await import('../../utils/tenantSuspension')
+    const { onSessionEnd } = await import('../../utils/tenantSuspension')
     const listener = vi.fn()
-    onTenantSuspension(listener)
+    onSessionEnd(listener)
     ;(globalThis as any).$fetch = vi.fn().mockRejectedValueOnce({
       statusCode: 403,
       data: { statusCode: 403, statusMessage: 'Forbidden', data: { code: 'tenant_suspended', message: 'This tenant is suspended.' } },
@@ -254,6 +311,23 @@ describe('useApi expected company header', () => {
     await $download('/api/v1/finance/export')
     expect((globalThis as any).$fetch.mock.calls[0][1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '5' })
     expect((globalThis as any).$fetch.raw.mock.calls[0][1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '5' })
+  })
+
+  it.each(['/api/ai/memory', '/api/ai/company-memory/12/approve', '/api/ai/config/key', '/api/ai/runs'])('states the loaded company on AI BFF route %s', async (path) => {
+    nuxtMe(5)
+    await useApi().$api(path)
+    expect((globalThis as any).$fetch.mock.calls[0][1].headers).toEqual({ 'X-Liwan-Expected-Company-Id': '5' })
+  })
+
+  it.each([
+    'https://elsewhere.example/api/ai/memory', '//elsewhere.example/api/ai/memory',
+    '/api/ai/../v1/me', '/api/ai/./memory', '/api/ai//memory', '/api/ai/%2e%2e/memory',
+    '/api/ai/memory?secret=x', '/api/ai/memory#x', '/api/aiX/memory', '/api/ai/\\memory',
+    '/api/ai/memory%3Fsecret=x', '/api/other/memory',
+  ])('forwards no identity to unsafe or unowned route %s', async (path) => {
+    nuxtMe(5)
+    await useApi().$api(path, { headers: { 'X-Liwan-Expected-Company-Id': '9', cookie: 'private' } })
+    expect((globalThis as any).$fetch.mock.calls[0][1].headers).toEqual({})
   })
 
   it('sends nothing before me is known, and nothing to a path that forwards no identity', async () => {

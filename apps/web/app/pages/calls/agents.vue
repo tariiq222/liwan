@@ -15,6 +15,7 @@ import { TELEPHONY_BREAK_REASONS_KEY, TELEPHONY_QUEUES_FEATURE, useTelephonySett
 import { AGENT_STATUS_TONE, agentStatusOptions, agentStatusValue, agentStatusWrite } from '@/composables/telephony/useAgentStatus'
 import { ApiError } from '@/composables/useApi'
 import { canUse, hasFeature } from '@/modules/registry'
+import { canView } from '@/utils/accessPolicy'
 
 /**
  * The supervisor's view of the agents: each extension of the company with its status, its queues and whether its phone
@@ -35,7 +36,7 @@ const queuePage = ref(1)
 const queuePageSize = 20
 const visibility = useDocumentVisibility()
 const now = useTimestamp({ interval: 1000 })
-const queueEnabled = computed(() => canUse(me.value, 'telephony.supervise') && hasFeature(me.value, TELEPHONY_QUEUES_FEATURE) && visibility.value === 'visible')
+const queueEnabled = computed(() => canView(me.value, 'telephony.supervise') && hasFeature(me.value, TELEPHONY_QUEUES_FEATURE) && visibility.value === 'visible')
 const supervision = useQuery({
   queryKey: computed(() => ['telephony', 'supervision', queuePage.value]),
   enabled: queueEnabled,

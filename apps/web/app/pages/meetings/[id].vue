@@ -188,7 +188,7 @@ function displayValue(value: string | null | undefined) {
     </template>
     <template #actions>
       <UButton v-if="query.data.value?.can_edit && !resolutionsBusy" color="neutral" variant="outline" :to="childTo(`/meetings/${id}/edit`)" :label="t('app.edit')" />
-      <UButton v-if="query.data.value?.can_edit && query.data.value.state === 'draft'" :loading="transitioning" :disabled="!hydrated || transitioning" :label="t('meetingsUi.confirm')" @click="requestMeetingAction('confirm')" />
+      <UButton v-if="query.data.value?.can_confirm" :loading="transitioning" :disabled="!hydrated || transitioning" :label="t('meetingsUi.confirm')" @click="requestMeetingAction('confirm')" />
       <UButton v-if="query.data.value?.can_manage && query.data.value.state === 'confirmed'" :loading="transitioning" :disabled="!hydrated || transitioning" variant="solid" :label="t('meetingsUi.complete')" @click="prepareComplete" />
       <UButton v-if="query.data.value?.can_manage && (query.data.value.state === 'done' || query.data.value.state === 'cancelled')" color="neutral" variant="outline" :loading="transitioning" :disabled="!hydrated || transitioning" :label="t('meetingsUi.reopen')" @click="requestMeetingAction('reopen')" />
       <!-- Secondary and destructive actions live in one menu; cancelling still asks inline below the header. -->

@@ -14,6 +14,8 @@ const props = defineProps<{
   initialOptions?: Array<{ id: number; name: string }>
   /** The record's currently saved employee, kept visible even before the lookup finishes. */
   currentOption?: { id: number; name: string } | null
+  /** Offer only the employees who may be named a manager. */
+  managers?: boolean
   /** Exclude one employee id (for example, an employee cannot be their own manager). */
   excludeId?: number
   id: string
@@ -27,7 +29,7 @@ const PAGE = 50
 const ALL = 'all'
 const search = ref('')
 const debounced = refDebounced(search, 250)
-const results = useHrEmployees(computed(() => ({ q: debounced.value.trim() || undefined, limit: PAGE })))
+const results = useHrEmployees(computed(() => ({ q: debounced.value.trim() || undefined, limit: PAGE, managers: props.managers || undefined })))
 const selected = useHrEmployee(computed(() => props.modelValue))
 const hasError = computed(() => Boolean(results.error?.value || (props.modelValue !== null && selected.error?.value)))
 const items = computed(() => {

@@ -10,7 +10,7 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const positive = (value: unknown) => {
   const number = Number(value)
   return Number.isSafeInteger(number) && number > 0 ? number : null
@@ -38,12 +38,12 @@ const tags = computed(() => (item.value
     :error="id === null || catalogId === null ? { status: 404 } : query.error.value"
     @retry="hydrated && query.refetch()"
   >
-    <SharedForbiddenState v-if="!manage" />
+    <SharedForbiddenState v-if="!canView('inbox.catalog.manage')" />
     <template v-else-if="item">
       <UAlert v-if="item.sync_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.catalog.itemForm.syncError')" :description="item.sync_error" />
       <UAlert v-if="item.review_reason" role="alert" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('inbox.catalog.reviewReason')" :description="item.review_reason" />
-      <InboxCatalogItemForm :key="`${item.id}-${item.last_synced_at}`" :catalog-id="item.catalog_id" :item="item" :back-to="backTo" @saved="navigateTo(backTo)" />
-      <SharedRecordSection variant="panel" :title="t('inbox.catalog.dangerTitle')">
+      <InboxCatalogItemForm :key="`${item.id}-${item.last_synced_at}`" :catalog-id="item.catalog_id" :readonly="!manage" :item="item" :back-to="backTo" @saved="navigateTo(backTo)" />
+      <SharedRecordSection v-if="manage" variant="panel" :title="t('inbox.catalog.dangerTitle')">
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <p class="min-w-0 flex-1 text-sm text-muted">{{ t('inbox.catalog.items.deleteHint') }}</p>

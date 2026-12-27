@@ -38,6 +38,9 @@ class SalesVisibilityCase(LiwanSalesCase):
 class VisibilityChecks:
     """The checks both modes share; each mode class supplies ``expected``."""
 
+    # Odoo collects only the methods defined on a test class itself unless this is set.
+    allow_inherited_tests_method = True
+
     def test_the_list_and_the_orm_agree_for_every_user(self):
         for name, scope in self.scopes.items():
             for key in ('agent', 'agent2', 'manager'):
@@ -68,11 +71,10 @@ class VisibilityChecks:
         book = self.books['root']
         online = self.listed(agent, '&source=online')
         self.assertEqual(online, {book['online'].id})
-        staff = self.listed(agent, '&source=staff')
-        self.assertTrue(staff <= {book['own'].id, book['mate'].id})
-        self.assertIn(book['own'].id, staff)
+        unfiltered = {order.id for order in self.expected('root', 'agent')}
+        self.assertEqual(self.listed(agent, '&source=staff'), unfiltered - {book['online'].id})
         self.assertEqual(self.listed(agent, '&mine=true'), {book['own'].id})
-        self.assertEqual(self.listed(agent, '&mine=false') & {book['own'].id}, {book['own'].id})
+        self.assertEqual(self.listed(agent, '&mine=false'), unfiltered)
 
     def test_a_non_owner_cannot_write_through_the_orm_even_where_all_is_visible(self):
         mate = self.books['root']['mate'].with_user(self.agent).with_context(allowed_company_ids=[self.company.id])

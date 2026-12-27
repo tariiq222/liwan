@@ -137,8 +137,9 @@ export async function listBackupStatus(pool: Pool, options: {
 }) {
   // The vendor reader can see the same workspace inventory as the other vendor
   // read routes. Retired workspaces are excluded, and manual records never join
-  // across workspaces or outside a verified shared backup job.
-  const availableTenants = "t.status NOT IN ('deleting','deleted') AND b.retired IS NOT TRUE"
+  // across workspaces or outside a verified shared backup job. A workspace that moved off
+  // the shared runtime keeps its binding row but is backed up by its own host: it is not listed.
+  const availableTenants = "t.status NOT IN ('deleting','deleted') AND b.retired IS NOT TRUE AND (b.control_tenant_id IS NULL OR t.hosting_model='shared_managed')"
   const offset = (options.page - 1) * BACKUP_STATUS_PAGE_SIZE
   const { rows } = await pool.query<WorkspaceRow>(`
     WITH page AS (

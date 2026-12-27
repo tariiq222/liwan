@@ -1,11 +1,18 @@
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getConfig } from '../../config.js'
-import { platformAddressAllowed, platformConfig } from '../config.js'
+import { platformAddressAllowed, platformConfig, requireProductionAllowlist } from '../config.js'
 import { EFFECT_ISSUER } from '../../shared/internal-effect-protocol.js'
 
 const secret = () => randomBytes(32).toString('hex')
 const base = () => ({ PLATFORM_SERVICE_ISSUER: 'liwan-instance', PLATFORM_SERVICE_KEY: secret() })
+/** The variables getConfig requires, with throwaway values. */
+const serviceEnv = () => ({
+  CONTROL_INSTALLATION_ID: 'vendor-config-test', CONTROL_SERVICE_KEY: secret(), PAYMENT_TOKEN_KEYS: `p1:${secret()}`, PAYMENT_TOKEN_KEY_ID: 'p1',
+  LIWAN_CLI_INVENTORY: '/tmp/inventory.json', LIWAN_CLI_STATE_DIR: '/tmp/state', LIWAN_REPOSITORY_ROOT: '/tmp/repository', CONTROL_DATABASE_URL: 'postgres://localhost/unused',
+})
 
 describe('platform configuration', () => {
   it('is off when both variables are unset or empty', () => {
@@ -82,13 +89,73 @@ describe('platform caller address', () => {
   })
 })
 
+describe('platform allowlist in production', () => {
+  /** The check as the control API runs it: on what platformConfig made of the same environment. */
+  const start = (values: Record<string, string | undefined>) => {
+    const env = { NODE_ENV: 'production', ...values }
+    return () => requireProductionAllowlist(platformConfig(env), env)
+  }
+
+  it.each([undefined, '', ' , ,'])('refuses the missing or empty list %j, naming the variable', list => {
+    expect(start({ ...base(), PLATFORM_API_ALLOWED_ADDRESSES: list })).toThrow(/PLATFORM_API_ALLOWED_ADDRESSES is required in production/)
+  })
+
+  it.each(['0.0.0.0/0', '::/0', '10.0.0.0/00', '192.0.2.7/000', '10.0.0.0/8, ::/0, 192.0.2.7', '::ffff:0:0/96', '0:0:0:0:0:ffff:0:0/96', '::/1', '::/8', '::/80', '10.0.0.0/8, ::/8'])('refuses the open range in %s without printing an entry', list => {
+    const attempt = start({ ...base(), PLATFORM_API_ALLOWED_ADDRESSES: list })
+    expect(attempt).toThrow(/PLATFORM_API_ALLOWED_ADDRESSES must not list a \/0 range or an IPv6 range/)
+    for (const entry of list.split(',')) expect(attempt).not.toThrow(entry.trim())
+  })
+
+  it.each(['10.0.0.0/8', '172.16.0.0/12, 192.168.0.0/16, fd00::/8', '192.0.2.7, ::1', '10.0.0.0/10, 2001:db8::/120', 'fd00::/8, 2001:db8::/32', '::ffff:10.0.0.0/104', '::ffff:0:0/97', '::/81'])('accepts the list %s', list => {
+    expect(start({ ...base(), PLATFORM_API_ALLOWED_ADDRESSES: list })).not.toThrow()
+  })
+
+  it('requires nothing while the issuer and key are unset', () => {
+    expect(start({})).not.toThrow()
+    expect(start({ PLATFORM_API_ALLOWED_ADDRESSES: '0.0.0.0/0' })).not.toThrow()
+  })
+
+  it.each([undefined, 'development', 'test'])('leaves the allowlist optional when NODE_ENV is %s', mode => {
+    for (const list of [undefined, ' , ', '0.0.0.0/0, ::/0', '::ffff:0:0/96']) expect(start({ ...base(), NODE_ENV: mode, PLATFORM_API_ALLOWED_ADDRESSES: list })).not.toThrow()
+  })
+})
+
+describe('platform allowlist at process start', () => {
+  const root = fileURLToPath(new URL('../../..', import.meta.url))
+
+  /** An entry point as the production images run it, with the platform API on, no allowlist, a database nothing listens on and nothing inherited from this shell. */
+  function run(entry: string): Promise<{ code: number | null; stderr: string }> {
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'production', ...serviceEnv(), ...base(), CONTROL_DATABASE_URL: 'postgres://liwan@127.0.0.1:1/unused' }
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', entry], { cwd: root, env: env as NodeJS.ProcessEnv, stdio: ['ignore', 'ignore', 'pipe'], timeout: 90_000 })
+      let stderr = ''
+      child.stderr.on('data', data => { stderr += data })
+      child.on('error', reject)
+      child.on('close', code => resolve({ code, stderr }))
+    })
+  }
+
+  it('stops the control API before it reaches the database, naming the variable', async () => {
+    const { code, stderr } = await run('src/main.ts')
+    expect(stderr).toContain('PLATFORM_API_ALLOWED_ADDRESSES is required in production')
+    expect(stderr).not.toContain('ECONNREFUSED')
+    expect(code).toBe(1)
+  }, 120_000)
+
+  it('lets the control-admin CLI past its configuration to the database', async () => {
+    const { code, stderr } = await run('src/admin.ts')
+    expect(stderr).toContain('ECONNREFUSED')
+    expect(stderr).not.toContain('PLATFORM_API_ALLOWED_ADDRESSES')
+    expect(code).toBe(1)
+  }, 120_000)
+})
+
 describe('platform in the service configuration', () => {
   afterEach(() => { vi.unstubAllEnvs() })
-  /** The variables getConfig requires, with throwaway values; everything that could change the result is cleared. */
+  /** serviceEnv plus the given variables; everything else that could change the result is cleared. */
   function stubServiceEnv(platform: Record<string, string | undefined>) {
     const values: Record<string, string | undefined> = {
-      CONTROL_INSTALLATION_ID: 'vendor-config-test', CONTROL_SERVICE_KEY: secret(), PAYMENT_TOKEN_KEYS: `p1:${secret()}`, PAYMENT_TOKEN_KEY_ID: 'p1',
-      LIWAN_CLI_INVENTORY: '/tmp/inventory.json', LIWAN_CLI_STATE_DIR: '/tmp/state', LIWAN_REPOSITORY_ROOT: '/tmp/repository', CONTROL_DATABASE_URL: 'postgres://localhost/unused',
+      ...serviceEnv(),
       CONTROL_HOST: undefined, CONTROL_MIGRATION_DATABASE_URL: undefined, CUSTOMER_COMMERCIAL_ISSUER: undefined, CUSTOMER_COMMERCIAL_SERVICE_KEY: undefined,
       INTERNAL_EFFECT_KEY: undefined, ADMIN_SECRET_KEYS: undefined, ADMIN_SECRET_KEY_ID: undefined, PLATFORM_API_ALLOWED_ADDRESSES: undefined, ...platform,
     }
@@ -99,6 +166,11 @@ describe('platform in the service configuration', () => {
     const env = base()
     stubServiceEnv(env)
     expect(getConfig().platform).toEqual({ issuer: env.PLATFORM_SERVICE_ISSUER, key: env.PLATFORM_SERVICE_KEY })
+  })
+
+  it('loads in production without an allowlist, as the CLI and the workers read it', () => {
+    stubServiceEnv({ ...base(), NODE_ENV: 'production' })
+    expect(getConfig().platform).not.toHaveProperty('allowlist')
   })
 
   it('has no platform when both are unset', () => {

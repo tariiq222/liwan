@@ -23,7 +23,7 @@ export function mountScript(file: URL, bindings: Record<string, unknown>, props:
   const all = {
     ...vue, _defineComponent: Vue.defineComponent, _unref: Vue.unref, _useModel: useModel, _mergeModels: vue.mergeModels,
     useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key), locale: Vue.ref('ar') }),
-    useHydrated: () => Vue.ref(true), useToast: () => ({ add: () => {} }), useAccess: () => ({ can: () => true }), ...bindings,
+    useHydrated: () => Vue.ref(true), useToast: () => ({ add: () => {} }), useAccess: () => ({ can: () => true, canView: () => true }), ...bindings,
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(all), code)(...Object.values(all))

@@ -1,5 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The follow-up tasks of one ticket, and the personal-task rule that keeps them private."""
+import importlib.util
+from pathlib import Path
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import new_test_user, tagged
@@ -12,6 +15,7 @@ from odoo.addons.liwan_helpdesk.tests.common import (
     seed_team,
     set_feature,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 # After install: liwan_tasks_pmo lets the link field through PMO's create whitelist and loads after this bridge.
@@ -49,6 +53,57 @@ class TicketTasksTest(LiwanHelpdeskCase):
         self.assertEqual(task.liwan_helpdesk_ticket_id.id, ticket['id'])
         # The task's assignee defaults to the ticket's agent, who is the caller here.
         self.assertIn(self.agent, task.user_ids)
+
+    @classmethod
+    def make_support(cls):
+        """The vendor support account, while the tenant keeps support access on."""
+        cls.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        return new_test_user(
+            cls.env, login='ticket_task_support', password='ticket_task_support_pass_123', name='Support', groups='liwan_core.group_vendor_support',
+            company_id=cls.env.company.id, company_ids=[Command.set(cls.env.company.ids)],
+        )
+
+    def test_a_ticket_stored_on_support_gives_its_task_to_the_caller(self):
+        support = self.make_support()
+        self.as_user(self.agent)
+        ticket = self.env['helpdesk.ticket'].browse(self.ticket_body()['id'])
+        ticket.user_id = support
+        created = self.task(ticket.id)
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(self.env['project.task'].browse(created.json()['id']).user_ids, self.agent)
+
+    def test_support_is_no_assignee_of_a_ticket_task_and_creates_none(self):
+        support = self.make_support()
+        self.as_user(self.agent)
+        ticket_id = self.ticket_body()['id']
+        for named in ([self.agent.id, support.id], str(support.id), [str(support.id)]):
+            refused = self.task(ticket_id, assignees=named)
+            self.assertEqual((refused.status_code, refused.json()['field']), (422, 'assignees'), refused.text)
+        self.assertEqual(self.as_user(support).task(ticket_id).status_code, 403)
+        self.assertFalse(self.env['project.task'].search([('liwan_helpdesk_ticket_id', '=', ticket_id)]))
+
+    def migrate(self):
+        path = Path(__file__).parents[1] / 'migrations' / '19.0.1.0.1' / 'post-vendor-support-assignees.py'
+        spec = importlib.util.spec_from_file_location('post_vendor_support_assignees', path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.invalidate_all()
+
+    def test_the_migration_takes_support_off_the_tasks_of_a_ticket(self):
+        support = self.make_support()
+        self.as_user(self.agent)
+        ticket_id = self.ticket_body()['id']
+        shared, alone = (self.env['project.task'].browse(self.task(ticket_id).json()['id']) for _index in range(2))
+        shared.user_ids = self.agent | support
+        alone.user_ids = support
+        for _run in range(2):
+            self.migrate()
+            self.assertEqual((shared.user_ids, alone.user_ids.ids), (self.agent, []))
+            self.assertNotIn(support.partner_id, (shared | alone).message_partner_ids)
+        self.assertEqual(self.api('GET', f'/api/v1/helpdesk/tickets/{ticket_id}/tasks').json()['total'], 2)
 
     def test_a_closed_ticket_and_a_foreign_ticket_take_no_task(self):
         self.as_user(self.agent)

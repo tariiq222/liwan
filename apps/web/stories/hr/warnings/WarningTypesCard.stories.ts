@@ -6,7 +6,7 @@ import { warningTypesFixture } from './fixtures'
 const meta = {
   title: 'HR/Warnings/WarningTypesCard',
   component: WarningTypesCard,
-  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:295', 'أنواع الإنذارات في إعدادات الموارد البشرية: إعادة تسمية وتغيير الخطورة وأرشفة واستعادة وإضافة نوع.'),
+  parameters: storyContext('apps/web/app/pages/settings/apps/hr/index.vue:333', 'أنواع الإنذارات في إعدادات الموارد البشرية: إعادة تسمية وتغيير الخطورة وأرشفة واستعادة وإضافة نوع.'),
   args: { types: warningTypesFixture, canEdit: true, reloadTypes: async () => undefined },
 } satisfies Meta<typeof WarningTypesCard>
 

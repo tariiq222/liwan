@@ -1,0 +1,1 @@
+Two new tables, `liwan.finance.paid.announcement` and its lines, store what `finance.invoice.paid` announced. Nothing is backfilled: what was said about an invoice announced before this version is not known any more, so such an invoice keeps its mark `liwan_paid_announced_at`, has no announcement and is never returned by the pull.

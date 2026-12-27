@@ -2,7 +2,7 @@
 {
     'name': 'liwan Appointments',
     'summary': 'liwan platform: the Appointments application — /api/v1/appointments',
-    'version': '19.0.1.11.0',
+    'version': '19.0.1.12.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -17,11 +17,12 @@
     # liwan.products.service as the caller. sale_resource_booking (OCA/sale-workflow, AGPL-3) links the product to the
     # booking type and the booking to its order line, keeps a booking with an unpaid order out of `confirmed`,
     # confirms it once the order is confirmed and cancels it with the order.
+    # liwan_notify: the rule that vendor support follows no record; the engine subscribes the organizer of a booking.
     # resource_booking (OCA/calendar, AGPL-3): the internal booking engine — types, availability,
     # resource combinations, computed states and the calendar.event of each booking. Its portal
     # pages stay closed by the liwan_platform guard; LiwanOS serves its own routes.
-    'depends': ['liwan_api', 'liwan_customers', 'liwan_products', 'liwan_payments', 'resource_booking',
-                'sale_resource_booking'],
+    'depends': ['liwan_api', 'liwan_customers', 'liwan_products', 'liwan_payments', 'liwan_notify',
+                'resource_booking', 'sale_resource_booking'],
     'data': [
         'security/appointments_capability_groups.xml',
         'security/ir.model.access.csv',

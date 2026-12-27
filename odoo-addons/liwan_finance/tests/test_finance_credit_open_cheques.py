@@ -673,3 +673,28 @@ class TestFinanceCreditOpenCheques(ChequeCase):
         self.env['liwan.access.assignment']._liwan_access_create({'user_id': both.id, 'role_id': parent_role.id, 'company_id': self.company.id})
         self.authenticate(both.login, 'finance_write_pass_123')
         self.assertEqual(self.api('GET', _partner_credit_url(self.customer.id)).json()['open_cheque_amount'], 250.0)
+
+    def test_a_root_reader_sees_the_amount_only_with_the_right_in_every_branch(self):
+        branch = self.env['res.company'].create({'name': 'Credit Cheque Isolated Branch', 'parent_id': self.company.id})
+        self._cheque_for(self._invoice(amount=250))
+        caps = ('finance.partners.read', 'finance.setup.read', 'finance.payments.read')
+        self._reader('open_cheque_root_reader', self.company, caps)
+        granted = self._reader('open_cheque_granted', self.company, caps, companies=self.company | branch)
+        branch_role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'role_open_cheque_granted_branch', 'name_ar': 'b', 'name_en': 'b',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', '=', 'finance.payments.read')]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({'user_id': granted.id, 'role_id': branch_role.id, 'company_id': branch.id})
+        for mode in ('isolated', 'delegated'):
+            self.company.liwan_branch_access_mode = mode
+            for login, amount in (('open_cheque_root_reader', None), ('open_cheque_granted', 250.0)):
+                with self.subTest(mode=mode, login=login):
+                    self.authenticate(login, 'finance_write_pass_123')
+                    answer = self.api('GET', _partner_credit_url(self.customer.id))
+                    self.assertEqual(answer.status_code, 200, answer.text)
+                    self.assertEqual(answer.json()['open_cheque_amount'], amount)
+        # The credit check still counts every cheque: the invoice leaves the exposure at the limit less 750.
+        self.assertEqual(self._verdict(amount=LIMIT), 'warn')
+        branch.active = False
+        self.authenticate('open_cheque_root_reader', 'finance_write_pass_123')
+        self.assertEqual(self.api('GET', _partner_credit_url(self.customer.id)).json()['open_cheque_amount'], 250.0)

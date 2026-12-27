@@ -5,16 +5,9 @@ export const SUBSCRIPTION_ACTIONS = ['foundingEnd', 'stopRenewal', 'resumeRenewa
 export type SubscriptionAction = typeof SUBSCRIPTION_ACTIONS[number]
 /** The moves that need only a reason; the others carry a date, a cycle with prices, or the lines. */
 export type SubscriptionReasonAction = Exclude<SubscriptionAction, 'foundingEnd' | 'cycle' | 'lines'>
+/** The reason moves that settle a period by hand: their body names the period the user saw. */
+export type SubscriptionSettleAction = Extract<SubscriptionReasonAction, 'activate' | 'cover'>
 export type SubscriptionActionAvailability = Record<SubscriptionAction, boolean>
-
-/** The company's day for a form that has no subscription yet (Riyadh unless the company says otherwise); a record carries the server's own `today`. */
-const COMPANY_TIME_ZONE = 'Asia/Riyadh'
-const DAY_FORMAT = new Intl.DateTimeFormat('en-CA', { timeZone: COMPANY_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
-
-/** `YYYY-MM-DD` of the company's day at `now`. */
-export function companyDay(now: Date = new Date()): string {
-  return DAY_FORMAT.format(now)
-}
 
 /**
  * Which moves the server would accept now, from the legal-actions table of the addon: the status and the facts the page

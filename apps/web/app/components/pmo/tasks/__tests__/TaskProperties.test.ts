@@ -12,7 +12,7 @@ const child={__esModule:true,default:defineComponent({setup:()=>()=>h('div')})}
 describe('task core properties without planning',()=>{
  it('keeps the ordinary deadline and suppresses project and milestone reads',async()=>{
   const queries:any[]=[]
-  const html=await renderShared(resolve(import.meta.dirname,'../TaskProperties.vue'),{task:{...taskDetail(),planning_enabled:false}}, {}, {modules:{
+  const html=await renderShared(resolve(import.meta.dirname,'../TaskProperties.vue'),{task:{...taskDetail(),planning_enabled:false}}, {}, {globals:{useAccess:()=>({can:()=>false})},modules:{
    '@internationalized/date':dates,
    '@/utils/listFormat':{joinList:(values:string[])=>values.join(',')},
    '@liwan/ui/app/composables/calendarDate':{formatLiwanDate:()=>'',formatLiwanDateTime:()=>''},
@@ -38,7 +38,7 @@ describe('task deadline edit path',()=>{
   const bindings={
    _defineComponent:defineComponent,ref,computed,watch,CalendarDate:dates.CalendarDate,parseDate:dates.parseDate,
    formatLiwanDate:()=>'',formatLiwanDateTime:()=>'',STATE_LABEL_KEY,
-   useI18n:()=>({t:(key:string)=>key}),useHydrated:()=>ref(true),useUpdateTask:()=>({mutate}),
+   useI18n:()=>({t:(key:string)=>key}),useHydrated:()=>ref(true),useAccess:()=>({can:()=>false}),useUpdateTask:()=>({mutate}),
    useMilestones:()=>({data:ref(milestones)}),useProject:()=>({data:ref(undefined)}),validateTaskDates,deadlineFromDay,
    joinList:(values:string[])=>values.join(','),AssigneePicker:child,MilestoneSelect:child,PrioritySelect:child,TagPicker:child,
   }

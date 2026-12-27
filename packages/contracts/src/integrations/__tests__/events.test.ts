@@ -53,7 +53,7 @@ const LINE_KEYS = ['free_until', 'product_code', 'quantity']
 
 describe('event fixtures', () => {
   it('has one fixture per catalogue v1 type, and each parses with EventV1Schema', () => {
-    expect(TYPES).toEqual(['subscription.created', 'subscription.updated', 'subscription.ended', 'finance.invoice.paid', 'crm.lead.created'])
+    expect(TYPES).toEqual(['subscription.created', 'subscription.updated', 'subscription.ended', 'finance.invoice.paid'])
     for (const type of TYPES) {
       const { event, signed } = fixtures[type]!
       expect(event.type).toBe(type)
@@ -65,7 +65,8 @@ describe('event fixtures', () => {
   it('carries exactly the SubscriptionSnapshot keys of the spec in the subscription events', () => {
     for (const type of ['subscription.created', 'subscription.updated', 'subscription.ended']) {
       const data = fixtures[type]!.event.data as Record<string, Record<string, unknown> & unknown[]>
-      expect(Object.keys(data).sort()).toEqual(SNAPSHOT_KEYS)
+      // One fixture has a chosen workspace address; without one the key is left out.
+      expect(Object.keys(data).sort()).toEqual([...SNAPSHOT_KEYS, ...(type === 'subscription.updated' ? ['workspace_slug'] : [])].sort())
       for (const [key, keys] of Object.entries(NESTED_KEYS)) expect(Object.keys(data[key]!).sort()).toEqual(keys)
       expect(Object.keys(data.company_profile!.address as object).sort()).toEqual(ADDRESS_KEYS)
       for (const line of data.lines!) expect(Object.keys(line as object).sort()).toEqual(LINE_KEYS)
@@ -79,6 +80,25 @@ describe('event fixtures', () => {
     expect(EventV1Schema.safeParse({ ...event, occurred_at: '2027-03-02T15:30:00+03:00' }).success).toBe(false)
     expect(EventV1Schema.safeParse({ ...event, type: 'finance.invoice.unknown' }).success).toBe(false)
   })
+})
+
+describe('redacted events', () => {
+  const PERSONAL = ['CUST-0318', 'شركة الرواد', '300000000000003', '1010000000', 'طريق الملك فهد', 'الرياض', '12211', '+966500000001',
+    'rowad', 'سارة', 'tok_fixture_only']
+
+  for (const type of TYPES) {
+    it(`${type}: parses with EventV1Schema, keeps the envelope and carries no personal value`, () => {
+      const text = readFileSync(join(eventsDir, 'redacted', `${type}.json`), 'utf8')
+      const { event } = JSON.parse(text) as Pick<Fixture, 'event'>
+      expect(EventV1Schema.safeParse(event).error?.issues ?? []).toEqual([])
+      const { data, ...envelope } = event
+      const { data: original, ...originalEnvelope } = fixtures[type]!.event
+      expect(envelope).toEqual(originalEnvelope)
+      expect(Object.keys(data)).toEqual(Object.keys(original))
+      expect(PERSONAL.filter(value => JSON.stringify(original).includes(value)).length).toBeGreaterThan(0)
+      expect(PERSONAL.filter(value => text.includes(value))).toEqual([])
+    })
+  }
 })
 
 describe('signature', () => {
@@ -115,7 +135,7 @@ describe('signature', () => {
   })
 
   it('accepts a rotation header where only the second v1 matches', () => {
-    const { secret, t, body, header } = fixtures['crm.lead.created']!.signed
+    const { secret, t, body, header } = fixtures['finance.invoice.paid']!.signed
     const v1 = header.split('v1=')[1]!
     expect(verify(secret, Buffer.from(body, 'utf8'), `t=${t},v1=${'0'.repeat(64)},v1=${v1}`, t)).toBe(true)
   })
@@ -165,7 +185,7 @@ describe('endpoints and delivery log', () => {
 const VALUE = `liwan_pk_${'A'.repeat(43)}`
 const PUBLISHABLE = {
   id: 7, company_id: 1, name: 'Website form', kind: 'publishable', prefix: 'AAAAAAAAAAAA', scopes: ['crm.leads.create'],
-  bound_record: { model: 'crm.lead.intake', id: 3 }, customer_id: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
+  bound_record: { model: 'crm.lead.intake', id: 3 }, customer: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
   active: true, created_at: '2026-12-21T09:00:00Z', last_used_at: null, rotated_at: null,
 }
 const SECRET = { ...PUBLISHABLE, id: 8, name: 'Control plane', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, allowed_origins: null }
@@ -174,7 +194,7 @@ describe('integration keys', () => {
   it('lists exactly the v1 scopes of the spec and one browser-safe scope', () => {
     expect(IntegrationKeyScopeSchema.options).toEqual([
       'crm.leads.create', 'helpdesk.tickets.create', 'subscriptions.read', 'subscriptions.delivery.write',
-      'subscriptions.usage.write', 'crm.leads.reference.write',
+      'subscriptions.usage.write', 'crm.leads.reference.write', 'finance.paid_invoices.read',
     ])
     expect(BROWSER_SAFE_SCOPES).toEqual(['crm.leads.create'])
   })
@@ -209,11 +229,12 @@ describe('integration keys', () => {
   })
 
   it('requires a customer on a ticket key and refuses one on any other key', () => {
-    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer_id: 318 }
-    expect(IntegrationKeySchema.safeParse(ticketKey).success).toBe(true)
-    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer_id: null }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer_id: 318 }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer_id: 318 }).success).toBe(false)
+    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer: { id: 318, name: 'Customer Co' } }
+    expect(IntegrationKeySchema.parse(ticketKey)).toEqual(ticketKey)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: { id: 318, name: null } }).success).toBe(true)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: null }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer: ticketKey.customer }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer: ticketKey.customer }).success).toBe(false)
   })
 
   it('shows the company on a read and takes none on create', () => {

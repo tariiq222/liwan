@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, TypedDict
 
 import jsonschema
@@ -487,8 +488,10 @@ def build_graph(checkpointer):
         context = RunContext.model_validate(state["context"]) if state["context"] else None
         run_memory: RunMemory | None = config["configurable"].get(RUN_MEMORY_KEY)
         notes = {"user": run_memory.user_notes, "company": run_memory.company_notes} if run_memory and memory_on(state) else None
+        # The run request carries no user time zone, so pass the UTC date (UTC is stated in the prompt line).
         prompt = SystemMessage(system_prompt(
             state["locale"], specs, context, agents.get(current), [agents[key] for key in targets if key in agents], notes,
+            today=datetime.now(UTC).date(),
         ))
         # The model sees a bounded, provider-neutral copy of the history (summary, recent window, old tool results stubbed); the
         # guards (``has_read_data``, ``memory_tools``, the caps) read the complete stored messages. The view comes first, on the

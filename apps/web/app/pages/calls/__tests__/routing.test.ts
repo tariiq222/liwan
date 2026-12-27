@@ -126,10 +126,13 @@ describe('personal call routing', () => {
     expect(field(missing.root, 'routing-unassigned')).toBeTruthy()
     expect(field(missing.root, 'routing-dnd')).toBeUndefined()
     missing.app.unmount()
-    const denied = await mount({ canEdit: false })
-    expect(field(denied.root, 'routing-forbidden')).toBeTruthy()
-    expect(field(denied.root, 'routing-dnd')).toBeUndefined()
-    denied.app.unmount()
+    const reader = await mount({ canEdit: false })
+    expect(field(reader.root, 'routing-forbidden')).toBeUndefined()
+    expect(field(reader.root, 'routing-dnd').props.disabled).toBe(true)
+    reader.error.value = new ApiError(403, 'forbidden', 'Refused'); await Vue.nextTick()
+    expect(field(reader.root, 'routing-forbidden')).toBeTruthy()
+    expect(field(reader.root, 'routing-dnd')).toBeUndefined()
+    reader.app.unmount()
   })
 
   it('does not label stale data synchronized after a refresh failure', async () => {

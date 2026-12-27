@@ -17,9 +17,11 @@ import { routesB } from '../commercial/routes-b.js'
 import { attention } from '../commercial/attention.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
+import { switchSource } from '../entitlements/source.js'
 import { confirmDeletion, expireDeletionCodes, markDueDeletions, requestDeletion, withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
+import { parkBillingSubscription } from '../commercial/billing-handover.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
@@ -99,6 +101,12 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
   const ask = (f: Fixture) => requestDeletion(pool, { ...who, customer_id: f.customer, secret })
   const confirm = (f: Fixture, code: string, name = f.name) => confirmDeletion(pool, { ...who, customer_id: f.customer, code, company_name: name, secret })
   const send = () => sendTenantDeletionNotices(pool, { mail })
+  /** Queues the owner's alerts and delivers every one: a pass takes a limited batch, and it also queues the facts other suites left in the shared database, in no fixed order. */
+  const alertOwner = async (telegram: { send: (text: string) => Promise<void> }) => {
+    const input = { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) },
+      telegram, consoleOrigin: 'https://admin.example.test', log: () => {} } as never
+    while (await sendVendorAlerts(pool, input) > 0);
+  }
   /** Everything in the module runs on the database clock, so time passes by moving the recorded moments of one customer into the past. */
   const age = async (f: Fixture, ms: number) => {
     await pool.query(`UPDATE tenant_deletion_requests SET requested_at=requested_at - make_interval(secs => $2), code_expires_at=code_expires_at - make_interval(secs => $2),
@@ -273,6 +281,33 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     expect(await row(free.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'no_subscription' })
   })
 
+  it.each(['manual', 'billing_source'] as const)('says the LiwanOS team manages a subscription parked for %s, never that its workspace is on the free base', async to => {
+    const f = await paidCustomer()
+    await transaction(pool, async tx => {
+      await parkBillingSubscription(tx, f.tenant)
+      await switchSource(tx, { tenantId: f.tenant, to, actor: 'cli:alice', reason: 'handed over' })
+    })
+    await confirmed(f)
+    expect(await row(f.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'nothing_to_cancel' })
+    await send()
+    const { text } = mailsTo(f).at(-1)!
+    expect(text).toContain('اشتراكك يديره فريق ليوان، فلا يوقفه طلب الحذف تلقائيًا. راسلنا إن أردت إيقافه أو كان لديك سؤال.')
+    expect(text).toContain('The LiwanOS team manages your subscription, so this request does not stop it by itself. Write to us to have it stopped or with any question.')
+    expect(text).not.toMatch(/free base|القاعدة المجانية/)
+  })
+
+  it('keeps the free-base sentence for a tenant billing feeds that has nothing to cancel, whatever its renewal date', async () => {
+    const f = await paidCustomer()
+    await transaction(pool, tx => parkBillingSubscription(tx, f.tenant))
+    await confirmed(f)
+    expect(await row(f.customer)).toMatchObject({ renewal_outcome: 'not_cancellable', renewal_refusal: 'nothing_to_cancel' })
+    await send()
+    const { text } = mailsTo(f).at(-1)!
+    expect(text).toContain('Your workspace is on the free base, so there is no paid renewal.')
+    expect(text).toContain('مساحتك على القاعدة المجانية، فلا يوجد اشتراك مدفوع يتجدد.')
+    expect(text).not.toMatch(/LiwanOS team manages|يديره فريق ليوان/)
+  })
+
   it('opens no new paid period for a tenant whose deletion is confirmed, and says plainly when the renewal could not be stopped', async () => {
     const renewalDay = async (f: { subscription: string }) => (await pool.query('SELECT renewal_at::text AS on FROM subscriptions WHERE id=$1', [f.subscription])).rows[0].on as string
     const generate = (day: string) => generateRenewals(pool, { now: new Date(`${day}T09:00:00Z`), returnOrigin: origin })
@@ -312,8 +347,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     expect(confirmedMail.text).toContain('did not stop your paid subscription from renewing because an invoice is overdue')
     expect(confirmedMail.text).not.toContain('subscription_past_due')
     const alerts: string[] = []
-    await sendVendorAlerts(pool, { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) },
-      telegram: { send: async (t: string) => { alerts.push(t) } }, consoleOrigin: 'https://admin.example.test', log: () => {} } as never)
+    await alertOwner({ send: async t => { alerts.push(t) } })
     const alert = alerts.find(t => t.includes(blocked.name) && t.includes('أكّد حذف'))!
     expect(alert).toContain('لم يُوقف تجديد الاشتراك لأن عليك فاتورة متأخرة')
     expect(alert).not.toContain('subscription_past_due')
@@ -472,11 +506,9 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
 
   it('tells the owner about the request, the confirmation, the withdrawal and the due date once each, and the due one needs action', async () => {
     const f = await paidCustomer()
-    const channel = { mails: [] as any[], texts: [] as string[] }
-    const mailer = { send: async (m: any) => { channel.mails.push(m); return { accepted: true, provider_message_id: 'p' } } }
-    const telegram = { send: async (t: string) => { channel.texts.push(t) } }
-    const run = () => sendVendorAlerts(pool, { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: mailer, telegram, consoleOrigin: 'https://admin.example.test', log: () => {} } as never)
-    const alertsFor = (needle: string) => channel.texts.filter(t => t.includes(f.name) && t.includes(needle))
+    const texts: string[] = []
+    const run = () => alertOwner({ send: async t => { texts.push(t) } })
+    const alertsFor = (needle: string) => texts.filter(t => t.includes(f.name) && t.includes(needle))
     await ask(f)
     await run(); await run()
     expect(alertsFor('طلب حذف مساحته')).toHaveLength(1)
@@ -568,7 +600,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     // `deleting` set directly: this suite does not run the runner. The plan columns satisfy the table's checks.
     await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
       VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), a.customer, 'a'.repeat(64)])
-    const creations: [string, string, unknown][] = [['POST', '/v1/customer/quotes', {}], ['POST', '/v1/customer/orders', {}], ['POST', '/v1/customer/preview', {}], ['POST', '/v1/customer/trial', {}],
+    const creations: [string, string, unknown][] = [['POST', '/v1/customer/quotes', {}], ['POST', '/v1/customer/orders', {}], ['POST', '/v1/customer/preview', {}],
       ['POST', '/v1/customer/trial/convert', {}], ['POST', '/v1/customer/trial/retry', {}], ['POST', '/v1/customer/branch-quotes', {}], ['POST', '/v1/customer/auto-renew', { enabled: true }],
       ['POST', '/v1/customer/subscription/resume', {}], ['POST', '/v1/customer/subscription/cancel', {}], ['POST', `/v1/customer/orders/${randomUUID()}/payment`, {}],
       ['POST', `/v1/customer/orders/${randomUUID()}/transfer-claim`, {}], ['PUT', '/v1/customer/anything', {}], ['DELETE', '/v1/customer/anything', {}]]

@@ -1,5 +1,7 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, getCurrentInstance, inject, onServerPrefetch, ref, watch, type Ref } from 'vue'
+import { VUE_QUERY_CLIENT, type QueryClient } from '@tanstack/vue-query'
 import { ApiError } from '../useApi'
+import { settleServerQueries } from '../../lib/vueQuerySsr'
 import { saveErrorMessage } from '../../utils/formFeedback'
 
 interface SettingsFormOptions<Source, Draft> {
@@ -46,6 +48,17 @@ export function useSettingsForm<Source, Draft>(options: SettingsFormOptions<Sour
   const adopt = (source: Source) => {
     baseline.value = source
     draft.value = copy(options.read(source))
+  }
+  // During SSR, setup() runs before async queries settle and Vue does not rerun watchers after serverPrefetch.
+  // Re-adopt the settled source on the server so SSR matches the hydrated client when source() uses an unread fallback.
+  if (getCurrentInstance()) {
+    const queryClient = inject<QueryClient | undefined>(VUE_QUERY_CLIENT, undefined)
+    if (typeof queryClient?.getQueryCache === 'function') {
+      onServerPrefetch(async () => {
+        await settleServerQueries(queryClient)
+        adopt(options.source())
+      })
+    }
   }
   // Another card's save, or a refetch, refreshes the settings. A card with no edits follows. A card with edits follows
   // only the new baseline when the fields it owns are unchanged; when they changed it locks like a 409, so its stale

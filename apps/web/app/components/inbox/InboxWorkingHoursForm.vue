@@ -6,7 +6,7 @@ import { useSaveInboxWorkingHours } from '@/composables/inbox/useInboxAutomation
 
 // The company's working hours form. It starts from the hours it is given (so the server and the client render the same
 // first frame) and starts again from the saved hours after a save.
-const props = defineProps<{ hours: InboxWorkingHours }>()
+const props = defineProps<{ hours: InboxWorkingHours; readonly?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -33,9 +33,9 @@ function submit() {
   <form class="liwan-form" novalidate data-testid="inbox-hours-form" @submit.prevent="submit">
     <SharedUnsavedChanges :dirty="dirty" />
     <SharedRecordSection variant="panel" :description="t('inbox.automation.hours.hint')">
-      <InboxWorkingHoursEditor v-model="draft" :disabled="isPending" />
+      <InboxWorkingHoursEditor v-model="draft" :disabled="isPending || props.readonly" />
     </SharedRecordSection>
-    <div class="flex justify-end">
+    <div v-if="!props.readonly" class="flex justify-end">
       <UButton type="submit" :disabled="!hydrated || !dirty || !valid" :loading="isPending" :label="t('app.save')" data-testid="inbox-hours-save" />
     </div>
   </form>

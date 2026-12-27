@@ -107,6 +107,7 @@ function loadCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, t: (key: str
     './linePresentation': linePresentation,
     '@/composables/useApi': { ApiError },
     '@/composables/settings/useSettingsForm': { useSettingsForm },
+    '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
   }
   const require = (specifier: string) => {
     if (specifier in modules) return modules[specifier]

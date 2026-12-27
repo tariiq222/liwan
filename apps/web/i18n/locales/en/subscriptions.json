@@ -43,8 +43,8 @@
       "customer": "Customer",
       "customerRequired": "Choose the customer.",
       "seller": "Salesperson",
-      "sellerHint": "Left empty, the salesperson is you.",
-      "sellerPlaceholder": "You",
+      "sellerHint": "Left empty, the salesperson is the employee responsible for the customer when they can read subscriptions, otherwise you.",
+      "sellerPlaceholder": "Automatic",
       "plan": "Cycle and founding period",
       "planHint": "How often the subscription is billed and when the first billing day is.",
       "cycle": "Billing cycle",
@@ -56,8 +56,11 @@
       "adminName": "Administrator name",
       "adminNameRequired": "Enter the administrator name.",
       "adminLogin": "Login",
-      "adminLoginHint": "One word without spaces, or an email address.",
-      "adminLoginRequired": "Enter a login of one word without spaces.",
+      "adminLoginHint": "An email address of at most 100 characters.",
+      "adminLoginRequired": "Enter a valid email address of at most 100 characters.",
+      "workspaceSlug": "Workspace address",
+      "workspaceSlugHint": "Optional. Left empty, it is generated. It cannot be changed after the workspace is created.",
+      "workspaceSlugInvalid": "3 to 30 characters: English letters and digits, with single hyphens between them, and not digits only.",
       "lines": "Lines",
       "linesHint": "The products the customer subscribes to and their quantities. A blank price is read from the product.",
       "create": "Create subscription",
@@ -96,6 +99,28 @@
       "externalRef": "External reference",
       "createdAt": "Created"
     },
+    "contract": {
+      "title": "Contract",
+      "pdf": "Download PDF",
+      "quotation": "Quotation",
+      "cycle": "Billing cycle (as signed)",
+      "firstBillingDay": "First billing day (as signed)",
+      "total": "Total",
+      "prepaid": "Prepaid amount",
+      "answer": "Customer answer",
+      "answeredAt": "Answered on",
+      "signedBy": "Signed by",
+      "signatureMethod": "Signature",
+      "answers": {
+        "accepted": "Accepted",
+        "declined": "Declined",
+        "none": "No answer"
+      },
+      "signatureMethods": {
+        "drawn": "Signed by drawing",
+        "typed": "Signed by typing the name"
+      }
+    },
     "charges": {
       "empty": "No charges yet. A charge appears when the period's invoice is reported or when it is settled by hand.",
       "standing": {
@@ -118,16 +143,42 @@
       "delivered": "Delivered",
       "failed": "Failed",
       "reason": "Reason",
-      "workspace": "Workspace link"
+      "reasons": {
+        "awaiting_workspace": "The workspace is waiting to be created. Nothing is needed from you now.",
+        "workspace_slug_unavailable": "The workspace address is already used. Choose another or leave it empty.",
+        "workspace_slug_invalid": "The workspace address is reserved or not valid. Choose another or leave it empty.",
+        "customer_has_workspace": "This customer already has a workspace. Ask the operations team to link the subscription to it.",
+        "company_name_invalid": "The company name is not valid. Correct the customer's name.",
+        "admin_login_invalid": "The administrator login is not a valid email of at most 100 characters. Correct it.",
+        "admin_login_is_team": "The administrator email belongs to the LiwanOS team. Enter the customer's administrator email.",
+        "country_unsupported": "The customer's country is not supported yet. Check the country on the customer.",
+        "catalog_missing": "The workspace setup is not published yet. Tell the operations team.",
+        "founding_failed": "The workspace could not be created. Tell the operations team.",
+        "unmapped_product_code": "A product of this subscription is not set up for delivery. Tell the operations team.",
+        "configuration_refused": "The subscription cannot be set up with its current lines. Check the lines or tell the operations team.",
+        "delivery_failed": "The workspace could not be delivered. Tell the operations team.",
+        "unknown": "Delivery could not proceed. Give the operations team this reason: {code}"
+      },
+      "address": "Workspace address",
+      "workspace": "Workspace link",
+      "failedSince": "Failed since",
+      "refundDue": "Refund due since {date}"
+    },
+    "usage": {
+      "title": "Usage",
+      "ofLimit": "{used} of {limit}",
+      "never": "No usage reported yet.",
+      "updatedAt": "Usage updated"
     },
     "refund": {
       "title": "Refund",
       "allowed": "Refund allowed",
       "notAllowed": "No refund",
       "reason": {
-        "payment_on_ended": "The payment arrived after the subscription ended, so it is refunded.",
+        "payment_on_ended": "The subscription has ended and holds a payment that is due for refund.",
         "within_founding": "It is before the first billing day, so what was paid can be refunded.",
-        "after_founding": "Billing has started, so what was paid is not refunded."
+        "delivery_failed": "The workspace could not be delivered, so what was paid is refunded.",
+        "after_founding": "The founding period is over, and this page has no payment to refund. Open customer credit is in Finance."
       }
     },
     "log": {
@@ -148,7 +199,9 @@
         "void": "Invoice voided",
         "refund": "Refund",
         "invoice": "Invoice",
-        "alert": "Alert"
+        "alert": "Alert",
+        "refund_due": "Refund due",
+        "delivery": "Workspace delivery"
       },
       "trigger": {
         "seller": "Seller",
@@ -223,6 +276,7 @@
         "not_active": "Covering by hand is for an active subscription only.",
         "nothing_due": "No payment is due now.",
         "period_mismatch": "The charge is not the period after the coverage. Refresh the page and check the charges.",
+        "period_changed": "The subscription changed since this page was opened. The period to settle now is {start} to {end}. Review it, then open the action again if you still want it.",
         "external_ref_taken": "Another live subscription uses the same external reference.",
         "customer_has_live_subscription": "This customer already has a live subscription, and the setting allows one live subscription per customer.",
         "charge_invoiced": "The first charge already has an invoice, so this change is not possible.",
@@ -244,13 +298,16 @@
         "customer_id": "The customer does not exist or is not valid.",
         "lines": "Review the lines: at least one, one product per line, and every product needs a code.",
         "admin_name": "The administrator name is required.",
-        "admin_login": "The login is one word without spaces, and an email address if it has an {'@'}.",
+        "admin_login": "The login is a valid email address of at most 100 characters.",
+        "workspace_slug": "The workspace address was refused. Check its form; it may not change once the workspace exists.",
         "cycle": "Choose a valid cycle.",
         "founding_ends_on": "The date is not before today.",
         "user_id": "The salesperson does not exist.",
         "prices": "Enter a new price for every line and add no other product.",
         "reason": "The reason is required."
       },
+      "requestedPeriod": "Your request was for the period {start} to {end} and changed nothing for it.",
+      "noSettlePeriod": "This subscription has no period to settle now. Refresh the page.",
       "featureNotIncluded": "This application is not included in your plan.",
       "forbidden": "You do not have permission for this action.",
       "notFound": "The subscription does not exist."
@@ -280,9 +337,9 @@
       },
       "notices": {
         "title": "Customer notices",
-        "hint": "Emails sent to the customer before the founding period ends and before a suspension ends, each at two moments counted in days before. The seller's own alerts do not follow this switch.",
-        "enabled": "Send notices to the customer",
-        "enabledHint": "When off, the customer gets none of these emails.",
+        "hint": "Emails sent to the customer: every subscription invoice once it is paid, and notices before the founding period ends and before a suspension ends, each at two moments counted in days before. The seller's own alerts do not follow this switch.",
+        "enabled": "Send notices and paid invoices to the customer",
+        "enabledHint": "When off, the customer gets none of these emails. Once it is on again, unsent invoices paid in the last 30 days are sent.",
         "foundingFirst": "Founding end notice: first",
         "foundingSecond": "Founding end notice: second",
         "foundingHint": "In days before the founding period ends. A second of 0 means no second notice.",
@@ -299,14 +356,21 @@
       "suspension_ending": "Suspended subscription about to end",
       "ended": "Subscription ended",
       "activated": "Subscription activated after payment",
-      "payment_on_ended": "Payment arrived on an ended subscription, review the refund",
+      "payment_on_ended": "The subscription has ended and holds a payment due for refund",
       "await_invoice": "No invoice for the period that is due",
       "period_mismatch": "The period does not fit the billing calendar",
       "void_after_settlement": "An invoice was voided after its period was settled",
       "unknown_payment": "A payment arrived for a voided invoice",
-      "double_payment": "Double payment: the period was covered by hand, then its invoice was paid",
+      "double_payment": "Check the invoice: its period was settled by hand, or more was paid on it than it asks",
       "refund_ignored": "Refund of an unpaid invoice ignored",
-      "refund_old_period": "Refund of an older period, the subscription continues"
+      "refund_old_period": "Refund of an older period, the subscription continues",
+      "delivery_failed": "Workspace delivery failed",
+      "refund_due": "Delivery has failed for 72 hours, a refund is due",
+      "delivery_unpaid": "Delivery has failed for 72 hours, no payment is left to refund",
+      "charge_failed": "The automatic renewal charge failed, the invoice is still open",
+      "owed_invoice_paid": "The invoice the ended subscription still owed was paid",
+      "invoice_not_mailed": "A paid invoice did not reach the customer by email, check their address",
+      "charge_unknown": "The result of the automatic renewal charge is not confirmed and is being checked"
     }
   }
 }

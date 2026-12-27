@@ -5,8 +5,9 @@ import { manifestForPath } from '../modules/manifests'
  * Why an application page is closed, as far as `/me` can tell. It cannot tell a trial that ended from an application the
  * plan never held (both are `feature_not_included`), so it never claims either: `not_in_plan` is worded for both.
  * `payment_suspended` needs `platform.state`, which the unpaid-invoice lock sets; any other read-only tenant is `read_only`.
+ * `demo` is every closed page of a demo workspace: nothing there is bought or paid.
  */
-export type LockedCause = 'not_in_plan' | 'payment_suspended' | 'read_only' | 'not_enabled'
+export type LockedCause = 'demo' | 'not_in_plan' | 'payment_suspended' | 'read_only' | 'not_enabled'
 /** `non_saas` has no plans or payment, so manager and member get the same words. */
 export type LockedAudience = 'manager' | 'member' | 'non_saas'
 
@@ -28,7 +29,8 @@ export function lockedApplicationView(
   canManage: boolean,
 ): LockedApplicationView {
   const nonSaas = identity.commercial?.mode === 'non_saas'
-  const cause: LockedCause = nonSaas ? 'not_enabled'
+  const cause: LockedCause = identity.platform?.is_demo ? 'demo'
+    : nonSaas ? 'not_enabled'
     : code === 'feature_not_included' ? 'not_in_plan'
       : identity.platform?.state === 'payment_suspended' ? 'payment_suspended' : 'read_only'
   const manifest = manifestForPath(path)

@@ -8,6 +8,7 @@ export * from './intake'
 export * from './lists'
 export * from './notification'
 export * from './opportunity'
+export * from './reference'
 export * from './settings'
 
 export const CrmCapabilityKeySchema = z.enum([

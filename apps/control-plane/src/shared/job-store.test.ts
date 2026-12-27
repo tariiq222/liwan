@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { createApp } from '../http.js'
 import { signMock as signServiceRequest, mockSessionQuery } from '../__tests__/helpers/vendor-session.js'
-import type { Pool } from 'pg'
-import { enqueueSharedJob, bindQueuedRequest, deriveSharedPolicy } from './job-store.js'
+import type { Pool, PoolClient } from 'pg'
+import { enqueueSharedJob, bindQueuedRequest, deriveSharedPolicy, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
+import { platformJobActor } from '../platform/actors.js'
 import { businessKey, payloadDigest } from './provisioning.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
 const binding = { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1, enabled: true }
@@ -42,6 +43,29 @@ it('persists one provisioning business key across distinct request IDs', async (
   await expect(enqueueSharedJob(pool,request.requestId,actor,{...input,requestId:'81e71f13-a412-4d5d-b230-c6cd1dd45d35'},'Changed catalog replay')).rejects.toThrow('idempotency_conflict')
   expect(inserts).toBe(1)
   expect(audits).toEqual(['shared_job.queued','shared_job.replayed'])
+})
+it('names the founding payload of the tenant by its digest, and leaves the job of a tenant without one as it was', async () => {
+  const queued = async (foundingSha256: string | null) => {
+    let payload: Record<string, unknown> | undefined
+    const client={release(){},async query(sql:string,params:any[]=[]){
+      const result=(rows:unknown[]=[])=>({rows,rowCount:rows.length})
+      if (sql.includes('FROM vendor_account_roles')) return result([{role:'sales_manager'},{role:'operations'}])
+      if (sql.includes('FROM shared_registry_bindings')) return result([{...binding,host:'a.invalid'}])
+      if (sql.includes('founding_sha256')) return result([{catalog_version:'v1',catalog_tier:'core',founding_sha256:foundingSha256}])
+      if (sql.includes('FROM catalog_entries')) return result([{source_sha256:'a'.repeat(64),solution:{schema_version:1,base_modules:['liwan_core'],tiers:[{id:'core',modules:[],features:[]}]}}])
+      if (sql.includes('FROM shared_jobs')) return result()
+      if (sql.startsWith('INSERT INTO shared_jobs')) payload=params[3]
+      return result([{}])
+    }}
+    await enqueueSharedJob({connect:async()=>client} as unknown as Pool,request.requestId,{issuer:'vendor:vendor-account',actorUid:7},{schemaVersion:1,operation:'provision',requestId:request.requestId},'Provision fixture')
+    return payload!
+  }
+  const digest='b'.repeat(64)
+  const { foundingSha256, ...rest } = await queued(digest)
+  const plain = await queued(null)
+  expect(foundingSha256).toBe(digest)
+  expect(Object.keys(plain)).toEqual(['schemaVersion','requestId','binding','operation','catalog','policy'])
+  expect(rest).toEqual(plain)
 })
 it('enqueues and replays signed HTTP backup through actual store with registry-owned binding', async () => {
   const inserted:any[][]=[]
@@ -240,4 +264,26 @@ it('refuses a restore whose approved target is registered or already carries row
   const fresh=restoreFixture(approvalRow)
   const queued=await enqueueSharedJob(fresh.pool,request.requestId,actor,restoreRequest,'Fresh target',{connect:async()=>tenantTarget('0')})
   expect(queued.state).toBe('queued');expect(fresh.stored).toHaveLength(1)
+})
+/** A client that knows the platform grants held (`user:capability`) and records what it was asked. */
+function grantClient(held: string[]) {
+  const asked: { sql: string; params: unknown[] }[] = []
+  const client = { async query(sql: string, params: unknown[] = []) {
+    asked.push({ sql, params })
+    if (sql.includes('FROM platform_actors')) return { rows: [], rowCount: held.includes(params.join(':')) ? 1 : 0 }
+    if (sql.includes('FROM tenants')) return { rows: [{}], rowCount: 1 }
+    throw Error('unexpected_sql:' + sql)
+  } } as unknown as PoolClient
+  return { client, asked }
+}
+it('accepts a platform actor at the request gate only while it holds operations.manage, read with a lock before the tenant', async () => {
+  const { client, asked } = grantClient(['42:operations.manage', '43:workspaces.suspend'])
+  await requireJobRequestAuthority(client, request.requestId, platformJobActor(42))
+  expect(asked.map(({ sql }) => sql)).toEqual([expect.stringMatching(/FROM platform_actors .*revoked_at IS NULL FOR SHARE$/), expect.stringMatching(/FROM tenants .*FOR SHARE$/)])
+  for (const uid of [43, 44, 0, -42, 4.2, Number.NaN]) await expect(requireJobRequestAuthority(client, request.requestId, platformJobActor(uid))).rejects.toThrow('shared_job_forbidden')
+})
+it('accepts a platform actor at no other gate, whatever it holds', async () => {
+  const { client, asked } = grantClient(['42:operations.manage'])
+  await expect(requireJobAuthority(client, request.requestId, platformJobActor(42))).rejects.toThrow('shared_job_forbidden')
+  expect(asked).toEqual([])
 })

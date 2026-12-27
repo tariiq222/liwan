@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from odoo.tests import tagged
 
-from .common import LiwanSubscriptionsCase
+from .common import LiwanSubscriptionsCase, billing_period
 from odoo.addons.liwan_subscriptions.models.periods import period_end
 from odoo.addons.liwan_subscriptions.models.subscription import LEGAL_EDGES, STATUSES
 
@@ -185,9 +185,9 @@ class TestSellerActions(LiwanSubscriptionsCase):
 
     def test_a_founding_subscription_is_activated_by_hand_only_after_its_first_billing_day(self):
         subscription = self.make()
-        self.refused(lambda: subscription._liwan_manual_settle('paid by cheque', 'activate'), 409, 'conflict', reason='founding_not_ended')
+        self.refused(lambda: subscription._liwan_manual_settle('paid by cheque', 'activate', *billing_period(subscription.founding_ends_on)), 409, 'conflict', reason='founding_not_ended')
         self.today = subscription.founding_ends_on
-        subscription._liwan_manual_settle('paid by cheque', 'activate')
+        subscription._liwan_manual_settle('paid by cheque', 'activate', *billing_period(subscription.founding_ends_on))
         self.assertEqual((subscription.status, subscription.paid_until), ('active', self.day(30)))
         charge = subscription.charge_ids
         self.assertEqual((charge.settlement, charge.invoice_id, charge.sequence), ('manual', 0, 0))
@@ -196,20 +196,20 @@ class TestSellerActions(LiwanSubscriptionsCase):
     def test_a_manual_activation_long_after_the_first_billing_day_starts_the_period_today(self):
         subscription = self.make()
         self.today = subscription.founding_ends_on + timedelta(days=45)
-        subscription._liwan_manual_settle('late', 'activate')
+        subscription._liwan_manual_settle('late', 'activate', *billing_period(self.today))
         self.assertEqual(subscription.anchor_date, self.today)
         self.assertEqual(subscription.paid_until, period_end(self.today, 1, 0))
         self.assertFalse(subscription._liwan_is_overdue(self.today))
 
     def test_a_manual_cover_needs_an_active_overdue_subscription(self):
         subscription = self.active()
-        self.refused(lambda: subscription._liwan_manual_settle('x', 'cover'), 409, 'conflict', reason='nothing_due')
+        self.refused(lambda: subscription._liwan_manual_settle('x', 'cover', *billing_period(subscription.founding_ends_on, 1)), 409, 'conflict', reason='nothing_due')
         self.today = subscription.renewal_date
-        subscription._liwan_manual_settle('cheque', 'cover')
+        subscription._liwan_manual_settle('cheque', 'cover', *billing_period(subscription.founding_ends_on, 1))
         self.assertEqual(subscription.paid_until, period_end(subscription.founding_ends_on, 1, 1))
         self.assertEqual(subscription.log_ids.sorted('id')[-1].kind, 'manual_cover')
         founding = self.make()
-        self.refused(lambda: founding._liwan_manual_settle('x', 'cover'), 409, 'conflict', reason='not_active')
+        self.refused(lambda: founding._liwan_manual_settle('x', 'cover', *billing_period(founding.founding_ends_on)), 409, 'conflict', reason='not_active')
 
     def test_a_suspended_subscription_is_activated_by_hand_and_an_ended_one_is_not(self):
         subscription = self.make()
@@ -218,16 +218,16 @@ class TestSellerActions(LiwanSubscriptionsCase):
         self.today = subscription.grace_ends_on + timedelta(days=1)
         subscription._liwan_settle_timers()
         self.assertEqual(subscription.status, 'suspended')
-        subscription._liwan_manual_settle('paid in person', 'activate')
+        subscription._liwan_manual_settle('paid in person', 'activate', *billing_period(self.today))
         self.assertEqual((subscription.status, subscription.anchor_date), ('active', self.today))
         subscription._liwan_end('x')
-        self.refused(lambda: subscription._liwan_manual_settle('x', 'activate'), 409, 'conflict', reason='not_activatable')
+        self.refused(lambda: subscription._liwan_manual_settle('x', 'activate', *billing_period(self.today)), 409, 'conflict', reason='not_activatable')
 
     def test_an_invoice_paid_after_a_manual_cover_moves_nothing_again(self):
         subscription = self.make()
         self.today = subscription.founding_ends_on
         charge = self.bill(subscription)
-        subscription._liwan_manual_settle('cheque', 'activate')
+        subscription._liwan_manual_settle('cheque', 'activate', *billing_period(subscription.founding_ends_on))
         paid_until = subscription.paid_until
         self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'applied')
         self.assertEqual((subscription.paid_until, charge.settlement), (paid_until, 'paid'))

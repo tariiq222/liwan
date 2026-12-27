@@ -3,16 +3,27 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
+  AdminLoginSchema,
   SubscriptionCycleChangeSchema,
   SubscriptionDeliveryWriteSchema,
   SubscriptionChargeSchema,
+  SubscriptionCreateSchema,
   SubscriptionEditSchema,
+  WorkspaceSlugSchema,
   SubscriptionNoticeEventSchema,
+  SubscriptionLineSchema,
+  SubscriptionListQuerySchema,
+  SubscriptionLogRowSchema,
+  SubscriptionReasonBodySchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
+  SubscriptionSettleBodySchema,
+  SubscriptionSettleRefusalDetailsSchema,
   SubscriptionSnapshotSchema,
+  SubscriptionSummarySchema,
   SubscriptionUsageWriteSchema,
   SubscriptionWriteAnswerSchema,
   SubscriptionsSettingsUpdateSchema,
@@ -30,13 +41,14 @@ describe('SubscriptionSnapshotSchema', () => {
 
   it('rejects a missing key, an extra key and a null where none is allowed', () => {
     const data = fixture('subscription.created')
-    for (const key of Object.keys(data)) {
+    // The workspace address is the one key a snapshot may leave out.
+    for (const key of Object.keys(data).filter(name => name !== 'workspace_slug')) {
       const { [key]: _removed, ...rest } = data
       expect(SubscriptionSnapshotSchema.safeParse(rest).success, key).toBe(false)
     }
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, extra: 1 }).success).toBe(false)
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, admin: { ...data.admin, role: 'x' } }).success).toBe(false)
-    expect(SubscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: null }).success).toBe(false)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, status: null }).success).toBe(false)
   })
 
   it('rejects a bad status, cycle, delivery state, date, timestamp, revision and portal URL', () => {
@@ -55,6 +67,11 @@ describe('SubscriptionSnapshotSchema', () => {
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ product_code: 'APP-CRM', quantity: 1 }] }).success).toBe(false)
     const profile = { ...data.company_profile, address: { ...data.company_profile.address, country_code: 'SAU' } }
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, company_profile: profile }).success).toBe(false)
+  })
+
+  it('accepts a null portal URL (no portal yet)', () => {
+    const data = fixture('subscription.created')
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: null }).success).toBe(true)
   })
 
   it('accepts a null address', () => {
@@ -97,6 +114,40 @@ describe('write-back and pull', () => {
   })
 })
 
+describe('the workspace address', () => {
+  it('is trimmed and lowercased, and keeps the host-label shape of 3 to 30 characters', () => {
+    const { accepted, refused } = JSON.parse(readFileSync(join(FIXTURES, 'cases/workspace-slugs.json'), 'utf8')) as { accepted: { given: string; kept: string }[]; refused: string[] }
+    for (const { given, kept } of accepted) expect(WorkspaceSlugSchema.parse(given)).toBe(kept)
+    for (const bad of ['', ...refused]) expect(WorkspaceSlugSchema.safeParse(bad).success, bad).toBe(false)
+  })
+
+  it('is optional in the create and edit bodies, and an edit may clear it', () => {
+    const create = { customer_id: 1, lines: [], admin_name: 'Sara', admin_login: 'sara@rowad.example.sa' }
+    for (const extra of [{}, { workspace_slug: null }, { workspace_slug: 'rowad' }]) expect(SubscriptionCreateSchema.safeParse({ ...create, ...extra }).success).toBe(true)
+    expect(SubscriptionCreateSchema.safeParse({ ...create, workspace_slug: 'a_b' }).success).toBe(false)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: null }).success).toBe(true)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: 'a_b' }).success).toBe(false)
+  })
+
+  it('needs an email of at most 100 characters for a new administrator login', () => {
+    const create = { customer_id: 1, lines: [], admin_name: 'Sara' }
+    expect(SubscriptionCreateSchema.safeParse({ ...create, admin_login: ' Sara@Rowad.example.sa ' }).success).toBe(true)
+    for (const admin_login of ['sara', `${'a'.repeat(60)}@${'b'.repeat(37)}.sa`]) expect(SubscriptionCreateSchema.safeParse({ ...create, admin_login }).success, admin_login).toBe(false)
+  })
+
+  it('states the login limit on the email itself, where the API document reads it', () => {
+    expect(z.toJSONSchema(AdminLoginSchema)).toMatchObject({ format: 'email', maxLength: 100 })
+  })
+
+  it('is left out of a snapshot that chose none', () => {
+    const data = fixture('subscription.created')
+    const { workspace_slug: _none, ...without } = data
+    expect(SubscriptionSnapshotSchema.safeParse(without).success).toBe(true)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, workspace_slug: 'rowad' }).success).toBe(true)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, workspace_slug: 3 }).success).toBe(false)
+  })
+})
+
 describe('session bodies', () => {
   it('refuses an empty edit and an empty settings write', () => {
     expect(SubscriptionEditSchema.safeParse({ reason: 'fix' }).success).toBe(false)
@@ -110,6 +161,50 @@ describe('session bodies', () => {
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly', prices: [{ product_id: 1, unit_price: 10 }] }).success).toBe(true)
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly' }).success).toBe(false)
   })
+
+  it('a manual settlement names the first and last day of the period, and no other reason body takes them', () => {
+    const body = { reason: 'cheque', period_start: '2027-02-24', period_end: '2027-03-23' }
+    expect(SubscriptionSettleBodySchema.parse(body)).toEqual(body)
+    for (const key of ['reason', 'period_start', 'period_end'] as const) {
+      const { [key]: _removed, ...rest } = body
+      expect(SubscriptionSettleBodySchema.safeParse(rest).success, key).toBe(false)
+    }
+    for (const key of ['period_start', 'period_end']) {
+      for (const value of [null, '', '2027-2-4', '2027-02-30', '2027-02-24T00:00:00Z', 20270224]) {
+        expect(SubscriptionSettleBodySchema.safeParse({ ...body, [key]: value }).success, `${key} ${value}`).toBe(false)
+      }
+    }
+    expect(SubscriptionSettleBodySchema.safeParse({ ...body, amount: 700 }).success).toBe(false)
+    expect(SubscriptionReasonBodySchema.safeParse(body).success).toBe(false)
+  })
+
+  it('every refusal of a manual settlement names the requested period and the one it would cover', () => {
+    const details = {
+      reason: 'period_changed', requested_period_start: '2027-01-24', requested_period_end: '2027-02-23',
+      period_start: '2027-02-24', period_end: '2027-03-23',
+    }
+    for (const reason of ['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed']) {
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason }).success, reason).toBe(true)
+    }
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason: 'ended' }).success).toBe(false)
+    const none = { ...details, period_start: null, period_end: null }
+    for (const reason of ['founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch']) {
+      expect(SubscriptionSettleRefusalDetailsSchema.parse({ ...none, reason })).toEqual({ ...none, reason })
+      for (const key of ['period_start', 'period_end']) {
+        expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, reason, [key]: null }).success, `${reason} ${key}`).toBe(false)
+      }
+    }
+    for (const nulls of [none, { ...details, period_start: null }, { ...details, period_end: null }]) {
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse(nulls).success).toBe(false)
+    }
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...none, reason: 'nothing_due', extra: 1 }).success).toBe(false)
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, requested_period_start: null }).success).toBe(false)
+    expect(SubscriptionSettleRefusalDetailsSchema.safeParse({ ...details, extra: 1 }).success).toBe(false)
+    for (const key of Object.keys(details)) {
+      const { [key as keyof typeof details]: _removed, ...rest } = details
+      expect(SubscriptionSettleRefusalDetailsSchema.safeParse(rest).success, key).toBe(false)
+    }
+  })
 })
 
 describe('the session record', () => {
@@ -118,7 +213,45 @@ describe('the session record', () => {
     expect(Object.keys(SubscriptionSchema.shape)).toContain('today')
   })
 
-  it('names the fourteen events a seller\'s bell can carry', () => {
-    expect(SubscriptionNoticeEventSchema.options).toHaveLength(14)
+  it('carries the usage of each line and the clocks of a failed delivery', () => {
+    const line = { id: 1, product_id: 2, product_code: 'APP-CRM', product_name: 'CRM', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
+    expect(SubscriptionLineSchema.safeParse(line).success).toBe(true)
+    expect(SubscriptionLineSchema.safeParse({ ...line, usage_used: -1 }).success).toBe(false)
+    for (const key of ['usage_reported_at', 'delivery_failed_at', 'refund_due_at'] as const) {
+      const field = SubscriptionSchema.shape[key]
+      expect(field.safeParse(null).success).toBe(true)
+      expect(field.safeParse('2027-01-10T09:00:00Z').success).toBe(true)
+      expect(field.safeParse('2027-01-10').success).toBe(false)
+    }
+  })
+
+  it('carries the period a manual settlement acts on, in the detail alone', () => {
+    const field = SubscriptionSchema.shape.settle_period
+    expect(field.safeParse({ period_start: '2027-02-24', period_end: '2027-03-23' }).success).toBe(true)
+    expect(field.safeParse(null).success).toBe(true)
+    expect(field.safeParse(undefined).success).toBe(false)
+    expect(field.safeParse({ period_start: '2027-02-24' }).success).toBe(false)
+    expect(Object.keys(SubscriptionSummarySchema.shape)).not.toContain('settle_period')
+  })
+
+  it('names the twenty-one events a seller\'s bell can carry', () => {
+    expect(SubscriptionNoticeEventSchema.options).toHaveLength(21)
+  })
+
+  it('parses a delivery log row', () => {
+    const row = {
+      id: 4, kind: 'delivery', from_status: 'pending', to_status: 'failed',
+      old_date: null, new_date: null, detail: 'founding_failed', trigger: 'system',
+      reason: null, user: null, at: '2026-12-21T09:00:00Z', charge_id: null, revision_after: 2,
+    }
+    expect(SubscriptionLogRowSchema.parse(row)).toEqual(row)
+  })
+
+  it('accepts seller_id in the list query and refuses a non-positive value', () => {
+    expect(SubscriptionListQuerySchema.parse({ customer_id: 2, seller_id: 7 })).toEqual({ customer_id: 2, seller_id: 7 })
+    for (const bad of [0, -1, 1.5]) {
+      expect(SubscriptionListQuerySchema.safeParse({ customer_id: bad }).success, `customer_id ${bad}`).toBe(false)
+      expect(SubscriptionListQuerySchema.safeParse({ seller_id: bad }).success, `seller_id ${bad}`).toBe(false)
+    }
   })
 })

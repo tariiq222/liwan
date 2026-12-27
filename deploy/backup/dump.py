@@ -204,7 +204,7 @@ def build_pg_restore_table_argv(
 
 
 def copy_rows(
-    script: Path, table: str, columns: Sequence[str], *, allow_absent: bool = False,
+    script: Path, table: str, columns: Sequence[str], *, allow_absent: bool = False, shortened: bool = False,
 ) -> Iterator[tuple[str | None, ...]]:
     """The named columns of every row in the ``COPY`` block of one table's data script.
 
@@ -212,7 +212,8 @@ def copy_rows(
     fixed shape, and an escape sequence is not one of them. A script without the table's
     block, without one of the columns, or cut short before the terminator is a refusal,
     because a short read would pass as a table with fewer rows. An optional table may
-    be absent only if pg_restore completed and printed just the usual metadata.
+    be absent only if pg_restore completed and printed just the usual metadata. A value longer
+    than a capture reads is a refusal too, unless the caller takes it ``shortened`` to its beginning.
     """
     header = COPY_HEADER.format(table=table)
     names: list[str] | None = None
@@ -236,7 +237,7 @@ def copy_rows(
             fields = line.split('\t')
             require(len(fields) == len(names), f'the dump holds a malformed {table} row')
             values = tuple(fields[position] for position in positions)
-            require(all(len(value) <= COPY_FIELD_CHARACTERS for value in values),
+            require(shortened or all(len(value) <= COPY_FIELD_CHARACTERS for value in values),
                     f'the dump holds an oversized {table} field required for capture')
             yield tuple(None if value == COPY_NULL else value for value in values)
     if allow_absent and names is None and metadata_only and complete:

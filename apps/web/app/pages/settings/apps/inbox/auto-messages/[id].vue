@@ -6,7 +6,7 @@ import { useInboxAutomationChannels, useInboxChannelAutomation } from '@/composa
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -25,7 +25,7 @@ const automation = useInboxChannelAutomation(id)
     :error="id === null ? { status: 404 } : channels.error.value ?? automation.error.value"
     @retry="hydrated && (channels.refetch(), automation.refetch())"
   >
-    <SharedForbiddenState v-if="id && !can('inbox.automation.manage')" />
-    <InboxChannelAutomationForm v-else-if="id && automation.data.value" :channel-id="id" :automation="automation.data.value" />
+    <SharedForbiddenState v-if="id && !canView('inbox.automation.manage')" />
+    <InboxChannelAutomationForm v-else-if="id && automation.data.value" :channel-id="id" :readonly="!can('inbox.automation.manage')" :automation="automation.data.value" />
   </SharedRecordPage>
 </template>

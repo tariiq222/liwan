@@ -11,7 +11,7 @@ const conflict = http.patch('/api/v1/purchase/settings', () => HttpResponse.json
 const meta = {
   title: 'Purchase/PurchaseReceiptCard',
   component: PurchaseReceiptCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/purchase/index.vue:37'), msw: { handlers: { api: [manage, save] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/purchase/index.vue:73'), msw: { handlers: { api: [manage, save] } } },
   args: { settings: purchaseSettings, canEdit: true, reloadSettings: async () => ({ ...purchaseSettings, revision: 4 }) },
 } satisfies Meta<typeof PurchaseReceiptCard>
 export default meta

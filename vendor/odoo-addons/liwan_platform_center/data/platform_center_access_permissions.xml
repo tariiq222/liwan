@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The platform center capabilities: the nine names of the Platform API, namespaced with platform_center. All sensitive,
+<!-- The platform center capabilities: the eleven names of the Platform API, namespaced with platform_center. All sensitive,
      all custom-role capable. -->
 <odoo>
     <data noupdate="1">
@@ -33,6 +33,16 @@
             <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_deletion_withdraw</field>
             <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
         </record>
+        <record id="permission_platform_center_workspaces_admin_contact_manage" model="liwan.access.permission">
+            <field name="key">platform_center.workspaces.admin_contact.manage</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">workspaces.admin_contact</field><field name="action">manage</field>
+            <field name="name_ar">إدارة عنوان مدير المساحة</field><field name="name_en">Manage the workspace admin contact</field>
+            <field name="description_ar">تغيير عنوان بريد مدير مساحة العميل وإعادة إرسال دعوته</field>
+            <field name="description_en">Change the admin address of a customer workspace and resend its invitation</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_admin_contact_manage</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
         <record id="permission_platform_center_operations_manage" model="liwan.access.permission">
             <field name="key">platform_center.operations.manage</field>
             <field name="domain">platform_center</field>
@@ -61,6 +71,16 @@
             <field name="description_ar">عرض حالة النسخ الاحتياطية لمساحات العمل</field>
             <field name="description_en">See the backup state of the workspaces</field>
             <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_backups_read</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_backups_start" model="liwan.access.permission">
+            <field name="key">platform_center.backups.start</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">backups</field><field name="action">start</field>
+            <field name="name_ar">بدء نسخة احتياطية</field><field name="name_en">Start a backup</field>
+            <field name="description_ar">أخذ نسخة احتياطية لمساحة عمل الآن</field>
+            <field name="description_en">Back up a workspace now</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_backups_start</field>
             <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
         </record>
         <record id="permission_platform_center_health_read" model="liwan.access.permission">

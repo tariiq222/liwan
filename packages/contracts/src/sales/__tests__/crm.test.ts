@@ -20,6 +20,7 @@ const ORDER = {
   amount_untaxed: 0, amount_tax: 0, amount_total: 0, lines: [],
   actions: { edit: true, confirm: false, cancel: true, reopen: false, lock: false, unlock: false, duplicate: true, assign: false, send: false },
   resend_refused: false,
+  support_refused: false,
 }
 const OPPORTUNITY = { id: 5, contact_name: 'فهد الحربي', status: 'pending', active: true }
 
@@ -57,7 +58,7 @@ describe('the opportunity of an order', () => {
   })
 
   it('does not change the list row, which the opportunity page reads with the Sales list shape', () => {
-    const { lines: _lines, actions: _actions, resend_refused: _refused, ...row } = ORDER
+    const { lines: _lines, actions: _actions, resend_refused: _refused, support_refused: _support, ...row } = ORDER
     expect(SalesOrderListSchema.parse({ items: [row], total: 1 }).items).toHaveLength(1)
     expect(() => SalesOrderListSchema.parse({ items: [{ ...row, opportunity: OPPORTUNITY }], total: 1 })).toThrow()
   })

@@ -32,12 +32,28 @@ def register_probe_feature(case, key=PROBE_FEATURE):
     case.patch(registry, '_liwan_feature_definitions', lambda model: (*definitions(model), probe))
 
 
+def _linked_features(env, key, enabled):
+    """KEY plus what must switch with it: everything it needs when it opens, everything that needs it when it closes."""
+    needs = {
+        name: {item.get('parent'), *item.get('requires', ())}
+        for name, item in env['liwan.feature.registry']._liwan_feature_map().items()
+    }
+    linked, pending = set(), [key]
+    while pending:
+        current = pending.pop()
+        if current is None or current in linked:
+            continue
+        linked.add(current)
+        pending.extend(needs.get(current, ()) if enabled else [name for name in needs if current in needs[name]])
+    return linked
+
+
 def set_probe_feature(case, key=PROBE_FEATURE, enabled=True, retained=False):
-    """Switch a registered probe feature; ``retained`` keeps its reads open while it is off."""
+    """Switch a registered feature with its linked ones; ``retained`` keeps its reads open while it is off."""
     profile = case.env.ref('liwan_platform.tenant_profile')
     kept = [item for item in (profile.retained_read_features or []) if item != key]
     profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-        'features': {**(profile.features or {}), key: enabled},
+        'features': {**(profile.features or {}), **dict.fromkeys(_linked_features(case.env, key, enabled), enabled)},
         'retained_read_features': [*kept, key] if retained else kept,
     })
 

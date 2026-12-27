@@ -16,7 +16,7 @@ const meta = {
   component: HelpdeskIntakesSection,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/helpdesk/index.vue:74', 'بوابات استقبال الدعم في الإعدادات: اسم كل بوابة وفريقها وتصنيفها وأولويتها، ومفتاح تفعيل يحفظ فورًا، وروابط إلى لوحة الإنشاء وصفحة التعديل. البوابة المعطلة ترفض مفتاحها.'),
+    ...storyContext('apps/web/app/pages/settings/apps/helpdesk/index.vue:103', 'بوابات استقبال الدعم في الإعدادات: اسم كل بوابة وفريقها وتصنيفها وأولويتها، ومفتاح تفعيل يحفظ فورًا، وروابط إلى لوحة الإنشاء وصفحة التعديل. البوابة المعطلة ترفض مفتاحها.'),
     msw: { handlers: { api: [save] } },
   },
   args: { rows: intakeRows, canEdit: true },

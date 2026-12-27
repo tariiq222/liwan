@@ -9,7 +9,7 @@
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
 /** The newest migration this registry was written against. A database on another version aborts the run. */
-export const SCHEMA_VERSION = 101
+export const SCHEMA_VERSION = 108
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -93,7 +93,7 @@ const PAID_THROUGH: Tree = { '*': { quantity: true, through: true } }
 const KEPT_LEDGER: Tree = {
   kept: { bundle_revision_ids: true, paid_users: true, paid_storage_gb: true, paid_extra_branches: true }, paid_through: PAID_THROUGH, order_ids: true,
 }
-const CATALOG_FEATURE: Tree = { key: true, kind: true, selectable: true, requires: true, enforcement_refs: true, ceiling: true }
+const CATALOG_FEATURE: Tree = { key: true, kind: true, selectable: true, requires: true, enforcement_refs: true, parent: true, ceiling: true }
 const CATALOG_APPLICATION: Tree = {
   id: true, name_ar: true, name_en: true, modules: true, requires_apps: true, conflicts_with_apps: true, selectable: true, sellable: true, features: CATALOG_FEATURE,
 }
@@ -110,11 +110,11 @@ const OUTBOX_PAYLOAD: Tree = {
 const SOURCE_SNAPSHOT: Tree = {
   id: true, revision: true, external_ref: true, customer: { id: true, external_ref: true },
   company_profile: { name: true, legal_name: true, tax_number: true, commercial_registration: true },
-  lines: { product_code: true, quantity: true, free_until: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
-  delivery_state: true, updated_at: true,
+  lines: { product_code: true, quantity: true, free_until: true, options: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
+  delivery_state: true, workspace_slug: true, updated_at: true,
 }
-/** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
-const ISSUE_DETAIL: Tree = Object.fromEntries(['attempts', 'cause', 'code', 'count', 'error', 'failures', 'from', 'hold', 'product_code', 'pulled', 'releases', 'revision',
+/** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates, names of changed fields and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
+const ISSUE_DETAIL: Tree = Object.fromEntries(['app', 'attempts', 'cause', 'code', 'count', 'error', 'failures', 'feature', 'fields', 'from', 'hold', 'needs', 'product_code', 'pulled', 'releases', 'revision',
   'since', 'stored', 'subscription', 'to', 'valid_until', 'writeback'].map(key => [key, true]))
 const BILLING_SETTINGS_VIEW = ['refund_window_days', 'onboarding_fee_minor', 'onboarding_currency', 'onboarding_exponent', 'bank_account_name', 'bank_account_number',
   'bank_iban', 'bank_instructions_ar', 'bank_instructions_en', 'seller_legal_name_ar', 'seller_legal_name_en', 'seller_commercial_registration', 'seller_address',
@@ -126,7 +126,7 @@ const SETTINGS_BEFORE_AFTER: Tree = Object.fromEntries([...BILLING_SETTINGS_VIEW
 export const AUDIT_METADATA_KEYS = ['attempt_id', 'event_id', 'refunded_minor', 'order_id', 'invoice_id', 'receipt_id', 'subscription_id', 'customer_id', 'adjustment_id',
   'amount_minor', 'currency', 'exponent', 'provider', 'mode', 'status', 'outcome', 'kind', 'cause', 'reason_code', 'payment_method_id', 'terms_revision_id',
   'plan_revision_id', 'quote_id', 'release_id', 'payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id',
-  'source', 'from_source', 'replaced', 'apps', 'digest', 'valid_until', 'lifted_non_payment']
+  'source', 'from_source', 'replaced', 'apps', 'digest', 'valid_until', 'lifted_non_payment', 'ended_trial_ends_at']
 /** The two actions whose metadata is the whole before/after of a settings row. */
 const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
 const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')
@@ -165,9 +165,9 @@ export const BILLING_ACTIONS = [
   'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected', 'payment.saved_card_charge_refused', 'payment.saved_card_declined',
   'payment.saved_card_needs_customer_action', 'payment.saved_card_unusable', 'payment.token_orphan_deleted', 'payment.webhook_verification',
   'payment_method.removed', 'payment_method.saved', 'payment_token.delete_adapter_unavailable',
-  'receipt.uploaded', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed',
+  'receipt.uploaded', 'subscription.billing_source_activated', 'subscription.billing_source_deactivated', 'subscription.billing_source_founding_mode_changed', 'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed',
   'subscription.resumed', 'subscription.suspended',
-  'tenant.billing_source_adopted', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
+  'tenant.billing_source_adopted', 'tenant.billing_source_founding_reserved', 'tenant.vendor_resumed', 'tenant.vendor_suspended',
   'transfer.approved', 'transfer.recorded', 'transfer.rejected',
   'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
 ]
@@ -356,7 +356,7 @@ export const TABLES: TableSpec[] = [
     withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }] },
   { name: 'billing_source_subscriptions', tier: 'B', key: ['subscription_id'],
     columns: [...cols('subscription_id:bigint revision:int'), { name: 'snapshot', type: 'json', json: { tree: SOURCE_SNAPSHOT }, sql: stripped('snapshot', SOURCE_SNAPSHOT_WITHHELD) },
-      ...cols('origin:text stored_at:ts pull_seen_revision:int external_ref:text customer_ref:text status:text control_tenant_id:uuid bound_at:ts hold:text held_since:ts')],
+      ...cols('origin:text stored_at:ts pull_seen_revision:int external_ref:text customer_ref:text status:text control_tenant_id:uuid bound_at:ts hold:text held_since:ts founding_mode:text erased_at:ts')],
     withheld: [...SOURCE_SNAPSHOT_WITHHELD, ...withheld(OPERATIONAL, 'evaluated_at', 'delivery_attempts', 'delivery_attempts_key')],
     refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }],
     note: 'The latest snapshot of each subscription of the Liwan instance, which bills these customers. Its ids are that instance\'s, not subscriptions.id.' },
@@ -394,7 +394,8 @@ export const TABLES: TableSpec[] = [
   { name: 'workspace_slugs', tier: 'B', key: ['slug'], columns: cols('slug:text customer_id:uuid state:text retired_at:ts created_at:ts'), withheld: [],
     refs: [{ column: 'customer_id', to: ['customers.id'] }] },
   { name: 'shared_onboardings', tier: 'B', key: ['request_id'], columns: cols('request_id:uuid control_tenant_id:uuid tenant_slug:text stage:text created_at:ts'),
-    withheld: [...withheld(PERSONAL, 'admin_name', 'admin_login'), ...withheld(INFRA, 'issuer', 'actor_uid', 'request_digest', 'host', 'database_name', 'job_id', 'job_digest', 'error_code', 'recheck_failures', 'recheck_after')],
+    withheld: [...withheld(PERSONAL, 'admin_name', 'admin_login'),
+      ...withheld('the customer\'s company and contact data on its way into the new workspace, and the digest of it: personal', 'founding', 'founding_sha256'), ...withheld(INFRA, 'issuer', 'actor_uid', 'request_digest', 'host', 'database_name', 'job_id', 'job_digest', 'error_code', 'recheck_failures', 'recheck_after')],
     refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }] },
   { name: 'tenant_deletion_requests', tier: 'B', key: ['id'],
     columns: cols('id:uuid customer_id:uuid state:text requested_at:ts confirmed_at:ts due_at:ts deleted_at:ts withdrawn_at:ts plan_digest:text'),
@@ -421,13 +422,15 @@ export const NOT_BILLING: { name: string; reason: string }[] = [
   { name: 'catalog_entries', reason: 'catalog source documents of the engine; the release rows keep their digests' },
   { name: 'control_plane_state', reason: 'platform markers of the control plane (only restored_at is read, for the manifest)' },
   ...['operations', 'operation_events', 'restore_approvals', 'tenant_storage', 'usage_collection_attempts', 'usage_snapshots'].map(name => ({ name, reason: 'tenant operations and usage telemetry' })),
+  ...['demo_claims', 'demo_codes', 'demo_deliveries', 'demo_handoffs', 'demo_quotes', 'demo_registry_state', 'demo_requests', 'demo_sessions']
+    .map(name => ({ name, reason: "disposable demos: visitors' requests and worker state, no customer and no billing record" })),
   { name: 'platform_actors', reason: 'which Liwan user holds which platform capability: access grants of staff' },
   { name: 'platform_audit_events', reason: 'the log of platform API calls (actor, capability, route, result): staff activity, not billing records' },
   { name: 'public_contact_requests', reason: 'site contact requests: personal data of leads' },
   { name: 'received_events', reason: 'deduplication ledger of inbound platform events' },
   ...['service_heartbeats', 'service_nonces'].map(name => ({ name, reason: 'service health and request nonces' })),
   ...['shared_backups', 'shared_job_abandonments', 'shared_job_events', 'shared_job_recoveries', 'shared_jobs', 'shared_odoo_backups', 'shared_odoo_restore_targets', 'shared_registry_audit',
-    'shared_registry_bindings', 'shared_registry_hosts', 'shared_registry_state', 'shared_restore_approvals', 'shared_restore_publications']
+    'shared_registry_bindings', 'shared_registry_hosts', 'shared_registry_state', 'shared_restore_approvals', 'shared_restore_publications', 'workspace_maintenance']
     .map(name => ({ name, reason: 'the shared hosting registry and its jobs: infrastructure' })),
   ...['operation_events_id_seq', 'shared_job_events_id_seq', 'usage_snapshots_id_seq', 'vendor_accounts_id_seq'].map(name => ({ name, reason: 'id sequence of a table that is not archived' })),
 ]

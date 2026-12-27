@@ -4,7 +4,7 @@ import { TelephonyPromptSchema, TelephonyPromptPreviewSchema, TelephonyPromptDel
 import { promptReferences, validatePromptFile } from '../../composables/telephony/ivrRouting'
 import { ApiError } from '../../composables/useApi'
 
-const props = defineProps<{ prompts: TelephonyPrompt[]; configs: TelephonyIvrConfig[]; disabled: boolean }>()
+const props = defineProps<{ prompts: TelephonyPrompt[]; configs: TelephonyIvrConfig[]; disabled: boolean; readonly?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const { $api } = useApi()
@@ -56,8 +56,9 @@ async function upload() {
   } catch (failure) { error.value = failure instanceof ApiError ? failure.message : t('errors.generic') }
   finally { busy.value = false }
 }
+/** Listening is a read, so a locked or read-only workspace still plays a recording. */
 async function listen(id: number) {
-  if (locked.value) return
+  if (!hydrated.value || busy.value) return
   const request = ++previewRequest
   preview.value = null; previewLoading.value = id; error.value = ''
   try {
@@ -85,7 +86,7 @@ defineExpose({ listen })
     <div class="grid gap-(--liwan-gap-card)">
       <UAlert v-if="error" role="alert" color="error" variant="subtle" :description="error" />
       <div class="grid items-start gap-(--liwan-gap-card) lg:grid-cols-3">
-      <SharedSubCard class="grid gap-(--liwan-gap-card)">
+      <SharedSubCard v-if="!readonly" class="grid gap-(--liwan-gap-card)">
         <h3 class="text-sm font-semibold">{{ t('telephony.ivr.prompts.addRecording') }}</h3>
         <UFormField name="prompt-name" :label="t('telephony.ivr.prompts.name')"><UInput v-model="name" class="w-full" :maxlength="80" :disabled="locked" data-testid="prompt-name" /></UFormField>
         <UFormField name="prompt-file" :label="t('telephony.ivr.prompts.file')">
@@ -94,15 +95,15 @@ defineExpose({ listen })
         </UFormField>
         <UButton type="button" icon="i-lucide-upload" :label="t('telephony.ivr.prompts.upload')" :loading="busy" :disabled="locked || !file || !name.trim()" data-testid="prompt-upload" @click="upload" />
       </SharedSubCard>
-      <div class="grid min-w-0 gap-(--liwan-gap-card) lg:col-span-2">
+      <div class="grid min-w-0 gap-(--liwan-gap-card)" :class="readonly ? 'lg:col-span-3' : 'lg:col-span-2'">
       <h3 class="text-sm font-semibold">{{ t('telephony.ivr.prompts.readyLibrary') }}</h3>
       <SharedEmptyState v-if="!prompts.length" :title="t('telephony.ivr.prompts.empty')" icon="i-lucide-audio-lines" />
       <SharedSubCard v-for="prompt in prompts" :key="prompt.id">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0"><p class="text-sm font-medium">{{ prompt.name }}</p><p class="text-xs text-muted">{{ t('telephony.ivr.prompts.ready', { seconds: Math.ceil(prompt.durationMs / 1000) }) }}</p></div>
           <div class="flex flex-wrap gap-2">
-            <UButton type="button" color="neutral" variant="outline" icon="i-lucide-play" :label="t('telephony.ivr.prompts.listen')" :loading="previewLoading === prompt.id" :disabled="locked" :data-testid="`prompt-preview-${prompt.id}`" @click="listen(prompt.id)" />
-            <UButton type="button" color="error" variant="ghost" icon="i-lucide-trash-2" :label="t('telephony.ivr.prompts.delete')" :disabled="locked || inUse(prompt.id)" :data-testid="`prompt-delete-${prompt.id}`" @click="deleting = prompt.id" />
+            <UButton type="button" color="neutral" variant="outline" icon="i-lucide-play" :label="t('telephony.ivr.prompts.listen')" :loading="previewLoading === prompt.id" :disabled="!hydrated || busy" :data-testid="`prompt-preview-${prompt.id}`" @click="listen(prompt.id)" />
+            <UButton v-if="!readonly" type="button" color="error" variant="ghost" icon="i-lucide-trash-2" :label="t('telephony.ivr.prompts.delete')" :disabled="locked || inUse(prompt.id)" :data-testid="`prompt-delete-${prompt.id}`" @click="deleting = prompt.id" />
           </div>
         </div>
         <div v-if="inUse(prompt.id)" class="mt-2 text-xs text-muted">

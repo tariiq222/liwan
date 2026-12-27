@@ -18,7 +18,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 const components = { ShellSidebar, ShellNavSection, ShellOrgCard, ShellCoreApps, ShellAppSwitcher, ShellFooterBar }
-const context = storyContext('apps/web/app/components/shell/AppSidebar.vue:77')
+const context = storyContext('apps/web/app/components/shell/AppSidebar.vue:78')
 const footer = `<template #footer><ShellFooterBar label="اختصارات عامة" :tools="footerTools" /></template>`
 
 export const Global: Story = {

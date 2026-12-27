@@ -40,7 +40,7 @@ describe('meeting contracts', () => {
       write_date: '2026-09-07T10:00:00Z',
     })
     expect(MeetingPatchSchema.safeParse({ write_date: 42 }).success).toBe(false)
-    expect(MeetingDetailSchema.safeParse({ ...ITEM, agenda: '', minutes: '', location: '', meeting_url: '', can_edit: true, can_manage: false, secretary: null, attendees: [], resolutions: [], series: null, project: null, previous_resolutions: [] }).success).toBe(false)
+    expect(MeetingDetailSchema.safeParse({ ...ITEM, agenda: '', minutes: '', location: '', meeting_url: '', can_edit: true, can_manage: false, can_confirm: true, secretary: null, attendees: [], resolutions: [], series: null, project: null, previous_resolutions: [] }).success).toBe(false)
   })
 
   it('accepts additive resolution execution fields from the server', () => {
@@ -71,6 +71,7 @@ describe('meeting contracts', () => {
       meeting_url: '',
       can_edit: true,
       can_manage: false,
+      can_confirm: true,
       secretary: null,
       attendees: [{ id: 3, name: 'Sara' }],
       resolutions: [],
@@ -102,7 +103,7 @@ describe('meeting contracts', () => {
       project_id: null,
       write_date: '2026-09-07T10:00:00Z',
       agenda: '', minutes: '', location: '', meeting_url: '',
-      can_edit: false, can_manage: false, secretary: null,
+      can_edit: false, can_manage: false, can_confirm: false, secretary: null,
       attendees: [], resolutions: [], series: null, project: null,
       previous_resolutions: [],
     }

@@ -1,16 +1,21 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """What happens to a subscription's invoice, told to the subscription.
 
-The invoice carries the subscription it bills (``liwan_subscription_id``). Posting it reports the invoice created, a
-payment that settles it in full reports it paid, resetting it to draft (or a credit note that cancels it) reports it
-voided, and a credit note paid out in money reports it refunded. Subscriptions decides what each fact means; nothing here
-judges a period, a grace day or a state of the subscription. Every report is idempotent on the Subscriptions side.
+The invoice carries the subscription it bills (``liwan_subscription_id``). Posting it reports the invoice created, money
+that settles it in full reports it paid (a cheque only once the bank collected it), resetting it to draft (or a credit
+note that cancels it) reports it voided, and a credit note paid out in money reports it refunded. Subscriptions decides
+what each fact means; nothing here judges a period, a grace day or a state of the subscription. Every report is idempotent
+on the Subscriptions side.
 """
 from odoo import Command, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
+
+from .subscription import BILLING_CRON
+from odoo.addons.liwan_subscriptions.models.subscription_billing import APPLIED
 
 SUBSCRIPTION_MOVE = 'out_invoice'
 PAID_STATES = ('in_process', 'paid')
+SETTLED_STATES = ('paid', 'in_payment')
 # A line of the invoice is compared to a billed line at this many digits.
 DIGITS = 6
 
@@ -18,6 +23,11 @@ DIGITS = 6
 def period_label(due):
     """What ties an invoice to the one period it bills (``invoice_origin``)."""
     return f"{due['subscription'].reference} {due['period_start']}/{due['period_end']}"
+
+
+def awaited_until(cheque):
+    """The last day ``cheque`` is waited for: its maturity date, or its payment date when it has none."""
+    return cheque.liwan_cheque_maturity_date or cheque.date
 
 
 class AccountMove(models.Model):
@@ -86,21 +96,42 @@ class AccountMove(models.Model):
     # ---- what money did ----
 
     def _liwan_money(self):
-        """The payments and the bank statement lines settled against this document."""
+        """The payments and the bank statement lines settled against this document. A payment that is only linked to it counts
+        while it has no journal entry to reconcile: a bounced cheque keeps its link and its state."""
         self.ensure_one()
-        payments = self._get_reconciled_payments() | self.matched_payment_ids.filtered(lambda payment: payment.state in PAID_STATES)
+        linked = self.matched_payment_ids.filtered(lambda payment: not payment.move_id and payment.state in PAID_STATES)
+        payments = self._get_reconciled_payments() | linked
         return payments, self._get_reconciled_statement_lines()
 
     def _liwan_paid_by_money(self):
         """Whether the invoice is settled and a real payment or bank line did it: a write-off or a credit note alone is not
-        a payment."""
+        a payment, nor is a cheque the bank has not collected yet (Finance's ``_liwan_uncollected_cheques`` decides)."""
         self.ensure_one()
-        return self.payment_state in ('paid', 'in_payment') and any(self._liwan_money())
+        return self.payment_state in SETTLED_STATES and any(self._liwan_money()) and not self._liwan_uncollected_cheques()
+
+    def _liwan_paid_beyond(self):
+        """Whether a payment that settled this invoice keeps money that settled nothing: part of it is open on the customer's
+        account."""
+        lines = self._liwan_money()[0].move_id.line_ids.filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted',
+        )
+        return any(line.amount_residual < 0 for line in lines)
+
+    def _liwan_covering_cheques(self):
+        """The uncollected cheques, past their date or not, that settled this invoice in full (a short cheque leaves it partly
+        paid and covers nothing), or None when the user may not read everything that settled it."""
+        try:
+            if self and not self._liwan_settlement_readable():
+                return None
+            covered = self.state == 'posted' and self.payment_state in SETTLED_STATES
+            return self._liwan_uncollected_cheques() if covered else self.env['account.payment']
+        except AccessError:
+            return None
 
     def _liwan_money_returned(self):
         """Whether this credit note was paid back to the customer by an outbound payment."""
         self.ensure_one()
-        return self.payment_state in ('paid', 'in_payment') and bool(
+        return self.payment_state in SETTLED_STATES and bool(
             self._liwan_money()[0].filtered(lambda payment: payment.payment_type == 'outbound'),
         )
 
@@ -125,8 +156,9 @@ class AccountMove(models.Model):
         """A draft invoice of a subscription posts only while it bills the charge due now, and reports itself created.
 
         The subscription is locked before Finance posts, and the check runs under that lock; an invoice a charge already
-        carries (a settled one posted again) is neither checked nor reported. Only the moves Finance returned as posted
-        are reported, and a refusal of Subscriptions (409) undoes the post.
+        carries (a settled one posted again) is neither checked nor reported created. Only the moves Finance returned as
+        posted are reported, and a refusal of Subscriptions (409) undoes the post. Money that arrived while an invoice was a
+        draft is reported here, for a carried one too: no hook tells it, and the run repairs unsettled charges only.
         """
         pending = self._liwan_subscription_invoices('draft')
         if not pending:
@@ -144,20 +176,81 @@ class AccountMove(models.Model):
         posted = super()._post(soft)
         for move in posted.filtered(lambda item: item.id in dues):
             move.liwan_subscription_id._liwan_report_invoice_created(dues[move.id], move.id)
+        posted._liwan_report_paid()
         return posted
 
-    def _invoice_paid_hook(self):
-        """An invoice just paid: a subscription invoice settled by a real payment is reported paid, and a credit note paid
-        back in money that completes the refund of a subscription invoice reports it refunded."""
-        result = super()._invoice_paid_hook()
+    def _liwan_announce_paid(self):
+        """Finance calls this for the invoices Odoo just reported paid and for those of a cheque the bank just collected:
+        the subscription invoices among them are reported, announced before or not.
+
+        After a payment this runs as the user who registered it. After a collection ``self`` is already elevated by
+        Finance (its documented case): whoever matches the bank line may read neither the invoice nor its company. The
+        report runs inside that elevation and writes only the subscription, its charge, its log and its notices.
+        """
+        super()._liwan_announce_paid()
+        self._liwan_report_paid()
+
+    def _liwan_report_paid(self):
+        """Report the settled subscription invoices of ``self`` that money paid.
+
+        The subscriptions are locked before anything is judged, also for an invoice that is a draft, partly paid or waiting
+        for a cheque. Under REPEATABLE READ a cheque that clears at the same time as another cheque, the last payment, the
+        posting of the invoice or the run does not see what the other does, and each would leave the report to the other:
+        the lock is a real update, so one of them fails to serialize and its retry sees both.
+
+        An invoice that waits for its cheque pauses the clock of its subscription instead, under the same lock.
+        """
+        self.filtered(lambda move: move.move_type == SUBSCRIPTION_MOVE).liwan_subscription_id._liwan_lock()
+        for move in self._liwan_subscription_invoices('posted').sorted('id'):
+            if move.payment_state not in SETTLED_STATES:
+                continue
+            if not move._liwan_settlement_readable():
+                move.liwan_subscription_id._liwan_ask_timers()
+            elif move._liwan_paid_by_money():
+                move._liwan_report_settled()
+            else:
+                move._liwan_pause_clock()
+
+    def _liwan_pause_clock(self):
+        """Refresh the clock that runs for this invoice, which waits for its cheque and whose settlement the user may read. The
+        clock of another period's invoice is left alone. A user who may not write the subscription is not refused: the
+        timers are asked to run now instead."""
+        self.ensure_one()
+        subscription = self.liwan_subscription_id._filtered_access('write')
+        if not subscription:
+            self.liwan_subscription_id._liwan_ask_timers()
+        elif subscription._liwan_unsettled_charge().invoice_id == self.id:
+            subscription._liwan_refresh_clock()
+
+    def _liwan_settlement_readable(self):
+        """Whether the user may read every entry that settled this invoice or one of its credit notes. A payer scoped to a
+        branch may not read a payment of the parent company: the payment is not refused for it, the next run reports."""
+        self.ensure_one()
+        documents = self | self.reversal_move_ids
+        return all(
+            records._filtered_access('read') == records
+            for records in (documents._get_reconciled_amls(), documents.matched_payment_ids)
+        )
+
+    def _liwan_report_settled(self):
+        """Report this invoice paid, then refunded when its credit notes were paid back in money before the payment
+        counted: Subscriptions ignores the refund of a charge that is not paid. The first report asks for the hourly run,
+        which mails the invoice to the customer: no PDF is made here, under the subscription's lock."""
+        self.ensure_one()
         Subscription = self.env['liwan.subscription']
-        for move in self._liwan_subscription_invoices('posted'):
-            if move._liwan_paid_by_money():
-                Subscription._liwan_report_invoice_paid(move.id)
+        if Subscription._liwan_report_invoice_paid(self.id) == APPLIED:
+            self.env.ref(BILLING_CRON)._trigger()
+        if any(note._liwan_refunded_invoice() for note in self.reversal_move_ids):
+            Subscription._liwan_report_invoice_refunded(self.id)
+
+    def _invoice_paid_hook(self):
+        """A credit note paid back in money that completes the refund of a subscription invoice reports it refunded. The
+        paid invoices arrive through ``_liwan_announce_paid``."""
+        result = super()._invoice_paid_hook()
         for note in self.filtered(lambda move: move.move_type == 'out_refund' and move.state == 'posted'):
             invoice = note._liwan_refunded_invoice()
             if invoice:
-                Subscription._liwan_report_invoice_refunded(invoice.id)
+                self.env['liwan.subscription']._liwan_report_invoice_refunded(invoice.id)
         return result
 
     def button_draft(self):

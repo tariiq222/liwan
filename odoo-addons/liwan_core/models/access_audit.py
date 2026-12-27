@@ -23,6 +23,7 @@ class LiwanAccessAudit(models.Model):
     _description = 'LiwanOS Access Audit Event'
     _liwan_scope = 'company'
     _order = 'id desc'
+    _liwan_account_exempt = 'The trail of what happened, support actions included; a row grants nothing.'
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     actor_id = fields.Many2one('res.users', index=True, ondelete='set null')

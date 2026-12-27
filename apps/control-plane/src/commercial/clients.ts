@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { CLIENT_LIST_PAGE_SIZE, clientListSchema, clientStateFilterSchema } from '@liwan/commercial-contracts'
+import { needsSetupSql } from './customers.js'
 import { CommercialHttpError } from './lifecycle.js'
 
 // One row per customer (with its workspace, when provisioned) plus one row per workspace without a customer.
@@ -20,7 +21,7 @@ const rowsSql = `WITH client_rows AS (
       ELSE 'active' END AS subscription_state,
     p.name AS plan_name, pp.name AS pending_plan_name, to_char(s.renewal_at,'YYYY-MM-DD') AS renewal_at,
     c.commercial_setup_required AS setup_required, c.admin_login,
-    (c.commercial_setup_required OR s.id IS NULL) AS needs_setup,
+    ${needsSetupSql('c', 's')} AS needs_setup,
     t.status AS tenant_status, t.commercial_mode, t.hosting_model
   FROM customers c
   LEFT JOIN tenants t ON t.id=c.tenant_id

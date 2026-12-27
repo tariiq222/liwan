@@ -86,6 +86,12 @@ describe('LauncherAddonRow', () => {
     expect(html).toContain('اطلب من مسؤول الاشتراك في الشركة الرئيسية إضافتها.')
   })
 
+  it('tells vendor support why, instead of sending it to the subscription administrator', async () => {
+    const html = await render({ addon: addon(), canManage: false, vendorSupport: true })
+    expect(html).toContain('subscription.support.title')
+    expect(html).not.toContain('اطلب من مسؤول الاشتراك'); expect(html).not.toContain('data-testid="launcher-addon-upgrade"')
+  })
+
   it('disables the upgrade button before hydration completes', async () => {
     const html = await render({ addon: addon(), canManage: true, actionPending: true })
     expect(html).toMatch(/data-testid="launcher-addon-upgrade"[^>]*disabled|disabled[^>]*data-testid="launcher-addon-upgrade"/)

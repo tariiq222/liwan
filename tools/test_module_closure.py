@@ -47,7 +47,8 @@ class RealManifestClosureTest(unittest.TestCase):
         # liwan_approval_service plus liwan_directory and liwan_notify. liwan_hr depends on liwan_api, liwan_notify,
         # liwan_document_service and liwan_approval_service, which the base already holds. liwan_appointments depends on
         # liwan_api and the shared services liwan_customers, liwan_products and liwan_payments (plus Odoo's
-        # resource_booking); liwan_payments brings liwan_orders and the auto-install bridge liwan_payments_customers.
+        # resource_booking); liwan_payments brings liwan_orders, the auto-install bridge liwan_payments_customers and,
+        # with the base's liwan_notify, the auto-install bridge liwan_payments_notify.
         # It has no bridge with the base modules.
         base = {
             'liwan_core', 'liwan_platform', 'liwan_api', 'liwan_directory', 'liwan_notify',
@@ -57,7 +58,7 @@ class RealManifestClosureTest(unittest.TestCase):
             'people': base | {'liwan_hr'},
             'appointments': base | {
                 'liwan_customers', 'liwan_products', 'liwan_payments', 'liwan_orders', 'liwan_payments_customers',
-                'liwan_appointments',
+                'liwan_payments_notify', 'liwan_appointments',
             },
         }
         tiers = _release_tiers()

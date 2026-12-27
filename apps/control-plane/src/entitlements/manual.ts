@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { MAX_ENTITLEMENT_LIMIT, MAX_USERS, type CatalogRelease } from '@liwan/commercial-contracts'
+import { canonicalJson, MAX_ENTITLEMENT_LIMIT, MAX_USERS, type CatalogRelease } from '@liwan/commercial-contracts'
 import { CommercialError, compileEntitlements, DERIVED_LIMIT_KEYS, isSellable, limitScopes } from '@liwan/commercial-contracts/server'
+import { disableAutoRenew } from '../commercial/auto-renew.js'
 import { assertBillingSettled, parkBillingSubscription } from '../commercial/billing-handover.js'
 import { deliveredEntitlement, inJobKeyOrder } from '../commercial/ai-ledger.js'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
+import { endTrialInPlace } from '../commercial/trial-expiry.js'
 import { OPEN_DELETION_STATES } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
 import { enqueueReleaseDelivery } from './delivery.js'
@@ -14,7 +16,7 @@ import { appliedRevision, bumpCoverageRevision, customerOfTenant, insertRelease,
 
 export type ManualGrantInput = {
   tenantId: string
-  /** `all`: every application the latest release sells; or the ids of the applications to grant. */
+  /** `all`: every application the latest release sells; or the ids to grant, sold or not, where `all` stands for the sold ones. */
   apps: 'all' | string[]
   /** The source the tenant is fed by today, named by the operator: a tenant of another source changes hands only on this word. */
   replaces: Exclude<TenantSource, 'manual'> | undefined
@@ -23,24 +25,30 @@ export type ManualGrantInput = {
   dryRun: boolean
 }
 export type ManualGrantResult =
-  | { outcome: 'granted' | 'would_grant'; digest: string; apps: string[]; replaced: Exclude<TenantSource, 'manual'> | null }
+  | { outcome: 'granted' | 'would_grant'; digest: string; apps: string[]; replaced: Exclude<TenantSource, 'manual'> | null
+      /** The end date of the trial the grant ended, or null; whether it stopped a renewal billing had ahead, turned automatic renewal by saved card off, and lifted the read-only state for non-payment. */
+      endedTrial: Date | null; stoppedRenewal: boolean; stoppedAutoRenew: boolean; liftedNonPayment: boolean }
   | { outcome: 'already_granted' | 'already_queued'; digest: string }
 
-/** `liftNonPayment`: the tenant is read-only for non-payment of the source being replaced, which the manual source ends with its grant. */
-type Plan = { binding: Record<string, any>; customerId: string | undefined; entitlement: ReleaseEntitlement; apps: string[]; source: TenantSource; liftNonPayment: boolean }
+/**
+ * `liftNonPayment`: the tenant is read-only for non-payment of the source being replaced, which the manual source ends with its grant.
+ * `billing`: billing's settled subscription when it is the source being replaced and has one.
+ */
+type Plan = { binding: Record<string, any>; customerId: string | undefined; entitlement: ReleaseEntitlement; apps: string[]; source: TenantSource; liftNonPayment: boolean; billing: Record<string, any> | undefined }
 
 /** A dry run does every write of the real run and then rolls the transaction back; this carries its result out of it. */
 class DryRun extends Error {
   constructor(readonly result: ManualGrantResult) { super('dry run: rolled back') }
 }
 
-/** The applications to compile: every one the release sells, or the named ones, which must exist and be sellable. */
+/** The applications to compile: every one the release sells (`all`), and the named ones, which it must install as selectable, sold or not. */
 function chosenApps(release: CatalogRelease, apps: ManualGrantInput['apps']): string[] {
-  const sellable = release.applications.filter(isSellable).map(app => app.id).sort()
-  if (apps === 'all') return sellable
-  const unknown = apps.filter(id => !sellable.includes(id))
-  if (unknown.length) throw new Error(`unknown application id ${unknown.join(', ')}; valid ids: ${sellable.join(', ')}`)
-  return [...new Set(apps)].sort()
+  const sold = release.applications.filter(isSellable).map(app => app.id)
+  const valid = release.applications.filter(app => app.selectable).map(app => app.id).sort()
+  const named = apps === 'all' ? ['all'] : apps
+  const unknown = named.filter(id => id !== 'all' && !valid.includes(id))
+  if (unknown.length) throw new Error(`unknown application id ${unknown.join(', ')}; valid ids: ${valid.join(', ')}`)
+  return [...new Set(named.flatMap(id => id === 'all' ? sold : [id]))].sort()
 }
 
 /**
@@ -54,12 +62,27 @@ async function compileInternal(client: PoolClient, apps: ManualGrantInput['apps'
   const chosen = chosenApps(release, apps)
   const open = Object.fromEntries([...limitScopes(release, chosen).platformKeys].filter(key => !DERIVED_LIMIT_KEYS.has(key)).map(key => [key, null]))
   try {
-    const compiled = compileEntitlements({ release, apps: chosen, quantities: { users: MAX_USERS, storage_mb: MAX_ENTITLEMENT_LIMIT, extra_branches: null }, limits: open })
+    const compiled = compileEntitlements({ release, apps: chosen, quantities: { users: MAX_USERS, storage_mb: MAX_ENTITLEMENT_LIMIT, extra_branches: null }, limits: open, unsold: true })
     return { entitlement: { modules: compiled.modules, features: compiled.features, digest: compiled.digest, compiler_version: compiled.compiler_version }, apps: chosen }
   } catch (error) {
     if (error instanceof CommercialError) throw new Error(`the catalog refuses this choice of applications: ${error.code}`)
     throw error
   }
+}
+
+/**
+ * Whether two entitlements are the same grant: the modules, every feature and limit, and the version of the compiler that wrote them. Not
+ * the digest: it also covers the id of the catalog release, which every control database draws at random, so the same grant on a
+ * workspace adopted from another control database has another digest.
+ */
+function sameGrant(a: ReleaseEntitlement, b: ReleaseEntitlement): boolean {
+  const granted = ({ modules, features, compiler_version }: ReleaseEntitlement) => canonicalJson({ modules, features, compiler_version })
+  return granted(a) === granted(b)
+}
+
+/** The source the tenant's latest switch replaced, or undefined when its source never changed. */
+async function lastReplaced(client: PoolClient, tenantId: string): Promise<TenantSource | undefined> {
+  return (await client.query('SELECT from_source FROM entitlement_source_switches WHERE control_tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1', [tenantId])).rows[0]?.from_source
 }
 
 /** The state of the newest non-AI reconfigure job of the tenant that is queued, running or waiting for the operator, or undefined. */
@@ -80,7 +103,8 @@ async function prepare(client: PoolClient, input: ManualGrantInput): Promise<Pla
   if (!(await client.query('SELECT 1 FROM tenants WHERE id=$1', [tenantId])).rowCount) throw new Error('tenant not found')
   const source = await sourceOf(client, tenantId)
   if (!source) throw new Error('tenant has no entitlement state: it was never provisioned, and provisioning is not done by this command')
-  if (source === 'manual' ? input.replaces : input.replaces !== source)
+  // The same command again: the replacement it names is the one that already made the tenant manual.
+  if (source === 'manual' ? input.replaces && input.replaces !== await lastReplaced(client, tenantId) : input.replaces !== source)
     throw new Error(source === 'manual' ? `--replaces ${input.replaces} given, but the tenant is already fed by manual`
       : `the tenant is fed by ${source}; pass --replaces ${source} to replace it${input.replaces ? ` (got --replaces ${input.replaces})` : ''}`)
   await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR UPDATE', [tenantId])
@@ -91,7 +115,7 @@ async function prepare(client: PoolClient, input: ManualGrantInput): Promise<Pla
       throw new Error('the workspace has an open deletion request')
   }
   await client.query('SELECT 1 FROM subscriptions WHERE tenant_id=$1 FOR UPDATE', [tenantId])
-  if (source === 'billing') await assertBillingSettled(client, tenantId, { moneyAllowed: true })
+  const billing = source === 'billing' ? await assertBillingSettled(client, tenantId, { moneyAllowed: true, trialEnds: true }) : undefined
   await client.query('SELECT 1 FROM entitlement_releases WHERE control_tenant_id=$1 AND applied_at IS NULL FOR UPDATE', [tenantId])
   const state = (await client.query('SELECT source,status,suspension_reason,applied_release_id FROM entitlement_state WHERE control_tenant_id=$1 FOR UPDATE', [tenantId])).rows[0]
   if (state.source !== source) throw new Error('the tenant changed source while the command ran; run it again')
@@ -103,23 +127,24 @@ async function prepare(client: PoolClient, input: ManualGrantInput): Promise<Pla
     const flight = await deliveryInFlight(client, tenantId)
     if (flight) {
       const queued = await releaseOf(client, flight.releaseId)
-      if (queued?.source === 'manual' && queued.entitlement.digest === entitlement.digest && queued.authorized && flight.state !== 'needs_intervention') return { outcome: 'already_queued', digest: entitlement.digest }
+      if (queued?.source === 'manual' && sameGrant(queued.entitlement, entitlement) && queued.authorized && flight.state !== 'needs_intervention') return { outcome: 'already_queued', digest: queued.entitlement.digest }
       throw new Error(`a delivery to this tenant is ${flight.state}; finish or cancel it first (operation-retry, operation-cancel)`)
     }
     // Granted already only when nothing authorized waits behind it: an unapplied release left by a failed delivery is replaced by this grant.
     const unapplied = await client.query("SELECT 1 FROM entitlement_releases WHERE control_tenant_id=$1 AND source='manual' AND authorized AND applied_at IS NULL", [tenantId])
     const applied = state.applied_release_id ? await releaseOf(client, state.applied_release_id) : undefined
-    if (!unapplied.rowCount && applied?.source === 'manual' && applied.entitlement.digest === entitlement.digest) return { outcome: 'already_granted', digest: entitlement.digest }
+    if (!unapplied.rowCount && applied?.source === 'manual' && sameGrant(applied.entitlement, entitlement)) return { outcome: 'already_granted', digest: applied.entitlement.digest }
   }
-  return { binding, customerId, entitlement, apps, source, liftNonPayment: state.status === 'suspended' && state.suspension_reason === 'non_payment' }
+  return { binding, customerId, entitlement, apps, source, liftNonPayment: state.status === 'suspended' && state.suspension_reason === 'non_payment', billing }
 }
 
 /**
  * Grants the tenant an entitlement with no end: the chosen applications, no expiry push, no renewal, delivered as a release
  * of the team's own source. A tenant of billing or the billing source changes hands only when the operator names it
- * (`replaces`): billing's renewal is parked as the billing source's hand-over parks it, the switch is audited, and a
+ * (`replaces`): a running trial ends in place, automatic renewal by saved card is turned off (its own
+ * audit row), billing's renewal is parked as the billing source's hand-over parks it, the switch is audited, and a
  * read-only state for non-payment of the old source is lifted (a vendor suspension stays until `resume`). One transaction,
- * one audit row; a second run with the same grant writes nothing. A dry run does the same writes and rolls them back.
+ * one audit row of its own; a second run with the same grant writes nothing. A dry run does the same writes and rolls them back.
  */
 export async function grantPermanentEntitlement(pool: Pool, input: ManualGrantInput): Promise<ManualGrantResult> {
   try {
@@ -129,8 +154,14 @@ export async function grantPermanentEntitlement(pool: Pool, input: ManualGrantIn
       const { tenantId, actor, reason } = input
       const replaced = plan.source === 'manual' ? null : plan.source
       const lifted = replaced !== null && plan.liftNonPayment
+      let endedTrial: Date | null = null, stoppedAutoRenew = false
       if (replaced) {
-        if (replaced === 'billing') await parkBillingSubscription(client, tenantId)
+        if (replaced === 'billing') {
+          endedTrial = await endTrialInPlace(client, tenantId)
+          // Billing's card-expiry notice reads the switch alone, and nothing is charged any more.
+          if (plan.billing) stoppedAutoRenew = await disableAutoRenew(client, plan.billing.id, { actor, reason })
+          await parkBillingSubscription(client, tenantId)
+        }
         await switchSource(client, { tenantId, to: 'manual', actor, reason })
         if (lifted) await writeSourceStatus(client, 'manual', tenantId, { status: 'active' })
       }
@@ -142,10 +173,12 @@ export async function grantPermanentEntitlement(pool: Pool, input: ManualGrantIn
         tenantId, releaseId, revisionId, previousRevisionId: await appliedRevision(client, tenantId), binding: plan.binding, coverageRevision,
         entitlement: plan.customerId ? await deliveredEntitlement(client, plan.customerId, plan.entitlement) : inJobKeyOrder(plan.entitlement),
       })
-      const metadata = { apps: plan.apps, digest: plan.entitlement.digest, replaced, release_id: releaseId, ...(lifted ? { lifted_non_payment: true } : {}) }
+      const metadata = { apps: plan.apps, digest: plan.entitlement.digest, replaced, release_id: releaseId, ...(lifted ? { lifted_non_payment: true } : {}),
+        ...(endedTrial ? { ended_trial_ends_at: endedTrial.toISOString() } : {}) }
       await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
         [randomUUID(), actor, 'entitlement.manual_granted', tenantId, reason, JSON.stringify(metadata)])
-      const result: ManualGrantResult = { outcome: input.dryRun ? 'would_grant' : 'granted', digest: plan.entitlement.digest, apps: plan.apps, replaced }
+      const result: ManualGrantResult = { outcome: input.dryRun ? 'would_grant' : 'granted', digest: plan.entitlement.digest, apps: plan.apps, replaced,
+        endedTrial, stoppedRenewal: Boolean(plan.billing?.renewal_at), stoppedAutoRenew, liftedNonPayment: lifted }
       if (input.dryRun) throw new DryRun(result)
       return result
     })

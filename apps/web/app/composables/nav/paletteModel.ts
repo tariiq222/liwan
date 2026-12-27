@@ -135,8 +135,8 @@ function parsePaletteTarget(to: PaletteItem['to']): { path: string; query: Map<s
 function effectiveQueryValue(key: string, current: PaletteCurrentLocation, activeAnchor: string): unknown {
   if (key === 'tab') {
     const page = settingsPageForPath(current.path)
-    if (page?.groups?.length && normalizedPath(page.to) === normalizedPath(current.path)) {
-      const tab = settingsActiveGroup(page.groups, activeAnchor ? `#${activeAnchor}` : '', current.query?.tab)
+    if ((page?.groups?.length ?? 0) > 1 && normalizedPath(page!.to) === normalizedPath(current.path)) {
+      const tab = settingsActiveGroup(page!.groups!, activeAnchor ? `#${activeAnchor}` : '', current.query?.tab)
       if (tab !== null) return tab
     }
   }

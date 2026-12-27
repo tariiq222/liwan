@@ -30,7 +30,7 @@ class StagesForTest(unittest.TestCase):
                      'odoo-addons/liwan_pmo/README.md', 'packages/contracts/src/task.ts', 'package.json',
                      'package-lock.json', '.npmrc', '.nvmrc', '.dockerignore'):
             self.assert_stages(path, ALL)
-        self.assert_stages('tools/odoo_shards.py', ('static', 'odoo'))
+        self.assert_stages('tools/odoo_shards.py', ('static', *ci_scope.ODOO_STAGES))
         for path in ci_scope.ODOO_SIGNATURE_FILES:
             self.assert_stages(path, ('static', 'odoo'))
         self.assertEqual(len(ci_scope.ODOO_SIGNATURE_FILES), 3)

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// A settings page is one page of cards: the sidebar sub-list scrolls to a card in place, follows the reader while
-// scrolling, and a direct link with a hash lands on its card. Isolated mock stack (admin / admin).
+// Settings domains use a flat 14-domain sidebar with SettingsSearch and 2–3 in-page tabs ending in Settings:
+// tabs keep cards mounted across switches, direct #hash links activate their owning tab, and the scroll spy keeps
+// the hash aligned with the visible card. Isolated mock stack (admin / admin).
 async function login(page: Page) {
   await page.goto('/login')
   await page.getByLabel('اسم المستخدم').fill('admin')
@@ -16,7 +17,6 @@ async function open(page: Page, path: string) {
   await expect(page.getByTestId('global-search-trigger')).toBeEnabled()
 }
 const cardTop = (page: Page, id: string) => page.evaluate((target) => document.getElementById(target)?.getBoundingClientRect().top ?? Number.NaN, id)
-const subListLink = (page: Page, id: string) => page.getByTestId('application-navigation').locator(`a[href="/settings/company#${id}"]`)
 
 // After a failed bulk save the page opens the tab of the failing card, shows the card with its alert inside the
 // viewport and moves focus into it, so the reader sees the error without hunting for the closed tab.
@@ -40,74 +40,95 @@ test.describe('settings page of cards', () => {
     await login(page)
   })
 
-  test('a sub-list click scrolls to its card in place and rewrites the hash, then a second click does the same', async ({ page }) => {
+  test('tabs switch company sections in place without full reload and the flat sidebar keeps no nested branches', async ({ page }) => {
     await open(page, '/settings/company')
+    const navigation = page.getByTestId('application-navigation')
+    await expect(navigation.locator('.liwan-side-branch')).toHaveCount(0)
+    await expect(navigation.locator('a[href*="/settings/company#"]')).toHaveCount(0)
+    await expect(navigation.getByTestId('context-link-settings-company')).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('settings-tab-identity')).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#profile')).toBeVisible()
     await expect(page.locator('#address')).toBeVisible()
+    await expect(page.locator('#contact')).toBeVisible()
+    await expect(page.locator('#branding')).toBeHidden()
     await page.evaluate(() => { (window as unknown as { __sameDocument: boolean }).__sameDocument = true })
-    const header = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.getElementById('address')!).scrollMarginTop))
 
-    await subListLink(page, 'address').click()
-    await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#address')
-    await expect.poll(async () => Math.abs((await cardTop(page, 'address')) - header), { timeout: 15_000 }).toBeLessThan(4)
-    await expect(subListLink(page, 'address')).toHaveAttribute('aria-current', 'page')
+    await page.getByTestId('settings-tab-settings').click()
+    await expect(page).toHaveURL(/tab=settings/)
+    await expect(page.getByTestId('settings-tab-settings')).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#branding')).toBeVisible()
+    await expect(page.locator('#profile')).toBeHidden()
 
-    await subListLink(page, 'profile').click()
-    await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#profile')
-    await expect.poll(async () => Math.abs((await cardTop(page, 'profile')) - header), { timeout: 15_000 }).toBeLessThan(4)
-    await expect(subListLink(page, 'profile')).toHaveAttribute('aria-current', 'page')
+    await page.getByTestId('settings-tab-identity').click()
+    await expect(page).toHaveURL(/tab=identity/)
+    await expect(page.getByTestId('settings-tab-identity')).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#profile')).toBeVisible()
+    await expect(page.locator('#address')).toBeVisible()
 
     expect(await page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument)).toBe(true)
   })
 
-  test('keyboard activation of a sub-list link (Tab, then Enter) scrolls to the card too', async ({ page }) => {
+  test('keyboard activation of domain tabs and SettingsSearch navigates to the matching card', async ({ page }) => {
     await open(page, '/settings/company')
-    await expect(page.locator('#address')).toBeVisible()
-    const header = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.getElementById('address')!).scrollMarginTop))
-    await subListLink(page, 'address').focus()
-    await expect(subListLink(page, 'address')).toBeFocused()
+    const settingsTab = page.getByTestId('settings-tab-settings')
+    await settingsTab.focus()
+    await expect(settingsTab).toBeFocused()
     await page.keyboard.press('Enter')
+    await expect(settingsTab).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#branding')).toBeVisible()
+
+    const navigation = page.getByTestId('application-navigation')
+    const searchInput = navigation.getByTestId('settings-search-input')
+    await expect(searchInput).toBeEnabled()
+    await searchInput.fill('العنوان الوطني')
+    await expect(navigation.getByTestId('settings-search-result-part-company-address')).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('settings-tab-identity')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+    await expect(page.locator('#address')).toBeVisible()
     await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#address')
-    await expect.poll(async () => Math.abs((await cardTop(page, 'address')) - header), { timeout: 15_000 }).toBeLessThan(4)
-    await expect(subListLink(page, 'address')).toHaveAttribute('aria-current', 'page')
   })
 
-  test('scrolling moves the active sub-list item and the hash to the card being read', async ({ page }) => {
+  test('scrolling moves the URL hash to the card being read inside the active tab', async ({ page }) => {
     await open(page, '/settings/company')
-    await expect(page.locator('#branding')).toBeVisible()
-    await expect(subListLink(page, 'profile')).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#contact')).toBeVisible()
+    await expect(page.locator('#branding')).toBeHidden()
+    await expect(page.getByTestId('application-navigation').getByTestId('context-link-settings-company')).toHaveAttribute('aria-current', 'page')
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
-    // At the end of the page the last, short card is the one being read although it never reaches the reading band.
-    await expect(subListLink(page, 'branding')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
-    await expect(subListLink(page, 'profile')).not.toHaveAttribute('aria-current', 'page')
-    await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#branding')
+    // At the end of the identity tab the last card (#contact) becomes active although it never reaches the reading band.
+    await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#contact')
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
-    await expect(subListLink(page, 'profile')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+    await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#profile')
+    await expect(page.getByTestId('application-navigation').getByTestId('context-link-settings-company')).toHaveAttribute('aria-current', 'page')
   })
 
-  test('a direct link with a hash lands on its card', async ({ page }) => {
+  test('a direct link with a hash opens the owning tab and lands on its card', async ({ page }) => {
     await open(page, '/settings/company#branding')
+    await expect(page.getByTestId('settings-tab-settings')).toHaveAttribute('aria-current', 'page')
     await expect(page.locator('#branding')).toBeVisible()
+    await expect(page.locator('#profile')).toBeHidden()
     await expect.poll(async () => {
       const top = await cardTop(page, 'branding')
       return top > 0 && top < 800
     }, { timeout: 15_000 }).toBe(true)
-    await expect(subListLink(page, 'branding')).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('application-navigation').getByTestId('context-link-settings-company')).toHaveAttribute('aria-current', 'page')
   })
 
   for (const width of [1440, 390]) {
     for (const locale of ['ar', 'en']) {
-      test(`nested settings highlights fit at ${width}px in ${locale}`, async ({ page, baseURL }) => {
+      test(`flat settings domain highlights fit at ${width}px in ${locale}`, async ({ page, baseURL }) => {
         await page.setViewportSize({ width, height: 844 })
         await page.context().addCookies([{ name: 'liwan-locale', value: locale, url: baseURL! }])
         await open(page, '/settings/company#profile')
         await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr')
         if (width === 390) await page.getByTestId('mobile-navigation-trigger').click()
         const navigation = width === 390 ? page.locator('#mobile-navigation') : page.getByTestId('application-navigation')
-        const active = navigation.locator('a[href="/settings/company#profile"]')
+        const prefix = width === 390 ? 'mobile-' : ''
+        await expect(navigation.locator('.liwan-side-branch')).toHaveCount(0)
+        const active = navigation.getByTestId(`${prefix}context-link-settings-company`)
         await expect(active).toHaveAttribute('aria-current', 'page')
-        // This mock identity cannot open meeting settings. Reproduce its long leaf label on the supported company branch.
+        // Verify a long domain label still stays cleanly inside the sidebar scroller without clipping the active ring.
         await active.locator('[data-slot="label"]').evaluate(label => { label.textContent = 'من يجدول الاجتماعات' })
-        for (const row of [active, navigation.locator('a[href="/settings/company#address"]')]) {
+        for (const row of [active, navigation.getByTestId(`${prefix}context-link-settings-team`)]) {
           await row.scrollIntoViewIfNeeded()
           await row.hover()
           const bounds = await row.evaluate(element => {
@@ -146,14 +167,17 @@ test.describe('settings page of cards', () => {
     await expect(page.getByTestId('team-users-preview')).toBeVisible()
     await page.getByTestId('team-users-preview').getByRole('link', { name: 'كل المستخدمين' }).click()
     await expect(page).toHaveURL(/\/settings\/team\/users$/)
-    await expect(page.locator('[data-testid="application-navigation"] .liwan-side-branch a[aria-current="page"]')).toHaveCount(1)
+    const nav = page.getByTestId('application-navigation')
+    await expect(nav.locator('.liwan-side-branch')).toHaveCount(0)
+    await expect(nav.getByTestId('context-link-settings-team')).toHaveAttribute('aria-current', 'page')
+    await expect(nav.locator('.liwan-side-body a[aria-current="page"]')).toHaveCount(1)
   })
 
   test.describe('projects settings', () => {
     test('cold client navigation from the settings entry: the spy follows the cards that render after the data arrives', async ({ page }) => {
       await open(page, '/settings')
-      // Projects settings groups its cards into tabs, so the sidebar lists a direct page link without part anchors.
-      await page.getByTestId('settings-projects-tab').click()
+      // The flat 14-domain sidebar opens the work-projects domain directly without nested part anchors.
+      await page.getByTestId('context-link-settings-work-projects').click()
       await expect(page).toHaveURL(/\/settings\/apps\/projects/)
       await expect(page.getByTestId('settings-tab-basics')).toHaveAttribute('aria-current', 'page')
       await expect(page.locator('[data-testid="application-navigation"] a[href*="/settings/apps/projects#"]')).toHaveCount(0)
@@ -246,12 +270,12 @@ test.describe('settings page of cards', () => {
     await page.request.patch('/api/v1/admin/company/tax', { data: { registered: false, price_mode: 'included' } })
     await page.request.patch('/api/v1/admin/company', { data: { vat_registered: false, vat: null } })
     await open(page, '/settings/company')
-    // The establishment tax card owns the registration; the profile card keeps only the number.
+    // The establishment tax card sits on the Settings tab and owns registration; the profile card on Identity keeps only the number.
     const taxCard = page.getByTestId('company-tax')
     const profileCard = page.getByTestId('company-profile')
     // The option card is the click target; its radio is visually hidden inside the label.
     const choice = (name: string) => taxCard.getByTestId('company-tax-choice').locator('label').filter({ hasText: name })
-    await expect(taxCard).toBeVisible()
+    await expect(profileCard).toBeVisible()
     await expect(page.getByTestId('company-vat-registered')).toHaveCount(0)
     const number = page.getByTestId('company-vat')
     await expect(number).toBeVisible()
@@ -268,27 +292,43 @@ test.describe('settings page of cards', () => {
     page.on('request', request => {
       if (request.method() === 'PATCH' && request.url().endsWith('/api/v1/admin/company/tax')) bodies.push(request.postDataJSON())
     })
+    await page.getByTestId('settings-tab-settings').click()
+    await expect(taxCard).toBeVisible()
     await choice('مسجّلة في ضريبة القيمة المضافة').click()
     await page.getByTestId('settings-save-bar-save').click()
     await expect(page.getByTestId('settings-save-bar')).toBeHidden()
     expect(bodies).toEqual([{ registered: true }])
+    await page.getByTestId('settings-tab-identity').click()
+    await expect(number).toBeVisible()
     await number.fill('')
     await page.getByTestId('settings-save-bar-save').click()
     await expect(profileCard).toContainText('أدخل الرقم الضريبي')
     await expect(number).toHaveAttribute('aria-invalid', 'true')
   })
 
-  test('on a 390px phone a sub-list tap in the drawer closes it and scrolls to the card', async ({ page }) => {
+  test('on a 390px phone the mobile drawer and settings search navigate across domains', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await open(page, '/settings/company')
     await expect(page.locator('#address')).toBeVisible()
     await expect(page.getByTestId('mobile-navigation-trigger')).toBeEnabled()
     await page.getByTestId('mobile-navigation-trigger').click()
-    const tap = page.locator('#mobile-navigation a[href="/settings/company#address"]')
+    const drawer = page.locator('#mobile-navigation')
+    await expect(drawer.locator('.liwan-side-branch')).toHaveCount(0)
+    await expect(drawer.locator('a[href*="#"]')).toHaveCount(0)
+    const tap = drawer.getByTestId('mobile-context-link-settings-team')
     await expect(tap).toBeVisible()
     await tap.click()
-    await expect(page.locator('#mobile-navigation')).toHaveCount(0)
-    await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#address')
-    await expect.poll(async () => (await cardTop(page, 'address')) < 200, { timeout: 15_000 }).toBe(true)
+    await expect(drawer).toHaveCount(0)
+    await expect(page).toHaveURL(/\/settings\/team$/)
+    const mobileNav = page.getByTestId('settings-mobile-nav')
+    await expect(mobileNav).toBeVisible()
+    await mobileNav.getByTestId('settings-mobile-search-trigger').click()
+    const searchInput = mobileNav.getByTestId('settings-search-input')
+    await expect(searchInput).toBeEnabled()
+    await searchInput.fill('العنوان الوطني')
+    await mobileNav.getByTestId('settings-search-result-part-company-address').click()
+    await expect(page).toHaveURL(/\/settings\/company\?tab=identity#address$/)
+    await expect(page.locator('#address')).toBeVisible()
+    await expect.poll(async () => (await cardTop(page, 'address')) < 300, { timeout: 15_000 }).toBe(true)
   })
 })

@@ -24,7 +24,7 @@ const meta = {
   component: ChatSettingsCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/chat/index.vue:26', 'ماذا يحدث عند حذف رسالة: تبقى عبارة «حُذفت هذه الرسالة» أو حذف نهائي، يُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
+    ...storyContext('apps/web/app/pages/settings/apps/chat/index.vue:31', 'ماذا يحدث عند حذف رسالة: تبقى عبارة «حُذفت هذه الرسالة» أو حذف نهائي، يُحفظ مع رقم المراجعة ويُعاد التحميل عند التعارض.'),
     msw: { handlers: { api: [manage, save] } },
   },
   args: { settings, canEdit: true, reloadSettings: async () => changedElsewhere },

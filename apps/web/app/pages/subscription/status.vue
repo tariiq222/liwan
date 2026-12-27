@@ -3,7 +3,7 @@ import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { clearPaymentStarted, payPath, paymentWasStarted } from '@/utils/cardPayment'
 import { invoiceUnderReview, orderOutcome, refusalCode, refusalKey, subscriptionStateBadge } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const orderId = computed(() => String(route.query.order ?? ''))
 // Read-only: this page only calls GET subscription. A refresh can never create an order or payment attempt.
@@ -70,6 +70,12 @@ function readPaymentStarted() {
 }
 onMounted(readPaymentStarted)
 watch(outcome, readPaymentStarted)
+// These outcomes describe a step for the customer (pay, or ask support): vendor support reads the title alone.
+const CUSTOMER_STEP_OUTCOMES: readonly string[] = ['awaiting_payment', 'activation_failed', 'reversed']
+const outcomeDescription = computed(() => {
+  if (!outcome.value || (vendorSupport.value && CUSTOMER_STEP_OUTCOMES.includes(outcome.value))) return undefined
+  return t(cameBackUnpaid.value ? 'subscription.status.notCompleted.description' : `subscription.status.outcomes.${outcome.value}.description`)
+})
 // Owner decision 2026-10-29: a customer cancels only its own unpaid first order.
 const canCancel = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && order.value?.kind === 'new' && can('subscription.manage'))
 const cancelOpen = ref(false); const cancelReason = ref(''); const cancelAttempted = ref(false); const cancelBusy = ref(false); const cancelError = ref<string | undefined>()
@@ -97,7 +103,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           <UAlert
             v-else-if="order && outcome" data-testid="order-outcome" :data-outcome="cameBackUnpaid ? 'not_completed' : outcome" variant="subtle"
             :color="cameBackUnpaid ? 'warning' : OUTCOME_COLOR[outcome]"
-            :title="t(cameBackUnpaid ? 'subscription.status.notCompleted.title' : `subscription.status.outcomes.${outcome}.title`)" :description="t(cameBackUnpaid ? 'subscription.status.notCompleted.description' : `subscription.status.outcomes.${outcome}.description`)"
+            :title="t(cameBackUnpaid ? 'subscription.status.notCompleted.title' : `subscription.status.outcomes.${outcome}.title`)" :description="outcomeDescription"
           />
           <SharedPropertiesPanel v-if="order && outcome !== 'applied'" data-testid="order-status">
             <SharedPropertyRow :label="t('subscription.status.payment')" :value="t(underReview ? 'subscription.status.payments.under_review' : `subscription.status.payments.${order.payment_state}`)" />
@@ -110,6 +116,7 @@ definePageMeta({ middleware: 'customer-commercial' })
             <UFormField :label="t('subscription.status.cancel.reason')" :error="cancelReasonError" required class="mt-3"><UTextarea v-model="cancelReason" :maxlength="1000" :disabled="!hydrated || cancelBusy" class="w-full" /></UFormField>
           </SharedInlineConfirm>
           <UAlert v-if="cancelError" color="error" variant="subtle" role="alert" :title="cancelError" />
+          <SubscriptionSupportNotice v-if="vendorSupport && outcome === 'awaiting_payment' && !underReview" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="canCancel && !cancelOpen" color="error" variant="outline" :disabled="!hydrated" @click="cancelOpen = true">{{ t('subscription.status.cancel.action') }}</UButton>
             <UButton v-if="canRetry && order" :to="payPath(order.id)" data-testid="pay-order">{{ t('subscription.status.retryPayment') }}</UButton>

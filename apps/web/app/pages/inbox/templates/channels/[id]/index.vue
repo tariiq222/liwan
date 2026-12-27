@@ -6,14 +6,14 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
 })
 const channel = useInboxChannelRef(id)
 const { mutate: sync, isPending: syncing } = useSyncInboxTemplates(() => id.value ?? 0)
-const readable = computed(() => can('inbox.channels.manage') || can('inbox.templates.manage'))
+const readable = computed(() => canView('inbox.channels.manage') || canView('inbox.templates.manage'))
 const manage = computed(() => can('inbox.templates.manage'))
 function runSync() {
   sync(undefined, {

@@ -17,6 +17,7 @@ class LiwanLoginCodeAlert(models.Model):
     _description = 'LiwanOS Sign-in Code Daily Cap Alert'
     _liwan_scope = 'tenant'
     _order = 'id desc'
+    _liwan_account_exempt = 'One counter of refused sends a day; it names no account.'
 
     day = fields.Date(required=True, index=True)
     attempts = fields.Integer(default=0, required=True)

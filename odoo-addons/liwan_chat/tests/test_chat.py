@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import base64
+from unittest.mock import patch
 
 from markupsafe import Markup
 
@@ -386,3 +387,56 @@ class TestChat(LiwanApiCase):
             'is_typing': True,
         })
         self.assertEqual(typing.status_code, 200)
+
+    def test_last_comments_reads_one_message_per_channel(self):
+        service = self.env['liwan.chat.service'].with_user(self.employee)
+        first = service._liwan_create_channel([self.peer.id])
+        second = service._liwan_create_channel([self.third.id])
+        empty = service._liwan_create_channel([self.fourth.id])
+        channels = first | second | empty
+
+        def post_comment(channel, body):
+            return channel.message_post(
+                body=body, message_type='comment', subtype_xmlid='mail.mt_comment',
+            )
+
+        for index in range(3):
+            first_last = post_comment(first, f'first-{index}')
+            second_last = post_comment(second, f'second-{index}')
+        first.message_post(body='system note', message_type='notification', subtype_xmlid='mail.mt_note')
+        second.message_post(body='system note', message_type='notification', subtype_xmlid='mail.mt_note')
+
+        Message = type(self.env['mail.message'])
+        original_search = Message.search
+
+        def run_last_comments():
+            calls = []
+
+            def spy(records, domain, offset=0, limit=None, order=None, **kwargs):
+                result = original_search(
+                    records, domain, offset=offset, limit=limit, order=order, **kwargs,
+                )
+                calls.append((limit, len(result)))
+                return result
+
+            with patch.object(Message, 'search', spy):
+                return service._liwan_last_comments(channels), calls
+
+        before_result, before_calls = run_last_comments()
+        self.assertEqual(before_result, {first.id: first_last, second.id: second_last})
+        self.assertNotIn(empty.id, before_result)
+        self.assertEqual(len(before_calls), len(channels))
+        self.assertTrue(all(limit == 1 for limit, _ in before_calls))
+        self.assertEqual(sum(count for _, count in before_calls), 2)
+
+        for index in range(20):
+            first_last = post_comment(first, f'extra-first-{index}')
+            second_last = post_comment(second, f'extra-second-{index}')
+        first.message_post(body='later note', message_type='notification', subtype_xmlid='mail.mt_note')
+        second.message_post(body='later note', message_type='notification', subtype_xmlid='mail.mt_note')
+
+        after_result, after_calls = run_last_comments()
+        self.assertEqual(after_result, {first.id: first_last, second.id: second_last})
+        self.assertNotIn(empty.id, after_result)
+        self.assertEqual(after_calls, before_calls)
+        self.assertEqual(service._liwan_last_comments(self.env['discuss.channel']), {})

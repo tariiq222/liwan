@@ -269,6 +269,39 @@ class TestAiSetupAgent(AiProbe, LiwanApiCase):
         self._as('ai_setup_admin')
         self.assertEqual(self.api('GET', '/api/v1/ai/conversations/r_setup_01/mode').json(), {'mode': 'setup'})
 
+    def test_a_conversation_keeps_its_mode_across_the_companies_of_its_user(self):
+        self._grant_ai_use(self.manager)
+        self.env['liwan.ai.audit'].with_user(self.manager).create(MESSAGE)
+        self._start_run(self.manager, 'r_paid_01')
+        other = self.env['res.company'].create({'name': 'AI second company'})
+        self.manager.write({'company_ids': [Command.link(other.id)]})
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.manager.id, 'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': other.id,
+        })
+        # The AI service holds one conversation for the user, whichever company a message comes from.
+        other_audit = self.env['liwan.ai.audit'].with_user(self.manager).with_context(allowed_company_ids=[other.id])
+        self.assertEqual(other_audit._liwan_ai_conversation_mode(MESSAGE['conversation_id']), 'setup')
+        self.assertEqual(other_audit._liwan_ai_conversation_mode('r_paid_01'), 'assistant')
+        for conversation_id, kind, billing in (
+            ('r_paid_01', 'help', 'setup'),
+            (MESSAGE['conversation_id'], 'message', 'platform'),
+            (MESSAGE['conversation_id'], 'help', 'setup'),
+        ):
+            with self.subTest(conversation=conversation_id, kind=kind), self.assertRaises(ValidationError) as caught:
+                other_audit.create({**MESSAGE, 'conversation_id': conversation_id, 'kind': kind, 'expected_billing': billing})
+            self.assertEqual(caught.exception.liwan_code, 'mode_mismatch')
+        # The same mode goes on from the other company.
+        self.assertTrue(other_audit.create({
+            **MESSAGE, 'conversation_id': 'r_paid_01', 'kind': 'message', 'expected_billing': 'platform',
+        }))
+
+    def test_conversation_mode_is_scoped_to_its_user(self):
+        self._grant_ai_use(self.manager)
+        self.env['liwan.ai.audit'].with_user(self.manager).create(MESSAGE)
+        other_audit = self.env['liwan.ai.audit'].with_user(self.employee)
+        self.assertIsNone(other_audit._liwan_ai_conversation_mode(MESSAGE['conversation_id']))
+        other_audit._liwan_ai_check_mode([{'kind': 'help', 'conversation_id': MESSAGE['conversation_id']}])
+
     def _no_record_checks(self):
         self.patch(type(self.env['liwan.ai.readiness']), '_liwan_ai_record_checks', lambda model: ())
 

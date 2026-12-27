@@ -8,8 +8,8 @@ import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 
-// The leave policy is one SharedSettingsCard: its draft and revision come from useSettingsForm, and the card's `save`
-// (driven by the page's one save bar) runs the form's submit. A save after someone else's answers 409, keeps the draft
+// Each leave policy is one SharedSettingsCard: its draft and revision come from useSettingsForm, and the card's `save`
+// (driven by the page's one save bar) runs that card's submit. A save after someone else's answers 409, keeps the draft
 // and locks the card until the current policy is reloaded explicitly.
 const filename = resolve(import.meta.dirname, '../LeaveSettingsForm.vue')
 const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
@@ -19,22 +19,28 @@ const code = ts.transpileModule(
 ).outputText
 
 type Policy = 'manager_approval' | 'direct_employee' | 'manager_only'
-const settings = (over: { cancellation_policy?: Policy; revision?: number } = {}) => ({
+type Mode = 'manager_then_hr' | 'hr_only'
+type Settings = { cancellation_policy: Policy; approval_mode: Mode; revision: number }
+const settings = (over: Partial<Settings> = {}) => ({
   cancellation_policy: 'manager_approval' as Policy,
+  approval_mode: 'manager_then_hr' as Mode,
   revision: 0,
   ...over,
 })
 
 function load({
-  save = vi.fn(async (body: { cancellation_policy: Policy; revision: number }) => settings({ cancellation_policy: body.cancellation_policy, revision: body.revision + 1 })),
+  save = vi.fn(async (body: Settings) => settings({ ...body, revision: body.revision + 1 })),
   initial = settings(),
   reloadSettings = vi.fn(),
+  supportLocked = false,
 } = {}) {
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useSaveHrLeaveSettings: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     useSettingsForm,
+    useHrLeaveApprovalProcess: () => ({ data: Vue.ref(undefined) }),
+    useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }),
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
   const props = Vue.reactive({ settings: initial, canEdit: true, reloadSettings })
@@ -44,8 +50,21 @@ function load({
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
 
 describe('leave policy draft', () => {
+  it('is read only for a locked support account and saves nothing', async () => {
+    const { form, save } = load({ supportLocked: true })
+    expect(form.locked.value).toBe(true)
+    form.draft.value.cancellation_policy = 'manager_only'
+    await form.submit()
+    expect(form.approvalLocked.value).toBe(true)
+    form.approvalDraft.value.approval_mode = 'hr_only'
+    await form.submitApproval()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('offers all three policies as option cards with hints and saves the draft with the revision it read', async () => {
     const { form, save } = load()
+    expect(form.locked.value).toBe(false)
+    expect(form.approvalLocked.value).toBe(false)
     expect(form.options.value).toEqual([
       { value: 'manager_approval', label: 'hr.leaveSettings.managerApproval', description: 'hr.leaveSettings.managerApprovalHint' },
       { value: 'direct_employee', label: 'hr.leaveSettings.directEmployee', description: 'hr.leaveSettings.directEmployeeHint' },
@@ -54,40 +73,81 @@ describe('leave policy draft', () => {
     form.draft.value.cancellation_policy = 'manager_only'
     expect(form.state.value.dirty).toBe(true)
     await form.submit()
-    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', revision: 0 })
+    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', approval_mode: 'manager_then_hr', revision: 0 })
     expect(form.state.value.dirty).toBe(false)
   })
 
-  it('renders the policies as a radio group inside SharedOptionCards instead of a select with bare paragraphs', async () => {
+  it('shows the current approval mode and saves a change with the cancellation policy it leaves untouched', async () => {
+    const { form, save } = load({ initial: settings({ cancellation_policy: 'manager_only', approval_mode: 'hr_only', revision: 2 }) })
+    expect(form.approvalDraft.value).toEqual({ approval_mode: 'hr_only' })
+    expect(form.approvalOptions.value).toEqual([
+      { value: 'manager_then_hr', label: 'hr.leaveSettings.managerThenHr', description: 'hr.leaveSettings.managerThenHrHint' },
+      { value: 'hr_only', label: 'hr.leaveSettings.hrOnly', description: 'hr.leaveSettings.hrOnlyHint' },
+    ])
+    form.approvalDraft.value.approval_mode = 'manager_then_hr'
+    expect(form.approvalState.value.dirty).toBe(true)
+    expect(form.state.value.dirty).toBe(false)
+    await form.submitApproval()
+    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', approval_mode: 'manager_then_hr', revision: 2 })
+    expect(form.approvalState.value.dirty).toBe(false)
+  })
+
+  async function render(approval?: { process: object | null; href: string | null }) {
     const hydrated = Vue.ref(true)
     const OptionCards = loadShared(resolve(import.meta.dirname, '../../../../../../packages/ui/app/components/shared/form/OptionCards.vue'), {
       globals: { useHydrated: () => hydrated, useId: () => 'leave-policy-group' },
     })
     const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
-    const html = await renderShared(
+    const alert = Vue.defineComponent({
+      props: ['description', 'actions'],
+      setup(props) { return () => Vue.h('div', [props.description, ...(props.actions ?? []).map((action: { label: string; to: string }) => Vue.h('a', { href: action.to }, action.label))]) },
+    })
+    return renderShared(
       filename,
       { settings: settings(), canEdit: true, reloadSettings: async () => settings() },
       {},
       {
-        modules: { '@/composables/settings/useSettingsForm': { useSettingsForm } },
+        modules: { '@/composables/settings/useSettingsForm': { useSettingsForm }, '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) } },
         globals: {
           useHydrated: () => hydrated,
           useSaveHrLeaveSettings: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+          useHrLeaveApprovalProcess: () => ({ data: Vue.ref(approval) }),
         },
         stubs: {
           ...DEFAULT_STUBS,
+          UAlert: alert,
           SharedSettingsCard: passthrough,
           SharedSettingRow: passthrough,
           SharedOptionCards: OptionCards,
         },
       },
     )
+  }
+
+  it('renders the policies as a radio group inside SharedOptionCards instead of a select with bare paragraphs', async () => {
+    const html = await render()
     expect(html).toContain('role="radiogroup"')
     expect(html).toContain('type="radio"')
     expect(html).toContain('hr.leaveSettings.managerApprovalHint')
     expect(html).toContain('hr.leaveSettings.directEmployeeHint')
     expect(html).toContain('hr.leaveSettings.managerOnlyHint')
+    expect(html).toContain('hr.leaveSettings.managerThenHrHint')
+    expect(html).toContain('hr.leaveSettings.hrOnlyHint')
     expect(html).not.toContain('<select')
+  })
+
+  it('says a published process decides instead of the approval mode, with a link to its editor', async () => {
+    const html = await render({ process: { id: 1 }, href: '/settings/apps/hr/leave-approval/edit' })
+    expect(html).toContain('hr.leaveSettings.publishedProcess')
+    expect(html).toContain('href="/settings/apps/hr/leave-approval/edit"')
+    expect(html).not.toContain('hr.leaveSettings.approvalHint')
+    expect(html).toContain('type="radio"')
+  })
+
+  it('says nothing about a process when none is published or the answer is refused', async () => {
+    for (const approval of [undefined, { process: null, href: null }]) {
+      expect(await render(approval)).not.toContain('hr.leaveSettings.publishedProcess')
+    }
   })
 
   it('keeps the draft, locks on a 409 and saves again only after an explicit reload', async () => {
@@ -117,7 +177,7 @@ describe('leave policy draft', () => {
     expect(form.state.value.conflict).toBe(false)
     expect(form.draft.value.cancellation_policy).toBe('direct_employee')
     await form.submit()
-    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'direct_employee', revision: 5 })
+    expect(save).toHaveBeenCalledWith({ cancellation_policy: 'direct_employee', approval_mode: 'manager_then_hr', revision: 5 })
   })
 
   it('locks a dirty card when a refetch changed the policy it owns, instead of overwriting the draft', async () => {

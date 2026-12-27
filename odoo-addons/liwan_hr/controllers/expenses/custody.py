@@ -15,6 +15,7 @@ from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     parse_page,
     parse_positive_int,
+    require_capabilities,
     requires_capability,
     requires_feature,
     serves_own_data,
@@ -36,6 +37,16 @@ def find_custody(custody_id):
     if not custody:
         raise MissingError(request.env._('liwan.hr.custody %(id)s does not exist', id=custody_id))
     return custody
+
+
+def custody_to_decide(custody_id, keys):
+    """The custody of a step (issue, return, close) that the customer's own holders of all ``keys`` decide.
+
+    The decider rule is asked before the capabilities, so vendor support meets its own reason even where it lacks one.
+    """
+    request.env['liwan.access.service']._liwan_require_decider()
+    require_capabilities(*keys)
+    return find_custody(custody_id)
 
 
 def _state_filter(value):

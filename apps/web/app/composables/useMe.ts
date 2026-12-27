@@ -1,19 +1,45 @@
 import { MeSchema, MobileInputSchema, type Me } from '@liwan/contracts'
+import { sessionEndReason, type SessionEndReason } from '../utils/tenantSuspension'
 
 // Pure and Nuxt-import-free so it can be unit tested directly: 401 means "not
-// logged in" (redirect to /login), and 403 is the suspension that ended the session;
+// logged in" (redirect to /login), and 403 is a refusal that ended the session (suspension, expired demo);
 // any other error is a genuine server failure that must not be silently treated the same way.
 export function isLoggedOutError(error: unknown): boolean {
   const statusCode = (error as { statusCode?: number } | null | undefined)?.statusCode
   return statusCode === 401 || statusCode === 403
 }
 
-// The tenant is suspended: the API ended this session, so the user is logged out and the
-// login page must say why instead of showing an empty form.
+// The HTTP status a failed read was answered with, or undefined when no answer arrived (network failure, timeout).
+// Nuxt's useAsyncData wraps rejected errors in an H3Error that defaults statusCode to 500 when the
+// input had no HTTP status, keeping the FetchError or its underlying network/timeout Error in `cause`.
+// A real HTTP 500 carries status 500 / response on `cause` (and/or statusMessage/data); a no-response
+// failure carries none of those, so treat its synthesized 500 as no HTTP status.
+type FailedRead = {
+  statusCode?: number
+  status?: number
+  statusMessage?: string
+  statusText?: string
+  data?: unknown
+  cause?: unknown
+  response?: { status?: number }
+} | null | undefined
+export function answeredStatus(error: unknown): number | undefined {
+  const statusOf = (failed: FailedRead) => {
+    const status = failed?.statusCode ?? failed?.status ?? failed?.response?.status
+    return typeof status === 'number' ? status : undefined
+  }
+  const e = error as FailedRead
+  const status = statusOf(e)
+  if (status === 500 && e?.cause && typeof e.cause === 'object' && e.data === undefined && !e.statusMessage && !e.statusText && statusOf(e.cause as FailedRead) === undefined) return undefined
+  return status
+}
+
+// Why the API ended this session (a suspended tenant, an expired demo), or null for any other answer: the user is
+// logged out and must be told why instead of being shown an empty form.
 // Odoo's body carries the code at `data.code`; the Nitro session admission wraps it at `data.data.code`.
-export function isTenantSuspendedError(error: unknown): boolean {
+export function sessionEndReasonOfError(error: unknown): SessionEndReason | null {
   const e = error as { statusCode?: number; data?: { code?: unknown; data?: { code?: unknown } } } | null | undefined
-  return isLoggedOutError(e) && (e?.data?.code ?? e?.data?.data?.code) === 'tenant_suspended'
+  return isLoggedOutError(e) ? sessionEndReason(e?.data?.code ?? e?.data?.data?.code) : null
 }
 
 // A zod failure thrown inside `transform` reaches us wrapped: our transform rethrows
@@ -33,6 +59,9 @@ export function isSchemaError(error: unknown): boolean {
 }
 
 export function useMe(options: { immediate?: boolean } = {}) {
+  // Capture in the synchronous Nuxt scope: computed policy consumers also run after that scope has ended.
+  const commercialFlag: unknown = useRuntimeConfig().public.customerCommercialEnabled
+  const customerCommercialEnabled = commercialFlag === true || commercialFlag === 'true'
   const headers = useRequestHeaders(['cookie'])
   // Nuxt's default SSR initial cache reads static data, so later consumers can
   // fetch again after middleware resolved this request's identity. Reuse that
@@ -58,10 +87,12 @@ export function useMe(options: { immediate?: boolean } = {}) {
   })
   const { data, refresh, error } = request
   const sections = useTenantSections()
-  // The identity carries the tenant's own section switches on top of what `/me` says, so every access check reads one object.
+  // Add UI-only context to the identity, leaving the fetched /me payload and non-commercial references unchanged.
   const me = computed(() => {
     if (error.value || !data.value) return null
-    return Object.keys(sections.value).length ? { ...data.value, sections: sections.value } : data.value
+    const hasSections = Object.keys(sections.value).length > 0
+    if (!hasSections && !customerCommercialEnabled) return data.value
+    return { ...data.value, ...(hasSections ? { sections: sections.value } : {}), ...(customerCommercialEnabled ? { customerCommercialEnabled } : {}) }
   })
   // Ownership is cache/view provenance only, never a source of authorization.
   // Nuxt settles data/error before status, so pending and unverified failures
@@ -72,7 +103,7 @@ export function useMe(options: { immediate?: boolean } = {}) {
     return undefined
   })
   const loggedIn = computed(() => me.value !== null)
-  return { me, ownershipIdentity, refresh, loggedIn, error, ready: request }
+  return { me, ownershipIdentity, customerCommercialEnabled, refresh, loggedIn, error, ready: request }
 }
 
 /** Where a signed-in user who has no mobile number yet is sent, and the only page besides sign-out that answers meanwhile. */

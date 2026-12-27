@@ -14,6 +14,7 @@ import {
   type FinanceInvoiceDetail,
   type FinanceInvoicePatch,
   type FinanceInvoicePost,
+  type FinanceInvoiceSend,
   type FinanceInvoiceTaxPreviewRequest,
 } from '@liwan/contracts'
 import type { InvoiceListParams } from '@/components/finance/invoices/invoiceListParams'
@@ -105,15 +106,19 @@ function withoutWarnings(answer: InvoiceWriteAnswer): FinanceInvoiceDetail {
   return detail
 }
 
+/** The company and user a write, or its retry key, belongs to. */
+function identityKey(me: ReturnType<typeof useMe>['me']['value']): string {
+  return me ? `${me.company.id}:${me.id}` : 'anonymous'
+}
+
 function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDetail>(request: (input: T) => Promise<Answer>, sourceId?: (input: T) => number) {
   const qc = useQueryClient()
   const { me } = useMe()
-  const identity = () => me.value ? `${me.value.company.id}:${me.value.id}` : 'anonymous'
   return useMutation({
     mutationFn: request,
-    onMutate: () => identity(),
+    onMutate: () => identityKey(me.value),
     onSuccess: (answer, input, owner) => {
-      if (owner !== undefined && owner !== identity()) return
+      if (owner !== undefined && owner !== identityKey(me.value)) return
       const detail = withoutWarnings(answer)
       void qc.cancelQueries({ queryKey: financeInvoiceKeys.record(detail.id) })
       qc.setQueryData(financeInvoiceKeys.record(detail.id), detail)
@@ -172,6 +177,15 @@ export function useDeleteFinanceInvoice() {
   })
 }
 
+/** Mails the document to its customer; the answer is the record with the mail's new state. */
+export function useSendFinanceInvoice() {
+  const { $api } = useApi()
+  return useInvoiceWrite(({ id, resend }: { id: number; resend: boolean }) => {
+    const body: FinanceInvoiceSend = resend ? { resend } : {}
+    return $api(`/api/v1/finance/invoices/${id}/send`, { method: 'POST', body, schema: FinanceInvoiceDetailSchema })
+  })
+}
+
 export type FinanceInvoiceTransition = 'post' | 'cancel' | 'reset-to-draft'
 
 export function useFinanceInvoiceTransition() {
@@ -187,20 +201,33 @@ export function useFinanceInvoiceTransition() {
   })
 }
 
-/** The key stays with the form instance, so a retry after a lost answer replays the first note instead of creating a second one. */
-export function useCreateFinanceDebitNote() {
-  const { $api } = useApi()
-  const key = crypto.randomUUID()
-  return useInvoiceWrite(({ id, body }: { id: number; body: FinanceDebitNoteCreate }) =>
-    $api(`/api/v1/finance/invoices/${id}/debit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceInvoiceDetailSchema }), input => input.id)
+/** A reused record page retains retries only for the same source, body and identity. */
+function useNoteRetryKey() {
+  const { me } = useMe()
+  let intent = ''
+  let key = ''
+  return (id: number, body: FinanceCreditNoteCreate | FinanceDebitNoteCreate) => {
+    const next = JSON.stringify([identityKey(me.value), id, Object.entries(body).sort(([a], [b]) => a.localeCompare(b))])
+    if (next !== intent) {
+      intent = next
+      key = crypto.randomUUID()
+    }
+    return key
+  }
 }
 
-/** The key stays with the form instance, so a retry after a lost answer replays the first note instead of creating a second one. */
+export function useCreateFinanceDebitNote() {
+  const { $api } = useApi()
+  const retryKey = useNoteRetryKey()
+  return useInvoiceWrite(({ id, body }: { id: number; body: FinanceDebitNoteCreate }) =>
+    $api(`/api/v1/finance/invoices/${id}/debit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': retryKey(id, body) }, schema: FinanceInvoiceDetailSchema }), input => input.id)
+}
+
 export function useCreateFinanceCreditNote() {
   const { $api } = useApi()
-  const key = crypto.randomUUID()
+  const retryKey = useNoteRetryKey()
   return useInvoiceWrite(({ id, body }: { id: number; body: FinanceCreditNoteCreate }) =>
-    $api(`/api/v1/finance/invoices/${id}/credit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceInvoiceDetailSchema }), input => input.id)
+    $api(`/api/v1/finance/invoices/${id}/credit-note`, { method: 'POST', body, headers: { 'Idempotency-Key': retryKey(id, body) }, schema: FinanceInvoiceDetailSchema }), input => input.id)
 }
 
 /**

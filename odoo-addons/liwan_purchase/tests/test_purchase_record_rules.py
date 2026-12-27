@@ -106,7 +106,3 @@ class TestPurchaseRecordRules(LiwanPurchaseCase):
         keeper.with_context(skip_backorder=True).button_validate()
         self.assertEqual(picking.state, 'done')
         self.assertEqual(order.order_line.qty_received, 4.0)
-
-    def test_the_vendor_support_account_cannot_write_an_order(self):
-        with self.assertRaises(AccessError):
-            self.as_orm(self.env.ref('base.user_admin'), self.order).write({'partner_ref': 'x'})

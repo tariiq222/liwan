@@ -1,12 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import http
-from odoo.exceptions import AccessError, MissingError
+from odoo.exceptions import AccessError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.attachment_download import (
     download_linked_attachment,
 )
 from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
     api_handler,
     get_visible_record,
     require_capabilities,
@@ -31,6 +32,12 @@ class MeetingAttachmentController(http.Controller):
             ('type', '=', 'binary'),
         ])
 
+    def _attachment(self, meeting, attachment_id):
+        attachment = self._attachments(meeting).filtered(lambda item: item.id == attachment_id)
+        if not attachment:
+            raise ApiError(404, 'not_found', request.env._("Attachment is not linked to this meeting."))
+        return attachment
+
     @http.route('/api/v1/meetings/<int:meeting_id>/attachments', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('meetings.enabled', operation='read')
@@ -51,7 +58,7 @@ class MeetingAttachmentController(http.Controller):
     def download_meeting_attachment(self, meeting_id, attachment_id, **_):
         require_capabilities('meetings.read')
         meeting = get_visible_record('liwan.meeting.minute', meeting_id)
-        return download_linked_attachment(self._attachments(meeting), attachment_id)
+        return download_linked_attachment(self._attachment(meeting, attachment_id), attachment_id)
 
     @http.route('/api/v1/meetings/<int:meeting_id>/attachments', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -86,9 +93,7 @@ class MeetingAttachmentController(http.Controller):
         meeting = get_visible_record('liwan.meeting.minute', meeting_id)
         if not meeting.can_edit:
             raise AccessError(request.env._("You are not allowed to change this meeting."))
-        attachment = self._attachments(meeting).filtered(lambda item: item.id == attachment_id)
-        if not attachment:
-            raise MissingError(request.env._("Attachment is not linked to this meeting."))
+        attachment = self._attachment(meeting, attachment_id)
         attachment.check_access('unlink')
         attachment.unlink()
         return request.make_json_response('', status=204)

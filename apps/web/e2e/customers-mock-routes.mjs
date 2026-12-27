@@ -306,7 +306,11 @@ function privacyPreview(customer, cookie) {
 }
 
 function privacyErase(customer, body, cookie) {
-  if (isErased(customer)) return { status: 200, body: { customer_id: customer.id, erased: false, request_id: null, items: [] } }
+  const today = new Date().toISOString().slice(0, 10)
+  const receivedOn = body.received_on ?? today
+  const received = new Date(`${receivedOn}T00:00:00Z`)
+  if (Number.isNaN(received.getTime()) || received.toISOString().slice(0, 10) !== receivedOn || receivedOn > today) return refusal(422, 'invalid', 'received_on must be YYYY-MM-DD and not after today', { field: 'received_on' })
+  if (isErased(customer)) return { status: 200, body: { customer_id: customer.id, erased: false, request_id: null, items: [], received_on: null, reply_due: null, retained: [] } }
   const blocked = privacyBlockers(cookie)
   if (blocked.incomplete.length) return refusal(409, 'erase_incomplete', 'the caller cannot reach every record to erase', { details: { incomplete: blocked.incomplete } })
   if (privacyTokens.get(body.token) !== customer.id) return refusal(422, 'invalid_token', 'the token is not valid: preview the erase again')
@@ -314,7 +318,7 @@ function privacyErase(customer, body, cookie) {
   if (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 500) return refusal(422, 'invalid', 'reason is required', { field: 'reason' })
   privacyTokens.delete(body.token)
   Object.assign(customer, { name: `Erased customer ${customer.id}`, phone: null, email: null, values: {} })
-  return { status: 200, body: { customer_id: customer.id, erased: true, request_id: customer.id, items: PRIVACY_ITEMS.filter(item => item.action === 'erase').map(({ key, count }) => ({ key, count })) } }
+  return { status: 200, body: { customer_id: customer.id, erased: true, request_id: customer.id, items: PRIVACY_ITEMS.filter(item => item.action === 'erase').map(({ key, count }) => ({ key, count })), received_on: receivedOn, reply_due: new Date(received.getTime() + 30 * 86400000).toISOString().slice(0, 10), retained: PRIVACY_ITEMS.filter(item => item.action === 'retain' && item.count > 0).map(item => item.key) } }
 }
 
 function updateSettings(body, manage) {

@@ -6,8 +6,9 @@ const WORKSPACE_SLUG_SHAPE = /^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$/
 const WORKSPACE_SLUG_MIN_LENGTH = 3
 const WORKSPACE_SLUG_MAX_LENGTH = 30
 
-// A punycode label or a claimed authority prefix would let a workspace imitate an entity it does not own.
-const RESERVED_PREFIXES = ['gov-', 'bank-', 'xn-'] as const
+// A punycode label or a claimed authority prefix would let a workspace imitate an entity it does not own; `demo-` hosts are the
+// disposable demos'.
+const RESERVED_PREFIXES = ['gov-', 'bank-', 'xn-', 'demo-'] as const
 
 /** A slug is trimmed and lowercased before any check; that is the only normalization it ever gets. */
 export function normalizeWorkspaceSlug(input: string): string {

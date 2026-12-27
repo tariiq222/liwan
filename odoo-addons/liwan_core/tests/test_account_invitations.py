@@ -10,6 +10,7 @@ from odoo.exceptions import (
     UserError,
     ValidationError,
 )
+from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_core.models.account_token import hash_token
@@ -181,6 +182,61 @@ class TestAccountInvitations(TransactionCase):
         with self.assertRaises(ValidationError) as caught:
             self._invite()
         self.assertEqual(caught.exception.code, 'account_exists')
+
+    def _outside_account(self, login, **values):
+        """An account made outside the product, whose login keeps its capitals."""
+        return new_test_user(self.env, login=login, email=login.lower(), groups='base.group_user', **values)
+
+    def _assert_account_exists(self, call):
+        with self.assertRaises(ValidationError) as caught:
+            call()
+        self.assertEqual((caught.exception.code, caught.exception.status), ('account_exists', 409))
+        return caught.exception
+
+    def test_an_upper_case_login_is_the_same_account_when_inviting(self):
+        old = self._outside_account('Old.Name@Example.com')
+        accounts = self.env['res.users'].with_context(active_test=False)
+        before = accounts.search_count([])
+        self._assert_account_exists(lambda: self._invite('old.name@example.com'))
+        pending = self._invite()
+        self._assert_account_exists(
+            lambda: self.service._liwan_change_invitation_login(pending, 'old.name@example.com', self._version(pending)),
+        )
+        self.assertEqual((pending.login, accounts.search_count([])), ('invitee@example.com', before + 1))
+        # "_" is a letter of the address, not the wildcard of the search.
+        self.assertTrue(self._invite('old_name@example.com'))
+        self.assertEqual(old.login, 'Old.Name@Example.com')
+
+    def test_an_upper_case_login_is_the_same_account_as_a_member(self):
+        branch = self.env['res.company'].create({'name': 'Invitation branch', 'parent_id': self.company.id})
+        outsider = self._outside_account('Branch.Name@Example.com', company_id=branch.id, company_ids=[Command.set(branch.ids)])
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            outsider, [{'role_id': self.role.id, 'company_id': branch.id}],
+        )
+        refusal = self._assert_account_exists(lambda: self._invite('branch.name@example.com'))
+        self.assertEqual(refusal.details['existing_account']['home_company']['id'], branch.id)
+        self.assertEqual(self.service._liwan_membership_account('branch.name@example.com', self.company), outsider)
+
+    def test_an_upper_case_account_receives_its_reset_link(self):
+        old = self._outside_account('Old.Name@Example.com')
+        for typed in ('old.name@example.com', 'Old.Name@Example.com'):
+            with self.subTest(typed=typed):
+                self.sent.clear()
+                self.public._liwan_request_password_reset(typed)
+                self.assertEqual([token.user_id for token, _raw in self.sent], [old])
+        # The sign-in itself stays exact.
+        Users = self.env['res.users']
+        self.assertEqual(Users.search(Users._get_login_domain('Old.Name@Example.com')), old)
+        self.assertFalse(Users.search(Users._get_login_domain('old.name@example.com')))
+
+    def test_the_exact_login_wins_over_another_case(self):
+        capitals, exact = self._outside_account('Twin@Example.com'), self._outside_account('twin@example.com')
+        self.public._liwan_request_password_reset('twin@example.com')
+        self.assertEqual([token.user_id for token, _raw in self.sent], [exact])
+        find = self.service._liwan_account_of_login
+        self.assertEqual(find(self.env['res.users'], 'Twin@Example.com'), capitals)
+        self.assertEqual(find(self.env['res.users'], 'twin@example.com', other_than=exact.ids), capitals)
+        self.assertFalse(find(self.env['res.users'], 'twin@example.com', other_than=(exact | capitals).ids))
 
     def test_expired_invite_keeps_seat_and_reports_expired(self):
         seats = self._seats()
@@ -393,6 +449,30 @@ class TestAccountInvitations(TransactionCase):
         self._run_postcommit()
         token.invalidate_recordset()
         self.assertEqual(token.delivery, 'failed')
+
+    def test_a_reset_link_goes_to_the_account_address(self):
+        self.patch(type(self.env['liwan.account.mail']), '_liwan_send', self.real_send)
+        self.env['ir.config_parameter'].set_param('web.base.url', 'https://tenant.example.com')
+        self.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@liwanos.com>')
+        captured = []
+        self.patch(
+            type(self.env['ir.mail_server']), 'send_email',
+            lambda server, message, *args, **kwargs: captured.append(message['To']),
+        )
+        for login, email, recipients, delivery in (
+            ('reset.login@example.com', 'contact@example.com', ['reset.login@example.com'], 'sent'),
+            ('reset_login', 'contact@example.com', ['contact@example.com'], 'sent'),
+            ('reset_nowhere', False, [], 'failed'),
+        ):
+            with self.subTest(login=login):
+                captured.clear()
+                user = new_test_user(self.env, login=login, groups='base.group_user')
+                user.email = email
+                self.service._liwan_send_reset_link(user.with_user(self.admin), self._version(user))
+                self._run_postcommit()
+                token = self.env['liwan.account.token'].sudo().search([('user_id', '=', user.id)])
+                token.invalidate_recordset()
+                self.assertEqual((captured, token.delivery), (recipients, delivery))
 
     def test_sent_mail_carries_link_in_both_languages_and_marks_sent(self):
         self.patch(type(self.env['liwan.account.mail']), '_liwan_send', self.real_send)

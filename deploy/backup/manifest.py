@@ -73,7 +73,7 @@ MANIFEST_DEFAULTS = {'cipher': CIPHER, 'consistency': CONSISTENCY_SNAPSHOT}
 
 
 def require_tenant(tenant: str) -> str:
-    require(bool(TENANT_RE.match(tenant)), f'tenant must match {TENANT_RE.pattern}: {tenant!r}')
+    require(bool(TENANT_RE.fullmatch(tenant)), f'tenant must match {TENANT_RE.pattern}: {tenant!r}')
     return tenant
 
 

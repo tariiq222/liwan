@@ -1,0 +1,1 @@
+`mail.message.liwan_notification_kind` gains the selection values `support.approval_settings_changed`, `employee.archived_access_kept` and `support.work_unowned`: no stored row changes and no column changes, so there is no data to carry and no migration script.

@@ -254,6 +254,7 @@ const meetingDetail = {
   meeting_url: 'https://meet.example.test/mtg-001',
   can_edit: true,
   can_manage: true,
+  can_confirm: meeting.state === 'draft',
   secretary: SECRETARY,
   attendees: [PERSON, SECRETARY],
   resolutions: [resolution],

@@ -8,6 +8,10 @@ from .errors import forbidden
 class GatedMixin:
     """Rows of a child model are created, changed and deleted only inside ``gate.opened`` by the methods of this addon."""
 
+    # Without it the instances of a model that uses this class have another layout than those of a model class that extends
+    # the model, and the registry cannot combine the two.
+    __slots__ = ()
+
     @api.model_create_multi
     def create(self, vals_list):
         if not gate.is_open_for_create(self._name):

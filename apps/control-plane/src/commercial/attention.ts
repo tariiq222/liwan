@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 // Renewal dates are calendar dates of the business, so "today" and the renewal instant are read in its zone, never the session's.
 import { ATTENTION_LIMIT, attentionItemSchema, attentionSchema, BUSINESS_TIME_ZONE } from '@liwan/commercial-contracts'
+import { needsSetupSql } from './customers.js'
 import { creditedMinorSql } from './refund-credit.js'
 import { holdsFreeBaseLockSql, owesAtRenewalSql } from './free-base.js'
 import { downComponents } from '../service-health.js'
@@ -26,7 +27,7 @@ const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-D
 
 // The latest unresolved order mirrors the customers list: stalled means failed, or still queued/applying after STALLED_HOURS.
 const subjectsSql = `WITH latest AS (
-  SELECT c.id AS customer_id, c.name, c.tenant_id, c.commercial_setup_required, c.created_at AS customer_created_at,
+  SELECT c.id AS customer_id, c.name, c.tenant_id, ${needsSetupSql('c', 's')} AS needs_setup, c.created_at AS customer_created_at,
     s.id AS subscription_id, s.state, s.renewal_at, s.billing_blocked_at, ${renewalSkipped} AS renewal_skipped, o.fulfillment_state, o.created_at AS order_created_at
   FROM customers c
   LEFT JOIN subscriptions s ON s.customer_id=c.id
@@ -39,7 +40,7 @@ const subjectsSql = `WITH latest AS (
   SELECT * FROM latest WHERE fulfillment_state IN ('failed','needs_intervention')
     OR (fulfillment_state IN ('queued','applying') AND order_created_at < now() - make_interval(hours => $1::int))
 ), setup AS (
-  SELECT * FROM latest WHERE commercial_setup_required OR subscription_id IS NULL
+  SELECT * FROM latest WHERE needs_setup
 ), rejected_refunds AS (
   -- A refund the worker closed as failed. It leaves the list once the invoice's credit covers it, by the same
   -- definition of "credited" the worker uses (any non-void note, any origin): the figure the provider gave when it is
@@ -133,13 +134,14 @@ const subjectsSql = `WITH latest AS (
   ORDER BY op.tenant_id, op.created_at DESC, op.id
 ), failed_jobs AS (
   -- A job on the shared runtime that is stuck (needs_intervention) or was abandoned (failed), until a later job of the workspace verifies.
-  -- An AI balance push that failed is not listed: it blocks nothing and the periodic sweep re-sends it.
+  -- An AI balance push that failed is not listed: it blocks nothing and the periodic sweep re-sends it. Nor is an on-demand backup, which
+  -- its person asks for again, and a backup that verifies says nothing about the job that failed before it.
   SELECT DISTINCT ON (j.control_tenant_id) j.id, j.control_tenant_id AS tenant_id, j.payload->>'operation' AS type,
     COALESCE(e.created_at, j.created_at) AS at, t.name, c.id AS customer_id
   FROM shared_jobs j JOIN tenants t ON t.id=j.control_tenant_id LEFT JOIN customers c ON c.tenant_id=j.control_tenant_id
   LEFT JOIN LATERAL (SELECT created_at FROM shared_job_events WHERE job_id=j.id ORDER BY sequence DESC LIMIT 1) e ON true
-  WHERE j.state IN ('failed','needs_intervention') AND COALESCE(j.payload->'authority'->>'ai_push','') <> 'true'
-    AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified')
+  WHERE j.state IN ('failed','needs_intervention') AND COALESCE(j.payload->'authority'->>'ai_push','') <> 'true' AND j.payload->>'operation' IS DISTINCT FROM 'capture'
+    AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified' AND later.payload->>'operation' IS DISTINCT FROM 'capture')
   ORDER BY j.control_tenant_id, j.created_at DESC, j.id
 ), onboarding_quarantined AS (
   -- A quarantine the readiness recheck wrote on the onboarding row and its tenant, which the verified job's immutable receipt
@@ -161,13 +163,19 @@ const subjectsSql = `WITH latest AS (
   UNION ALL
   -- The first invitation could not even be issued (its outbox row failed for good), so no invitation row exists for the
   -- tenant. Any invitation issued afterwards (a vendor re-issue) clears the item.
-  -- One item per customer, dated by its latest failure, however many issue rows failed.
+  -- One item per customer, dated by its latest failure, however many issue rows failed. The row names the subscription of a
+  -- paid order, or the tenant of a founded workspace, which has no subscription here.
   SELECT * FROM (
-    SELECT DISTINCT ON (c.id) c.id, c.tenant_id, c.name, ob.processed_at FROM commercial_outbox ob
-    JOIN subscriptions s ON s.id::text=ob.payload->>'subscription_id' JOIN customers c ON c.id=s.customer_id
-    WHERE ob.kind='invitation.issue' AND ob.status='failed' AND c.tenant_id IS NOT NULL
+    SELECT DISTINCT ON (c.id) c.id, c.tenant_id, c.name, f.processed_at FROM (
+      SELECT s.customer_id, ob.processed_at FROM commercial_outbox ob JOIN subscriptions s ON s.id::text=ob.payload->>'subscription_id'
+      WHERE ob.kind='invitation.issue' AND ob.status='failed'
+      UNION ALL
+      SELECT owner.id, ob.processed_at FROM commercial_outbox ob JOIN customers owner ON owner.tenant_id::text=ob.payload->>'tenant_id'
+      WHERE ob.kind='invitation.issue' AND ob.status='failed'
+    ) f JOIN customers c ON c.id=f.customer_id
+    WHERE c.tenant_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM admin_invitations i WHERE i.tenant_id=c.tenant_id AND i.admin_login=c.admin_login)
-    ORDER BY c.id, ob.processed_at DESC
+    ORDER BY c.id, f.processed_at DESC
   ) latest_issue_failure
 ), failed_notices AS (
   -- A billing or trial notice that gave up (no recipient, or every retry failed). A later notice of the same kind for the
@@ -294,7 +302,7 @@ const countsSql = `SELECT
      ORDER BY created_at DESC,id DESC LIMIT 1) o ON true
    WHERE o.fulfillment_state IN ('failed','needs_intervention')
      OR (o.fulfillment_state IN ('queued','applying') AND o.created_at < now() - make_interval(hours => $1::int))) AS stalled,
-  (SELECT count(*)::int FROM customers c LEFT JOIN subscriptions s ON s.customer_id=c.id WHERE c.commercial_setup_required OR s.id IS NULL) AS setup_required,
+  (SELECT count(*)::int FROM customers c LEFT JOIN subscriptions s ON s.customer_id=c.id WHERE ${needsSetupSql('c', 's')}) AS setup_required,
   (SELECT count(*)::int FROM (SELECT s.*, ${renewalSkipped} AS renewal_skipped FROM subscriptions s) s WHERE ${renewalDue}) AS renewals`
 
 /** A service that is stale or unavailable, one item each and ahead of everything else: no customer is involved, `name` is the component and `detail` its state. The health table being unreadable lists none: the attention list never fails because of health. */

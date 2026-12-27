@@ -2,6 +2,7 @@
 no docker, git, database or release command runs."""
 from __future__ import annotations
 
+import io
 import json
 import stat
 import tempfile
@@ -48,11 +49,28 @@ class HostReportTest(unittest.TestCase):
     def written(self):
         return json.loads((self.out / 'host-release.host-1.json').read_text())
 
+    def keep_snapshots(self, **changes):
+        """The record a commit writes for a host with no tenant."""
+        write_json(self.state / 'grace.json', {
+            'commit': OLD, 'ref': REF, 'previous': {'commit': NEW, 'version': [1, 0, 5], 'odooCommit': 'e' * 40}, 'previousReleaseEnv': 'X=1\n',
+            'tenants': [], 'snapshots': {'liwan_control': {'oid': 7}}, 'access': {'liwan_control': {'owner': 'o', 'grants': []}},
+            'committedAt': '2026-12-22T08:00:00+00:00', 'expiresAt': '2026-12-23T08:00:00+00:00', **changes})
+
+    def test_a_damaged_grace_record_is_refused_by_name_and_never_written_as_nothing_kept(self):
+        self.serve()
+        self.keep_snapshots()
+        self.assertEqual(self.run_report(), EXIT_OK)
+        before = (self.out / 'host-release.host-1.json').read_bytes()
+        self.keep_snapshots(expiresAt='soon')
+        with mock.patch('sys.stderr', new=io.StringIO()) as errors:
+            self.assertEqual(self.run_report(), EXIT_FAILED)
+        self.assertEqual(errors.getvalue(), 'host_report: grace_record_invalid\n')
+        self.assertEqual((self.out / 'host-release.host-1.json').read_bytes(), before)
+
     def test_the_file_holds_the_contract_shape_and_instants_in_utc(self):
         self.serve()
         write_json(self.state / 'run.json', {'commit': NEW, 'ref': REF, 'phase': 'upgrading', 'updatedAt': '2026-12-22T09:59:00+00:00', 'previous': None})
-        write_json(self.state / 'grace.json', {'commit': OLD, 'previous': {'commit': NEW}, 'snapshots': ['snapshot-name'],
-                                               'committedAt': '2026-12-22T08:00:00+00:00', 'expiresAt': '2026-12-23T08:00:00+00:00'})
+        self.keep_snapshots()
         self.assertEqual(self.run_report(), EXIT_OK)
         report = self.written()
         self.assertEqual(sorted(report), ['contract', 'host_id', 'observed_at', 'order', 'pools'])
@@ -65,17 +83,19 @@ class HostReportTest(unittest.TestCase):
             'grace': {'commit': OLD, 'previous': NEW, 'committedAt': '2026-12-22T08:00:00Z', 'expiresAt': '2026-12-23T08:00:00Z'},
         })
 
-    def test_a_pool_with_no_records_reports_nulls(self):
-        self.assertEqual(self.run_report(), EXIT_OK)
-        self.assertEqual(self.written()['pools']['default'], {'served': None, 'run': None, 'halted': None, 'grace': None})
+    def test_a_state_that_records_nothing_is_refused_by_name_and_never_written_as_nothing_kept(self):
+        with mock.patch('sys.stderr', new=io.StringIO()) as errors:
+            self.assertEqual(self.run_report(), EXIT_FAILED)
+        self.assertEqual(errors.getvalue(), 'host_report: no_release_recorded\n')
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_only_allow_listed_fields_are_written_even_when_the_state_holds_extras_and_free_text(self):
         secret = 'SECRET-FREE-TEXT-/var/lib/liwan/tenant-acme'
         self.serve(note=secret, path=secret)
         write_json(self.state / 'run.json', {'commit': NEW, 'ref': REF, 'phase': 'upgrading', 'updatedAt': '2026-12-22T09:59:00+00:00', 'previous': None, 'tenants': [secret]})
         write_json(self.state / 'halted.json', {'commit': NEW, 'phase': 'upgrading', 'reason': 'Disk full at /srv/tenant acme', 'event': secret, 'at': '2026-12-22T09:00:00+00:00'})
-        write_json(self.state / 'grace.json', {'commit': OLD, 'previous': {'commit': NEW, 'path': secret}, 'snapshots': [secret],
-                                               'committedAt': '2026-12-22T08:00:00+00:00', 'expiresAt': '2026-12-23T08:00:00+00:00'})
+        self.keep_snapshots(previous={'commit': NEW, 'version': [1, 0, 5], 'odooCommit': 'e' * 40, 'path': secret}, note=secret,
+                            access={'liwan_control': {'owner': secret, 'grants': []}})
         self.assertEqual(self.run_report(), EXIT_OK)
         text = (self.out / 'host-release.host-1.json').read_text()
         self.assertNotIn('SECRET', text)
@@ -109,6 +129,7 @@ class HostReportTest(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
     def test_ids_that_only_contain_a_reserved_word_are_accepted(self):
+        self.serve()
         for fine in ('drill-1', 'watch2', 'host-drill'):
             with self.subTest(host_id=fine):
                 self.assertEqual(self.run_report(fine), EXIT_OK)

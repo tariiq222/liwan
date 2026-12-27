@@ -89,7 +89,7 @@ async function disable() {
   <SharedSettingsCard v-if="shown" :id="id" v-bind="state" :message="failure || state.message" :title="t('telephony.hours.title')" :description="t('telephony.hours.hint')" :can-edit="canEdit && !denied && !withdrawn" data-testid="telephony-hours-card" @save="saveHours" @revert="revert" @reload="reload">
     <SharedPageState :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" @retry="settings.refetch">
       <UAlert v-if="withdrawn" color="warning" variant="subtle" icon="i-lucide-info" :description="t('telephony.hours.withdrawnNotice')" data-testid="telephony-hours-withdrawn" />
-      <TelephonyBusinessHoursFields v-model="draft" :extensions="extensionOptions" :queues="queueOptions" :queues-enabled="queuesEnabled" :disabled="locked" />
+      <TelephonyBusinessHoursFields v-model="draft" :extensions="extensionOptions" :queues="queueOptions" :queues-enabled="queuesEnabled" :disabled="locked" :readonly="!canEdit" />
       <template v-if="withdrawn && canEdit">
         <SharedInlineConfirm
           v-if="confirming"

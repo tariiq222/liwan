@@ -11,6 +11,7 @@ from .leave_approval_constants import (
     OFFICERS,
     REJECTING_CONTEXT,
 )
+from .notification_types import FINAL_APPROVAL_KIND, FIRST_APPROVAL_KIND
 
 
 class HrOperationsRequest(models.Model):
@@ -45,7 +46,7 @@ class HrOperationsRequest(models.Model):
     def _operations_prepare_submission(self, process):
         if process.execution_kind != KIND:
             return super()._operations_prepare_submission(process)
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         leave = self._operations_leave(self.hr_leave_id.id)
         if leave.state != 'confirm':
             raise ValidationError(self.env._('Only a pending leave request can be submitted for approval.'))
@@ -60,12 +61,65 @@ class HrOperationsRequest(models.Model):
         if self.process_id.execution_kind != KIND or key not in (APPROVER, OFFICERS):
             return super()._operations_resolve_reviewers(key)
         if key == APPROVER:
-            return self._operations_leave(self.hr_leave_id.id).employee_id.leave_manager_id
+            return self._operations_leave(self.hr_leave_id.id)._liwan_direct_manager()
         return self.env.ref('liwan_hr.group_cap_hr_leave_approve').user_ids
+
+    def _operations_notify_participants(self):
+        # The leave tells its approvers and its employee itself.
+        return self.execution_kind != KIND and super()._operations_notify_participants()
+
+    def _hr_leave_notify_reviewers(self):
+        """Tell the reviewers of the stage now open; an approval that settles the leave is asked for as the final one.
+
+        The last stage asks only those who can settle it. The caller may no longer read the leave: a manager replaced
+        after it was filed still decides the stage that names them.
+        """
+        self.ensure_one()
+        leave = self.env['hr.leave'].browse(self.hr_leave_id.id)
+        stages = self._operations_open_stages()
+        if not leave or not stages:
+            return
+        reviewers = self._hr_leave_live_reviewers(stages[0])
+        last = len(stages) == 1
+        settling = reviewers.filtered(
+            lambda user: (last or self.stage_approval_mode == 'single')
+            and all(user.id in stage['reviewer_ids'] for stage in stages)
+            and leave._liwan_completes_approval(user, self.company_id),
+        )
+        leave._liwan_notify_approvers(FINAL_APPROVAL_KIND, stages[0]['sequence'], settling, self.company_id)
+        if not last:
+            leave._liwan_notify_approvers(FIRST_APPROVAL_KIND, stages[0]['sequence'], reviewers - settling, self.company_id)
+
+    def _hr_leave_live_reviewers(self, stage):
+        """The reviewers a snapshot ``stage`` names who may still decide it: active members who hold its capability.
+
+        Membership comes first: the caller may not read the account of somebody who left the company.
+        """
+        service = self.env['liwan.access.service']
+        members = self.env['res.users'].browse(stage['reviewer_ids']).filtered(
+            lambda user: self.company_id.id in service._liwan_membership_company_ids(user),
+        )
+        return self._operations_eligible_reviewers(members.filtered('active'), stage['capability'])
+
+    def _hr_leave_require_settling_reviewer(self):
+        """Refuse a leave whose last stage names nobody who can settle it: it could only ever be rejected."""
+        reviewers = self.env['res.users'].browse(self.stage_snapshot[-1]['reviewer_ids'])
+        if not any(self.env['hr.leave']._liwan_completes_approval(user, self.company_id) for user in reviewers):
+            raise self.process_id._operations_missing_reviewer(self.review_ids.sorted('sequence')[-1:].definition_id)
+
+    def _decidable_reviews(self):
+        """Leave the last stage to somebody who can settle the leave, when one approval would cover it with earlier ones."""
+        reviews = super()._decidable_reviews()
+        if self.execution_kind != KIND or len(reviews) < 2:
+            return reviews
+        last = self.review_ids.sorted('sequence')[-1:]
+        if last not in reviews or self.env['hr.leave']._liwan_completes_approval(self.env.user, self.company_id):
+            return reviews
+        return reviews - last
 
     def _hr_leave_for_decision(self, *, rejecting=False):
         """The leave, still waiting and unchanged since it was requested, in the decider's identity."""
-        self.env['liwan.entitlement.service'].require('hr.enabled')
+        self.env['liwan.entitlement.service']._liwan_require_leave()
         target = self.target_ref or {}
         env_self = self.with_context(**{REJECTING_CONTEXT: (LEAVE_APPROVAL_TOKEN, self.id)}) if rejecting else self
         leave = env_self._operations_leave(self.hr_leave_id.id)
@@ -79,6 +133,8 @@ class HrOperationsRequest(models.Model):
         if self.execution_kind != KIND:
             return super()._execute_approved()
         leave = self._hr_leave_for_decision()
+        if not leave._liwan_completes_approval(self.env.user, self.company_id):
+            raise AccessError(self.env._('You cannot approve this leave request at its current stage.'))
         leave.action_approve()
         leave._liwan_notify_decision()
         return True
@@ -111,7 +167,23 @@ class HrOperationsRequest(models.Model):
             raise AccessError(self.env._('A leave request cannot be edited.'))
         return super().action_update(revision, name, description)
 
+    def action_submit(self, revision):
+        if self.execution_kind != KIND:
+            return super().action_submit(revision)
+        with self.env.cr.savepoint():
+            super().action_submit(revision)
+            self._hr_leave_require_settling_reviewer()
+        self._hr_leave_notify_reviewers()
+        return self
+
+    def action_approve(self, revision, comment=''):
+        result = super().action_approve(revision, comment)
+        if self.execution_kind == KIND and self.state == 'pending':
+            self._hr_leave_notify_reviewers()
+        return result
+
     def action_return(self, revision, comment):
+        self.env['liwan.access.service']._liwan_require_decider()
         if self.execution_kind == KIND:
             raise AccessError(self.env._('A leave request cannot be returned for editing.'))
         return super().action_return(revision, comment)

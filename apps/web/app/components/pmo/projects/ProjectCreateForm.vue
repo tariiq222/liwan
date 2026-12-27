@@ -2,6 +2,7 @@
 import type { ProjectCreate } from '@liwan/contracts'
 import { useProjectCreateDefaults } from '@/composables/useProjectSettings'
 import { useCreateProject } from '@/composables/useProjects'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import ProjectBasicsFields from './ProjectBasicsFields.vue'
 import type { ProjectBasicsDraft } from '@/utils/projectBasics'
 import ProjectCopyForm from './ProjectCopyForm.vue'
@@ -13,6 +14,7 @@ const emit = defineEmits<{ created: [id: number]; copied: [id: number]; cancel: 
 const { t } = useI18n()
 const route = useRoute()
 const hydrated = useHydrated()
+const { locked: supportLocked } = useApprovalSettingsLock()
 const copyFrom = computed(() => parsePositiveId(route.query.copyFrom))
 const aiDraft = computed(() => hydrated.value && typeof route.query.aiDraft === 'string' ? readAiDraft(route.query.aiDraft) : null)
 const { me } = useMe()
@@ -34,7 +36,7 @@ watch([() => draft.value.date_start, () => draft.value.date_end], () => { if (fi
 watch([defaults, aiDraft], ([value, handoff]) => {
   if (!value) return
   if (!initialized.value) {
-    draft.value.user_id = value.default_manager_id
+    draft.value.user_id = supportLocked.value ? null : value.default_manager_id
     initialized.value = true
     baseline.value = JSON.stringify(draft.value)
   }
@@ -62,7 +64,7 @@ async function submit() {
   error.value = ''
   const nextErrors: { name?: string; user_id?: string; date_end?: string } = {}
   if (!draft.value.name.trim()) nextErrors.name = t('projects.charter.errors.required')
-  if (defaults.value.require_manager_on_create && !draft.value.user_id) nextErrors.user_id = t('projects.create.managerRequired')
+  if (defaults.value.require_manager_on_create && !supportLocked.value && !draft.value.user_id) nextErrors.user_id = t('projects.create.managerRequired')
   if (defaults.value.require_end_date_on_create && !draft.value.date_end) nextErrors.date_end = t('projects.create.endDateRequired')
   else if (draft.value.date_start && !draft.value.date_end) nextErrors.date_end = t('projects.charter.errors.pair')
   fieldErrors.value = nextErrors
@@ -71,7 +73,7 @@ async function submit() {
     focusFirstError(firstInvalid)
     return
   }
-  const body: ProjectCreate = { name: draft.value.name.trim(), description: draft.value.description, user_id: draft.value.user_id, objectives: draft.value.objectives.filter(row => row.goal.trim() || row.metric?.trim() || row.target?.trim()).map(row => ({...row})), success_criteria: draft.value.success_criteria, ...(draft.value.date_start ? {date_start:draft.value.date_start} : {}), ...(draft.value.date_end ? {date_end:draft.value.date_end} : {}) }
+  const body: ProjectCreate = { name: draft.value.name.trim(), description: draft.value.description, ...(supportLocked.value ? {} : { user_id: draft.value.user_id }), objectives: draft.value.objectives.filter(row => row.goal.trim() || row.metric?.trim() || row.target?.trim()).map(row => ({...row})), success_criteria: draft.value.success_criteria, ...(draft.value.date_start ? {date_start:draft.value.date_start} : {}), ...(draft.value.date_end ? {date_end:draft.value.date_end} : {}) }
   try {
     const result = await createProject(body)
     saved.value = true

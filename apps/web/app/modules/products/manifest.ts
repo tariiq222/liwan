@@ -16,6 +16,7 @@ const manifest: AppManifest = {
   nav: [{ to: '/products', labelKey: 'products.title', icon: 'i-lucide-package', shortcut: '', capability: 'products.read' }],
   settings: {
     id: 'products', labelKey: 'products.title', icon: 'i-lucide-package', to: '/settings/apps/products',
+    domain: 'sales-customers', tint: 'blue',
     parts: [
       { id: 'sharing', labelKey: 'products.settings.sharing.title', icon: 'i-lucide-share-2', capability: 'products.settings.manage' },
     ],

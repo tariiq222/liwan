@@ -2,6 +2,7 @@
 import { useQueryClient } from '@tanstack/vue-query'
 import { TelephonySettingsSchema, type TelephonySettings } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { TELEPHONY_SETTINGS_KEY, UNREAD_TELEPHONY_SETTINGS, useTelephonySettingsQuery } from '@/composables/telephony/queuePresentation'
 
@@ -16,6 +17,8 @@ const props = defineProps<{ id: string; canEdit: boolean }>()
 const { t } = useI18n()
 const { $api } = useApi()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+const editable = computed(() => props.canEdit && !supportLocked.value)
 const queryClient = useQueryClient()
 
 const settings = useTelephonySettingsQuery()
@@ -47,7 +50,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<TelephonySettings
   },
 })
 
-const locked = computed(() => !hydrated.value || !props.canEdit || denied.value || state.value.saving || state.value.reloading)
+const locked = computed(() => !hydrated.value || !editable.value || denied.value || state.value.saving || state.value.reloading)
 const cardState = computed(() => ({ ...state.value, message: denied.value ? t('telephony.settings.recordingForbidden') : state.value.message }))
 const policyItems = computed(() => [
   { value: 'always' as const, label: t('telephony.settings.recordingPolicyAlways'), description: t('telephony.settings.recordingPolicyAlwaysHint') },
@@ -60,8 +63,8 @@ const policyItems = computed(() => [
     :id="id"
     v-bind="cardState"
     :title="t('telephony.settings.recording')"
-    :description="t('telephony.settings.recordingHint')"
-    :can-edit="canEdit"
+    :description="supportReason ?? t('telephony.settings.recordingHint')"
+    :can-edit="editable"
     data-testid="telephony-recording-card"
     @save="save"
     @revert="revert"

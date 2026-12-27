@@ -1,7 +1,8 @@
 import { releaseProbeRequest } from '../utils/releaseReadiness'
 import { tenantRequest } from '../utils/tenantRequest'
 import { installReleaseContext } from '../utils/releaseRequest'
-import { isFindWorkspacePage, isProspectLogin, isProspectRequest } from '../utils/prospectHost'
+import { isDemoHostPath, isFindWorkspacePage, isProspectLogin, isProspectRequest } from '../utils/prospectHost'
+import { isDemoHost, isDemoTarget } from '../utils/tenantHostResolver'
 import { createError, getHeader, getRequestURL, sendRedirect } from 'h3'
 
 // Applies to SSR as well as BFF routes; direct network access must still be denied.
@@ -18,6 +19,10 @@ export default defineEventHandler((event) => {
     return
   }
   if (isFindWorkspacePage(pathname)) throw createError({ statusCode: 404 })
-  event.context.tenant = tenantRequest(event)
+  const demoOnly = isDemoHostPath(pathname)
+  if (demoOnly && !isDemoHost(getHeader(event, 'host'))) throw createError({ statusCode: 404 })
+  const tenant = event.context.tenant = tenantRequest(event)
+  // The host's shape is not enough: a dedicated deployment, or a tenant under such a name, is no demo workspace.
+  if (demoOnly && !(tenant && isDemoTarget(tenant))) throw createError({ statusCode: 404 })
   installReleaseContext(event)
 })

@@ -32,7 +32,7 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done })
   return { promise, resolve }
 }
-function runtime(server: boolean, transport: (url: string, options: any) => unknown, cookie = 'scratch-session-a') {
+function runtime(server: boolean, transport: (url: string, options: any) => unknown, cookie = 'scratch-session-a', customerCommercialEnabled: boolean | string = false) {
   const hooks = createHooks()
   const app = {
     payload: Vue.shallowReactive({ data: Vue.shallowReactive({} as Record<string, unknown>), _errors: Vue.shallowReactive({} as Record<string, unknown>), serverRendered: true }),
@@ -54,12 +54,13 @@ function runtime(server: boolean, transport: (url: string, options: any) => unkn
     ...bindings, ...asyncData, $fetch$1: transport, useRequestFetch: () => transport,
     alwaysRunFetchOnKeyChange: false, fetchDefaults: {}, routeTypedFetch: false,
   }, server, 'useFetch')
-  return { ...asyncData, useFetch, app, cookie }
+  return { ...asyncData, useFetch, app, cookie, customerCommercialEnabled }
 }
 function subject(server: boolean) {
   let active!: ReturnType<typeof runtime>
   const useMe = evaluate(readFileSync(resolve(import.meta.dirname, '../useMe.ts'), 'utf8'), {
     computed: Vue.computed, MeSchema, createError, useTenantSections: () => ({ value: {} }),
+    useRuntimeConfig: () => ({ public: { customerCommercialEnabled: active.customerCommercialEnabled } }),
     useRequestHeaders: () => server ? { cookie: active.cookie } : {},
     useNuxtData: (key: string) => active.useNuxtData(key),
     useNuxtApp: () => active.app,
@@ -73,6 +74,27 @@ function subject(server: boolean) {
 }
 
 describe('useMe with installed Nuxt SSR async-data behavior', () => {
+  it('captures each SSR request commercial mode before deferred identity reads and refreshes', async () => {
+    const a = deferred<ReturnType<typeof identity>>()
+    const b = deferred<ReturnType<typeof identity>>()
+    let refreshed = false
+    const api = subject(true)
+    const firstApp = runtime(true, () => refreshed ? identity(7, 3) : a.promise, 'scratch-session-a', 'true')
+    const secondApp = runtime(true, () => b.promise, 'scratch-session-b', false)
+    const first = api.inApp(firstApp, () => api.useMe())
+    const second = api.inApp(secondApp, () => api.useMe())
+    b.resolve(identity(6, 2)); a.resolve(identity(5, 1))
+    await Promise.all([first.ready, second.ready])
+    expect(first.me.value).toMatchObject({ id: 5, company: { id: 1 }, customerCommercialEnabled: true })
+    expect(second.me.value).toMatchObject({ id: 6, company: { id: 2 } })
+    expect(second.me.value.customerCommercialEnabled ?? false).toBe(false)
+    expect(first.me.value).toBe(first.me.value)
+    refreshed = true
+    await api.inApp(firstApp, () => first.refresh())
+    expect(first.me.value).toMatchObject({ id: 7, company: { id: 3 }, customerCommercialEnabled: true })
+    expect(second.me.value).toMatchObject({ id: 6, company: { id: 2 } })
+    expect(second.me.value.customerCommercialEnabled ?? false).toBe(false)
+  })
   it.each([true, false])('keeps unverified failures unknown through actual data/error/status ordering (server=%s)', async server => {
     let failure = false
     const app = runtime(server, () => {

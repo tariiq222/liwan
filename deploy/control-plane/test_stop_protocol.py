@@ -30,6 +30,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+from deploy.utf8_locale import UTF8_ENV, needs_widening_bash  # noqa: E402 (the path is set just above)
 LOCAL = HERE / 'local-process.sh'
 LOCK = HERE / 'process_lock.py'
 
@@ -280,6 +282,22 @@ while :; do /bin/sleep 0.05; done
                     if child is not None and child.poll() is None: child.wait(timeout=5)
                 for reaper in reapers: reaper.join(timeout=5)
                 trace_handle.close()
+
+
+class TrapLocale(unittest.TestCase):
+    @needs_widening_bash
+    def test_a_utf8_locale_does_not_widen_the_handoff_generation_check(self):
+        with tempfile.TemporaryDirectory(prefix='liwan-trap-locale-') as tmp:
+            home = Path(tmp); (home / 'processes').mkdir()
+            (home / 'runtime-trap-cleanup.sh').write_text('echo cleanup-path\n')
+            script = '''set -euo pipefail; HOME_DIR="$1"; DEPLOY="$1"; source "$2"
+generation="$(printf '\\303\\251%031d' 0)"
+echo "$$" > "$HOME_DIR/processes/runtime.pid"; echo "$generation" > "$HOME_DIR/processes/generation"
+echo "$$ $generation" > "$HOME_DIR/processes/stop-handoff"
+control_runtime_trap'''
+            result = subprocess.run(['/bin/bash', '-c', script, 'trap', str(home), str(HERE / 'runtime-trap.sh')],
+                                    env={**os.environ, **UTF8_ENV}, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.stdout, 'cleanup-path\n', result.stderr)
 
 
 if __name__ == '__main__':

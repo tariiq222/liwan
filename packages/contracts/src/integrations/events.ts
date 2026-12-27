@@ -40,8 +40,6 @@ export const EventTypeV1Schema = z.enum([
   'subscription.updated',
   'subscription.ended',
   'finance.invoice.paid',
-  // PROVISIONAL until the demo design pass (DG0) is merged.
-  'crm.lead.created',
 ])
 
 /** `data` of the three `subscription.*` events: the full `SubscriptionSnapshot` of the spec (section 7). */
@@ -56,19 +54,6 @@ export const InvoicePaidEventDataSchema = z.object({
   }).strict()),
 }).strict()
 
-/** PROVISIONAL until DG0 is merged. */
-export const LeadCreatedEventDataSchema = z.object({
-  lead_id: ID,
-  /** The stable code of the lead's stock `utm.source` (`source_id`). */
-  source_code: z.string().min(1).nullable(),
-  contact: z.object({
-    name: z.string().min(1),
-    email: z.string().nullable(),
-    phone: z.string().nullable(),
-    company: z.string().nullable(),
-  }).strict(),
-}).strict()
-
 function eventOf<T extends z.infer<typeof EventTypeV1Schema>, D extends z.ZodType>(type: T, data: D) {
   return IntegrationEventEnvelopeSchema.extend({ type: z.literal(type), data })
 }
@@ -79,7 +64,6 @@ export const EventV1Schema = z.discriminatedUnion('type', [
   eventOf('subscription.updated', SubscriptionEventDataSchema),
   eventOf('subscription.ended', SubscriptionEventDataSchema),
   eventOf('finance.invoice.paid', InvoicePaidEventDataSchema),
-  eventOf('crm.lead.created', LeadCreatedEventDataSchema),
 ])
 
 export interface ParsedSignatureHeader {
@@ -189,7 +173,6 @@ export type IntegrationEventEnvelope = z.infer<typeof IntegrationEventEnvelopeSc
 export type EventTypeV1 = z.infer<typeof EventTypeV1Schema>
 export type SubscriptionEventData = z.infer<typeof SubscriptionEventDataSchema>
 export type InvoicePaidEventData = z.infer<typeof InvoicePaidEventDataSchema>
-export type LeadCreatedEventData = z.infer<typeof LeadCreatedEventDataSchema>
 export type EventV1 = z.infer<typeof EventV1Schema>
 export type IntegrationEndpointState = z.infer<typeof IntegrationEndpointStateSchema>
 export type IntegrationEndpoint = z.infer<typeof IntegrationEndpointSchema>

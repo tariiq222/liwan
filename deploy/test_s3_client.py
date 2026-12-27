@@ -246,6 +246,30 @@ class TestS3StoreOverAnInjectedTransport(unittest.TestCase):
                 store.put_file(key, source)
         self.assertEqual([req.body for req in requests if req.method == 'PUT'], [b'abcd', b'efgh', b'ijk'])
 
+    def test_each_accepted_part_is_reported_once_and_a_refused_one_never(self):
+        for refused, reported in ((None, 3), (2, 1), (1, 0)):
+            progress = []
+
+            def transport(request, refused=refused):
+                query = parse_qs(urlsplit(request.url).query, keep_blank_values=True)
+                if query == {'uploads': ['']}:
+                    return 200, {}, b'<InitiateMultipartUploadResult><UploadId>one</UploadId></InitiateMultipartUploadResult>'
+                if request.method == 'PUT':
+                    return (403 if query['partNumber'] == [str(refused)] else 200), {'etag': '"part"'}, b''
+                return (204, {}, b'') if request.method == 'DELETE' else (200, {}, b'<CompleteMultipartUploadResult/>')
+
+            with self.subTest(refused=refused), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / 'upload'
+                source.write_bytes(b'abcdefghijk')
+                store = s3_client.S3Store(self.credentials, transport=transport, progressed=lambda progress=progress: progress.append(1))
+                with patch.object(s3_client, 'MULTIPART_PART_BYTES', 4):
+                    if refused is None:
+                        store.put_file('tenant/hourly/artifact.tar.enc', source)
+                    else:
+                        with self.assertRaises(s3_client.StorageError):
+                            store.put_file('tenant/hourly/artifact.tar.enc', source)
+                self.assertEqual(len(progress), reported)
+
     def test_embedded_multipart_completion_error_aborts_the_upload(self):
         responses = iter([
             (200, {}, b'<InitiateMultipartUploadResult><UploadId>one</UploadId></InitiateMultipartUploadResult>'),

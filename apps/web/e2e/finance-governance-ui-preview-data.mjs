@@ -57,6 +57,8 @@ const zatcaStatus = {
   backlog: { to_send: 4, retry: 2, rejected: 1, blocked: 0 },
   // The documents a test environment accepted: the environment switch asks the user to acknowledge them.
   test_documents: 3,
+  environment_editable: true,
+  test_documents_allowed: true,
 }
 
 // The e-invoices ZATCA has not accepted, oldest first, one per waiting state; the backlog counts above are the page's headline numbers.

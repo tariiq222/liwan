@@ -3,21 +3,24 @@ import http from 'node:http'
 import { createBodyAdmission, destroyUpstreamWhenCallerCloses, readBodyBytes } from '../../apps/web/server/utils/bufferAdmission.mjs'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { readTenantRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
+import { readTenantRegistry, validateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
-import { isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
+import { isDemoHost, isDemoTarget, isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
 import { orderedReleaseLeases, readReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
-import { readdirSync, existsSync, readFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
-// The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
-// read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
+// The visitor's address. It is trusted because the edge derives it from the connection and writes it on every request (deploy/stack/Caddyfile):
+// a client's own copy is refused there, and here anything but one plain address is. The web server gets it on every hop, to key its budgets
+// and to sign it for the control plane; Odoo gets it on the integration namespace alone, and the common host on the routes that take one.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation and the
-// workspace-deletion steps (the web server signs the address for the control plane), and the payment return (the web server keys its own budget on it).
+/** One plain IP address. Node joins repeated header lines with a comma, so two copies never pass; an IPv6 zone is free text of any length. */
+const isVisitorAddress = value => typeof value === 'string' && isIP(value) !== 0 && !value.includes('%')
 const paymentCallbackApi = '/api/commercial/payment-callback'
-const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
+const demoEnterApi = '/api/commercial/demo/enter'
+const demoQuoteApi = '/api/commercial/demo/quote'
 // The integration namespace (singular; `/api/v1/integrations/` is the session settings API). Its callers are servers and browsers on
 // other origins holding a publishable key: they send `Authorization: Bearer <key>` and no cookie, and the edge sets the visitor address.
 const INTEGRATION_PREFIX = '/api/v1/integration/'
@@ -32,20 +35,31 @@ export function isIntegrationApiRequest(rawUrl) {
 }
 /** Whether a target names the integration namespace once case, percent-encoding, backslashes, repeated slashes and dot segments are
  * resolved. Such a target that is not strictly well-formed is refused, never forwarded with a key. */
-export function resemblesIntegrationApi(rawUrl) {
+export const resemblesIntegrationApi = rawUrl => resolvedPaths(rawUrl).some(path => path.startsWith(INTEGRATION_PREFIX))
+/** The lowercase paths a target may mean to a later hop: as sent and with its dot segments resolved, both decoded and without repeated slashes. */
+function resolvedPaths(rawUrl) {
   let normalised = ''
   try { normalised = new URL(rawUrl, 'http://boundary.invalid').pathname } catch { /* the raw form is still checked below */ }
-  return [rawUrl.split(/[?#]/)[0], normalised].some(path => path.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/\\/g, '/').replace(/\/{2,}/g, '/').toLowerCase().startsWith(INTEGRATION_PREFIX))
+  return [rawUrl.split(/[?#]/)[0], normalised].map(path => path.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\/g, '/').replace(/\/{2,}/g, '/').toLowerCase())
 }
+// The tenant's export file: the one API route a browser reaches on Odoo directly, on its evented port. The file has no size limit, and
+// Nuxt would buffer it while an Odoo HTTP worker is killed at its time limit.
+const exportDownloadTarget = /^\/api\/v1\/admin\/tenant-export\/[1-9][0-9]{0,9}\/download$/
+/** Whether the RAW request target is exactly the export file's route: no query, encoding, dot segment, repeated or trailing slash. */
+export const isExportDownloadRequest = rawUrl => typeof rawUrl === 'string' && exportDownloadTarget.test(rawUrl)
+/** Whether a target names an export file once its aliases are resolved. Unless it is the exact route it is refused, so none reaches an Odoo worker through Nuxt. */
+const resemblesExportDownload = rawUrl => resolvedPaths(rawUrl).some(path => /^\/api\/v1\/admin\/tenant-export\/.*download/s.test(path))
 /** One `Authorization` header (a repeated one is dropped, as its joined value never matches) of the bearer shape an integration key has. */
 export const isIntegrationBearer = req => typeof req.headers.authorization === 'string' && integrationBearer.test(req.headers.authorization) &&
   (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'authorization').length <= 1
-const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0]) || isIntegrationApiRequest(url)
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
+const SIGN_IN_ROUTE = '/web/session/authenticate'
+const SIGN_OUT_ROUTE = '/web/session/destroy'
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
-export const ODOO_SESSION_ROUTES = ['/web/session/authenticate', '/web/session/destroy']
-const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
+export const ODOO_SESSION_ROUTES = [SIGN_IN_ROUTE, SIGN_OUT_ROUTE]
+// `X_Liwan_...` too: a CGI-style reader folds `_` into `-` and would take it for the real header.
+export const forbidden = /^(x-odoo-|x-openerp-|x[-_]liwan[-_]|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
 const browserHeaders = new Set(['x-liwan-csrf'])
 // The UI language the web proxy forwards on its trusted hop; any other value, or any other sender, is refused.
@@ -57,18 +71,36 @@ const EXPECTED_ID_HEADERS = new Set(['x-liwan-expected-user-id', 'x-liwan-expect
 const expectedId = value => typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value) && Number(value) <= Number.MAX_SAFE_INTEGER
 // The browser holds the session and device cookies under the `__Host-` prefix (Secure, Path=/, no Domain), which no
 // sibling or parent domain can set. The hops behind the guard keep Odoo's own names, so the guard is the one place
-// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read.
+// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read. So is a look-alike
+// of either spelling: the cookie parsers of Odoo and Nuxt trim a name (Odoo's a no-break space too) and would read it as the real cookie.
 const HOST_PREFIX = '__Host-'
-const sessionCookieName = 'session_id='
+export const sessionCookieName = 'session_id='
 const deviceCookieName = 'liwan_device='
 const guardedCookie = value => value.startsWith(sessionCookieName) || value.startsWith(deviceCookieName)
-/** The cookies one hop receives: a trusted hop's as they are, a browser's with the prefixed pairs under Odoo's names and no unprefixed one. */
-export function hopCookies(header, internal) {
-  const cookies = (header ?? '').split(';').map(value => value.trim()).filter(Boolean)
-  if (internal) return cookies
-  return cookies.filter(value => !guardedCookie(value))
-    .map(value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length)) ? value.slice(HOST_PREFIX.length) : value)
+const hostCookie = value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length))
+/** Whether a browser's pair may not pass: its name is a guarded one, prefixed or not, once every character outside a plain name is ignored, and is not spelled exactly with the prefix. */
+const plantedCookie = value => {
+  const canonical = `${value.split('=')[0].replace(/[^\w-]/g, '')}=`
+  return !hostCookie(value) && (guardedCookie(canonical) || hostCookie(canonical))
 }
+// Before a name only the separator's blanks go: `trim()` would also drop a no-break space there and make the name an exact `__Host-` one.
+const trimPair = value => value.replace(/^[ \t]+/, '').trimEnd()
+/** The cookies one hop receives: a trusted hop's as they are, a browser's with the exact prefixed pairs under Odoo's names and no planted one. */
+export function hopCookies(header, internal) {
+  const cookies = (header ?? '').split(';').map(trimPair).filter(Boolean)
+  if (internal) return cookies
+  return cookies.filter(value => !plantedCookie(value))
+    .map(value => hostCookie(value) ? value.slice(HOST_PREFIX.length) : value)
+}
+/** The session pairs among one hop's cookies. More than one is ambiguous: neither guard picks between them. */
+export const sessionPairs = cookies => cookies.filter(value => value.startsWith(sessionCookieName))
+/** The device pair among one hop's cookies, or null unless there is exactly one and it is well formed. */
+export function devicePair(cookies) {
+  const devices = cookies.filter(value => value.startsWith(deviceCookieName))
+  return devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length)) ? devices[0] : null
+}
+/** The cookie header of a hop to Odoo: the session and device pairs alone. Odoo's parser reads a quoted value across `;`, so any other pair could hide them. */
+export const odooCookieHeader = (session, device) => [session, device].filter(Boolean).join('; ')
 /** One Set-Cookie of a guarded name as a browser must hold it: the `__Host-` name with the attributes that prefix
  * requires and the lifetime the cookie came with. Any other cookie passes unchanged. */
 export function hostPrefixedCookie(cookie) {
@@ -77,7 +109,12 @@ export function hostPrefixedCookie(cookie) {
   const lifetime = attributes.filter(part => /^(?:max-age|expires)=/i.test(part))
   return [`${HOST_PREFIX}${first}`, 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', ...lifetime].join('; ')
 }
-const sessionCookie = (prefix, value) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${value ? 3600 : 0}`
+// How long a sealed session and its cookie live. A demo workspace lasts one day and its visitor enters it once, by a one-time link.
+const SESSION_TTL = 3600
+const DEMO_SESSION_TTL = 86400
+const sessionTtl = tenant => isDemoTarget(tenant) ? DEMO_SESSION_TTL : SESSION_TTL
+const sessionCookie = (prefix, value, maxAge) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
+const clearedSessionCookie = prefix => sessionCookie(prefix, '', 0)
 const deviceToken = /^[A-Za-z0-9_-]{20,256}$/
 const deviceMaxAge = 30 * 24 * 60 * 60
 const selectors = /^(db|database|session_id|sid)$/i
@@ -86,9 +123,13 @@ const integrationHookPath = /^\/api\/v1\/public\/integrations\/hooks\/[a-z][a-z0
 // Separate hop pools avoid a public BFF request deadlocking its internal continuation.
 const acquireExternalBody = createBodyAdmission('session')
 const acquireInternalBody = createBodyAdmission('session')
+// Demo calls are anonymous and their relay may last half a minute: a queue of their own bounds them and never holds a credit a sign-in waits for.
+const acquireDemoBody = createBodyAdmission('session')
 const publicAuthBodyLimits = { '/api/auth/login': 64 * 1024 }
 // Every other public auth body is a code, a channel or a device name (MAX_PUBLIC_MFA_BODY in the BFF).
 const PUBLIC_AUTH_BODY_LIMIT = 1024
+// Every demo call a visitor makes before or without a session, on the common host and inside a demo workspace: the largest valid form is above 4 KiB.
+const DEMO_BODY_LIMIT = 8192
 // How often an open websocket's tenant, session and release route are checked again.
 const SOCKET_RECHECK_MS = 30_000
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -106,21 +147,21 @@ export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() 
   return {
     seal(sid, tenant) {
       if (!/^[a-zA-Z0-9_-]{1,256}$/.test(sid)) throw Error('invalid_sid')
-      const payload = Buffer.from(JSON.stringify([1, activeKid, tenant.tenantId, tenant.registryRevision, now() + 3600, sid])).toString('base64url')
+      const payload = Buffer.from(JSON.stringify([1, activeKid, tenant.tenantId, tenant.registryRevision, now() + sessionTtl(tenant), sid])).toString('base64url')
       return `${payload}.${mac(payload, activeKid)}`
     },
     open(value, tenant) {
       if (typeof value !== 'string' || value.length > 2048 || !/^[\w-]+\.[\w-]+$/.test(value)) throw Error('invalid_session')
       const [payload, sig] = value.split('.')
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString())
-      if (!Array.isArray(data) || data.length !== 6 || data[0] !== 1 || !Object.hasOwn(keys, data[1]) || !equal(sig, mac(payload, data[1])) || data[2] !== tenant.tenantId || data[3] !== tenant.registryRevision || !Number.isSafeInteger(data[4]) || data[4] <= now() || data[4] > now() + 3600 || !/^[a-zA-Z0-9_-]{1,256}$/.test(data[5])) throw Error('invalid_session')
+      if (!Array.isArray(data) || data.length !== 6 || data[0] !== 1 || !Object.hasOwn(keys, data[1]) || !equal(sig, mac(payload, data[1])) || data[2] !== tenant.tenantId || data[3] !== tenant.registryRevision || !Number.isSafeInteger(data[4]) || data[4] <= now() || data[4] > now() + sessionTtl(tenant) || !/^[a-zA-Z0-9_-]{1,256}$/.test(data[5])) throw Error('invalid_session')
       return data[5]
     },
   }
 }
 /**
  * The prospect origin belongs to no tenant. Only the listed public flows and built assets reach Nuxt.
- * Caddy sets the visitor address on the routes that need it, from the socket peer. The guard is on the private network.
+ * Of the visitor address the edge sets on every request, only the routes that take one see it. The guard is on the private network.
  */
 // "Find my workspace" (the page, the common host's /login that leads to it, its relay, which needs the visitor address, and the
 // widget settings the page reads, which need none).
@@ -128,12 +169,17 @@ const findWorkspaceApi = '/api/invitations/find-workspace'
 const humanCheckApi = '/api/commercial/public/human-check'
 // The marketing site's contact form (CORS preflight included); the form needs the visitor address like find-workspace.
 const publicContactApi = '/api/commercial/public/contact'
+// The marketing site's demo form (CORS preflights included), addressed like the contact form. Its `status` call names the demo session it
+// asks about in a field called `session_id`, the one selector name any body may carry, there alone.
+const publicDemoApi = /^\/api\/commercial\/demo\/(?:start|resend|verify|status)$/
+const demoStatusApi = '/api/commercial/demo/status'
 const prospectRoutes = [
   [/^\/(?:payment-done|find-workspace|login)\/?$/, ['GET', 'HEAD']],
   [/^\/api\/invitations\/find-workspace$/, ['POST']],
   [/^\/api\/commercial\/public\/human-check$/, ['POST']],
   [/^\/api\/commercial\/payment-callback$/, ['GET', 'POST']],
   [/^\/api\/commercial\/public\/contact$/, ['POST', 'OPTIONS']],
+  [publicDemoApi, ['POST', 'OPTIONS']],
   [/^\/_nuxt\/[A-Za-z0-9._\-/]+$/, ['GET', 'HEAD']],
   [/^\/(?:fonts\/[A-Za-z0-9-]+\.woff2|favicon\.(?:ico|svg)|email\/(?:mark|sadu-tile)\.png)$/, ['GET', 'HEAD']],
   [/^\/_i18n\/[a-f0-9]{8,64}\/(?:ar|en)\/messages\.json$/, ['GET', 'HEAD']],
@@ -146,23 +192,23 @@ export function prospectPlan(req, prospectHost, token) {
   const method = req.method ?? 'GET'
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
-  const contact = url.pathname === publicContactApi
-  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (contact && method === 'POST')
+  const demo = publicDemoApi.test(url.pathname)
+  // A site form's preflight takes no address, its POST does.
+  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || ((demo || url.pathname === publicContactApi) && method === 'POST')
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) {
     if (!forbidden.test(key)) continue
     // Forwarding headers are dropped silently (owner decision 2026-12-08: TLS-inspection proxies add them).
     if (forwardingHeader.test(key)) { delete headers[key]; continue }
-    // Any other routing header the edge did not set for this route is a forgery: refused.
-    // The contact form's preflight needs no address: one that arrives with it is dropped with the rest.
-    if (!browserHeaders.has(key) && !((addressed || contact) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    // The visitor address is dropped here and set again below on the routes that take one. Any other routing header is a forgery: refused.
+    if (!browserHeaders.has(key) && key !== CLIENT_ADDRESS_HEADER) throw Error('forbidden_header')
     delete headers[key]
   }
-  if (url.pathname === humanCheckApi && url.search) throw Error('forbidden_route')
+  if ((demo || url.pathname === humanCheckApi) && url.search) throw Error('forbidden_route')
   if (addressed) {
     const ip = req.headers[CLIENT_ADDRESS_HEADER]
     // The payment return names its attempt in the query; the other addressed routes take none.
-    if ((url.search && url.pathname !== paymentCallbackApi) || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
+    if ((url.search && url.pathname !== paymentCallbackApi) || !isVisitorAddress(ip)) throw Error('forbidden_route')
     headers[CLIENT_ADDRESS_HEADER] = ip
   }
   delete headers.authorization
@@ -182,39 +228,155 @@ export function prospectPlan(req, prospectHost, token) {
  *   filestore also present in the tenant registry): `restore_registry_unavailable`, denied like any boundary refusal.
  * It is read per request, with no cache, so a republished file is seen by the next request.
  */
-function readRestoreTargets(restoreRegistryPath, mainTargets, host) {
-  if (!restoreRegistryPath || !isRestoreHost(host)) return []
+function readRestoreTargets(restoreRegistryPath, mainTargets) {
+  return readSideTargets(restoreRegistryPath, target => isRestoreHost(target.host), () => mainTargets, 'restore_registry_unavailable')
+}
+/**
+ * Demo workspaces live in a third file (`LIWAN_DEMO_REGISTRY_PATH`, written by the control plane's demo worker), under the restore
+ * registry's rules: only a demo host (`demo-<12 hex>.<domain>`) that the tenant registry does not name reads it, an absent file means no
+ * demos, and anything else that is wrong with it, a target that is not one demo identity or that clashes with a tenant or a restore target
+ * included, is `demo_registry_unavailable` for demo hosts alone.
+ */
+function readDemoTargets(demoRegistryPath, restoreRegistryPath, mainTargets) {
+  return readSideTargets(demoRegistryPath, isDemoTarget, () => [...mainTargets, ...readRestoreTargets(restoreRegistryPath, mainTargets)], 'demo_registry_unavailable')
+}
+// Far above any real side registry; a larger file is refused before a byte of it is read.
+const SIDE_REGISTRY_LIMIT = 1 << 20
+/**
+ * A side registry read like `readTenantRegistry` (the `.pending` barrier before and after, the same validation), from a directory the
+ * control plane's worker may write. The read is synchronous and every tenant shares this process, so what is opened is checked first:
+ * `O_NONBLOCK` keeps a FIFO from blocking the open, and only a regular file under the limit, never a link, is read, up to its size.
+ */
+function readSideRegistry(path) {
+  const requirePublished = () => {
+    if (lstatSync(`${path}.pending`, { throwIfNoEntry: false })) throw Error('side_registry_pending')
+  }
+  requirePublished()
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+  let raw
   try {
-    const { targets } = readTenantRegistry(restoreRegistryPath)
-    const clashes = target => ['host', 'tenantId', 'database', 'filestore'].some(key => mainTargets.some(main => main[key] === target[key]))
-    if (targets.some(target => !isRestoreHost(target.host) || clashes(target))) throw Error('restore_registry_invalid')
+    const info = fstatSync(file)
+    if (!info.isFile() || info.size > SIDE_REGISTRY_LIMIT) throw Error('side_registry_invalid')
+    raw = Buffer.alloc(info.size)
+    let filled = 0
+    for (let read = -1; read !== 0 && filled < raw.length; filled += read) read = readSync(file, raw, filled, raw.length - filled, null)
+  } finally { closeSync(file) }
+  const registry = validateRegistry(JSON.parse(raw.toString('utf8')))
+  requirePublished()
+  return registry
+}
+/** The targets of an optional registry file: none when no path is set or the file is absent. `others` is read only when there is a target to compare. */
+function readSideTargets(path, belongs, others, unavailable) {
+  if (!path) return []
+  try {
+    const { targets } = readSideRegistry(path)
+    const taken = targets.length ? others() : []
+    const clashes = target => ['host', 'tenantId', 'database', 'filestore'].some(key => taken.some(other => other[key] === target[key]))
+    if (targets.some(target => !belongs(target) || clashes(target))) throw Error('side_registry_invalid')
     return targets
   } catch (error) {
     if (error.code === 'ENOENT') return []
-    throw Error('restore_registry_unavailable')
+    throw Error(unavailable)
   }
 }
-/** The tenant registry plus, for a restore host, the restore registry: one resolution over both, globally unique. */
-export function readRegistries({ registryPath, restoreRegistryPath }, host) {
+/** The tenant registry plus, for a restore or a demo host, that host's own registry: one resolution over both, globally unique.
+ * `expiredDemo`: a demo host that no enabled demo target serves, read from a demo registry that is usable or absent. */
+export function readRegistries({ registryPath, restoreRegistryPath, demoRegistryPath }, host) {
   const registry = readTenantRegistry(registryPath)
   // Stock Odoo's filestore directory is named after its database.
   if (registry.targets.some(t => t.database !== t.filestore)) throw Error('filestore_binding_invalid')
-  const restoreTargets = readRestoreTargets(restoreRegistryPath, registry.targets, host)
+  const restoreTargets = isRestoreHost(host) ? readRestoreTargets(restoreRegistryPath, registry.targets) : []
+  const isNamed = targets => targets.some(target => target.host === host.toLowerCase())
+  const demoHost = isDemoHost(host) && !isNamed(registry.targets)
+  const demoTargets = demoHost ? readDemoTargets(demoRegistryPath, restoreRegistryPath, registry.targets) : []
+  const sideTargets = [...restoreTargets, ...demoTargets]
   return {
-    registry: restoreTargets.length ? { ...registry, targets: [...registry.targets, ...restoreTargets] } : registry,
+    registry: sideTargets.length ? { ...registry, targets: [...registry.targets, ...sideTargets] } : registry,
     restoreTenantIds: new Set(restoreTargets.map(t => t.tenantId)),
+    expiredDemo: demoHost && !isNamed(demoTargets.filter(target => target.enabled)),
   }
 }
 /** Pipe an upstream reply to the caller, releasing the lease before the last byte: a caller that saw the response
- * complete never finds its request still running in the maintenance status. `release` is absent without release routing. */
-export function pipeReplyReleasingLease(reply, res, release) {
-  if (!release) { reply.pipe(res); return }
-  reply.pipe(res, { end: false })
-  reply.once('end', async () => { try { await release() } finally { res.end() } })
+ * complete never finds its request still running in the maintenance status. `release` is absent without release routing.
+ * A reply that breaks off cuts the caller's connection too: a truncated body must never look complete or leave the caller waiting. */
+export async function pipeReplyReleasingLease(reply, res, release) {
+  let whole = true
+  try { await pipeline(reply, res, { end: false }) } catch { whole = false; res.destroy() }
+  try { await release?.() } finally { if (whole) res.end() }
 }
+// Export downloads at once: per guard process and per tenant. One more is refused, never queued.
+const DOWNLOADS_PER_GUARD = 4
+const DOWNLOADS_PER_TENANT = 2
+const DOWNLOAD_RETRY_SECONDS = 60
+// A download has no total deadline: it ends when neither side made progress for this long, or when a recheck finds its tenant no longer served.
+// The kernel takes the next bytes only when a good part of its send buffer (up to 4 MiB) has left, so a slow line moves in steps minutes apart.
+const DOWNLOAD_IDLE_MS = 300_000
+const DOWNLOAD_RECHECK_MS = 30_000
+// Every refusal of a download is the guard's own; whatever else Odoo answers becomes the 502.
+const DOWNLOAD_REFUSALS = {
+  401: { code: 'unauthorized', message: 'Sign in again to download the export.' },
+  403: { code: 'forbidden', message: 'The download is not allowed.' },
+  404: { code: 'not_found', message: 'The export file is not available.' },
+  412: { code: 'precondition_failed', message: 'The export file changed. Start the download again.' },
+  416: { code: 'range_not_satisfiable', message: 'The requested range is outside the export file.' },
+  429: { code: 'rate_limited', message: 'Too many downloads are running. Try again in a minute.' },
+  502: { code: 'export_download_unavailable', message: 'The export file could not be served.' },
+}
+function refuseDownload(res, status, contentRange) {
+  const statusCode = Object.hasOwn(DOWNLOAD_REFUSALS, status) ? status : 502
+  res.writeHead(statusCode, {
+    'content-type': 'application/json', 'cache-control': 'no-store',
+    ...(statusCode === 429 ? { 'retry-after': String(DOWNLOAD_RETRY_SECONDS) } : {}),
+    ...(statusCode === 416 && contentRange ? { 'content-range': contentRange } : {}),
+  })
+  res.end(JSON.stringify(DOWNLOAD_REFUSALS[statusCode]))
+}
+/** The export downloads of one guard process, on both edges. The returned function serves one admitted request: `target` is Odoo's evented
+ * port, `replyHeaders` maps Odoo's headers for a browser and `stillServed` tells whether the tenant is still served as it was at admission. */
+export function createExportDownloads({ idleMs = DOWNLOAD_IDLE_MS, recheckMs = DOWNLOAD_RECHECK_MS } = {}) {
+  let active = 0
+  const held = new Map()
+  /** The one-shot release of a slot, or null when the guard or the tenant has none left. */
+  const takeSlot = tenantId => {
+    const own = held.get(tenantId) ?? 0
+    if (active >= DOWNLOADS_PER_GUARD || own >= DOWNLOADS_PER_TENANT) return null
+    active++; held.set(tenantId, own + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true; active--
+      if (held.get(tenantId) > 1) held.set(tenantId, held.get(tenantId) - 1); else held.delete(tenantId)
+    }
+  }
+  return (req, res, { tenantId, signedIn, target, headers, closeLease, replyHeaders, stillServed }) => {
+    if (!signedIn) { refuseDownload(res, 401); return }
+    const releaseSlot = takeSlot(tenantId)
+    if (!releaseSlot) { refuseDownload(res, 429); return }
+    // The slot is free before the caller sees the end, so the page's GET never meets the slot of its own HEAD.
+    const refuse = (status, contentRange) => { releaseSlot(); refuseDownload(res, status, contentRange) }
+    const upstream = http.request({ hostname: target.hostname, port: target.port, method: req.method, path: req.url, headers }, reply => {
+      if (![200, 206, 304].includes(reply.statusCode)) { refuse(reply.statusCode, reply.headers['content-range']); upstream.destroy(); return }
+      const file = reply.statusCode === 304 ? {} : { 'x-accel-buffering': 'no' }
+      res.writeHead(reply.statusCode, { ...replyHeaders(reply.headers), ...file })
+      pipeReplyReleasingLease(reply, res, () => { releaseSlot(); return closeLease?.() })
+    })
+    // Destroying the response takes the upstream with it; before the headers the upstream goes first and the caller gets the 502.
+    const cut = () => { if (res.headersSent) res.destroy(); else upstream.destroy() }
+    // The caller's socket is the one measure of both sides: a byte from Odoo is written to it, and Node also sees its pending write shrink
+    // while Odoo waits for the caller to read. A stall right after a partly sent write is cut one period later.
+    res.setTimeout(idleMs, cut)
+    const recheck = setInterval(() => { if (!stillServed()) cut() }, recheckMs)
+    res.once('close', () => { clearInterval(recheck); releaseSlot() })
+    upstream.on('error', () => { if (!res.headersSent) refuse(502) })
+    destroyUpstreamWhenCallerCloses(res, upstream, false)
+    upstream.end()
+  }
+}
+/** A GET or HEAD never carries a body on these edges: only the bodies of other methods are inspected. */
+export const carriesBody = req => req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== 0)
 /** The one explicit list of requests that reach Odoo, shared by the shared and the dedicated edge: the company favicon, an employee avatar,
- * the company logo, the bus socket, the two session routes and the API on the trusted hop. Any other Odoo prefix throws (a 403 at the caller);
- * a malformed image or logo request throws too. Returns whether the request goes to Odoo; false means Nuxt. */
+ * the company logo, the export file, the bus socket, the two session routes and the API on the trusted hop. Any other Odoo prefix throws (a 403 at the caller);
+ * a malformed image, logo or export file request throws too. Returns whether the request goes to Odoo; false means Nuxt. */
 export function admitOdooRoute(req, url, internal) {
   const favicon = /^\/web\/image\/res\.company\/[1-9][0-9]{0,9}\/logo\/32x32$/.test(url.pathname)
   const avatar = /^\/web\/image\/hr\.employee\/[1-9][0-9]{0,9}\/avatar_128$/.test(url.pathname)
@@ -233,28 +395,33 @@ export function admitOdooRoute(req, url, internal) {
         !/^[1-9][0-9]{0,9}$/.test(url.searchParams.get('company') ?? '') ||
         !/^[a-f0-9]{12}$/.test(url.searchParams.get('v') ?? '')) throw Error('forbidden_logo_query')
   }
+  const download = isExportDownloadRequest(req.url)
+  if (!download && resemblesExportDownload(req.url)) throw Error('forbidden_route')
+  // A browser's own request only: the web server has no use for the file, and another site's link must not start a download.
+  if (download && (internal || !['GET', 'HEAD'].includes(req.method ?? 'GET') || carriesBody(req) || ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']))) throw Error('forbidden_route')
   // Company ids are scoped to the resolved database, never interpreted as tenant ids.
   // An explicit route allowlist excludes database manager, generic RPC and vendor console.
-  const odoo = favicon || avatar || logo || (internal && url.pathname.startsWith('/api/v1/')) || url.pathname === '/websocket' || (internal && ODOO_SESSION_ROUTES.includes(url.pathname))
+  const odoo = favicon || avatar || logo || download || (internal && url.pathname.startsWith('/api/v1/')) || url.pathname === '/websocket' || (internal && ODOO_SESSION_ROUTES.includes(url.pathname))
   if (!odoo && /^(\/web(?:\/|$)|\/odoo|\/jsonrpc|\/xmlrpc|\/json\/|\/report|\/bus|\/mail|\/discuss|\/website|\/base_setup)/.test(url.pathname)) throw Error('forbidden_route')
   return odoo
 }
 export function requestPlan(req, registry, token, codec) {
   const host = req.headers.host
-  const tenant = resolveTenantHost(host, registry.targets)
+  const tenant = { ...resolveTenantHost(host, registry.targets), host }
+  const demo = isDemoTarget(tenant)
   const internal = equal(req.headers['x-liwan-proxy-token'], token)
   if (!token || token.length < 32) throw Error('invalid_proxy_token')
   for (const name of Object.keys(req.headers)) {
     // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
     if (forwardingHeader.test(name)) continue
-    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && clientAddressRoute(req.url) && isIP(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
+    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && isVisitorAddress(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
   }
   if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
   if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
   const integration = isIntegrationApiRequest(req.url)
   if (!integration && resemblesIntegrationApi(req.url)) throw Error('invalid_path')
   // The edge always sets the visitor address on this namespace; a request without one lost it to a Connection-header nomination, so it is refused. The trusted hop's is optional.
-  if (integration && !internal && !isIP(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
+  if (integration && !internal && !isVisitorAddress(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
   const url = new URL(req.url, 'http://boundary.invalid')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   if (url.pathname === '/websocket') {
@@ -277,7 +444,7 @@ export function requestPlan(req, registry, token, codec) {
   if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
   // The namespace never takes a cookie: a stale session cookie on it neither throws nor reaches a hop.
   const cookies = integration ? [] : hopCookies(headers.cookie, internal)
-  const sessions = cookies.filter(v => v.startsWith(sessionCookieName))
+  const sessions = sessionPairs(cookies)
   let rawSid = null
   let clearSession = false
   if (sessions.length) {
@@ -289,7 +456,8 @@ export function requestPlan(req, registry, token, codec) {
       const method = req.method ?? 'GET'
       const recovery = !internal && !odoo && req.url.split('?')[0] === url.pathname && !req.url.includes('#') && (
         (url.pathname === '/login' && ['GET', 'HEAD'].includes(method)) ||
-        (['/api/auth/login', '/api/auth/logout'].includes(url.pathname) && method === 'POST')
+        (['/api/auth/login', '/api/auth/logout'].includes(url.pathname) && method === 'POST') ||
+        (demo && ((url.pathname === '/demo/enter' && ['GET', 'HEAD'].includes(method)) || (url.pathname === demoEnterApi && method === 'POST')))
       )
       if (!recovery) throw error
       clearSession = true
@@ -305,13 +473,12 @@ export function requestPlan(req, registry, token, codec) {
   const verifyPath = internal ? '/api/v1/auth/verify' : '/api/auth/verify'
   const readDevice = exact && ((method === 'POST' && url.pathname === devicePath)
     || (method === 'DELETE' && url.pathname === forgetPath))
-  const writeDevice = exact && method === 'POST' && [devicePath, verifyPath].includes(url.pathname)
-  const devices = cookies.filter(value => value.startsWith(deviceCookieName))
-  const device = readDevice && devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length))
-    ? devices[0] : null
+  // The one-time link into a demo workspace signs in on both hops at once, so its answer carries the device cookie too.
+  const writeDevice = exact && method === 'POST' && ([devicePath, verifyPath].includes(url.pathname) || (demo && !internal && url.pathname === demoEnterApi))
+  const device = readDevice ? devicePair(cookies) : null
   // Keep the signed envelope on the Nuxt hop; unwrap ONLY at the Odoo hop.
   if (odoo) {
-    headers.cookie = [rawSid && `${sessionCookieName}${rawSid}`, device].filter(Boolean).join('; ')
+    headers.cookie = odooCookieHeader(rawSid && `${sessionCookieName}${rawSid}`, device)
   } else {
     headers.cookie = cookies.filter(value =>
       !(clearSession && value.startsWith(sessionCookieName)) && (device || !value.startsWith(deviceCookieName))).join('; ')
@@ -319,35 +486,42 @@ export function requestPlan(req, registry, token, codec) {
   }
   if (integration) delete headers.cookie
   headers.host = odoo ? tenant.database : host
-  if ((!odoo || integration) && clientAddressRoute(req.url) && isIP(req.headers[CLIENT_ADDRESS_HEADER])) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
+  // Validated above. Of the hops to Odoo only the integration namespace reads it, for its per-client limit.
+  if ((!odoo || integration) && req.headers[CLIENT_ADDRESS_HEADER] !== undefined) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
   if (!odoo) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
   }
-  return { tenant, internal, odoo, websocket, headers, path: url.pathname + url.search, clearSession, writeDevice }
+  const signedIn = Boolean(rawSid)
+  // Odoo answers any request with a session of its own, an anonymous one too. Only a request that already held a session, or the
+  // trusted hop's sign-in on its exact target, gets it sealed: an anonymous visitor cannot collect envelopes.
+  const sealSession = signedIn || (internal && method === 'POST' && req.url === SIGN_IN_ROUTE)
+  const signOut = odoo && url.pathname === SIGN_OUT_ROUTE
+  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn, sealSession, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice }
 }
-/** The Set-Cookie list of one reply: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
-function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = false, internal = false } = {}) {
+/** The Set-Cookie list of the reply to one planned request: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
+function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice, sealSession, signOut }) {
   const prefix = internal ? '' : HOST_PREFIX
-  const deviceCount = (cookies ?? []).filter(cookie => cookie.startsWith(deviceCookieName)).length
-  return (cookies ?? []).map(cookie => {
+  const deviceCount = cookies.filter(cookie => cookie.startsWith(deviceCookieName)).length
+  return cookies.map(cookie => {
     const first = cookie.split(';')[0]
     if (first.startsWith(deviceCookieName)) {
       if (!writeDevice || deviceCount !== 1) return null
       const token = first.slice(deviceCookieName.length)
       const deletion = !token && /;\s*max-age=0(?:;|$)/i.test(cookie)
       if (!deletion && !deviceToken.test(token)) return null
-      return `${prefix}${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : deviceMaxAge}`
+      return `${prefix}${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : isDemoTarget(tenant) ? DEMO_SESSION_TTL : deviceMaxAge}`
     }
     const session = first.startsWith(sessionCookieName)
     if (!odoo && !session) return cookie
     if (!session) return null // no unreviewed Odoo cookie scope
     const value = first.slice(sessionCookieName.length)
-    if (!value || /max-age=0(?:;|$)/i.test(cookie)) return sessionCookie(prefix, '')
-    if (odoo) return sessionCookie(prefix, codec.seal(value, tenant))
+    // Sign-out answers with a fresh anonymous session: the caller only loses the one it had.
+    if (signOut || !value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
+    if (odoo) return sealSession ? sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant)) : null
     // The web server relays the envelope this guard sealed on its Odoo hop; anything else it sets under that name is not a session.
     try { codec.open(value, tenant) } catch { return null }
-    return sessionCookie(prefix, value)
+    return sessionCookie(prefix, value, sessionTtl(tenant))
   }).filter(Boolean)
 }
 // One audit line per refused request: reason code, method, path and tenant host only.
@@ -381,26 +555,44 @@ export function refusalResponse(error) {
   }
   return { statusCode: 403, contentType: 'text/plain; charset=utf-8', body: 'tenant_boundary_rejected' }
 }
-export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl = odooUrl, restoreOdooUrl = '', restoreWsUrl = restoreOdooUrl, releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS }) {
+/** Where a visitor of an ended demo is sent, exactly as configured; '' keeps the ordinary refusal. An unusable value is reported once
+ * and ignored: it must not stop the guard for every tenant. */
+function expiredDemoLocation(value) {
+  if (!value) return ''
+  if (/^https:\/\/[\x21-\x7e]+$/.test(value) && URL.canParse(value)) return value
+  console.error(JSON.stringify({ event: 'demo_expired_url_invalid', reason: 'LIWAN_DEMO_EXPIRED_URL must be an absolute https URL' }))
+  return ''
+}
+/** A browser's own visit: not a forwarded hop and not an upgrade. */
+const isPlainVisit = req => ['GET', 'HEAD'].includes(req.method ?? 'GET') && req.headers['x-liwan-proxy-token'] === undefined && req.headers.upgrade === undefined
+export function createGuard({ registryPath, restoreRegistryPath = '', demoRegistryPath = '', demoExpiredUrl = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl, restoreOdooUrl = '', restoreWsUrl = '', releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS, exportDownload = {} }) {
   if (releaseAssetsDir !== undefined) {
     if (!releaseRoutesDir) throw Error('release_assets_require_routes')
     validateAssetStore(releaseAssetsDir)
   }
   const codec = sessionCodec(keys, activeKid)
+  // The bus and the export download need Odoo's evented port. No fallback to the worker port: a long download would be killed there with its worker.
+  if (!wsUrl) throw Error("evented_upstream_required: set LIWAN_GUARD_WS_URL to Odoo's evented port, not its HTTP worker port")
   const upstreams = [odooUrl, webUrl, wsUrl].map(v => new URL(v))
   // Restored databases live in the restore Postgres, so a restore host is served by restore-odoo, never by the tenant Odoo.
   if (restoreRegistryPath && !restoreOdooUrl) throw Error('restore_upstream_required')
+  if (restoreRegistryPath && !restoreWsUrl) throw Error("evented_upstream_required: set LIWAN_GUARD_RESTORE_WS_URL to restore-odoo's evented port, not its HTTP worker port")
   const restoreUpstreams = restoreRegistryPath ? [restoreOdooUrl, webUrl, restoreWsUrl].map(v => new URL(v)) : upstreams
   if ([...upstreams, ...restoreUpstreams].some(u => u.protocol !== 'http:' || u.username || u.password)) throw Error('private_http_upstreams_required')
+  const expiredLocation = expiredDemoLocation(demoExpiredUrl)
+  const registryPaths = { registryPath, restoreRegistryPath, demoRegistryPath }
   const createReleaseLease = orderedReleaseLeases()
+  const serveExportDownload = createExportDownloads(exportDownload)
   const plan = async req => {
     const prospect = prospectPlan(req, prospectHost, proxyToken)
     if (prospect) return prospect
-    const { registry, restoreTenantIds } = readRegistries({ registryPath, restoreRegistryPath }, req.headers.host)
+    const { registry, restoreTenantIds, expiredDemo } = readRegistries(registryPaths, req.headers.host)
+    if (expiredDemo && expiredLocation && isPlainVisit(req)) return { redirect: expiredLocation }
     const p = requestPlan(req, registry, proxyToken, codec)
     p.restore = restoreTenantIds.has(p.tenant.tenantId)
-    // A restore target has no release route; with release routing on it is refused rather than leased.
+    // Neither a restore target nor a demo has a release route; with release routing on it is refused rather than leased.
     if (p.restore && releaseRoutesDir) throw Error('restore_release_routes_unsupported')
+    if (p.demo && releaseRoutesDir) throw Error('demo_release_routes_unsupported')
     if (!releaseRoutesDir) return p
     if (p.internal && p.path === '/_liwan/release-status') return { ...p, status: true }
     const pinHeaders = ['x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence']
@@ -415,27 +607,33 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     }
     return { ...p, release: lease.context, closeLease: lease.release }
   }
+  /** A reply's headers with its cookies as the caller must hold them. */
+  const browserReplyHeaders = (headers, p) => headers['set-cookie']
+    ? { ...headers, 'set-cookie': cookiesForBrowser(headers['set-cookie'], codec, p) } : { ...headers }
   const refuse = (req, res, error) => {
     auditRefusal(req, error)
     const refusal = refusalResponse(error)
     res.writeHead(refusal.statusCode, { 'content-type': refusal.contentType })
     res.end(refusal.body)
   }
-  // An open socket keeps what admitted it: the same tenant binding, a session envelope that still opens and, with
-  // release routing, the route generation its lease names (a barrier or a new generation ends it, so a migration never waits on a socket).
-  const socketStillAllowed = (req, p) => {
+  // A long-lived stream keeps what admitted it: the same tenant binding and, with release routing, the route generation its
+  // lease names (a barrier or a new generation ends it, so a migration never waits on a socket or a download).
+  const stillAdmitted = (req, p, resolveCurrent) => {
     try {
-      const { registry } = readRegistries({ registryPath, restoreRegistryPath }, req.headers.host)
-      const current = requestPlan(req, registry, proxyToken, codec).tenant
+      const current = resolveCurrent(readRegistries(registryPaths, req.headers.host).registry)
       if (current.tenantId !== p.tenant.tenantId || current.registryRevision !== p.tenant.registryRevision) return false
       if (!p.release) return true
       const route = readReleaseRoute(releaseRoutesDir, p.tenant.tenantId)
       return route.poolId === p.release.poolId && route.routeRevision === p.release.routeRevision && route.fence === p.release.fence
     } catch { return false }
   }
+  // An open socket also needs a session envelope that still opens. A download does not: the envelope lives an hour and the file may take longer.
+  const socketStillAllowed = (req, p) => stillAdmitted(req, p, registry => requestPlan(req, registry, proxyToken, codec).tenant)
+  const downloadStillServed = (req, p) => stillAdmitted(req, p, registry => resolveTenantHost(req.headers.host, registry.targets))
   const server = http.createServer(async (req, res) => {
     let p
     try { p = await plan(req) } catch (error) { refuse(req, res, error); return }
+    if (p.redirect) { res.writeHead(302, { location: p.redirect, 'cache-control': 'no-store' }); res.end(); return }
     // The bus is served by the upgrade handler only; a request that did not upgrade never reaches Odoo.
     if (p.websocket) { p.closeLease?.(); refuse(req, res, Error('forbidden_websocket')); return }
     if (p.status) {
@@ -460,16 +658,25 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
       if (req.headers['if-none-match'] === asset.headers.etag) { res.writeHead(304, asset.headers); res.end(); return }
       res.writeHead(200, asset.headers); res.end(req.method === 'HEAD' ? undefined : asset.body); return
     }
+    if (p.download) {
+      serveExportDownload(req, res, {
+        tenantId: p.tenant.tenantId, signedIn: p.signedIn, headers: p.headers, closeLease: p.closeLease,
+        target: p.release ? new URL(p.release.wsUrl) : (p.restore ? restoreUpstreams : upstreams)[2],
+        replyHeaders: headers => browserReplyHeaders(headers, p), stillServed: () => downloadStillServed(req, p),
+      })
+      return
+    }
     // Auth DB is injected by our BFF, never accepted from public clients.
     let body
     let releaseBody = () => {}
     // H3/radix accepts one trailing slash on these BFF routes. Bound the same aliases.
     const publicPath = p.path.split('?')[0].replace(/\/$/, '')
-    const publicBodyLimit = p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined
+    const demoCall = p.prospect ? publicDemoApi.test(publicPath) : p.demo && [demoEnterApi, demoQuoteApi].includes(publicPath)
+    const publicBodyLimit = p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined : demoCall ? DEMO_BODY_LIMIT
       : publicAuthBodyLimits[publicPath] ?? (publicPath.startsWith('/api/auth/') ? PUBLIC_AUTH_BODY_LIMIT : undefined)
     if ((p.odoo || publicBodyLimit !== undefined || p.path.startsWith('/api/auth/')) && !['GET', 'HEAD'].includes(req.method)) {
       try {
-        releaseBody = await (p.internal ? acquireInternalBody : acquireExternalBody)(req, res)
+        releaseBody = await (p.internal ? acquireInternalBody : demoCall ? acquireDemoBody : acquireExternalBody)(req, res)
         body = await readBodyBytes(req, res, publicBodyLimit ?? 16 * 1024 * 1024)
         // Provider callbacks (Twilio) post signed form bodies: inspect the keys, forward the raw bytes.
         const hookPath = p.path.split('?')[0]
@@ -480,10 +687,12 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
         } else if (body.length) {
           if (!String(req.headers['content-type']).startsWith('application/json')) throw Error()
           const json = JSON.parse(body.toString())
+          const namesDemoSession = p.prospect && publicPath === demoStatusApi
           const inspect = (value, path = '') => {
             if (!value || typeof value !== 'object') return
             for (const [key, val] of Object.entries(value)) {
-              if (selectors.test(key) && !(p.internal && p.path === '/web/session/authenticate' && path === 'params' && key === 'db' && val === p.tenant.database)) throw Error()
+              const allowed = (namesDemoSession && value === json && key === 'session_id') || (p.internal && p.path === SIGN_IN_ROUTE && path === 'params' && key === 'db' && val === p.tenant.database)
+              if (selectors.test(key) && !allowed) throw Error()
               inspect(val, path ? `${path}.${key}` : key)
             }
           }
@@ -503,25 +712,23 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     }
     const target = p.release ? new URL(p.odoo ? p.release.odooUrl : p.release.webUrl) : (p.restore ? restoreUpstreams : upstreams)[p.odoo ? 0 : 1]
     const upstream = http.request({ hostname: target.hostname, port: target.port, path: p.path, method: req.method, headers: p.headers }, reply => {
-      const headers = { ...reply.headers }
+      const headers = browserReplyHeaders(reply.headers, p)
       // A browser document from Nuxt gets the shared edge's security headers; Odoo's JSON,
       // reports and downloads do not, exactly as on the dedicated edge (issue #480).
       if (!p.odoo) applyDocumentHeaders(headers, p.path)
-      if (headers['set-cookie']) {
-        headers['set-cookie'] = cookiesForBrowser(headers['set-cookie'], codec, p.tenant, p)
-      }
       if (p.clearSession) {
         headers['cache-control'] = 'no-store'
         // A successful login may already replace the rejected cookie; never delete its replacement.
         if (!(headers['set-cookie'] ?? []).some(cookie => cookie.startsWith(HOST_PREFIX + sessionCookieName))) {
-          headers['set-cookie'] = [...(headers['set-cookie'] ?? []), sessionCookie(HOST_PREFIX, '')]
+          headers['set-cookie'] = [...(headers['set-cookie'] ?? []), clearedSessionCookie(HOST_PREFIX)]
         }
       }
       res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.closeLease)
     })
     // Keep credit through actual continuation settlement, even when an internal caller closes.
     upstream.once('close', releaseBody)
-    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
+    // After the headers a failure also breaks the reply, and its pipe cuts the caller.
+    upstream.on('error', () => { if (!res.headersSent) { res.writeHead(502); res.end() } })
     // Nuxt can reject an API upload before its body ends, and a hung target must not pin a body credit.
     destroyUpstreamWhenCallerCloses(res, upstream, p.internal)
     if (body) upstream.end(body); else req.pipe(upstream)
@@ -536,7 +743,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     upstream.on('upgrade', (reply, remote, remoteHead) => {
       // The browser left during the Odoo handshake: there is no peer to pair this socket with.
       if (socket.destroyed || socket.readableEnded) { remote.destroy(); return }
-      const headers = { ...reply.headers }; headers['set-cookie'] = cookiesForBrowser(headers['set-cookie'], codec, p.tenant)
+      const headers = browserReplyHeaders(reply.headers, p)
       socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(headers).flatMap(([k,v]) => (Array.isArray(v) ? v : [v]).map(x => `${k}: ${x}\r\n`)).join('')}\r\n`)
       if (remoteHead.length) socket.write(remoteHead)
       if (head.length) remote.write(head)

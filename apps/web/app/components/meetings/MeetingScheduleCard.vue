@@ -2,6 +2,7 @@
 import type { MeetingSettings } from '@liwan/contracts'
 import { MEETING_REFERENCE_PREFIX_PATTERN } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSaveMeetingSettings } from '@/composables/useMeetingSettings'
 
 // The company's meetings settings as two cards: who may schedule, and the reminder window with the first segment of a
@@ -10,6 +11,8 @@ import { useSaveMeetingSettings } from '@/composables/useMeetingSettings'
 const props = defineProps<{ settings: MeetingSettings; canEdit: boolean; reloadSettings: () => Promise<MeetingSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
+const scheduleEditable = computed(() => props.canEdit && !supportLocked.value)
 const { mutateAsync: saveSettings } = useSaveMeetingSettings()
 
 type ScheduleDraft = { schedule_policy: MeetingSettings['values']['schedule_policy'] }
@@ -45,7 +48,7 @@ const reminderError = computed(() => reminderInvalid.value ? t('meetingsSettings
 const prefixError = computed(() => prefixInvalid.value ? t('meetingsSettings.reminders.prefixInvalid') : undefined)
 
 async function submitSchedule() {
-  if (!hydrated.value || !props.canEdit) return
+  if (!hydrated.value || !scheduleEditable.value) return
   await schedule.save()
 }
 async function submitReminders() {
@@ -55,9 +58,9 @@ async function submitReminders() {
 </script>
 
 <template>
-  <SharedSettingsCard id="meetings-schedule" v-bind="schedule.state.value" :title="t('meetingsSettings.schedule.title')" :description="t('meetingsSettings.schedule.hint')" :can-edit="canEdit" data-testid="meetings-schedule" @save="submitSchedule" @revert="schedule.revert" @reload="schedule.reload">
+  <SharedSettingsCard id="meetings-schedule" v-bind="schedule.state.value" :title="t('meetingsSettings.schedule.title')" :description="supportReason ?? t('meetingsSettings.schedule.hint')" :can-edit="scheduleEditable" data-testid="meetings-schedule" @save="submitSchedule" @revert="schedule.revert" @reload="schedule.reload">
     <SharedSettingRow stacked :label="t('meetingsSettings.schedule.label')" name="schedule_policy">
-      <SharedOptionCards v-model="schedule.draft.value.schedule_policy" :options="items" :label="t('meetingsSettings.schedule.label')" :disabled="locked(schedule)" data-testid="meetings-schedule-policy" />
+      <SharedOptionCards v-model="schedule.draft.value.schedule_policy" :options="items" :label="t('meetingsSettings.schedule.label')" :disabled="locked(schedule) || supportLocked" data-testid="meetings-schedule-policy" />
     </SharedSettingRow>
   </SharedSettingsCard>
   <SharedSettingsCard id="meetings-reminders" v-bind="reminders.state.value" :title="t('meetingsSettings.reminders.title')" :description="t('meetingsSettings.reminders.hint')" :can-edit="canEdit" @save="submitReminders" @revert="reminders.revert" @reload="reminders.reload">

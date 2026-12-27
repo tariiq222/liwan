@@ -4,12 +4,13 @@ import { Pool } from 'pg'
 import { createRelease } from '../../commercial/catalog-releases.js'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
+import { grantPermanentEntitlement } from '../../entitlements/manual.js'
 import { switchSource } from '../../entitlements/source.js'
 import { recordPaidInvoice } from '../credits.js'
 import { bindSubscription, handOver } from '../handover.js'
 import type { BillingSourceContext } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
-import { MAPPING, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 const entitlement = { modules: ['liwan_core'], features: { 'tasks.enabled': true }, digest: '2'.repeat(64), compiler_version: 1 }
@@ -22,7 +23,7 @@ suite('billing source: handing a workspace over', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source handover tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source handover tests' }, NO_PRODUCTS)
   })
   afterAll(async () => { await pool.end() })
 
@@ -88,6 +89,21 @@ suite('billing source: handing a workspace over', () => {
       expect(await renewal(w.subscription)).not.toBeNull()
       expect((await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].control_tenant_id).toBeNull()
     }
+  })
+
+  it('refuses a running trial, and takes the workspace once a manual grant ended the trial', async () => {
+    const w = await billingWorkspace(), id = await stored()
+    await pool.query("UPDATE subscriptions SET state='trialing',trial_ends_at=now()+interval '5 days',revision=revision+1 WHERE id=$1", [w.subscription])
+    const trial = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [w.subscription])).rows[0]
+    await expect(hand(w.tenant, id)).rejects.toThrow('billing_source_handover_subscription_not_settled')
+    expect((await pool.query('SELECT * FROM subscriptions WHERE id=$1', [w.subscription])).rows[0]).toEqual(trial)
+    expect(await source(w.tenant)).toBe('billing')
+    await grantPermanentEntitlement(pool, { tenantId: w.tenant, apps: 'all', replaces: 'billing', actor: 'tester', reason: 'handover test', dryRun: false })
+    await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1", [w.tenant])
+    await hand(w.tenant, id)
+    expect(await source(w.tenant)).toBe('billing_source')
+    expect((await pool.query('SELECT from_source,to_source FROM entitlement_source_switches WHERE control_tenant_id=$1 ORDER BY created_at', [w.tenant])).rows)
+      .toEqual([{ from_source: 'billing', to_source: 'manual' }, { from_source: 'manual', to_source: 'billing_source' }])
   })
 
   it('refuses a missing, ended or already bound subscription and an unknown tenant', async () => {

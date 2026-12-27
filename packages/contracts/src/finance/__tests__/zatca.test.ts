@@ -31,13 +31,15 @@ const STATUS = {
   backlog: BACKLOG,
   overdue_reporting: 2,
   test_documents: 4,
+  environment_editable: true,
+  test_documents_allowed: false,
 }
 
 describe('finance ZATCA contracts', () => {
   it('accepts the status with its backlog counts and refuses a missing, negative or stray count', () => {
     expect(FinanceZatcaStatusSchema.parse(STATUS)).toEqual(STATUS)
     expect(FinanceZatcaBacklogSchema.parse(BACKLOG)).toEqual(BACKLOG)
-    const { backlog: _backlog, ...withoutBacklog } = STATUS
+    const { environment_editable: _editable, test_documents_allowed: _allowed, backlog: _backlog, ...withoutBacklog } = STATUS
     expect(() => FinanceZatcaStatusSchema.parse(withoutBacklog)).toThrow()
     expect(() => FinanceZatcaBacklogSchema.parse({ ...BACKLOG, retry: -1 })).toThrow()
     expect(() => FinanceZatcaBacklogSchema.parse({ ...BACKLOG, sent: 1 })).toThrow()
@@ -50,7 +52,7 @@ describe('finance ZATCA contracts', () => {
       expect(FinanceZatcaStatusSchema.parse(status)).toEqual(status)
     }
     expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: true })).toThrow()
-    const { backlog: _backlog, overdue_reporting: _overdue, test_documents: _test, ...readiness } = STATUS
+    const { environment_editable: _editable, test_documents_allowed: _allowed, backlog: _backlog, overdue_reporting: _overdue, test_documents: _test, ...readiness } = STATUS
     expect(FinanceZatcaReadinessSchema.parse(readiness)).toEqual(readiness)
   })
 
@@ -147,7 +149,7 @@ describe('finance ZATCA contracts', () => {
 
   it('names the stable ZATCA error codes', () => {
     expect(FinanceZatcaErrorCodeSchema.options).toContain('zatca_unavailable')
-    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid', 'zatca_test_documents_not_acknowledged', 'zatca_test_document']))
+    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid', 'zatca_test_documents_not_acknowledged', 'zatca_test_document', 'zatca_environment_is_set_on_the_root']))
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_production_not_released')).toThrow()
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_made_up')).toThrow()
   })

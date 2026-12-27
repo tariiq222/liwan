@@ -21,7 +21,7 @@ DEPARTURE = date(2026, 11, 30)
 PUT_COMPENSATION = {
     'basic_wage': 10000, 'housing_allowance': 2500, 'transport_allowance': 1000, 'other_allowance': 0,
     'iban': None, 'bank_id': None, 'gosi_number': None, 'gosi_registration_date': '2024-01-01',
-    'relationship_type': 'employee', 'statutory_benefits_apply': True,
+    'relationship_type': 'employee', 'statutory_benefits_apply': True, 'revision': 0,
 }
 
 
@@ -111,7 +111,9 @@ class TestPayrollUniqueRace(PayrollCase):
         events = self._events()
         with patch.object(type(Settlement), '_liwan_current', lambda records, employee: records.browse()), \
                 mute_logger('odoo.sql_db'):
-            res = self.api('PUT', f'{EOS}/{self.leaver.id}/settlement', json={'case': 'termination', 'open_deductions': 0})
+            res = self.api('PUT', f'{EOS}/{self.leaver.id}/settlement', json={
+                'case': 'termination', 'open_deductions': 0, 'revision': 0,
+            })
         self._assert_conflict(res)
         read = self.api('GET', f'{EOS}/{self.leaver.id}/settlement')
         self.assertEqual(read.status_code, 200, read.text)

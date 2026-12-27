@@ -20,13 +20,13 @@ const item = (id: number, minutes: number, over: Record<string, unknown> = {}) =
 suite('billing source pull pass', () => {
   const pool = new Pool({ connectionString: url })
   const apply = vi.mocked(applySnapshot)
-  const state = async () => (await pool.query(`SELECT cursor_updated_at, last_success_started_at, last_success_at, last_attempt_at, consecutive_failures, last_error FROM billing_source_pull_state`)).rows[0]
+  const state = async () => (await pool.query(`SELECT cursor_at, last_success_started_at, last_success_at, last_attempt_at, consecutive_failures, last_error FROM billing_source_pull_state WHERE feed='subscriptions'`)).rows[0]
   const issues = async () => (await pool.query('SELECT kind, subject, detail FROM billing_source_issues WHERE resolved_at IS NULL ORDER BY kind, subject')).rows
 
   beforeAll(async () => { await migrate(pool) })
   beforeEach(async () => {
     await pool.query('TRUNCATE billing_source_issues, billing_source_subscriptions CASCADE')
-    await pool.query('UPDATE billing_source_pull_state SET cursor_updated_at=NULL, last_success_started_at=NULL, last_success_at=NULL, last_attempt_at=NULL, consecutive_failures=0, last_error=NULL')
+    await pool.query('UPDATE billing_source_pull_state SET cursor_at=NULL, last_success_started_at=NULL, last_success_at=NULL, last_attempt_at=NULL, consecutive_failures=0, last_error=NULL')
     apply.mockReset().mockResolvedValue('stored')
   })
   afterAll(async () => { await pool.end() })
@@ -39,7 +39,7 @@ suite('billing source pull pass', () => {
     expect(client.pullPage).toHaveBeenCalledWith({ updatedSince: '1970-01-01T00:00:00.000Z', afterId: 0, limit: PULL_PAGE_SIZE })
     expect(apply.mock.calls.map(call => [call[1].id, call[2]])).toEqual([[1, 'pull'], [2, 'pull']])
     const done = await state()
-    expect(done).toMatchObject({ cursor_updated_at: at(2), consecutive_failures: 0, last_error: null })
+    expect(done).toMatchObject({ cursor_at: at(2), consecutive_failures: 0, last_error: null })
     expect(done.last_success_started_at).toEqual(done.last_attempt_at)
     expect(done.last_success_at.getTime()).toBeGreaterThanOrEqual(done.last_success_started_at.getTime())
     expect(await lastPullSuccessStartedAt(pool)).toEqual(done.last_success_started_at)
@@ -52,7 +52,7 @@ suite('billing source pull pass', () => {
     client.pullPage.mockResolvedValueOnce({ items: [], total: 0 })
     await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })
     expect(client.pullPage.mock.calls[1]![0]).toEqual({ updatedSince: at(20), afterId: 0, limit: PULL_PAGE_SIZE })
-    expect((await state()).cursor_updated_at).toBe(at(30))
+    expect((await state()).cursor_at).toBe(at(30))
   })
 
   it('pages by keyset from the last row of a full page until a short page', async () => {
@@ -62,7 +62,7 @@ suite('billing source pull pass', () => {
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })).toMatchObject({ state: 'ok', items: PULL_PAGE_SIZE + 1 })
     expect(client.pullPage).toHaveBeenCalledTimes(2)
     expect(client.pullPage.mock.calls[1]![0]).toEqual({ updatedSince: at(4), afterId: PULL_PAGE_SIZE, limit: PULL_PAGE_SIZE })
-    expect((await state()).cursor_updated_at).toBe(at(5))
+    expect((await state()).cursor_at).toBe(at(5))
   })
 
   it('moves neither the cursor nor the watermark when the instance fails, and counts the failure with its class', async () => {
@@ -74,7 +74,7 @@ suite('billing source pull pass', () => {
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })).toEqual({ state: 'failed', errorClass: 'http_500', consecutiveFailures: 1 })
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })).toMatchObject({ consecutiveFailures: 2 })
     const failed = await state()
-    expect(failed).toMatchObject({ cursor_updated_at: good.cursor_updated_at, consecutive_failures: 2, last_error: 'http_500' })
+    expect(failed).toMatchObject({ cursor_at: good.cursor_at, consecutive_failures: 2, last_error: 'http_500' })
     expect(failed.last_success_started_at).toEqual(good.last_success_started_at)
     expect(failed.last_success_at).toEqual(good.last_success_at)
     client.pullPage.mockResolvedValue({ items: [], total: 0 })
@@ -87,7 +87,7 @@ suite('billing source pull pass', () => {
     client.pullPage.mockResolvedValue({ items: [item(1, 1), item(2, 2, { unknown_key: true }), item(3, 3)], total: 3 })
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })).toEqual({ state: 'failed', errorClass: 'item_invalid', consecutiveFailures: 1 })
     expect(apply.mock.calls.map(call => call[1].id)).toEqual([1, 3])
-    expect(await state()).toMatchObject({ cursor_updated_at: null, last_success_started_at: null, last_error: 'item_invalid' })
+    expect(await state()).toMatchObject({ cursor_at: null, last_success_started_at: null, last_error: 'item_invalid' })
     expect(await issues()).toEqual([{ kind: 'pull_item_invalid', subject: 'pull', detail: { count: 1 } }])
     client.pullPage.mockResolvedValue({ items: [item(1, 1), item(3, 3)], total: 2 })
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })).toMatchObject({ state: 'ok' })
@@ -102,7 +102,7 @@ suite('billing source pull pass', () => {
     const log = vi.fn()
     expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS, log })).toEqual({ state: 'failed', errorClass: 'apply_failed', consecutiveFailures: 1 })
     expect(apply).toHaveBeenCalledTimes(3)
-    expect(await state()).toMatchObject({ cursor_updated_at: null, last_success_started_at: null, last_error: 'apply_failed' })
+    expect(await state()).toMatchObject({ cursor_at: null, last_success_started_at: null, last_error: 'apply_failed' })
     expect(JSON.stringify(log.mock.calls)).not.toContain('secret-payload')
   })
 

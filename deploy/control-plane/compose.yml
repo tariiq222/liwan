@@ -14,6 +14,8 @@ services:
       - "127.0.0.1:55432:5432"
     volumes:
       - control_db_data:/var/lib/postgresql/data
+    # The log keeps the error line and no value of the statement (deploy/OPERATIONS.md, "What the database log keeps").
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U liwan_control -d liwan_control"]
       interval: 5s

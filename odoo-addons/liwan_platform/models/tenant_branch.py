@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, models
 
-from .read_only_guard import SETTLE_MARKER
+from .read_only_guard import SETTLE_MARKER, settle_write
 
 
 class LiwanTenantBranch(models.Model):
@@ -9,6 +9,8 @@ class LiwanTenantBranch(models.Model):
     _description = 'LiwanOS tenant commercial branch'
     _liwan_scope = 'company'
     _check_company_auto = True
+    # Which branch keeps a full seat decides who may write in it. Creating a branch is administration, not this.
+    _liwan_account_fields = frozenset({'read_only', 'seat_choice', 'restore_priority'})
 
     branch_uid = fields.Char(required=True, index=True)
     company_id = fields.Many2one(
@@ -38,6 +40,10 @@ class LiwanTenantBranch(models.Model):
     _restore_priority_positive = models.Constraint(
         'CHECK(restore_priority >= 0)', 'liwan branch restore priority cannot be negative',
     )
+
+    def _liwan_concerns_other_account(self, changes):
+        # The settle moves branches between full and read-only for the tenant, whoever's request made it run.
+        return not settle_write(self.env, self._name, set(changes)) and super()._liwan_concerns_other_account(changes)
 
     def write(self, vals):
         result = super().write(vals)

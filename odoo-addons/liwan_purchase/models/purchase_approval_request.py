@@ -175,6 +175,7 @@ class PurchaseOperationsRequest(models.Model):
         return super().action_update(revision, name, description)
 
     def action_return(self, revision, comment):
+        self.env['liwan.access.service']._liwan_require_decider()
         if self.execution_kind == KIND:
             raise AccessError(self.env._('A purchase order approval request cannot be returned for editing.'))
         return super().action_return(revision, comment)
@@ -184,10 +185,12 @@ class PurchaseOperationsRequest(models.Model):
         return super().action_submit(revision)
 
     def action_approve(self, revision, comment=''):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._purchase_require_token(self.env._('Decide a purchase order approval from the order.'))
         return super().action_approve(revision, comment)
 
     def action_reject(self, revision, comment):
+        self.env['liwan.access.service']._liwan_require_decider()
         self._purchase_require_token(self.env._('Decide a purchase order approval from the order.'))
         return super().action_reject(revision, comment)
 

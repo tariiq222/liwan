@@ -15,21 +15,30 @@ REQUIRED_TEXT = ('owner', 'capability', 'feature_key', 'description_ar', 'descri
 # Platform constant, the outbound data policy (spec 2026-11-04 §6.12): these fields never reach any model provider,
 # whoever's provider or key it is and whatever an application declares. A result_summary path with one of these segments
 # is refused when the registry loads; phase 5 refuses them as indexable sources too. The groups follow the PDPL sensitive
-# categories, then the identifiers the owner blocked (identity, bank, compensation); mobile and email stay blocked here and
-# the Nuxt content scan tokenizes whatever free text still carries.
+# categories, then official ID documents, then the identifiers the owner blocked (identity, bank, compensation), then private
+# contact data, free text and file content. Mobile and email stay blocked here and the Nuxt content scan tokenizes whatever
+# free text still carries.
 SENSITIVE_FIELDS = frozenset({
     # health
     'health', 'medical', 'medical_notes', 'diagnosis', 'disease', 'illness', 'sick', 'sick_leave', 'disability',
-    'blood_type', 'pregnancy', 'medication', 'allergies', 'insurance_class',
+    'blood_type', 'pregnancy', 'medication', 'allergies', 'insurance_class', 'treatment', 'treatments', 'therapy',
+    'mental_health', 'psychiatric',
+    # clinical records and patient identity
+    'complaint', 'complaints', 'symptoms', 'vitals', 'prescription', 'prescriptions', 'treatment_plan', 'treatment_plans',
+    'lab_result', 'lab_results', 'risk_level', 'safety_plan', 'therapy_notes', 'report_body', 'medical_report',
+    'medical_reports', 'identity_number', 'l10n_sa_edi_additional_identification_number',
     # biometric and genetic
     'biometric', 'fingerprint', 'face_image', 'face_template', 'genetic', 'dna',
     # credit
     # (an accounting line's debit/credit amount is not credit data and stays allowed)
     'credit_score', 'credit_history', 'credit_rating', 'credit_limit', 'debt', 'loan', 'loans',
-    # religion or belief, ethnic origin, unknown parentage
-    'religion', 'belief', 'sect', 'ethnicity', 'ethnic_origin', 'race', 'tribe', 'parentage',
+    # religious, intellectual or political belief, ethnic origin, unknown parentage
+    'religion', 'belief', 'sect', 'political', 'political_view', 'political_opinion', 'political_affiliation', 'ideology',
+    'ethnicity', 'ethnic_origin', 'race', 'tribe', 'parentage',
     # security and criminal
     'criminal', 'criminal_record', 'conviction', 'convictions', 'police_record', 'security_check',
+    # official ID documents and their copies
+    'passport', 'passport_copy', 'id_card', 'id_copy', 'id_document', 'iqama_copy', 'national_id_copy', 'residence_permit',
     # identity numbers
     'identification_id', 'ssnid', 'passport_id', 'iqama', 'iqama_number', 'national_id', 'permit_no', 'visa_no',
     'border_number',
@@ -37,8 +46,12 @@ SENSITIVE_FIELDS = frozenset({
     'iban', 'acc_number', 'bank_account', 'bank_account_id', 'bank_ids', 'partner_bank_id',
     # compensation
     'wage', 'salary', 'payslip', 'payslips', 'gosi', 'allowance', 'allowances', 'net_wage', 'gross_wage', 'compensation',
-    # private contact data and free notes
-    'private_phone', 'private_email', 'private_street', 'phone', 'mobile', 'email', 'notes', 'memo',
+    # private contact data
+    'private_phone', 'private_email', 'private_street', 'phone', 'mobile', 'email',
+    # free text (``description`` stays allowed: it is scanned as prose)
+    'notes', 'memo', 'note', 'reason', 'comment', 'comments', 'body', 'remarks',
+    # file content
+    'attachment', 'attachments', 'datas', 'image', 'image_1920', 'avatar', 'file', 'file_data', 'file_content', 'raw',
 })
 # Shared input schemas for the applications' tools.
 PAGE_SCHEMA = {'type': 'integer', 'minimum': 1, 'maximum': 50}
@@ -86,14 +99,17 @@ def clip_text(text, limit=PREVIEW_TEXT_LIMIT):
     return f'{ISOLATE_START}{visible}{ISOLATE_END}'
 
 
-def read_tool(owner, feature_key, name, capability, description, path, properties, query, summary):
+def read_tool(owner, feature_key, name, capability, description, path, properties, query, summary, required=()):
     """The descriptor of a read tool over one GET route: ``description`` is ``(arabic, english)``, ``query`` maps the
-    route's query parameters to inputs (``$name``) or constants."""
+    route's query parameters to inputs (``$name``) or constants, and non-empty ``required`` names the mandatory inputs."""
+    input_schema = {'type': 'object', 'properties': properties, 'additionalProperties': False}
+    if required:
+        input_schema['required'] = list(required)
     return {
         'name': name, 'owner': owner, 'kind': 'read', 'capability': capability, 'feature_key': feature_key,
         'description_ar': description[0], 'description_en': description[1],
         'route': {'method': 'GET', 'path': path},
-        'input_schema': {'type': 'object', 'properties': properties, 'additionalProperties': False},
+        'input_schema': input_schema,
         'input_map': {'query': query} if query else {},
         'result_summary': summary,
     }
@@ -218,8 +234,23 @@ class LiwanAiToolRegistry(models.AbstractModel):
         return sorted(SENSITIVE_FIELDS.union(*(agent.get('sensitive_fields', ()) for agent in agents)))
 
     @api.model
+    def _liwan_ai_blocked_capability(self, capabilities):
+        """The first of ``capabilities`` that any agent declares sensitive, or ``None``. A declared entry is a capability
+        key or a prefix of keys (``app.resource`` covers ``app.resource.read``), and it binds every application's tools and
+        knowledge sources."""
+        agents = self.env['liwan.ai.agent.registry']._liwan_ai_agent_map().values()
+        declared = [entry for agent in agents for entry in agent.get('sensitive_capabilities', ())]
+        return next((
+            capability for capability in capabilities
+            if any(capability == entry or capability.startswith(f'{entry}.') for entry in declared)
+        ), None)
+
+    @api.model
     def _liwan_ai_check_sensitive(self, item, agent):
-        """Refuse a result field that is sensitive by platform rule or by its agent's declaration."""
+        """Refuse a tool behind a sensitive capability, and a result field that is sensitive by platform rule or by its
+        agent's declaration."""
+        if self._liwan_ai_blocked_capability([item['capability']]):
+            self._liwan_ai_error(item['name'], f"capability {item['capability']} is sensitive")
         sensitive = SENSITIVE_FIELDS | set(agent.get('sensitive_fields', ()))
         for path in item.get('result_summary') or ():
             hit = next((segment for segment in path.replace('[]', '').split('.') if segment in sensitive), None)

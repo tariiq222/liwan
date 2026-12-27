@@ -1,11 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Request bodies of the Subscriptions routes: unknown keys and bad values are 422 ``invalid`` on the key."""
+import re
+from datetime import date
+
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import parse_iso_date
 from odoo.addons.liwan_subscriptions.models.periods import CYCLE_MONTHS
 
 MAX_QUANTITY = 1_000_000
 MAX_PRICE = 1_000_000_000
+CALENDAR_DAY = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 
 
 def refuse_unknown(payload, allowed):
@@ -39,6 +43,16 @@ def parse_date(value, field):
     if parsed is None:
         raise ApiError(422, 'invalid', f'{field} must be YYYY-MM-DD', field=field)
     return parsed
+
+
+def parse_calendar_day(value, field):
+    """A required day written ``YYYY-MM-DD`` and no other way: ``parse_date`` also reads an ISO week date."""
+    if isinstance(value, str) and CALENDAR_DAY.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise ApiError(422, 'invalid', f'{field} must be YYYY-MM-DD', field=field)
 
 
 def parse_price(value, field='unit_price'):
@@ -78,7 +92,7 @@ def parse_lines(value):
 
 def parse_create(payload):
     refuse_unknown(payload, (
-        'customer_id', 'lines', 'admin_name', 'admin_login', 'cycle', 'founding_ends_on', 'external_ref', 'user_id',
+        'customer_id', 'lines', 'admin_name', 'admin_login', 'workspace_slug', 'cycle', 'founding_ends_on', 'external_ref', 'user_id',
     ))
     require(payload, 'customer_id', 'lines', 'admin_name', 'admin_login')
     values = {
@@ -91,21 +105,22 @@ def parse_create(payload):
         values['cycle'] = parse_cycle_name(payload['cycle'])
     if payload.get('founding_ends_on') is not None:
         values['founding_ends_on'] = parse_date(payload['founding_ends_on'], 'founding_ends_on')
-    if 'external_ref' in payload:
-        values['external_ref'] = parse_text(payload['external_ref'], 'external_ref', required=False)
+    for name in ('external_ref', 'workspace_slug'):
+        if name in payload:
+            values[name] = parse_text(payload[name], name, required=False)
     if payload.get('user_id') is not None:
         values['user_id'] = parse_id(payload['user_id'], 'user_id')
     return values
 
 
 def parse_edit(payload):
-    """``(values, reason)`` of an edit of the administrator, the external reference or the salesperson."""
-    refuse_unknown(payload, ('reason', 'admin_name', 'admin_login', 'external_ref', 'user_id', 'customer_id'))
+    """``(values, reason)`` of an edit of the administrator, the chosen address, the external reference or the salesperson."""
+    refuse_unknown(payload, ('reason', 'admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'))
     require(payload, 'reason')
     values = {}
-    for name in ('admin_name', 'admin_login', 'external_ref'):
+    for name in ('admin_name', 'admin_login', 'workspace_slug', 'external_ref'):
         if name in payload:
-            values[name] = parse_text(payload[name], name, required=name != 'external_ref')
+            values[name] = parse_text(payload[name], name, required=name in ('admin_name', 'admin_login'))
     if 'user_id' in payload:
         values['user_id'] = parse_id(payload['user_id'], 'user_id')
     if 'customer_id' in payload:
@@ -125,6 +140,14 @@ def parse_founding_end(payload):
     refuse_unknown(payload, ('reason', 'founding_ends_on'))
     require(payload, 'reason', 'founding_ends_on')
     return parse_date(payload['founding_ends_on'], 'founding_ends_on'), parse_text(payload['reason'], 'reason')
+
+
+def parse_settle(payload):
+    """``(period_start, period_end, reason)`` of a manual settlement."""
+    refuse_unknown(payload, ('reason', 'period_start', 'period_end'))
+    require(payload, 'reason', 'period_start', 'period_end')
+    start, end = (parse_calendar_day(payload[name], name) for name in ('period_start', 'period_end'))
+    return start, end, parse_text(payload['reason'], 'reason')
 
 
 def parse_set_lines(payload):

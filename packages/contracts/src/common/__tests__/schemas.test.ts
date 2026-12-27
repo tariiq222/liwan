@@ -71,6 +71,15 @@ describe('MeSchema', () => {
     expect(MeSchema.parse({ ...base, is_root_company: false }).is_root_company).toBe(false)
     expect(() => MeSchema.parse({ ...base, is_root_company: 'no' })).toThrow()
   })
+  it('says whether approval settings may be changed, true when the server is silent', () => {
+    const base = {
+      id: 2, name: 'Support', login: 'support', email: '', lang: 'ar_001', tz: '', role: 'vendor',
+      company: { id: 1, name: 'Acme' }, companies: [{ id: 1, name: 'Acme' }], home_company_id: 1, home_capabilities: [],
+    }
+    expect(MeSchema.parse(base).can_change_approval_settings).toBe(true)
+    expect(MeSchema.parse({ ...base, can_change_approval_settings: false }).can_change_approval_settings).toBe(false)
+    expect(() => MeSchema.parse({ ...base, can_change_approval_settings: 'no' })).toThrow()
+  })
   it('validates the body that switches the working company', () => {
     expect(MeCompanyInputSchema.parse({ company_id: 2 })).toEqual({ company_id: 2 })
     for (const body of [{}, { company_id: 0 }, { company_id: '2' }, { company_id: 2, other: 1 }]) {

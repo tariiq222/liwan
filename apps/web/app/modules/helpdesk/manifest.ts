@@ -30,8 +30,18 @@ const manifest: AppManifest = {
   ],
   settings: {
     id: 'helpdesk', labelKey: 'nav.helpdesk', icon: 'i-lucide-life-buoy', to: '/settings/apps/helpdesk',
+    domain: 'customer-support', tint: 'teal',
     parts: [
+      { id: 'teams', labelKey: 'helpdesk.settings.teams.section', icon: 'i-lucide-users', capability: 'helpdesk.settings.read' },
+      { id: 'workflow', labelKey: 'helpdesk.settings.values.section', icon: 'i-lucide-workflow', capability: 'helpdesk.settings.read' },
+      { id: 'sla', labelKey: 'helpdesk.settings.sla.section', icon: 'i-lucide-clock', capability: 'helpdesk.settings.read' },
+      { id: 'intakes', labelKey: 'helpdesk.settings.intakes.section', icon: 'i-lucide-inbox', capability: 'helpdesk.settings.read' },
       { id: 'policy', labelKey: 'helpdesk.settings.policy', icon: 'i-lucide-sliders-horizontal', capability: 'helpdesk.settings.read' },
+    ],
+    groups: [
+      { id: 'teams-workflow', labelKey: 'helpdesk.settings.values.section', parts: ['teams', 'workflow'] },
+      { id: 'sla-intakes', labelKey: 'helpdesk.settings.sla.section', parts: ['sla', 'intakes'] },
+      { id: 'settings', labelKey: 'settings.tabs.settings', parts: ['policy'] },
     ],
   },
   contextLinks: () => [
@@ -70,12 +80,13 @@ const manifest: AppManifest = {
       id: 'helpdesk.tickets', labelKey: 'helpdesk.searchProviders.tickets', capability: READ, icon: 'i-lucide-life-buoy',
       serverSearch: true,
       queryKey: (q: string) => ['helpdesk', 'search', q],
-      search: (api: AppSearchApi, q: string, offset: number) => searchTickets(api, q, offset).then(page => ({ rows: page.rows })),
+      search: (api: AppSearchApi, q: string, offset: number) => searchTickets(api, q, offset),
     },
   ],
   bell: {
-    capabilities: [READ],
+    capabilities: [READ, REQUESTS_READ],
     kinds: [
+      { kind: 'helpdesk.auto_closed', href: row => (typeof row.ticket_id === 'number' ? `/helpdesk/${row.ticket_id}` : null) },
       { kind: 'helpdesk.assigned', href: row => (typeof row.ticket_id === 'number' ? `/helpdesk/${row.ticket_id}` : null) },
     ],
   },

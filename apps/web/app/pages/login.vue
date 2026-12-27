@@ -4,7 +4,9 @@ import { LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema, type Log
 import LoginCodeStep from '@/components/auth/LoginCodeStep.vue'
 import { errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel } from '~/components/auth/loginFlow'
 import { findWorkspaceUrlFromOrigin } from '~/components/auth/workspaceHost'
+import { useDemoHost, useDemoSiteUrls } from '@/composables/useDemoSiteUrls'
 import { postLoginPath } from '~/utils/accessPolicy'
+import { DEMO_EXPIRED, reportSessionEnd, sessionEndReason } from '~/utils/tenantSuspension'
 
 definePageMeta({ layout: false, access: 'guest' })
 
@@ -26,23 +28,31 @@ const findWorkspaceHref = useState<string | null>('liwan:find-workspace-url', ()
   if (!flagEnabled(config.customerCommercialEnabled)) return null
   return findWorkspaceUrlFromOrigin(typeof config.customerCommercialPublicOrigin === 'string' ? config.customerCommercialPublicOrigin : '')
 })
-const { me, refresh } = useMe()
+const { me, refresh, customerCommercialEnabled } = useMe()
+const demoHost = useDemoHost()
+const demoSite = useDemoSiteUrls()
 
 // ?login= only prefills the username (the invitation page links here); it is never trusted beyond that.
 const queryLogin = typeof route.query.login === 'string' ? route.query.login.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 128) : ''
 const state = reactive({ login: queryLogin, password: '' })
 const step = ref<'password' | 'code'>('password')
 const pending = ref(false)
-const errorMessage = ref<string | null>(route.query.reason === 'tenant_suspended' ? t('auth.tenantSuspended') : null)
+const endReason = sessionEndReason(route.query.reason)
+const errorMessage = ref<string | null>(endReason ? t(errorKey(endReason)) : null)
 const channels = ref<LoginChannels | null>(null)
 const channel = ref<LoginChannel | null>(null)
 const sent = ref<LoginCodeSent | null>(null)
 const wait = ref<{ seconds: number } | null>(null)
+const choosingChannel = computed(() => step.value === 'code' && !sent.value && !!channels.value && offeredChannels(channels.value).length > 1)
 const fallbackTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.codeTitle')))
-const formTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.enterCodeTitle')))
+const formTitle = computed(() => {
+  if (step.value === 'password') return t('auth.signInTitle')
+  return t(choosingChannel.value ? 'auth.channelTitle' : 'auth.enterCodeTitle')
+})
 const formSubtitle = computed(() => {
   if (step.value === 'password') return t('auth.signInToContinue')
-  return t(`auth.codeSub.${sent.value?.channel ?? 'choose'}`)
+  if (sent.value) return t(`auth.codeSub.${sent.value.channel}`)
+  return choosingChannel.value ? t('auth.codeSub.choose') : undefined
 })
 // The workspace the visitor is signing in to: its name when branded, then the host they reached.
 const requestHost = useRequestURL().host
@@ -80,6 +90,8 @@ function validate(value: Partial<typeof state>): FormError[] {
 function showError(error: unknown, fallback = 'auth.loginFailed') {
   const code = errorCode(error)
   if (code === 'no_pending_login') return backToPassword(t(errorKey(code)))
+  // The demo ended under this visitor: the tab drops what it kept and leaves for the page that says so.
+  if (code === DEMO_EXPIRED) reportSessionEnd(DEMO_EXPIRED)
   const status = errorStatus(error)
   if (!code && status === 429) {
     errorMessage.value = t('auth.rateLimited')
@@ -107,7 +119,7 @@ async function finish() {
 async function finishWith(identity: unknown) {
   const answer = LoginVerifyResultSchema.parse(identity)
   await refresh()
-  await navigateTo(postLoginPath(answer, route.query.next))
+  await navigateTo(postLoginPath({ ...answer, customerCommercialEnabled }, route.query.next))
 }
 
 function backToPassword(message: string | null = null) {
@@ -204,7 +216,6 @@ function chooseChannel(next: LoginChannel) {
   if (next === channel.value) return
   channel.value = next
   sent.value = null
-  wait.value = null
   errorMessage.value = null
 }
 
@@ -234,6 +245,11 @@ async function verify(payload: { code: string; remember: boolean }) {
       <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name ?? productName" class="h-8 w-auto max-w-40 object-contain">
     </template>
     <template #topbar-end><AuthLocaleToggle /></template>
+    <UAlert
+      v-if="demoHost" color="info" variant="subtle" icon="i-lucide-info" :title="$t('demo.loginNotice')"
+      :actions="demoSite.siteUrl ? [{ label: $t('demo.siteLink'), to: demoSite.siteUrl, external: true }] : undefined"
+      data-testid="login-demo"
+    />
     <UForm v-if="step === 'password'" novalidate :state="state" :validate="validate" class="liwan-form" @submit="submit">
       <UFormField :label="$t('auth.username')" name="login" required>
         <UInput

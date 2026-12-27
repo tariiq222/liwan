@@ -8,4 +8,13 @@
         <field name="group_xmlid">liwan_notify.group_cap_mail_domain_manage</field>
         <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
     </record>
+    <record id="permission_mail_templates_manage" model="liwan.access.permission">
+        <field name="key">mail.templates.manage</field><field name="domain">mail</field>
+        <field name="resource">templates</field><field name="action">manage</field>
+        <field name="name_ar">إدارة قوالب الرسائل</field><field name="name_en">Manage message templates</field>
+        <field name="description_ar">تخصيص نصوص رسائل البريد الإلكتروني والرسائل النصية (SMS) للشركة الحالية وإرسال رسائل تجريبية</field><field name="description_en">Customize email and SMS message templates for the current company and send test messages</field>
+        <field name="group_xmlid">liwan_notify.group_cap_mail_templates_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <function model="liwan.access.service" name="_liwan_repair_builtin_role_grants"/>
 </odoo>

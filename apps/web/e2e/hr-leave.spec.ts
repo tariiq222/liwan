@@ -124,7 +124,7 @@ test('approved leave cancellation requires a manager decision, refusal permits r
   expect((await page.request.get(`/api/v1/hr/leave/me/${leave.id}`)).status()).toBe(200)
 
   // The employee cannot approve through the API either.
-  const forbidden = await page.request.post(`/api/v1/hr/leave/requests/${leave.id}/approve`, { data: {} })
+  const forbidden = await page.request.post(`/api/v1/hr/leave/requests/${leave.id}/approve`, { data: { expected_state: 'confirm' } })
   expect(forbidden.status()).toBe(403)
 
   // An HR manager's Self-service remains their own list, even with a forged management scope.
@@ -132,7 +132,7 @@ test('approved leave cancellation requires a manager decision, refusal permits r
   await page.goto('/account/leave?scope=all&employee_id=999')
   await expect(page.getByTestId('hr-leave-scope-pending')).toHaveCount(0)
   await expect(page.getByTestId(`hr-leave-row-${leave.id}`)).toHaveCount(0)
-  // The manager approves from the pending queue.
+  // The employee has no direct manager, so under the default approval mode one HR approval from the pending queue is final.
   await signIn(page, 'hr_manager')
   await page.goto('/hr/leave?scope=pending')
   await expect(page.getByTestId('hr-leave-scope-pending')).toBeVisible()
@@ -142,7 +142,11 @@ test('approved leave cancellation requires a manager decision, refusal permits r
   await pendingRow.getByTestId('row-actions-menu').click()
   const approved = page.waitForResponse(response => response.url().endsWith(`/api/v1/hr/leave/requests/${leave.id}/approve`))
   await page.getByRole('menuitem', { name: 'اعتماد' }).click()
-  expect((await approved).status()).toBe(200)
+  const answer = await approved
+  expect(answer.status()).toBe(200)
+  expect(answer.request().postDataJSON()).toEqual({ expected_state: 'confirm' })
+  expect((await answer.json()).state).toBe('validate')
+  await expect(page.getByText('اعتُمدت الإجازة نهائيًا.', { exact: true })).toBeVisible()
   // Approved requests leave the pending queue once the list refetches; the full list shows them approved.
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(page.getByTestId(`hr-leave-row-${leave.id}`)).toHaveCount(0)
@@ -284,7 +288,9 @@ test('company policies support direct employee and manager-only cancellation wit
       expect(created.status()).toBe(201)
       const leave = await created.json()
       await signIn(page, 'hr_manager')
-      expect((await page.request.post(`/api/v1/hr/leave/requests/${leave.id}/approve`, { data: {} })).status()).toBe(200)
+      const decided = await page.request.post(`/api/v1/hr/leave/requests/${leave.id}/approve`, { data: { expected_state: 'confirm' } })
+      expect(decided.status()).toBe(200)
+      expect((await decided.json()).state).toBe('validate')
       await signIn(page, 'leave_staff')
       await page.goto(`/account/leave/${leave.id}`)
       await expect(page.getByTestId('hr-leave-record-request-cancellation')).toHaveCount(0)

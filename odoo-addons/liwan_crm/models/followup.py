@@ -15,7 +15,6 @@ from odoo.addons.liwan_crm.models.ai_agent import FEATURE
 from odoo.addons.liwan_crm.models.crm_lead import DUPLICATE_PHONE_REASON
 
 _logger = logging.getLogger(__name__)
-WORK_CAPABILITY = 'crm.leads.work'
 OPEN_DOMAIN = [('active', '=', True), ('type', '=', 'opportunity')]
 
 
@@ -66,7 +65,12 @@ class LiwanCrmFollowup(models.AbstractModel):
 
     @api.model
     def _liwan_schedule(self, lead, now):
-        """A follow-up outcome: count the attempt and schedule the next call, or exhaust (steps 3)."""
+        """A follow-up outcome: count the attempt and schedule the next call, or exhaust (steps 3).
+
+        A call of vendor support is no attempt of the sales team: it stays in the log and moves nothing.
+        """
+        if self.env['liwan.access.service']._liwan_is_vendor_support(self.env.user):
+            return
         settings = self.env['liwan.crm.settings'].with_company(lead.company_id)._liwan_effective()
         if not settings['followup_attempts']:
             return
@@ -149,22 +153,24 @@ class LiwanCrmFollowup(models.AbstractModel):
         (`user_id != False`) and wait unseen. The holders of ``crm.leads.assign`` are told instead, the same
         ``crm.needs_manager`` bell the follow-up engine sends when attempts are exhausted.
         """
-        service = self.env['liwan.access.service']
+        distribution = self.env['liwan.crm.distribution']
         released = self._liwan_due_follow_ups(company, now).filtered(
-            lambda lead: not lead.user_id.active or not service._liwan_has_capability(
-                lead.user_id, WORK_CAPABILITY, company=company,
-            ),
+            lambda lead: not lead.user_id.active or not distribution._liwan_may_own(lead.user_id, company),
         )
         for lead in released:
             with self._liwan_isolated(f'release of opportunity {lead.id}'):
                 lead._liwan_release_agent()
-                self.env['liwan.crm.distribution']._liwan_assign(lead)
+                distribution._liwan_assign(lead)
                 if not lead.user_id:
                     lead._liwan_notify_managers()
 
     @api.model
     def _liwan_ring_due_follow_ups(self, company, now):
-        for lead in self._liwan_due_follow_ups(company, now):
+        """Ring each due follow-up's agent; never vendor support, which a failed release leaves on its opportunity."""
+        service = self.env['liwan.access.service']
+        for lead in self._liwan_due_follow_ups(company, now).filtered(
+            lambda lead: not service._liwan_is_vendor_support(lead.user_id),
+        ):
             with self._liwan_isolated(f'bell of opportunity {lead.id}'):
                 self._liwan_ring(lead)
 

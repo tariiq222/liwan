@@ -21,6 +21,7 @@ import { lookup } from './payments.js'
 import { reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { assertDowngradeFitsUsage } from './usage.js'
+import { routeStandsSql } from '../shared/workspace-maintenance-read.js'
 
 /**
  * A4: a paid first order must leave the customer a way into its workspace. Fulfilment needs a manager to invite; with
@@ -35,7 +36,7 @@ import { assertDowngradeFitsUsage } from './usage.js'
  * sides must therefore answer the same question:
  *   - a stored enrollment request carries the admin login and names the workspace;
  *   - a stored admin login on the customer is enough;
- *   - a shared-registry binding for the customer's tenant is enough;
+ *   - a shared-registry binding for the customer's tenant is enough while its route stands (closed for maintenance included);
  *   - in dedicated mode a tenant the subscription already has (or inherits from the customer) is enough: fulfilment
  *     proceeds without a manager there, so refusing it would block a payable order. In shared mode a tenant on its own
  *     proves nothing, because the onboarding that creates the registry binding is where the manager comes from.
@@ -53,7 +54,7 @@ export async function hasReachableManager(client: Pick<PoolClient, 'query'>, cus
   const tenantId = subscription?.tenant_id ?? customer.tenant_id
   if (!tenantId) return false
   if (dedicatedTenancy(mode)) return true
-  const bound = await client.query('SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled', [tenantId])
+  const bound = await client.query(`SELECT 1 FROM shared_registry_bindings b WHERE b.control_tenant_id=$1 AND ${routeStandsSql('b')}`, [tenantId])
   return Boolean(bound.rowCount)
 }
 

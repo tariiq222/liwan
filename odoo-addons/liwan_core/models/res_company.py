@@ -3,13 +3,20 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import reset_cached_properties
 
-from .access_service import SELF_GRANT_POLICY_MARKER, VAT_PERMISSION, LiwanAccessRule
+from .access_service import (
+    ACCESS_POLICY_FIELDS,
+    ACCESS_POLICY_MARKER,
+    VAT_PERMISSION,
+    LiwanAccessRule,
+)
 from .protected_write import is_marked_write, marked
 from .res_partner import (
     PARTNER_BRANDING_MARKER,
     PARTNER_COMPANY_FIELDS,
     PARTNER_COMPANY_MARKER,
+    ROOT_IDENTITY_REFUSALS,
 )
+from .res_users import COMPANY_CREATION_MARKER
 
 BRANDING_COMPANY_MARKER = 'liwan_core.branding_company_ids'
 BRANDING_COMPANY_FIELDS = {'primary_color', 'secondary_color'}
@@ -26,6 +33,9 @@ VAT_REGISTRATION_ROOT_ONLY = 'vat_registration_is_set_on_the_root'
 
 class ResCompany(models.Model):
     _inherit = 'res.company'
+    # Who belongs to the company, the two policies that decide which roles its people hold, and the switch that would
+    # let vendor support change approval settings: support never turns it on, or off, itself.
+    _liwan_account_fields = frozenset({'user_ids', 'liwan_branch_access_mode'}) | ACCESS_POLICY_FIELDS
 
     secondary_color = fields.Char()
 
@@ -56,6 +66,10 @@ class ResCompany(models.Model):
         [('restricted', 'Restricted'), ('allowed', 'Allowed')],
         default='restricted', required=True, readonly=True,
     )
+
+    # Whether the vendor support account may change approval settings (``approval_fence``). Only the value of the root
+    # company counts, and only liwan.access.service._liwan_set_support_approval_settings writes it.
+    liwan_support_approval_settings = fields.Boolean(default=False, readonly=True, copy=False)
 
     font = fields.Selection(
         selection_add=[('IBM_Plex_Sans_Arabic', 'IBM Plex Sans Arabic')],
@@ -95,11 +109,21 @@ class ResCompany(models.Model):
                 raise ValueError(msg)
         return declared
 
+    def _get_company_root_delegated_field_names(self):
+        """The establishment is one legal entity, so its VAT number and country are the root's on every branch."""
+        return super()._get_company_root_delegated_field_names() + list(ROOT_IDENTITY_REFUSALS)
+
     @api.model_create_multi
     def create(self, vals_list):
         if not self.env.is_system():
             raise AccessError(self.env._('Only Odoo system administrators can create institutions.'))
-        companies = super().create(vals_list)
+        for vals in vals_list:
+            self._liwan_prepare_branch_vals(vals)
+        # A default parent is in the values now; left in the context, every record an addon creates for the new company
+        # would take its id as the id of its own parent.
+        companies = self.with_context(default_parent_id=False)
+        with marked(self.env, {COMPANY_CREATION_MARKER: {self.env.uid, self.env.ref('base.user_root').id}}):
+            companies = super(ResCompany, companies).create(vals_list)
         # A root created already registered is a registration change too: from the default, not registered. A new
         # branch shows its root's answer through the derived field and records nothing of its own.
         roots = companies.filtered(lambda company: not company.parent_id and company.liwan_vat_registered)
@@ -122,8 +146,8 @@ class ResCompany(models.Model):
                 'The VAT registration is one decision for the establishment, set on its root company.',
             )
             raise LiwanAccessRule(VAT_REGISTRATION_ROOT_ONLY, message, status=403)
-        policy_allowed = is_marked_write(self, SELF_GRANT_POLICY_MARKER, {'liwan_self_grant_policy'}, vals)
-        if 'liwan_self_grant_policy' in vals and not self.env.is_superuser() and not policy_allowed:
+        policy_allowed = is_marked_write(self, ACCESS_POLICY_MARKER, ACCESS_POLICY_FIELDS, vals)
+        if ACCESS_POLICY_FIELDS.intersection(vals) and not self.env.is_superuser() and not policy_allowed:
             msg = 'use_protected_liwan_access_operation'
             raise AccessError(msg)
         profile_allowed = is_marked_write(
@@ -152,6 +176,10 @@ class ResCompany(models.Model):
                 raise AccessError(msg)
         previous = {company.id: company.liwan_vat_registered for company in self}
         result = super().write(vals)
+        if 'partner_id' in vals:
+            self._liwan_copy_root_identity(self.partner_id)
+        if vals.get('active') is True:
+            self._liwan_take_root_identity()
         if 'liwan_vat_registered' in vals:
             self._liwan_log_vat_registration(previous)
         if 'user_ids' in vals:
@@ -164,6 +192,74 @@ class ResCompany(models.Model):
         if {'parent_id', 'active', 'liwan_branch_access_mode', 'user_ids'}.intersection(vals):
             service._liwan_clear_branch_cache()
         return result
+
+    @api.model
+    def _liwan_parent_of_vals(self, vals):
+        """The parent of a company created from ``vals``: the one they name, else the default of the context."""
+        return self.browse(vals['parent_id'] if 'parent_id' in vals else self.env.context.get('default_parent_id'))
+
+    @api.model
+    def _liwan_prepare_branch_vals(self, vals):
+        """Complete ``vals`` of a new branch with its root's identity before base makes or links its partner.
+
+        Base validates a delegated field on the inserted row, before the inverse of these two reaches the partner, so the
+        partner has to hold them by then. An empty contact given as ``partner_id`` is filled; one that holds another number
+        or country, like ``vals`` that name another, stays as it is and base refuses the branch.
+        """
+        parent = self._liwan_parent_of_vals(vals)
+        if not parent:
+            return
+        # Base delegates to the parent named in ``vals`` only.
+        vals['parent_id'] = parent.id
+        identity = parent._convert_to_write({name: parent[name] for name in ROOT_IDENTITY_REFUSALS})
+        for name, value in identity.items():
+            vals.setdefault(name, value)
+        partner = self.env['res.partner'].browse(vals.get('partner_id'))
+        missing = {name: value for name, value in identity.items() if partner and value and not partner[name]}
+        if missing:
+            partner.write(missing)
+
+    @api.model
+    def _liwan_copy_root_identity(self, partners):
+        """Give the active branches of the root companies of ``partners`` the VAT number and country those now hold.
+
+        Base does the same on a write of the company; this also covers a write that reaches the partner directly.
+        """
+        companies = self._liwan_every_company()
+        roots = companies.search([('partner_id', 'in', partners.ids), ('parent_id', '=', False)])
+        if roots:
+            companies.search([('id', 'child_of', roots.ids), ('parent_id', '!=', False)])._liwan_take_root_identity()
+
+    def _liwan_take_root_identity(self):
+        """Give each branch of ``self`` its root's VAT number and country.
+
+        Base copies a delegated field to the active branches only, so a restored branch may still hold what the root had when
+        the branch was archived.
+        """
+        for branch in self.filtered('parent_id'):
+            own, root = branch.partner_id, branch.root_id.partner_id
+            differing = {name: root[name] for name in ROOT_IDENTITY_REFUSALS if own[name] != root[name]}
+            if differing:
+                own.write(own._convert_to_write(differing))
+
+    @api.constrains('partner_id')
+    def _check_partner_has_no_parent_contact(self):
+        self.partner_id._check_company_has_no_parent_contact()
+
+    @api.constrains('partner_id')
+    def _check_root_identity(self):
+        for name in ROOT_IDENTITY_REFUSALS:
+            self._liwan_check_root_identity(name)
+
+    def _liwan_check_root_identity(self, name):
+        for branch in self.filtered('parent_id'):
+            if branch.partner_id[name] != branch.root_id.partner_id[name]:
+                self._liwan_refuse_root_identity(name)
+
+    @api.model
+    def _liwan_refuse_root_identity(self, name):
+        """Refuse a branch another ``vat`` or ``country_id``: the establishment changes it on its root company."""
+        raise LiwanAccessRule(ROOT_IDENTITY_REFUSALS[name], field=name, status=403)
 
     def _liwan_write_branding(self, vals):
         self.ensure_one()
@@ -233,6 +329,32 @@ class ResCompany(models.Model):
             raise LiwanAccessRule(VAT_REGISTRATION_ROOT_ONLY, message, status=403)
         self.env['liwan.access.service']._liwan_require_capability(VAT_PERMISSION)
 
+    def _liwan_vat_as_stored(self, vat):
+        """``vat`` as stock formats it for the country of this company, under ``base_vat``. An empty one is ``False``."""
+        if vat and self.country_id and self._liwan_vat_number_is_checked():
+            vat, _checked_for = self.env['res.partner']._run_vat_checks(self.country_id, vat, validation=False)
+        return vat or False
+
+    def _liwan_vat_number_change(self, vals):
+        """``vals`` of a profile save without a ``vat`` that is the present number, once a change of it is allowed.
+
+        Changing the VAT number needs ``settings.company.vat.manage`` too: every branch and tax invoice carries it.
+
+        A branch is refused with ``403 vat_is_set_on_the_root``, whatever right its session holds, and the root is not read.
+        Sending the present number changes nothing and needs nothing, so it is dropped: stock checks every number written,
+        also one it no longer accepts. It is the present one in the formats of this company's own country; a number of
+        another country (an EU prefix on a Saudi company) in another spelling counts as a change and needs the right.
+        """
+        self.ensure_one()
+        if 'vat' not in vals:
+            return vals
+        if self._liwan_vat_as_stored(vals['vat']) == self._liwan_vat_as_stored(self.vat):
+            return {name: value for name, value in vals.items() if name != 'vat'}
+        if self.parent_id:
+            self._liwan_refuse_root_identity('vat')
+        self.env['liwan.access.service']._liwan_require_capability(VAT_PERMISSION)
+        return vals
+
     def _liwan_check_vat_registration(self):
         """Refuse a VAT-registered establishment without a valid VAT number: registering needs one, and so does keeping it.
 
@@ -298,14 +420,14 @@ class ResCompany(models.Model):
             raise AccessError(msg)
         if 'liwan_vat_registered' in vals:
             self._liwan_require_vat_registration_right(vals['liwan_vat_registered'])
-        written = dict(vals)
-        if self.parent_id and 'liwan_vat_registered' in written:
-            # The registration is the establishment's and lives on its root. A branch shows it: sending the current
-            # value writes nothing (and needs no right), and a different one was refused above with
-            # 403 vat_registration_is_set_on_the_root.
-            written.pop('liwan_vat_registered')
-            if not written:
-                return True
+        written = dict(self._liwan_vat_number_change(vals))
+        if self.parent_id:
+            # The registration and its number are the establishment's and live on its root. A branch shows them: sending
+            # the current value writes nothing (and needs no right), and a different one was refused above with
+            # 403 vat_registration_is_set_on_the_root or 403 vat_is_set_on_the_root.
+            written.pop('liwan_vat_registered', None)
+        if not written:
+            return True
         with marked(self.env, {COMPANY_PROFILE_MARKER: {self.id}, PARTNER_COMPANY_MARKER: {self.partner_id.id}}):
             result = self.write(written)
         self._liwan_log_company_change('company.profile_changed', written)
@@ -369,9 +491,17 @@ class ResCompany(models.Model):
         return {spec['name'] for spec in self._liwan_company_profile_extension_specs()}
 
     @api.model
+    def _liwan_every_company(self):
+        """The companies past the caller's company fence: the one elevated place of this file.
+
+        Its callers return partner ids only, or copy a root's own values to its branches, as base does.
+        """
+        return self.sudo()
+
+    @api.model
     def _liwan_company_partner_ids(self, partner_ids=None):
         # Storage classification must include archived and other companies. Only partner ids are returned.
-        companies_sudo = self.sudo().with_context(active_test=False)
+        companies_sudo = self._liwan_every_company().with_context(active_test=False)
         domain = [] if partner_ids is None else [('partner_id', 'in', partner_ids)]
         return set(companies_sudo.search_fetch(domain, ['partner_id']).partner_id.ids)
 

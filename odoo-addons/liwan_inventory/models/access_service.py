@@ -32,6 +32,7 @@ class LiwanInventoryAccessService(models.AbstractModel):
         for role_xmlid, keys in (
             ('liwan_inventory.role_inventory_keeper', KEEPER_PERMISSIONS),
             ('liwan_inventory.role_inventory_manager', PERMISSIONS),
+            ('liwan_core.role_vendor_support', PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants

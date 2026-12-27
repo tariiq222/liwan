@@ -8,6 +8,7 @@ import { useInboxChannel } from '@/composables/inbox/useInboxSettings'
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -36,6 +37,7 @@ const channel = channelQuery.data
       <InboxTikTokShortcuts
         v-else
         :channel-id="id"
+        :readonly="!can('inbox.channels.manage')"
         :questions-enabled="channel.tiktok_questions_enabled"
         :prompts-enabled="channel.tiktok_prompts_enabled"
       />

@@ -6,15 +6,18 @@ import { ApiError } from '@/composables/useApi'
 import { useBranchPolicy, useBranchSeats } from '@/composables/useBranchAccess'
 import { useAdminRoles } from '@/composables/useAdminRoles'
 import { useMembershipBranches } from '@/composables/useMemberships'
+import { useCustomerCapabilities } from '@/composables/useSubscription'
+import { isRootCompanySession } from '@/utils/customerCapabilities'
 
 const route = useRoute()
 const { t } = useI18n()
 const { can } = useAccess()
 const { me } = useMe()
+const { vendorSupport } = useCustomerCapabilities()
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isSubPage = computed(() => normalizedPath.value !== '/settings/team/branches' && normalizedPath.value !== '/settings/team/branches/new')
 const identity = computed(() => me.value ? `${me.value.id}:${me.value.company.id}` : null)
-const canSeeSeats = computed(() => can('settings.company.manage'))
+const canSeeSeats = computed(() => can('settings.company.manage') && isRootCompanySession(me.value))
 const canCreate = computed(() => canSeeSeats.value && me.value?.read_only === false)
 // Owner decision 2026-10-29, option c: in SaaS a branch is bought, and the paid order creates it.
 const purchaseOnly = computed(() => me.value?.commercial?.mode === 'saas')
@@ -65,7 +68,8 @@ async function reloadPolicy() {
       </SharedPageState>
     </SharedRecordSection>
     <SharedRecordSection v-if="canCreate && purchaseOnly" variant="panel" data-testid="branch-purchase" :title="t('access.branches.create.title')" :description="t('access.branches.create.purchaseDescription')">
-      <UButton to="/subscription/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('access.branches.create.purchase') }}</UButton>
+      <SubscriptionSupportNotice v-if="vendorSupport" />
+      <UButton v-else to="/subscription/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('access.branches.create.purchase') }}</UButton>
     </SharedRecordSection>
     <SharedRecordSection v-else-if="canCreate" variant="panel" data-testid="branch-create" :title="t('access.branches.create.title')" :description="t('access.branches.create.description')">
       <UButton to="/settings/team/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('access.branches.create.action') }}</UButton>

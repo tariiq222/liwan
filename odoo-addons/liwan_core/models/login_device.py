@@ -5,6 +5,8 @@ from datetime import timedelta
 
 from odoo import api, fields, models
 
+from .account_fence import ALL_FIELDS
+
 # A remembered device lasts 30 days from the moment the user asked for it.
 DEVICE_TTL = timedelta(days=30)
 MAX_DEVICE_TOKEN_LENGTH = 256
@@ -29,6 +31,8 @@ class LiwanLoginDevice(models.Model):
     _description = 'LiwanOS Remembered Sign-in Device'
     _liwan_scope = 'tenant'
     _order = 'id desc'
+    _liwan_account_fields = ALL_FIELDS
+    _liwan_account_owner = 'user_id'
 
     user_id = fields.Many2one('res.users', required=True, ondelete='cascade', index=True)
     token_hash = fields.Char(required=True)
@@ -39,6 +43,10 @@ class LiwanLoginDevice(models.Model):
     revoked_at = fields.Datetime()
 
     _token_hash_unique = models.Constraint('UNIQUE(token_hash)', 'A device token must be unique.')
+
+    def _liwan_concerns_other_account(self, changes):
+        # A shared browser presents the cookie of whoever remembered it; stamping its use changes no account.
+        return set(changes) != {'last_used_at'} and super()._liwan_concerns_other_account(changes)
 
     @api.model
     def _liwan_issue(self, user, label):

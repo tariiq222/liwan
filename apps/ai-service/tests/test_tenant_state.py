@@ -19,6 +19,7 @@ from liwan_ai_service.tenant_state import (
     TenantStates,
     TenantStateUnavailable,
 )
+from tests.test_tenancy import DEMO_ID, demo_directory, demo_target
 
 requires_postgres = pytest.mark.skipif(not os.environ.get("AI_TEST_DATABASE_URL"), reason="needs AI_TEST_DATABASE_URL")
 
@@ -345,3 +346,18 @@ async def test_each_skips_only_uninitialized_state_never_an_incompatible_one():
     served = [state.database async for state in Mixed(directory, None, graph_factory).each(
         on_unavailable=lambda database, error: reported.append(database))]
     assert served == ["db_c"] and reported == ["db_b"]  # db_a has nothing yet, so it is skipped silently
+
+
+async def test_a_demo_opens_its_own_state_and_no_sweep_ever_visits_it(tmp_path):
+    states = Pooled(demo_directory(tmp_path, [demo_target()]))
+    try:
+        async with states.use(f"demo_{DEMO_ID}") as demo:
+            assert demo.database == f"liwan_demo_{DEMO_ID}"
+            # A demo in use stays out of cleanup, key rotation, the knowledge tick and the egress sync, which all walk `each`.
+            assert [state.database async for state in states.each()] == ["acme_db"]
+        assert states.pools[demo.database].closed is False
+        states.idle_seconds = -1
+        await states.close_idle()
+        assert states.pools[demo.database].closed is True
+    finally:
+        await states.aclose()

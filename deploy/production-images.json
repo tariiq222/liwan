@@ -45,10 +45,10 @@
       "evidence": "deploy/stack/compose.yml runs liwan-ai-egress:${LIWAN_IMAGE_TAG} for the ai-egress service (build kept for local use only); deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-ai-egress for linux/amd64 and linux/arm64 on every release tag (the arm64 image under the <commit>-arm64 tag); its digests are recorded in that commit's release document (liwan-release:<commit>)."
     },
     {
-      "service": "feedback-egress",
+      "service": "web-egress",
       "reference": "liwan-ai-egress",
       "status": "released",
-      "evidence": "deploy/stack/compose.yml runs liwan-ai-egress:${LIWAN_IMAGE_TAG} for the feedback-egress service (commercial edge; build kept for local use only); deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-ai-egress for linux/amd64 and linux/arm64 on every release tag (the arm64 image under the <commit>-arm64 tag); its digests are recorded in that commit's release document (liwan-release:<commit>)."
+      "evidence": "deploy/stack/compose.yml runs liwan-ai-egress:${LIWAN_IMAGE_TAG} for the web-egress service (commercial edge; build kept for local use only); deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-ai-egress for linux/amd64 and linux/arm64 on every release tag (the arm64 image under the <commit>-arm64 tag); its digests are recorded in that commit's release document (liwan-release:<commit>)."
     },
     {
       "service": "odoo-egress",

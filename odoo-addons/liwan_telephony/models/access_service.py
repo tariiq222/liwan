@@ -13,6 +13,8 @@ PERMISSIONS = frozenset({
     'telephony.manage',
 })
 EMPLOYEE_PERMISSIONS = frozenset({'telephony.use'})
+# Vendor support administers telephony and never listens to the customer's callers.
+SUPPORT_PERMISSIONS = PERMISSIONS - {'telephony.recordings.listen'}
 PERMISSION_DEPENDENCIES = {
     'telephony.calls.read_all': {'telephony.use'},
     'telephony.recordings.listen': {'telephony.use'},
@@ -45,6 +47,7 @@ class LiwanTelephonyAccessService(models.AbstractModel):
         for role_xmlid, keys in (
             ('liwan_telephony.role_telephony_manager', PERMISSIONS),
             ('liwan_core.role_employee', EMPLOYEE_PERMISSIONS),
+            ('liwan_core.role_vendor_support', SUPPORT_PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants

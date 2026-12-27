@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from liwan_ai_service.contracts import AgentSpec, RunContext, ToolSpec, encode_tool_name
 
@@ -23,7 +24,10 @@ RULES = {
         "5. أدوات الكتابة والمسودات تحتاج موافقة المستخدم في الواجهة؛ اشرح ما ستفعله قبل استدعائها.\n"
         "6. إن رفضت أداة أو لم تجد بيانات فقل ذلك صراحة واقترح الخطوة التالية.\n"
         "7. اذكر في جوابك نطاق ما قرأته (أي مشاريع أو فترة).\n"
-        "8. إن كان الطلب من اختصاص وكيل آخر فحوّله إليه بأداة التحويل؛ لا تطلب من المستخدم أن يختار وكيلًا."
+        "8. إن كان الطلب من اختصاص وكيل آخر فحوّله إليه بأداة التحويل؛ لا تطلب من المستخدم أن يختار وكيلًا.\n"
+        "9. إن وجدت [sensitive text withheld] أو [national_id withheld] أو [iban withheld] أو [card withheld] "
+        "أو [phone withheld] أو [email withheld] فأخبر المستخدم "
+        "صراحة أن جزءًا من النص حُجب لحماية البيانات؛ لا تخمّنه ولا تعيد بناءه ولا تطلب منه إعادة كتابته."
     ),
     "en": (
         "You are LiwanOS AI, the coordinator inside LiwanOS. Answer clearly and briefly in English.\n"
@@ -36,7 +40,11 @@ RULES = {
         "5. Write and draft tools need the user's approval in the UI; explain what you will do before calling them.\n"
         "6. If a tool is denied or finds nothing, say so plainly and suggest the next step.\n"
         "7. State the scope of what you read (which projects or period).\n"
-        "8. When a request belongs to another agent, hand it over with the hand-off tool; never ask the user to pick an agent."
+        "8. When a request belongs to another agent, hand it over with the hand-off tool; never ask the user to pick an agent.\n"
+        "9. When text carries [sensitive text withheld], [national_id withheld], [iban withheld], [card withheld], "
+        "[phone withheld] or [email withheld], "
+        "tell the user plainly "
+        "that part of it was withheld for data protection; never guess or reconstruct it, and never ask them to retype it."
     ),
 }
 
@@ -102,9 +110,9 @@ def _memory_lines(locale: str, notes: dict[str, list[str]]) -> list[str]:
 
 def system_prompt(locale: str, tools: list[ToolSpec], context: RunContext | None,
                   agent: AgentSpec | None = None, others: list[AgentSpec] | None = None,
-                  notes: dict[str, list[str]] | None = None) -> str:
+                  notes: dict[str, list[str]] | None = None, *, today: date) -> str:
     """The rules, who answers (``agent``, or the coordinator when None) and whom it may hand over to, the memory notes
-    when memory is on (``notes`` is None when it is off), then the tools."""
+    when memory is on (``notes`` is None when it is off), the tools, the current page, and the UTC date ``today``."""
     memory = ["", *_memory_lines(locale, notes)] if notes is not None else []
     lines = [RULES[locale], "", *_agent_lines(locale, agent, others or []), *memory, "",
              "Tools available to this user:" if locale == "en" else "الأدوات المتاحة لهذا المستخدم:"]
@@ -115,4 +123,6 @@ def system_prompt(locale: str, tools: list[ToolSpec], context: RunContext | None
         where = f"{context.page} {context.id}" if context.id is not None else context.page
         lines.append("")
         lines.append(f"The user is currently looking at: {where}" if locale == "en" else f"المستخدم ينظر الآن إلى: {where}")
+    lines.append("")
+    lines.append(f"Today's date: {today.isoformat()} (UTC)" if locale == "en" else f"تاريخ اليوم: {today.isoformat()} (UTC)")
     return "\n".join(lines)

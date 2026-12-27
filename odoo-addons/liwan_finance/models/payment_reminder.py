@@ -9,6 +9,7 @@ step sent so a step leaves at most once per due date.
 import logging
 from datetime import timedelta
 
+from markupsafe import Markup
 from psycopg2 import IntegrityError
 from psycopg2.errors import SerializationFailure
 
@@ -16,8 +17,10 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools import format_amount
 
+from .res_company import ZATCA_MODE_FIELD
+from odoo.addons.liwan_finance.serializers.zatca import is_other_environment_invoice
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
-from odoo.addons.liwan_notify.models.mail_send import deliverable_email
+from odoo.addons.liwan_notify.models.mail_send import document_mail_address
 from odoo.addons.liwan_platform.models.usage_window import BILLING_TIMEZONE
 
 _logger = logging.getLogger(__name__)
@@ -30,6 +33,10 @@ DEFAULT_OFFSETS = (-3, 0, 7)
 CATCH_UP_DAYS = 3
 MAIL_KIND = 'finance.payment_reminder'
 MAIL_TEMPLATE = 'liwan_finance.payment_reminder_mail'
+PAY_BUTTON_STYLE = (
+    'display: inline-block; padding: 10px 20px; background-color: #14102a; '
+    'color: #ffffff; text-decoration: none; border-radius: 6px;'
+)
 REMINDABLE_PAYMENT_STATES = ('not_paid', 'partial')
 ENABLED_KEY = 'payment_reminders_enabled'
 OFFSETS_KEY = 'payment_reminder_offsets'
@@ -93,7 +100,8 @@ class LiwanFinancePaymentReminderStep(models.Model):
 class LiwanFinancePaymentReminder(models.Model):
     """One reminder step sent for a customer invoice, and the engine of the daily run (``_liwan_run_payment_reminders``).
 
-    Only the cron writes these rows. ``(move_id, offset_days, due_date)`` is unique, so a step is sent at most once per
+    Only the cron writes these rows, and ``account.move._liwan_redirect_payment_reminders`` removes those of a mail it
+    cancels. ``(move_id, offset_days, due_date)`` is unique, so a step is sent at most once per
     due date. Each invoice is locked (skipped when another transaction holds it) before its payment state is read again,
     and two overlapping runs that still meet fail the loser's insert, which rolls its mail back with it.
     """
@@ -226,23 +234,36 @@ class LiwanFinancePaymentReminder(models.Model):
 
     @api.model
     def _liwan_send_reminder(self, move, step, today, pay_open):
-        partner = move.partner_id
-        email = partner.email or partner.commercial_partner_id.email
-        if not deliverable_email(email):
+        email = move._liwan_reminder_email()
+        if not email:
             _logger.debug('finance payment reminder skipped for invoice %s: no deliverable customer email', move.id)
             return True
         if not move.try_lock_for_update(allow_referencing=True):
             _logger.info('finance payment reminder for invoice %s left to the next run: the invoice is busy', move.id)
             return True
         move.invalidate_recordset(['state', 'payment_state', 'amount_residual'])
-        if not (move.state == 'posted' and move.payment_state in REMINDABLE_PAYMENT_STATES and move.amount_residual > 0):
+        if not move._liwan_remindable():
             return True
         log = self.create({'move_id': move.id, 'offset_days': step, 'due_date': move.invoice_date_due})
         log.flush_recordset()
+        values = {
+            'company_name': move.company_id.name or '',
+            'number': move.name or '',
+            'amount': format_amount(self.env, move.amount_residual, move.currency_id),
+            'due_date': fields.Date.to_string(move.invoice_date_due) or '',
+            'customer_name': move.partner_id.name or '',
+        }
+        rendered = self.env['liwan.message.template.registry']._liwan_render_email(
+            MAIL_KIND, values, company=move.company_id,
+        )
+        if rendered is not None:
+            subject = rendered['subject']
+            body = self._liwan_custom_body(rendered, move, pay_open)
+        else:
+            subject = f'تذكير بالدفع: {move.name} / Payment reminder: {move.name}'
+            body = self._liwan_body(move, today, pay_open)
         mail = self.env['liwan.mail.send']._liwan_send(
-            move._name, move.id, MAIL_KIND, [email],
-            f'تذكير بالدفع: {move.name} / Payment reminder: {move.name}',
-            self._liwan_body(move, today, pay_open),
+            move._name, move.id, MAIL_KIND, [email], subject, body,
         )
         if not mail:
             # The sender went away between the company check and this send: undo the log row with the savepoint.
@@ -252,25 +273,92 @@ class LiwanFinancePaymentReminder(models.Model):
         return True
 
     @api.model
+    def _liwan_pay_link(self, move, pay_open):
+        """The online pay link when the tenant takes online payments and the invoice can be paid, else None."""
+        payable = pay_open and move._liwan_pay_state() == 'payable'
+        return f'{move.get_base_url()}{move.get_portal_url()}' if payable else None
+
+    @api.model
+    def _liwan_custom_body(self, rendered, move, pay_open):
+        """Compose a customized template's HTML body, keeping only non-empty language blocks and appending the pay CTA."""
+        link = self._liwan_pay_link(move, pay_open)
+        ar_pay_link = (
+            Markup(
+                '<p><a href="{link}" style="{style}">ادفع الآن</a></p>'
+                '<p>أو افتح هذا الرابط: <a href="{link}">{link}</a></p>',
+            ).format(link=link, style=PAY_BUTTON_STYLE)
+            if link else Markup('')
+        )
+        en_pay_link = (
+            Markup(
+                '<p><a href="{link}" style="{style}">Pay now</a></p>'
+                '<p>Or open this link: <a href="{link}">{link}</a></p>',
+            ).format(link=link, style=PAY_BUTTON_STYLE)
+            if link else Markup('')
+        )
+        blocks = []
+        body_ar = rendered.get('body_ar_html')
+        if body_ar and str(body_ar).strip():
+            blocks.append(Markup('<div dir="rtl">{}{}</div>').format(body_ar, ar_pay_link))
+        body_en = rendered.get('body_en_html')
+        if body_en and str(body_en).strip():
+            blocks.append(Markup('<div dir="ltr">{}{}</div>').format(body_en, en_pay_link))
+        if not blocks and link:
+            blocks.append(Markup('<div dir="rtl">{}</div>').format(ar_pay_link))
+            blocks.append(Markup('<div dir="ltr">{}</div>').format(en_pay_link))
+        return Markup('<hr/>').join(blocks)
+
+    @api.model
     def _liwan_body(self, move, today, pay_open):
         """The bilingual body; the pay link only when the tenant takes online payments and the invoice can be paid."""
-        payable = pay_open and move._liwan_pay_state() == 'payable'
         return self.env['ir.qweb']._render(MAIL_TEMPLATE, {
             'company_name': move.company_id.name,
             'number': move.name,
             'amount': format_amount(self.env, move.amount_residual, move.currency_id),
             'due_date': fields.Date.to_string(move.invoice_date_due),
             'days_late': (today - move.invoice_date_due).days,
-            'link': f'{move.get_base_url()}{move.get_portal_url()}' if payable else None,
+            'link': self._liwan_pay_link(move, pay_open),
         })
 
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
+    def _liwan_remindable(self):
+        """Whether something of this posted customer invoice is still to be paid. One of another ZATCA environment than its
+        company's is no real invoice, so nobody is asked to pay it."""
+        self.ensure_one()
+        return (
+            self.move_type == 'out_invoice' and self.state == 'posted'
+            and self.payment_state in REMINDABLE_PAYMENT_STATES and self.amount_residual > 0
+            and not is_other_environment_invoice(self)
+        )
+
+    def _liwan_reminder_email(self):
+        """The address the reminders of this invoice go to, or None when there is no deliverable one."""
+        self.ensure_one()
+        return document_mail_address(self.partner_id, self.commercial_partner_id)
+
+    def _liwan_reminder_email_missing(self):
+        """Whether the schedule of its company would remind this invoice but has no address to send to."""
+        self.ensure_one()
+        return bool(
+            self._liwan_remindable() and not self._liwan_reminder_email()
+            and self.env['liwan.finance.settings']._liwan_row(self.company_id)[ENABLED_KEY],
+        )
+
     def _liwan_cancel_payment_reminders(self):
         """These invoices are no longer to be reminded: their reminders that may still leave are cancelled."""
         self.env['liwan.mail.send']._liwan_cancel_queued(self._name, self.ids, MAIL_KIND)
+
+    def _liwan_redirect_payment_reminders(self):
+        """These invoices are addressed to another partner now: their reminders that may still leave are cancelled and
+        their steps forgotten, so the next run sends them to the new address. A step whose mail left stays sent."""
+        waiting = self.env['liwan.finance.payment.reminder'].search([('move_id', 'in', self.ids)]).filtered(
+            lambda log: log.mail_id and log.mail_id.state != 'cancel',
+        )
+        self._liwan_cancel_payment_reminders()
+        waiting.filtered(lambda log: log.mail_id.state == 'cancel').unlink()
 
     def _invoice_paid_hook(self):
         """An invoice just paid (or on its way to be)."""
@@ -283,6 +371,40 @@ class AccountMove(models.Model):
         result = super().button_draft()
         self._liwan_cancel_payment_reminders()
         return result
+
+
+class MailMail(models.Model):
+    _inherit = 'mail.mail'
+
+    def _send(self, auto_commit=False, raise_exception=False, smtp_session=None, alias_domain_id=False,
+              mail_server=False, post_send_callback=None):
+        """Check each reminder again right before it leaves: a mail that waited while its company moved to another ZATCA
+        environment would ask the customer to pay a test invoice. It is cancelled, and stock skips it.
+
+        Reminders pass one at a time over the same connection. With ``auto_commit`` stock commits after each, so every check
+        reads what was committed by then; the first commit here ends a snapshot older than the connection.
+        """
+        reminders = self.filtered(lambda mail: mail.liwan_kind == MAIL_KIND and mail.model == 'account.move')
+        options = {
+            'auto_commit': auto_commit, 'raise_exception': raise_exception, 'smtp_session': smtp_session,
+            'alias_domain_id': alias_domain_id, 'mail_server': mail_server, 'post_send_callback': post_send_callback,
+        }
+        others = self - reminders
+        result = super(MailMail, others)._send(**options) if others or not reminders else True
+        if reminders and auto_commit:
+            self.env.cr.commit()
+        for mail in reminders:
+            mail._liwan_cancel_foreign_reminder()
+            super(MailMail, mail)._send(**options)
+        return result
+
+    def _liwan_cancel_foreign_reminder(self):
+        """Cancel this reminder when its invoice belongs to another ZATCA environment than its company is in now."""
+        move = self.env['account.move'].browse(self.res_id).exists()
+        move.company_id.invalidate_recordset([ZATCA_MODE_FIELD])
+        if move and is_other_environment_invoice(move):
+            move._liwan_cancel_payment_reminders()
+            _logger.info('finance payment reminder mail %s of invoice %s cancelled: another ZATCA environment', self.id, move.id)
 
 
 class AccountMoveLine(models.Model):

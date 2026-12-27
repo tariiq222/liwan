@@ -5,7 +5,7 @@ import { storyContext } from '../support/context'
 import { ivrNestedConfig, ivrConfig, ivrHours, ivrLines, ivrPrompts } from './telephonyIvrFixtures'
 const meta = {
  title: 'Settings/TelephonyIvrEditor', component: TelephonyIvrEditor,
- parameters: { layout: 'fullscreen', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyIvrWorkspace.vue:107', 'تحرير مسودة الرد الآلي وربط الأرقام ومحاكاة الدوام والعطلات والأرقام.') },
+ parameters: { layout: 'fullscreen', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyIvrWorkspace.vue:108', 'تحرير مسودة الرد الآلي وربط الأرقام ومحاكاة الدوام والعطلات والأرقام.') },
  args: { modelValue: ivrConfig, active: ivrConfig, lines: ivrLines, hours: ivrHours, prompts: ivrPrompts, extensions: [{ value: '9', label: '1009 · أحمد' }], queues: [{ value: '8', label: '6000 · المبيعات' }], disabled: false },
  render: args => ({ components: { TelephonyIvrEditor }, setup: () => ({ args, value: ref(JSON.parse(JSON.stringify(args.modelValue))) }), template: '<div dir="rtl" lang="ar" class="p-4"><TelephonyIvrEditor v-bind="args" v-model="value" /></div>' }),
 } satisfies Meta<typeof TelephonyIvrEditor>

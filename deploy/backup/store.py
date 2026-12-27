@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from deploy import s3_client
+from deploy.backup import watch
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -44,4 +45,4 @@ def build_store(store_root: Path | None, environ: Mapping[str, str], *, deleting
     if store_root is not None:
         return s3_client.FilesystemStore(store_root)
     credentials = s3_client.Credentials.from_environment(environ, prune=deleting)
-    return s3_client.S3Store(credentials, allow_delete=deleting)
+    return s3_client.S3Store(credentials, allow_delete=deleting, progressed=watch.moved)

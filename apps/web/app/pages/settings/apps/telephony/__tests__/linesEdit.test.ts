@@ -25,8 +25,8 @@ import { ApiError } from '../../../../../composables/useApi'
  *   mode `b` credential rotation, inline-confirmed delete, invalid ID 404, and `!canManage` forbidden state),
  * - `/settings/apps/telephony.vue` (`isSubPage` routing between create panel overlay and full edit page).
  */
-type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; text: string }
-const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {} })
+type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; style: Record<string, string>; text: string }
+const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {}, style: {} })
 const renderer = Vue.createRenderer<HostNode, HostNode>({
   patchProp: (el, key, _old, value) => { el.props[key] = value },
   insert(child, parent, anchor) {
@@ -266,17 +266,30 @@ function loadEditPage(options: {
   return { app, root, errors, toast, navigateTo, setQueryData: query.setQueryData }
 }
 
-function loadSettingsPage(initialPath: string, hoursPlanned = true) {
+function loadSettingsPage(initialPath: string, hoursPlanned = true, options: { hasAppointments?: boolean; activeTab?: string } = {}) {
   const route = Vue.reactive({ path: initialPath })
+  const activeTab = Vue.ref(options.activeTab ?? 'telephony')
+  const visiblePages = options.hasAppointments === false ? ['telephony'] : ['telephony', 'appointments']
   const globals = {
     computed: Vue.computed,
     useRoute: () => route,
     useI18n: () => ({ t: (key: string) => key }),
     useAccess: () => ({ can: () => true }),
     useMe: () => ({ me: Vue.ref({}) }),
+    useSettingsDomain: () => ({
+      title: Vue.computed(() => visiblePages.length > 1 ? 'settings.domains.telephony-appointments.title' : 'telephony.title'),
+      description: Vue.computed(() => 'settings.domains.telephony-appointments.description'),
+      hasPage: (id: string) => visiblePages.includes(id),
+      pageTarget: (id: string) => `/settings/apps/${id}`,
+      buildTabs: (defs: Array<{ id: string; labelKey: string; to: unknown; visible: boolean; active: boolean }>) => {
+        const visible = defs.filter(def => def.visible)
+        return visible.length < 2 ? [] : visible.map(def => ({ key: `settings-domain-tab-${def.id}`, label: def.labelKey, to: def.to, active: def.active }))
+      },
+    }),
     useSettingsPage: () => ({
-      parts: Vue.ref([{ id: 'lines' }, { id: 'extensions' }, { id: 'recording' }, { id: 'queues' }]),
+      parts: Vue.ref([{ id: 'lines' }, { id: 'extensions' }, { id: 'ivr' }, { id: 'recording' }, { id: 'queues' }]),
       shows: (part: string) => part !== 'businessHours' || hoursPlanned,
+      activeTab,
     }),
   }
   const stub = (testId: string) => Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('div', { 'data-testid': testId, 'data-withdrawn': 'withdrawn' in attrs }) } })
@@ -296,12 +309,37 @@ function loadSettingsPage(initialPath: string, hoursPlanned = true) {
   const errors: unknown[] = []
   app.config.errorHandler = (error: unknown) => { errors.push(error) }
   app.component('SharedSettingsPage', Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('div', { 'data-testid': 'settings-shell' }, slots.default?.()) } }))
-  app.component('SharedPageHeader', Vue.defineComponent({ props: ['title'], setup(props) { return () => Vue.h('h1', null, props.title) } }))
+  app.component('SharedPageHeader', Vue.defineComponent({ props: ['title', 'description'], setup(props) { return () => Vue.h('h1', { 'data-testid': 'page-header', 'data-description': props.description ?? '' }, props.title) } }))
+  app.component('SharedRouteTabs', Vue.defineComponent({
+    props: ['items', 'ariaLabel'],
+    setup(props) {
+      return () => Vue.h('nav', {
+        'data-testid': 'domain-tabs',
+        'data-tabs': (props.items as Array<{ key: string; active: boolean }>).map(item => `${item.key}:${item.active}`).join(','),
+      })
+    },
+  }))
+  app.component('SharedSettingsNavList', Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('section', { 'data-testid': 'nav-list' }, slots.default?.()) } }))
+  app.component('SharedSettingsNavRow', Vue.defineComponent({
+    inheritAttrs: false,
+    props: ['id', 'to', 'icon', 'tint', 'label', 'summary', 'testId'],
+    setup(props) {
+      return () => Vue.h('a', {
+        id: props.id,
+        href: props.to,
+        'data-testid': props.testId ?? 'nav-row',
+        'data-icon': props.icon,
+        'data-tint': props.tint,
+        'data-label': props.label,
+        'data-summary': props.summary,
+      })
+    },
+  }))
   app.component('SharedForbiddenState', stub('forbidden-stub'))
   app.component('NuxtPage', Vue.defineComponent({ setup() { return () => Vue.h('div', { 'data-testid': 'nuxt-page' }) } }))
   const root = node()
   app.mount(root)
-  return { app, root, route, errors }
+  return { app, root, route, activeTab, errors }
 }
 
 describe('useTelephonyProvisioning session and company scoping', () => {
@@ -511,5 +549,40 @@ describe('the telephony settings wrapper page routing', () => {
     await Vue.nextTick()
     expect(byTestId(withdrawn.root, 'business-hours-card-stub')?.props['data-withdrawn']).toBe(true)
     withdrawn.app.unmount()
+  })
+
+  it('renders domain tabs (with and without appointments) and replaces the IVR section with SharedSettingsNavRow', async () => {
+    const paired = loadSettingsPage('/settings/apps/telephony')
+    await Vue.nextTick()
+    expect(paired.errors).toEqual([])
+    expect(byTestId(paired.root, 'domain-tabs')?.props['data-tabs']).toBe(
+      'settings-domain-tab-telephony:true,settings-domain-tab-appointments:false,settings-domain-tab-settings:false',
+    )
+    const ivr = byTestId(paired.root, 'telephony-ivr-row')
+    expect(ivr?.props.id).toBe('ivr')
+    expect(ivr?.props.href).toBe('/settings/apps/telephony/ivr')
+    expect(ivr?.props['data-icon']).toBe('i-lucide-workflow')
+    expect(ivr?.props['data-tint']).toBe('violet')
+    expect(ivr?.props['data-label']).toBe('telephony.ivr.title')
+    expect(ivr?.props['data-summary']).toBe('telephony.ivr.entryHint')
+
+    expect(byTestId(paired.root, 'settings-panel-telephony')?.style.display).toBeFalsy()
+    expect(byTestId(paired.root, 'settings-panel-settings')?.style.display).toBe('none')
+
+    paired.activeTab.value = 'settings'
+    await Vue.nextTick()
+    expect(byTestId(paired.root, 'domain-tabs')?.props['data-tabs']).toBe(
+      'settings-domain-tab-telephony:false,settings-domain-tab-appointments:false,settings-domain-tab-settings:true',
+    )
+    expect(byTestId(paired.root, 'settings-panel-telephony')?.style.display).toBe('none')
+    expect(byTestId(paired.root, 'settings-panel-settings')?.style.display).toBeFalsy()
+    paired.app.unmount()
+
+    const telephonyOnly = loadSettingsPage('/settings/apps/telephony', true, { hasAppointments: false })
+    await Vue.nextTick()
+    expect(byTestId(telephonyOnly.root, 'domain-tabs')?.props['data-tabs']).toBe(
+      'settings-domain-tab-telephony:true,settings-domain-tab-settings:false',
+    )
+    telephonyOnly.app.unmount()
   })
 })

@@ -38,6 +38,7 @@ class LiwanSalesAccessService(models.AbstractModel):
         for role_xmlid, keys in (
             ('liwan_sales.role_sales_agent', AGENT_PERMISSIONS),
             ('liwan_sales.role_sales_manager', PERMISSIONS),
+            ('liwan_core.role_vendor_support', PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants

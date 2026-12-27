@@ -1,5 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Require the latest exact-SHA push CI run on main, with every job from one attempt.
+"""Require the latest exact-SHA CI run on main, with every job from one attempt.
+
+The run is a push run or a manual one (workflow_dispatch). The newest of both decides, whatever its result. The run
+list does not say whether a manual run was a full one: its job list proves that.
 
 The caller reads GitHub's run and attempt job lists. `select` validates the run
 and prints its ID and attempt for the jobs request. `verify` judges that answer
@@ -16,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-EVENT = 'push'
+EVENTS = ('push', 'workflow_dispatch')
 BRANCH = 'main'
 COMPLETED = 'completed'
 SUCCESS = 'success'
@@ -24,7 +27,7 @@ PENDING = {'requested', 'queued', 'pending', 'waiting', 'in_progress'}
 NON_BINDING = {'main-alert'}
 SHARD_STAGES = {'odoo', 'e2e-mock', 'rtl-stories'}
 FIXED_MATRICES = {
-    'static': ('policies', 'tests'),
+    'static': ('policies', 'deploy', 'deploy-restore', 'deploy-restore-upgrade', 'deploy-slow', 'tests'),
     'contract-fixtures-record': tuple(f'shard {n}' for n in range(1, 5)),
 }
 
@@ -96,7 +99,7 @@ def run_ref(run):
 
 
 def select_run(document, sha):
-    """Select the newest exact main push before looking at its status or conclusion."""
+    """Select the newest push or manual run of the exact main commit before looking at its status or conclusion."""
     runs, reason = read_list(document, 'workflow_runs', 'workflow run list')
     if reason:
         return None, reason
@@ -104,7 +107,7 @@ def select_run(document, sha):
     for run in runs:
         if not all(isinstance(run.get(key), str) for key in ('event', 'head_branch', 'head_sha')):
             return None, 'the workflow run list contains an entry without a valid event, branch or commit'
-        if (run['event'], run['head_branch'], run['head_sha']) != (EVENT, BRANCH, sha):
+        if run['event'] not in EVENTS or (run['head_branch'], run['head_sha']) != (BRANCH, sha):
             continue
         created = timestamp(run.get('created_at'))
         run_id = run.get('id')
@@ -112,7 +115,7 @@ def select_run(document, sha):
             return None, 'the workflow run list has an invalid timestamp, run ID or duplicate run'
         candidates[run_id] = (created, run_id, run)
     if not candidates:
-        return None, f'no {EVENT} run of {BRANCH} for {sha}: full ci has not been recorded for that commit'
+        return None, f'no {" or ".join(EVENTS)} run of {BRANCH} for {sha}: full ci has not been recorded for that commit'
     return max(candidates.values())[2], None
 
 
@@ -120,8 +123,8 @@ def run_problem(run, sha):
     ref = run_ref(run)
     if run.get('head_sha') != sha:
         return f'{ref} is a run of {run.get("head_sha")}, not {sha}'
-    if (run.get('event'), run.get('head_branch')) != (EVENT, BRANCH):
-        return f'{ref} is not a {EVENT} run of {BRANCH}'
+    if run.get('event') not in EVENTS or run.get('head_branch') != BRANCH:
+        return f'{ref} is not a {" or ".join(EVENTS)} run of {BRANCH}'
     if not positive_integer(run.get('id')) or not positive_integer(run.get('run_attempt')):
         return f'{ref} has no valid run ID or attempt number'
     status = run.get('status')

@@ -125,7 +125,8 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   `liwan_api` registries, no AI bridge). Outside those folders it edits exactly three registration files:
   `tools/arch_layers.json` (the application at rank 4 and its `web_apps` entry),
   `deploy/catalog/solutions/platform_v5.json`, the active release catalog that `tools/new_app.py::current_solution`
-  resolves (a sellable tier with module `liwan_<app>` and feature `boolean:<app>.enabled`) and
+  resolves (an unsold tier with module `liwan_<app>` and feature `boolean:<app>.enabled`, put on sale when the application
+  is released) and
   `packages/contracts/src/index.ts` (one export line). It then runs
   `python3 -B tools/catalog_check.py --sync-release-copies`, which rewrites the release module
   lists in `deploy/check_isolated.py`, `deploy/OPERATIONS.md`,

@@ -370,7 +370,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "archive_process",
       "no_capability_reason": null
@@ -761,6 +762,20 @@
       "handler": "delete_attachment",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/payments/statements/{customer_id}": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "revoke_statement_link",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/project-charter/catalogs/{resource}/{item_id}": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -863,6 +878,22 @@
         "pmo.enabled"
       ],
       "handler": "delete_stakeholder",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage",
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "clear_terms",
       "no_capability_reason": null
     },
     "DELETE /api/v1/tasks/{task_id}/attachments/{attachment_id}": {
@@ -1159,6 +1190,18 @@
       "capability_source": "body",
       "feature_keys": [],
       "handler": "role",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/admin/support-access": {
+      "addon": "liwan_api",
+      "auth": "user",
+      "capability_keys": [
+        "access.roles.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [],
+      "handler": "support_access",
       "no_capability_reason": null
     },
     "GET /api/v1/admin/tenant-export": {
@@ -4304,7 +4347,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "list_allocations",
       "no_capability_reason": null
@@ -4318,7 +4362,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "get_allocation",
       "no_capability_reason": null
@@ -4332,7 +4377,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "get_approval_process",
       "no_capability_reason": null
@@ -4346,7 +4392,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "approval_editor",
       "no_capability_reason": null
@@ -4360,7 +4407,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "approval_edit_resolvers",
       "no_capability_reason": null
@@ -4374,7 +4422,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "list_balances",
       "no_capability_reason": null
@@ -4388,7 +4437,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "get_own_request",
       "no_capability_reason": null
@@ -4402,7 +4452,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "list_requests",
       "no_capability_reason": null
@@ -4416,7 +4467,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "get_request",
       "no_capability_reason": null
@@ -4430,7 +4482,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "get_approval",
       "no_capability_reason": null
@@ -4444,7 +4497,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "get_leave_settings",
       "no_capability_reason": null
@@ -4458,7 +4512,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "list_leave_types",
       "no_capability_reason": null
@@ -5820,6 +5875,20 @@
       "handler": "list_conversations",
       "no_capability_reason": null
     },
+    "GET /api/v1/inbox/conversations/counts": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.conversations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "conversation_counts",
+      "no_capability_reason": null
+    },
     "GET /api/v1/inbox/conversations/export.csv": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -6245,6 +6314,42 @@
       "handler": "get_working_hours",
       "no_capability_reason": null
     },
+    "GET /api/v1/integration/finance/paid-invoices": {
+      "addon": "liwan_finance",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "pull_paid_invoices",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope finance.paid_invoices.read, run as the machine identity with ACL rows only (no sudo), feature-gated on finance.enabled, every refusal the single 404. A machine holds no session capability. It returns the stored paid-invoice announcements a receiver repairs lost finance.invoice.paid events with."
+    },
+    "GET /api/v1/integration/subscriptions": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "pull_subscriptions",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with."
+    },
+    "GET /api/v1/integration/subscriptions/{subscription_id}/logo": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_logo",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the re-encoded logo of one subscription's customer, for the workspace the control plane founds."
+    },
     "GET /api/v1/integrations/communication-settings": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -6347,7 +6452,7 @@
       "addon": "liwan_integrations_sa",
       "auth": "user",
       "capability_keys": [
-        "integrations.read"
+        "integrations.manage"
       ],
       "capability_match": "all",
       "capability_source": "decorator",
@@ -6355,6 +6460,20 @@
         "integrations.enabled"
       ],
       "handler": "list_binding_options",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/key-scopes/{scope}/customer-options": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_customer_options",
       "no_capability_reason": null
     },
     "GET /api/v1/integrations/keys": {
@@ -6607,6 +6726,20 @@
         "inventory.enabled"
       ],
       "handler": "get_picking",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/products/pick": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "pick_products",
       "no_capability_reason": null
     },
     "GET /api/v1/inventory/scraps": {
@@ -7285,6 +7418,20 @@
       "handler": "get_settings",
       "no_capability_reason": null
     },
+    "GET /api/v1/payments/statements/{customer_id}": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "get_statement_link",
+      "no_capability_reason": null
+    },
     "GET /api/v1/people": {
       "addon": "liwan_directory",
       "auth": "user",
@@ -7296,6 +7443,18 @@
       ],
       "handler": "list_people",
       "no_capability_reason": "User-id picker open to any internal user; gated by the registered directory feature and returns id and name only."
+    },
+    "GET /api/v1/platform/features": {
+      "addon": "liwan_api",
+      "auth": "user",
+      "capability_keys": [
+        "settings.company.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [],
+      "handler": "platform_features",
+      "no_capability_reason": null
     },
     "GET /api/v1/pmo/change-categories": {
       "addon": "liwan_pmo",
@@ -7795,7 +7954,7 @@
         "payments.enabled"
       ],
       "handler": "get_invoice",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "GET /api/v1/public/payments/orders/{document_id}": {
       "addon": "liwan_payments",
@@ -7807,7 +7966,55 @@
         "payments.enabled"
       ],
       "handler": "get_order",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "get_statement",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}/invoices": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "list_statement_invoices",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "get_statement_invoice",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "GET /api/v1/public/payments/statements/{statement_id}/payments": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "list_statement_payments",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "GET /api/v1/public/sales/quotations/{order_id}": {
       "addon": "liwan_sales",
@@ -7973,6 +8180,22 @@
       "handler": "order_pdf",
       "no_capability_reason": null
     },
+    "GET /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "get_terms",
+      "no_capability_reason": null
+    },
     "GET /api/v1/sales/reports/breakdown": {
       "addon": "liwan_sales",
       "auth": "user",
@@ -8134,6 +8357,34 @@
       "handler": "preview_preset",
       "no_capability_reason": null
     },
+    "GET /api/v1/settings/message-templates": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "list_templates",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/settings/message-templates/{template_key}": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "get_template",
+      "no_capability_reason": null
+    },
     "GET /api/v1/settings/projects": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -8227,6 +8478,38 @@
         "subscriptions.enabled"
       ],
       "handler": "get_subscription",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/contract": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "get_contract",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/contract/pdf": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.read",
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "contract_pdf",
       "no_capability_reason": null
     },
     "GET /api/v1/subscriptions/{subscription_id}/log": {
@@ -8739,6 +9022,18 @@
       "handler": "supervision",
       "no_capability_reason": null
     },
+    "HEAD /api/v1/admin/tenant-export/{export_id}/download": {
+      "addon": "liwan_api",
+      "auth": "user",
+      "capability_keys": [
+        "tenant.export"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [],
+      "handler": "download_export",
+      "no_capability_reason": null
+    },
     "HEAD /api/v1/document-contexts/{kind}/{subject_id}/{document_id}/files/{file_id}/download": {
       "addon": "liwan_document_service",
       "auth": "user",
@@ -8921,6 +9216,19 @@
       "capability_source": "body",
       "feature_keys": [],
       "handler": "patch_role",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/admin/support-access": {
+      "addon": "liwan_api",
+      "auth": "user",
+      "capability_keys": [
+        "access.users.assign_roles",
+        "settings.company.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [],
+      "handler": "update_support_access",
       "no_capability_reason": null
     },
     "PATCH /api/v1/admin/users/{user_id}/access": {
@@ -9955,7 +10263,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "update_allocation",
       "no_capability_reason": null
@@ -9969,7 +10278,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "save_approval_editor",
       "no_capability_reason": null
@@ -9983,7 +10293,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "patch_leave_settings",
       "no_capability_reason": null
@@ -11097,6 +11408,20 @@
         "inbox.campaigns"
       ],
       "handler": "patch_campaign_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/settings/message-templates/{template_key}": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "update_template",
       "no_capability_reason": null
     },
     "PATCH /api/v1/settings/projects": {
@@ -13568,6 +13893,20 @@
       "handler": "reset_invoice_to_draft",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/invoices/{invoice_id}/send": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "send_invoice",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/invoices/{invoice_id}/zatca/retry": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -14679,7 +15018,7 @@
         "hr.custody.manage"
       ],
       "capability_match": "all",
-      "capability_source": "decorator",
+      "capability_source": "body",
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
@@ -14693,11 +15032,11 @@
       "addon": "liwan_hr_expense_finance",
       "auth": "user",
       "capability_keys": [
-        "hr.custody.manage",
-        "finance.payments.post"
+        "finance.payments.post",
+        "hr.custody.manage"
       ],
       "capability_match": "all",
-      "capability_source": "decorator",
+      "capability_source": "body",
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
@@ -14711,11 +15050,11 @@
       "addon": "liwan_hr_expense_finance",
       "auth": "user",
       "capability_keys": [
-        "hr.custody.manage",
-        "finance.payments.post"
+        "finance.payments.post",
+        "hr.custody.manage"
       ],
       "capability_match": "all",
-      "capability_source": "decorator",
+      "capability_source": "body",
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
@@ -14839,7 +15178,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "create_allocation",
       "no_capability_reason": null
@@ -14853,7 +15193,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "revoke_allocation",
       "no_capability_reason": null
@@ -14867,7 +15208,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "create_default_process",
       "no_capability_reason": null
@@ -14881,7 +15223,8 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "create_request",
       "no_capability_reason": null
@@ -14897,7 +15240,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "decide_approval",
       "no_capability_reason": null
@@ -14906,12 +15250,13 @@
       "addon": "liwan_hr",
       "auth": "user",
       "capability_keys": [
-        "hr.leave.approve"
+        "hr.leave.read"
       ],
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "approve_request",
       "no_capability_reason": null
@@ -14926,7 +15271,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "cancel_request",
       "no_capability_reason": null
@@ -14940,7 +15286,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "approve_cancellation",
       "no_capability_reason": null
@@ -14954,7 +15301,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "refuse_cancellation",
       "no_capability_reason": null
@@ -14963,12 +15311,13 @@
       "addon": "liwan_hr",
       "auth": "user",
       "capability_keys": [
-        "hr.leave.approve"
+        "hr.leave.read"
       ],
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled"
+        "hr.enabled",
+        "hr.leave"
       ],
       "handler": "refuse_request",
       "no_capability_reason": null
@@ -17196,6 +17545,34 @@
       "handler": "sync_provider",
       "no_capability_reason": null
     },
+    "POST /api/v1/payments/statements/{customer_id}": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "issue_statement_link",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/payments/statements/{customer_id}/rotate": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "rotate_statement_link",
+      "no_capability_reason": null
+    },
     "POST /api/v1/pmo/change-categories": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -17730,30 +18107,6 @@
       "handler": "gateway_callback",
       "no_capability_reason": "Server-to-server gateway notification and payer return relayed by Nuxt (auth='public', type='http'): the stock provider controller verifies the gateway signature; no user and no capability exist."
     },
-    "POST /api/v1/public/payments/invoices/{document_id}/card-setups": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "begin_invoice_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
-    "POST /api/v1/public/payments/invoices/{document_id}/cards": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "finish_invoice_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
     "POST /api/v1/public/payments/invoices/{document_id}/transactions": {
       "addon": "liwan_payments",
       "auth": "public",
@@ -17764,31 +18117,7 @@
         "payments.enabled"
       ],
       "handler": "start_invoice_payment",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
-    "POST /api/v1/public/payments/orders/{document_id}/card-setups": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "begin_order_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
-    },
-    "POST /api/v1/public/payments/orders/{document_id}/cards": {
-      "addon": "liwan_payments",
-      "auth": "public",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
-      "feature_keys": [
-        "payments.enabled"
-      ],
-      "handler": "finish_order_card",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "POST /api/v1/public/payments/orders/{document_id}/transactions": {
       "addon": "liwan_payments",
@@ -17800,7 +18129,67 @@
         "payments.enabled"
       ],
       "handler": "start_order_payment",
-      "no_capability_reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies."
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/card-setups": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "begin_statement_card",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/cards": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "finish_statement_card",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/cards/{card_id}/remove": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "remove_statement_card",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/settlement": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "settle_statement_invoice",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/payments/statements/{statement_id}/invoices/{invoice_id}/transactions": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled"
+      ],
+      "handler": "start_statement_payment",
+      "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
     "POST /api/v1/public/sales/quotations/{order_id}/accept": {
       "addon": "liwan_sales",
@@ -18195,6 +18584,34 @@
         "inbox.enabled"
       ],
       "handler": "apply_preset",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/settings/message-templates/{template_key}/reset": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "reset_template",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/settings/message-templates/{template_key}/test": {
+      "addon": "liwan_notify",
+      "auth": "user",
+      "capability_keys": [
+        "mail.templates.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.notify.registry"
+      ],
+      "handler": "test_template",
       "no_capability_reason": null
     },
     "POST /api/v1/subscriptions": {
@@ -18821,6 +19238,40 @@
       "handler": "put_working_hours",
       "no_capability_reason": null
     },
+    "PUT /api/v1/integration/crm/leads/{lead_id}/reference": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "write_reference",
+      "no_capability_reason": "The tenant's lead reference route under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential, the handler writes only on a lead the key's bound intake created or matched, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. Every refusal is the same 404."
+    },
+    "PUT /api/v1/integration/subscriptions/{subscription_id}/delivery": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_delivery",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.delivery.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the delivery state of one subscription."
+    },
+    "PUT /api/v1/integration/subscriptions/{subscription_id}/usage": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_usage",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.usage.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the usage numbers of one subscription."
+    },
     "PUT /api/v1/projects/{project_id}/stages/order": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -18833,6 +19284,22 @@
         "pmo.enabled"
       ],
       "handler": "reorder_stages",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/sales/orders/{order_id}/subscription": {
+      "addon": "liwan_sales_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage",
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "subscriptions.enabled"
+      ],
+      "handler": "set_terms",
       "no_capability_reason": null
     },
     "PUT /api/v1/setup/progress": {
