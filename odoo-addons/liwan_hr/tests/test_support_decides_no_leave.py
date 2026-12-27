@@ -8,7 +8,10 @@ from .common import live_support_user
 from .leave_approval_case import LEAVES, LeaveApprovalCase
 from .leave_cancellation_case import LeaveCancellationCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_hr.models.notification_types import FIRST_APPROVAL_KIND
+from odoo.addons.liwan_hr.models.notification_types import (
+    FINAL_APPROVAL_KIND,
+    FIRST_APPROVAL_KIND,
+)
 
 ALLOCATIONS = '/api/v1/hr/leave/allocations'
 SUPPORT_CODE = 'support_cannot_decide'
@@ -52,10 +55,9 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self._as_manager()
         seen = self.shown(leave)
         self.assertTrue(seen['can_approve'] and seen['can_refuse'])
-        # Nobody manages the employee, so HR gives both approvals of the default mode.
-        for expected, state in (('confirm', 'validate1'), ('validate1', 'validate')):
-            approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': expected})
-            self.assertEqual((approved.status_code, approved.json().get('state')), (200, state), approved.text)
+        # Nobody manages the employee, so one HR approval settles the leave in the default mode.
+        approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': 'confirm'})
+        self.assertEqual((approved.status_code, approved.json().get('state')), (200, 'validate'), approved.text)
 
     def test_an_approved_leave_is_neither_refused_nor_cancelled_by_support(self):
         leave = self._approved_leave()
@@ -94,7 +96,7 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
     # --- the customer names support as the time-off approver, no approval process published ---------------
 
     def filed_leave(self):
-        """The employee's own request through the route, which asks the first approver."""
+        """The employee's own request through the route, which tells whoever must approve it."""
         self._as_staff()
         filed = self.api('POST', LEAVES, {
             'leave_type_id': self.kind.id, 'date_from': self.monday.isoformat(), 'date_to': self.monday.isoformat(),
@@ -102,21 +104,22 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self.assertEqual((filed.status_code, filed.json()['state']), (201, 'confirm'), filed.text)
         return self.env['hr.leave'].browse(filed.json()['id'])
 
-    def first_approval_bells(self, leave):
+    def approver_bells(self, leave, kind):
         return self.env['mail.notification'].search([
-            ('mail_message_id.liwan_notification_kind', '=', FIRST_APPROVAL_KIND), ('mail_message_id.res_id', '=', leave.id),
+            ('mail_message_id.liwan_notification_kind', '=', kind), ('mail_message_id.res_id', '=', leave.id),
         ]).res_partner_id
 
     def flags(self, leave):
         seen = self.shown(leave)
         return seen['can_approve'], seen['can_refuse']
 
-    def test_hr_gives_the_first_approval_when_the_direct_manager_is_support(self):
+    def test_hr_approves_alone_when_the_direct_manager_is_support(self):
         self.staff.leave_manager_id = self.support
         leave = self.filed_leave()
         self.assertFalse(leave._liwan_direct_manager())
-        self.assertIn(self.manager.partner_id, self.first_approval_bells(leave))
-        self.assertNotIn(self.support.partner_id, self.first_approval_bells(leave))
+        self.assertFalse(self.approver_bells(leave, FIRST_APPROVAL_KIND))
+        self.assertIn(self.manager.partner_id, self.approver_bells(leave, FINAL_APPROVAL_KIND))
+        self.assertNotIn(self.support.partner_id, self.approver_bells(leave, FINAL_APPROVAL_KIND))
         self.assertTrue(self.env['ir.rule'].with_user(self.support)._liwan_leave_manager_read_domain().is_false())
         self._as_support()
         self.assertEqual(self.flags(leave), (False, False))
@@ -127,17 +130,18 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
                 decide()
             self.assertEqual(caught.exception.code, SUPPORT_CODE)
         self._as_manager()
-        for expected, state in (('confirm', 'validate1'), ('validate1', 'validate')):
-            self.assertEqual(self.flags(leave), (True, True))
-            approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': expected})
-            self.assertEqual((approved.status_code, approved.json().get('state')), (200, state), approved.text)
+        self.assertEqual(self.flags(leave), (True, True))
+        approved = self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': 'confirm'})
+        self.assertEqual((approved.status_code, approved.json().get('state')), (200, 'validate'), approved.text)
         self.assertFalse(leave.liwan_manager_decider_id)
 
     def test_hr_alone_decides_in_the_hr_only_mode_when_the_direct_manager_is_support(self):
         self.env['liwan.hr.leave.settings'].create({'company_id': self.env.company.id, 'approval_mode': 'hr_only'})
         self.staff.leave_manager_id = self.support
         leave = self.filed_leave()
-        self.assertFalse(self.first_approval_bells(leave))
+        self.assertFalse(self.approver_bells(leave, FIRST_APPROVAL_KIND))
+        self.assertIn(self.manager.partner_id, self.approver_bells(leave, FINAL_APPROVAL_KIND))
+        self.assertNotIn(self.support.partner_id, self.approver_bells(leave, FINAL_APPROVAL_KIND))
         self._as_support()
         self.assertEqual(self.flags(leave), (False, False))
         self.assert_support_refused(self.api('POST', f'{LEAVES}/{leave.id}/approve', {'expected_state': 'confirm'}))
@@ -150,7 +154,7 @@ class TestSupportDecidesNoLeave(LeaveCancellationCase):
         self.staff.leave_manager_id = colleague
         leave = self.filed_leave()
         self.assertEqual(leave._liwan_direct_manager(), colleague)
-        self.assertEqual(self.first_approval_bells(leave), colleague.partner_id)
+        self.assertEqual(self.approver_bells(leave, FIRST_APPROVAL_KIND), colleague.partner_id)
         self._as_manager()
         self.assertEqual(self.flags(leave), (False, True))
         self.authenticate(colleague.login, f'{colleague.login}_pass_123')

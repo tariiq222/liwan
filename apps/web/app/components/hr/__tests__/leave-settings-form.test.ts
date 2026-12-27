@@ -39,6 +39,7 @@ function load({
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useSaveHrLeaveSettings: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     useSettingsForm,
+    useHrLeaveApprovalProcess: () => ({ data: Vue.ref(undefined) }),
     useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(undefined) }),
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
@@ -91,13 +92,17 @@ describe('leave policy draft', () => {
     expect(form.approvalState.value.dirty).toBe(false)
   })
 
-  it('renders the policies as a radio group inside SharedOptionCards instead of a select with bare paragraphs', async () => {
+  async function render(approval?: { process: object | null; href: string | null }) {
     const hydrated = Vue.ref(true)
     const OptionCards = loadShared(resolve(import.meta.dirname, '../../../../../../packages/ui/app/components/shared/form/OptionCards.vue'), {
       globals: { useHydrated: () => hydrated, useId: () => 'leave-policy-group' },
     })
     const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
-    const html = await renderShared(
+    const alert = Vue.defineComponent({
+      props: ['description', 'actions'],
+      setup(props) { return () => Vue.h('div', [props.description, ...(props.actions ?? []).map((action: { label: string; to: string }) => Vue.h('a', { href: action.to }, action.label))]) },
+    })
+    return renderShared(
       filename,
       { settings: settings(), canEdit: true, reloadSettings: async () => settings() },
       {},
@@ -106,15 +111,21 @@ describe('leave policy draft', () => {
         globals: {
           useHydrated: () => hydrated,
           useSaveHrLeaveSettings: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+          useHrLeaveApprovalProcess: () => ({ data: Vue.ref(approval) }),
         },
         stubs: {
           ...DEFAULT_STUBS,
+          UAlert: alert,
           SharedSettingsCard: passthrough,
           SharedSettingRow: passthrough,
           SharedOptionCards: OptionCards,
         },
       },
     )
+  }
+
+  it('renders the policies as a radio group inside SharedOptionCards instead of a select with bare paragraphs', async () => {
+    const html = await render()
     expect(html).toContain('role="radiogroup"')
     expect(html).toContain('type="radio"')
     expect(html).toContain('hr.leaveSettings.managerApprovalHint')
@@ -123,6 +134,20 @@ describe('leave policy draft', () => {
     expect(html).toContain('hr.leaveSettings.managerThenHrHint')
     expect(html).toContain('hr.leaveSettings.hrOnlyHint')
     expect(html).not.toContain('<select')
+  })
+
+  it('says a published process decides instead of the approval mode, with a link to its editor', async () => {
+    const html = await render({ process: { id: 1 }, href: '/settings/apps/hr/leave-approval/edit' })
+    expect(html).toContain('hr.leaveSettings.publishedProcess')
+    expect(html).toContain('href="/settings/apps/hr/leave-approval/edit"')
+    expect(html).not.toContain('hr.leaveSettings.approvalHint')
+    expect(html).toContain('type="radio"')
+  })
+
+  it('says nothing about a process when none is published or the answer is refused', async () => {
+    for (const approval of [undefined, { process: null, href: null }]) {
+      expect(await render(approval)).not.toContain('hr.leaveSettings.publishedProcess')
+    }
   })
 
   it('keeps the draft, locks on a 409 and saves again only after an explicit reload', async () => {
