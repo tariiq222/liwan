@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
+import math
 import os
 import re
+from decimal import Decimal
 
 import requests
 
@@ -186,7 +188,7 @@ class LiwanSmsGateway(models.AbstractModel):
 
     @api.model
     def _liwan_authentica_exhausted(self):
-        """Read the Authentica balance once: True only for a confirmed number at or below zero.
+        """Read the Authentica balance once: True only for a confirmed finite balance at or below zero.
 
         Authentica documents no status or body for a refusal caused by the balance, so the balance itself is the
         only evidence. A failed or malformed read proves nothing and leaves the refusal a refusal.
@@ -214,6 +216,12 @@ class LiwanSmsGateway(models.AbstractModel):
         data = body.get('data')
         balance = data.get('balance') if isinstance(data, dict) else None
         is_number = isinstance(balance, (int, float)) and not isinstance(balance, bool)
+        if isinstance(balance, float):
+            is_number = math.isfinite(balance)
+        elif isinstance(balance, str) and re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?', balance):
+            # The provider also returns decimal text; float conversion could round a tiny positive to zero.
+            balance = Decimal(balance)
+            is_number = True
         exhausted = body.get('success') is True and is_number and balance <= 0
         if exhausted:
             _logger.warning('liwan sms authentica: balance exhausted')

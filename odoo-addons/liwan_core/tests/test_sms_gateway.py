@@ -334,10 +334,14 @@ class SmsGatewayCase(TransactionCase):
                 self.assertEqual(kwargs['timeout'], (1, 2))
                 self.assertNotIn('verify', kwargs, 'TLS certificate validation stays enabled')
 
-    def test_only_a_confirmed_number_at_or_below_zero_is_an_empty_balance(self):
+    def test_only_a_confirmed_finite_balance_at_or_below_zero_is_an_empty_balance(self):
         self.configure()
         self.configure_backup()
-        for balance in (0, 0.0, -1, -0.5):
+        exhausted_balances = (
+            0, 0.0, -1, -0.5, -(10 ** 400),
+            '0', '0.0', '0.0000', '-0', '-0.000', '-1', '-21934.50', '-0.' + '0' * 400 + '1',
+        )
+        for balance in exhausted_balances:
             with self.subTest(balance=balance):
                 with mock_post(side_effect=[response(401), twilio_response()]) as post, mock_get(return_value=balance_response(balance)):
                     self.gateway._liwan_send('sms', MOBILE, '012345')
@@ -347,8 +351,33 @@ class SmsGatewayCase(TransactionCase):
         unproven = {
             'positive': balance_response(21934),
             'fraction': balance_response(0.5),
+            'large positive': balance_response(10 ** 400),
+            'positive text': balance_response('21934'),
+            'positive decimal text': balance_response('21934.50'),
+            'positive fraction text': balance_response('0.5'),
+            'tiny positive text': balance_response('0.' + '0' * 400 + '1'),
             'boolean': balance_response(False),
-            'string': balance_response('0'),
+            'true boolean': balance_response(True),
+            'nan': balance_response(float('nan')),
+            'infinity': balance_response(float('inf')),
+            'negative infinity': balance_response(float('-inf')),
+            'empty text': balance_response(''),
+            'non-numeric text': balance_response('zero'),
+            'plus sign': balance_response('+0'),
+            'leading zero': balance_response('00'),
+            'leading decimal zero': balance_response('-00.0'),
+            'leading whitespace': balance_response(' 0'),
+            'trailing whitespace': balance_response('0\n'),
+            'separator': balance_response('0,0'),
+            'underscore': balance_response('0_0'),
+            'exponent': balance_response('0e0'),
+            'negative exponent': balance_response('-1e-400'),
+            'no integer part': balance_response('-.5'),
+            'no fractional part': balance_response('0.'),
+            'double sign': balance_response('--0'),
+            'unicode digits': balance_response('٠'),
+            'nan text': balance_response('NaN'),
+            'infinity text': balance_response('-Infinity'),
             'null': balance_response(None),
             'success false': balance_response(0, success=False),
             'success not boolean': balance_response(0, success=1),
