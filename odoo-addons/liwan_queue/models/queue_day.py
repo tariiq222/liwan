@@ -3,7 +3,10 @@ import logging
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from psycopg2 import OperationalError
+
 from odoo import api, fields, models
+from odoo.exceptions import ConcurrencyError
 
 from .access_service import SETTINGS_MANAGE
 from .mail_message import LONG_WAIT_KIND
@@ -35,6 +38,9 @@ class LiwanQueueService(models.AbstractModel):
                     service._liwan_close_day(now)
                     service._liwan_cancel_after_hours(now)
                     service._liwan_warn_long_waits(now)
+            except (OperationalError, ConcurrencyError):
+                # A serialization or lock failure is not the company's fault: the cron retries the run.
+                raise
             except Exception:
                 _logger.exception('queue tick failed for company %s (id %s)', company.name, company.id)
 

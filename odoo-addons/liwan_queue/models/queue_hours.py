@@ -51,7 +51,3 @@ class LiwanQueueHours(models.Model):
         _rows, today, minute = self._liwan_day(queue, now)
         closing = max(today.mapped('to_minute'), default=None)
         return closing if closing is not None and minute >= closing else None
-
-    @api.model
-    def _liwan_closed_for_today(self, queue, now=None):
-        return self._liwan_closing_minute(queue, now) is not None

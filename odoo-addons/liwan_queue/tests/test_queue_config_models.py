@@ -63,7 +63,7 @@ class TestQueueConfigModels(LiwanQueueCase):
 
     def test_no_hours_rows_means_always_open(self):
         self.assertTrue(self.Hours._liwan_issuing_open(self.queue_a))
-        self.assertFalse(self.Hours._liwan_closed_for_today(self.queue_a))
+        self.assertIsNone(self.Hours._liwan_closing_minute(self.queue_a))
 
     def test_service_hours_replace_branch_hours_for_that_service(self):
         # Monday 2026-01-05, 10:00 in Riyadh.
@@ -74,15 +74,15 @@ class TestQueueConfigModels(LiwanQueueCase):
             {'queue_id': self.queue_b.id, 'weekday': 0, 'from_minute': 540, 'to_minute': 720},
         ])
         self.assertFalse(self.Hours._liwan_issuing_open(self.queue_a, now))
-        self.assertTrue(self.Hours._liwan_closed_for_today(self.queue_a, now))
+        self.assertIsNotNone(self.Hours._liwan_closing_minute(self.queue_a, now))
         self.assertTrue(self.Hours._liwan_issuing_open(self.queue_b, now))
-        self.assertFalse(self.Hours._liwan_closed_for_today(self.queue_b, now))
+        self.assertIsNone(self.Hours._liwan_closing_minute(self.queue_b, now))
 
     def test_a_day_without_an_interval_is_closed_for_issuing(self):
         self.Hours.create({'weekday': 0, 'from_minute': 0, 'to_minute': 1440})
         tuesday = datetime(2026, 1, 6, 7, 0)
         self.assertFalse(self.Hours._liwan_issuing_open(self.queue_a, tuesday))
-        self.assertFalse(self.Hours._liwan_closed_for_today(self.queue_a, tuesday))
+        self.assertIsNone(self.Hours._liwan_closing_minute(self.queue_a, tuesday))
 
     def test_hours_must_end_after_they_start(self):
         self._assert_refused_by_database(
