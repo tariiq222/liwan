@@ -24,7 +24,7 @@ class LiwanHealthcarePractitioner(models.Model):
     # What a search by name matches. A non-stored related field is read and searched elevated (``related_sudo``), on the
     # practitioners the caller sees: through ``user_id`` the search would miss those whose account the record rules hide from
     # the caller (``rule_access_users_company``), although their names are shown.
-    account_name = fields.Char(related='user_id.name')
+    account_name = fields.Char(string='Account name', related='user_id.name')
     # Only for a practitioner without an account: the account carries the name of the others.
     name = fields.Char()
     kind = fields.Selection([(kind, kind) for kind in KINDS], required=True)
