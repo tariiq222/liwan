@@ -6,6 +6,7 @@ import {
   SubscriptionCreateSchema,
   SubscriptionCycleChangeSchema,
   SubscriptionFoundingEndSchema,
+  SubscriptionEditSchema,
   SubscriptionListSchema,
   SubscriptionLogListSchema,
   SubscriptionReasonBodySchema,
@@ -16,6 +17,7 @@ import {
   type SubscriptionCreate,
   type SubscriptionCycleChange,
   type SubscriptionFoundingEnd,
+  type SubscriptionEdit,
   type SubscriptionSetLines,
   type SubscriptionReasonBody,
   type SubscriptionSettleBody,
@@ -79,6 +81,11 @@ function useSubscriptionWrite<Args extends { id?: number }>(send: (api: ReturnTy
 /** The body of a new subscription is checked against the contract before it leaves. */
 export const useCreateSubscription = () => useSubscriptionWrite<{ id?: undefined; body: SubscriptionCreate }>(
   (api, { body }) => api('/api/v1/subscriptions', { method: 'POST', body: SubscriptionCreateSchema.parse(body), schema: SubscriptionSchema }),
+)
+
+/** A reviewed edit of the founding contact and workspace address. */
+export const useEditSubscription = () => useSubscriptionWrite<{ id: number; body: SubscriptionEdit }>(
+  (api, { id, body }) => api(`/api/v1/subscriptions/${id}`, { method: 'PATCH', body: SubscriptionEditSchema.parse(body), schema: SubscriptionSchema }),
 )
 
 /** The server route of each move: its method, its path under the subscription and the contract its body is checked against. */

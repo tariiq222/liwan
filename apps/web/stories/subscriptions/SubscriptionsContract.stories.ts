@@ -14,7 +14,7 @@ const meta = {
   component: SubscriptionsContract,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/subscriptions/[id].vue:98', 'عقد الاشتراك: عرض السعر الموقّع ورابطه وشروطه عند التوقيع ورد العميل وتنزيل PDF.'),
+    ...storyContext('apps/web/app/pages/subscriptions/[id].vue:104', 'عقد الاشتراك: عرض السعر الموقّع ورابطه وشروطه عند التوقيع ورد العميل وتنزيل PDF.'),
     ...serve(signedContract),
   },
   args: { subscriptionId: 1 },

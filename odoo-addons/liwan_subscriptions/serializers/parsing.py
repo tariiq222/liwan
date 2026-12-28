@@ -115,9 +115,13 @@ def parse_create(payload):
 
 def parse_edit(payload):
     """``(values, reason)`` of an edit of the administrator, the chosen address, the external reference or the salesperson."""
-    refuse_unknown(payload, ('reason', 'admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'))
+    refuse_unknown(payload, ('reason', 'admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id', 'expected_revision'))
     require(payload, 'reason')
     values = {}
+    if {'admin_name', 'admin_login', 'workspace_slug'} & payload.keys():
+        require(payload, 'expected_revision')
+    if 'expected_revision' in payload:
+        values['expected_revision'] = parse_id(payload['expected_revision'], 'expected_revision')
     for name in ('admin_name', 'admin_login', 'workspace_slug', 'external_ref'):
         if name in payload:
             values[name] = parse_text(payload[name], name, required=name in ('admin_name', 'admin_login'))
@@ -125,7 +129,7 @@ def parse_edit(payload):
         values['user_id'] = parse_id(payload['user_id'], 'user_id')
     if 'customer_id' in payload:
         values['customer_id'] = parse_id(payload['customer_id'], 'customer_id')
-    if not values:
+    if not (values.keys() - {'expected_revision'}):
         raise ApiError(422, 'invalid', 'nothing to change')
     return values, parse_text(payload['reason'], 'reason')
 

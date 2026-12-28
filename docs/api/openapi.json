@@ -159156,6 +159156,11 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "expected_revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "external_ref": {
             "type": [
               "string",

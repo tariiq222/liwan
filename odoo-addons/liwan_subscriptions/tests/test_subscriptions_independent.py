@@ -1013,7 +1013,7 @@ class TestRouteAuthorization(IndependentCase):
             ('GET', f'{base}/log', None, READ),
             ('GET', f'{SUBSCRIPTIONS}/settings', None, READ),
             ('POST', SUBSCRIPTIONS, {'customer_id': self.new_party().id, 'lines': [{'product_id': self.crm.id, 'quantity': 1}], 'admin_name': 'A', 'admin_login': 'a@x.sa'}, MANAGE),
-            ('PATCH', base, {'reason': 'r', 'admin_name': 'N'}, MANAGE),
+            ('PATCH', base, {'reason': 'r', 'admin_name': 'N', 'expected_revision': self.subscription.revision}, MANAGE),
             ('PUT', f'{base}/lines', {'reason': 'r', 'lines': [{'product_id': self.crm.id, 'quantity': 2}]}, MANAGE),
             ('POST', f'{base}/cycle', {'reason': 'r', 'cycle': 'yearly', 'prices': [{'product_id': self.crm.id, 'unit_price': 1}, {'product_id': self.desk.id, 'unit_price': 1}]}, MANAGE),
             ('POST', f'{base}/founding-end', {'reason': 'r', 'founding_ends_on': self.day(40).isoformat()}, MANAGE),
@@ -1082,7 +1082,7 @@ class TestRouteAuthorization(IndependentCase):
                     'admin_name': 'A', 'admin_login': 'a@x.sa', key: value,
                 }, expect=422)
                 self.assertEqual((body['code'], body['field']), ('invalid', key))
-                body = self.call(self.manager, 'PATCH', self.base, {'reason': 'r', 'admin_name': 'B', key: value}, expect=422)
+                body = self.call(self.manager, 'PATCH', self.base, {'reason': 'r', 'admin_name': 'B', 'expected_revision': self.subscription.revision, key: value}, expect=422)
                 self.assertEqual((body['code'], body['field']), ('invalid', key))
         self.assertEqual((self.subscription.status, self.rev(self.subscription)), ('founding', 1))
 

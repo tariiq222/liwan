@@ -85,10 +85,10 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
         created = self.call(self.manage_only, 'POST', SUBSCRIPTIONS, {**body, 'workspace_slug': 'Rowad'})
         item = f'{SUBSCRIPTIONS}/{created["id"]}'
         self.assertEqual(created['workspace_slug'], 'rowad')
-        self.assertIsNone(self.call(self.manage_only, 'PATCH', item, {'reason': 'x', 'workspace_slug': None})['workspace_slug'])
+        self.assertIsNone(self.call(self.manage_only, 'PATCH', item, {'reason': 'x', 'workspace_slug': None, 'expected_revision': created['revision']})['workspace_slug'])
         for bad in ('a_b', 7):
             with self.subTest(bad=bad):
-                answer = self.call(self.manage_only, 'PATCH', item, {'reason': 'x', 'workspace_slug': bad}, expect=422)
+                answer = self.call(self.manage_only, 'PATCH', item, {'reason': 'x', 'workspace_slug': bad, 'expected_revision': created['revision'] + 1}, expect=422)
                 self.assertEqual((answer['code'], answer['field']), ('invalid', 'workspace_slug'))
         other = self.call(self.manage_only, 'POST', SUBSCRIPTIONS, {**body, 'customer_id': self.new_party().id})
         self.assertIsNone(other['workspace_slug'])
@@ -99,9 +99,10 @@ class TestWorkspaceTerms(SubscriptionEventsCase):
         for user in (self.reader, self.activate_only, self.end_only, self.settings_only, self.outsider):
             for change in ({'workspace_slug': 'rowad'}, {'admin_name': 'Mona'}):
                 with self.subTest(user=user.login, change=change):
-                    self.assertEqual(self.call(user, 'PATCH', item, {'reason': 'x', **change}, expect=403)['code'], 'forbidden')
+                    self.assertEqual(self.call(user, 'PATCH', item, {'reason': 'x', 'expected_revision': subscription.revision, **change}, expect=403)['code'], 'forbidden')
         for change in ({'workspace_slug': 'rowad'}, {'admin_name': 'Mona'}):
-            self.call(self.manage_only, 'PATCH', item, {'reason': 'x', **change})
+            subscription.invalidate_recordset(['revision'])
+            self.call(self.manage_only, 'PATCH', item, {'reason': 'x', 'expected_revision': subscription.revision, **change})
 
     # ---- the administrator's login ----
 

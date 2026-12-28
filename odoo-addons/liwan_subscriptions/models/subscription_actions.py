@@ -286,6 +286,10 @@ class LiwanSubscriptionActions(models.Model):
         sent back as it is stored is no change, so one from before the email rule does not stop the others."""
         reason = clean_reason(reason)
         self._liwan_begin()
+        values = dict(values)
+        expected_revision = values.pop('expected_revision', None)
+        if expected_revision is not None and expected_revision != self.revision:
+            conflict('revision_changed', 'the subscription changed since it was reviewed')
         if self.status == 'ended':
             conflict('ended', 'an ended subscription cannot change')
         if 'customer_id' in values:

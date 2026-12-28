@@ -214,7 +214,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.assertEqual(self.call(self.manager, 'POST', SUBSCRIPTIONS, {**self.create_body(), 'lines': lines}, expect=422)['field'], 'lines')
 
     def test_the_seller_actions_walk_a_subscription_through_its_life(self):
-        patched = self.call(self.manager, 'PATCH', self.base, {'reason': 'typo', 'admin_name': 'Mona'})
+        patched = self.call(self.manager, 'PATCH', self.base, {'reason': 'typo', 'admin_name': 'Mona', 'expected_revision': self.subscription.revision})
         self.assertEqual((patched['admin']['name'], patched['revision']), ('Mona', 2))
         lines = self.call(self.manager, 'PUT', f'{self.base}/lines', {
             'reason': 'more', 'lines': [{'product_id': self.crm.id, 'quantity': 8, 'unit_price': 90.0}],
@@ -260,7 +260,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
     def test_every_write_route_needs_its_own_capability(self):
         write_routes = (
             ('POST', SUBSCRIPTIONS, self.create_body(), MANAGE),
-            ('PATCH', self.base, {'reason': 'r', 'admin_name': 'N'}, MANAGE),
+            ('PATCH', self.base, {'reason': 'r', 'admin_name': 'N', 'expected_revision': self.subscription.revision}, MANAGE),
             ('PUT', f'{self.base}/lines', {'reason': 'r', 'lines': [{'product_id': self.crm.id, 'quantity': 1}]}, MANAGE),
             ('POST', f'{self.base}/cycle', {'reason': 'r', 'cycle': 'yearly', 'prices': []}, MANAGE),
             ('POST', f'{self.base}/founding-end', {'reason': 'r', 'founding_ends_on': self.day(30).isoformat()}, MANAGE),
