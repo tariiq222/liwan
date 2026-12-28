@@ -184,6 +184,7 @@ class LiwanPaymentsPayer(models.AbstractModel):
             be kept, so the caller answers without rolling back.
         :raise UserError: when the pair is not offered or the gateway refuses to start.
         """
+        self.env['payment.provider']._liwan_payments_require_outward()
         self._liwan_hold(document)
         offered = self._liwan_options(document, self._liwan_amount_to_pay(document, statement))
         options = {(provider.id, method.id): (provider, method) for provider, method in offered}

@@ -6,6 +6,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.const import REPLACEMENT_KEY
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
 
@@ -184,10 +185,21 @@ class PaymentProvider(models.Model):
 
         A payment in test mode still posts and reconciles a real payment entry, so a test card must never settle a real
         invoice: only the operator of a test installation allows it (``TEST_CHECKOUT_VARIABLE``). The one rule for the
-        payer's options, saved cards and off-session charges.
+        payer's options, saved cards and off-session charges. The tenant's outward policy must allow them too.
         """
         self.ensure_one()
-        return self.state == 'enabled' or (self.state == 'test' and test_checkout_allowed())
+        return self.env['liwan.entitlement.service']._liwan_may_act_outward() and (
+            self.state == 'enabled' or (self.state == 'test' and test_checkout_allowed())
+        )
+
+    @api.model
+    def _liwan_payments_require_outward(self):
+        """Refuse gateway initiation, even when called without an API feature gate."""
+        entitlement = self.env['liwan.entitlement.service']
+        if not entitlement._liwan_may_act_outward():
+            entitlement._liwan_require_external_comms()
+            code = 'tenant_read_only'
+            raise LiwanAccessRule(code, 'this tenant is read-only', status=403)
 
     def _liwan_supports_saved_cards(self):
         """Whether this gateway can keep a payer's card and charge it later without the payer (the registry says)."""
@@ -392,6 +404,7 @@ class PaymentProvider(models.Model):
             the provider needs (stock then leaves the account unprepared).
         """
         self.ensure_one()
+        self._liwan_payments_require_outward()
         elevated = self.sudo()
         notification = getattr(elevated, elevated._liwan_payments_definition()['sync_method'])()
         return 'methods_missing' if notification['params'].get('type') == 'warning' else 'synced'
@@ -405,6 +418,7 @@ class PaymentProvider(models.Model):
         second marker, because its error text is reduced to the status too; the body a payer sees
         for any other Paymob call stays what stock gives today.
         """
+        self._liwan_payments_require_outward()
         if self.code != 'paymob':
             return super()._send_api_request(method, endpoint, **kwargs)
         markers = {_PAYMOB_LOG_CONTEXT: _PAYMOB_LOG_TOKEN}

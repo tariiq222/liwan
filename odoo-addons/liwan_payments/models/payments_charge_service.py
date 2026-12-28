@@ -670,6 +670,8 @@ class LiwanPaymentsChargeService(models.AbstractModel):
     def _liwan_cron_resolve_card_charges(self):
         """Ask the gateway about off-session attempts left open (an answer lost, a call that died, a payment that is
         still ``initiated``), longest unasked first, and, hourly for 30 days, about attempts ended for 3-D Secure."""
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return
         now = fields.Datetime.now()
         open_attempts = self.env['payment.transaction'].search(Domain([
             ('operation', '=', 'offline'), ('source_transaction_id', '=', False), ('liwan_given_id', '!=', False),
