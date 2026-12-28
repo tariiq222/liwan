@@ -172,13 +172,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--registry', type=Path, required=True)
     parser.add_argument('--apply', action='store_true', help='apply after preflight; default only checks and rolls back')
-    parser.add_argument('--psql', default='psql')
     args = parser.parse_args()
     try:
         if not args.registry.is_file():
             raise ValueError('published registry file is required')
         sql = build_sql(active_databases(args.registry), apply=args.apply)
-        result = subprocess.run([args.psql, '-X', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres'], input=sql,
+        result = subprocess.run(['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres'], input=sql,
                                 text=True, check=False, timeout=120)
         return result.returncode
     except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as error:

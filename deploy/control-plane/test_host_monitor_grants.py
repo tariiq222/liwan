@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -39,6 +40,38 @@ class SqlContract(unittest.TestCase):
             self.assertEqual(helper().active_databases(path), ['live'])
             Path(str(path) + '.pending').touch()
             self.assertRaises(ValueError, helper().active_databases, path)
+
+
+class CliContract(unittest.TestCase):
+    def test_cli_refuses_an_executable_override(self):
+        result = subprocess.run([sys.executable, '-B', str(HERE / 'host_monitor_grants.py'),
+                                 '--registry', 'unused.json', '--psql', sys.executable],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('unrecognized arguments: --psql', result.stderr)
+
+    def test_cli_defaults_to_preflight_with_sql_on_stdin(self):
+        with tempfile.TemporaryDirectory(prefix='liwan-monitor-cli-') as tmp:
+            root = Path(tmp)
+            registry = root / 'registry.json'
+            registry.write_text(json.dumps(dict(schemaVersion=1, snapshotRevision=1, targets=[
+                dict(host='live.example.test', tenantId='live', database='live', filestore='live',
+                     enabled=True, retired=False, registryRevision=1)])))
+            capture = root / 'psql-input.json'
+            psql = root / 'psql'
+            psql.write_text(f'#!{sys.executable}\nimport json, sys\nfrom pathlib import Path\n'
+                            f'Path({str(capture)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read()]))\n')
+            psql.chmod(0o700)
+            result = subprocess.run([sys.executable, '-B', str(HERE / 'host_monitor_grants.py'),
+                                     '--registry', str(registry)], capture_output=True, text=True,
+                                    env={**os.environ, 'PATH': tmp + os.pathsep + os.environ.get('PATH', '')})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            arguments, sql = json.loads(capture.read_text())
+            self.assertEqual(arguments, ['-X', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres'])
+            self.assertIn('\\connect live', sql)
+            self.assertIn('ROLLBACK;', sql)
+            self.assertNotIn('COMMIT;', sql)
+            self.assertNotIn('REVOKE pg_monitor', sql)
 
 
 @unittest.skipUnless(os.environ.get('LIWAN_TEST_PG_BIN'), 'set LIWAN_TEST_PG_BIN for private PG16 exercise')
