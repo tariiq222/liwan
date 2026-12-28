@@ -50,12 +50,12 @@ describe('catalogue data schemas', () => {
   })
   it('parses lines with their chosen modules, with an empty choice and without one, and refuses any other shape', () => {
     const [line] = data.lines as Record<string, unknown>[]
-    for (const options of [['hr.leave', 'hr.payroll'], []]) {
+    for (const options of [['fieldwork.maps', 'fieldwork.routes'], []]) {
       const chosen = { ...data, lines: [{ ...line, options }, line] }
       expect(subscriptionSnapshotSchema.parse(chosen)).toEqual(chosen)
     }
     expect(subscriptionSnapshotSchema.parse(data).lines[0]).not.toHaveProperty('options')
-    for (const options of [null, 'hr.leave', [1], { 'hr.leave': true }]) expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, options }] }).success).toBe(false)
+    for (const options of [null, 'fieldwork.maps', [1], { 'fieldwork.maps': true }]) expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, options }] }).success).toBe(false)
   })
   it('accepts a snapshot with the workspace address the customer chose, null included, and one without the key', () => {
     for (const workspace_slug of ['najd-trading', null]) expect(subscriptionSnapshotSchema.parse({ ...data, workspace_slug })).toEqual({ ...data, workspace_slug })

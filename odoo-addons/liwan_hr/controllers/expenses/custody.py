@@ -63,7 +63,7 @@ class HrCustodyController(http.Controller):
     @http.route('/api/v1/hr/expenses/custody', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @serves_own_data(asks_for_own_data)
-    @requires_feature('hr.enabled', 'hr.expenses', 'hr.custody', operation='read')
+    @requires_feature('hr.enabled', 'hr.expenses', operation='read')
     @requires_capability(
         'hr.expenses.submit', 'hr.expenses.approve', 'hr.expenses.post', 'hr.custody.manage', match='any',
     )
@@ -86,7 +86,7 @@ class HrCustodyController(http.Controller):
 
     @http.route('/api/v1/hr/expenses/custody', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', 'hr.expenses', 'hr.custody', operation='write')
+    @requires_feature('hr.enabled', 'hr.expenses', operation='write')
     @requires_capability('hr.custody.manage')
     def create_custody(self, **payload):
         request.env[CUSTODY]._liwan_require_on()
@@ -100,7 +100,7 @@ class HrCustodyController(http.Controller):
 
     @http.route('/api/v1/hr/expenses/custody/<int:custody_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('hr.enabled', 'hr.expenses', 'hr.custody', operation='read')
+    @requires_feature('hr.enabled', 'hr.expenses', operation='read')
     @requires_capability(
         'hr.expenses.submit', 'hr.expenses.approve', 'hr.expenses.post', 'hr.custody.manage', match='any',
     )
@@ -110,7 +110,7 @@ class HrCustodyController(http.Controller):
 
     @http.route('/api/v1/hr/expenses/custody/<int:custody_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature('hr.enabled', 'hr.expenses', 'hr.custody', operation='write')
+    @requires_feature('hr.enabled', 'hr.expenses', operation='write')
     @requires_capability('hr.custody.manage')
     def patch_custody(self, custody_id, **payload):
         request.env[CUSTODY]._liwan_require_on()
@@ -122,7 +122,7 @@ class HrCustodyController(http.Controller):
         readonly=False,
     )
     @api_handler
-    @requires_feature('hr.enabled', 'hr.expenses', 'hr.custody', operation='write')
+    @requires_feature('hr.enabled', 'hr.expenses', operation='write')
     @requires_capability('hr.custody.manage')
     def cancel_custody(self, custody_id, **payload):
         request.env[CUSTODY]._liwan_require_on()

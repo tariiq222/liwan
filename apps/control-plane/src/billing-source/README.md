@@ -40,7 +40,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    edited in between needs another `revision` bump, because the key that returns at an unchanged revision is a
    `revision_conflict` and the `module_choice_withdrawn` hold stays. The catalog that declares the modules (`parent`) must be
    published before any `options` are sent, not only `[]`: against one without `parent` keys an application has no modules,
-   so `['hr.leave']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
+   so `['fieldwork.maps']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
    `catalog-sync` publishes the catalog before `control-api` starts (`deploy/release/README.md`, steps 7 and 8). A catalog
    that turns a base feature into a module closes it for every subscription whose `options` for that application do not
    list it. So releasing one is safe only when they already list the key: Liwan lists it first, with a revision

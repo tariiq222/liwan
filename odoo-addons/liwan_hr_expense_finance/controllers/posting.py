@@ -21,8 +21,7 @@ from odoo.addons.liwan_hr_expense_finance.serializers.posting import (
 
 CLAIMS = '/api/v1/hr/expenses/claims/<int:claim_id>'
 CUSTODY = '/api/v1/hr/expenses/custody/<int:custody_id>'
-CLAIM_FEATURES = ('hr.enabled', 'hr.expenses', 'finance.enabled')
-CUSTODY_FEATURES = ('hr.enabled', 'hr.expenses', 'hr.custody', 'finance.enabled')
+FEATURES = ('hr.enabled', 'hr.expenses', 'finance.enabled')
 POST = ('hr.expenses.post', 'finance.entries.post')
 PAY = ('hr.expenses.post', 'finance.payments.post')
 ISSUE = ('hr.custody.manage', 'finance.payments.post')
@@ -37,7 +36,7 @@ class HrExpensePostingController(http.Controller):
 
     @http.route(f'{CLAIMS}/posting-preview', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature(*CLAIM_FEATURES, operation='read')
+    @requires_feature(*FEATURES, operation='read')
     @requires_capability(*POST, match='all')
     def get_posting_preview(self, claim_id, **_):
         claim = find_claim(claim_id)
@@ -46,7 +45,7 @@ class HrExpensePostingController(http.Controller):
 
     @http.route(f'{CLAIMS}/post', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(*CLAIM_FEATURES, operation='write')
+    @requires_feature(*FEATURES, operation='write')
     @requires_capability(*POST, match='all')
     def post_claim(self, claim_id, **payload):
         revision = parse_revision_only(payload)
@@ -56,7 +55,7 @@ class HrExpensePostingController(http.Controller):
 
     @http.route(f'{CLAIMS}/payment', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(*CLAIM_FEATURES, operation='write')
+    @requires_feature(*FEATURES, operation='write')
     @requires_capability(*PAY, match='all')
     def pay_claim(self, claim_id, **payload):
         revision, journal_id, day = parse_booking(payload)
@@ -66,7 +65,7 @@ class HrExpensePostingController(http.Controller):
 
     @http.route(f'{CUSTODY}/issue', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(*CUSTODY_FEATURES, operation='write')
+    @requires_feature(*FEATURES, operation='write')
     def issue_custody(self, custody_id, **payload):
         custody = custody_to_decide(custody_id, ISSUE)
         revision, journal_id, day = parse_booking(payload)
@@ -75,7 +74,7 @@ class HrExpensePostingController(http.Controller):
 
     @http.route(f'{CUSTODY}/returns', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(*CUSTODY_FEATURES, operation='write')
+    @requires_feature(*FEATURES, operation='write')
     def return_custody(self, custody_id, **payload):
         custody = custody_to_decide(custody_id, ISSUE)
         revision, journal_id, day, amount, note = parse_return(payload)
@@ -84,6 +83,6 @@ class HrExpensePostingController(http.Controller):
 
     @http.route(f'{CUSTODY}/close', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(*CUSTODY_FEATURES, operation='write')
+    @requires_feature(*FEATURES, operation='write')
     def close_custody(self, custody_id, **payload):
         return dump_custody(custody_to_decide(custody_id, CLOSE).action_close(parse_revision_only(payload)))

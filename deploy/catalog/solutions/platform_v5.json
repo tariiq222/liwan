@@ -155,7 +155,6 @@
       ],
       "features": [
         "boolean:hr.enabled",
-        "boolean:hr.leave",
         "boolean:hr.recruitment",
         "boolean:hr.shifts",
         "boolean:hr.onboarding",
@@ -164,13 +163,9 @@
         "boolean:hr.warnings",
         "boolean:hr.insurance",
         "boolean:hr.payroll",
-        "boolean:hr.expenses",
-        "boolean:hr.custody"
+        "boolean:hr.expenses"
       ],
       "feature_modules": {
-        "hr.leave": {
-          "parent": "hr.enabled"
-        },
         "hr.recruitment": {
           "parent": "hr.enabled"
         },
@@ -193,19 +188,10 @@
           "parent": "hr.enabled"
         },
         "hr.payroll": {
-          "parent": "hr.enabled",
-          "requires": [
-            "hr.leave"
-          ]
+          "parent": "hr.enabled"
         },
         "hr.expenses": {
           "parent": "hr.enabled"
-        },
-        "hr.custody": {
-          "parent": "hr.enabled",
-          "requires": [
-            "hr.expenses"
-          ]
         }
       }
     },

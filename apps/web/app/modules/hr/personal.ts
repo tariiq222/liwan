@@ -22,7 +22,7 @@ export const hrPersonalEntries: AppPersonalEntry[] = [
   },
   {
     id: 'hr-leave', section: 'leave', servedFromHomeCompany: true, labelKey: 'hr.self.leave', descriptionKey: 'hr.self.leaveDesc', icon: 'i-lucide-calendar-days',
-    to: '/account/leave', capability: 'hr.leave.read', feature: 'hr.leave', requiredCapabilities: ['hr.employees.read'], primaryAction: requestLeave,
+    to: '/account/leave', capability: 'hr.leave.read', requiredCapabilities: ['hr.employees.read'], primaryAction: requestLeave,
     summary: {
       queryKey: ['hr', 'leave', 'personal'],
       load: async (...args) => (await import('./personalLoaders')).loadHrLeave(...args),

@@ -154,7 +154,7 @@ class TestHrExpenseFoundation(LiwanHrCase):
 
     def test_custody_needs_the_finance_application_and_cannot_close_over_open_custody(self):
         service = self.env['liwan.entitlement.service']
-        set_hr_feature(self, 'hr.custody', True)
+        set_hr_feature(self, 'hr.expenses', True)
         if service._liwan_feature_registered('finance.enabled'):
             set_hr_feature(self, 'finance.enabled', False)
         self.assert_status(self.patch_settings(custody='on'), 422, 'finance_required')
@@ -187,8 +187,8 @@ class TestHrExpenseFoundation(LiwanHrCase):
         custody.write({'state': 'cancelled'})
         self.assert_status(self.patch_settings(user, custody='off'), 200)
 
-    def test_custody_is_refused_when_the_tenant_does_not_hold_it(self):
-        set_hr_feature(self, 'hr.custody', False)
+    def test_custody_settings_are_refused_when_the_tenant_does_not_hold_expenses(self):
+        set_hr_feature(self, 'hr.expenses', False)
         self.assert_status(self.patch_settings(custody='on'), 403, 'feature_not_included')
 
     def test_a_policy_change_is_audited_for_its_owner_only(self):

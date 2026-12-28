@@ -370,8 +370,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "archive_process",
       "no_capability_reason": null
@@ -4254,8 +4253,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "list_custody",
       "no_capability_reason": null
@@ -4273,8 +4271,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "get_custody",
       "no_capability_reason": null
@@ -4459,8 +4456,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_allocations",
       "no_capability_reason": null
@@ -4474,8 +4470,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_allocation",
       "no_capability_reason": null
@@ -4489,8 +4484,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_approval_process",
       "no_capability_reason": null
@@ -4504,8 +4498,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approval_editor",
       "no_capability_reason": null
@@ -4519,8 +4512,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approval_edit_resolvers",
       "no_capability_reason": null
@@ -4534,8 +4526,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_balances",
       "no_capability_reason": null
@@ -4549,8 +4540,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_own_request",
       "no_capability_reason": null
@@ -4564,8 +4554,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_requests",
       "no_capability_reason": null
@@ -4579,8 +4568,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_request",
       "no_capability_reason": null
@@ -4594,8 +4582,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_approval",
       "no_capability_reason": null
@@ -4609,8 +4596,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_leave_settings",
       "no_capability_reason": null
@@ -4624,8 +4610,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_leave_types",
       "no_capability_reason": null
@@ -10326,8 +10311,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "patch_custody",
       "no_capability_reason": null
@@ -10447,8 +10431,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "update_allocation",
       "no_capability_reason": null
@@ -10462,8 +10445,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "save_approval_editor",
       "no_capability_reason": null
@@ -10477,8 +10459,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "patch_leave_settings",
       "no_capability_reason": null
@@ -15186,8 +15167,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "create_custody",
       "no_capability_reason": null
@@ -15202,8 +15182,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "cancel_custody",
       "no_capability_reason": null
@@ -15219,7 +15198,6 @@
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
-        "hr.custody",
         "finance.enabled"
       ],
       "handler": "close_custody",
@@ -15237,7 +15215,6 @@
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
-        "hr.custody",
         "finance.enabled"
       ],
       "handler": "issue_custody",
@@ -15255,7 +15232,6 @@
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
-        "hr.custody",
         "finance.enabled"
       ],
       "handler": "return_custody",
@@ -15375,8 +15351,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "create_allocation",
       "no_capability_reason": null
@@ -15390,8 +15365,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "revoke_allocation",
       "no_capability_reason": null
@@ -15405,8 +15379,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "create_default_process",
       "no_capability_reason": null
@@ -15420,8 +15393,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "create_request",
       "no_capability_reason": null
@@ -15437,8 +15409,7 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "decide_approval",
       "no_capability_reason": null
@@ -15452,8 +15423,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approve_request",
       "no_capability_reason": null
@@ -15468,8 +15438,7 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "cancel_request",
       "no_capability_reason": null
@@ -15483,8 +15452,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approve_cancellation",
       "no_capability_reason": null
@@ -15498,8 +15466,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "refuse_cancellation",
       "no_capability_reason": null
@@ -15513,8 +15480,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "refuse_request",
       "no_capability_reason": null

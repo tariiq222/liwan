@@ -4,8 +4,8 @@ import { useNav, visibleSettingsPages } from '../../../composables/nav/shellModu
 import { hrSectionOf } from '../routes'
 
 // Expense claims open to everyone who works with them (the claimant, an approver, a poster, a configurer); custody to its
-// manager and to the employee who holds one; the policy card only to the configurer. Each needs its sub-feature on.
-const FEATURES = ['hr.enabled', 'hr.expenses', 'hr.custody']
+// manager and to the employee who holds one; the policy card only to the configurer. Both use the expenses module.
+const FEATURES = ['hr.enabled', 'hr.expenses']
 const identity = (capabilities: string[], features = FEATURES) => ({ capabilities, platform: { readable_features: features, writable_features: features } })
 const hrParts = (id: ReturnType<typeof identity>) => visibleSettingsPages(id).find(({ page }) => page.id === 'hr')?.parts.map(part => part.id) ?? []
 const navTargets = (id: ReturnType<typeof identity>) => useNav(id).map(item => item.to)
@@ -40,8 +40,8 @@ describe('custody routes', () => {
     expect(canReachPath(identity(['hr.custody.manage']), '/hr/custody/new')).toBe(true)
   })
 
-  it('stay closed when the hr.custody sub-feature is off', () => {
-    expect(canReachPath(identity(['hr.custody.manage'], ['hr.enabled', 'hr.expenses']), '/hr/custody')).toBe(false)
+  it('stay closed when the expenses module is off', () => {
+    expect(canReachPath(identity(['hr.custody.manage'], ['hr.enabled']), '/hr/custody')).toBe(false)
   })
 })
 

@@ -163,19 +163,27 @@ Unmerged branches and local lanes are not tracked here; check live state with
   Editing the current calendar changes that calendar for employees already using it.
   Changing the default for new employees via `/api/v1/hr/work-schedule/default` preserves
   existing assignments. The optional shifts module manages additional calendars and rosters.
-  Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
+  Leave is part of base HR. Each leave route checks `hr.enabled` and the acting user's rights.
+  Payroll, shifts, warnings, expenses and custody, assets, recruitment, onboarding, offboarding
+  and medical insurance are nine independent choices. Each module requires the HR application
+  and can be enabled with all eight other modules off. The presets select payroll for small
+  teams, add shifts, warnings, expenses and assets for medium teams, and select all nine
+  modules for large teams. Users still need the capabilities and record access for each action.
+  Review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
   form to edit and republish the process. Submitting a leave whose stage uses the HR leave officers
   resolver and finds no officer holding the leave approval capability answers 422 `no_reviewer` naming
   the permission HR must grant; any other stage that resolves no reviewer keeps the engine's generic
   stage message.
-  It also owns the expenses and custody section (`/api/v1/hr/expenses`, features `hr.expenses` and `hr.custody`,
+  It also owns the expenses and custody section (`/api/v1/hr/expenses`, feature `hr.expenses`,
   capabilities `hr.expenses.submit|approve|post|config` and `hr.custody.manage`, role `expense_officer`):
   expense categories, expense claims with receipts that follow the company receipt policy, approval of a
   claim through the claim approval process of `liwan_approval_service`, and employee custody (draft, edit,
   cancel). It is native: no stock `hr_expense` and no OCA `hr-expense` are used. Claim and custody settings
   are tenant settings (approval mode and threshold, receipt policy, custody option and limit per employee).
+  Custody is off by default. Enabling it still requires Finance and does not grant a user
+  permission to manage custody.
 - `odoo-addons/liwan_crm` (application, rank 4) owns the CRM: opportunities, calls and follow-up over stock
   `crm` and OCA `crm_phonecall`, the `/api/v1/crm` routes, their serializers, `crm.enabled`, the `crm.*`
   capabilities and their groups, and the opportunity custom-field definition of the current company. It knows
