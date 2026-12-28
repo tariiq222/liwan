@@ -25,11 +25,12 @@ function setup(providers: AppManifest[], initial = { gate: false, term: '' }) {
   disposals.push(() => { scope.stop(); client.clear() })
   const gate = ref(initial.gate), term = ref(initial.term), debounced = ref(initial.term), allowed = ref(true)
   const api = vi.fn()
+  const selectedProvider = ref<string>()
   const sections = withManifests(providers, () => app.runWithContext(() => scope.run(() => useAppSearch({
-    term, debounced, gate, requireTerm: true, can: () => allowed.value, api,
+    term, debounced, gate, provider: selectedProvider, requireTerm: true, can: () => allowed.value, api,
   }))!))
   const observers = () => client.getQueryCache().getAll().reduce((total, query) => total + query.getObserversCount(), 0)
-  return { sections, gate, term, debounced, allowed, client, scope, observers, api }
+  return { sections, gate, term, debounced, allowed, selectedProvider, client, scope, observers, api }
 }
 
 // Opening happens after setup's injection context has ended, as it does on the real shell.
@@ -52,7 +53,7 @@ describe('application search observer lifetime', () => {
 
   it('aborts and releases the observer on close, capability revocation and owner disposal', async () => {
     const requests: Array<{ signal: AbortSignal; resolve: (page: AppSearchPage) => void }> = []
-    const search = setup(manifests(1, (api) => api('/api/v1/sample', { schema: {} as never })), { gate: false, term: 'invoice' })
+    const search = setup(manifests(1, (api) => api<AppSearchPage>('/api/v1/sample', { schema: {} as never })), { gate: false, term: 'invoice' })
     search.api.mockImplementation((_url, options) => new Promise<AppSearchPage>(resolve => {
       requests.push({ signal: options.signal, resolve })
     }))
@@ -84,6 +85,20 @@ describe('application search observer lifetime', () => {
     search.scope.stop()
     expect(search.observers()).toBe(0)
     expect(requests[2]!.signal.aborted).toBe(true)
+  })
+
+  it('observes only the selected provider and drops a deselected provider immediately', async () => {
+    const search = setup(manifests(2), { gate: true, term: 'invoice' })
+    expect(search.observers()).toBe(2)
+    search.selectedProvider.value = 'sample0'
+    expect(search.observers()).toBe(1)
+    expect(search.sections[1]!.visible.value).toBe(false)
+    expect(search.sections[1]!.rows.value).toEqual([])
+    search.selectedProvider.value = 'sample1'
+    expect(search.observers()).toBe(1)
+    expect(search.sections[0]!.visible.value).toBe(false)
+    search.selectedProvider.value = undefined
+    expect(search.observers()).toBe(2)
   })
 
   it('keeps standalone search active and reuses the owning injected client after reopening', async () => {
