@@ -120,15 +120,18 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
         self.send(transaction, '_cron_send_invoice')
         self.assertEqual((len(self.mails(move)), move.is_move_sent), (1, True))
 
-    def test_the_credit_note_of_a_refund_waits_for_zatca_and_is_never_mailed_in_another_environment(self):
+    def credited_invoice(self):
+        """The posted credit note of an invoice that was mailed, still to be sent to ZATCA, with the transaction that paid the invoice."""
         self.onboarded_journal()
         move, transaction = self.accepted_invoice()
         move.is_move_sent = True
         with self.zatca.patched():
             note = move._reverse_moves([move._liwan_reversal_values()])
             note.action_post()
-        refund = transaction._create_child_transaction(note.amount_total, is_refund=True, invoice_ids=[Command.set(note.ids)])
-        refund.write({'state': 'done', 'is_post_processed': True, 'last_state_change': fields.Datetime.now()})
+        return note, transaction
+
+    def assert_note_mailed_only_in_its_environment(self, note):
+        """The hourly run mails ``note`` once, after ZATCA accepted it and in that environment; the mail does not leave in another."""
         service = self.env['liwan.payments.service'].with_context(force_report_rendering=True)
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda _cron, *_args, **_kwargs: float('inf'))
         self.send(service, '_liwan_cron_finish_due_invoices')
@@ -141,6 +144,23 @@ class TestZatcaInvoiceMail(LiwanZatcaCase):
         for _run in range(2):
             self.send(service, '_liwan_cron_finish_due_invoices')
             self.assertEqual((len(self.mails(note)), note.is_move_sent), (1, True))
+        mail = self.mails(note)
+        self.force_api_mode('prod')
+        self.assertEqual(self.deliver(mail), [])
+        self.assertEqual((mail.state, note.is_move_sent), ('cancel', False))
+        self.send(service, '_liwan_cron_finish_due_invoices')
+        self.assertEqual(self.mails(note), mail)
+
+    def test_the_credit_note_of_a_refund_waits_for_zatca_and_is_never_mailed_in_another_environment(self):
+        note, transaction = self.credited_invoice()
+        refund = transaction._create_child_transaction(note.amount_total, is_refund=True, invoice_ids=[Command.set(note.ids)])
+        refund.write({'state': 'done', 'is_post_processed': True, 'last_state_change': fields.Datetime.now()})
+        self.assert_note_mailed_only_in_its_environment(note)
+
+    def test_the_credit_note_of_an_unpaid_part_waits_for_zatca_and_is_never_mailed_in_another_environment(self):
+        note, _transaction = self.credited_invoice()
+        note.liwan_credits_unpaid = True
+        self.assert_note_mailed_only_in_its_environment(note)
 
     def test_a_corrected_address_gets_the_mail_that_still_waits(self):
         self.onboarded_journal()

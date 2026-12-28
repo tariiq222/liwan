@@ -126,7 +126,8 @@ facts that refuse the action:
   shows the button disabled and says why. `reason` is the code of the refusal the route would answer with: `tenant_read_only`,
   `tenant_suspended` or `feature_not_included` (every write while the tenant cannot write; a read such as `pdf` is not blocked
   by it), `period_locked` (post, cancel or reset of a document in a closed period), `has_payments` (cancel or reset of an
-  invoice with a live payment), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission),
+  invoice with a live payment), `parent_journal` (a write on, or through, a branch document in a closed parent journal, below),
+  `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission),
   `zatca_pending`, `customer_email_missing` and `mail_waiting` (`send`, below).
 
 An action in neither list is not offered. The routes still enforce everything; the lists only say what they will answer.
@@ -196,6 +197,29 @@ from the code.
   least one line `{name, price_unit, quantity=1, discount=0, tax_ids?, account_id?}`. Omitted
   `tax_ids` means the account's default taxes, `[]` means no tax. `currency` is a code and
   defaults to the company currency; `ref` is the customer/bill reference.
+- An invoice, bill or note of a branch is always recorded in the branch's own journal, whoever creates it (`account.move`
+  `_search_default_journal` and `copy_data`): 422 `no_journal` on `journal_id` when the branch has none, and a parent's
+  journal in `journal_id` is 422 `invalid`. An older document in a parent company's journal stays readable from the branch
+  with `journal: null` (an empty code in the general ledger) and names nothing of that journal. Whoever cannot read the
+  journal gets 422 `parent_journal` on:
+
+  - the invoice, bill or note itself, or a note that reverses it: `PATCH`, `DELETE`, post, cancel, reset, tax preview,
+    schedule, approval actions, credit and debit note, ZATCA submit and retry, mailing it to its customer (`send`), and a new pay link
+    (`POST /api/v1/payments/links`; the payer's page and links already sent keep working);
+  - settling it: `POST /payments` and its withholding preview, allocate, `POST /cheques`, posting a staged payment or cheque,
+    a bank match (auto-reconcile lists the line as `failed` with the code);
+  - undoing a settlement of it: cancel or unallocate of a posted payment or cheque, a cheque bounce, bank and entry unreconcile;
+  - cancelling its sales order while it is a draft.
+
+  A draft payment staged against it can still be cancelled. An entry that is itself in a parent journal is not covered (only
+  its schedule and unreconcile are): the branch cannot read it, and the entries list that holds it answers 403. A payment that
+  is itself in a parent journal is outside this rule: reading it, the payments list that holds it and most writes on it answer
+  403, but allocating it is not refused.
+
+  One exception is deliberate: recording a gateway refund that already happened still credits a cancelled online order's
+  paid invoice in a parent journal, because the money has left. The credit note takes the branch's own sales journal.
+  While the branch has none, or it is not linked to ZATCA, the refund is recorded and its credit note waits, as the
+  invoice of an online payment does (`liwan_invoice_cause`, README of `liwan_payments`); the hourly run makes it later.
 - A line of a customer invoice or credit note (`out_invoice`, `out_refund`) may name `product_id`, a product of the
   products service (`liwan_products`, plan D20) that the caller can pick. Finance registers `finance.enabled` and
   `finance.invoices.manage` with the service, so whoever writes an invoice picks its products and `/api/v1/products/pick`
@@ -1346,7 +1370,8 @@ the capability, the company and the document first. Each mail queued writes one 
   holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
 - **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
   the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
-  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit note of its refund leave by themselves.
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit notes of its
+  refund and unpaid part leave by themselves.
 - **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
   route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
   has not left yet).

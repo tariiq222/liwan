@@ -525,7 +525,19 @@ checks that key in the company whose policy it is, the working company, before a
 scope is read or switched: before the lock, any write, the version bump and the
 audit. A grant held only in a branch never authorizes its parent's switch, and a
 scope no application declares keeps the access-administration requirement
-(`_liwan_require_branch_admin`). The routes keep their own gate, and the raw ORM
+(`_liwan_require_branch_admin`).
+
+A scope is off until the company switches it on, unless its owning addon returns it
+from `_liwan_branch_strict_default_scopes`: then it is on while the company has made
+no choice. Today only `liwan_healthcare` declares one, `healthcare_records`, so an
+inheritance rule or preset written by an access administrator carries no clinical
+content into a branch until a holder of `healthcare.settings.manage` opens it. A default that is not a registered scope raises
+`strict_default_scope_invalid`. A row of `liwan.access.branch.strict` is the
+company's explicit choice (`enabled`, on or off) and is updated in place, never
+deleted; read the scopes in effect through `_liwan_branch_strict_enabled`, not from
+the rows. Changing or removing a declared default needs a migration that first writes
+an explicit row for every existing company without one, because such a company follows
+the default silently. The routes keep their own gate, and the raw ORM
 markers on `liwan.access.branch.rule` and `liwan.access.branch.strict` are
 unchanged, as is the policy's wire shape apart from the refusal's `branch` detail.
 
@@ -540,7 +552,8 @@ exemptions (superuser environment, `allowed` policy).
 and `liwan_finance/tests/test_branch_strictness.py` cover removing a strict scope
 (refused when it restores the acting user's inheritance; allowed when the key is
 already effective, the policy is `allowed` or the actor is not a member) and adding
-one, and the same three files cover the branch-only refusals from a session
+one (`liwan_core` also covers the declared default and the explicit choice over it),
+and the same three files cover the branch-only refusals from a session
 working in the parent. That case lives in `liwan_hr/tests/test_branch_strictness.py`,
 because a `liwan_core` test names no application scope and CI's foundation-alone
 stage would go red: the writer itself checks the scope's write capability in the
