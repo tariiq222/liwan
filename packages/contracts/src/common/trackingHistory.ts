@@ -1,7 +1,6 @@
 import { z } from 'zod'
 
-// A record's tracked changes, as `liwan.tracking.history` of odoo-addons/liwan_api serves them to every history route
-// (GET /customers/{id}/history).
+// A record's tracked changes, as `liwan.tracking.history` of odoo-addons/liwan_api serves them to every history route.
 
 // A side of a change as Odoo formats it: a number for integer, float and monetary fields, a boolean for boolean fields.
 const TrackedValueSchema = z.union([z.string(), z.number(), z.boolean()])
@@ -24,7 +23,6 @@ export const TrackingHistoryItemSchema = z.object({
   at: z.iso.datetime(),
   changes: z.array(TrackedChangeSchema),
 }).strict()
-export type TrackingHistoryItem = z.infer<typeof TrackingHistoryItemSchema>
 
 /** One page of a history route, newest first. */
 export const TrackingHistoryPageSchema = z.object({

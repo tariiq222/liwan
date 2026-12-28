@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Customer } from '@liwan/contracts'
+import type { Customer, CustomerOwnerFilter } from '@liwan/contracts'
 import { CUSTOMER_LIST_KEYS, CUSTOMER_PAGE_SIZE, CUSTOMERS_LIST_PATH, NO_OWNER, parseCustomerListQuery } from '@/composables/customers/customerListParams'
 import { useCustomers } from '@/composables/customers/useCustomers'
 import { listLocation, safeListReturnTo, useLastPageClamp, useRouteListFilters } from '@/composables/useRouteListFilters'
@@ -36,7 +36,7 @@ function setScope(value: string | number) { void update({ archived: value === 'a
 // One filter with two controls: an employee, or "nobody responsible"; choosing one replaces the other.
 const ownerId = computed(() => (typeof state.value.owner === 'number' ? state.value.owner : null))
 const knownOwners = computed(() => items.value.flatMap(customer => (customer.owner ? [{ id: customer.owner.user_id, name: customer.owner.name }] : [])))
-function setOwner(value: number | typeof NO_OWNER | number[] | null) {
+function setOwner(value: CustomerOwnerFilter | number[] | null) {
   const owner = typeof value === 'number' || value === NO_OWNER ? String(value) : undefined
   void update({ owner_id: owner, page: undefined })
 }
