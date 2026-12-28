@@ -40,7 +40,7 @@ export default defineNuxtConfig({
     },
   },
   devtools: { enabled: process.env.NODE_ENV === 'development' && process.env.NUXT_DEVTOOLS_ENABLED === 'true' },
-  modules: ['@nuxt/ui', '@vueuse/nuxt', '@nuxtjs/i18n', './i18n/module'],
+  modules: ['@nuxt/ui', '@vueuse/nuxt', '@nuxtjs/i18n', './i18n/build/module'],
   icon: {
     provider: 'none',
     fallbackToApi: false,

@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildLocalePlan } from '../routeLocalePlan'
+import { buildLocalePlan } from '../build/routeLocalePlan'
 
 const roots: string[] = []
 function fixture() {

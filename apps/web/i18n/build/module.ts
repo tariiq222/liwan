@@ -8,7 +8,7 @@ import { buildLocalePlan } from './routeLocalePlan'
 export default defineNuxtModule({
   meta: { name: 'liwan-route-locales' },
   setup(_options, nuxt) {
-    const localesDir = fileURLToPath(new URL('./locales', import.meta.url))
+    const localesDir = fileURLToPath(new URL('../locales', import.meta.url))
     const localeFiles = discoverLocaleFiles(localesDir)
     const layers = getLayerDirectories(nuxt)
     const aliases = { ...nuxt.options.alias }
