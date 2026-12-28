@@ -48,19 +48,20 @@ class LiwanFinanceWriteCase(LiwanFinanceCase):
         self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
 
     @classmethod
-    def user_with(cls, login, keys):
-        """A user in the first company whose only finance access is a custom role of ``keys``."""
+    def user_with(cls, login, keys, company=None):
+        """A user in ``company`` alone (the first one by default) whose only finance access is a custom role of ``keys``."""
+        company = company or cls.company
         user = new_test_user(
             cls.env, login=login, password=PASSWORD, name=login,
-            groups='liwan_core.group_employee', company_id=cls.company.id,
-            company_ids=[Command.set(cls.company.ids)],
+            groups='liwan_core.group_employee', company_id=company.id,
+            company_ids=[Command.set(company.ids)],
         )
-        role = cls.env['liwan.access.role'].with_company(cls.company).create({
+        role = cls.env['liwan.access.role'].with_company(company).create({
             'key': login, 'name_ar': login, 'name_en': login, 'type': 'custom',
             'permission_ids': [Command.set(cls.env['liwan.access.permission'].search([('key', 'in', keys)]).ids)],
         })
         cls.env['liwan.access.service']._liwan_replace_assignments(
-            user, [{'role_id': role.id, 'company_id': cls.company.id}],
+            user, [{'role_id': role.id, 'company_id': company.id}],
         )
         return user
 

@@ -13,7 +13,7 @@ export const SALES_SUBSCRIPTION_LIMITS = { adminName: 200 } as const
 
 /** Why a quotation could not open its subscription now (`problem.reason`, and `details.reason` of a refusal). */
 export const SalesSubscriptionProblemReasonSchema = z.enum([
-  'subscriptions_closed', 'currency', 'administrator_missing', 'seller_not_allowed', 'customer_unavailable', 'customer_has_live_subscription',
+  'founding_ends_on_missing', 'subscriptions_closed', 'currency', 'administrator_missing', 'seller_not_allowed', 'customer_unavailable', 'customer_has_live_subscription',
   'no_product_line', 'quantity_not_whole', 'price_negative', 'product_repeated', 'product_unavailable', 'product_code_missing',
 ])
 
@@ -23,6 +23,12 @@ export const SalesSubscriptionLineSchema = z.object({
   name: z.string(),
   quantity: z.number(),
   unit_price: Amount,
+}).strict()
+
+/** Billing terms the customer agrees to on the public quotation; no provisioning details. */
+export const SalesPublicSubscriptionTermsSchema = z.object({
+  cycle: SubscriptionCycleSchema,
+  founding_ends_on: IsoDay,
 }).strict()
 
 /** The terms of a quotation that opens a subscription when it is confirmed. */

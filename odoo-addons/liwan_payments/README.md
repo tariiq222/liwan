@@ -45,7 +45,7 @@ cancellation is recorded and makes the refund due; it is never refused or refund
 Money is never left in limbo. A payment the gateway reported as pending or authorized holds its
 order for a day. A received payment holds it until it is recorded, however long that takes, and is shown as
 needing attention after an hour. No pay link is offered for an order that could not be invoiced once paid (invoice when
-paid on, and no sales journal in the company), nor for one that its payment could not confirm
+paid on, and no sales journal of the company's own: a parent's never serves a branch), nor for one that its payment could not confirm
 (`sale.order._liwan_confirmation_held`, 422 `order_held` for the staff who ask for the link).
 
 "Invoice when paid" is one choice for the tenant. While a company is registered for VAT it cannot be switched off (422
@@ -130,15 +130,16 @@ address, a tenant that was not active, a ZATCA answer. So the same cron, once it
 documents that were not mailed (`is_move_sent`) to `account.move._liwan_mail_online_documents`, the shared entry of "Mail of a document"
 that also tells the staff of a document only they can deliver:
 
-- It takes the invoices of the recorded payments of confirmed orders, and the credit notes linked to the recorded refunds of any
-  order (`MAILED_DOCUMENTS`). This run is the only one that mails a credit note by itself; recording a refund wakes it.
+- It takes the invoices of the recorded payments of confirmed orders, the credit notes linked to the recorded refunds of any
+  order (`MAILED_DOCUMENTS`), and the notes of what nobody paid of a cancelled order, which no refund is linked to (`UNPAID_CREDIT`). This run is the only one that mails a credit note by itself; recording a refund wakes it.
 - The payment or refund is of the last 30 days (`MAIL_WINDOW`), or its last try is. A try can match an old payment with an old
   document, so it counts only for a document dated inside those 30 days. The date of the document plays no part when the payment or
-  refund itself is recent: a credit note older than 30 days is mailed when its refund is recorded within the last 30 days. Each document is judged by itself: an old invoice is
+  refund itself is recent: a credit note older than 30 days is mailed when its refund is recorded within the last 30 days. The note
+  of an unpaid part has no refund, so its own date is of the last 30 days. Each document is judged by itself: an old invoice is
   left out and never hides a newer one of the same payment.
 - It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward. That holds for the credit notes too:
   such a tenant mails its documents itself.
-- It offers `MAIL_BATCH` documents a call, in random order, and commits after each. A batch that mailed something is offered again for
+- It offers `MAIL_BATCH` documents a call, the orders in random order and the documents of one order as they were made, and commits after each. A batch that mailed something is offered again for
   what the call left; one that mailed nothing is over for this run. If a call fails, each of its documents is offered alone.
 - The receipts take the time of the run first. When the time is over, Odoo is asked to call again at once only if something was mailed
   or there was no time to try, so a backlog that can never be mailed lets the run end and waits for the next hour.
@@ -714,7 +715,7 @@ looks unpaid and is not. It is never more than what they ask (`amount_residual`)
 It is credited of the newest invoice first, and the refund of what that leaves. With money still due back the rest waits for its own refund.
 
 The note of the unpaid part is a note of its own, also of an invoice paid in part. It gives no money back, so it is linked to no
-refund: a linked note counts as credit of its refund. Its reference reads "Unpaid part of" its invoice, and the order's chatter
+refund: a linked note counts as credit of its refund. `account.move.liwan_credits_unpaid` marks it. Its reference reads "Unpaid part of" its invoice, and the order's chatter
 says once why more is credited than was refunded. The ledger matches it with its invoice. Staff may reset, cancel or delete it later:
 the refund stays finished and no run makes the note again, but a draft of it holds back the note of a later refund, and once it is
 gone a later refund of the order credits the unpaid part again. For a staff order the guard of `liwan_sales_finance` refuses to take
@@ -754,8 +755,8 @@ A refund before any invoice, or of money received twice, has only the last step.
 
 Each posted credit note linked to a refund is mailed to the customer once, by the hourly run ("A document that was not mailed yet"),
 which the recording of the refund wakes. A note that staff posted by hand follows the same rule once it is matched with the refund,
-unless they mailed it themselves: the sent flag of the note decides. The note of an unpaid part is linked to no refund, so it is
-not mailed by itself.
+unless they mailed it themselves: the sent flag of the note decides. The note of an unpaid part is mailed by the same run and the
+same rules, before the note of the refund.
 
 Under the Saudi localization each carries the ZATCA reason "cancellation". If the notes of a refund do not total it, the
 order's chatter says so. Release gate: an accountant reviews partial credit notes before the first

@@ -824,6 +824,16 @@ The default `liwan-tenant-backup.timer` starts a run at minutes 15 and 45 of eve
 timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
 the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
 
+On a cold start, the live scheduler waits once per run, under its existing scheduler lock, for an explicitly
+configured loopback PostgreSQL listener (`127.0.0.1` or `::1`). It uses `pg_isready` beside the configured `pg_dump`,
+with a one-second probe and a two-second process limit, for at most 60 seconds; only startup rejection or no response
+is polled again. This precedes every capture and daily attempt marker and counts against the control run's existing
+20-minute budget. A stop, exhausted wait, unavailable tool or unknown probe result fails the run and reports the
+unreached sources without spending a daily attempt. Readiness proves only that the listener accepts connections;
+credentials, schema, attachment storage and copy failures retain their existing capture rules. No capture is retried
+by this wait. Unspecified, non-loopback and libpq-redirected (`PGHOSTADDR` or `PGSERVICE`) connections retain the
+existing immediate capture behavior. Independent freshness checks do not wait for PostgreSQL.
+
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
 temporary storage failure permits one retry on a later tick that day. A disk without room (`storage_insufficient`) leaves the copy owed, with an alert each time. Any other permanent error, unclear interrupted attempt or
 exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory

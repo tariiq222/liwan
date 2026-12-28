@@ -20,7 +20,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 
 const { data: attachments, isError: attachmentsFailed } = useTaskAttachments(() => props.task.id)
-const dependencyTaskId = computed(() => props.task.planning_enabled ? props.task.id : null)
+const dependencyTaskId = computed(() => props.task.planning_enabled && props.task.can_read_project ? props.task.id : null)
 const { data: dependencyState } = useTaskDependencies(dependencyTaskId)
 
 const attachmentsOpen = ref(false)
@@ -36,7 +36,7 @@ watch(dependencyCount, count => { if (count > 0) dependenciesOpen.value = true }
 const showAttachments = computed(() => attachmentsOpen.value)
 const showDependencies = computed(() => props.task.planning_enabled && dependenciesOpen.value)
 const canAddAttachment = computed(() => props.task.can_write && !showAttachments.value && attachments.value !== undefined)
-const canAddDependency = computed(() => props.task.planning_enabled && props.task.can_manage_dependencies && !showDependencies.value)
+const canAddDependency = computed(() => props.task.planning_enabled && props.task.can_read_project && props.task.can_manage_dependencies && !showDependencies.value)
 </script>
 
 <template>
@@ -49,6 +49,6 @@ const canAddDependency = computed(() => props.task.planning_enabled && props.tas
     <UButton v-if="canAddAttachment" data-testid="task-add-attachment" color="neutral" variant="outline" size="sm" icon="i-lucide-paperclip" :disabled="!hydrated" :label="t('tasks.detail.addAttachment')" @click="attachmentsOpen = true" />
     <UButton v-if="canAddDependency" data-testid="task-add-dependency" color="neutral" variant="outline" size="sm" icon="i-lucide-git-branch-plus" :disabled="!hydrated" :label="t('tasks.detail.addDependsOn')" @click="dependenciesOpen = true" />
   </div>
-  <slot v-if="task.planning_enabled" name="schedule" :task="task" />
+  <slot v-if="task.planning_enabled && task.can_read_project" name="schedule" :task="task" />
   <TaskActivity :task="task" />
 </template>

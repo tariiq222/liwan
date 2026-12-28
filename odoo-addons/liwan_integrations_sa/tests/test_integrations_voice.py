@@ -383,6 +383,16 @@ class TestVoiceCompanies(VoiceCase):
         self.assertEqual(set(listed.json()['items'][0]), CALL_KEYS)
         self.assertError(self.api('GET', f'{VOICE}/calls?state=nope'), 422, 'invalid')
 
+    def test_the_log_search_finds_a_bridge_call_by_either_number(self):
+        bridge = self.bridge()
+        spoken = self.speak(to='+966507654321')
+        self.assertEqual((bridge.to, bridge.bridge_to), (AGENT, CALLER))
+        self.login(self.logger)
+        for q, expected in ((CALLER, bridge), (AGENT, bridge), (spoken.to, spoken), ('+966509999999', self.Call)):
+            with self.subTest(q=q):
+                found = self.api('GET', f'{VOICE}/calls?q={quote(q)}').json()
+                self.assertEqual(([row['id'] for row in found['items']], found['total']), (expected.ids, len(expected)))
+
     def test_an_admin_without_the_log_runs_and_watches_only_its_own_test(self):
         self.login(self.admin)
         with patch.object(twilio, 'create_call', return_value={'provider_call_id': CALL_SID, 'status': 'initiated'}):

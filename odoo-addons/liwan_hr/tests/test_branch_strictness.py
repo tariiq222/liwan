@@ -132,7 +132,7 @@ class TestHrBranchStrictness(LiwanHrCase):
         self.authenticate('strict_hr_branch_only', 'strict_hr_branch_only_pw')
         self.assert_refused_in_the_parent('PATCH', '/api/v1/hr/branch-strictness', enabled=False)
         self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
-            ('company_id', '=', self.parent.id), ('scope', '=', 'hr')]))
+            ('company_id', '=', self.parent.id), ('scope', '=', 'hr'), ('enabled', '=', True)]))
         self.assertEqual(version, self.service._liwan_branch_policy_version())
         self.assertFalse(self.has(READ))
 
@@ -150,7 +150,7 @@ class TestHrBranchStrictness(LiwanHrCase):
         self.authenticate('strict_payroll_branch_only', 'strict_payroll_branch_only_pw')
         self.assert_refused_in_the_parent('PATCH', '/api/v1/hr/payroll/branch-strictness', enabled=False)
         self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
-            ('company_id', '=', self.parent.id), ('scope', '=', 'payroll')]))
+            ('company_id', '=', self.parent.id), ('scope', '=', 'payroll'), ('enabled', '=', True)]))
         self.assertEqual(version, self.service._liwan_branch_policy_version())
         self.assertFalse(self.has(PAYROLL))
 
@@ -175,7 +175,7 @@ class TestHrBranchStrictness(LiwanHrCase):
         # code, so an invalid payload or a self-grant refusal fails here.
         self.assertEqual(getattr(caught.exception, 'code', 'forbidden'), 'forbidden')
         self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
-            ('company_id', '=', self.parent.id), ('scope', '=', 'payroll')]))
+            ('company_id', '=', self.parent.id), ('scope', '=', 'payroll'), ('enabled', '=', True)]))
         self.assertEqual(version, service._liwan_branch_policy_version())
 
     def assert_strict_disable_refused(self, scope, path, role):
@@ -199,7 +199,7 @@ class TestHrBranchStrictness(LiwanHrCase):
         })
         self.assertEqual(self.api('GET', path).json(), {'scope': scope, 'enabled': True})
         self.assertTrue(self.env['liwan.access.branch.strict'].search([
-            ('company_id', '=', self.parent.id), ('scope', '=', scope)]))
+            ('company_id', '=', self.parent.id), ('scope', '=', scope), ('enabled', '=', True)]))
 
     def test_hr_route_refuses_restoring_manager_inheritance(self):
         self.assert_strict_disable_refused('hr', '/api/v1/hr/branch-strictness', self.hr_role)

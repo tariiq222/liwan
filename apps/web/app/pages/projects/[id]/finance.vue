@@ -241,7 +241,7 @@ const emptiness = computed(() => summary.value
       <SharedForbiddenState v-if="forbidden" :description="t('projects.finance.forbidden')" data-testid="project-finance-forbidden" />
       <ProjectNotFoundState v-else-if="notFound && !list.isLoading.value" embedded />
       <template v-else>
-        <FinanceSummaryCards v-if="summary && projectId" :project-id="projectId" :summary="summary" />
+        <FinanceSummaryCards v-if="summary && projectId" :project-id="projectId" :summary="summary" :governance-enabled="project?.tools.governance.enabled === true" />
         <SharedEmptyState icon="i-lucide-wallet" v-if="emptiness === 'bare'" bordered :title="t('projects.finance.empty')" :description="canManage ? t('projects.finance.emptyHint') : undefined" />
         <SharedListCard v-else-if="emptiness === 'none'">
           <template #filters>

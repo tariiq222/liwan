@@ -54,6 +54,13 @@ const issuedDate = computed(() => formatDate(props.quote.date, 'Asia/Riyadh'))
         <bdi dir="ltr" class="tabular-nums">{{ props.quote.company_registry }}</bdi>
       </SharedPropertyRow>
     </SharedPropertiesPanel>
+    <SharedPropertiesPanel v-if="props.quote.subscription_terms" :title="t('sales.subscription.title')" data-testid="quote-subscription-terms">
+      <SharedPropertyRow :label="t('sales.subscription.cycleLabel')" :value="t(`sales.subscription.cycle.${props.quote.subscription_terms.cycle}`)" data-testid="quote-subscription-cycle" />
+      <SharedPropertyRow :label="t('sales.subscription.foundingEnds')" data-testid="quote-first-billing-day">
+        <bdi dir="ltr" class="tabular-nums">{{ formatDate(props.quote.subscription_terms.founding_ends_on) }}</bdi>
+      </SharedPropertyRow>
+      <p class="text-sm text-muted">{{ t('sales.quote.foundingPeriod') }}</p>
+    </SharedPropertiesPanel>
     <SalesOrderLinesPanel :order="props.quote" />
     <SharedRecordSection v-if="props.quote.terms" variant="panel" :title="t('sales.form.terms')">
       <p class="whitespace-pre-line text-sm text-default" data-testid="quote-terms">{{ props.quote.terms }}</p>

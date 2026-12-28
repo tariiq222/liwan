@@ -697,7 +697,7 @@ function publicQuotation(order) {
   return {
     id: order.id, number: order.number, state: order.state, expired: item.expired, company_name: 'ليوان',
     company_contact: { phone: '+966110000000', email: 'sales@liwan.example' },
-    company_vat: '300000000000003', company_registry: '1010000001',
+    company_vat: '300000000000003', company_registry: '1010000001', subscription_terms: order.terms_of_subscription ? { cycle: order.terms_of_subscription.cycle, founding_ends_on: order.terms_of_subscription.founding_ends_on } : null,
     customer_name: order.customer_name, date: order.date,
     validity_date: order.validity_date, terms: order.terms, currency: CURRENCY, amount_untaxed: item.amount_untaxed, amount_tax: item.amount_tax,
     amount_total: item.amount_total, tax_applies: true, lines: order.lines.map(publicLine), answer_mode: order.answer.mode, signature_methods: order.signature_methods, answer: order.answer.answer,

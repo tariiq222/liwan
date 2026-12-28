@@ -307,20 +307,6 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
 
     # ---- an invoice nobody paid ----
 
-    def beside_an_unpaid_invoice(self, capture, **rules):
-        """A cancelled order of 115 whose deposit of 30 ``capture`` took, and whose invoice of the other 85 nobody paid."""
-        self.rules(refund_amounts='any', **rules)
-        order = self.online_order()
-        order.action_confirm()
-        deposit = capture(order, 30.0)
-        order._force_lines_to_invoice_policy_order()
-        final = order._create_invoices(final=True)
-        final.transaction_ids = False
-        final.action_post()
-        self.assertEqual((deposit.invoice_ids.amount_total, final.amount_total, final.amount_residual), (30.0, 85.0, 85.0))
-        self.cancel_by_customer(order, hours_before=30)
-        return order, final
-
     def test_what_the_merchant_keeps_stays_invoiced_beside_an_unpaid_invoice(self):
         order, final = self.beside_an_unpaid_invoice(
             self.captured, refund_policy='notice', refund_tiers=[{'notice_hours': 24, 'percent': 50}],
@@ -358,6 +344,7 @@ class TestRefundRetry(TestRefundAlwaysRecorded):
         unpaid, given_back = order._liwan_credit_notes(30.0, {final: 85.0}, refund)
         self.assertEqual((unpaid.reversed_entry_id, unpaid.amount_total, unpaid.transaction_ids), (final, 85.0, refund.browse()))
         self.assertEqual((given_back.reversed_entry_id, given_back.amount_total, given_back.transaction_ids), (deposit, 30.0, refund))
+        self.assertEqual((unpaid.liwan_credits_unpaid, given_back.liwan_credits_unpaid, unpaid.copy().liwan_credits_unpaid), (True, False, False))
 
     @mute_logger(RECEIPT_LOGGER)
     def test_an_open_payment_beside_an_invoice_that_looks_unpaid_credits_it_once(self):

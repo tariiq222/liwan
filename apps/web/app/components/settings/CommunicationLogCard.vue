@@ -3,7 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import { refDebounced } from '@vueuse/core'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import CommunicationMessageStatus from '@/components/settings/CommunicationMessageStatus.vue'
-import { COMMUNICATION_PAGE_SIZE, useIntegrationMessages, useIntegrationSenders, useRetryMessage, type MessageFilters } from '@/composables/useIntegrationCommunications'
+import { COMMUNICATION_PAGE_SIZE, useIntegrationMessages, useIntegrationSenderOptions, useRetryMessage, type MessageFilters } from '@/composables/useIntegrationCommunications'
 import { integrationErrorText } from '@/utils/integrationLabels'
 import type { IntegrationMessage, IntegrationMessageChannel, IntegrationMessageState } from '@liwan/contracts'
 import { MESSAGE_STATES, messageStage, messageStageTone } from '@/utils/integrationMessaging'
@@ -16,6 +16,8 @@ import { MESSAGE_STATES, messageStage, messageStageTone } from '@/utils/integrat
 const props = defineProps<{ canRetry: boolean }>()
 const { t, te } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canReadSenders = computed(() => can('integrations.read'))
 const idBase = useId()
 const CHANNELS: IntegrationMessageChannel[] = ['sms', 'whatsapp']
 
@@ -47,7 +49,7 @@ const messages = useIntegrationMessages(filters)
 const rows = computed(() => messages.data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((messages.data.value?.total ?? 0) / COMMUNICATION_PAGE_SIZE)))
 // The sender filter offers the active senders.
-const senders = useIntegrationSenders({ active: true, page: 1 })
+const senders = useIntegrationSenderOptions({ active: true }, canReadSenders)
 const senderItems = computed(() => [{ value: '', label: t('integrations.communications.log.filters.all') }, ...(senders.data.value?.items ?? []).map(sender => ({ value: String(sender.id), label: sender.value }))])
 
 const retry = useRetryMessage()
@@ -86,7 +88,7 @@ const columns = computed<TableColumn<IntegrationMessage>[]>(() => [
         </template>
         <SharedFilterChoice v-model="channel" :label="t('integrations.communications.log.filters.channel')" :items="[{ value: '', label: t('integrations.communications.log.filters.all') }, ...CHANNELS.map(item => ({ value: item, label: channelLabel(item) }))]" />
         <SharedFilterChoice v-model="state" :label="t('integrations.communications.log.filters.state')" :items="[{ value: '', label: t('integrations.communications.log.filters.all') }, ...MESSAGE_STATES.map(item => ({ value: item, label: t(`integrations.communications.message.stage.${item}`) }))]" />
-        <SharedFilterChoice v-model="senderId" :label="t('integrations.communications.log.filters.sender')" :items="senderItems" />
+        <SharedFilterChoice v-if="canReadSenders" v-model="senderId" :label="t('integrations.communications.log.filters.sender')" :items="senderItems" />
         <SharedFilterField :label="t('integrations.communications.log.filters.from')" :for="`${idBase}-from`">
           <UInput :id="`${idBase}-from`" v-model="from" type="date" dir="ltr" :max="toDate || undefined" data-testid="communication-log-from" />
         </SharedFilterField>

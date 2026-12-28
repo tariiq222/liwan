@@ -190,6 +190,28 @@ fit it without code changes or a per-customer fork.
   condition), tenant isolation or server-enforced authorization; logic for one
   customer only still belongs in a `customer_<name>_*` overlay.
 
+### Design checks before a plan — owner decision 2026-12-28
+
+Every feature design answers four checks before a plan is written, so these choices are
+settled while they are still cheap to change. The checks apply to new work and to whatever
+a task touches. Auditing an existing application against them is a separate task, one
+application at a time, never folded into an unrelated change. A text change, a styling
+change or a defined fix skips them.
+
+| Check | Question it answers | Owning rule |
+| --- | --- | --- |
+| Options as settings | What differs between companies or sectors, and which structured setting holds it (scope, default, who may change it, effect on existing data)? "Nothing varies" is a valid answer and is stated. | [Configurable, sector-flexible applications](#configurable-sector-flexible-applications--owner-constitution-2026-10-28) |
+| Sound links between applications | Which applications or shared services does the feature touch, and what is the link for each? | [R3, R4, R10](#architecture-rules-r1r10) |
+| Base and modules | Which parts can a customer do without, and which sub-feature switches each one? | Base and modules, below |
+| Architecture and clean code | Which layer and addon or web folder owns each new file, where is the single source of truth for each fact, is anything layered beside the old path, and how is the next option, module or application added without editing this code again? | [R1–R10](#architecture-rules-r1r10), [Clean pre-release codebase](#clean-pre-release-codebase-no-accumulation--2026-10-15) |
+
+Base and modules (every application): a large application is a base plus modules that are
+enabled or disabled per tenant. A part a customer can do without while the application stays
+useful is its own module: a sub-feature registered in `liwan.feature.registry` (R10), gated
+on every route it owns and hidden in the UI when off. The owner decided this for HR on
+2026-12-25 and for every application on 2026-12-28. "Flexibility stays simple" above still
+holds: no module that serves no real customer need.
+
 ## Architecture rules (R1–R10)
 
 Spec: [reference architecture and Git workflow](docs/superpowers/specs/2026-10-05-liwan-reference-architecture-and-git-workflow-design.md).
