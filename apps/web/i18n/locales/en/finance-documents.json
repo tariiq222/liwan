@@ -387,7 +387,6 @@
         "action": "Allocate to documents",
         "title": "Allocate {amount} {currency} of {name}",
         "pick": "Choose open documents",
-        "empty": "No open documents for this party in this currency",
         "submit": "Allocate"
       },
       "unallocate": {

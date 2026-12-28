@@ -19,8 +19,8 @@ const invoice = (id: number, over: Partial<FinanceInvoice> = {}) => ({
 }) as FinanceInvoice
 
 function mountAllocate() {
-  let offered: { value: number }[] = []
-  const Select = Vue.defineComponent({ props: ['items'], setup: props => () => { offered = props.items as typeof offered; return null } })
+  let offered: { value: number }[] | undefined
+  const Select = Vue.defineComponent({ props: ['items'], setup: props => () => { offered = props.items as NonNullable<typeof offered>; return null } })
   const PaymentAllocate = loadShared(resolve(import.meta.dirname, '../PaymentAllocate.vue'), {
     modules: {
       '@vueuse/core': VueUse,
@@ -37,9 +37,11 @@ function mountAllocate() {
   const PageState = Vue.defineComponent({
     props: ['loading', 'error', 'empty', 'emptyText'],
     emits: ['retry'],
-    setup: (props, { slots, emit }) => () => props.error
-      ? Vue.h('button', { role: 'alert', onClick: () => emit('retry') })
-      : Vue.h('div', props.empty ? props.emptyText : slots.default?.()),
+    setup: (props, { slots, emit }) => () => {
+      if (props.loading) return Vue.h('div', { role: 'status' })
+      if (props.error) return Vue.h('button', { role: 'alert', onClick: () => emit('retry') })
+      return Vue.h('div', props.empty ? props.emptyText : slots.default?.())
+    },
   })
   app.component('UCard', pass).component('UAlert', pass).component('UButton', pass).component('USelectMenu', Select)
   app.component('SharedPageState', PageState)
@@ -60,7 +62,7 @@ it('asks for the payment partner’s posted documents and reaches one beyond the
 
   const { app, offered } = mountAllocate()
 
-  await expect.poll(() => offered().map(item => item.value)).toEqual([230])
+  await expect.poll(() => offered()?.map(item => item.value)).toEqual([230])
   expect(api.mock.calls.map(([, options]) => options.query)).toEqual([
     { partner_id: 20, state: 'posted', q: undefined, limit: 200, offset: 0 },
     { partner_id: 20, state: 'posted', q: undefined, limit: 200, offset: 200 },
@@ -79,7 +81,29 @@ it('shows a failed read as an error with a retry, not as nothing open', async ()
 
   await expect.poll(() => alert()).toBeDefined()
   ;(alert()!.props.onClick as () => void)()
-  await expect.poll(() => offered().map(item => item.value)).toEqual([1])
+  await expect.poll(() => offered()?.map(item => item.value)).toEqual([1])
   expect(alert()).toBeUndefined()
+  app.unmount()
+})
+
+it('shows the loading state until the documents arrive', async () => {
+  vi.stubGlobal('useApi', () => ({ $api: vi.fn(() => new Promise(() => {})) }))
+
+  const { app, host, offered } = mountAllocate()
+  await Vue.nextTick()
+
+  expect(findNode(host, node => node.props.role === 'status')).toBeDefined()
+  expect(offered()).toBeUndefined()
+  app.unmount()
+})
+
+it('keeps the picker when the read finds nothing, without claiming that nothing is open', async () => {
+  // The server matches the exact partner, while a document of a company's contact can still be allocated to it.
+  vi.stubGlobal('useApi', () => ({ $api: vi.fn(async () => ({ items: [], total: 0 })) }))
+
+  const { app, host, offered } = mountAllocate()
+
+  await expect.poll(() => findNode(host, node => node.props.role === 'status')).toBeUndefined()
+  expect(offered()).toEqual([])
   app.unmount()
 })

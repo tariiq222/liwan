@@ -23,8 +23,6 @@ const error = ref('')
 const items = computed(() => (open.data.value?.items ?? [])
   .filter(invoice => invoice.amount_residual > 0 && invoice.currency === props.payment.currency)
   .map(invoice => ({ value: invoice.id, label: `${invoiceTitle(invoice, t('financeDocuments.draftNumber'))} · ${formatAmount(invoice.amount_residual)} ${invoice.currency}` })))
-// A search with no match keeps the picker, so only an unfiltered read can say that nothing is open.
-const nothingOpen = computed(() => !search.value && !open.isFetching.value && !items.value.length)
 
 async function submit() {
   if (!hydrated.value || allocate.isPending.value || !selected.value.length) return
@@ -46,8 +44,6 @@ async function submit() {
       <SharedPageState
         :loading="open.isLoading.value"
         :error="open.error.value"
-        :empty="nothingOpen"
-        :empty-text="t('financeDocuments.payments.allocate.empty')"
         @retry="open.refetch"
       >
         <USelectMenu

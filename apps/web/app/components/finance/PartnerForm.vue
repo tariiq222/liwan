@@ -109,11 +109,11 @@ function changedFields<T extends object>(from: T, to: T) {
 
 /**
  * An edit sends only what the user changed from what the form was filled with, so a colleague's change to another field
- * is not undone. The state belongs to its country, so the two travel together.
+ * is not undone. The state belongs to its country, so a change to either sends both as the form shows them.
  */
 function editPatch(from: DraftValues, to: DraftValues) {
   const patch = changedFields(from, to)
-  if ('country_id' in patch) patch.state_id = to.state_id
+  if ('country_id' in patch || 'state_id' in patch) Object.assign(patch, { country_id: to.country_id, state_id: to.state_id })
   if (!canManageTaxes.value) delete patch.fiscal_position_id
   return patch
 }
@@ -128,16 +128,13 @@ function createBody({ country_id, non_resident, fiscal_position_id, ...body }: D
   }
 }
 
-const savedState = ref('')
-function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value, fiscalPositionId.value, nonResident.value]) }
-const dirty = computed(() => savedState.value !== snapshot())
+// The values the draft was filled with or last saved as; anything that differs from them is unsaved.
+const filledValues = shallowRef(draftValues())
+const dirty = computed(() => Object.keys(changedFields(filledValues.value, draftValues())).length > 0)
 // A refetch hands the form the same partner again: it must not wipe what the user typed, so the draft is replaced only
-// for another partner or while nothing was typed. `filledValues` are the values the draft was filled with.
-let initialised = false
-let filledValues: DraftValues
+// for another partner or while nothing was typed.
 watch(() => props.partner, (partner, previous) => {
-  if (initialised && previous?.id === partner?.id && dirty.value) return
-  initialised = true
+  if (previous?.id === partner?.id && dirty.value) return
   name.value = partner?.name ?? ''
   isCompany.value = partner?.is_company ?? true
   customer.value = partner?.customer ?? props.initialKind === 'customer'
@@ -150,8 +147,7 @@ watch(() => props.partner, (partner, previous) => {
   stateId.value = partner?.state?.id ?? null
   fiscalPositionId.value = partner?.fiscal_position_override?.id ?? null
   nonResident.value = partner?.non_resident ?? false
-  filledValues = draftValues()
-  savedState.value = snapshot()
+  filledValues.value = draftValues()
 }, { immediate: true })
 
 const { mutateAsync: create, isPending: creating } = useCreateFinancePartner()
@@ -175,7 +171,7 @@ async function submit() {
   try {
     let saved: FinancePartnerDetail
     if (props.partner) {
-      const patch = editPatch(filledValues, values)
+      const patch = editPatch(filledValues.value, values)
       sentNonResident = 'non_resident' in patch
       saved = Object.keys(patch).length ? await update({ id: props.partner.id, patch }) : props.partner
     } else {
@@ -183,8 +179,7 @@ async function submit() {
       sentNonResident = 'non_resident' in body
       saved = await create(body)
     }
-    filledValues = values
-    savedState.value = snapshot()
+    filledValues.value = values
     formError.value = null
     emit('saved', saved)
   } catch (error) {
