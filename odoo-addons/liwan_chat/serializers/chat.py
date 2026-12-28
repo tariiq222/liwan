@@ -81,7 +81,6 @@ def dump_conversation(channel, comments_by_channel=None):
     viewer = channel.env.user
     last = _last_comment(channel, comments_by_channel)
     member = channel.self_member_id
-    unread = member.message_unread_counter if member else 0
     others = channel.channel_member_ids.filtered(
         lambda channel_member: channel_member.partner_id != viewer.partner_id,
     )
@@ -95,7 +94,7 @@ def dump_conversation(channel, comments_by_channel=None):
         'id': channel.id,
         'type': _conversation_type(channel),
         'name': _conversation_name(channel, viewer),
-        'unread_count': unread,
+        'unread_count': channel.env['liwan.chat.service']._liwan_unread_count(channel),
         'last_message_at': iso(last.date) if last else None,
         'last_message_preview': _plain_body(last.body) if last and not message_notice(last) else None,
         'member_count': channel.member_count,
