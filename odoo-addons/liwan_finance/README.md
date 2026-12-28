@@ -1370,7 +1370,8 @@ the capability, the company and the document first. Each mail queued writes one 
   holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
 - **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
   the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
-  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit note of its refund leave by themselves.
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit notes of its
+  refund and unpaid part leave by themselves.
 - **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
   route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
   has not left yet).
