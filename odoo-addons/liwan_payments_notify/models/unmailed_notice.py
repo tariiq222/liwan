@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The bell row the readers of online orders get when the invoice of an online payment, or the credit note of its refund, is not
-mailed for a reason only they can end: the customer has no address, or the PDF of the note is over the mail limit.
+"""The bell row the readers of online orders get when the invoice of an online payment, or the credit note of its refund or
+unpaid part, is not mailed for a reason only they can end: the customer has no address, or the PDF of the note is over the mail limit.
 
 No sudo: the row is delivered through ``liwan.notify.service`` in the environment that mails the documents. The body names the
 document and its company, not the customer. The row records that company (``record_company_id``) and shows only to a user who

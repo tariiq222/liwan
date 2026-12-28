@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A customer invoice or credit note reaches the customer through ``liwan.mail.send``: the mail hooks of ``liwan_payments``.
 
-The invoice of an online payment and the credit note of its refund use them by themselves, from the hourly run of
+The invoice of an online payment and the credit notes of its cancelled order use them by themselves, from the hourly run of
 ``liwan_payments``. Stock mails the invoice too: every such path (the post-processing and its own cron) ends in
 ``payment.transaction._send_invoice``, which marks the invoice sent and builds stock mail; ``liwan_notify`` cancels that mail.
 The override here queues a contract mail instead and marks the invoice sent only with it, in the same transaction.
@@ -79,7 +79,7 @@ class AccountMove(models.Model):
         cannot keep the others out, and starts no PDF after ``RENDER_SECONDS``. What it did not reach is ``busy``.
 
         Every PDF is rendered before the first mail is queued, because queuing takes the tenant's slot lock until the
-        transaction ends. Nothing is committed: a caller may hold a savepoint.
+        transaction ends. The mails are queued in the order the documents were made. Nothing is committed: a caller may hold a savepoint.
         """
         outcomes = {move.id: move._liwan_mail_refusal(resend) for move in self}
         asked = self.filtered(lambda move: not outcomes[move.id])
@@ -98,7 +98,7 @@ class AccountMove(models.Model):
             if monotonic() - started >= RENDER_SECONDS:
                 break
             prepared.append((move, move._liwan_mail_step(move._liwan_prepare_mail, resend)))
-        for move, mail in prepared:
+        for move, mail in sorted(prepared, key=lambda ready_mail: ready_mail[0].id):
             refused = isinstance(mail, MailOutcome)
             outcomes[move.id] = mail if refused else move._liwan_mail_step(move._liwan_queue_mail, mail)
         return outcomes
@@ -132,8 +132,8 @@ class AccountMove(models.Model):
 
     def _liwan_redirect_customer_mail(self):
         """The mail that waits for an address its document no longer has is cancelled, and the crons woken: they mail the invoice
-        of an online payment and the credit note of its refund again, to the new address. Any other document may be sent again
-        by whoever sent it."""
+        of an online payment and the credit notes of its refund and unpaid part again, to the new address. Any other document may
+        be sent again by whoever sent it."""
         super()._liwan_redirect_customer_mail()
         delivery = self._liwan_mail_delivery()
         astray = self.filtered(

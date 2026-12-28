@@ -113,7 +113,7 @@ const ORDER_BASE = {
 }
 const PUBLIC_BASE = {
   id: 5, number: 'S00005', state: 'sent', expired: false, company_name: 'Liwan',
-  company_contact: { phone: null, email: null }, company_vat: null, company_registry: null,
+  company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, subscription_terms: null,
   customer_name: 'Acme', date: '2026-11-14T08:00:00Z',
   validity_date: '2026-12-14', terms: '', currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 90, amount_tax: 0, amount_total: 90, tax_applies: false,
   lines: [], answer_mode: 'accept', signature_methods: 'draw_or_type', answer: null, answered_at: null, signed_by: null, can_accept: true, can_decline: true,
