@@ -1556,6 +1556,45 @@ class CommittedChargeCase(TransactionCase):
         self.addCleanup(self.restore_payment_policy, context, pending)
         return pending
 
+    def snapshot_payment_runtime(self, context):
+        """Keep native provider activation's shared state before the fixture commits it."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            methods = env['payment.method'].with_context(active_test=False).search([])
+            lines = env['account.payment.method.line'].search([]).read(
+                ['name', 'payment_provider_id', 'journal_id', 'payment_method_id', 'payment_account_id'], load=None,
+            )
+            pending = {'values': {
+                'cron_active': env.ref('payment.cron_post_process_payment_tx').active,
+                'sar_active': env.ref('base.SAR').active,
+                'methods': {method.id: method.active for method in methods},
+                'method_lines': {line.pop('id'): line for line in lines},
+            }}
+        self.addCleanup(self.restore_payment_runtime, context, pending)
+        return pending
+
+    def restore_payment_runtime(self, context, pending):
+        """Restore once; a provider unlink does not undo cron, method or journal-line changes."""
+        values = pending['values']
+        if values is None:
+            return
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            for method in env['payment.method'].browse(list(values['methods'])):
+                active = values['methods'][method.id]
+                if method.active != active:
+                    method.active = active
+            for line_id, original in values['method_lines'].items():
+                line = env['account.payment.method.line'].browse(line_id)
+                current = line.read(list(original), load=None)[0]
+                changed = {field: value for field, value in original.items() if current[field] != value}
+                if changed:
+                    line.write(changed)
+            env.ref('base.SAR').active = values['sar_active']
+            env.ref('payment.cron_post_process_payment_tx').active = values['cron_active']
+            cursor.commit()
+        pending['values'] = None
+
     def committed_world(self):
         """Commit a live Moyasar gateway, a customer with a saved card and a posted 115 SAR invoice."""
         self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'committed fixtures require a scratch database')
@@ -1566,6 +1605,7 @@ class CommittedChargeCase(TransactionCase):
         context = {'allowed_company_ids': [company_id]}
         label = f'Saved card committed {uuid4().hex}'
         policy_restore = self.snapshot_payment_policy(context)
+        runtime_restore = self.snapshot_payment_runtime(context)
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, context)
             profile = env.ref('liwan_platform.tenant_profile')
@@ -1596,22 +1636,33 @@ class CommittedChargeCase(TransactionCase):
                 context=context, label=label, provider_id=provider.id, partner_id=partner.id, card_id=card.id,
                 move_id=move.id,
                 policy_restore=policy_restore,
+                runtime_restore=runtime_restore,
             )
             cursor.commit()
         return world
 
     def discard(self, world):
-        with self.registry.cursor() as cursor:
-            env = api.Environment(cursor, SUPERUSER_ID, world.context)
-            move = env['account.move'].browse(world.move_id)
-            transactions = env['payment.transaction'].search([('partner_id', '=', world.partner_id)])
-            transactions.unlink()
-            env['payment.token'].with_context(active_test=False).search([('partner_id', '=', world.partner_id)]).unlink()
-            env['payment.provider'].browse(world.provider_id).unlink()
-            move.with_context(force_delete=True).unlink()
-            env['res.partner'].browse(world.partner_id).unlink()
-            cursor.commit()
-        self.restore_payment_policy(world.context, world.policy_restore)
+        try:
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                move = env['account.move'].browse(world.move_id)
+                transactions = env['payment.transaction'].search([('partner_id', '=', world.partner_id)])
+                transactions.unlink()
+                env['payment.token'].with_context(active_test=False).search([('partner_id', '=', world.partner_id)]).unlink()
+                method_lines = env['account.payment.method.line'].search([('payment_provider_id', '=', world.provider_id)])
+                original_lines = world.runtime_restore['values']['method_lines']
+                created_lines = method_lines - env['account.payment.method.line'].browse(list(original_lines))
+                env['payment.provider'].browse(world.provider_id).unlink()
+                env.invalidate_all()
+                created_lines.unlink()
+                move.with_context(force_delete=True).unlink()
+                env['res.partner'].browse(world.partner_id).unlink()
+                cursor.commit()
+        finally:
+            try:
+                self.restore_payment_runtime(world.context, world.runtime_restore)
+            finally:
+                self.restore_payment_policy(world.context, world.policy_restore)
 
     def restore_payment_policy(self, context, pending):
         """Restore once, including when a committed fixture fails before returning its world."""
