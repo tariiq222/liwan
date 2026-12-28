@@ -97,10 +97,10 @@ const access = { ticket_id: 21, token: 'secret' }
 const issued = { ticket, access, slip }
 const publicIssued = { access, slip }
 const reportRow = {
-  id: 1, name: 'Consultations', issued: 10, called: 9, served: 8, no_show: 1, cancelled: 0, transferred: 0,
+  id: 1, name_ar: 'الاستشارات', name_en: 'Consultations', issued: 10, called: 9, served: 8, no_show: 1, cancelled: 0, transferred: 0,
   avg_wait_seconds: 120, avg_service_seconds: null,
 }
-const report = { from: DAY, to: DAY, by_queue: [reportRow], by_point: [{ ...reportRow, issued: null }], by_agent: [] }
+const report = { from: DAY, to: DAY, by_queue: [reportRow], by_point: [{ ...reportRow, name_en: null, issued: null }], by_agent: [] }
 const board = {
   day: DAY, server_time: AT, cursor: 'c1', my_point_id: null,
   queues: [{ queue: serviceRef, call_order: 'arrival', issuing_open: true, waiting: 1, longest_wait_seconds: null, next: [ticket] }],

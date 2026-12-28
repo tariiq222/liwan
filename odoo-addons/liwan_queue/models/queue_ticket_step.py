@@ -31,6 +31,8 @@ class LiwanQueueTicketStep(models.Model):
     called_at = fields.Datetime()
     call_count = fields.Integer(required=True, default=0)
     called_by_id = fields.Many2one('res.users', ondelete='set null')
+    # Related, so read as superuser: whoever reads the step reads the name, also of an agent since moved elsewhere.
+    called_by_name = fields.Char(related='called_by_id.name', string='Called by (name)')
     point_id = fields.Many2one('liwan.queue.point', ondelete='restrict')
     destination_label = fields.Char()
     started_at = fields.Datetime()

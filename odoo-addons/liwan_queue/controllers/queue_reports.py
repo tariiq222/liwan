@@ -27,4 +27,4 @@ class QueueReportsController(http.Controller):
         today = request.env['liwan.queue.settings']._liwan_today(company)
         first_day, last_day = parse_report_range(request.httprequest.args, today)
         report = request.env['liwan.queue.report']._liwan_report(company, first_day, last_day)
-        return dump_report(report, request.env.user.lang)
+        return dump_report(report)

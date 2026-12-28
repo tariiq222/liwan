@@ -16,22 +16,23 @@ def parse_report_range(args, today):
     return first_day, last_day
 
 
-def dump_report(report, lang):
-    """The report for a caller who reads LANG."""
-    service_name = 'name_ar' if (lang or '').startswith('ar') else 'name_en'
+def dump_report(report):
     return {
         'from': report['first_day'].isoformat(),
         'to': report['last_day'].isoformat(),
-        'by_queue': [_dump_row(row, service_name) for row in report['by_queue']],
-        'by_point': [_dump_row(row, 'label') for row in report['by_point']],
-        'by_agent': [_dump_row(row, 'name') for row in report['by_agent']],
+        'by_queue': [_dump_row(row, row['record'].name_ar, row['record'].name_en) for row in report['by_queue']],
+        'by_point': [_dump_row(row, row['record'].label) for row in report['by_point']],
+        # Through the step: the reader may not read a user who has left their companies.
+        'by_agent': [_dump_row(row, row['steps'][:1].called_by_name) for row in report['by_agent']],
     }
 
 
-def _dump_row(row, name_field):
+def _dump_row(row, name_ar, name_en=None):
+    """One row; a service point and an agent have one name, sent as ``name_ar``."""
     return {
         'id': row['record'].id,
-        'name': row['record'][name_field],
+        'name_ar': name_ar,
+        'name_en': name_en,
         'issued': row['issued'],
         'called': row['called'],
         'served': row['served'],

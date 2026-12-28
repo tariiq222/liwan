@@ -5,7 +5,9 @@ const seconds = z.number().nonnegative().nullable()
 
 export const QueueReportRowSchema = z.strictObject({
   id: QueueIdSchema,
-  name: z.string(),
+  name_ar: z.string(),
+  /** Null outside `by_queue`: a point and an agent have one name, in `name_ar`. */
+  name_en: z.string().nullable(),
   /** Null outside `by_queue`. */
   issued: QueueCountSchema.nullable(),
   called: QueueCountSchema,

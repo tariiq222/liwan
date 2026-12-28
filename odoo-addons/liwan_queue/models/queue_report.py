@@ -48,12 +48,14 @@ class LiwanQueueReport(models.AbstractModel):
     def _liwan_report_row(self, record, steps, first_ids):
         """The figures of STEPS; ``issued`` counts those in FIRST_IDS and is None without it.
 
-        The wait ends at the call. The service time is the queue's own, so a step without ``started_at`` has none.
+        The wait ends at the call. The service time is the queue's own, so a step without ``started_at`` has none, nor
+        has one the day end closed: its ``left_at`` is when that ran.
         """
         called = steps.filtered('called_at')
-        timed = steps.filtered(lambda step: step.started_at and step.left_at)
+        timed = steps.filtered(lambda step: step.started_at and step.left_at and not step.auto_closed)
         return {
             'record': record,
+            'steps': steps,
             'issued': None if first_ids is None else len(first_ids.intersection(steps.ids)),
             'called': len(called),
             **{outcome: len(steps.filtered(lambda step: step.outcome == outcome)) for outcome in OUTCOMES},

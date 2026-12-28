@@ -84,8 +84,8 @@ QueueBoard          {day, server_time, cursor, my_point_id|null,
                                next: QueueTicket[] (at most 5, in call order)}],
                      points: [{id, label, queue_ids, operator|null, opened_at|null, current: QueueTicket|null}]}
 QueueReport         {from, to, by_queue: QueueReportRow[], by_point: QueueReportRow[], by_agent: QueueReportRow[]}
-QueueReportRow      {id, name, issued|null, called, served, no_show, cancelled, transferred,
-                     avg_wait_seconds|null, avg_service_seconds|null}       issued is null outside by_queue
+QueueReportRow      {id, name_ar, name_en|null, issued|null, called, served, no_show, cancelled, transferred,
+                     avg_wait_seconds|null, avg_service_seconds|null}       issued and name_en are null outside by_queue
 
 QueueDevice         {id, name, kind: 'display'|'kiosk', queue_ids, paired_at, last_seen_at|null, voice_available|null}
 QueuePairing        {device_id, code, secret, expires_at}

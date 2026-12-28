@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import fields
 from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
@@ -8,7 +9,7 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 
 REPORT_KEYS = {'from', 'to', 'by_queue', 'by_point', 'by_agent'}
 ROW_KEYS = {
-    'id', 'name', 'issued', 'called', 'served', 'no_show', 'cancelled', 'transferred', 'avg_wait_seconds',
+    'id', 'name_ar', 'name_en', 'issued', 'called', 'served', 'no_show', 'cancelled', 'transferred', 'avg_wait_seconds',
     'avg_service_seconds',
 }
 FIGURES = ('issued', 'called', 'served', 'no_show', 'cancelled', 'transferred')
@@ -28,7 +29,6 @@ class TestQueueReports(LiwanQueueRouteCase):
         super().setUp()
         self.env['liwan.queue.settings'].create({'timezone': 'Asia/Riyadh'})
         self.service = self.env['liwan.queue.service']
-        self.manager.lang = 'en_US'
 
     def _call(self, ticket, user=None, point=None):
         self.env.flush_all()
@@ -46,6 +46,9 @@ class TestQueueReports(LiwanQueueRouteCase):
 
     def _report(self, query=f'?from={DAY}&to={DAY}', status=200):
         return self.send('GET', f'reports{query}', status=status)
+
+    def _names(self, rows):
+        return [(row['name_ar'], row['name_en']) for row in rows]
 
     def _figures(self, rows):
         return {row['id']: tuple(row[name] for name in FIGURES) for row in rows}
@@ -80,11 +83,9 @@ class TestQueueReports(LiwanQueueRouteCase):
             self.agent.id: (None, 2, 1, 1, 0, 0),
             self.manager.id: (None, 1, 1, 0, 0, 0),
         })
-        self.assertEqual([row['name'] for row in report['by_queue']], ['Reception', 'Pharmacy'])
-        self.assertEqual([row['name'] for row in report['by_point']], ['1', '2'])
-        self.assertEqual(
-            {row['name'] for row in report['by_agent']}, {self.agent.name, self.manager.name},
-        )
+        self.assertEqual(self._names(report['by_queue']), [('الاستقبال', 'Reception'), ('الصيدلية', 'Pharmacy')])
+        self.assertEqual(self._names(report['by_point']), [('1', None), ('2', None)])
+        self.assertCountEqual(self._names(report['by_agent']), [(self.agent.name, None), (self.manager.name, None)])
 
     def test_average_wait_is_called_at_minus_entered_at(self):
         with self.at(at_minute(0)):
@@ -117,6 +118,34 @@ class TestQueueReports(LiwanQueueRouteCase):
         self.sign_in(self.manager)
         row = self._report()['by_queue'][0]
         self.assertEqual((row['served'], row['called'], row['avg_service_seconds']), (2, 1, 240))
+
+    def test_a_step_the_day_end_closed_is_served_but_has_no_service_time(self):
+        with self.at(at_minute(0)):
+            finished, forgotten = self.issue(), self.issue()
+        self._serve(finished, 1, 2, 6)
+        with self.at(at_minute(7)):
+            step = self._call(forgotten)
+            self.service._liwan_start(step)
+        with self.at('2026-01-06 06:00:00'):
+            self.service._liwan_close_day(fields.Datetime.now())
+        self.assertTrue(step.auto_closed)
+        self.sign_in(self.manager)
+        row = self._report()['by_queue'][0]
+        self.assertEqual((row['served'], row['avg_service_seconds']), (2, 240))
+
+    def test_an_agent_outside_the_companies_of_the_reader_is_still_named(self):
+        former = new_test_user(
+            self.env, login='queue_former', name='Former Agent', groups='liwan_core.group_employee',
+            company_id=self.other_company.id, company_ids=[Command.set(self.other_company.ids)],
+        )
+        with self.at(at_minute(0)):
+            step = self._call(self.issue())
+        with self.service._liwan_writing():
+            step.write({'called_by_id': former.id})
+        # ``access.users.read`` narrows the users its holder reads to those of the working company.
+        self.sign_in(self.user_with('queue.reports.read', 'access.users.read'))
+        rows = self._report()['by_agent']
+        self.assertEqual([(row['id'], row['name_ar']) for row in rows], [(former.id, 'Former Agent')])
 
     def test_from_and_to_default_to_today(self):
         ticket = self.issue()
@@ -167,7 +196,23 @@ class TestQueueReports(LiwanQueueRouteCase):
         self._report('', status=403)
 
     def test_another_company_is_not_counted(self):
+        # A reader of both a parent and its branch: the record rule admits the branch, so only the report leaves it out.
+        company = self.env.company
+        branch = self.env['res.company'].create({'name': 'Queue child branch', 'parent_id': company.id})
+        user = new_test_user(
+            self.env, login='queue_two_branches', password='queue_two_branches_pass_123',
+            groups='liwan_core.group_employee', company_id=company.id,
+            company_ids=[Command.set((company | branch).ids)],
+        )
+        role = self.env.ref('liwan_queue.role_queue_manager')
+        self.env['liwan.access.assignment'].create([
+            {'user_id': user.id, 'role_id': role.id, 'company_id': each.id} for each in (company, branch)
+        ])
+        queue = self.env['liwan.queue.queue'].create({
+            'company_id': branch.id, 'name_ar': 'فرع', 'name_en': 'Branch', 'public_label': 'فرع', 'prefix': 'A',
+        })
+        self.service.with_company(branch)._liwan_issue(queue, source='reception')
         self.other_ticket()
         self.issue()
-        self.sign_in(self.manager)
+        self.sign_in(user)
         self.assertEqual(self._figures(self._report('')['by_queue']), {self.queue_a.id: (1, 0, 0, 0, 0, 0)})
