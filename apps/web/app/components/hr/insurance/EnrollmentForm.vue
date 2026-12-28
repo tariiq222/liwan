@@ -4,7 +4,7 @@ import type { HrInsuranceEnrollmentDetail, HrInsurancePlan } from '@liwan/contra
 import { ApiError } from '@/composables/useApi'
 import EmployeeSearchSelect from '@/components/hr/EmployeeSearchSelect.vue'
 
-// The create form of one enrollment, inside the /hr/insurance/enrollments/new SharedCreatePanel. It posts the exact
+// The create form of one enrollment, inside the /hr/insurance/enrollments/new SharedActionModal. It posts the exact
 // request body and reports the created record; the page owns the navigation. An empty end date runs to the end of the plan.
 const props = defineProps<{
   plans: HrInsurancePlan[]

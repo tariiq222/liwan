@@ -693,12 +693,12 @@ async function ownedIds(client: Pick<PoolClient, 'query'>, customerId: string): 
   return rows.map(r => r.id as string)
 }
 
-/** The words of the effect's `verify` that name a database copy (its `DATABASE_COPIES`); every other word of `remaining` is about files. */
-const DATABASE_COPY_WORDS = ['release_snapshot']
+/** Database-copy words from the effect's `verify`, including the proof-only prepared restore copy. Other nonempty words still defer finish. */
+const DATABASE_COPY_WORDS = ['release_snapshot', 'workspace_restore_database']
 const isWordList = (value: unknown): value is string[] => Array.isArray(value) && value.every(word => typeof word === 'string')
 
 /**
- * Asks the drop effect, read-only, whether the host still holds a copy of the workspace of a kind the effect looks for. Null only when the database is gone and the list of copies is empty; anything
+ * Asks the drop effect whether the host still holds a copy of the workspace, without changing recovery artifacts (the probe may create its lifecycle lock). Null only when the database is gone and the list of copies is empty; anything
  * else is a deferral with the effect's answer. An answer without the list comes from a tool that did not look for copies.
  */
 async function remainingCopies(ctx: Ctx, row: Row): Promise<Extract<Outcome, { defer: string }> | null> {

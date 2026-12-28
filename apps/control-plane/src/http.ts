@@ -50,6 +50,7 @@ import { isPublicSiteEndpoint, PUBLIC_CONTACT_BODY_LIMIT, publicSiteHandler } fr
 import { DEMO_BODY_LIMIT, demoHandler, isDemoEndpoint } from './demo/http.js'
 import { createCrmClient } from './demo/crm-client.js'
 import { DEMO_MAIL_TIMEOUT_MS } from './demo/mail.js'
+import { demoSmsFromEnv } from './demo/sms.js'
 import { mailAdapterFromEnv, type MailAdapter } from './commercial/mail-adapter.js'
 import type { Pool, PoolClient } from 'pg'
 import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchema, operationRequestSchema, operationsGrantSchema, operationStatusesOf, reasonRequestSchema, retryRequestSchema, sharedBackupListSchema, sharedRestoreApprovalRequestSchema, sharedRestoreApprovalSchema, tenantCreateSchema, type VendorCapability } from '@liwan/commercial-contracts'
@@ -418,7 +419,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
     let mail: MailAdapter | undefined
     try { mail = mailAdapterFromEnv(process.env, DEMO_MAIL_TIMEOUT_MS) } catch (e) { console.error('demo mail adapter unavailable: %s', logCode(e)) }
     demo = demoHandler(pool, { service: bffService, settings: config.demo, domainSuffix: () => loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!).domainSuffix,
-      crm: createCrmClient({ url: config.demo.crmUrl }), mail, humanCheck, overLimit, bucket: clientAddressBucket })
+      crm: createCrmClient({ url: config.demo.crmUrl }), mail, sms: demoSmsFromEnv(process.env), humanCheck, overLimit, bucket: clientAddressBucket })
   }
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {

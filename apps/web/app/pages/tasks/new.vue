@@ -22,12 +22,12 @@ function created(id: number) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('tasks.new')" :back-to="returnTo">
+  <SharedActionModal :title="t('tasks.new')" :back-to="returnTo">
     <div v-if="!canCreate" class="flex flex-col items-center gap-(--liwan-gap-card)">
       <SharedForbiddenState class="w-full" :description="t('tasks.createForbidden')" />
       <UButton :to="returnTo" color="neutral" variant="outline">{{ t('app.back') }}</UButton>
     </div>
     <TaskCreateForm v-else mode="project" :preset="preset" @created="created" @cancel="router.push(returnTo)" />
     <p v-if="!hydrated" class="sr-only">{{ t('tasks.loading') }}</p>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>
