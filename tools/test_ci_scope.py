@@ -1,8 +1,10 @@
 """The path-to-stage map, the diff reader and the preview command."""
+import ast
 import contextlib
 import io
 import json
 import os
+import posixpath
 import re
 import subprocess
 import tempfile
@@ -24,6 +26,11 @@ RELEASE_INSTALL = ('static', 'odoo', 'odoo-app-standalone', 'odoo-bridge', 'upgr
 def tracked_files():
     listing = subprocess.check_output(['git', '-C', str(REPO), 'ls-files', '-z'], text=True)
     return sorted(filter(None, listing.split('\0')))
+
+
+def files_at(path, tracked):
+    """The tracked files a path names: the file itself, or everything in the folder."""
+    return [name for name in tracked if name == path or name.startswith(path + '/')]
 
 
 class StagesForTest(unittest.TestCase):
@@ -71,7 +78,9 @@ class StagesForTest(unittest.TestCase):
                      'apps/web/i18n/pluralRules.ts'):
             self.assert_stages(path, WEB)
         self.assert_stages('apps/web/server/api/auth/login.post.ts', tuple(s for s in WEB_CONFIG if s != 'rtl-stories'))
-        self.assert_stages('apps/vendor-admin/pages/index.vue', ('static', 'vendor-admin', 'image'))
+        self.assert_stages('apps/vendor-admin/nuxt.config.ts', ('static', 'vendor-admin', 'image'))
+        for path in ('apps/vendor-admin/app/pages/index.vue', 'apps/vendor-admin/server/utils/control.ts'):
+            self.assert_stages(path, ('static', 'control-plane', 'vendor-admin', 'image'))
         self.assert_stages('apps/control-plane/src/http.ts', ('static', 'control-plane'))
         self.assert_stages('apps/ai-service/src/app.py', ('static', 'ai-service', 'image'))
         for path in ('packages/ui/app/a.vue', 'packages/commercial-ui/app/a.vue',
@@ -102,8 +111,9 @@ class StagesForTest(unittest.TestCase):
         control_plane = ('static', 'control-plane')
         for paths, expected in (
             (('deploy/OPERATIONS.md', 'deploy/security/README.md', 'deploy/shared/README.md', 'deploy/release/README.md'), ('static',)),
-            # A control-plane test quotes this runbook.
-            (('deploy/control-plane/OPERATIONS.md',), control_plane),
+            # Control-plane tests quote these two runbooks, and the stack they render reads the rate limits of the snippet.
+            (('deploy/control-plane/OPERATIONS.md', 'docs/operations/saas-commercial-runbook.md', 'deploy/vendor-admin/Caddyfile.snippet'),
+             control_plane),
             (('deploy/control-plane/compose.yml', 'deploy/control-plane/liwan-effect@.service'), (*control_plane, 'image')),
             # The release list of every install comes from the newest solution; the vendor admin tests read it too.
             (('deploy/catalog/solutions/platform_v5.json',),
@@ -142,9 +152,10 @@ class StagesForTest(unittest.TestCase):
             if stage not in ci_scope.ODOO_STAGES:
                 self.assert_stages(f'deploy/ci/{stage}.sh', [name for name in ALL if name in ('static', stage)])
 
-    def test_a_new_deploy_sub_folder_selects_every_stage(self):
-        self.assert_stages('deploy/new-folder/a.py', ALL)
-        self.assertEqual(ci_scope.matching_rule('deploy/new-folder/a.py')[0], 'deploy/*')
+    def test_a_new_deploy_path_is_refused(self):
+        for path in ('deploy/new-folder/a.py', 'deploy/new_command.py', 'deploy/telephony_like.py', 'deploy/ci/new-stage.sh'):
+            with self.subTest(path=path), self.assertRaisesRegex(ci_scope.ScopeError, re.escape(path)):
+                ci_scope.require_rules([path])
 
     def test_tools_select_the_stages_that_run_them(self):
         control_plane = ('static', 'control-plane')
@@ -196,7 +207,7 @@ class StagesForTest(unittest.TestCase):
         self.assertEqual(pbx, ('static',))
 
     def test_the_telephony_rules_do_not_widen_their_neighbours(self):
-        self.assert_stages('deploy/telephony_like.py', ALL)   # only the tree and the one effect file are mapped
+        # Only the tree and the one effect file are mapped.
         self.assert_stages('tools/shared_saas_lifecycle/tenant_storage_effect.py', ('static', 'control-plane'))
 
     def test_root_only_patterns_do_not_match_nested_files(self):
@@ -382,6 +393,7 @@ class PullRequestTest(unittest.TestCase):
             ('packages/contracts/src/pmo/__tests__/task-summary.golden.json', ['liwan_pmo']),
             ('packages/contracts/src/hr/__tests__/payroll-audit-actions.golden.json', ['liwan_hr']),
             ('deploy/stack/odoo.conf.template', ['liwan_platform']),
+            ('docs/migrations.md', ['liwan_finance']),
         ):
             with self.subTest(path=path):
                 self.assertTrue((REPO / path).is_file())
@@ -390,15 +402,6 @@ class PullRequestTest(unittest.TestCase):
         both = ci_scope.affected_modules(['packages/contracts/src/tasks/__tests__/personal-task.golden.json',
                                           'odoo-addons/liwan_healthcare/models/a.py'], release)
         self.assertEqual(both, sorted({'liwan_tasks', *app_isolation.affected({'liwan_healthcare'}, release)}))
-
-    def test_every_addon_test_that_reads_outside_its_addon_is_listed(self):
-        # The path of the repository root from an addon's `tests/` folder, in the two spellings the tests use.
-        climb = re.compile(r"parents\[3\]|\['\.\.'\] \* 3")
-        # Not listed: the recorder of liwan_api opens its manifest only in the contract-fixtures jobs, which run on main alone.
-        listed = {'liwan_api', *(module for _pattern, modules in ci_scope.ODOO_TEST_INPUTS for module in modules)}
-        found = {path.relative_to(app_isolation.ADDONS).parts[0] for path in app_isolation.ADDONS.glob('*/tests/**/*.py')
-                 if climb.search(path.read_text(encoding='utf-8'))}
-        self.assertEqual(found, listed)
 
     def test_every_odoo_stage_runs_when_every_module_is_affected(self):
         stages = ci_scope.pull_request_stages(['.github/workflows/ci.yml'], None)
@@ -569,16 +572,106 @@ class ReplayTest(unittest.TestCase):
                 self.assertEqual(tuple(stage for stage in selected if stage not in ci_scope.ISOLATION_STAGES), stages)
 
 
+class AddonTestInputsTest(unittest.TestCase):
+    """`ODOO_TEST_INPUTS` holds exactly the files outside `odoo-addons/` that the tests of each addon open."""
+    # The path of the repository root from an addon's `tests/` folder, in the two spellings the tests use.
+    CLIMB = re.compile(r"\bparents\[3\]|\['\.\.'\] \* 3")
+    ROOTS = ('apps/', 'deploy/', 'docs/', 'e2e/', 'packages/', 'tools/', 'vendor/')
+    # The recorder of liwan_api opens the manifest only in the contract-fixtures jobs, which run on main alone.
+    MAIN_ONLY = {('packages/contracts/fixtures/manifest.json', 'liwan_api')}
+
+    def outside_paths(self, source):
+        """The repository paths a test file names, up to the first part known only at run time; '' for a climb to the root
+        that names none, which no entry can cover."""
+        if not self.CLIMB.search(source):
+            return set()
+        tree = ast.parse(source)
+        inner = {id(node.left) for node in ast.walk(tree) if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)}
+        prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+        paths = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(self.ROOTS) and id(node) not in prose:
+                paths.add(node.value)
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and id(node) not in inner:
+                paths |= self.joined(node)
+        return paths or {''}
+
+    def joined(self, node):
+        """The path of a `parents[3] / 'a' / 'b'` chain, or nothing for a chain with another start."""
+        parts = []
+        while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            parts.insert(0, node.right.value if isinstance(node.right, ast.Constant) else None)
+            node = node.left
+        if not self.CLIMB.search(ast.unparse(node)):
+            return set()
+        return {'/'.join(parts[:parts.index(None)] if None in parts else parts)}
+
+    def test_the_paths_of_a_test_are_read_from_its_source(self):
+        root = 'Path(__file__).resolve().parents[3]'
+        for source, expected in (
+            (f"A = {root} / 'docs' / 'migrations.md'", {'docs/migrations.md'}),
+            (f"A = (\n    {root}\n    / 'packages/contracts/a.json'\n)", {'packages/contracts/a.json'}),
+            (f"A = {root} / 'packages' / 'contracts' / name / 'x.json'", {'packages/contracts'}),
+            (f"A = {root} / 'docs' / 'a.md'\nB = {root} / 'packages' / 'b.json'", {'docs/a.md', 'packages/b.json'}),
+            ("DIR = 'packages/contracts/fixtures/events'\nroot = join(dirname(__file__), *['..'] * 3)", {'packages/contracts/fixtures/events'}),
+            (f"ROOT = {root}", {''}),
+            ("A = Path(__file__).parents[1] / 'migrations'", set()),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.outside_paths(source), expected)
+
+    def test_every_outside_file_is_mapped_to_the_addon_that_reads_it(self):
+        tracked = tracked_files()
+        read = set()
+        for test in sorted(app_isolation.ADDONS.glob('*/tests/**/*.py')):
+            module = test.relative_to(app_isolation.ADDONS).parts[0]
+            for path in self.outside_paths(test.read_text(encoding='utf-8')):
+                files = files_at(path, tracked)
+                self.assertTrue(files, f'{test} names {path!r}, which is no tracked file or folder: write the whole path where it climbs')
+                read |= {(name, module) for name in files}
+        mapped = {(name, module) for name in tracked for module in ci_scope.odoo_test_readers(name)}
+        self.assertEqual(read - self.MAIN_ONLY, mapped)
+
+    def test_every_entry_selects_the_odoo_stages(self):
+        for pattern, _modules in ci_scope.ODOO_TEST_INPUTS:
+            with self.subTest(pattern=pattern):
+                self.assertLessEqual(set(ci_scope.ODOO_STAGES), set(ci_scope.stages_for([pattern.replace('*', 'x')])))
+
+
+class NodeTestInputsTest(unittest.TestCase):
+    """A repository file named by a string in the code or the tests of these packages selects the stage that runs them."""
+    OWNERS = {'control-plane': ('apps/control-plane/', 'packages/commercial-contracts/'),
+              'vendor-admin': ('apps/vendor-admin/',),
+              'rtl-stories': ('apps/web/stories/', 'apps/web/.storybook/', 'apps/web/e2e-rtl/')}
+    COMMENT = re.compile(r'(?m)^\s*(?://|/?\*).*$')
+    LITERAL = re.compile(r"""['"`]([\w./@-]+/[\w./@-]*\w)/?['"`]""")
+
+    def named(self, path, tracked):
+        for literal in self.LITERAL.findall(self.COMMENT.sub('', (REPO / path).read_text(encoding='utf-8'))):
+            relative = posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))
+            yield from files_at(relative if literal.startswith('.') else literal, tracked)
+
+    def test_every_named_file_selects_the_stage(self):
+        tracked = tracked_files()
+        # The telephony effect sits in a folder the control-plane tests name, and none of them opens it.
+        opened = [path for path in tracked if path not in ci_scope.TELEPHONY_STATIC]
+        for stage, owners in self.OWNERS.items():
+            sources = [path for path in tracked if path.startswith(owners) and path.endswith(('.ts', '.mjs'))]
+            missing = {(name, source) for source in sources for name in self.named(source, opened)
+                       if not name.startswith(owners) and stage not in ci_scope.stages_for([name])}
+            # A document inside a named folder is not read; one named itself is.
+            missing = {(name, source) for name, source in missing
+                       if not name.endswith('.md') or posixpath.basename(name) in (REPO / source).read_text(encoding='utf-8')}
+            with self.subTest(stage=stage):
+                self.assertEqual(missing, set())
+
+
 class TreeTest(unittest.TestCase):
     """Every tracked file has a rule of its own, so a pull request never selects a stage by accident."""
 
     def test_every_tracked_file_matches_a_rule(self):
         unmapped = [path for path in tracked_files() if ci_scope.matching_rule(path)[0] == ci_scope.UNMAPPED]
         self.assertEqual(unmapped, [], 'add a rule to RULES in tools/ci_scope.py')
-
-    def test_no_tracked_file_reaches_the_deploy_catch_all(self):
-        reached = [path for path in tracked_files() if ci_scope.matching_rule(path)[0] == 'deploy/*']
-        self.assertEqual(reached, [], 'add a rule for the new deploy/ folder before the catch-all in tools/ci_scope.py')
 
 
 class ScriptChainTest(unittest.TestCase):
@@ -758,6 +851,25 @@ class ChangedPathsTest(unittest.TestCase):
                     self.assertEqual(self.run_main(*argv, exit_code=1), '')
                 self.assertRegex(error.getvalue(), r'^ci_scope: .*plans/roadmap\.txt.*add a rule to RULES')
         self.assertEqual(json.loads(self.run_main('--full', '--stages')), list(ALL))
+
+    def test_a_deleted_path_without_a_rule_selects_every_stage(self):
+        (self.repo / 'gone.txt').unlink()
+        self.assertEqual(ci_scope.matching_rule('gone.txt')[0], ci_scope.UNMAPPED)
+        head = self.commit()
+        base = ('--base', self.base, '--commit', head)
+        self.assertEqual(json.loads(self.run_main(*base, '--stages')), list(ALL))
+        self.assertIn('gone.txt  <-  (no rule)  ->  all', self.run_main(*base))
+        self.assertEqual(json.loads(self.run_main(*base, '--pull-request', '--stages')),
+                         [stage for stage in ALL if stage not in ci_scope.DEFERRED_STAGES])
+        self.assertEqual(self.run_main(*base, '--pull-request', '--modules'), '\n')
+
+    def test_a_deletion_does_not_hide_an_added_path_without_a_rule(self):
+        (self.repo / 'gone.txt').rename(self.repo / 'moved.txt')
+        head = self.commit()
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.run_main('--base', self.base, '--commit', head, '--stages', exit_code=1)
+        self.assertIn('no rule matches moved.txt;', error.getvalue())
 
     def test_pull_request_flag_conflicts_are_refused(self):
         for argv in (['--full', '--pull-request'], ['--base', 'main', '--modules']):

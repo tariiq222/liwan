@@ -1,4 +1,4 @@
-"""Choose the CI stages a change can affect; a changed path without a rule is an error.
+"""Choose the CI stages a change can affect; an added or edited path without a rule is an error.
 
     python3 -B tools/ci_scope.py --base <ref> [--commit <ref>] [--pull-request] [--stages | --modules]
     python3 -B tools/ci_scope.py --full [--stages]
@@ -7,8 +7,9 @@ Prints the stages selected for the files changed between the two refs and the ru
 changed path. With ``--stages`` it prints only the selected stage names as a JSON array, which
 the ``scope`` job of ``.github/workflows/ci.yml`` feeds to the stage jobs. ``--full`` selects every
 stage without reading a diff. This module is the only place the path-to-stage map lives. Every tracked
-file matches a rule of ``RULES`` (tools/test_ci_scope.py); a change to a path that matches none exits 1
-and names it, so a new folder or tool gets its rule in the change that adds it.
+file matches a rule of ``RULES`` (tools/test_ci_scope.py); an added or edited path that matches none exits 1
+and names it, so a new folder or tool gets its rule in the change that adds it. A deleted path without a rule
+selects every stage, so a change can remove a file together with its rule.
 
 ``--pull-request`` narrows the selection for a pull request: the ``DEFERRED_STAGES`` are left to the
 push to ``main`` and a full dispatch, except that ``image`` still runs when the change
@@ -62,7 +63,7 @@ STATIC_ONLY_DEPLOY = (
     'deploy/.env.example', 'deploy/branding.example.json', 'deploy/check_isolated.py', 'deploy/control-plane-outage/*', 'deploy/db/*',
     'deploy/demo/*', 'deploy/edge_recover.py', 'deploy/host_checks.py', 'deploy/idle_stop.py', 'deploy/loadtest/*',
     'deploy/recovery_bundle.py', 'deploy/rpo_rto_drill.py', 'deploy/seed_branding.py', 'deploy/seed_first_admin.py',
-    'deploy/seed_legacy_policy.py', 'deploy/tiktok_webhook.py', 'deploy/utf8_locale.py', 'deploy/vendor-admin/*',
+    'deploy/seed_legacy_policy.py', 'deploy/tiktok_webhook.py', 'deploy/utf8_locale.py', 'deploy/vendor-admin/env.example',
     'deploy/verification-checks.json',
 )
 # The recorded stock signatures of our private-method overrides are checked against the pinned Odoo checkout in the odoo
@@ -86,6 +87,7 @@ ODOO_TEST_INPUTS = (
     ('packages/contracts/src/pmo/__tests__/task-summary.golden.json', ('liwan_pmo',)),
     ('packages/contracts/src/tasks/__tests__/personal-task.golden.json', ('liwan_tasks',)),
     ('deploy/stack/odoo.conf.template', ('liwan_platform',)),
+    ('docs/migrations.md', ('liwan_finance',)),  # a test runs the query the guide gives operators
 )
 # Slow, and about the merged result rather than one change: a pull request leaves them to the push to main.
 DEFERRED_STAGES = ('upgrade', 'restore-drill', 'image')
@@ -175,6 +177,7 @@ RULES = (
     ('deploy/control-plane/*', ('control-plane', 'image')),
     ('deploy/environments/*', ('control-plane', 'image')),
     ('deploy/odoo_sizing.py', ('control-plane',)),  # imported by deploy/stack/render.py
+    ('deploy/vendor-admin/Caddyfile.snippet', ('control-plane',)),  # odoo_sizing.py counts its rate limits
     ('deploy/stack/odoo.conf.template', ('control-plane', *ODOO_STAGES, 'image')),
     ('deploy/stack/*', ('control-plane', 'image')),
     ('deploy/shared/test_dbselect.py', ODOO_STAGES),
@@ -191,8 +194,6 @@ RULES = (
     ('deploy/ai-egress/*', ('ai-service', 'image')),
     *((pattern, ('image',)) for pattern in (
         'deploy/image_pins.py', 'deploy/production-images.json', 'deploy/odoo-mail/*', 'deploy/proxy/*')),
-    # Last of deploy/: a new sub-folder runs everything until it has a rule, and tools/test_ci_scope.py fails until then.
-    ('deploy/*', STAGES),
     ('odoo-addons/*', STAGES),               # the Odoo steps, the image and the static ruff run
     # The vendor addon's tests run in the odoo stage beside every release module; the Odoo image copies the folder.
     ('vendor/odoo-addons/*', (*ODOO_STAGES, 'image')),
@@ -204,6 +205,9 @@ RULES = (
     ('.npmrc', STAGES),
     ('.nvmrc', STAGES),
     ('.dockerignore', STAGES),               # shapes the image build context
+    # Two documents that tests of other stages read, before the documents only the static stage reads.
+    ('docs/migrations.md', ODOO_STAGES),
+    ('docs/operations/saas-commercial-runbook.md', ('control-plane',)),
     # Only the static stage reads these.
     ('*.md', ()),
     ('docs/*', ()),
@@ -240,6 +244,9 @@ RULES = (
     # Everything else (composables, middleware, plugins, shared): a composable reaches the real API.
     ('apps/web/*', WEB_STAGES),
     # Other applications and the shared packages they build from.
+    # A control-plane test scans the source of the vendor console for a second spelling of the business time zone.
+    ('apps/vendor-admin/app/*', ('control-plane', 'vendor-admin', 'image')),
+    ('apps/vendor-admin/server/*', ('control-plane', 'vendor-admin', 'image')),
     ('apps/vendor-admin/*', ('vendor-admin', 'image')),
     ('apps/control-plane/*', ('control-plane',)),
     ('apps/ai-service/*', ('ai-service', 'image')),
@@ -254,8 +261,8 @@ class ScopeError(RuntimeError):
 
 
 def matching_rule(path: str) -> tuple[str, tuple[str, ...]]:
-    """The first rule of a path. A path without one counts as an input of every stage for the pass cache
-    (tools/ci_stage_cache.py); a change to it is refused by ``require_rules``."""
+    """The first rule of a path. One without a rule counts for every stage: a deleted file, or an input of the pass
+    cache (tools/ci_stage_cache.py). ``require_rules`` refuses a path a change adds or edits."""
     for pattern, stages in RULES:
         if fnmatchcase(path, pattern):
             return pattern, stages
@@ -346,11 +353,13 @@ def pull_request_stages(paths: list[str], affected: list[str] | None) -> tuple[s
     return tuple(stage for stage in STAGES if stage in selected)
 
 
-def changed_paths(repo: Path, base: str, commit: str, env: dict | None = None) -> list[str]:
-    """Files changed from base to commit; a rename counts as a delete plus an add."""
+def changed_paths(repo: Path, base: str, commit: str, env: dict | None = None, *, deleted: bool = True) -> list[str]:
+    """Files changed from base to commit; a rename counts as a delete plus an add. ``deleted=False`` leaves out the
+    files commit no longer has."""
+    kinds = [] if deleted else ['--diff-filter=d']
     try:
         listing = subprocess.check_output(
-            ['git', '-C', str(repo), 'diff', '--name-only', '--no-renames', '-z', base, commit],
+            ['git', '-C', str(repo), 'diff', '--name-only', '--no-renames', *kinds, '-z', base, commit],
             env=env, text=True, stderr=subprocess.PIPE)
     except (OSError, subprocess.CalledProcessError) as error:
         raise ScopeError(f'cannot list the files changed from {base} to {commit}: {error}') from error
@@ -387,8 +396,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.full:
         try:
             # The merge brings in what commit changed since it left base, so preview from their merge base.
-            paths = changed_paths(Path.cwd(), merge_base(Path.cwd(), args.base, args.commit), args.commit)
-            require_rules(paths)
+            base = merge_base(Path.cwd(), args.base, args.commit)
+            require_rules(changed_paths(Path.cwd(), base, args.commit, deleted=False))
+            paths = changed_paths(Path.cwd(), base, args.commit)
         except ScopeError as error:
             print(f'ci_scope: {error}', file=sys.stderr)
             return 1

@@ -226,10 +226,10 @@ remain separate from a review report.
 ### Change-scoped stages
 
 A pull request runs only the stages its changed files can affect. The path-to-stage map is `RULES` in `tools/ci_scope.py`: the first matching rule wins and `static`
-always runs. **A changed path with no rule fails the `scope` job**, whose log names the path and asks for a rule in
-`RULES`, so a new top-level folder or tool gets its rule in the change that adds it (a deleted path needs its rule until
-the deletion is merged). `tools/test_ci_scope.py` checks that every tracked file has a rule, that no file relies on the
-last `deploy/*` rule (it selects every stage), and that each file named by a stage's scripts selects that stage.
+always runs. **An added or edited path with no rule fails the `scope` job**, whose log names the path and asks for a rule
+in `RULES`, so a new tool, `deploy/` file or top-level folder gets its rule in the change that adds it. A deleted path with
+no rule selects every stage. `tools/test_ci_scope.py` checks that every tracked file has a rule, that each file named
+by a stage's scripts selects that stage, and that each outside file an addon test opens is mapped to that addon.
 `--full` reads no diff and is not affected. A pull request is compared with the first parent of its merge commit.
 Preview a selection, with the rule behind each changed path:
 
@@ -251,8 +251,12 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
 - `packages/contracts/` selects `control-plane`, `e2e-mock`, `e2e-odoo` and `rtl-stories`. Its files that addon tests open
   also select the Odoo stages for those addons alone (`ODOO_TEST_INPUTS`): `fixtures/events/` for `liwan_finance`,
   `liwan_integrations_sa` and `liwan_subscriptions`, and the golden files of `liwan_hr`, `liwan_pmo` and `liwan_tasks`.
+- Two documents select more than `static`: `docs/migrations.md` the Odoo stages for `liwan_finance`, and
+  `docs/operations/saas-commercial-runbook.md` the `control-plane` stage. Tests read both.
 - `deploy/` is mapped by the stage that reads each file. `deploy/control-plane/`, `release/`, `backup/`, `restore/`,
-  `environments/`, `stack/`, `shared/` and `catalog/` select `control-plane`. `deploy/ci/<stage>.sh` selects its own stage.
+  `environments/`, `stack/`, `shared/` and `catalog/` select `control-plane`. `deploy/ci/<stage>.sh` selects its own stage,
+  except that each of `deploy/ci/odoo.sh`, `deploy/ci/odoo-app-standalone.sh` and `deploy/ci/odoo-bridge.sh` selects all
+  three Odoo stages.
   The Odoo pins, `deploy/classification.py`, `deploy/oca-addons.json` and `deploy/catalog/solutions/` (the newest solution
   is the release list) select the Odoo stages with every module and `e2e-odoo`. Documents, examples and
   operator commands select only `static` (`STATIC_ONLY_DEPLOY`).
@@ -260,7 +264,8 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   `tools/shared_isolation_acceptance/` selects `e2e-mock`, and the tools of `STATIC_ONLY_TOOLS` select only `static`.
   `vendor/odoo-addons/` selects the Odoo stages.
 - `control-plane` runs for the web files its tests load: `apps/web/server/`, `apps/web/nuxt.config.ts`,
-  `apps/web/package.json` and `apps/web/tsconfig.json`. Other web files do not select it.
+  `apps/web/package.json` and `apps/web/tsconfig.json`. Other web files do not select it. It also runs for
+  `apps/vendor-admin/app/` and `apps/vendor-admin/server/`, which one of its tests scans.
 - `e2e-odoo` runs before merge for addon changes, for `apps/web/server/`, `apps/web/e2e/` and the web code outside the
   presentation files (composables, utils, middleware, plugins, `nuxt.config.ts`, `package.json`, and TypeScript modules
   inside the UI trees, because composables import them), and when a shared input selects it through
@@ -302,13 +307,14 @@ counted on their own.
 
 | Event | Stages that run | Modules, shards, groups | `contract-fixtures-record` and `contract-fixtures` | `main-alert` |
 | --- | --- | --- | --- | --- |
-| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work; a path without a rule fails `scope` | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
+| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work; an added or edited path without a rule fails `scope` | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
 | `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
 
-A documentation-only pull request runs only the `policies` part of `static`. In every row `ci-result` runs last of
+A documentation-only pull request runs only the `policies` part of `static`, plus the stages of the two documents named
+above when it changes them. In every row `ci-result` runs last of
 the stage jobs and fails when a selected stage is missing, skipped or red. Skipping the two contract jobs is
 allowed only in the rows marked skipped. `main-alert` runs after `ci-result` and never feeds it.
 
