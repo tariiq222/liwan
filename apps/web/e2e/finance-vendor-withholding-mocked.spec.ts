@@ -53,7 +53,7 @@ const CAPABILITIES: Record<Mode, string[]> = {
 const SETUP = {
   chart: { loaded: true, template: 'sa', accounts_count: 182 },
   company: {
-    name: 'ليوان', vat: '300000000000003', company_registry: '1010101010', street: 'طريق الملك عبدالله', city: 'الرياض',
+    name: 'ليوان', vat: '300000000000003', vat_registered: true, company_registry: '1010101010', street: 'طريق الملك عبدالله', city: 'الرياض',
     state: { id: 1, name: 'منطقة الرياض' }, country: { id: 1, name: 'المملكة العربية السعودية' }, currency: 'SAR', missing_fields: [],
   },
   fiscal: {

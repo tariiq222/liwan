@@ -18,6 +18,7 @@ const SETUP = {
   company: {
     name: 'شركة النور',
     vat: '300000000000003',
+    vat_registered: true,
     company_registry: '1010000000',
     street: 'طريق الملك فهد',
     city: 'الرياض',

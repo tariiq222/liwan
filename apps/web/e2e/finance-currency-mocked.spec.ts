@@ -111,7 +111,7 @@ const makeInitialSettings = (): FinanceSettings => ({
 const SETUP = {
   chart: { loaded: true, template: 'sa', accounts_count: 182 },
   company: {
-    name: COMPANY.name, vat: '300000000000003', company_registry: '1010123456', street: 'طريق الملك فهد', city: 'الرياض',
+    name: COMPANY.name, vat: '300000000000003', vat_registered: true, company_registry: '1010123456', street: 'طريق الملك فهد', city: 'الرياض',
     state: { id: 1, name: 'الرياض' }, country: { id: 1, name: 'السعودية' }, currency: 'SAR', missing_fields: [],
   },
   fiscal: {

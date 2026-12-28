@@ -165,6 +165,11 @@
       "kind": "required",
       "reason": "liwan_finance depreciation lock checks: (1) `self.sudo().search_count(...)` in `AccountAssetLine._liwan_unposted_depreciation_count`, returning only the number of unposted depreciation lines of the company and its branches, and (2) `self.sudo().search(...)` in `AccountAsset._liwan_locked_draft_count`, returning only the count of draft ordinary assets up to the lock date in companies whose `locked_depreciation` setting is `refuse`; both are blocked by the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py) and `account_asset_multi_company_rule` (`[('company_id', 'in', company_ids)]`), which hide a branch's assets from a parent-company manager who holds no capability in that branch, while a lock date set on the parent binds every branch; loosening the fence would expose branch assets across companies, which is the larger exposure."
     },
+    "odoo-addons/liwan_finance/models/account_bank_statement_line.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "unreconciled bank lines under a lock date: `self.sudo().search_count(...)` in `AccountBankStatementLine._liwan_unreconciled_count`, asked by the fiscal and hard lock routes and by the year close and its preview, returning only the number of unreconciled statement lines of the company and its branches up to the lock date; blocked by `account_bank_statement_line_comp_rule` (`[('company_id', 'in', company_ids)]`) and the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py), which hide a branch's lines from a session on the parent, while stock `_validate_locks` refuses the parent's lock date over them: without the elevation the preview shows no blocker and the close fails with a generic `invalid`. Loosening the rule would show branch bank lines to every parent session, which is the larger exposure."
+    },
     "odoo-addons/liwan_finance/models/account_journal.py": {
       "count": 1,
       "kind": "required",

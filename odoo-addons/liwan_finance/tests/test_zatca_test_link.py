@@ -100,6 +100,16 @@ class TestZatcaTestLink(LiwanZatcaCase):
         with zatca_test_documents():
             self.assertIs(self.sale_journal._liwan_zatca_linked(), True)
 
+    def test_a_test_link_does_not_block_a_company_not_registered_for_vat(self):
+        self.onboarded_journal()
+        self._forbid_test_documents()
+        self.assertEqual(self._get(SETUP)['blockers'], ['zatca_test_environment'])
+        self.company.liwan_vat_registered = False
+        setup = self._get(SETUP)
+        self.assertIs(setup['company']['vat_registered'], False)
+        self.assertEqual([row['state'] for row in setup['zatca']['journals']], ['test_link'])
+        self.assertEqual(setup['blockers'], [])
+
     def test_a_journal_that_was_never_linked_keeps_its_own_answer(self):
         self._forbid_test_documents()
         self.assertEqual(self._get(SETUP)['blockers'], ['zatca_not_onboarded'])

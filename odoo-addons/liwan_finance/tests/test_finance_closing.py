@@ -320,6 +320,35 @@ class TestFinanceClosing(ClosingCase):
         self.assertEqual(self.api('GET', f'{YEARS}/2025/closing-preview').json()['blockers'], [])
         self.assertEqual(self.close().status_code, 200)
 
+    def test_unreconciled_bank_lines_of_a_branch_refuse_the_close_and_the_locks_of_the_root(self):
+        branch = self.env['res.company'].create({'name': 'Closing Branch', 'parent_id': self.company.id})
+        self.assertNotIn(branch, self.manager.company_ids)
+        # Dated on the year end itself: the last day of the year is locked with it.
+        line = self.env['account.bank.statement.line'].with_company(branch).create({
+            'journal_id': self._journal(branch, 'bank').id, 'amount': 100, 'date': END_2025, 'payment_ref': 'branch line',
+        })
+        preview = self.api('GET', f'{YEARS}/2025/closing-preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(
+            [(item['code'], item['details']) for item in preview.json()['blockers']], [('unreconciled_bank_lines', {'count': 1})],
+        )
+        fiscal = self.setup_api(
+            'PATCH', '/api/v1/finance/setup/fiscal', user=self.manager, company=self.company,
+            json={'fiscalyear_lock_date': '2025-12-31'},
+        )
+        hard = self.setup_api(
+            'POST', '/api/v1/finance/setup/fiscal/lock', user=self.manager, company=self.company,
+            json={'hard_lock_date': '2025-12-31', 'confirm': True},
+        )
+        for refused in (self.close(), fiscal, hard):
+            self.assertRefused(refused, 422, 'unreconciled_bank_lines')
+            self.assertEqual(refused.json()['details'], {'count': 1})
+            self.assertNotIn('branch line', refused.text)
+        self.assertFalse(self.company.fiscalyear_lock_date or self.company.hard_lock_date)
+        line.unlink()
+        self.assertEqual(self.api('GET', f'{YEARS}/2025/closing-preview').json()['blockers'], [])
+        self.assertEqual(self.close().status_code, 200)
+
     def test_an_earlier_open_year_must_be_closed_first(self):
         self._entry(self.company, '2024-05-01', self.cash, self.income, 300)
         self.assertRefused(self.close(), 422, 'previous_year_open')

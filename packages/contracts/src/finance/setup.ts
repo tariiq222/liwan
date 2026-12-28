@@ -49,6 +49,7 @@ export const FinanceSetupSchema = z.object({
   company: z.object({
     name: z.string(),
     vat: z.string(),
+    vat_registered: z.boolean(),
     company_registry: z.string(),
     street: z.string(),
     city: z.string(),

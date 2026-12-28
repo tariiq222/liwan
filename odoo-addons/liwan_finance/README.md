@@ -848,7 +848,7 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
   `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`, or
   `zatca_test_environment` in its place while a sales journal is linked to a ZATCA test environment that does not count).
   `company_vat_missing` and the ZATCA codes block only an establishment registered for VAT. A branch's tax counts include the
-  taxes of the chart it shares with its ancestors.
+  taxes of the chart it shares with its ancestors. `company.vat_registered` is the establishment's registration for VAT.
   `warnings` (`zatca_test_documents_allowed`) never hold `ready` back.
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
   `account` installs, so stock loads the `sa` chart and its VAT taxes, and stock loads the root's chart
@@ -1104,7 +1104,7 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
   company's first miscellaneous journal, then sets `fiscalyear_lock_date` to the year end. A year with no income
   or expense is only locked. Refusals (422), in this order: `already_closed`, `year_not_ended` (the year end is
   not before today), `has_drafts` (`details.drafts`), `unreconciled_bank_lines` (`details.count`: the check of the lock dates,
-  bank statement lines up to the year end), `previous_year_open`, `account_not_closable`
+  bank statement lines of the company and its branches up to the year end), `previous_year_open`, `account_not_closable`
   (`details.account_ids`: an archived account or one with a forced foreign currency holds a balance),
   `no_retained_earnings_account`, `no_general_journal`, and `period_locked` (a lock date, for example the hard
   lock, covers the year end). Closing lines carry no analytic distribution.
@@ -1458,7 +1458,8 @@ bills, so a concurrent one answers 409 `conflict`. A staged draft carries the de
 them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
 allocated again nor unallocated (`withholding_payment_reallocation`): cancel it and register again. A route refusal
 carries the same `details` as the contract and the preview (`invoice_ids`, `lines`, `setup`, `full_amount`, `partner_ids`). `finance.payments.read` and `finance.bank.read`
-also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them. Stock payment withholding lines are created only
+also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them, and so does
+`finance.setup.read`, because `GET /setup` counts them. Stock payment withholding lines are created only
 by a registration, written only while their payment posts and never removed but with it.
 
 Payments answer `withholding_lines` (`{tax, kind, base, amount, currency, stage}`, `estimated` on a draft, `posted`,

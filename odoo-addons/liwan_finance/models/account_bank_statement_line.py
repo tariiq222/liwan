@@ -17,9 +17,13 @@ class AccountBankStatementLine(models.Model):
 
     @api.model
     def _liwan_unreconciled_count(self, company, day):
-        """The statement lines of ``company`` and its branches up to ``day`` that are not reconciled, in the caller's
-        environment: a fiscal or hard lock up to ``day`` needs none, so the lock routes and the year close both ask here."""
-        return self.search_count([
+        """The statement lines of ``company`` and its branches up to ``day`` that are not reconciled.
+
+        A fiscal or hard lock up to ``day`` needs none, so the lock routes and the year close both ask here. The count
+        spans every branch, whatever the caller can read: a lock date binds them all, and only the number leaves this
+        method.
+        """
+        return self.sudo().search_count([
             ('company_id', 'child_of', company.ids), ('is_reconciled', '=', False), ('date', '<=', day),
             ('move_id.state', 'in', ('draft', 'posted')),
         ])

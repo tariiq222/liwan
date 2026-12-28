@@ -58041,11 +58041,15 @@
               },
               "vat": {
                 "type": "string"
+              },
+              "vat_registered": {
+                "type": "boolean"
               }
             },
             "required": [
               "name",
               "vat",
+              "vat_registered",
               "company_registry",
               "street",
               "city",

@@ -68,47 +68,66 @@ describe('PartnerForm refusal of a company with documents', () => {
   })
 })
 
+/** Mounts the form over a partner that a test can refetch, with a name already being typed. */
+async function mountDirtyForm() {
+  const update = vi.fn(async () => division)
+  const options = {
+    hydrated: true,
+    globals: { useAccess: () => ({ can: () => true }) },
+    modules: {
+      '@/composables/useApi': { ApiError },
+      '@/utils/formFeedback': formFeedback,
+      '@/composables/finance/useFinancePartners': {
+        useCreateFinancePartner: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+        useUpdateFinancePartner: () => ({ mutateAsync: update, isPending: Vue.ref(false) }),
+        useFinanceCountries: query, useFinanceStates: query,
+      },
+      '@/composables/finance/useFiscalPositions': { useFiscalPositionOptions: query },
+    },
+    stubs: {
+      ...DEFAULT_STUBS, SharedUnsavedChanges: nothing, SharedFormSection: passthrough, SharedFormActions: passthrough,
+      UForm: Form, UFormField: passthrough, UInput: Input, USelect: nothing, UCheckbox: Checkbox,
+    },
+  }
+  const PartnerForm = loadShared(filename, options)
+  const partner = Vue.shallowRef(division)
+  const app = hostRenderer.createApp({ render: () => Vue.h(PartnerForm, { partner: partner.value, backTo: '/finance/partners/7' }) })
+  for (const [name, stub] of Object.entries(options.stubs)) app.component(name, stub)
+  const host = createHostNode()
+  app.mount(host)
+  const field = () => findNode(host, node => node.props.id === 'finance-partner-name')!.props
+  const refetch = async (next: FinancePartnerDetail) => {
+    partner.value = next
+    await Vue.nextTick()
+  }
+  const save = () => (findNode(host, node => node.type === 'form')!.props.onSubmit as () => Promise<void>)()
+
+  ;(field().type_ as (value: string) => void)('اسم قيد الكتابة')
+  await Vue.nextTick()
+  return { update, field, refetch, save }
+}
+
 describe('PartnerForm draft protection', () => {
   it('keeps what was typed over a refetch of the same partner and fills again for another one', async () => {
-    const update = vi.fn(async () => division)
-    const options = {
-      hydrated: true,
-      globals: { useAccess: () => ({ can: () => true }) },
-      modules: {
-        '@/composables/useApi': { ApiError },
-        '@/utils/formFeedback': formFeedback,
-        '@/composables/finance/useFinancePartners': {
-          useCreateFinancePartner: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
-          useUpdateFinancePartner: () => ({ mutateAsync: update, isPending: Vue.ref(false) }),
-          useFinanceCountries: query, useFinanceStates: query,
-        },
-        '@/composables/finance/useFiscalPositions': { useFiscalPositionOptions: query },
-      },
-      stubs: {
-        ...DEFAULT_STUBS, SharedUnsavedChanges: nothing, SharedFormSection: passthrough, SharedFormActions: passthrough,
-        UForm: Form, UFormField: passthrough, UInput: Input, USelect: nothing, UCheckbox: Checkbox,
-      },
-    }
-    const PartnerForm = loadShared(filename, options)
-    const partner = Vue.shallowRef(division)
-    const app = hostRenderer.createApp({ render: () => Vue.h(PartnerForm, { partner: partner.value, backTo: '/finance/partners/7' }) })
-    for (const [name, stub] of Object.entries(options.stubs)) app.component(name, stub)
-    const host = createHostNode()
-    app.mount(host)
-    const field = () => findNode(host, node => node.props.id === 'finance-partner-name')!.props
+    const { field, refetch } = await mountDirtyForm()
 
-    ;(field().type_ as (value: string) => void)('اسم قيد الكتابة')
-    await Vue.nextTick()
-    partner.value = { ...division, name: 'اسم من الخادم', non_resident: true }
-    await Vue.nextTick()
+    await refetch({ ...division, name: 'اسم من الخادم' })
     expect(field().value).toBe('اسم قيد الكتابة')
 
-    // The residence flag was not touched by this user, so the save must not send the value the form was filled with.
-    await (findNode(host, node => node.type === 'form')!.props.onSubmit as () => Promise<void>)()
-    expect(update).toHaveBeenCalledWith({ id: 7, patch: expect.not.objectContaining({ non_resident: expect.anything() }) })
-
-    partner.value = { ...division, id: 8, name: 'جهة أخرى' }
-    await Vue.nextTick()
+    await refetch({ ...division, id: 8, name: 'جهة أخرى' })
     expect(field().value).toBe('جهة أخرى')
+  })
+
+  it.each([
+    ['the residence flag', { non_resident: true }],
+    ['the fiscal position override', { fiscal_position_override: { id: 9, name: 'تصدير' } }],
+    ['the VAT number', { vat: '310000000000003' }],
+  ])('saves only what was typed when a refetch brought a new %s', async (_, change: Partial<FinancePartnerDetail>) => {
+    const { update, refetch, save } = await mountDirtyForm()
+
+    await refetch({ ...division, ...change })
+    await save()
+
+    expect(update).toHaveBeenCalledWith({ id: 7, patch: { name: 'اسم قيد الكتابة' } })
   })
 })

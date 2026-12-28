@@ -89,8 +89,11 @@ SHARED_SETUP_MODELS = frozenset({
 # posting depend on them). The payment routes serialize the withholding taxes of a payment and offer the root's
 # withholding taxes to branch payers (``finance.payments.*``), and the bank routes run the vendor withholding guard over
 # the bills they settle and book the reconciliation rules of a statement line with their taxes mapped by the partner's
-# fiscal position (``finance.bank.*``). A ``manage`` or ``post`` key implies its ``read`` key.
-SHARED_SETUP_READERS = ('finance.taxes.read', 'finance.invoices.read', 'finance.payments.read', 'finance.bank.read')
+# fiscal position (``finance.bank.*``). The setup route counts the taxes a branch books with and names a missing 15% VAT
+# as a blocker (``finance.setup.*``). A ``manage`` or ``post`` key implies its ``read`` key.
+SHARED_SETUP_READERS = (
+    'finance.taxes.read', 'finance.invoices.read', 'finance.payments.read', 'finance.bank.read', 'finance.setup.read',
+)
 
 
 class LiwanFinanceAccessService(models.AbstractModel):

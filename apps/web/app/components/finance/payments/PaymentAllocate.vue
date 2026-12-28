@@ -16,12 +16,15 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const allocate = useFinancePaymentAllocate()
 const q = ref('')
-const open = useFinancePartnerPostedInvoices(() => props.payment.partner?.id, refDebounced(q, 250))
+const search = refDebounced(q, 250)
+const open = useFinancePartnerPostedInvoices(() => props.payment.partner?.id, search)
 const selected = ref<number[]>([])
 const error = ref('')
 const items = computed(() => (open.data.value?.items ?? [])
   .filter(invoice => invoice.amount_residual > 0 && invoice.currency === props.payment.currency)
   .map(invoice => ({ value: invoice.id, label: `${invoiceTitle(invoice, t('financeDocuments.draftNumber'))} · ${formatAmount(invoice.amount_residual)} ${invoice.currency}` })))
+// A search with no match keeps the picker, so only an unfiltered read can say that nothing is open.
+const nothingOpen = computed(() => !search.value && !open.isFetching.value && !items.value.length)
 
 async function submit() {
   if (!hydrated.value || allocate.isPending.value || !selected.value.length) return
@@ -40,20 +43,28 @@ async function submit() {
     <div class="grid gap-3">
       <p class="font-semibold text-highlighted">{{ t('financeDocuments.payments.allocate.title', { name: payment.name ?? `#${payment.id}`, amount: formatAmount(payment.unallocated), currency: payment.currency }) }}</p>
       <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
-      <USelectMenu
-        v-model="selected"
-        v-model:search-term="q"
-        multiple
-        value-key="value"
-        :items="items"
-        :ignore-filter="true"
-        :loading="open.isFetching.value"
-        :placeholder="t('financeDocuments.payments.allocate.pick')"
-        :search-input="{ placeholder: t('app.search') }"
-        :aria-label="t('financeDocuments.payments.allocate.pick')"
-        :disabled="!hydrated || allocate.isPending.value"
-        class="w-full"
-      />
+      <SharedPageState
+        :loading="open.isLoading.value"
+        :error="open.error.value"
+        :empty="nothingOpen"
+        :empty-text="t('financeDocuments.payments.allocate.empty')"
+        @retry="open.refetch"
+      >
+        <USelectMenu
+          v-model="selected"
+          v-model:search-term="q"
+          multiple
+          value-key="value"
+          :items="items"
+          :ignore-filter="true"
+          :loading="open.isFetching.value"
+          :placeholder="t('financeDocuments.payments.allocate.pick')"
+          :search-input="{ placeholder: t('app.search') }"
+          :aria-label="t('financeDocuments.payments.allocate.pick')"
+          :disabled="!hydrated || allocate.isPending.value"
+          class="w-full"
+        />
+      </SharedPageState>
       <div class="flex flex-wrap justify-end gap-2">
         <UButton color="neutral" variant="outline" :label="t('app.cancel')" @click="emit('cancel')" />
         <UButton :disabled="!hydrated || !selected.length" :loading="allocate.isPending.value" :label="t('financeDocuments.payments.allocate.submit')" data-testid="finance-payment-allocate-submit" @click="submit" />

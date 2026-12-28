@@ -80,17 +80,64 @@ const stateOptions = computed(() => {
 function idOrNull(value: unknown) { return !value || value === 'none' ? null : Number(value) }
 function chooseCountry(value: unknown) { countryId.value = idOrNull(value); stateId.value = null }
 
+/** The values a save sends, as the server stores them. */
+function draftValues() {
+  return {
+    name: name.value.trim(),
+    is_company: isCompany.value,
+    customer: customer.value,
+    vendor: vendor.value,
+    vat: vat.value.trim(),
+    company_registry: companyRegistry.value.trim(),
+    street: street.value.trim(),
+    city: city.value.trim(),
+    country_id: countryId.value,
+    state_id: stateId.value,
+    non_resident: nonResident.value,
+    fiscal_position_id: fiscalPositionId.value,
+  }
+}
+type DraftValues = ReturnType<typeof draftValues>
+
+function changedFields<T extends object>(from: T, to: T) {
+  const changed: Partial<T> = {}
+  for (const key in to) {
+    if (to[key] !== from[key]) changed[key] = to[key]
+  }
+  return changed
+}
+
+/**
+ * An edit sends only what the user changed from what the form was filled with, so a colleague's change to another field
+ * is not undone. The state belongs to its country, so the two travel together.
+ */
+function editPatch(from: DraftValues, to: DraftValues) {
+  const patch = changedFields(from, to)
+  if ('country_id' in patch) patch.state_id = to.state_id
+  if (!canManageTaxes.value) delete patch.fiscal_position_id
+  return patch
+}
+
+/** A new partner without a country takes the company's, and the flags are sent only once set. */
+function createBody({ country_id, non_resident, fiscal_position_id, ...body }: DraftValues) {
+  return {
+    ...body,
+    ...(country_id ? { country_id } : {}),
+    ...(non_resident ? { non_resident } : {}),
+    ...(canManageTaxes.value && fiscal_position_id !== null ? { fiscal_position_id } : {}),
+  }
+}
+
 const savedState = ref('')
 function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value, fiscalPositionId.value, nonResident.value]) }
 const dirty = computed(() => savedState.value !== snapshot())
 // A refetch hands the form the same partner again: it must not wipe what the user typed, so the draft is replaced only
-// for another partner or while nothing was typed. `filled` is the record the draft was filled from.
+// for another partner or while nothing was typed. `filledValues` are the values the draft was filled with.
 let initialised = false
-let filled: FinancePartnerDetail | null | undefined
+let filledValues: DraftValues
 watch(() => props.partner, (partner, previous) => {
   if (initialised && previous?.id === partner?.id && dirty.value) return
   initialised = true
-  filled = partner
   name.value = partner?.name ?? ''
   isCompany.value = partner?.is_company ?? true
   customer.value = partner?.customer ?? props.initialKind === 'customer'
@@ -103,6 +150,7 @@ watch(() => props.partner, (partner, previous) => {
   stateId.value = partner?.state?.id ?? null
   fiscalPositionId.value = partner?.fiscal_position_override?.id ?? null
   nonResident.value = partner?.non_resident ?? false
+  filledValues = draftValues()
   savedState.value = snapshot()
 }, { immediate: true })
 
@@ -114,8 +162,8 @@ const disabled = computed(() => !canManage.value || !hydrated.value || pending.v
 let submitting = false
 async function submit() {
   if (!canManage.value || !hydrated.value || pending.value || submitting) return
-  const trimmed = name.value.trim()
-  if (!trimmed) {
+  const values = draftValues()
+  if (!values.name) {
     nameError.value = t('finance.partners.form.nameRequired')
     await nextTick()
     document.getElementById('finance-partner-name')?.focus()
@@ -124,32 +172,18 @@ async function submit() {
   submitting = true
   nonResidentRefused.value = false
   let sentNonResident = false
-  const body = {
-    name: trimmed,
-    is_company: isCompany.value,
-    customer: customer.value,
-    vendor: vendor.value,
-    vat: vat.value.trim(),
-    company_registry: companyRegistry.value.trim(),
-    street: street.value.trim(),
-    city: city.value.trim(),
-    state_id: stateId.value,
-  }
   try {
-    // Only send `fiscal_position_id` when the caller holds `finance.taxes.manage` and explicitly sets/changes it.
-    const initialOverride = filled?.fiscal_position_override?.id ?? null
-    // The flag belongs to the commercial party: send it only when it was set or changed, so an unrelated save never needs the root-company right.
-    const residencePatch = (filled ? nonResident.value !== filled.non_resident : nonResident.value) ? { non_resident: nonResident.value } : {}
-    sentNonResident = 'non_resident' in residencePatch
-    const fiscalPatch = canManageTaxes.value && (
-      props.partner ? fiscalPositionId.value !== initialOverride : fiscalPositionId.value !== null
-    )
-      ? { fiscal_position_id: fiscalPositionId.value }
-      : {}
-    // A new partner without a country takes the company's, so the key is only sent once the user chose one.
-    const saved = props.partner
-      ? await update({ id: props.partner.id, patch: { ...body, country_id: countryId.value, ...residencePatch, ...fiscalPatch } })
-      : await create({ ...body, ...(countryId.value ? { country_id: countryId.value } : {}), ...residencePatch, ...fiscalPatch })
+    let saved: FinancePartnerDetail
+    if (props.partner) {
+      const patch = editPatch(filledValues, values)
+      sentNonResident = 'non_resident' in patch
+      saved = Object.keys(patch).length ? await update({ id: props.partner.id, patch }) : props.partner
+    } else {
+      const body = createBody(values)
+      sentNonResident = 'non_resident' in body
+      saved = await create(body)
+    }
+    filledValues = values
     savedState.value = snapshot()
     formError.value = null
     emit('saved', saved)

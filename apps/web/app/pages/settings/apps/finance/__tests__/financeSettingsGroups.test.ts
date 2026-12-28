@@ -159,7 +159,7 @@ async function renderPage(opts: {
 
   mockSetupData.value = {
     ready: true,
-    company: { name: 'شركة المثال', vat: '300000000000003', company_registry: '1010', street: 'شارع', city: 'الرياض', state: { name: 'الرياض' }, country: { name: 'السعودية' }, currency: 'SAR' },
+    company: { name: 'شركة المثال', vat: '300000000000003', vat_registered: true, company_registry: '1010', street: 'شارع', city: 'الرياض', state: { name: 'الرياض' }, country: { name: 'السعودية' }, currency: 'SAR' },
     chart: { loaded: true, template: 'sa', accounts_count: 42 },
     journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
     taxes: { sale_count: 2, purchase_count: 2, vat_15_present: true },

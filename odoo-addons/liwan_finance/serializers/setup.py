@@ -37,6 +37,7 @@ def _dump_company(company):
     return {
         'name': company.name,
         **values,
+        'vat_registered': company._liwan_vat_registered(),
         'currency': company.currency_id.name,
         'missing_fields': [field for field in IDENTITY_FIELDS if not values[field]],
     }
@@ -75,10 +76,11 @@ def _dump_taxes(company):
     }
 
 
-def setup_blockers(setup, vat_registered):
+def setup_blockers(setup):
     """Stable codes of what still stops this company from invoicing, in the order a user fixes them.
 
     The VAT number and the ZATCA link are duties of an establishment registered for VAT only."""
+    vat_registered = setup['company']['vat_registered']
     missing = set(setup['company']['missing_fields'])
     blockers = []
     if not setup['taxes']['vat_15_present']:
@@ -110,5 +112,5 @@ def dump_setup(company):
         'taxes': _dump_taxes(company),
         'zatca': dump_zatca_readiness(company),
     }
-    blockers = setup_blockers(setup, company._liwan_vat_registered())
+    blockers = setup_blockers(setup)
     return {**setup, 'ready': not blockers, 'blockers': blockers, 'warnings': setup_warnings()}

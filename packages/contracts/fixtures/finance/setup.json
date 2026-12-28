@@ -26,7 +26,8 @@
     "name": "Finance Company A",
     "state": null,
     "street": "",
-    "vat": "300000000000003"
+    "vat": "300000000000003",
+    "vat_registered": true
   },
   "fiscal": {
     "currency_exchange_journal": {
