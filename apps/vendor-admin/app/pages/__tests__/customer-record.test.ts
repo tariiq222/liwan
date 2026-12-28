@@ -18,10 +18,10 @@ afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
 const customer = { id: 'c1', name: 'Acme', tenant_id: 't1', subscription: null }
 
-async function customerPage(path: string, query: Record<string, string> = {}, options: { grants?: string[], subscription?: unknown } = {}) {
+async function customerPage(path: string, query: Record<string, string> = {}, options: { grants?: string[], subscription?: unknown, workspace?: boolean, waitForFull?: Promise<unknown>, started?: string[], progressRefresh?: () => Promise<void> } = {}) {
   const route = reactive({ path, query, params: { id: 'c1' }, fullPath: path })
   const api = {
-    customer: vi.fn(async () => ({ ...customer, subscription: options.subscription ?? null })), subscription: vi.fn(async () => null), branches: vi.fn(async () => null), usage: vi.fn(async () => null),
+    customer: vi.fn(async () => ({ ...customer, tenant_id: options.workspace === false ? null : customer.tenant_id, subscription: options.subscription ?? null })), subscription: vi.fn(async () => { options.started?.push('full'); return options.waitForFull ? await options.waitForFull : null }), branches: vi.fn(async () => null), usage: vi.fn(async () => null),
     listInvoices: vi.fn(async () => ({ items: [], total: 0 })), attention: vi.fn(async (_customerId: string): Promise<{ items: ReturnType<typeof attentionItem>[], total: number, counts: object }> => ({ items: [], total: 0, counts: {} })), tenantDeletionRun: vi.fn(async () => ({ run: null })),
   }
   const catalog = { listPlans: vi.fn(async () => ({ items: [], total: 0 })), releases: vi.fn(async () => []) }
@@ -29,9 +29,9 @@ async function customerPage(path: string, query: Record<string, string> = {}, op
   const page = await mountPage('customers/[id].vue', {
     ...subscriptions, ...ownerOnly, ...commercial, ...deletion, ...clients, attentionTab, entitledSelections, customerDisplayBadge, operationStatusBadge, invoiceStatusBadge, formatCommercialMoney, formatBusinessDate, formatBusinessDateTime,
     createError: (e: unknown) => e, useCopyLink: () => ({}),
-    useVendorTenant: (id: { value: string }) => { tenantId.value = id.value; return { data: ref(null), error: ref(null), pending: ref(false), refresh: vi.fn() } },
-    useTenantRecentOperations: () => ({ data: ref([]), error: ref(null), refresh: vi.fn() }),
-    useWorkspaceProvisioning: () => ({ error: null, provisioning: null, loginUrl: null, refreshNow: vi.fn() }),
+    useVendorTenant: (id: { value: string }) => { options.started?.push('tenant'); tenantId.value = id.value; return { data: ref(null), error: ref(null), pending: ref(false), refresh: vi.fn() } },
+    useTenantRecentOperations: () => { options.started?.push('recent'); return ({ data: ref([]), error: ref(null), refresh: vi.fn() }) },
+    useWorkspaceProvisioning: () => ({ error: null, provisioning: null, loginUrl: null, refreshNow: vi.fn(options.progressRefresh) }),
     useRoute: () => route, useVendorContext: () => ({ can: (grant: string) => !options.grants || options.grants.includes(grant) }),
     useVendorSubscriptions: () => api, useVendorCommercial: () => catalog,
   })
@@ -110,4 +110,34 @@ it('offers the terms button and no owner-only text to an account holding both gr
   const { captured } = await page.rendered()
   expect(captured.some(node => node.name === 'VendorOwnerOnlyHint')).toBe(false)
   expect(captured.some(node => node.name === 'UButton' && node.props.to === page.state.termsTo.value)).toBe(true)
+})
+
+it('starts workspace reads while the independent subscription detail is still pending', async () => {
+  let resolve!: (value: unknown) => void
+  const started: string[] = []
+  const mounting = customerPage('/customers/c1', {}, { subscription: ownSubscription, started, waitForFull: new Promise(done => { resolve = done }) })
+  await new Promise(done => setTimeout(done, 0))
+  const beforeAnswer = [...started]
+  resolve(null); await mounting
+  expect(beforeAnswer).toEqual(['full', 'tenant', 'recent'])
+})
+it('refreshes workspace progress after changing the admin login', async () => {
+  const progressRefresh = vi.fn(async () => {})
+  const { page, api } = await customerPage('/customers/c1', {}, { progressRefresh })
+  Object.assign(api, { changeAdminLogin: vi.fn(async () => ({})) })
+  page.state.adminLoginValue.value = 'new@example.com'; page.state.adminLoginReason.value = 'Customer request'
+  await page.state.changeAdminLogin()
+  expect(progressRefresh).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a customer without a subscription or workspace readable and offers no workspace actions', async () => {
+  const { page, api } = await customerPage('/customers/c1', {}, { workspace: false })
+  expect(page.state.view.value).toBeNull()
+  expect(page.state.hasWorkspace.value).toBe(false)
+  expect(page.state.canInvite.value).toBe(false)
+  expect(api.subscription).not.toHaveBeenCalled()
+  expect(api.branches).not.toHaveBeenCalled()
+  expect(api.usage).not.toHaveBeenCalled()
+  expect(page.state.workspaceBadge.value).toBeNull()
+  expect((await page.rendered()).captured.find(node => node.name === 'SharedRecordPage')?.props.title).toBe('Acme')
 })
