@@ -68,6 +68,20 @@ class AccountMove(models.Model):
         payments, statements = self._liwan_settled_money()
         return bool(payments.filtered(lambda payment: payment.payment_type == 'outbound')) or any(line.amount < 0 for line in statements)
 
+    def _liwan_outbound_settled_amount(self):
+        """Money actually returned against this credit note, in its currency; accounting-only matches contribute zero."""
+        self.ensure_one()
+        parts = self.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').matched_debit_ids
+        returned = parts.filtered(lambda part: part.debit_move_id.payment_id.payment_type == 'outbound'
+                                  or part.debit_move_id.move_id.statement_line_id.amount < 0)
+        linked = self.matched_payment_ids.filtered(
+            lambda payment: not payment.move_id and payment.state in ('in_process', 'paid') and payment.payment_type == 'outbound'
+            and payment.invoice_ids == self and payment.company_id == self.company_id and payment.currency_id == self.currency_id,
+        )
+        # A shared no-entry voucher carries no per-note allocation; neither its links nor currency conversion prove a share.
+        unallocated = max(0.0, self._liwan_amount_paid() - sum(parts.mapped('credit_amount_currency')))
+        return sum(returned.mapped('credit_amount_currency')) + min(sum(linked.mapped('amount')), unallocated)
+
     # Set by the payment flow alone. No refund is linked to such a note, and nothing else tells it from a note staff wrote.
     liwan_credits_unpaid = fields.Boolean('Credits What Nobody Paid', readonly=True, copy=False)
 

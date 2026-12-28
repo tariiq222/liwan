@@ -117,6 +117,11 @@ class LiwanPaymentsService(models.AbstractModel):
         orders._action_cancel()
 
     @api.model
+    def _liwan_refund_recordable_amount(self, order):
+        """Recording capacity for an order already authorized by its selling application."""
+        return self._liwan_elevated(order)._liwan_refund_recordable_amount()
+
+    @api.model
     def _liwan_record_refund(self, order, amount, reference):
         """Record ``amount`` the tenant refunded in the gateway dashboard under the gateway's ``reference``.
 
@@ -154,7 +159,7 @@ class LiwanPaymentsService(models.AbstractModel):
                 date=fields.Date.to_string(recorded.last_state_change.date()) if recorded.last_state_change else '',
                 reference=reference,
             ))
-        due = order.liwan_refund_due_amount
+        due = order._liwan_refund_recordable_amount()
         if currency.compare_amounts(amount, 0.0) <= 0 or currency.compare_amounts(amount, due) > 0:
             raise RefundRefused(self.env._("A refund is more than zero and at most the amount due."))
         if not order._liwan_allows_partial_refunds() and currency.compare_amounts(amount, due) != 0:

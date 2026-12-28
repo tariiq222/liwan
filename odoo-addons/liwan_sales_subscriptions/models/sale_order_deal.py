@@ -43,11 +43,6 @@ class SaleOrder(models.Model):
             invalid('founding_ends_on', 'the first billing day is missing: save the subscription terms again', 'founding_ends_on_missing')
         return {'cycle': self.liwan_subscription_cycle, 'founding_ends_on': self.liwan_founding_ends_on.isoformat()} if self.liwan_subscription_cycle else None
 
-    def _liwan_subscription_lines(self):
-        """The product lines the subscription takes: no section, note, down payment or line of quantity zero."""
-        self.ensure_one()
-        return self._liwan_lines().filtered(lambda line: not line.display_type and line.product_uom_qty)
-
     def _liwan_subscription_prices(self):
         """``{line: price of one unit for one cycle}``, tax exclusive, from what each line charges after its discount.
 
@@ -56,7 +51,7 @@ class SaleOrder(models.Model):
         """
         self.ensure_one()
         currency = self.currency_id
-        lines = self._liwan_subscription_lines()
+        lines = self._liwan_quantity_lines()
         step = currency.rounding
         prices = {
             line: float_round(line.price_subtotal / line.product_uom_qty, precision_rounding=step, rounding_method='DOWN')
@@ -104,11 +99,11 @@ class SaleOrder(models.Model):
             [('partner_id', '=', customer.id), ('status', '!=', 'ended')],
         ):
             invalid(None, 'this customer already has a live subscription', 'customer_has_live_subscription')
-        if needs_lines or self._liwan_subscription_lines():
+        if needs_lines or self._liwan_quantity_lines():
             self._liwan_check_subscription_lines(Subscription, customer)
 
     def _liwan_check_subscription_lines(self, Subscription, customer):
-        lines = self._liwan_subscription_lines()
+        lines = self._liwan_quantity_lines()
         refuse_first(
             (not lines, 'no_product_line', 'a subscription has at least one product line'),
             (any(not line.product_uom_qty.is_integer() for line in lines), 'quantity_not_whole', 'a subscription is sold in whole quantities'),
@@ -128,7 +123,7 @@ class SaleOrder(models.Model):
         return [{
             'product_id': line.product_id.product_tmpl_id.id, 'quantity': int(line.product_uom_qty),
             'unit_price': line.liwan_subscription_price,
-        } for line in self._liwan_subscription_lines()]
+        } for line in self._liwan_quantity_lines()]
 
     def _liwan_require_openable(self):
         """Refuse terms that could not open a subscription in the salesperson's name on acceptance or payment."""

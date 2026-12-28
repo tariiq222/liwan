@@ -123,6 +123,7 @@ class LiwanSubscriptionIntegration(models.Model):
             'delivery_reported_at': max(self.delivery_reported_at or now, now), 'workspace_url': workspace_url,
         })
         self._liwan_log_delivery(before)
+        self._liwan_wake_timers()
 
     def _liwan_abort_founding_delivery(self):
         """Before closing authority, record the source-owned failure while preserving an earlier episode's clock.

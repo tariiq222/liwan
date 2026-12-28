@@ -347,6 +347,7 @@ class LiwanSubscriptionTimers(models.Model):
         """Lock this subscription and do what is due on it; False when another transaction holds it."""
         if not self._liwan_try_lock():
             return False
+        self._liwan_reconcile_founding_coverage()
         self._liwan_refresh_clock()
         self._liwan_settle_timers()
         if self.status != 'ended':

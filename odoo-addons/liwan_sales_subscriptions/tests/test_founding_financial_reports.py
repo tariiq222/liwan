@@ -116,3 +116,49 @@ class TestFoundingFinancialReports(FailedDeliveryMoves, DealCase):
         self.assertEqual((refund.state, refund.payment_id.amount), ('done', 300.0))
         self.assertEqual(self.money_left(subscription), 300.0)
         self.assertEqual(subscription._liwan_founding_execution_record().state, 'issued')
+
+    def test_staff_record_external_partial_return_before_due_without_authorizing_payout(self):
+        self.seats.liwan_refund_amounts = 'any'
+        order, subscription = self.prepaid_deal()
+        machine, bound, grant = self.issue(subscription)
+        self.give_custom_role(self.seller, ['sales.read', 'sales.quotations.manage', 'payments.orders.read', 'payments.refund'])
+        for action in ('consume', 'publish'):
+            self.assertTrue(machine._liwan_founding_execution({'action': action, 'binding': bound, 'grant': grant})['ok'])
+        self.assertTrue(machine._liwan_founding_execution({
+            'action': 'deliver', 'binding': bound, 'grant': grant, 'workspace_url': 'https://acme.example.sa',
+        })['ok'])
+        path = f'/api/v1/sales/orders/{order.id}'
+        before = self.api_as(self.seller, 'GET', path).json()['payment']
+        self.assertEqual((before['amount_to_refund'], before['amount_refundable'], before['can_refund']), (0.0, 300.0, True))
+        self.assertFalse(subscription.refund_due)
+        denied = self.api_as(self.seller2, 'POST', path + '/refunds', {'amount': 50, 'reference': 'EXT-BEFORE-DUE'})
+        self.assertIn(denied.status_code, (403, 404))
+        response = self.api_as(self.seller, 'POST', path + '/refunds', {'amount': 50, 'reference': 'EXT-BEFORE-DUE'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        self.assertEqual(self.money_left(subscription), 250.0)
+        self.assertFalse(subscription.refund_due)
+        self.assertEqual(subscription._liwan_founding_execution_record().state, 'closing')
+        self.assertEqual(subscription._liwan_founding_financial_permission(), HELD)
+        self.assertEqual(self.api_as(self.seller, 'POST', path + '/refunds', {'amount': 50, 'reference': 'EXT-BEFORE-DUE'}).status_code, 409)
+        self.assertEqual(self.api_as(self.seller, 'POST', path + '/refunds', {'amount': 251, 'reference': 'TOO-MUCH'}).status_code, 422)
+        self.assertEqual(len(order.transaction_ids.child_transaction_ids), 1)
+        self.assertFalse(subscription.workspace_url)
+
+    def test_staff_record_whole_external_return_after_stopped_proof_before_due(self):
+        order, subscription = self.prepaid_deal()
+        machine, bound, grant = self.issue(subscription)
+        for action in ('abort', 'close'):
+            body = {'action': action, 'binding': bound, 'grant': grant}
+            if action == 'close':
+                body['closure'] = {'host_closed': True, 'route_disabled': True, 'receipt_id': '66666666-6666-4666-8666-666666666666'}
+            self.assertTrue(machine._liwan_founding_execution(body)['ok'])
+        self.give_custom_role(self.seller, ['sales.read', 'sales.quotations.manage', 'payments.orders.read', 'payments.refund'])
+        path = f'/api/v1/sales/orders/{order.id}/refunds'
+        self.assertEqual(self.api_as(self.seller, 'POST', path, {'amount': 50, 'reference': 'PART-NOT-ALLOWED'}).status_code, 422)
+        response = self.api_as(self.seller, 'POST', path, {'amount': 300, 'reference': 'RETURNED-WHOLE'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        self.assertFalse(subscription.refund_due)
+        self.assertEqual(self.money_left(subscription), 0.0)
+        self.assertEqual(subscription._liwan_founding_execution_record().state, 'closed')

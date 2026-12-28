@@ -56,6 +56,75 @@ class FoundingExecutionCase(SubscriptionEventsCase):
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
 class TestFoundingExecution(FoundingExecutionCase):
 
+    def provisional_charge(self):
+        subscription = self.make(founding_in=0)
+        charge = self.bill(subscription)
+        subscription._liwan_apply_delivery('failed', self.moment)
+        bound, grant = self.issue(subscription)
+        for action in ('consume', 'publish'):
+            self.execute(subscription, action, bound, grant)
+        self.execute(subscription, 'deliver', bound, grant, workspace_url='https://acme.example.sa')
+        return subscription, charge, bound, grant
+
+    def test_confirmed_held_payment_is_covered_once_by_authorized_timer_before_rebilling(self):
+        subscription, charge, bound, grant = self.provisional_charge()
+        self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'applied')
+        settled_on, original_end = charge.settled_on, charge.period_end
+        self.assertFalse(subscription.paid_until)
+        self.assertIsNone(subscription._liwan_due_charge(ahead=True))
+        self.moment += timedelta(hours=71)
+        self.execute(subscription, 'confirm', bound, grant)
+        self.assertFalse(subscription.paid_until)
+        self.assertIsNone(subscription._liwan_due_charge(ahead=True))
+        with self.assertRaises(AccessError):
+            charge.with_user(self.machine).read(['settlement'])
+        cron_user = self.env.ref('liwan_subscriptions.ir_cron_liwan_subscriptions_timers').user_id
+        # Coverage may catch up after the old cutoff: confirmation itself was accepted before it.
+        self.moment += timedelta(hours=2)
+        for _run in range(2):
+            subscription.with_user(cron_user)._liwan_run_row_timers()
+        self.assertEqual(subscription.status, 'active')
+        self.assertEqual(subscription.paid_until, original_end)
+        self.assertEqual(charge.settled_on, settled_on)
+        self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'already')
+        self.assertEqual(len(subscription.log_ids.filtered(lambda row: row.kind == 'payment' and row.trigger == 'invoice_paid')), 1)
+        next_due = subscription._liwan_due_charge(ahead=True)
+        self.assertGreater(next_due['period_start'], original_end)
+
+    def test_trusted_billing_reconciles_manual_and_free_held_coverage_before_next_invoice(self):
+        for settlement in ('manual', 'free'):
+            subscription, charge, bound, grant = self.provisional_charge()
+            subscription._liwan_settle_charge(charge, settlement, 'system')
+            settled_on, original_end = charge.settled_on, charge.period_end
+            self.execute(subscription, 'confirm', bound, grant)
+            due = subscription.with_user(self.manager)._liwan_due_charges(ahead=True)
+            self.assertEqual(subscription.status, 'active')
+            self.assertEqual(subscription.paid_until, original_end)
+            self.assertEqual(charge.settled_on, settled_on)
+            self.assertEqual(len(due), 1)
+            self.assertGreater(due[0]['period_start'], original_end)
+
+    def test_unconfirmed_expired_or_refunded_held_settlement_never_awards_coverage(self):
+        for outcome in ('expired', 'closed', 'refunded'):
+            subscription, charge, bound, grant = self.provisional_charge()
+            subscription._liwan_report_invoice_paid(charge.invoice_id)
+            if outcome == 'refunded':
+                subscription._liwan_report_invoice_refunded(charge.invoice_id)
+            elif outcome == 'closed':
+                self.execute(subscription, 'abort', bound, grant)
+                self.execute(subscription, 'close', bound, grant, closure={
+                    'host_closed': True, 'route_disabled': True, 'receipt_id': RECEIPT,
+                })
+            else:
+                self.moment += timedelta(hours=72)
+                self.assertEqual(self.execute(subscription, 'confirm', bound, grant), {'ok': False, 'reason': 'expired'})
+            for _run in range(2):
+                subscription._liwan_run_row_timers()
+            self.assertFalse(subscription.paid_until)
+            self.assertEqual(subscription.status, 'founding')
+            self.assertEqual(subscription._liwan_due_charges(ahead=True), [])
+            self.moment = self.MOMENT
+
     def test_issue_is_durable_replay_and_every_identity_member_is_immutable(self):
         subscription = self.make()
         bound, grant = self.issue(subscription)

@@ -94,6 +94,8 @@ class LiwanSubscriptionBilling(models.Model):
         today = today or self._liwan_today(self.company_id)
         if self.status == 'ended' or self.renewal_stopped or self._liwan_founding_service_held():
             return None
+        if self.charge_ids.filtered('coverage_pending'):
+            return None
         open_charge = self._liwan_unsettled_charge()
         if open_charge.invoice_id:
             return None
@@ -122,12 +124,14 @@ class LiwanSubscriptionBilling(models.Model):
 
     def _liwan_due_charges(self, today=None, ahead=False):
         """The charges to invoice now (or the next ones in advance, with ``ahead``), each with an amount above zero, for
-        these subscriptions (none on an empty recordset: ``_liwan_billing_subscriptions`` lists them all). Read-only
-        except for one thing: a subscription whose paid-until day ends no period is skipped and its seller is told
+        these subscriptions (none on an empty recordset: ``_liwan_billing_subscriptions`` lists them all). Under each lock,
+        reconcile confirmed held coverage before quoting another invoice. A paid-until day ending no period is skipped and its seller is told
         once a day, so one broken record never stops the invoicing of the others. A due charge with nothing to bill is
         settled by the timers, not invoiced."""
         due = []
         for subscription in self:
+            subscription._liwan_lock()
+            subscription._liwan_reconcile_founding_coverage()
             day = today or subscription._liwan_today(subscription.company_id)
             if subscription.paid_until and subscription._liwan_expected_period(strict=False) is None:
                 subscription._liwan_alert('period_mismatch', day, detail='the paid-until day ends no billing period')
@@ -179,7 +183,7 @@ class LiwanSubscriptionBilling(models.Model):
                 charge.write(values)
             else:
                 charge = self.env['liwan.subscription.charge'].create({
-                    **values, 'subscription_id': self.id, 'sequence': due['sequence'],
+                    **values, 'subscription_id': self.id, 'sequence': due['sequence'], 'coverage_pending': False,
                 })
             self.env['liwan.subscription.charge.line'].create([
                 {
@@ -194,6 +198,22 @@ class LiwanSubscriptionBilling(models.Model):
     def _liwan_stamp_charge(self, charge, settlement, **values):
         with gate.opened('liwan.subscription.charge'):
             charge.write({'settlement': settlement, 'settled_on': self._liwan_today(self.company_id), **values})
+
+    def _liwan_reconcile_founding_coverage(self):
+        """Trusted billing/timer catch-up under the subscription lock; confirmation never reads financial data.
+
+        Pending is consumed with coverage in the same transaction. Keep the original settlement fact/time and do not
+        repeat the invoice payment or its log. A terminal or unconfirmed execution can never release coverage.
+        """
+        self.ensure_one()
+        if self.status == 'ended' or self.refund_due_at:
+            return
+        execution = self._liwan_founding_execution_record()
+        if not execution or execution.state != 'confirmed':
+            return
+        for charge in self.charge_ids.filtered('coverage_pending').sorted('sequence'):
+            if charge.settlement and not (charge.refunded_on or charge.paid_on_ended):
+                self._liwan_settle_charge(charge, charge.settlement, 'system')
 
     def _liwan_covered_period(self, charge, start, end, today, suspended):
         """``(start, end, anchor)`` the settlement on ``today`` of the due period ``start`` to ``end`` really covers: that
@@ -220,14 +240,15 @@ class LiwanSubscriptionBilling(models.Model):
         today = today or self._liwan_today(self.company_id)
         if self._liwan_founding_service_held():
             # Financial facts are never rejected because service is fenced. No activation or coverage is awarded.
-            self._liwan_stamp_charge(charge, settlement)
+            self._liwan_stamp_charge(charge, settlement, coverage_pending=True)
             self._liwan_log('payment' if settlement == 'paid' else 'manual_cover', trigger, reason, charge=charge)
             self._liwan_log('alert', 'system', detail='payment recorded while founding service is held', charge=charge)
             self._liwan_settle_delivery_clock()
             return APPLIED
         expected = self._liwan_expected_period(strict=False)
         if expected != (charge.period_start, charge.period_end):
-            self._liwan_stamp_charge(charge, settlement)
+            if not charge.coverage_pending:
+                self._liwan_stamp_charge(charge, settlement)
             self._liwan_log('alert', trigger, detail=f'charge period {charge.period_start} is not the next period', charge=charge)
             self._liwan_notify('period_mismatch', today, step=charge.id, customer=False)
             return MISMATCH
@@ -238,13 +259,19 @@ class LiwanSubscriptionBilling(models.Model):
         if anchor:
             values['anchor_date'] = anchor
         before = self.paid_until
-        self._liwan_stamp_charge(charge, settlement, period_start=start, period_end=end)
+        pending = charge.coverage_pending
+        if pending:
+            with gate.opened('liwan.subscription.charge'):
+                charge.write({'period_start': start, 'period_end': end, 'coverage_pending': False})
+        else:
+            self._liwan_stamp_charge(charge, settlement, period_start=start, period_end=end)
         if self.status == 'active':
             self._liwan_write(values)
-            self._liwan_log(
-                'manual_cover' if settlement == 'manual' else 'payment', trigger, reason, old_date=before, new_date=end,
-                charge=charge,
-            )
+            if not pending:
+                self._liwan_log(
+                    'manual_cover' if settlement == 'manual' else 'payment', trigger, reason, old_date=before, new_date=end,
+                    charge=charge,
+                )
         else:
             self._liwan_transition('active', trigger, reason, values, charge)
             self._liwan_notify('activated', today, step=charge.id)
@@ -266,6 +293,7 @@ class LiwanSubscriptionBilling(models.Model):
         self._liwan_lock()
         if self.status == 'ended':
             conflict('ended', 'an ended subscription is not invoiced')
+        self._liwan_reconcile_founding_coverage()
         today = self._liwan_today(self.company_id)
         fresh = self._liwan_due_charge(today, ahead=True)
         if fresh is None and self._liwan_unsettled_charge().invoice_id:
@@ -404,7 +432,7 @@ class LiwanSubscriptionBilling(models.Model):
             subscription._liwan_alert('refund_ignored', today, charge.id, f'refund of the unpaid invoice {invoice_id}')
             return UNKNOWN
         with gate.opened('liwan.subscription.charge'):
-            charge.write({'refunded_on': today})
+            charge.write({'refunded_on': today, 'coverage_pending': False})
         subscription._liwan_log('refund', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
         latest = max(subscription.charge_ids.filtered('settlement').mapped('sequence'))
         if subscription.status != 'ended':

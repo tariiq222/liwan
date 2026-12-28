@@ -426,10 +426,10 @@ class SaleOrder(models.Model):
         # The payer's facts are read elevated by the payments service; the caller already reads this order.
         summary = self.env['liwan.payments.service']._liwan_summary(self)
         held = self._liwan_held_reason()
-        refundable = self.liwan_refund_due_amount
+        refundable = self.env['liwan.payments.service']._liwan_refund_recordable_amount(self)
         attention = self._liwan_attention(summary)
         # What must go back: all of it once held, what a confirmed order received beyond its total, nothing on an open one.
-        due_back = refundable if held in NOTES or self.state == 'sale' else 0.0
+        due_back = self.liwan_refund_due_amount if held in NOTES or self.state == 'sale' else 0.0
         return {
             'mode': self._liwan_payment_mode(),
             'percent': self._liwan_payment_percent(),
@@ -455,7 +455,7 @@ class SaleOrder(models.Model):
         mine = self.user_id == user or self.env['liwan.sales.visibility']._liwan_can_assign(user, self.company_id)
         return bool(
             mine and REFUND in keys and payments_open(self.env)
-            and self.currency_id.compare_amounts(self.liwan_refund_due_amount, 0.0) > 0,
+            and self.currency_id.compare_amounts(self.env['liwan.payments.service']._liwan_refund_recordable_amount(self), 0.0) > 0,
         )
 
     def _liwan_public_payment(self):

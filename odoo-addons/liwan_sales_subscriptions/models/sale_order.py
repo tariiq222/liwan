@@ -66,12 +66,19 @@ class SaleOrder(models.Model):
         an already-executed refund; source permission independently holds any new payout until execution is proved stopped."""
         super()._compute_liwan_refund_due_amount()
         for order in self.filtered('liwan_subscription_id'):
-            left = -sum(order._liwan_own_payments(('done',)).payment_id._liwan_open_receivables().mapped('amount_residual'))
             subscription = order.liwan_subscription_id
             execution = subscription._liwan_founding_execution_record()
             held_due = subscription.refund_due and execution and execution.state != 'confirmed'
             due = order.state == 'cancel' or subscription.ended_refund_due or held_due
-            order.liwan_refund_due_amount = min(order._liwan_net_received(), left) if due else 0.0
+            order.liwan_refund_due_amount = order._liwan_refund_open_amount(order._liwan_own_payments(('done',)).payment_id) if due else 0.0
+
+    def _liwan_refund_recordable_amount(self):
+        amount = super()._liwan_refund_recordable_amount()
+        subscription = self.liwan_subscription_id
+        execution = subscription and subscription._liwan_founding_execution_record()
+        if execution and execution.state != 'confirmed':
+            amount = max(amount, self._liwan_refund_open_amount(self._liwan_own_payments(('done',)).payment_id))
+        return amount
 
     def _liwan_attention(self, summary):
         """Also a paid quotation whose subscription could not be opened: only staff can confirm it now."""

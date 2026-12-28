@@ -119,23 +119,16 @@ class AccountMove(models.Model):
         except AccessError:
             return None
 
-    def _liwan_money_returned(self):
-        """Whether this credit note was paid back to the customer by an outbound payment."""
-        self.ensure_one()
-        return self.payment_state in SETTLED_STATES and bool(
-            self._liwan_settled_money()[0].filtered(lambda payment: payment.payment_type == 'outbound'),
-        )
-
     def _liwan_refunded_invoice(self):
         """The subscription invoice this credit note has just given back in money, or empty: every posted credit note of
         the invoice that was paid back in money adds up to its whole total. A credit that only corrects the books (reconciled
         against the invoice, no money out) is not a refund."""
         self.ensure_one()
         invoice = self._liwan_credited_invoice()
-        if not (invoice.liwan_subscription_id and self._liwan_money_returned()):
+        if not (invoice.liwan_subscription_id and self._liwan_outbound_settled_amount()):
             return self.browse()
         notes = self.search([('reversed_entry_id', '=', invoice.id), ('move_type', '=', 'out_refund'), ('state', '=', 'posted')])
-        returned = sum(note.amount_total for note in notes if note._liwan_money_returned())
+        returned = sum(note._liwan_outbound_settled_amount() for note in notes)
         return invoice if invoice.currency_id.compare_amounts(returned, invoice.amount_total) >= 0 else self.browse()
 
     # ---- the facts, reported ----

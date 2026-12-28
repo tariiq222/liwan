@@ -24,6 +24,20 @@ FOLLOW_UP = 'follow_up'
 class SaleOrder(models.Model):
     _inherit = 'sale.order'
 
+    def _liwan_quantity_lines(self):
+        """Business lines with a nonzero quantity: no display lines or down-payment bookkeeping."""
+        self.ensure_one()
+        return self.order_line.filtered(lambda line: not line.is_downpayment and not line.display_type and line.product_uom_qty)
+
+    def _liwan_refund_open_amount(self, payments):
+        """Cap a recorded return at this order's net receipts and the supplied payments' open credit."""
+        left = -sum(payments._liwan_open_receivables().mapped('amount_residual'))
+        return max(0.0, min(self._liwan_net_received(), left))
+
+    def _liwan_refund_recordable_amount(self):
+        """An external return staff may record; this is not permission to initiate a payout."""
+        return self.liwan_refund_due_amount
+
     def _liwan_total_at_prices(self, prices):
         """The tax-inclusive line total at explicit tax-exclusive unit prices, with no additional discount."""
         AccountTax = self.env['account.tax']
