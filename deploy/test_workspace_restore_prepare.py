@@ -787,7 +787,13 @@ class PrepareCase(unittest.TestCase):
         self.required = list(RELEASE_MODULES)  # what the catalog of the release installs in every workspace
         self.serve()
         self.worked_on = [LIVE]  # the live databases whose copies the test runs a command for
-        for patcher in (mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.root / 'locks')}), self.patched_transport(self.transport),
+        lifecycle_path = CopyNames.lifecycle_path
+        self.production_lifecycle_path = lifecycle_path
+        # Keep real persistent flock bookkeeping with the existing lock infrastructure, outside customer-state snapshots.
+        # The production reservations location and account/path protection have separate real-process coverage.
+        for patcher in (mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.root / 'locks')}),
+                        mock.patch.object(CopyNames, 'lifecycle_path', lambda names, state_dir: lock_directory() / lifecycle_path(names, state_dir).name),
+                        self.patched_transport(self.transport),
                         mock.patch.object(release_state, 'expected_modules', lambda: sorted(self.required)),
                         mock.patch.object(release_state, 'ROOT', self.checkout),
                         mock.patch.object(release_state, 'Paths', lambda: self.release_paths)):
@@ -978,6 +984,21 @@ class PrepareCase(unittest.TestCase):
 
 
 class TestPrepare(PrepareCase):
+    def test_first_dry_run_at_production_lock_location_creates_only_documented_bookkeeping(self):
+        (self.state / 'reservations').mkdir(mode=0o700)
+
+        def snapshot():
+            return {str(path): path.read_bytes() if path.is_file() else None for path in self.root.rglob('*')
+                    if path != self.host.log and self.root / 'locks' not in (path, *path.parents)}
+
+        before = snapshot()
+        with mock.patch.object(CopyNames, 'lifecycle_path', self.production_lifecycle_path):
+            record = self.prepare(dry_run=True)
+        lock = self.state / 'reservations' / f'.workspace-lifecycle-{self.names.digest}.lock'
+        self.assertEqual(record['status'], 'dry_run')
+        self.assertEqual(snapshot(), {**before, str(lock): b''})
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
+
     def test_the_copy_is_built_beside_the_live_database_and_proves_itself(self):
         started = []
         self.host.before['create'] = lambda: started.append((json.loads(self.record_path.read_text(encoding='utf-8'))['status'], self.copy().read_state().status))
@@ -1669,6 +1690,31 @@ class CommandCase(PrepareCase):
         return mock.patch.object(record_files, 'write_new_file', refuse)
 
 
+class TestStatusReporting(unittest.TestCase):
+    def test_retired_binding_is_rechecked_before_the_first_copy_claim(self):
+        run = object.__new__(prepare._Prepare)
+        run.copy = mock.Mock(names=CopyNames(LIVE))
+        run.state = object()
+        run.request = mock.Mock(tenant=TENANT)
+        run.read_binding = lambda: {'database': LIVE, 'filestore': LIVE, 'retired': True}
+        run.bound_databases = lambda: [LIVE]
+        with self.assertRaises(BackupError):
+            run.claim()
+        run.copy.write_state.assert_not_called()
+
+    def test_status_names_the_binding_state_without_claiming_a_moved_workspace_is_gone(self):
+        for state in ('retired', 'unbound', 'bound_to_another_database'):
+            with self.subTest(state=state), mock.patch.object(cli, 'load_runtime_config'), \
+                    mock.patch.object(cli, 'workspace_status', return_value={'copies': [
+                        {'orphan': True, 'tenant': 'acme', 'tenant_state': state, 'copy': 'liwan_copy_0123456789abcdef'},
+                    ]}), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+                code = cli.main(['status', '--runtime-config', '/unopened/runtime.json'])
+                self.assertEqual(code, 0)
+                self.assertIn(f'tenant acme is {state};', stderr.getvalue())
+                self.assertNotIn('is gone', stderr.getvalue())
+                self.assertIn('discard --copy', stderr.getvalue())
+
+
 class TestCommands(CommandCase):
     def test_a_copy_is_prepared_shown_and_discarded_and_no_service_is_touched(self):
         code, record, stderr = self.run_prepare()
@@ -1913,7 +1959,7 @@ class TestCommands(CommandCase):
                     copy = answer['copies'][0]
                     self.assertEqual((code, copy['tenant'], copy['tenant_state'], copy['orphan'], copy['state'], copy['source_backup']['captured_at']),
                                      (0, TENANT, state, True, 'ready', STAMP))
-                    self.assertIn(f'orphan copy: tenant {TENANT} is gone ({state})', stderr)
+                    self.assertIn(f'orphan copy: tenant {TENANT} is {state};', stderr)
                 code, record, _stderr = self.run_discard()
                 self.assertEqual((code, record['status'], record['tenant_state'], record['database']), (0, 'discarded', state, LIVE))
                 self.assert_no_copy()

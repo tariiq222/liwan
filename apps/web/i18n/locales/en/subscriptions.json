@@ -1,6 +1,18 @@
 {
   "subscriptions": {
     "title": "Subscriptions",
+    "foundingEdit": {
+      "title": "Edit founding details",
+      "description": "Correct the customer administrator email and workspace address before successful delivery.",
+      "adminEmail": "Customer administrator email",
+      "workspaceHint": "Optional. Leave empty to generate it automatically. It can be changed before successful workspace delivery.",
+      "reasonRequired": "Enter a reason of at most 500 characters.",
+      "unavailable": "Founding details cannot be edited",
+      "delivered": "The workspace was delivered successfully. Changing its administrator requires a separate audited action.",
+      "saveError": "Founding details could not be saved",
+      "stale": "The subscription changed since this page opened. Your changes were not saved. Reload and review the details before trying again.",
+      "reload": "Discard changes and reload"
+    },
     "recordTitle": "Subscription",
     "new": "New subscription",
     "search": "Search by reference or customer",
