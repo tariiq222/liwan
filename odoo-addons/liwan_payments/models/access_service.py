@@ -3,8 +3,9 @@ from odoo import api, models
 
 PROVIDERS_MANAGE = 'payments.providers.manage'
 LINKS_MANAGE = 'payments.links.manage'
-# What a pay link needs besides LINKS_MANAGE: reading the invoice it names (a finance capability, named here only as the key
-# the refusal tells), and the capability that marks a system administrator.
+# A pay link needs, besides LINKS_MANAGE, the finance capability to read invoices in the document's company
+# (checked by `holds_link_authority`; the payments addon names the key and does not import Finance), or
+# the capability that marks a system administrator together with SETTINGS_MANAGE and the company's setting.
 INVOICES_READ = 'finance.invoices.read'
 SYSTEM_ADMIN = 'access.roles.manage'
 SETTINGS_MANAGE = 'payments.settings.manage'

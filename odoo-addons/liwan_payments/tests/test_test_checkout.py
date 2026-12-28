@@ -55,7 +55,7 @@ class TestTestCheckout(CheckoutSwitchFixture, MoyasarFixture, LiwanPayerCase):
         cls.setup_moyasar()
         cls.put_in_test_mode()
         cls.paymob.sudo().write({'state': 'disabled', 'is_published': False})
-        cls.admin.group_ids |= cls.env.ref('base.group_system') | cls.env.ref('account.group_account_invoice')
+        cls.grant(cls.admin, 'checkout_invoices', 'finance.invoices.read')
 
     def create_link(self):
         self.login_admin()

@@ -723,20 +723,6 @@ class TestStatementLinks(StatementCase):
         cls.links_role = cls.role('statement_links', 'payments.links.manage', 'finance.invoices.read')
         cls.only_links_role = cls.role('statement_only_links', 'payments.links.manage')
 
-    @classmethod
-    def role(cls, key, *capabilities):
-        Permission = cls.env['liwan.access.permission']
-        permissions = Permission
-        for capability in capabilities:
-            # A standalone install has no finance application, which owns ``finance.invoices.read``.
-            permissions |= Permission.search([('key', '=', capability)]) or Permission.create({
-                'key': capability, 'name_ar': 'اختبار', 'name_en': 'Test', 'domain': 'finance', 'resource': 'invoices',
-                'action': 'read', 'description_ar': 'اختبار', 'group_xmlid': 'account.group_account_readonly',
-            })
-        return cls.env['liwan.access.role'].create({
-            'key': key, 'name_ar': key, 'name_en': key, 'type': 'built_in', 'permission_ids': [Command.set(permissions.ids)],
-        })
-
     def everywhere(self, role):
         return {self.root: role, self.branch: role}
 

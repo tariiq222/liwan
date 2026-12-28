@@ -15,6 +15,8 @@ from odoo.addons.liwan_payments.controllers.payer import reject_unknown_fields
 from odoo.addons.liwan_payments.models.access_service import (
     INVOICES_READ,
     LINKS_MANAGE,
+    SETTINGS_MANAGE,
+    SYSTEM_ADMIN,
 )
 from odoo.addons.liwan_payments.models.order_service import (
     NoGateway,
@@ -24,6 +26,21 @@ from odoo.addons.liwan_payments.models.order_service import (
 )
 
 FEATURE = 'payments.enabled'
+
+
+def holds_link_authority(access, company):
+    """Whether the caller, in the session of ``access``, manages links in ``company`` and reads its invoices, or is a system
+    administrator ``company`` lets create links: that setting is each company's own.
+    """
+    def holds(key):
+        return access._liwan_has_capability(access.env.user, key, company=company)
+    if not holds(LINKS_MANAGE):
+        return False
+    # The capabilities first: only a settings manager may read the settings row.
+    return holds(INVOICES_READ) or (
+        holds(SYSTEM_ADMIN) and holds(SETTINGS_MANAGE)
+        and access.env['liwan.payments.settings']._liwan_system_admin_links(company)
+    )
 
 
 def payment_path(document):
@@ -47,7 +64,7 @@ class PaymentLinkController(http.Controller):
     @requires_feature(FEATURE, operation='write')
     @requires_capability(LINKS_MANAGE)
     def create_link(self, **payload):
-        """The pay-page path of a customer invoice the caller can read."""
+        """The pay-page path of a customer invoice the caller may name in a link."""
         reject_unknown_fields(payload, {'invoice_id'})
         invoice = self._readable_invoice(parse_positive_int(payload.get('invoice_id'), 'invoice_id'))
         if invoice.move_type != 'out_invoice':
@@ -56,21 +73,25 @@ class PaymentLinkController(http.Controller):
 
     @staticmethod
     def _readable_invoice(invoice_id):
-        """The invoice the caller may name in a link: one they can read, else, where the company allows it, any invoice for a system administrator."""
+        """The invoice the caller may name in a link: one of a company where they hold the right to its links.
+
+        The stock record rules open some invoices to people whom Finance gives none (a salesman reads those without a
+        salesperson), so reading the record is not enough: the right in the invoice's company decides.
+        """
         try:
-            return get_record('account.move', invoice_id)
+            invoice = get_record('account.move', invoice_id)
         except AccessError:
             try:
                 invoice = request.env['liwan.payments.service']._liwan_system_admin_invoice(invoice_id)
             except AccessError:
                 # A caller who cannot even read the setting is refused like any other without invoice access.
                 invoice = None
-            if invoice is None:
-                raise ApiError(
-                    403, 'link_access_required',
-                    f"creating a payment link needs the {INVOICES_READ} capability, or the company setting that lets a system administrator create links",
-                    details={'capability': INVOICES_READ},
-                ) from None
-            if not invoice:
-                raise MissingError(request.env._("Record does not exist")) from None
-            return invoice
+        if invoice is None or (invoice and not holds_link_authority(request.env['liwan.access.service'], invoice.company_id)):
+            raise ApiError(
+                403, 'link_access_required',
+                f"creating a payment link needs the {INVOICES_READ} capability, or the company setting that lets a system administrator create links",
+                details={'capability': INVOICES_READ},
+            )
+        if not invoice:
+            raise MissingError(request.env._("Record does not exist"))
+        return invoice

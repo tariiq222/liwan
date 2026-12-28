@@ -755,6 +755,14 @@ Payer routes, under the public namespace (`auth='public'`, no session, the docum
 - `POST .../invoices/<id>/transactions`, `POST .../orders/<id>/transactions` — start a payment of what the
   document asks now; one open checkout per document (409 `payment_in_progress`).
 
+The link of one invoice, behind `payments.enabled` and `payments.links.manage`:
+
+- `POST /api/v1/payments/links` — `{invoice_id}`, answers `{path}`. The caller needs in the invoice's company the right the
+  staff side of a statement link asks for ("Statement portal"). Reading the invoice through the stock record rules is not
+  enough: a salesman reads those without a salesperson. 403 `link_access_required` without that right, whatever the state
+  or the kind of the document; 404 `not_found`; 409 `not_payable`; 422 `invalid` (not a customer invoice),
+  `not_invoiceable` or `no_gateway`.
+
 Statement portal, under `/api/v1/public/payments/statements/<id>` with the token of the customer's link:
 
 - `GET` (the merchant, the credit and the amount due per currency, saved cards), `GET /invoices` (`open`, `limit`,
