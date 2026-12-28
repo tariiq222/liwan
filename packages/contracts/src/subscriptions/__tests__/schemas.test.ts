@@ -125,8 +125,8 @@ describe('the workspace address', () => {
     const create = { customer_id: 1, lines: [], admin_name: 'Sara', admin_login: 'sara@rowad.example.sa' }
     for (const extra of [{}, { workspace_slug: null }, { workspace_slug: 'rowad' }]) expect(SubscriptionCreateSchema.safeParse({ ...create, ...extra }).success).toBe(true)
     expect(SubscriptionCreateSchema.safeParse({ ...create, workspace_slug: 'a_b' }).success).toBe(false)
-    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: null }).success).toBe(true)
-    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: 'a_b' }).success).toBe(false)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: null, expected_revision: 1 }).success).toBe(true)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: 'a_b', expected_revision: 1 }).success).toBe(false)
   })
 
   it('needs an email of at most 100 characters for a new administrator login', () => {
