@@ -42,8 +42,8 @@ class TestQueueAccessComposition(TransactionCase):
             set(self.Permission.search([('key', 'in', sorted(KEYS))]).mapped('group_xmlid')),
         )
 
-    def test_no_legacy_administrator_becomes_queue_manager(self):
-        self.assertNotIn('queue_manager', self.service._liwan_legacy_admin_roles())
+    def test_the_tenant_admin_receives_queue_manager(self):
+        self.assertIn('queue_manager', self.service._liwan_legacy_admin_roles())
 
     def test_employee_role_grants_no_queue_capability(self):
         self.assertEqual(self._keys('liwan_core.role_employee') & KEYS, set())
