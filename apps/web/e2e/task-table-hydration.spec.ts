@@ -10,6 +10,84 @@ async function changeLanguage(page: Page, label: string, dir: 'ltr' | 'rtl') {
 }
 
 for (const viewport of [DESKTOP, PHONE]) {
+  for (const outcome of ['success', 'failure'] as const) {
+    test(`pending task transition retains its observer across a locale switch (${outcome}, ${viewport.width}px)`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await login(page)
+      await page.goto('/tasks')
+      await waitForTaskListReady(page)
+      const list = viewport.width < 768 ? mobileRows(page) : rows(page)
+      const row = list.filter({ has: page.locator('a[href*="/tasks/101"]') }).first()
+      const state = row.locator('button[aria-haspopup="menu"]')
+      await expect(state).toBeEnabled()
+      const original = await (await page.request.get('/api/v1/tasks/101')).json()
+      let release!: () => void
+      const paused = new Promise<void>(resolve => { release = resolve })
+      let requests = 0
+      await page.route('**/api/v1/tasks/101/transition', async route => {
+        requests++
+        await paused
+        await route.fulfill({ status: outcome === 'success' ? 200 : 403, json: outcome === 'success'
+          ? { ...original, state: 'waiting' }
+          : { code: 'transition_forbidden', message: 'transition rejected' } })
+      })
+      try {
+        await state.click()
+        await page.getByRole('menuitem', { name: 'بانتظار', exact: true }).click()
+        await expect.poll(() => requests).toBe(1)
+        await expect(state).toBeDisabled()
+        const trigger = await state.elementHandle()
+        await changeLanguage(page, 'English', 'ltr')
+        expect(await trigger!.evaluate(element => element.isConnected)).toBe(true)
+        await expect(state).toBeDisabled()
+        await state.click({ force: true })
+        expect(requests).toBe(1)
+        release()
+        await expect(page.getByText(outcome === 'success' ? 'Status changed to Waiting' : 'This transition requires project manager permission', { exact: true })).toBeVisible()
+        await expect(state).toBeEnabled()
+      } finally { release() }
+    })
+  }
+
+  test(`pending task priority retains its observer across a locale switch at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await login(page)
+    await page.goto('/tasks')
+    await waitForTaskListReady(page)
+    const list = viewport.width < 768 ? mobileRows(page) : rows(page)
+    const row = list.filter({ has: page.locator('a[href*="/tasks/101"]') }).first()
+    const priority = row.getByTestId('priority-badge')
+    await expect(priority).toBeEnabled()
+    const original = await priority.innerText()
+    let release!: () => void
+    const paused = new Promise<void>(resolve => { release = resolve })
+    let requests = 0
+    await page.route('**/api/v1/tasks/101', async route => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      requests++
+      await paused
+      await route.fulfill({ status: 422, json: { code: 'invalid', message: 'priority rejected' } })
+    })
+    try {
+      await priority.click()
+      await page.getByRole('option', { name: 'عاجلة', exact: true }).click()
+      await expect.poll(() => requests).toBe(1)
+      await expect(priority).toBeDisabled()
+      const trigger = await priority.elementHandle()
+      await changeLanguage(page, 'English', 'ltr')
+      expect(await trigger!.evaluate(element => element.isConnected)).toBe(true)
+      await expect(priority).toBeDisabled()
+      await priority.click({ force: true })
+      expect(requests).toBe(1)
+      release()
+      await expect(page.getByText('priority rejected', { exact: true })).toBeVisible()
+      await expect(priority).toBeEnabled()
+      // The rejected optimistic edit restores the original priority in the active locale.
+      const labels: Record<string, string> = { عادية: 'Normal', مرتفعة: 'High', 'مرتفعة جدًا': 'Very high', عاجلة: 'Urgent' }
+      await expect(priority).toHaveText(labels[original.trim()]!)
+    } finally { release() }
+  })
+
   test(`offscreen task controls use the active language after switching locale at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await login(page)

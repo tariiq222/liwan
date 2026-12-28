@@ -5,6 +5,7 @@ import type { TableColumn } from '@nuxt/ui'
 import type { RouteLocationRaw } from 'vue-router'
 import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
 import { deadlineCellView } from './taskDeadline'
+import { createTaskControlKeys } from './taskControlKeys'
 import { taskAttributeFilterCount } from '@/composables/taskFilterParams'
 import type { TaskColumnId, TaskTableVariant } from '@/composables/taskColumns'
 import { useTaskColumns } from '@/composables/useTaskColumns'
@@ -33,6 +34,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ create: []; clearFilters: []; 'update:sort': [sort: string | undefined] }>()
 
 const { t, locale } = useI18n()
+const controlKeys = createTaskControlKeys()
 const { can } = useAccess()
 const hydrated = useHydrated()
 
@@ -161,14 +163,29 @@ const stageName = (task: Task) => (props.variant === 'project' ? task.stage?.nam
         <span v-else class="text-muted">—</span>
       </template>
       <template #stage-cell="{ row }"><span :title="stageName(row.original)">{{ stageName(row.original) }}</span></template>
-      <!-- An idle control still owns its SSR language. Replace only that control
-           when the locale changes, rather than hydrating stale text and direction. -->
-      <template #state-cell="{ row }"><StateMenu :key="locale" :task="row.original" /></template>
+      <!-- Replace idle SSR controls on a locale change; mounted controls retain
+           their mutation observers. Vue forwards these hooks to the real inner component. -->
+      <template #state-cell="{ row }">
+        <StateMenu
+          :key="controlKeys.key('state', row.original.id, locale)"
+          :task="row.original"
+          @vue:mounted="controlKeys.mounted('state', row.original.id, $event)"
+          @vue:unmounted="controlKeys.unmounted('state', row.original.id, $event)"
+        />
+      </template>
       <template #deadline-cell="{ row }">
         <span v-if="hydrated && deadlineCellView(row.original)" data-testid="deadline-badge" class="tabular-nums" :class="DEADLINE_TONE_CLASS[deadlineCellView(row.original)!.tone ?? 'plain']" :data-tone="deadlineCellView(row.original)!.tone ?? undefined">{{ deadlineCellView(row.original)!.text }}</span>
         <span v-else data-testid="deadline-badge" class="text-muted">—</span>
       </template>
-      <template #priority-cell="{ row }"><PrioritySelect :key="locale" :task="row.original" variant="badge" /></template>
+      <template #priority-cell="{ row }">
+        <PrioritySelect
+          :key="controlKeys.key('priority', row.original.id, locale)"
+          :task="row.original"
+          variant="badge"
+          @vue:mounted="controlKeys.mounted('priority', row.original.id, $event)"
+          @vue:unmounted="controlKeys.unmounted('priority', row.original.id, $event)"
+        />
+      </template>
       <template #mobile-row="{ row: task }">
         <div class="space-y-3">
           <div class="flex items-start justify-between gap-3">
@@ -190,8 +207,19 @@ const stageName = (task: Task) => (props.variant === 'project' ? task.stage?.nam
             <span v-if="props.variant !== 'project' && task.personal_stage" class="truncate">{{ task.personal_stage.name }}</span>
           </p>
           <div class="flex flex-wrap items-center gap-2">
-            <StateMenu :key="`state-${locale}`" :task="task" />
-            <PrioritySelect :key="`priority-${locale}`" :task="task" variant="badge" />
+            <StateMenu
+              :key="controlKeys.key('mobile-state', task.id, locale)"
+              :task="task"
+              @vue:mounted="controlKeys.mounted('mobile-state', task.id, $event)"
+              @vue:unmounted="controlKeys.unmounted('mobile-state', task.id, $event)"
+            />
+            <PrioritySelect
+              :key="controlKeys.key('mobile-priority', task.id, locale)"
+              :task="task"
+              variant="badge"
+              @vue:mounted="controlKeys.mounted('mobile-priority', task.id, $event)"
+              @vue:unmounted="controlKeys.unmounted('mobile-priority', task.id, $event)"
+            />
             <SharedPersonAvatar v-if="task.assignees.length" class="ms-auto" :people="task.assignees" />
           </div>
         </div>
