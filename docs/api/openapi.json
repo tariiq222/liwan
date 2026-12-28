@@ -198475,6 +198475,243 @@
         }
       }
     },
+    "/api/v1/healthcare/practitioner-grades": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.list_grades.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_grades",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_grades",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.create_grade.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioner-grades/{grade_id}": {
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.patch_grade.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grade_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioner-grades/{grade_id}/archive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.archive_grade.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grade_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioner-grades/{grade_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.unarchive_grade.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grade_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/healthcare/records/branch-strictness": {
       "get": {
         "operationId": "liwan_healthcare.HealthcareBranchStrictnessController.get_records_strictness.get",
@@ -198626,6 +198863,243 @@
           ],
           "feature_operation": "write",
           "handler": "patch_settings",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.list_specialties.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_specialties",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_specialties",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.create_specialty.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_specialty",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties/{specialty_id}": {
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.patch_specialty.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "specialty_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_specialty",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties/{specialty_id}/archive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.archive_specialty.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "specialty_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_specialty",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties/{specialty_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.unarchive_specialty.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "specialty_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_specialty",
           "readonly": false,
           "route_type": "json2"
         }
