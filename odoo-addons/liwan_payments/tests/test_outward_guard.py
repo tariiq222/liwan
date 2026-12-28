@@ -304,9 +304,14 @@ class TestCardChargeOutcomeGuard(SavedCardCase):
         self.assertTrue(plan)
         self.set_tenant(status='suspended', suspension_reason='non_payment')
         self.gateway.sent.clear()
+        result = self.service._liwan_charge_send(plan)
+        self.assertEqual(result, {'state': 'unknown', 'reason': 'unreachable', 'transaction_id': attempt.id})
         with self.assertRaises(UserError):
-            self.service._liwan_charge_send(plan)
+            self.moyasar._send_api_request('POST', '/payments', json=plan['payload'])
         self.assertEqual(self.gateway.sent, [])
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', False))
+        self.assertFalse(self.env['account.payment'].search_count([('payment_transaction_id', '=', attempt.id)]))
 
     def test_feature_only_closure_holds_a_missing_payment_without_resending(self):
         attempt = self.waiting_attempt()
@@ -336,9 +341,14 @@ class TestCardChargeOutcomeGuard(SavedCardCase):
         self.assertTrue(self.env['liwan.entitlement.service']._liwan_may_act_outward())
         set_probe_feature(self, key='payments.enabled', enabled=False)
         self.gateway.sent.clear()
+        result = self.service._liwan_charge_send(plan)
+        self.assertEqual(result, {'state': 'unknown', 'reason': 'unreachable', 'transaction_id': attempt.id})
         with self.assertRaises(UserError):
-            self.service._liwan_charge_send(plan)
+            self.moyasar._send_api_request('POST', '/payments', json=plan['payload'])
         self.assertEqual(self.gateway.sent, [])
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', False))
+        self.assertFalse(self.env['account.payment'].search_count([('payment_transaction_id', '=', attempt.id)]))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -361,9 +371,6 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                 env = api.Environment(cursor, SUPERUSER_ID, world.context)
                 provider = env['payment.provider'].browse(world.provider_id)
                 entitlement = env['liwan.entitlement.service']
-                self.assertTrue(entitlement._liwan_may_act_outward())
-                self.assertTrue(entitlement._liwan_external_comms_allowed())
-                self.assertTrue(entitlement._liwan_feature_included('payments.enabled'))
                 # A real stored offline attempt whose exact server-issued scope is retained by the warm caller.
                 tx = env['payment.transaction'].create({
                     'provider_id': provider.id, 'payment_method_id': env.ref('payment.payment_method_card').id,
@@ -372,6 +379,11 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                     'operation': 'offline', 'liwan_given_id': world.label,
                     'invoice_ids': [Command.set([world.move_id])],
                 })
+                cursor.commit()  # The send's independent settlement cursor must be able to lock this attempt.
+                # Warm the caller after committing: its active policy must predate the independent hold below.
+                self.assertTrue(entitlement._liwan_may_act_outward())
+                self.assertTrue(entitlement._liwan_external_comms_allowed())
+                self.assertTrue(entitlement._liwan_feature_included('payments.enabled'))
                 endpoint = f'/payments/{tx.liwan_given_id}'
                 scoped = provider.with_context(**{
                     _MOYASAR_CHARGE_CONTEXT: (_MOYASAR_CHARGE_TOKEN, provider.id, endpoint),
@@ -389,8 +401,8 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                     self.fail('synthetic assertion after committed hold')
                 self.assertTrue(entitlement._liwan_may_act_outward(), 'the caller still holds its warm active policy')
                 with patch(TRANSPORT, side_effect=gateway):
-                    with self.assertRaises(UserError):
-                        service._liwan_charge_send(plan)
+                    result = service._liwan_charge_send(plan)
+                    self.assertEqual(result, {'state': 'unknown', 'reason': 'unreachable', 'transaction_id': tx.id})
                     for method, path in (('POST', '/payments'), ('POST', f'{endpoint}/void')):
                         with self.subTest(method=method, path=path), self.assertRaises(UserError):
                             provider._send_api_request(method, path)
@@ -398,6 +410,9 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                         with self.assertRaises(UserError):
                             scoped._send_api_request('GET', endpoint)
                 self.assertEqual(gateway.sent, [])
+                env.invalidate_all()
+                self.assertEqual((tx.state, tx.liwan_charge_reason), ('draft', False))
+                self.assertFalse(env['account.payment'].search_count([('payment_transaction_id', '=', tx.id)]))
                 cursor.rollback()
         finally:
             try:
@@ -418,11 +433,17 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
             with self.registry.cursor() as cursor:
                 env = api.Environment(cursor, SUPERUSER_ID, context)
                 profile = env.ref('liwan_platform.tenant_profile')
-                profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
-                profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-                    'features': {**profile.features, 'payments.enabled': initially_enabled},
-                    'retained_read_features': [],
-                })
+                if initially_enabled is None:
+                    profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+                        'features': None, 'retained_read_features': None, 'terminology': None,
+                        'policy_revision': 0, 'quota_revision': 0,
+                    })
+                else:
+                    profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
+                    profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+                        'features': {**profile.features, 'payments.enabled': initially_enabled},
+                        'retained_read_features': [],
+                    })
                 cursor.commit()
             with self.registry.cursor() as cursor:
                 expected = self.payment_policy_values(api.Environment(cursor, SUPERUSER_ID, context))
@@ -443,11 +464,11 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
             self.restore_payment_policy(context, original)
 
     def test_committed_policy_cleanup_is_exact_from_either_initial_feature_state(self):
-        for initially_enabled in (True, False):
+        for initially_enabled in (None, True, False):
             with self.subTest(initially_enabled=initially_enabled):
                 self.assert_policy_cleanup(initially_enabled, fail_after_hold=False)
 
     def test_committed_policy_cleanup_is_exact_after_an_assertion_failure(self):
-        for initially_enabled in (True, False):
+        for initially_enabled in (None, True, False):
             with self.subTest(initially_enabled=initially_enabled):
                 self.assert_policy_cleanup(initially_enabled, fail_after_hold=True)

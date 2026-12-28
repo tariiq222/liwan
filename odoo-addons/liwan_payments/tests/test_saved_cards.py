@@ -1619,7 +1619,10 @@ class CommittedChargeCase(TransactionCase):
             return
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, context)
-            values = {**pending['values'], 'features': pending['values']['features'] or None}
+            values = deepcopy(pending['values'])
+            # Odoo's Json fields read empty objects/lists as False; policy validators accept None instead.
+            for key in ('features', 'retained_read_features', 'terminology'):
+                values[key] = values[key] or None
             env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(values)
             cursor.commit()
         pending['values'] = None
