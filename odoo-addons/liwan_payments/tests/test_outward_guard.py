@@ -2,17 +2,26 @@
 from datetime import timedelta
 from unittest.mock import patch
 
-from odoo import Command, fields
+from odoo import SUPERUSER_ID, Command, api, fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .common import LiwanPayerCase
 from .test_payment_providers import FakeResponse, paymob_gateway
-from .test_saved_cards import SavedCardCase, payment_of
+from .test_saved_cards import (
+    CommittedChargeCase,
+    FakeGateway,
+    SavedCardCase,
+    payment_of,
+)
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.models.card_setup_service import CardSetupRefused
 from odoo.addons.liwan_payments.models.payer_service import RECONCILE_AFTER
+from odoo.addons.liwan_payments.models.payment_provider import (
+    _MOYASAR_CHARGE_CONTEXT,
+    _MOYASAR_CHARGE_TOKEN,
+)
 from odoo.addons.liwan_payments.models.payments_charge_service import CRON_RESOLVE_AFTER
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
@@ -298,3 +307,108 @@ class TestCardChargeOutcomeGuard(SavedCardCase):
         with self.assertRaises(UserError):
             self.service._liwan_charge_send(plan)
         self.assertEqual(self.gateway.sent, [])
+
+    def test_feature_only_closure_holds_a_missing_payment_without_resending(self):
+        attempt = self.waiting_attempt()
+        self.assertTrue(self.env['liwan.entitlement.service']._liwan_may_act_outward())
+        set_probe_feature(self, key='payments.enabled', enabled=False)
+        self.gateway.on('GET', '/payments/', lambda _path, _body: (404, {}))
+        result = self.service._liwan_charge_resolve(attempt.id)
+        self.env.invalidate_all()
+        self.assertEqual((result['state'], attempt.state, attempt.liwan_charge_reason), ('unknown', 'draft', False))
+        self.assertEqual((len(self.gateway.posts()), self.gateway.count('GET', '/payments/')), (1, 1))
+
+    def test_feature_only_closure_does_not_void_an_authentication_demand(self):
+        attempt = self.waiting_attempt()
+        self.assertTrue(self.env['liwan.entitlement.service']._liwan_may_act_outward())
+        set_probe_feature(self, key='payments.enabled', enabled=False)
+        self.gateway.on('GET', '/payments/', lambda _path, _body: (
+            200, payment_of(attempt, 'initiated', source={'transaction_url': 'https://3ds.example.test/held'}),
+        ))
+        self.service._liwan_charge_resolve(attempt.id)
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', 'authentication_required'))
+        self.assertEqual((self.gateway.count('GET', '/payments/'), self.gateway.count('POST', '/payments/')), (1, 0))
+
+    def test_feature_only_closure_refuses_a_prepared_send(self):
+        attempt = self.waiting_attempt()
+        plan = self.service._liwan_charge_request(attempt)
+        self.assertTrue(self.env['liwan.entitlement.service']._liwan_may_act_outward())
+        set_probe_feature(self, key='payments.enabled', enabled=False)
+        self.gateway.sent.clear()
+        with self.assertRaises(UserError):
+            self.service._liwan_charge_send(plan)
+        self.assertEqual(self.gateway.sent, [])
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestCommittedPaymentPolicy(CommittedChargeCase):
+    """A later committed hold beats a warm active caller at the transport boundary."""
+
+    def assert_committed_hold(self, reason):
+        world = self.committed_world()
+        original_policy = None
+        gateway = FakeGateway()
+        try:
+            with self.registry.cursor() as setup:
+                env = api.Environment(setup, SUPERUSER_ID, world.context)
+                profile = env.ref('liwan_platform.tenant_profile')
+                original_policy = {key: profile[key] for key in ('status', 'suspension_reason', 'is_demo', 'features')}
+                profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+                    'status': 'active', 'suspension_reason': False, 'is_demo': False,
+                    'features': {**profile.features, 'payments.enabled': True},
+                })
+                setup.commit()
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                provider = env['payment.provider'].browse(world.provider_id)
+                entitlement = env['liwan.entitlement.service']
+                self.assertTrue(entitlement._liwan_may_act_outward())
+                self.assertTrue(entitlement._liwan_external_comms_allowed())
+                self.assertTrue(entitlement._liwan_feature_included('payments.enabled'))
+                # A real stored offline attempt whose exact server-issued scope is retained by the warm caller.
+                tx = env['payment.transaction'].create({
+                    'provider_id': provider.id, 'payment_method_id': env.ref('payment.payment_method_card').id,
+                    'token_id': world.card_id, 'reference': world.label, 'amount': 115,
+                    'currency_id': env.ref('base.SAR').id, 'partner_id': world.partner_id,
+                    'operation': 'offline', 'liwan_given_id': world.label,
+                    'invoice_ids': [Command.set([world.move_id])],
+                })
+                endpoint = f'/payments/{tx.liwan_given_id}'
+                scoped = provider.with_context(**{
+                    _MOYASAR_CHARGE_CONTEXT: (_MOYASAR_CHARGE_TOKEN, provider.id, endpoint),
+                })
+                service = env['liwan.payments.service']
+                plan = service._liwan_charge_request(tx)
+                self.assertTrue(plan)
+                with self.registry.cursor() as change:
+                    changing = api.Environment(change, SUPERUSER_ID, world.context).ref('liwan_platform.tenant_profile')
+                    changing.with_context(**{OPERATOR_CONTEXT: True}).write({
+                        'status': 'suspended', 'suspension_reason': reason,
+                    })
+                    change.commit()
+                self.assertTrue(entitlement._liwan_may_act_outward(), 'the caller still holds its warm active policy')
+                with patch(TRANSPORT, side_effect=gateway):
+                    with self.assertRaises(UserError):
+                        service._liwan_charge_send(plan)
+                    for method, path in (('POST', '/payments'), ('POST', f'{endpoint}/void')):
+                        with self.subTest(method=method, path=path), self.assertRaises(UserError):
+                            provider._send_api_request(method, path)
+                    if reason == 'vendor':
+                        with self.assertRaises(UserError):
+                            scoped._send_api_request('GET', endpoint)
+                self.assertEqual(gateway.sent, [])
+                cursor.rollback()
+        finally:
+            if original_policy is not None:
+                with self.registry.cursor() as restore:
+                    env = api.Environment(restore, SUPERUSER_ID, world.context)
+                    env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(original_policy)
+                    restore.commit()
+            self.discard(world)
+
+    def test_a_committed_vendor_hold_refuses_a_warm_scoped_inquiry_and_payment_posts(self):
+        self.assert_committed_hold('vendor')
+
+    def test_a_committed_nonpayment_hold_refuses_posts_from_a_warm_active_caller(self):
+        self.assert_committed_hold('non_payment')

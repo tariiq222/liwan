@@ -404,6 +404,18 @@ Design.
   most 50 a run, longest unasked first, and, once an hour for 30 days after they were created, about attempts that ended
   as `authentication_required`: a capture that still arrives is recorded (stock allows `error` to `done`) and the attempt's
   `liwan_charge_reason` becomes `paid_after_ended`, the flag the refund part reads to make the money due back.
+- Initiation and outcome recording have separate gates. New Moyasar payment requests, resends and 3-D Secure voids
+  require both outward permission and `payments.enabled`. When either gate closes, a 404 leaves the existing attempt
+  unknown and open without resending, and a 3-D Secure demand remains pending without voiding. The exact GET of a
+  registered offline attempt, and an authenticated webhook's exact existing hosted invoice, may still record money
+  in `active`, `payment_suspended` or `expired` states even with the payments feature closed. Demo, vendor suspension
+  and unknown/future lifecycle states permit no such inquiry. The 30-day watch for an already ended 3-D Secure attempt
+  remains in place.
+- Immediately before Moyasar transport, both the caller's policy and a fresh committed policy must authorize the
+  exact request. A caller-local denial always wins, including uncommitted restrictions. The fresh policy read is the
+  send decision: a closure committed before that read wins; no database lock spans the network, and a later closure
+  cannot revoke an already authorized/in-flight request. Its existing receipt settles the outcome; uncertainty never
+  justifies a blind retry.
 - Caller contract. The caller runs on an elevated environment (the gateway keys and the token and transaction models are
   system-only); the cursors of the charge take the caller's user, context and elevation, so this addon adds no `sudo()`
   for it. The charge commits on its own cursors: a caller that created or changed the invoice in its own transaction

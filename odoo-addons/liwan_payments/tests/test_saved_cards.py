@@ -51,6 +51,7 @@ from odoo.addons.liwan_payments.models.payments_charge_service import (
     FRESH_ATTEMPT,
     KEY_CHANGE_LOOKUP_BATCH,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 TOKEN_ID = 'token_9f8e7d6c5b4a'
 OTHER_TOKEN_ID = 'token_0a1b2c3d4e5f'
@@ -1550,6 +1551,20 @@ class CommittedChargeCase(TransactionCase):
         label = f'Saved card committed {uuid4().hex}'
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, context)
+            profile = env.ref('liwan_platform.tenant_profile')
+            service = env['liwan.entitlement.service']
+            policy_restore = {'values': None}
+            if not service._liwan_feature_included('payments.enabled'):
+                policy_restore['values'] = {key: profile[key] for key in (
+                    'status', 'suspension_reason', 'valid_until', 'features', 'retained_read_features', 'terminology',
+                    'support_access_enabled', 'policy_revision', 'quota_revision',
+                )}
+                self.addCleanup(self.restore_payment_policy, context, policy_restore)
+                profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
+                if not service._liwan_feature_included('payments.enabled'):
+                    profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+                        'features': {**profile.features, 'payments.enabled': True},
+                    })
             sar = env.ref('base.SAR')
             sar.active = True
             provider = env['payment.provider'].create({
@@ -1569,6 +1584,7 @@ class CommittedChargeCase(TransactionCase):
             world = SimpleNamespace(
                 context=context, label=label, provider_id=provider.id, partner_id=partner.id, card_id=card.id,
                 move_id=move.id,
+                policy_restore=policy_restore,
             )
             cursor.commit()
         return world
@@ -1584,6 +1600,18 @@ class CommittedChargeCase(TransactionCase):
             move.with_context(force_delete=True).unlink()
             env['res.partner'].browse(world.partner_id).unlink()
             cursor.commit()
+        self.restore_payment_policy(world.context, world.policy_restore)
+
+    def restore_payment_policy(self, context, pending):
+        """Restore once, including when a committed fixture fails before returning its world."""
+        if pending['values'] is None:
+            return
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            values = {**pending['values'], 'features': pending['values']['features'] or None}
+            env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(values)
+            cursor.commit()
+        pending['values'] = None
 
     def call(self, world):
         """One charge call from a caller of its own, on a real cursor."""

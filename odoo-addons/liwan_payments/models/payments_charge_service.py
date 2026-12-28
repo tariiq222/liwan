@@ -405,7 +405,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
 
         :return: the answer once the attempt ended or was paid, else ``None``.
         """
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if not self.env['payment.provider']._liwan_payments_may_initiate():
             return None
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
@@ -495,7 +495,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         the same amount and currency, the card is still active and the invoice's, and no other payment of the invoice
         is on its way or open on a hosted page. Otherwise the attempt ends as ``not_resent`` and nothing is sent.
         """
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if not self.env['payment.provider']._liwan_payments_may_initiate():
             return _result(UNKNOWN_STATE, 'unreachable', transaction_id)
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
