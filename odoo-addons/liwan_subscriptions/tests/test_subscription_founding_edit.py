@@ -37,6 +37,41 @@ class TestSubscriptionFoundingEdit(SubscriptionEventsCase):
         subscription.invalidate_recordset()
         self.assertEqual((subscription.admin_login, subscription.workspace_slug, subscription.revision, len(self.events(subscription)), len(subscription.log_ids)), before)
 
+    def test_current_revision_patch_applies_due_free_timer_and_contact_edit(self):
+        subscription = self.make(lines=[{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 0}])
+        observed = subscription.revision
+        self.today = subscription.founding_ends_on
+        self.assertEqual(subscription._liwan_timer_decision(self.today), 'settle_free')
+        body = self.call(self.manage_only, 'PATCH', f'{SUBSCRIPTIONS}/{subscription.id}', {
+            'expected_revision': observed, 'reason': 'correct before delivery',
+            'admin_login': 'correct@example.sa', 'workspace_slug': 'correct-address',
+        })
+        subscription.invalidate_recordset()
+        self.assertEqual((body['status'], body['admin']['login'], body['workspace_slug']), ('active', 'correct@example.sa', 'correct-address'))
+        self.assertGreater(body['revision'], observed)
+        self.assertTrue(subscription.paid_until)
+        self.assertEqual(subscription.charge_ids.mapped('settlement'), ['free'])
+        self.assertEqual(len(subscription.log_ids.filtered(lambda row: row.kind == 'edit')), 1)
+        final = self.events(subscription)[-1]['data']
+        self.assertEqual((final['revision'], final['status'], final['admin']['login'], final['workspace_slug']),
+                         (body['revision'], 'active', 'correct@example.sa', 'correct-address'))
+
+    def test_stale_revision_is_refused_before_due_free_timer(self):
+        subscription = self.make(lines=[{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 0}])
+        observed = subscription.revision
+        subscription._liwan_edit({'admin_login': 'first@example.sa'}, 'first editor')
+        self.today = subscription.founding_ends_on
+        before = (subscription.revision, len(self.events(subscription)), len(subscription.log_ids))
+        self.assertEqual(subscription._liwan_timer_decision(self.today), 'settle_free')
+        body = self.call(self.manage_only, 'PATCH', f'{SUBSCRIPTIONS}/{subscription.id}', {
+            'expected_revision': observed, 'reason': 'stale editor', 'admin_login': 'stale@example.sa',
+        }, expect=409)
+        self.assertEqual(body['details']['reason'], 'revision_changed')
+        subscription.invalidate_recordset()
+        self.assertEqual((subscription.status, subscription.admin_login, subscription.paid_until, bool(subscription.charge_ids)),
+                         ('founding', 'first@example.sa', False, False))
+        self.assertEqual((subscription.revision, len(self.events(subscription)), len(subscription.log_ids)), before)
+
     def test_contact_edit_requires_positive_expected_revision(self):
         subscription = self.make()
         url = f'{SUBSCRIPTIONS}/{subscription.id}'

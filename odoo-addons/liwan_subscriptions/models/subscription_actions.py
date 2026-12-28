@@ -35,10 +35,12 @@ def clean_reason(reason):
 class LiwanSubscriptionActions(models.Model):
     _inherit = 'liwan.subscription'
 
-    def _liwan_begin(self):
-        """Lock the row and perform the due timer step; the record is then read as it is today."""
+    def _liwan_begin(self, expected_revision=None):
+        """Lock and check the reviewed revision before the due timer step writes its own changes."""
         self.ensure_one()
         self._liwan_lock()
+        if expected_revision is not None and expected_revision != self.revision:
+            conflict('revision_changed', 'the subscription changed since it was reviewed')
         self._liwan_settle_timers()
         return self
 
@@ -285,11 +287,8 @@ class LiwanSubscriptionActions(models.Model):
         """Change the administrator, the chosen address, the external reference or the salesperson. Never the customer. A login
         sent back as it is stored is no change, so one from before the email rule does not stop the others."""
         reason = clean_reason(reason)
-        self._liwan_begin()
         values = dict(values)
-        expected_revision = values.pop('expected_revision', None)
-        if expected_revision is not None and expected_revision != self.revision:
-            conflict('revision_changed', 'the subscription changed since it was reviewed')
+        self._liwan_begin(expected_revision=values.pop('expected_revision', None))
         if self.status == 'ended':
             conflict('ended', 'an ended subscription cannot change')
         if 'customer_id' in values:

@@ -112,7 +112,7 @@ async function reload() {
 
 <template>
   <SharedRecordPage :title="t('subscriptions.foundingEdit.title')" :back-to="backTo" :back-label="subscription?.reference || t('subscriptions.recordTitle')">
-    <SharedUnsavedChanges :dirty="dirty" />
+    <SharedUnsavedChanges :dirty="dirty" guard-route-updates />
     <SharedForbiddenState v-if="!canManage" :description="t('subscriptions.errors.forbidden')" />
     <SharedPageState v-else :loading="query.isLoading.value" :error="pageError" @retry="query.refetch()">
       <UAlert v-if="subscription && !editable" color="neutral" variant="subtle" :title="t('subscriptions.foundingEdit.unavailable')" :description="t(subscription.status === 'ended' ? 'subscriptions.errors.conflict.ended' : 'subscriptions.foundingEdit.delivered')" data-testid="subscriptions-edit-unavailable" />
