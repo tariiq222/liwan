@@ -341,10 +341,10 @@ same attachment because upstream removes content before its inverse runs. It nei
 copies bytes nor claims quota. `liwan_platform` remains the sole quota writer through
 `ir.attachment`. A company policy fence handles stale role snapshots; lock order is
 company policy, document policy fence, document, tenant profile, then file/grant writes.
-Metadata operations share the company/fence/profile policy locks while each
-aggregate retains an exclusive document lock. Upload takes an exclusive profile
-lock upfront, reused by quota claims; existing non-document callers remain
-exclusive. Public routes perform one protected operation per transaction; future
+Metadata operations and upload share the company/fence/profile policy locks while
+each aggregate retains an exclusive document lock. Storage quota claims take no
+tenant profile lock; they go through the storage ledger in `liwan_platform`.
+Public routes perform one protected operation per transaction; future
 multi-operation transactions need an explicit lock-upgrade design and tests.
 Independent cursor tests cover parallel different-document edits, stale writers,
 role/grant/feature revocation and competing upload capacity.
