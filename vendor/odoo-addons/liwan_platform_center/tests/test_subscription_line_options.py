@@ -71,6 +71,21 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
         self.assertEqual(self.state(), before)
         self.assertFalse(self.env['liwan.subscription'].search([('partner_id', '=', party.id)]))
 
+    def assert_route_refuses(self, lines, reason):
+        """The lines route answers 422 with ``reason`` for ``lines``, and nothing is written."""
+        before = self.state()
+        url = f'{SUBSCRIPTIONS}/{self.subscription.id}/lines'
+        body = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines}, expect=422)
+        self.assertEqual((body['code'], body['field'], body['details']['reason']), ('invalid', 'lines', reason))
+        self.assertEqual(self.state(), before)
+
+    def route_lines(self, crm, desk=()):
+        """The two lines as the route takes them, with the options of each."""
+        return [
+            {'product_id': self.crm.id, 'quantity': 9, 'options': list(crm)},
+            {'product_id': self.desk.id, 'quantity': 5, 'options': list(desk)},
+        ]
+
     def test_a_create_accepts_registered_modules_and_serves_them_sorted(self):
         for options in ([STAFF], [STAFF, PAY]):
             with self.subTest(options=options):
@@ -111,3 +126,15 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
 
     def test_a_module_needs_the_modules_it_requires(self):
         self.assert_refused_everywhere([PAY], 'module_requirement_missing', PAY, STAFF)
+
+    def test_the_route_refuses_an_unknown_key(self):
+        self.assert_route_refuses(self.route_lines([STAFF, UNKNOWN]), 'module_unknown')
+
+    def test_the_route_refuses_an_application_root(self):
+        self.assert_route_refuses(self.route_lines([APPLICATION]), 'feature_not_module')
+
+    def test_the_route_refuses_a_module_without_what_it_requires(self):
+        self.assert_route_refuses(self.route_lines([PAY]), 'module_requirement_missing')
+
+    def test_the_route_saves_no_line_when_the_second_one_is_refused(self):
+        self.assert_route_refuses(self.route_lines([STAFF], desk=[UNKNOWN]), 'module_unknown')

@@ -225,6 +225,8 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
                 ):
                     answer = self.call(self.manager, method, path, body, expect=422)
                     self.assertEqual((answer['code'], answer['field']), ('invalid', 'lines'))
+                    # The refusal of this addon names no reason; the one of an extension does.
+                    self.assertNotIn('details', answer)
         self.subscription.invalidate_recordset()
         self.assertEqual((self.subscription.revision, len(self.subscription.line_ids)), (before, 2))
 
