@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.tests import tagged
+from odoo import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanQueueCase
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 KIND = 'queue.long_wait'
 ISSUED, TOO_EARLY = '2026-01-05 07:00:00', '2026-01-05 07:05:00'
@@ -43,6 +45,22 @@ class TestQueueNotifications(LiwanQueueCase):
         self.assertEqual(len(messages), 2 * len(managers))
         for user in managers:
             self.assertEqual(len(messages.filtered(lambda message: message.partner_ids == user.partner_id)), 2)
+
+    def test_long_wait_never_bells_vendor_support(self):
+        self.env['liwan.entitlement.service']._liwan_profile().with_context(
+            **{OPERATOR_CONTEXT: True},
+        ).write({'support_access_enabled': True})
+        support = new_test_user(
+            self.env, login='queue_support', groups='liwan_core.group_vendor_support',
+            company_id=self.env.company.id, company_ids=[Command.set(self.env.company.ids)],
+        )
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(support, 'queue.settings.manage'))
+        with self.at(ISSUED):
+            self.issue()
+        self._tick(LATE)
+        recipients = self._messages().partner_ids
+        self.assertIn(self.manager.partner_id, recipients)
+        self.assertNotIn(support.partner_id, recipients)
 
     def test_long_wait_zero_sends_nothing(self):
         self.queue_a.long_wait_minutes = 0
