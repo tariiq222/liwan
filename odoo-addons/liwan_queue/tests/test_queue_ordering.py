@@ -35,10 +35,11 @@ class TestQueueOrdering(LiwanQueueCase):
         return [step.ticket_id for step in self.env['liwan.queue.ticket.step'].browse(step_ids)]
 
     def _call(self, times, queues=None):
-        """The tickets of TIMES calls of a consumer."""
+        """The tickets of TIMES calls of a consumer for QUEUES (service A when None)."""
+        queues = self.queue_a if queues is None else queues
         with self.at(NOW):
             return [
-                self.service._liwan_call_next(queues or self.queue_a, destination_label='Lab').ticket_id
+                self.service._liwan_call_next(queues, destination_label='Lab').ticket_id
                 for _call in range(times)
             ]
 

@@ -24,7 +24,11 @@ class TestQueueNext(LiwanQueueCase):
 
     def _next(self, service=None, queues=None, point=None):
         """The step the agent, or the user of SERVICE, calls to point 1, or to POINT."""
-        return (service or self.as_agent)._liwan_call_next(queues or self.queue_a, point=point or self.point_1)
+        # Compared with None: a service is an empty recordset, which is false.
+        service = self.as_agent if service is None else service
+        queues = self.queue_a if queues is None else queues
+        point = self.point_1 if point is None else point
+        return service._liwan_call_next(queues, point=point)
 
     def test_next_calls_the_first_step_to_the_point(self):
         consumer = FakeConsumer(self, 'test.kind')
@@ -138,6 +142,8 @@ class TestQueueNext(LiwanQueueCase):
     @mute_logger('odoo.sql_db')
     def test_a_point_held_in_another_branch_or_archived_refuses_a_second_one(self):
         self.as_agent._liwan_close_point(self.point_1.with_user(self.agent))
+        # Stored before another point gets the same operator: one UPDATE of both rows would break the unique index.
+        self.env.flush_all()
         archived = self.env['liwan.queue.point'].create({'label': '3', 'active': False})
         # The agent cannot read this one, so only the unique index knows of it.
         foreign = self.env['liwan.queue.point'].create({'label': '1', 'company_id': self.other_company.id})
