@@ -13,10 +13,10 @@ const items = computed(() => eventTypes.data.value?.items ?? [])
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('integrations.endpoints.new')" :back-to="BACK_TO">
+  <SharedActionModal size="md" :title="t('integrations.endpoints.new')" :back-to="BACK_TO">
     <SharedForbiddenState v-if="forbidden" :description="t('integrations.errors.forbidden')" />
     <SharedPageState v-else empty-icon="i-lucide-webhook" :loading="eventTypes.isLoading.value" :error="eventTypes.error.value" :empty="items.length === 0" :empty-text="t('integrations.endpoints.form.noEventTypes')" :empty-description="t('integrations.endpoints.form.noEventTypesHint')" @retry="eventTypes.refetch()">
       <IntegrationEndpointForm :event-types="items" :back-to="BACK_TO" @done="navigateTo(BACK_TO, { replace: true })" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

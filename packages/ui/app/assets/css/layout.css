@@ -175,13 +175,41 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
   .liwan-settings-branding { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
 
-/* Creation actions have a dedicated surface outside the body scroller. */
-.liwan-create-panel { max-width: min(calc(640px * var(--liwan-ui-scale)), 100vw); }
-/* The wide create panel: a line table with unit price, tax and a running total needs the room. Physical px like the
-   640 default, so the two panels stay proportional to each other at every font scale. */
-.liwan-create-panel--wide { max-width: min(calc(920px * var(--liwan-ui-scale)), 100vw); }
-.liwan-create-panel-footer-surface { padding-block-end: max(16px, env(safe-area-inset-bottom)); }
+/* Action modals (SharedActionModal): centered desktop workspace scaled by --liwan-ui-scale, full-viewport sheet on phones. */
+.liwan-action-modal {
+  width: min(calc(960px * var(--liwan-ui-scale)), calc(100vw - 2rem));
+  max-width: none;
+  max-height: min(calc(860px * var(--liwan-ui-scale)), calc(100dvh - 2rem));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.liwan-action-modal--md { width: min(calc(760px * var(--liwan-ui-scale)), calc(100vw - 2rem)); }
+.liwan-action-modal--lg { width: min(calc(960px * var(--liwan-ui-scale)), calc(100vw - 2rem)); }
+.liwan-action-modal--xl {
+  width: min(calc(1160px * var(--liwan-ui-scale)), calc(100vw - 2rem));
+  max-height: min(calc(900px * var(--liwan-ui-scale)), calc(100dvh - 2rem));
+}
+@media (max-width: 767px) {
+  .liwan-action-modal {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+}
+.liwan-action-modal-footer-surface { padding-block-end: max(16px, env(safe-area-inset-bottom)); }
 .liwan-form-footer[data-panel="true"] { width: 100%; margin: 0; padding: 0; border: 0; justify-content: space-between; }
+@media (prefers-reduced-motion: reduce) {
+  .liwan-action-modal,
+  .liwan-action-modal-overlay,
+  .liwan-action-modal * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
 [data-slot="record-summary"] { container-type: inline-size; }
 @container (min-width: 640px) {
   [data-slot="record-summary"] [data-slot="properties-panel"] dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
@@ -190,11 +218,13 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
 /* Keep compact desktop geometry while preserving touch target sizes. A switch keeps its own track size: its whole
    row (the track and its label) is the 44px target instead, so the track never grows into a circle. */
 @media (pointer: coarse) {
-  :is(.liwan-create-panel, .liwan-search-dialog, [data-testid="unsaved-changes-dialog"]) :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]) {
+  :is(.liwan-action-modal, .liwan-search-dialog, [data-testid="unsaved-changes-dialog"], [data-testid="action-modal-unsaved-dialog"]) :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]),
+  .liwan-action-modal-rail button,
+  .liwan-action-modal-stepper [data-slot="trigger"] {
     min-height: 44px;
     min-width: 44px;
   }
-  :is(.liwan-create-panel, .liwan-search-dialog, [data-testid="unsaved-changes-dialog"]) [data-slot="root"]:has(> [data-slot="container"] > button[role="switch"]) {
+  :is(.liwan-action-modal, .liwan-search-dialog, [data-testid="unsaved-changes-dialog"], [data-testid="action-modal-unsaved-dialog"]) [data-slot="root"]:has(> [data-slot="container"] > button[role="switch"]) {
     min-height: 44px;
     align-items: center;
   }

@@ -1,6 +1,5 @@
-import { ProductListSchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const insidePath = (route: AppSidebarRoute, path: string) => {
   const current = normalizedPath(route.path)
@@ -23,10 +22,7 @@ export const productsSidebar: AppSidebarMenu = {
     {
       capability: 'products.read',
       queryKey: ['products', 'list', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const result = await api('/api/v1/products', { query: { limit: 1 }, schema: ProductListSchema })
-        return { products: result.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadProductCounts(api)),
     },
   ],
 }
