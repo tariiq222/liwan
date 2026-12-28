@@ -17,7 +17,7 @@ function conversation(contact: Record<string, unknown>, canReply = true, kind = 
 }
 
 // The component is compiled and run against stubbed composables and form controls, as the other component tests do.
-async function mountPanel(contact: Record<string, unknown>, detail: Record<string, unknown> | null = null, canReply = true, kind = 'whatsapp') {
+async function mountPanel(contact: Record<string, unknown>, detail: Record<string, unknown> | null = null, canReply = true, kind = 'whatsapp', flowsOn = true, campaignManager = false) {
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = compileScript(descriptor, { id: 'inbox-contact-panel' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -28,10 +28,10 @@ async function mountPanel(contact: Record<string, unknown>, detail: Record<strin
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t: (key: string, values?: { id?: number }) => (messages[key] ?? key).replace('{id}', String(values?.id)) }),
     useHydrated: () => Vue.ref(true), useToast: () => ({ add: vi.fn() }), useMe: () => ({ me: Vue.ref({ id: 1 }) }),
-    useInboxCampaignsEnabled: () => Vue.ref(false), usePatchInboxContact: () => ({ mutate: patchContact, isPending: Vue.ref(false) }),
+    useInboxFlowsEnabled: () => Vue.ref(flowsOn), useInboxCampaignsEnabled: () => Vue.ref(false), usePatchInboxContact: () => ({ mutate: patchContact, isPending: Vue.ref(false) }),
     useInboxConversationSave: () => ({ save: vi.fn(), patching: Vue.ref(false) }), useInboxAgents: () => query, useInboxDepartments: () => query, useInboxTags: () => query,
     inboxContactName: (c: { id: number; name: string; erased: boolean }, t: (key: string, values?: object) => string) => c.erased ? t('inbox.erasedContact', { id: c.id }) : c.name,
-    useAccess: () => ({ can: () => true }), useInboxWritable: () => Vue.ref(true), useInboxContact: () => ({ data: Vue.ref(detail) }),
+    useAccess: () => ({ can: (key: string) => key === 'inbox.campaigns.manage' ? campaignManager : true }), useInboxWritable: () => Vue.ref(true), useInboxContact: () => ({ data: Vue.ref(detail) }),
     useLinkInboxContactCustomer: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
     useCustomerConflict: () => ({ candidates: Vue.ref(null), offer: () => false, choose: vi.fn(), clear: vi.fn() }), isCustomerAlreadyLinked: () => false, CustomerLinkBlock: null, InboxOpportunityCard: null, InboxTicketsCard: null,
     CONVERSATION_STATES: [], PRIORITIES: [], InboxFlowSubmissionsSection: null, isWhatsAppChannel, InboxContactMarketing: null,
@@ -138,5 +138,17 @@ describe('InboxContactPanel customer link', () => {
     const visible = await mountPanel({ name: 'Sara', erased: false }, { id: 9, customer: { id: 4, name: 'Sara Co' } }, false)
     expect(visible.html).toContain('data-customer="Sara Co"')
     expect(visible.html).toContain('data-can-link="false"')
+  })
+})
+
+
+describe('contact optional features and marketing writes', () => {
+  it('does not mount the form answers query without inbox.flows', async () => {
+    const { html } = await mountPanel({ name: 'Sara' }, null, true, 'whatsapp', false)
+    expect(html).not.toContain('flow-submissions')
+  })
+  it('lets a campaign manager edit marketing without the reply capability', async () => {
+    const { state } = await mountPanel({ name: 'Sara' }, null, false, 'whatsapp', true, true)
+    expect(state.canWriteMarketing).toBe(true)
   })
 })

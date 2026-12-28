@@ -10,7 +10,7 @@ import { compileTemplate, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 
-function open(store: Map<string, string>, conversationId: number | undefined, error: Vue.Ref<unknown> = Vue.ref(null), writable = true, queries: { desktop: boolean; split: boolean; info?: boolean } = { desktop: true, split: true }) {
+function open(store: Map<string, string>, conversationId: number | undefined, error: Vue.Ref<unknown> = Vue.ref(null), writable = true, queries: { desktop: boolean; split: boolean; info?: boolean } = { desktop: true, split: true }, filter = 'all') {
   const media = (query: string) => Vue.ref(query.includes('1280px') ? queries.split : queries.desktop)
   const storage = { get length() { return store.size }, key: (i: number) => [...store.keys()][i] ?? null, getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
   const query = (data: unknown) => ({ data: Vue.ref(data), error, isLoading: Vue.ref(false), refetch: vi.fn() })
@@ -18,7 +18,7 @@ function open(store: Map<string, string>, conversationId: number | undefined, er
     onMounted: (fn: () => void) => fn(), useMediaQuery: media, useQueryClient: () => ({ cancelQueries: vi.fn(), removeQueries: vi.fn() }),
     useMe: () => ({ me: Vue.ref({ id: 1 }) }), useEscapeBack: () => {}, useChatConversation: () => query({ name: 'G', type: 'group' }), useChatConversations: () => query({ total: 1, items: [] }),
     chatDrafts: createChatDrafts(() => storage), chatKeys: { root: () => ['chat'] }, applyChatAccessFailure: vi.fn(), chatTypists: Vue.ref([]),
-    isFatalChatStatus, parseChatListRoute: () => ({ q: '', filter: 'all', offset: 0 }), serializeChatListRoute: () => ({}), avatarProps: () => ({}),
+    isFatalChatStatus, parseChatListRoute: () => ({ q: '', filter, offset: 0 }), serializeChatListRoute: () => ({}), avatarProps: () => ({}),
     useChatWritable: () => Vue.computed(() => writable),
     EmptyState: {}, ChatInfoPanel: {}, ConversationList: {}, MessageHistory: {}, MessageComposer: {},
   }
@@ -44,6 +44,29 @@ describe('ChatWorkspace', () => {
       expect(markup.includes('chat.start')).toBe(writable)
       view.stop()
     }
+  })
+
+  it('opens the whole thread whatever the list filter is', async () => {
+    const thread = async (filter: string) => {
+      const view = await open(new Map(), 5, Vue.ref(null), true, { desktop: true, split: true }, filter)
+      const filename = resolve(import.meta.dirname, '../ChatWorkspace.vue')
+      const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
+      const compiled = compileTemplate({ source: descriptor.template!.content, filename, id: 'chat-thread', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } })
+      const render = new Function('Vue', ts.transpileModule(compiled.code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText)(Vue)
+      const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ props: { conversationId: 5 }, ...view.state }), render }))
+      let history: Record<string, unknown> | undefined
+      const pass = Vue.defineComponent({ inheritAttrs: false, setup: () => () => null })
+      for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) app.component(name, pass)
+      app.component('SharedPageContainer', Vue.defineComponent({ setup: (_, { slots }) => () => slots.default?.() }))
+      app.component('SharedConversationLayout', Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => slots.thread?.() }))
+      app.component('MessageHistory', Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => { history = { ...attrs }; return null } }))
+      await renderToString(app)
+      view.stop()
+      return Object.fromEntries(Object.entries(history!).filter(([, value]) => typeof value !== 'function'))
+    }
+    const starred = await thread('starred')
+    expect(starred['conversation-id']).toBe(5)
+    expect(starred).toEqual(await thread('all'))
   })
 
   it('restores the draft of a conversation after leaving it and coming back, and clears it after a send', async () => {

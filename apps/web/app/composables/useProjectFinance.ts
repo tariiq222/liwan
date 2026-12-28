@@ -30,7 +30,6 @@ export const financeKeys = {
   all: ['project-finance'] as const,
   list: (projectId: number, query: ReturnType<typeof financeListQuery>) =>
     ['project-finance', 'list', projectId, query] as const,
-  summary: (projectId: number) => ['project-finance', 'summary', projectId] as const,
   actualLines: (projectId: number, query: ReturnType<typeof actualLinesQuery>) =>
     ['project-finance', 'actual-lines', projectId, query] as const,
   detail: (projectId: number, entryId: number) => ['project-finance', 'detail', projectId, entryId] as const,
@@ -38,7 +37,6 @@ export const financeKeys = {
 
 function invalidateFinanceAndReports(qc: ReturnType<typeof useQueryClient>, projectId: number) {
   void qc.invalidateQueries({ queryKey: ['project-finance', 'list', projectId] })
-  void qc.invalidateQueries({ queryKey: financeKeys.summary(projectId) })
   void qc.invalidateQueries({ queryKey: ['project-finance', 'detail', projectId] })
   void qc.invalidateQueries({ queryKey: ['project-finance', 'actual-lines', projectId] })
   void qc.invalidateQueries({ queryKey: ['project-reports'] })

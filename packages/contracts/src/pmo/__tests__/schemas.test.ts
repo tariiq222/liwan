@@ -31,7 +31,7 @@ describe('TaskDetailSchema', () => {
       subtasks: [], depends_on: [], attachments: [], can_approve: false,
       created_at: '2026-08-01T09:00:00Z', updated_at: '2026-08-01T09:00:00Z',
       milestone: null, completion_pending: false, completion_revision: 0, completion_return_note: null,
-      completion_policy: 'none', completion_approver: null, completion_blocked_reason: null, planning_enabled: true, progress_method: 'binary', percent_complete: 0,
+      completion_policy: 'none', completion_approver: null, completion_blocked_reason: null, can_read_project: true, planning_enabled: true, progress_method: 'binary', percent_complete: 0,
     })
     expect(parsed.cycle_days).toBeNull()
   })
@@ -266,7 +266,7 @@ describe('Task milestone', () => {
       age_days: 0, cycle_days: null, subtasks: [], depends_on: [], attachments: [],
       can_approve: false, created_at: '2026-08-01T09:00:00Z', updated_at: '2026-08-01T09:00:00Z',
       milestone: null, completion_pending: false, completion_revision: 0, completion_return_note: null,
-      completion_policy: 'none', completion_approver: null, completion_blocked_reason: null, planning_enabled: true, progress_method: 'binary', percent_complete: 0,
+      completion_policy: 'none', completion_approver: null, completion_blocked_reason: null, can_read_project: true, planning_enabled: true, progress_method: 'binary', percent_complete: 0,
     }).planned_start).toBe('2026-10-05')
   })
 })
