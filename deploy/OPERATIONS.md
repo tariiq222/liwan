@@ -1337,7 +1337,7 @@ workspace is not involved. The record names the `stage` and `reason`; Odoo's out
 `<state dir>/.restore-copy-<digest>-*` until the discard, and it holds customer values: read it on the host and do not copy it out.
 
 **Workspace that is being deleted.** `prepare` and `upgrade` are refused (`tenant_retiring`, exit 2, also with `--dry-run`) once the published
-registry marks the tenant `retired`. They read it at the start, and again before `prepare` makes a database and before `upgrade` changes the
+registry marks the tenant `retired`. They read it at the start, and again under the lifecycle exclusion before `prepare` claims any copy artifact and before `upgrade` changes the
 copy; a registry that cannot be read refuses too. What the deletion's `stop_access` step changes for a run before, during and after it, and
 the two checks for a copy, are in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
 
@@ -1345,11 +1345,9 @@ the two checks for a copy, are in the [deletion runbook](../docs/operations/saas
 where it is. No command here reads that state: `prepare`, `upgrade`, `status` and `discard` work the same with the workspace open or closed, and
 `upgrade` changes the copy alone, so it needs no maintenance. Let a running one end before the database is switched.
 
-**Orphan copy.** Deleting a workspace does not remove what a `prepare` or an `upgrade` left, finished, failed or killed, and does not wait for
-it: the customer's data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is
-in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
-with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or `bound_to_another_database`, and
-`discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion too.
+**Orphan copy.** Deletion detects prepared, failed and interrupted copies and refuses destructive stages while their artifacts remain. Final proof also defers completion and its mail for the six `workspace_restore_*` kinds in the [effect contract](../docs/operations/tenant-deletion-effects.md#verify-output); it never automatically removes them. Run `status`, verify identity and `tenant_state`, then use `discard --copy --tenant <tenant-id>` with its required runtime, operator, reason and new external record path. `retired` means deleted or being deleted; `unbound` and `bound_to_another_database` can mean the workspace still lives elsewhere, so determine whether the copy is needed before discarding it.
+
+Prepare, upgrade, discard and every deletion stage hold the same protected persistent per-database lock under `<stateDir>/reservations`. A proof may create its 0644 bookkeeping file; do not remove it. The existing backup locks are still required and are separate. A deletion reporting `workspace_restore_busy` waits for the holder; `workspace_restore_copy_requires_discard` requires the identity-verified discard; `workspace_restore_probe_failed` requires repairing the protected path, permissions or complete container survey. Root on a custom installation must use the installation's `LIWAN_EFFECT_USER` (default `liwan-effect`). Finish or stop older restore processes before rollout: older running code does not participate. Arbitrary external `--record` audit outputs are not inventoried or removed by deletion. Full procedure: [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
 
 **Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
 refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. While a

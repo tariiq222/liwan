@@ -1424,8 +1424,13 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       [{ verdict: 'ok', fenced: false, checks: { marker: 'match' } }, 'database_still_present'],
       [{ verdict: 'refused', code: 'database_fence_unproven', fenced: true }, 'database_still_present'],
       [{ verdict: 'absent', remaining: ['release_snapshot'] }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['workspace_restore_database'] }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['workspace_restore_state', 'workspace_restore_database'] }, 'database_still_present'],
+      [{ verdict: 'absent', remaining: ['workspace_restore_database', 'a_later_kind'] }, 'database_still_present'],
       [{ verdict: 'absent', remaining: ['filestore_pre', 'release_snapshot'] }, 'database_still_present'],
-      ...['filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work', 'a_later_kind'].map((word): [Record<string, unknown>, string] => [{ verdict: 'absent', remaining: [word] }, 'files_still_present']),
+      ...['filestore', 'filestore_pre', 'filestore_failed', 'restore_work', 'release_work',
+        'workspace_restore_filestore', 'workspace_restore_state', 'workspace_restore_state_pending', 'workspace_restore_work', 'workspace_restore_helpers',
+        'a_later_kind'].map((word): [Record<string, unknown>, string] => [{ verdict: 'absent', remaining: [word] }, 'files_still_present']),
     ])('defers and alerts while a copy remains, sends no mail, and finishes once it is gone: %j is %s', async (answer, code) => {
       const f = await fixture()
       effects.finalAnswers = [answer]
