@@ -30,12 +30,13 @@ class SqlContract(unittest.TestCase):
     def test_database_names_are_validated_before_sql_is_built(self):
         self.assertRaises(ValueError, helper().build_sql, ['bad\"; DROP DATABASE postgres; --'], apply=True)
 
-    def test_every_connection_pins_the_search_path_first(self):
+    def test_every_connection_pins_the_session_first(self):
         for apply, connections in [(False, 3), (True, 6)]:
             with self.subTest(apply=apply):
                 lines = helper().build_sql(['first', 'second'], apply=apply).splitlines()
-                following = [lines[index + 1] for index, line in enumerate(lines) if line.startswith('\\connect')]
-                self.assertEqual(following, ['SET search_path = pg_catalog, pg_temp;'] * connections)
+                following = [lines[index + 1:lines.index('BEGIN;', index)]
+                             for index, line in enumerate(lines) if line.startswith('\\connect')]
+                self.assertEqual(following, [['SET search_path = pg_catalog, pg_temp;', 'SET ROLE NONE;']] * connections)
 
     def test_catalog_relations_and_functions_are_schema_qualified(self):
         for apply in (False, True):
@@ -186,12 +187,13 @@ class PrivatePostgres(unittest.TestCase):
         self.sql('REVOKE CONNECT ON DATABASE monitor_unknown FROM PUBLIC; ALTER ROLE liwan_host_monitor NOINHERIT')
         self.sql(module.build_sql(['monitor_tenant'], apply=True), ok=False)
 
-    def test_hostile_workspace_objects_are_never_used(self):
-        self.sql('CREATE ROLE liwan_host_monitor LOGIN; CREATE ROLE workspace_owner LOGIN; '
+    def test_hostile_workspace_objects_and_settings_are_never_used(self):
+        self.sql('CREATE ROLE liwan_host_monitor LOGIN; CREATE ROLE workspace_owner LOGIN; CREATE ROLE bystander; '
                  'REVOKE CONNECT ON DATABASE template1 FROM PUBLIC; '
-                 'CREATE DATABASE hostile_tenant OWNER workspace_owner;')
+                 'CREATE DATABASE hostile_tenant OWNER workspace_owner; GRANT CONNECT ON DATABASE hostile_tenant TO bystander;')
         # A sequence records the call even when the surrounding transaction rolls back.
         # Only the pinned path, not qualification, protects the operator.
+        # As the bystander, who may read the tables but not share them, GRANT only warns.
         self.sql('''
             CREATE TABLE ir_cron(active bool, nextcall timestamp, first_failure_date timestamp);
             CREATE TABLE liwan_tenant_export(state text, write_date timestamp);
@@ -203,13 +205,17 @@ class PrivatePostgres(unittest.TestCase):
             CREATE FUNCTION public.planted_equal(name, name) RETURNS bool LANGUAGE sql AS
               $$ SELECT pg_catalog.nextval('public.planted_calls') IS NOT NULL AND $1 OPERATOR(pg_catalog.=) $2 $$;
             CREATE OPERATOR public.= (LEFTARG = name, RIGHTARG = name, FUNCTION = public.planted_equal);
+            GRANT SELECT ON ir_cron, liwan_tenant_export, planted_calls TO bystander;
             ALTER DATABASE hostile_tenant SET search_path = public, pg_catalog;
+            ALTER DATABASE hostile_tenant SET role = 'bystander';
+            ALTER DATABASE hostile_tenant SET client_min_messages = 'error';
         ''', 'hostile_tenant', 'workspace_owner')
         for apply in (False, True):
             with self.subTest(apply=apply):
                 self.sql(helper().build_sql(['hostile_tenant'], apply=apply))
                 self.assertEqual(self.sql('SELECT is_called FROM public.planted_calls', 'hostile_tenant').stdout.strip(), 'f')
-        self.sql('SELECT active FROM public.ir_cron', 'hostile_tenant', 'liwan_host_monitor')
+        self.sql('SELECT active, nextcall, first_failure_date FROM public.ir_cron; '
+                 'SELECT state, write_date FROM public.liwan_tenant_export;', 'hostile_tenant', 'liwan_host_monitor')
 
 
 if __name__ == '__main__':

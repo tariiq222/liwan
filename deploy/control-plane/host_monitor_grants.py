@@ -39,11 +39,12 @@ def active_databases(registry: Path) -> list[str]:
 
 
 def connect(database: str) -> list[str]:
-    """Open a session that ignores the database's own search_path and public objects.
+    """Open a session that ignores the search_path and role its database sets.
 
     pg_temp is listed last because PostgreSQL otherwise searches it first for relations.
+    RESET ROLE would return to the database's role, under which GRANT only warns.
     """
-    return [f'\\connect {database}', 'SET search_path = pg_catalog, pg_temp;']
+    return [f'\\connect {database}', 'SET search_path = pg_catalog, pg_temp;', 'SET ROLE NONE;']
 
 
 def build_sql(databases: list[str], *, apply: bool) -> str:
