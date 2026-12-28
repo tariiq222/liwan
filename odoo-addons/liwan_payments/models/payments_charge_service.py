@@ -2,6 +2,7 @@
 import logging
 from contextlib import contextmanager
 from datetime import timedelta
+from urllib.parse import quote
 from uuid import uuid4
 
 from psycopg2.extensions import TRANSACTION_STATUS_IDLE
@@ -17,6 +18,7 @@ from .payer_service import (
     awaiting_gateway,
     checkout_open,
 )
+from .payment_provider import _MOYASAR_CHARGE_CONTEXT, _MOYASAR_CHARGE_TOKEN
 from .payment_provider_moyasar import MoyasarError
 from .payment_transaction import INQUIRY_ORDER
 from .payment_transaction_moyasar import PAYABLE_STATES
@@ -403,6 +405,8 @@ class LiwanPaymentsChargeService(models.AbstractModel):
 
         :return: the answer once the attempt ended or was paid, else ``None``.
         """
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return None
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
             provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
@@ -452,20 +456,28 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         proves nothing: the request may be on its way, so it is sent again with the same key (``_liwan_charge_resend``).
         An attempt ended for 3-D Secure is asked about too, to record a capture that still arrives.
         """
+        if not self.env['payment.provider']._liwan_payments_may_inquire_outcome():
+            return _result(UNKNOWN_STATE, 'unreachable', transaction_id)
         with self._liwan_charge_env() as env:
-            tx = env['payment.transaction'].browse(transaction_id)
+            tx = env['payment.transaction'].browse(transaction_id).exists()
+            if not tx:
+                return _result(REFUSED_STATE, 'not_supported', transaction_id)
             try:
                 tx.lock_for_update(allow_referencing=True)
             except LockError:
                 return _result(IN_PROGRESS_STATE, 'in_progress', transaction_id)
-            if not tx._liwan_charge_open() or not tx.liwan_given_id:
+            if (tx.operation != 'offline' or tx.source_transaction_id
+                    or tx.provider_code != 'moyasar' or not tx.liwan_given_id):
+                return _result(REFUSED_STATE, 'not_supported', transaction_id)
+            if not tx._liwan_charge_open() or tx.liwan_charge_reason == 'key_replaced':
                 return self._liwan_charge_report(tx)
             now = fields.Datetime.now()
             if self._liwan_charge_asked_lately(tx, now):
                 return _result(IN_PROGRESS_STATE, 'in_progress', transaction_id)
             tx.liwan_gateway_checked_at = now
             provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
-        provider = self._liwan_charge_gateway(provider_id, company_id)
+            scope = (_MOYASAR_CHARGE_TOKEN, provider_id, f'/payments/{quote(given_id, safe="")}')
+        provider = self._liwan_charge_gateway(provider_id, company_id).with_context(**{_MOYASAR_CHARGE_CONTEXT: scope})
         try:
             payment = provider._liwan_moyasar_fetch_payment(given_id)
         except MoyasarError as error:
@@ -483,6 +495,8 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         the same amount and currency, the card is still active and the invoice's, and no other payment of the invoice
         is on its way or open on a hosted page. Otherwise the attempt ends as ``not_resent`` and nothing is sent.
         """
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return _result(UNKNOWN_STATE, 'unreachable', transaction_id)
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
             move = env['account.move'].browse(tx.invoice_ids.ids[:1])
@@ -670,7 +684,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
     def _liwan_cron_resolve_card_charges(self):
         """Ask the gateway about off-session attempts left open (an answer lost, a call that died, a payment that is
         still ``initiated``), longest unasked first, and, hourly for 30 days, about attempts ended for 3-D Secure."""
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if not self.env['payment.provider']._liwan_payments_may_inquire_outcome():
             return
         now = fields.Datetime.now()
         open_attempts = self.env['payment.transaction'].search(Domain([

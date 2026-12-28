@@ -22,6 +22,8 @@ _PAYMOB_INQUIRY_ERROR_CONTEXT = 'liwan_paymob_inquiry_error'
 _PAYMOB_LOG_TOKEN = object()
 _MOYASAR_WEBHOOK_CONTEXT = 'liwan_moyasar_verified_webhook'
 _MOYASAR_WEBHOOK_TOKEN = object()
+_MOYASAR_CHARGE_CONTEXT = 'liwan_moyasar_charge_outcome'
+_MOYASAR_CHARGE_TOKEN = object()
 
 # The most saved cards one request removes at the gateway; the tenant repeats the request for the rest.
 CARD_REMOVAL_BATCH = 50
@@ -202,6 +204,18 @@ class PaymentProvider(models.Model):
             entitlement._liwan_require_external_comms()
             code = 'tenant_read_only'
             raise LiwanAccessRule(code, 'this tenant is read-only', status=403)
+
+    @api.model
+    def _liwan_payments_may_inquire_outcome(self):
+        """An existing charge may be read after non-payment or expiry; Demo and full holds never send.
+
+        This is an explicit lifecycle allowlist, so a future restore freeze remains closed. It grants no charge,
+        resend, void or general gateway access: the transport also requires the private exact-payment read scope.
+        """
+        entitlement = self.env['liwan.entitlement.service']
+        return entitlement._liwan_external_comms_allowed() and entitlement._liwan_effective_state() in (
+            'active', 'payment_suspended', 'expired',
+        )
 
     def _liwan_supports_saved_cards(self):
         """Whether this gateway can keep a payer's card and charge it later without the payer (the registry says)."""
@@ -422,12 +436,19 @@ class PaymentProvider(models.Model):
         """
         entitlement = self.env['liwan.entitlement.service']
         scope = self.env.context.get(_MOYASAR_WEBHOOK_CONTEXT)
-        if (
+        webhook_inquiry = (
             self.code == 'moyasar' and method == 'GET'
             and isinstance(scope, tuple) and scope == (_MOYASAR_WEBHOOK_TOKEN, self.id, endpoint)
             and entitlement._liwan_effective_state() in ('payment_suspended', 'expired')
-        ):
-            # Only the authenticated webhook issues this exact invoice-read scope. Demo never receives an exception.
+        )
+        charge_scope = self.env.context.get(_MOYASAR_CHARGE_CONTEXT)
+        charge_inquiry = (
+            self.code == 'moyasar' and method == 'GET'
+            and isinstance(charge_scope, tuple) and charge_scope == (_MOYASAR_CHARGE_TOKEN, self.id, endpoint)
+            and self._liwan_payments_may_inquire_outcome()
+        )
+        if webhook_inquiry or charge_inquiry:
+            # Only verified callbacks or the resolver of a registered offline attempt mint these exact read scopes.
             entitlement._liwan_require_external_comms()
         else:
             self._liwan_payments_require_outward()
