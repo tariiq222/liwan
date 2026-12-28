@@ -404,6 +404,8 @@ class LiwanTenantProfile(models.Model):
         return super().create([vals])
 
     def write(self, vals):
+        if 'support_access_enabled' in vals:
+            self.env['liwan.access.service']._liwan_require_account_administrator()
         if {'commercial_mode', 'entitlement_source'}.intersection(vals):
             raise AccessError(self.env._('Commercial classification is immutable; conversion requires a separate procedure.'))
         if (vals.get('valid_until') or vals.get('commercial_valid_until')) and any(record.commercial_mode == 'non_saas' for record in self):
