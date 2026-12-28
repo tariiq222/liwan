@@ -40,14 +40,3 @@ class LiwanQueueAccessService(models.AbstractModel):
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants
-
-    @api.model
-    def _liwan_legacy_capability_keys(self, user):
-        keys = super()._liwan_legacy_capability_keys(user)
-        if user.has_group('liwan_queue.group_queue_manager'):
-            keys |= PERMISSIONS
-        return keys
-
-    @api.model
-    def _liwan_legacy_admin_roles(self):
-        return [*super()._liwan_legacy_admin_roles(), 'queue_manager']
