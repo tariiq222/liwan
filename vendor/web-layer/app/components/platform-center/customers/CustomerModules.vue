@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { PlatformFeatureListSchema, SubscriptionLineSchema, SubscriptionSchema, SubscriptionSetLinesSchema, type Subscription } from '@liwan/contracts'
+import { PlatformFeatureListSchema, ProductPickListSchema, SubscriptionLineSchema, SubscriptionSchema, SubscriptionSetLinesSchema, type Subscription } from '@liwan/contracts'
 import type { PlatformSubscriptionState } from '@liwan/commercial-contracts/platform/read'
 import { useSubscriptionAction } from '~/composables/subscriptions/useSubscriptions'
 import { SUBSCRIPTION_REASON_MAX } from '~/composables/subscriptions/subscriptionsDraft'
 import { saveErrorMessage } from '~/utils/formFeedback'
+import { formatCurrency } from '@/utils/formatCurrency'
 import CustomerModuleLine from './CustomerModuleLine.vue'
 import { moduleApplication, moduleChoice, moduleClosure, moduleContractSupported, moduleDraftLines, moduleReadOnlyReason, moduleRegistry, moduleSubscriptionCurrent } from './moduleChoices'
+import { modulePricingDraft, modulePricingPlans, modulePricingProducts } from './modulePricing'
 
-const props = defineProps<{ subscription: Subscription; state: PlatformSubscriptionState | null }>()
+const props = defineProps<{ subscription: Subscription; state: PlatformSubscriptionState | null; pending?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 const { t, locale } = useI18n()
 const { can } = useAccess()
@@ -27,7 +29,19 @@ const registry = computed(() => can('settings.company.read') && registryRead.isS
 const supported = computed(() => props.subscription.lines.length > 0 && moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, { ...props.subscription.lines[0]! }))
 const baseReadOnly = computed(() => moduleReadOnlyReason(props.subscription, props.state, can('subscriptions.manage'), supported.value))
 const matchingState = computed(() => props.state?.subscription_id === props.subscription.id && props.state.revision === props.subscription.revision ? props.state : null)
+const awaitingState = computed(() => props.pending && !matchingState.value)
 const entries = computed(() => props.subscription.lines.map(line => ({ line, application: moduleApplication(line, matchingState.value) })))
+const productsRead = useQuery({
+  queryKey: computed(() => ['platform-center', 'module-price-products', me.value?.id, me.value?.company.id]),
+  enabled: computed(() => can('subscriptions.manage')),
+  retry: false,
+  // Picker search matches names. Read its authorized pages and join exact internal codes locally.
+  queryFn: ({ signal }) => modulePricingProducts(offset => $api('/api/v1/products/pick', { query: { limit: 50, offset }, schema: ProductPickListSchema, signal })),
+})
+const pricingAvailable = computed(() => can('subscriptions.manage') && productsRead.isSuccess.value)
+const plans = computed(() => modulePricingPlans(entries.value, pricingAvailable.value ? productsRead.data.value ?? [] : [], props.subscription.currency, props.subscription.lines))
+const pricingInvalid = computed(() => [...plans.value.values()].some(plan => plan.error))
+const visibleEntries = computed(() => entries.value.filter(entry => ![...plans.value.values()].some(plan => !plan.error && plan.modules.some(module => module.existing?.id === entry.line.id))))
 const readOnly = computed(() => baseReadOnly.value ?? (entries.value.some(({ line, application }) => {
   if (!application?.modules.length) return false
   const choice = moduleChoice(line)
@@ -35,6 +49,7 @@ const readOnly = computed(() => baseReadOnly.value ?? (entries.value.some(({ lin
 }) ? null : 'modules'))
 const editing = ref(false)
 const changes = ref(new Map<number, string[]>())
+const prices = ref(new Map<number, string>())
 const reason = ref('')
 const confirm = ref(false)
 const busy = ref(false)
@@ -44,10 +59,18 @@ let baseline = ''
 let owner = 0
 function fingerprint() {
   const state = props.state
-  return JSON.stringify([props.subscription.id, props.subscription.customer.id, props.subscription.revision, props.subscription.status, props.subscription.lines, props.subscription.charges.map(charge => charge.invoice_id), state && [state.subscription_id, state.revision, state.source, state.mapping_available, state.product_lines, state.module_catalog]])
+  return JSON.stringify([props.subscription.id, props.subscription.customer.id, props.subscription.revision, props.subscription.status, props.subscription.lines, props.subscription.charges.map(charge => charge.invoice_id), productsRead.data.value, state && [state.subscription_id, state.revision, state.source, state.mapping_available, state.product_lines, state.module_catalog]])
 }
-const dirty = computed(() => changes.value.size > 0 || Boolean(reason.value.trim()))
-const ready = computed(() => hydrated.value && !busy.value && !stale.value && !readOnly.value && changes.value.size > 0 && reason.value.trim().length > 0 && reason.value.trim().length <= SUBSCRIPTION_REASON_MAX)
+const preview = computed(() => {
+  try {
+    const lines = modulePricingDraft(props.subscription.lines, entries.value, plans.value, changes.value, prices.value, props.subscription.currency)
+    return { lines, amount: lines.reduce((total, line) => total + line.quantity * line.unit_price, 0), valid: true }
+  } catch { return { lines: [], amount: 0, valid: false } }
+})
+const dirty = computed(() => changes.value.size > 0 || prices.value.size > 0 || Boolean(reason.value.trim()))
+const changed = computed(() => preview.value.valid && JSON.stringify(preview.value.lines) !== JSON.stringify(moduleDraftLines(props.subscription.lines, new Map())))
+const ready = computed(() => hydrated.value && !busy.value && !stale.value && !readOnly.value && pricingAvailable.value && !pricingInvalid.value && changed.value && reason.value.trim().length > 0 && reason.value.trim().length <= SUBSCRIPTION_REASON_MAX)
+const money = (amount: number) => formatCurrency(amount, props.subscription.currency, locale.value)
 const message = computed(() => saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain')))
 const removed = computed(() => entries.value.flatMap(({ line, application }) => {
   if (!application || !changes.value.has(line.id)) return []
@@ -59,10 +82,21 @@ const removed = computed(() => entries.value.flatMap(({ line, application }) => 
 watch([() => props.subscription.id, () => props.subscription.customer.id, () => me.value?.id, () => me.value?.company.id, () => can('subscriptions.manage')], () => { owner++; close(); busy.value = false })
 watch(() => fingerprint(), value => { if (editing.value && baseline !== value) stale.value = true })
 onBeforeUnmount(() => { owner++ })
-function close() { editing.value = false; changes.value = new Map(); reason.value = ''; confirm.value = false; failure.value = null; stale.value = false }
-function start() { if (!hydrated.value || readOnly.value || busy.value) return; close(); baseline = fingerprint(); editing.value = true }
+function close() { editing.value = false; changes.value = new Map(); prices.value = new Map(); reason.value = ''; confirm.value = false; failure.value = null; stale.value = false }
+function start() { if (!hydrated.value || readOnly.value || busy.value || !pricingAvailable.value || pricingInvalid.value) return; close(); baseline = fingerprint(); editing.value = true }
+function price(productId: number, value: string) {
+  if (!editing.value || busy.value || stale.value || readOnly.value || !pricingAvailable.value || pricingInvalid.value) return
+  const base = entries.value.find(entry => entry.line.product_id === productId && plans.value.has(entry.line.id))
+  const module = [...plans.value.values()].flatMap(plan => plan.modules).find(item => item.product.id === productId)
+  if (!base && !module) return
+  const next = new Map(prices.value)
+  if (value === String(base?.line.unit_price ?? module!.price)) next.delete(productId)
+  else next.set(productId, value)
+  prices.value = next
+  confirm.value = false
+}
 function choose(lineId: number, keys: string[]) {
-  if (!editing.value || busy.value || stale.value || readOnly.value) return
+  if (!editing.value || busy.value || stale.value || readOnly.value || !pricingAvailable.value || pricingInvalid.value) return
   const entry = entries.value.find(item => item.line.id === lineId)
   if (!entry?.application || moduleClosure(keys, entry.application.modules) === null) return
   const original = moduleChoice(entry.line)
@@ -84,7 +118,7 @@ async function save() {
     const latest = await $api(`/api/v1/subscriptions/${subscription.id}`, { schema: SubscriptionSchema })
     if (token !== owner || !can('subscriptions.manage')) return
     if (fingerprint() !== baseline || !moduleSubscriptionCurrent(subscription, latest)) { stale.value = true; return }
-    const body = SubscriptionSetLinesSchema.parse({ reason: reason.value.trim(), lines: moduleDraftLines(subscription.lines, changes.value) })
+    const body = SubscriptionSetLinesSchema.parse({ reason: reason.value.trim(), lines: modulePricingDraft(subscription.lines, entries.value, plans.value, changes.value, prices.value, subscription.currency) })
     const saved = await mutation.mutateAsync({ id: subscription.id, action: 'lines', body })
     if (token !== owner || !can('subscriptions.manage') || props.subscription.id !== subscription.id || props.subscription.customer.id !== subscription.customer.id || saved.id !== subscription.id || saved.customer.id !== subscription.customer.id) return
     close()
@@ -100,13 +134,16 @@ async function save() {
     <div class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <SharedStatusBadge :label="t(`platformCenterModules.status.${subscription.status}`)" :tone="subscription.status === 'active' ? 'success' : 'neutral'" />
-        <UButton v-if="!editing" type="button" color="neutral" variant="outline" :disabled="!hydrated || !!readOnly" :label="t('platformCenterModules.edit')" @click="start" />
+        <UButton v-if="!editing" type="button" color="neutral" variant="outline" :disabled="!hydrated || !!readOnly || !pricingAvailable || pricingInvalid" :label="t('platformCenterModules.edit')" @click="start" />
       </div>
-      <UAlert v-if="readOnly" color="neutral" variant="subtle" :title="t('platformCenterModules.readOnly')" :description="t(`platformCenterModules.blocked.${readOnly}`)" />
+      <UAlert v-if="readOnly && !awaitingState" color="neutral" variant="subtle" :title="t('platformCenterModules.readOnly')" :description="t(`platformCenterModules.blocked.${readOnly}`)" />
       <UAlert v-if="stale" color="warning" variant="subtle" :title="t('platformCenterModules.stale')" />
+      <UAlert v-if="productsRead.isError.value || pricingInvalid" color="warning" variant="subtle" :title="t('platformCenterModules.pricingUnavailable')"><template #actions><UButton :label="t('platformCenterModules.retryPricing')" :disabled="!hydrated || busy" @click="productsRead.refetch()" /></template></UAlert>
+      <p v-if="productsRead.isFetching.value" role="status" class="text-sm text-muted">{{ t('platformCenterModules.pricingLoading') }}</p>
       <p v-if="!can('settings.company.read') || registryRead.isError.value" class="text-xs text-muted">{{ t('platformCenterModules.registryUnavailable') }}</p>
-      <CustomerModuleLine v-for="entry in entries" :key="`${subscription.id}:${entry.line.id}`" :line="entry.line" :application="entry.application" :delivered="matchingState?.applied?.features ?? null" :registry="registry" :selection="changes.get(entry.line.id)" :editing="editing" :disabled="!hydrated || busy || stale || !!readOnly" @change="keys => choose(entry.line.id, keys)" />
+      <div v-show="!awaitingState" class="space-y-4"><CustomerModuleLine v-for="entry in visibleEntries" :key="`${subscription.id}:${entry.line.id}`" :line="entry.line" :application="entry.application" :delivered="matchingState?.applied?.features ?? null" :registry="registry" :selection="changes.get(entry.line.id)" :pricing="plans.get(entry.line.id)" :prices="prices" :currency="subscription.currency" :editing="editing" :disabled="!hydrated || busy || stale || !!readOnly || !pricingAvailable || pricingInvalid" @change="keys => choose(entry.line.id, keys)" @price="price" /></div>
       <SharedEmptyState v-if="!entries.length" :title="t('platformCenterModules.noLines')" />
+      <dl v-if="plans.size" class="flex flex-wrap gap-6 text-sm"><div><dt class="text-muted">{{ t('platformCenterModules.confirmedTotal') }}</dt><dd class="mt-1 font-semibold"><bdi>{{ money(subscription.amount) }}</bdi></dd></div><div v-if="editing"><dt class="text-muted">{{ t('platformCenterModules.draftTotal') }}</dt><dd class="mt-1 font-semibold"><bdi v-if="preview.valid">{{ money(preview.amount) }}</bdi><span v-else>{{ t('platformCenterModules.invalidPrice') }}</span></dd></div></dl>
       <div v-if="editing" class="space-y-3">
         <UFormField :label="t('platformCenterModules.reason')" required>
           <UTextarea v-model="reason" class="w-full" :rows="2" :maxlength="SUBSCRIPTION_REASON_MAX" :disabled="!hydrated || busy || stale || !!readOnly" />

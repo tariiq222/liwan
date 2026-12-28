@@ -2,6 +2,7 @@
   "platformCenterCustomers": {
     "title": "العملاء",
     "record": "ملف العميل",
+    "deliveryPending": "جارٍ التحقق من تطبيق إعدادات الاشتراك على المساحة…",
     "name": "الاسم",
     "email": "البريد الإلكتروني",
     "phone": "الهاتف",
@@ -65,6 +66,7 @@
     "amount": "المبلغ",
     "remaining": "المتبقي",
     "draft": "مسودة",
+    "draftNumber": "مسودة #{id}",
     "loaded": "لا توجد سجلات | تم تحميل سجل واحد | تم تحميل سجلين | تم تحميل {count} سجلات | تم تحميل {count} سجلًا | تم تحميل {count} سجل",
     "invoiceStates": {
       "not_paid": "غير مدفوعة",

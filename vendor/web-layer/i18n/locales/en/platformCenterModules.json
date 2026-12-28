@@ -2,8 +2,16 @@
   "platformCenterModules": {
     "title": "Subscription and modules",
     "hint": "Module access changes immediately. Prices change from the next invoice. Chosen modules and delivered access are shown separately.",
-    "edit": "Edit modules",
-    "save": "Save modules",
+    "edit": "Edit modules and prices",
+    "save": "Save modules and prices",
+    "basePrice": "Base price before tax ({currency})",
+    "optionPrice": "{name} price before tax ({currency})",
+    "confirmedTotal": "Confirmed cycle total before tax",
+    "draftTotal": "Draft cycle total before tax",
+    "invalidPrice": "Enter a non-negative amount with the currency's decimal precision. Zero is allowed.",
+    "pricingUnavailable": "Module price products are unavailable, incomplete or inconsistent. Existing agreed lines are preserved.",
+    "pricingLoading": "Loading module price products…",
+    "retryPricing": "Reload price products",
     "reason": "Reason for the change",
     "readOnly": "Module changes are unavailable",
     "blocked": {

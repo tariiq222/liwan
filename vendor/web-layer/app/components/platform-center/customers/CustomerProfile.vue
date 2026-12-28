@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { CustomerSchema, SubscriptionListSchema, SubscriptionSchema, type FinanceInvoice, type Subscription } from '@liwan/contracts'
 import { platformSubscriptionStateSchema, type PlatformSubscriptionState } from '@liwan/commercial-contracts/platform/read'
 import { formatLiwanDate } from '@liwan/ui/app/composables/calendarDate'
@@ -7,15 +7,19 @@ import CustomerInvoices from './CustomerInvoices.vue'
 import CustomerJourney from './CustomerJourney.vue'
 import CustomerModules from './CustomerModules.vue'
 import CustomerOwner from './CustomerOwner.vue'
-import { profileMetrics, profileSourceStatus } from './profile'
-import { profileAuthorizationError, profileReadBatches, profileReadPages, type ProfileSource } from './profileData'
+import { profileDeliveryConfirmed, profileMetrics, profileSourceStatus } from './profile'
+import { profileAuthorizationError, profileAwaitDelivery, profileInvoiceCatchup, profileInvoiceQueryKey, profileReadBatches, profileReadPages, type ProfileSource } from './profileData'
 
 const props = defineProps<{ customerId: number; backTo: string }>()
 const { t } = useI18n()
 const { can } = useAccess()
+const { me } = useMe()
 const { $api } = useApi()
+const queryClient = useQueryClient()
 const requestFetch = useRequestFetch()
 const hydrated = useHydrated()
+const lifetime = new AbortController()
+onBeforeUnmount(() => lifetime.abort())
 const customerQuery = useQuery({
   queryKey: ['platform-center', 'customer-profile', props.customerId],
   queryFn: async ({ signal }) => {
@@ -54,17 +58,23 @@ const subscriptionsComplete = computed(() => subscriptionsAllowed.value && !subs
 const subscriptionRead = computed(() => profileSourceStatus(subscriptionsEnabled.value, subscriptionQuery.status.value, subscriptionQuery.data.value?.complete))
 const stateEnabled = computed(() => stateAllowed.value && subscriptionsAllowed.value && subscriptions.value.length > 0)
 const stateQuery = useQuery({
-  queryKey: computed(() => ['platform-center', 'customer-subscription-states', props.customerId, stateAllowed.value, subscriptions.value.map(row => [row.id, row.revision])]),
+  queryKey: computed(() => ['platform-center', 'customer-subscription-states', props.customerId, stateAllowed.value, subscriptions.value.map(row => [row.id, row.revision, row.lines])]),
   enabled: stateEnabled,
-  queryFn: async ({ signal }) => {
+  retry: false,
+  queryFn: async ({ signal: querySignal }) => {
+    const signal = AbortSignal.any([querySignal, lifetime.signal])
+    const identity = JSON.stringify([me.value?.id, me.value?.company.id, props.customerId])
     const results = await profileReadBatches(subscriptions.value, async subscription => {
-      const state = platformSubscriptionStateSchema.parse(await requestFetch(`/api/platform-center/subscriptions/${subscription.id}/state`, { signal }))
-      if (state.subscription_id !== subscription.id || state.revision !== subscription.revision) throw new Error(t('platformCenterCustomers.sourceMismatch'))
-      return state
+      const captured = JSON.stringify(subscription)
+      return profileAwaitDelivery(async () => {
+        const state = platformSubscriptionStateSchema.parse(await requestFetch(`/api/platform-center/subscriptions/${subscription.id}/state`, { signal, timeout: 4000 }))
+        if (state.subscription_id !== subscription.id) throw new Error(t('platformCenterCustomers.sourceMismatch'))
+        return state
+      }, state => profileDeliveryConfirmed(subscription, state), signal, () => stateEnabled.value && identity === JSON.stringify([me.value?.id, me.value?.company.id, props.customerId]) && subscriptions.value.some(row => row.id === subscription.id && JSON.stringify(row) === captured))
     })
     const refused = results.find(result => result.status === 'rejected' && profileAuthorizationError(result.reason))
     if (refused?.status === 'rejected') throw refused.reason
-    return { items: results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []), complete: results.every(result => result.status === 'fulfilled') }
+    return { items: results.flatMap(result => result.status === 'fulfilled' && subscriptions.value.some(row => row.id === result.value.state.subscription_id && row.revision === result.value.state.revision) ? [result.value.state] : []), complete: results.every(result => result.status === 'fulfilled' && result.value.confirmed) }
   },
 })
 const states = computed<PlatformSubscriptionState[]>(() => stateAllowed.value && subscriptionsAllowed.value && !stateQuery.error.value ? stateQuery.data.value?.items ?? [] : [])
@@ -86,7 +96,22 @@ const since = computed(() => customer.value && 'created_at' in customer.value &&
 const workspaceAddresses = computed(() => [...new Set(states.value.map(state => state.workspace?.host).filter((host): host is string => Boolean(host)))])
 const title = computed(() => customer.value ? customer.value.erased ? t('platformCenterCustomers.erased') : customer.value.name : t('platformCenterCustomers.record'))
 function stateFor(subscription: Subscription) { return states.value.find(state => state.subscription_id === subscription.id && state.revision === subscription.revision) ?? null }
-async function refreshSubscriptions() { await subscriptionQuery.refetch(); await stateQuery.refetch() }
+async function refreshSubscriptions() { await subscriptionQuery.refetch(); return stateQuery.refetch() }
+let invoiceCatchup: AbortController | null = null
+watch(() => JSON.stringify([me.value?.id, me.value?.company.id, props.customerId, can('finance.invoices.read')]), () => invoiceCatchup?.abort())
+async function savedSubscription() {
+  invoiceCatchup?.abort()
+  const catchup = new AbortController()
+  invoiceCatchup = catchup
+  const signal = AbortSignal.any([lifetime.signal, catchup.signal])
+  const identity = JSON.stringify([me.value?.id, me.value?.company.id, props.customerId])
+  const queryKey = profileInvoiceQueryKey(props.customerId)
+  const current = () => !signal.aborted && can('finance.invoices.read') && Boolean(customer.value) && identity === JSON.stringify([me.value?.id, me.value?.company.id, props.customerId])
+  const refreshInvoices = () => queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }, { throwOnError: true })
+  void profileInvoiceCatchup(refreshInvoices, current, signal)
+  const result = await refreshSubscriptions()
+  if (result.data?.complete && !result.error) await profileInvoiceCatchup(refreshInvoices, current, signal, undefined, [0])
+}
 </script>
 
 <template>
@@ -115,11 +140,12 @@ async function refreshSubscriptions() { await subscriptionQuery.refetch(); await
       <SharedRecordSection v-if="subscriptionsAllowed" :title="t('platformCenterCustomers.subscriptions')">
         <SharedPageState :loading="subscriptionRead.loading" :error="subscriptionQuery.error.value" :empty="subscriptionsComplete && !subscriptions.length" :empty-text="t('platformCenterCustomers.noSubscriptions')" @retry="subscriptionQuery.refetch()">
           <div class="space-y-4">
+            <UAlert v-if="stateQuery.isFetching.value" color="info" variant="soft" :title="t('platformCenterCustomers.deliveryPending')" />
             <UAlert v-if="sourcesPartial" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" :description="t('platformCenterCustomers.partialDescription')"><template #actions><UButton color="neutral" variant="outline" :label="t('platformCenterCustomers.refresh')" :loading="subscriptionQuery.isFetching.value || stateQuery.isFetching.value" :disabled="!hydrated" @click="refreshSubscriptions" /></template></UAlert>
             <div v-for="subscription in subscriptions" :key="subscription.id" class="space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-semibold text-highlighted"><bdi>{{ subscription.reference }}</bdi></h3></div>
-              <SharedPropertiesPanel :title="t('platformCenterCustomers.subscriptionDetails')"><SharedPropertyRow :label="t('platformCenterCustomers.cycle')" :value="t(`platformCenterCustomers.cycles.${subscription.cycle}`)" /><SharedPropertyRow :label="t('platformCenterCustomers.workspace')"><bdi class="break-all">{{ subscription.workspace_url ?? unknown }}</bdi></SharedPropertyRow><SharedPropertyRow :label="t('platformCenterCustomers.renewal')" :value="subscription.renewal_date ? formatLiwanDate(subscription.renewal_date) : null" /></SharedPropertiesPanel>
-              <CustomerModules :subscription="subscription" :state="stateFor(subscription)" @saved="refreshSubscriptions" />
+              <SharedPropertiesPanel :title="t('platformCenterCustomers.subscriptionDetails')"><SharedPropertyRow :label="t('platformCenterCustomers.cycle')" :value="t(`platformCenterCustomers.cycles.${subscription.cycle}`)" /><SharedPropertyRow :label="t('platformCenterCustomers.workspace')"><bdi class="break-all">{{ subscription.workspace_url ?? stateFor(subscription)?.workspace?.host ?? unknown }}</bdi></SharedPropertyRow><SharedPropertyRow :label="t('platformCenterCustomers.renewal')" :value="subscription.renewal_date ? formatLiwanDate(subscription.renewal_date) : null" /></SharedPropertiesPanel>
+              <CustomerModules :subscription="subscription" :state="stateFor(subscription)" :pending="stateQuery.isFetching.value" @saved="savedSubscription" />
             </div>
           </div>
         </SharedPageState>

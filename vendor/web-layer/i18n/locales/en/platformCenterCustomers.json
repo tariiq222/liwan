@@ -2,6 +2,7 @@
   "platformCenterCustomers": {
     "title": "Customers",
     "record": "Customer profile",
+    "deliveryPending": "Checking that the subscription settings have been applied to the workspace…",
     "name": "Name",
     "email": "Email",
     "phone": "Phone",
@@ -65,6 +66,7 @@
     "amount": "Amount",
     "remaining": "Remaining",
     "draft": "Draft",
+    "draftNumber": "Draft #{id}",
     "loaded": "No records | One record loaded | {count} records loaded",
     "invoiceStates": {
       "not_paid": "Unpaid",

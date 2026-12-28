@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import assert from 'node:assert/strict'
+import { profileDeliveryConfirmed } from '../app/components/platform-center/customers/profile'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { profileFilters, profileId, profileMetrics, profileRecordTo, profileOwnedRows, profileSourceStatus } from '../app/components/platform-center/customers/profile'
 
@@ -32,7 +34,7 @@ describe('customer profile source isolation', () => {
 
 describe('customer metrics', () => {
   const subscriptions = [{ id: 1, status: 'active', charges: [{ due_on: '2026-12-30', invoice_id: null, settlement: null }] }, { id: 2, status: 'ended', charges: [] }]
-  const states = [{ subscription_id: 1, applied: { features: { 'users.limit': 10, 'crm.enabled': true } }, usage: { metrics: { 'users.limit': 3 } }, mapping_available: true, product_lines: [{ application: 'crm' }] }]
+  const states = [{ subscription_id: 1, applied: { features: { 'users.limit': 10, 'crm.enabled': true } }, usage: { metrics: { 'users.limit': 3 } }, mapping_available: true, product_lines: [{ application: 'crm' }], module_catalog: { applications: [{ id: 'crm', modules: [] }] } }]
   it('derives the four metrics from complete, matching sources', () => {
     expect(profileMetrics(subscriptions, states, true, [{ state: 'posted', amount_residual: 15 }, { state: 'draft', amount_residual: 10 }], true)).toEqual({ users: 3, limit: 10, applications: 1, nextInvoice: '2026-12-30', unpaid: 1 })
   })
@@ -49,6 +51,30 @@ describe('customer metrics', () => {
     expect(profileMetrics(subscriptions, [{ ...states[0]!, subscription_id: 99 }], true, [], true).users).toBeUndefined()
     expect(profileMetrics(subscriptions, [{ ...states[0]!, applied: { features: { 'users.limit': null, 'crm.enabled': true } } }], true, [], true).limit).toBeNull()
   })
+  it('uses catalog module parents for application counts without counting duplicate product lines', () => {
+    const state = { ...states[0]!, applied: { features: { 'hr.enabled': true } }, product_lines: [{ application: 'people' }, { application: 'people' }], module_catalog: { applications: [{ id: 'people', modules: [{ key: 'hr.payroll', parent: 'hr.enabled' }] }] } }
+    expect(profileMetrics(subscriptions, [state], true, [], true).applications).toBe(1)
+    expect(profileMetrics(subscriptions, [{ ...state, module_catalog: null }], true, [], true).applications).toBeUndefined()
+  })
+  it('uses the server renewal date only for active renewable subscriptions without unbilled charges', () => {
+    const renewable = { ...subscriptions[0]!, charges: [], renewal_date: '2027-01-30', renewal_stopped: false }
+    expect(profileMetrics([renewable], [], true, [], true).nextInvoice).toBe('2027-01-30')
+    expect(profileMetrics([{ ...renewable, renewal_stopped: true }], [], true, [], true).nextInvoice).toBeNull()
+    expect(profileMetrics([{ ...renewable, status: 'ended' }], [], true, [], true).nextInvoice).toBeNull()
+    expect(profileMetrics([renewable], [], false, [], true).nextInvoice).toBeUndefined()
+  })
+})
+
+it('confirms delivered module choices rather than only the pulled subscription revision', () => {
+  const subscription = { id: 1, revision: 3, status: 'active', lines: [{ product_code: 'HR', quantity: 1, options: ['hr.staff'] }] }
+  const state = { subscription_id: 1, revision: 3, hold: null, source: 'billing_source', mapping_available: true, applied: { applied_at: '2026-12-28T12:00:00Z', features: { 'hr.enabled': true, 'hr.staff': true, 'hr.payroll': false } }, usage: null, product_lines: [{ product_code: 'HR', quantity: 1, kind: 'app', application: 'people' }], module_catalog: { applications: [{ id: 'people', modules: [{ key: 'hr.staff', parent: 'hr.enabled' }, { key: 'hr.payroll', parent: 'hr.enabled' }] }] } }
+  assert.equal(profileDeliveryConfirmed(subscription, state), true)
+  assert.equal(profileDeliveryConfirmed({ ...subscription, lines: [...subscription.lines, { product_code: 'BILLING', quantity: 1, options: ['not.a.module'] }] }, { ...state, product_lines: [...state.product_lines, { product_code: 'BILLING', quantity: 1, kind: null, application: null }] }), true)
+  assert.equal(profileDeliveryConfirmed(subscription, { ...state, revision: 2 }), false)
+  assert.equal(profileDeliveryConfirmed(subscription, { ...state, hold: { reason: 'delivery_in_flight' } }), false)
+  assert.equal(profileDeliveryConfirmed(subscription, { ...state, applied: { ...state.applied, applied_at: null } }), false)
+  assert.equal(profileDeliveryConfirmed(subscription, { ...state, applied: { ...state.applied, features: { ...state.applied.features, 'hr.payroll': true } } }), false)
+  assert.equal(profileDeliveryConfirmed({ ...subscription, lines: [{ ...subscription.lines[0]!, options: [] }] }, state), false)
 })
 
 describe('customer profile source status', () => {
