@@ -15,6 +15,8 @@ POINT_WORDS = {
 }
 POINT_WORD_CHOICES = tuple((key, en) for key, (_ar, en) in POINT_WORDS.items()) + (('custom', 'Custom'),)
 DEFAULT_TIMEZONE = 'Asia/Riyadh'
+# The zones a branch may choose: the system catalogue without its entries that name no customer's clock.
+TIMEZONES = frozenset(available_timezones()) - {'Factory', 'localtime', 'posixrules'}
 # Inclusive (min, max) of every numeric setting of the branch, a service or a priority; the database CHECKs read it.
 INTEGER_RANGES = {
     'recall_limit': (1, 5),
@@ -125,7 +127,7 @@ class LiwanQueueSettings(models.Model):
     @api.constrains('timezone')
     def _check_timezone(self):
         for row in self:
-            if row.timezone and row.timezone not in available_timezones():
+            if row.timezone and row.timezone not in TIMEZONES:
                 raise ValidationError(self.env._('Unknown time zone.'))
 
     @api.model

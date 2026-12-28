@@ -1,9 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from zoneinfo import available_timezones
-
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_queue.models.access_service import SETTINGS_MANAGE
-from odoo.addons.liwan_queue.models.queue_settings import DEFAULTS, INTEGER_RANGES
+from odoo.addons.liwan_queue.models.queue_settings import (
+    DEFAULTS,
+    INTEGER_RANGES,
+    TIMEZONES,
+)
 from odoo.addons.liwan_queue.serializers.payload import (
     parse_choice,
     parse_flag,
@@ -59,7 +61,7 @@ def _parse_value(name, value, model):
     if name in TEXT_FIELDS:
         return parse_text(value, name, required=False)
     if name == 'timezone':
-        if not isinstance(value, str) or value not in available_timezones():
+        if not isinstance(value, str) or value not in TIMEZONES:
             raise ApiError(422, 'invalid', 'unknown time zone', field=name)
         return value
     return parse_choice(value, name, model)
