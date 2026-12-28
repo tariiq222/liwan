@@ -46,6 +46,12 @@ class LiwanQueueHours(models.Model):
         return not rows or any(row.from_minute <= minute < row.to_minute for row in today)
 
     @api.model
-    def _liwan_closed_for_today(self, queue, now=None):
+    def _liwan_closing_minute(self, queue, now=None):
+        """The minute of today at which the hours of QUEUE ended, or None while they have not."""
         _rows, today, minute = self._liwan_day(queue, now)
-        return bool(today) and minute >= max(today.mapped('to_minute'))
+        closing = max(today.mapped('to_minute'), default=None)
+        return closing if closing is not None and minute >= closing else None
+
+    @api.model
+    def _liwan_closed_for_today(self, queue, now=None):
+        return self._liwan_closing_minute(queue, now) is not None

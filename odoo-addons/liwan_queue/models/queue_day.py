@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import logging
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,8 @@ from .notification_types import QUEUE_MODEL
 from .queue_calling import OCCUPYING_STATES
 from .queue_transitions import OPEN_STATES
 
+_logger = logging.getLogger(__name__)
+
 
 class LiwanQueueService(models.AbstractModel):
     """The scheduled work of every branch: the day end, the closing policy and the long-wait bell."""
@@ -20,13 +23,20 @@ class LiwanQueueService(models.AbstractModel):
 
     @api.model
     def _liwan_tick(self, now=None):
-        """Do what is due at NOW (naive UTC, default the current time). A row another request holds waits a run."""
+        """Do what is due at NOW (naive UTC, default the current time). A row another request holds waits a run.
+
+        Each company has its own savepoint: one that fails is logged and rolled back, and the others still run.
+        """
         now = now or fields.Datetime.now()
-        for company in self.env['res.company'].search([]):
+        for company in self.env['res.company'].with_context(active_test=False).search([]):
             service = self.with_company(company)
-            service._liwan_close_day(now)
-            service._liwan_cancel_after_hours(now)
-            service._liwan_warn_long_waits(now)
+            try:
+                with self.env.cr.savepoint():
+                    service._liwan_close_day(now)
+                    service._liwan_cancel_after_hours(now)
+                    service._liwan_warn_long_waits(now)
+            except Exception:
+                _logger.exception('queue tick failed for company %s (id %s)', company.name, company.id)
 
     @api.model
     def _liwan_close_day(self, now):
@@ -43,7 +53,7 @@ class LiwanQueueService(models.AbstractModel):
                 self._liwan_leave(step, 'served')
             else:
                 self._liwan_leave(step, 'cancelled')
-        points = self.env['liwan.queue.point'].search([
+        points = self.env['liwan.queue.point'].with_context(active_test=False).search([
             ('company_id', '=', company.id),
             ('operator_id', '!=', False),
             ('opened_at', '<', self._liwan_branch_moment(today, 0)),
@@ -59,7 +69,7 @@ class LiwanQueueService(models.AbstractModel):
     def _liwan_cancel_after_hours(self, now):
         """Under ``cancel_at_close``, cancel what was still waiting when a service's hours ended today.
 
-        Staff may issue after closing, so a step queued since then stays.
+        Staff may issue, transfer and postpone after closing: a step that entered the service or its line since stays.
         """
         company = self.env.company
         Settings = self.env['liwan.queue.settings']
@@ -70,12 +80,12 @@ class LiwanQueueService(models.AbstractModel):
         waiting = Step.search([('ticket_id.company_id', '=', company.id), ('state', '=', 'waiting')])
         remaining = Step
         for queue in waiting.queue_id:
-            if Hours._liwan_closed_for_today(queue, now):
-                _rows, intervals, _minute = Hours._liwan_day(queue, now)
-                closed_at = self._liwan_branch_moment(
-                    Settings._liwan_today(company, now), max(intervals.mapped('to_minute')),
+            closing = Hours._liwan_closing_minute(queue, now)
+            if closing is not None:
+                closed_at = self._liwan_branch_moment(Settings._liwan_today(company, now), closing)
+                remaining |= waiting.filtered(
+                    lambda step: step.queue_id == queue and max(step.entered_at, step.queued_at) < closed_at,
                 )
-                remaining |= waiting.filtered(lambda step: step.queue_id == queue and step.queued_at < closed_at)
         for step in self._liwan_try_locked(remaining):
             self._liwan_leave(step, 'cancelled')
 

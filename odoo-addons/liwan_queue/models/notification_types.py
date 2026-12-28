@@ -25,10 +25,13 @@ class LiwanQueueNotificationTypes(models.AbstractModel):
 
     @api.model
     def _liwan_notify_visible_domain(self):
-        keys = self.env['liwan.access.service']._liwan_capability_keys(self.env.user)
+        access = self.env['liwan.access.service']
+        managed = self.env.companies.filtered(
+            lambda company: SETTINGS_MANAGE in access._liwan_capability_keys(self.env.user, company=company),
+        )
         queues = (
-            self.env[QUEUE_MODEL].with_context(active_test=False).search([]).ids
-            if SETTINGS_MANAGE in keys else []
+            self.env[QUEUE_MODEL].with_context(active_test=False).search([('company_id', 'in', managed.ids)]).ids
+            if managed else []
         )
         return [
             *super()._liwan_notify_visible_domain(),

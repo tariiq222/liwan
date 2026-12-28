@@ -10,6 +10,8 @@ from .common import LiwanQueueCase
 YESTERDAY, YESTERDAY_LATER = '2026-01-04 07:00:00', '2026-01-04 07:05:00'
 TODAY, BEFORE_CLOSE = '2026-01-05 07:00:00', '2026-01-05 13:55:00'
 AFTER_CLOSE, ISSUED_AFTER_CLOSE, NEXT_TICK = '2026-01-05 14:05:00', '2026-01-05 14:30:00', '2026-01-05 14:35:00'
+# A branch on UTC closing at 12:00: at 09:30 UTC it is past noon in Riyadh but not there.
+UTC_OPEN, UTC_CLOSED = '2026-01-05 09:30:00', '2026-01-05 12:05:00'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -29,11 +31,15 @@ class TestQueueDay(LiwanQueueCase):
         for user, point in ((self.agent, self.point_1), (self.manager, self.point_2)):
             self.service.with_user(user)._liwan_open_point(point.with_user(user))
 
+    def _other_ticket(self):
+        service = self.service.with_company(self.other_company)
+        return service._liwan_issue(self.other_queue, source='reception')
+
     def _monday_hours(self):
         self.env['liwan.queue.hours'].create({'weekday': 0, 'from_minute': 480, 'to_minute': 1020})
 
     def _state(self, ticket):
-        step = ticket.step_ids
+        step = ticket.step_ids[-1:]
         return step.state, step.outcome, step.auto_closed, ticket.state
 
     def test_day_end_cancels_waiting_and_called_and_serves_serving(self):
@@ -70,18 +76,59 @@ class TestQueueDay(LiwanQueueCase):
         self._monday_hours()
         self.settings.closing_policy = 'cancel_at_close'
         with self.at(TODAY):
-            waiting, called = self.issue(), self.issue()
-            self.call(called)
+            waiting, called, moved, postponed = self.issue(), self.issue(), self.issue(), self.issue()
+            self.call(called, self.point_1)
+            self.call(postponed, self.point_2)
         self._tick(BEFORE_CLOSE)
         self.assertEqual(waiting.step_ids.state, 'waiting')
+        # Both join a line after the hours ended; the transfer keeps the time of the step it leaves.
+        with self.at(AFTER_CLOSE):
+            self.service._liwan_transfer(moved.step_ids, self.queue_b)
+            self.service._liwan_postpone(postponed.step_ids)
         self._tick(AFTER_CLOSE)
         self.assertEqual(self._state(waiting), ('left', 'cancelled', False, 'closed'))
         self.assertEqual(self._state(called), ('called', False, False, 'open'))
+        self.assertEqual(self._state(moved), ('waiting', False, False, 'open'))
+        self.assertEqual(self._state(postponed), ('waiting', False, False, 'open'))
         # Staff may still issue after closing: that visitor was not waiting when the hours ended.
         with self.at(ISSUED_AFTER_CLOSE):
             late = self.issue()
         self._tick(NEXT_TICK)
         self.assertEqual(self._state(late), ('waiting', False, False, 'open'))
+
+    def test_each_branch_closes_on_its_own_clock_and_policy(self):
+        self._monday_hours()
+        self.env['liwan.queue.settings'].create({
+            'company_id': self.other_company.id, 'timezone': 'UTC', 'closing_policy': 'cancel_at_close',
+        })
+        self.env['liwan.queue.hours'].create({
+            'company_id': self.other_company.id, 'weekday': 0, 'from_minute': 480, 'to_minute': 720,
+        })
+        with self.at(TODAY):
+            ticket, other = self.issue(), self._other_ticket()
+        self._tick(UTC_OPEN)
+        self.assertEqual(self._state(other), ('waiting', False, False, 'open'))
+        self._tick(UTC_CLOSED)
+        self.assertEqual(self._state(other), ('left', 'cancelled', False, 'closed'))
+        self.assertEqual(self._state(ticket), ('waiting', False, False, 'open'))
+
+    def test_a_failing_branch_does_not_stop_the_others(self):
+        with self.at(YESTERDAY):
+            ticket, other = self.issue(), self._other_ticket()
+        failing = self.env.company
+
+        def on_step_event(_model, step, _event):
+            if step.ticket_id.company_id == failing:
+                message = 'a consumer hook failed'
+                raise ValueError(message)
+
+        self.patch(type(self.env['liwan.queue.links']), '_liwan_on_step_event', on_step_event)
+        with self.assertLogs('odoo.addons.liwan_queue.models.queue_day', 'ERROR') as logs:
+            self._tick(TODAY)
+        self.assertIn(failing.name, logs.output[0])
+        self.env.invalidate_all()
+        self.assertEqual(self._state(ticket), ('waiting', False, False, 'open'))
+        self.assertEqual(self._state(other), ('left', 'cancelled', False, 'closed'))
 
     def test_tick_with_nothing_to_do_writes_nothing(self):
         with self.at(TODAY):
