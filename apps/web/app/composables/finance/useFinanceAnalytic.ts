@@ -13,18 +13,9 @@ import {
   type FinanceAnalyticPlanPatch,
 } from '@liwan/contracts'
 import type { AnalyticAccountParams, AnalyticLineParams } from '@/components/finance/analytic/analyticParams'
+import { financeAnalyticKeys } from '../../modules/finance/queryKeys'
 
 const PLAN_LIMIT = 100
-
-export const financeAnalyticKeys = {
-  all: ['finance', 'analytic'] as const,
-  plans: ['finance', 'analytic', 'plans'] as const,
-  plan: (id: number) => ['finance', 'analytic', 'plans', id] as const,
-  costCenterOptions: ['finance', 'analytic', 'cost-center-options'] as const,
-  accounts: (params: AnalyticAccountParams) => ['finance', 'analytic', 'accounts', params] as const,
-  account: (id: number) => ['finance', 'analytic', 'accounts', 'item', id] as const,
-  lines: (params: AnalyticLineParams) => ['finance', 'reports', 'analytic', 'lines', params] as const,
-}
 
 /** Every plan: the settings list, the plan choice of a cost center and the report filter read the same answer. */
 export function useFinanceAnalyticPlans(enabled: MaybeRefOrGetter<boolean> = true) {
