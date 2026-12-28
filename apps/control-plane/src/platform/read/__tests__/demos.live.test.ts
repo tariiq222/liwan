@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { PLATFORM_READ_PAGE_SIZE, platformDemoListSchema } from '@liwan/commercial-contracts/platform/read'
 import { migrate } from '../../../db.js'
@@ -17,7 +17,8 @@ type Session = { state?: 'provisioning' | 'active' | 'dropping' | 'dropped' | 'f
 describe.skipIf(!url)('platform read: demos (live PostgreSQL)', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
   beforeAll(async () => { await migrate(pool) })
-  beforeEach(async () => { await resetDemo(pool) })
+  beforeEach(async () => { await resetDemo(pool); vi.stubEnv('LIWAN_DEMO_ENABLED', 'false') })
+  afterEach(() => { vi.unstubAllEnvs() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
   /** One demo row in the given state, and everything of its request that the list must not return. */
@@ -42,7 +43,7 @@ describe.skipIf(!url)('platform read: demos (live PostgreSQL)', () => {
     const actor = await grantedActor(pool)
     const answer = await askAs(pool, actor, LIST)
     expect(answer.status).toBe(200)
-    expect(platformDemoListSchema.parse(answer.data)).toEqual({ items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE })
+    expect(platformDemoListSchema.parse(answer.data)).toEqual({ items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, capacity: { used: 0, limit: null } })
     expect((await auditRows(pool, actor)).map(row => [row.route, row.result, row.status])).toEqual([['demos.list', 'authorized', null], ['demos.list', 'succeeded', 200]])
   })
 
@@ -61,7 +62,7 @@ describe.skipIf(!url)('platform read: demos (live PostgreSQL)', () => {
         item(provisioning.slug, 'provisioning', 500, 0, null), item(active.slug, 'active', 400, 2, 11), item(dropping.slug, 'dropping', 300, 0, 12),
         item(dropped.slug, 'dropped', 200, 0, 13), item(failed.slug, 'failed', 100, 0, 14),
       ],
-      total: 5, page: 1, page_size: PLATFORM_READ_PAGE_SIZE,
+      total: 5, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, capacity: { used: 4, limit: null },
     })
     expectNoMarker(answer.data, [provisioning, active, dropping, dropped, failed].flatMap(demo => demo.secrets))
   })
@@ -75,6 +76,17 @@ describe.skipIf(!url)('platform read: demos (live PostgreSQL)', () => {
     expect([...first.items, ...second.items].map(demo => demo.slug)).toEqual([...slugs].reverse())
     expect([first.items.length, second.items.length, third.items.length]).toEqual([PLATFORM_READ_PAGE_SIZE, 1, 0])
     expect([first.total, second.total, third.total]).toEqual([slugs.length, slugs.length, slugs.length])
+    expect([first.capacity, second.capacity, third.capacity]).toEqual(Array(3).fill({ used: PLATFORM_READ_PAGE_SIZE + 1, limit: null }))
+  })
+
+  it('reports the configured allocation limit and counts pending cleanup until the database is dropped', async () => {
+    for (const [name, value] of Object.entries({ LIWAN_DEMO_ENABLED: 'true', LIWAN_TENANCY_MODE: 'shared', LIWAN_SHARED_RUNTIME_CONFIG: '/scratch/runtime.json',
+      LIWAN_DEMO_SECRET: 'synthetic-demo-secret-'.repeat(2), LIWAN_DEMO_CRM_URL: 'https://crm.example.test', LIWAN_DEMO_CRM_KEY: `liwan_sk_${'a'.repeat(43)}`, LIWAN_DEMO_MAX_CONCURRENT: '17' })) vi.stubEnv(name, value)
+    await insertDemo({ state: 'dropping' })
+    await insertDemo({ state: 'failed' })
+    await insertDemo({ state: 'dropped' })
+    const answer = await askAs(pool, await grantedActor(pool), LIST)
+    expect(platformDemoListSchema.parse(answer.data).capacity).toEqual({ used: 2, limit: 17 })
   })
 
   it('still lists a demo whose request was purged, with its lead', async () => {

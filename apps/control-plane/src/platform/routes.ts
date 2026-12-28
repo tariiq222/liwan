@@ -6,6 +6,7 @@ import { withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { latestTenantDeletionRequest } from '../commercial/tenant-deletion-read.js'
 import { ADMIN_CONTACT_ROUTES } from './admin-contact.js'
 import { AI_PROVIDER_ROUTES } from './ai-provider.js'
+import { DEMO_ACTION_ROUTES } from './demo-actions.js'
 import { DELETION_STATE_ROUTES } from './deletion-state.js'
 import { OPERATION_ACTION_ROUTES } from './operation-actions.js'
 import { OPERATIONS_SWITCH_ROUTES } from './operations-switch.js'
@@ -47,5 +48,5 @@ const withdrawDeletionRoute: PlatformRoute<z.infer<typeof platformDeletionWithdr
 
 /** The one place platform routes are mounted. */
 export const PLATFORM_ROUTES: readonly PlatformRoute[] = [
-  withdrawDeletionRoute, ...DELETION_STATE_ROUTES, ...OPERATION_ACTION_ROUTES, ...OPERATIONS_SWITCH_ROUTES, ...WORKSPACE_SUSPENSION_ROUTES, ...WORKSPACE_BACKUP_ROUTES, ...ADMIN_CONTACT_ROUTES, ...AI_PROVIDER_ROUTES, ...READ_ROUTES,
+  withdrawDeletionRoute, ...DEMO_ACTION_ROUTES, ...DELETION_STATE_ROUTES, ...OPERATION_ACTION_ROUTES, ...OPERATIONS_SWITCH_ROUTES, ...WORKSPACE_SUSPENSION_ROUTES, ...WORKSPACE_BACKUP_ROUTES, ...ADMIN_CONTACT_ROUTES, ...AI_PROVIDER_ROUTES, ...READ_ROUTES,
 ]
