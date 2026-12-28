@@ -1,13 +1,63 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
+from .entitlement_service import OPERATOR_CONTEXT
 from .res_users import GRANT, INVITEE_CONTEXT, INVITEE_TOKEN
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 
 class LiwanPlatformAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
+
+    @api.model
+    def _liwan_support_access(self):
+        state = super()._liwan_support_access()
+        profile = self.env['liwan.entitlement.service']._liwan_profile()
+        return {
+            **state, 'support_access_enabled': profile.support_access_enabled,
+            'version': f"{state['version']}-t{profile.id}-v{profile.policy_revision}",
+        }
+
+    @api.model
+    def _liwan_set_support_access(self, expected_version, enabled, approval_settings):
+        """The customer's tenant-wide switch; the vendor cannot grant itself access, even elevated.
+
+        Lock both existing policy owners and compare their revisions before changing either. The profile's
+        revision also detects an operator change between loading and saving the settings card.
+        """
+        self._liwan_require_account_administrator()
+        for name, value in (('support_access_enabled', enabled), ('approval_settings', approval_settings)):
+            if not isinstance(value, bool):
+                code = 'invalid'
+                raise LiwanAccessRule(code, field=name)
+        profile = self.env['liwan.entitlement.service']._liwan_profile()
+        root = profile.root_company_id.with_env(self.env)
+        if self._liwan_policy_company() != root or any(
+            not self._liwan_has_capability(self.env.user, capability, company=root)
+            for capability in ('access.users.assign_roles', 'settings.company.manage')
+        ):
+            code = 'forbidden'
+            raise AccessError(code)
+        self._liwan_lock_company(root)
+        profile = profile._liwan_lock()
+        self.env.invalidate_all()
+        current = self._liwan_support_access()['version']
+        if not isinstance(expected_version, str) or expected_version != current:
+            code = 'conflict'
+            raise LiwanAccessRule(
+                code, 'support access was changed', status=409, details={'current_version': current},
+            )
+        # Keep the approval policy's own authorization, audit and version writer in its owning layer.
+        self._liwan_set_support_approval_settings(self._liwan_access_policy_version(), approval_settings)
+        before = profile.support_access_enabled
+        if before != enabled:
+            profile.with_context(**{OPERATOR_CONTEXT: True}).write({'support_access_enabled': enabled})
+            self.env['liwan.access.audit']._liwan_log(
+                'access.policy_changed', root,
+                before={'support_access_enabled': before}, after={'support_access_enabled': enabled},
+            )
+        return self._liwan_support_access()
 
     @api.model
     def _liwan_support_access_closed(self, user):

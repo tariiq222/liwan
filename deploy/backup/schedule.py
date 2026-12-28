@@ -13,6 +13,7 @@ import json
 import math
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING
 from deploy import alerts
 from deploy.backup import cli, daily, reports, runs
 from deploy.backup.capture import RPO_SECONDS
+from deploy.backup.dump import MAINTENANCE_DATABASE, PG_USER_RE, validate_existing_file
 from deploy.backup.errors import (
     BackupBusyError, BackupError, BackupFormatError, CaptureLimitError, ObjectStorageUnsupportedError, StageCeilingError,
     StageStalledError, StorageInsufficientError, require,
@@ -40,6 +42,9 @@ EXIT_FAILED = 1
 CONTROL_CAPTURE_DEADLINE_SECONDS = 1200
 DAILY_CAPTURE_HOUR_UTC = daily.DAILY_CAPTURE_HOUR_UTC
 WAITING_CHECK_SECONDS = 60
+POSTGRES_READY_SECONDS = 60
+POSTGRES_POLL_SECONDS = 1
+POSTGRES_PROBE_SECONDS = 2
 REFUSAL_WORDS = frozenset(error.CODE for error in (
     BackupFormatError, CaptureLimitError, ObjectStorageUnsupportedError, StageCeilingError, StageStalledError,
     StorageInsufficientError,
@@ -68,6 +73,7 @@ REASON_INTERRUPTED = 'capture interrupted by a stop of the run'
 REASON_WAITING = 'still waiting for its capture'
 REASON_DAILY_FAILED = 'UTC daily capture remains failed'
 REASON_REPORT = 'scheduled evidence report could not be published'
+REASON_POSTGRES = 'local PostgreSQL did not become ready before capture'
 OUTCOME_UNKNOWN = 'unknown'
 
 Invoke = Callable[[list[str]], tuple[int, str]]
@@ -152,6 +158,43 @@ def invoke_cli(argv: list[str]) -> tuple[int, str]:
     stdout = io.StringIO()
     code = cli.main(argv, stdout=stdout)
     return code, stdout.getvalue()
+
+
+def wait_for_postgres(config: ScheduleConfig, stopped: threading.Event, expired: Callable[[], bool], clock: Clock) -> bool:
+    """Wait once for a configured local listener, never retry a capture or authenticate it.
+
+    pg_isready distinguishes a starting/refusing listener (1) and no response (2)
+    from an invalid probe (3). Acceptance does not prove credentials, schema or
+    storage: those still belong to the one normal capture. Unspecified, remote
+    or service-redirected libpq connections retain their existing behavior.
+    """
+    if config.pg_host not in ('127.0.0.1', '::1') or any(os.environ.get(key) for key in ('PGHOSTADDR', 'PGSERVICE')):
+        return True
+    ready = validate_existing_file(config.pg_dump.parent / 'pg_isready', what='pg_isready')
+    require(config.pg_port is None or config.pg_port.isdigit(), 'pg port must be numeric')
+    require(config.pg_user is None or bool(PG_USER_RE.fullmatch(config.pg_user)), 'pg user contains unsupported characters')
+    argv = [str(ready), '-q', '-t', '1', '-d', MAINTENANCE_DATABASE, '-h', config.pg_host]
+    for flag, value in (('-p', config.pg_port), ('-U', config.pg_user)):
+        if value:
+            argv += [flag, value]
+    deadline = clock() + POSTGRES_READY_SECONDS
+    while not expired():
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        try:
+            result = subprocess.run(argv, check=False, capture_output=True, text=True,
+                                    timeout=min(POSTGRES_PROBE_SECONDS, remaining))
+        except (OSError, subprocess.TimeoutExpired):
+            return False  # an unknown probe failure is not evidence of database startup
+        if result.returncode == 0:
+            return clock() <= deadline and not expired()
+        if result.returncode not in (1, 2):
+            return False
+        remaining = deadline - clock()
+        if remaining > 0:
+            stopped.wait(min(POSTGRES_POLL_SECONDS, remaining))
+    return False
 
 
 def send_alert(argv: list[str]) -> int:
@@ -574,6 +617,14 @@ def run(
             age = read_age(config, source, invoke, clock)
             with waiting_lock:
                 pending[source] = age
+        if not expired() and invoke is invoke_cli and any(not age.retired for age in pending.values()):
+            try:
+                ready = wait_for_postgres(config, stopped, expired, clock)
+            except BackupError:
+                ready = False
+            if not ready:
+                fail(CONTROL_PLANE_SOURCE if control_mode else RUNS_TARGET, REASON_POSTGRES)
+                return EXIT_FAILED
         if not expired():
             def order(source: str) -> tuple[bool, float]:
                 prior_age = pending[source].age

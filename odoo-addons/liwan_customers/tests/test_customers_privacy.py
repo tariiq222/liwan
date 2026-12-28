@@ -407,7 +407,7 @@ class TestCustomersPrivacy(CustomersCase):
 
     def test_files_attached_to_the_customer_and_its_contacts_are_deleted_and_the_storage_follows(self):
         customer_id, child_id, _bank, _key = self.make_customer()
-        profile = self.env.ref('liwan_platform.tenant_profile')
+        service = self.env['liwan.entitlement.service']
         other = self.env['res.partner'].create({'name': 'Unrelated'})
         Attachment = self.env['ir.attachment']
         names = ('Acme Trading contract.txt', 'Layla Contact id.txt')
@@ -417,14 +417,14 @@ class TestCustomersPrivacy(CustomersCase):
         ])
         kept = Attachment.create({'name': 'Unrelated.txt', 'res_model': 'res.partner', 'res_id': other.id, 'raw': b'c' * 100})
         self.env.flush_all()
-        used = profile.storage_used_bytes
+        used = service._liwan_storage_used()
         body = self.preview(customer_id).json()
         self.assertGreaterEqual({item['key']: item['count'] for item in body['items']}['attachments'], 2)
         self.assertEqual(self.erase(customer_id, body['token'], 'Acme Trading').status_code, 200)
         self.env.invalidate_all()
         self.assertFalse(mine.exists())
         self.assertTrue(kept.exists())
-        self.assertLessEqual(profile.storage_used_bytes, used - 4096 - 2048)
+        self.assertLessEqual(service._liwan_storage_used(), used - 4096 - 2048)
 
     # ---- incomplete reach, not covered, reason ----
 

@@ -8,7 +8,6 @@ from odoo.addons.liwan_subscriptions.serializers.parsing import (
     refuse_unknown,
     require,
 )
-from odoo.addons.liwan_subscriptions.serializers.subscription import day
 
 TERMS_KEYS = ('cycle', 'founding_ends_on', 'admin_name', 'admin_login')
 
@@ -29,8 +28,7 @@ def _dump_terms(order):
     if not order.liwan_subscription_cycle:
         return None
     return {
-        'cycle': order.liwan_subscription_cycle,
-        'founding_ends_on': day(order.liwan_founding_ends_on),
+        **order._liwan_public_subscription_terms(),
         'admin_name': order.liwan_subscription_admin_name or None,
         'admin_login': order.liwan_subscription_admin_login or None,
         'workspace_slug': order.liwan_subscription_workspace_slug or None,
@@ -57,8 +55,7 @@ def dump_contract(order):
     money = order.currency_id.round
     return {
         'order': {'id': order.id, 'number': order.name, 'state': STATE_WIRE[order.state]},
-        'cycle': order.liwan_subscription_cycle,
-        'founding_ends_on': day(order.liwan_founding_ends_on),
+        **order._liwan_public_subscription_terms(),
         'currency': order.currency_id.name,
         'amount_total': money(order.amount_total),
         'prepaid': money(order._liwan_received()),

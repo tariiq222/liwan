@@ -18,11 +18,23 @@ export default defineNuxtConfig({
   ignore: ['**/__tests__/**'],
   compatibilityDate: '2025-07-15',
   hooks: {
+    'build:manifest'(manifest) {
+      // Keep the current route's preload graph; dynamic imports load on demand.
+      for (const resource of Object.values(manifest)) resource.prefetch = false
+    },
     ready(nuxt) {
       // Vue includes serverPrefetch registration in its useId boundary tree.
       // Removing these registrations only on the client breaks field/menu IDs.
       const client = nuxt.options.optimization.treeShake.composables.client
       client.vue = (client.vue ?? []).filter(name => name !== 'onServerPrefetch')
+    },
+  },
+  experimental: {
+    defaults: {
+      nuxtLink: {
+        prefetch: true,
+        prefetchOn: { visibility: false, interaction: true },
+      },
     },
   },
   devtools: { enabled: process.env.NODE_ENV === 'development' && process.env.NUXT_DEVTOOLS_ENABLED === 'true' },
