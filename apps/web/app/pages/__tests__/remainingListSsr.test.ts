@@ -6,6 +6,7 @@ import * as Vue from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { describe, expect, it, vi } from 'vitest'
 import { formatDateTime } from '../../../../../packages/ui/app/utils/formatDate'
+import { createTaskControlKeys } from '../../components/pmo/tasks/taskControlKeys'
 
 type State = 'rows' | 'empty' | 'error' | 'forbidden'
 const appRoot = resolve(import.meta.dirname, '../..')
@@ -86,7 +87,7 @@ describe('settled lists render before hydration', () => {
   })
   it('task deadline labels wait for the viewer clock while the row remains on the server', async () => {
     const tag = vi.fn(() => ({ text: 'Viewer deadline', tone: null }))
-    const component = (hydrated: boolean) => templateComponent('components/pmo/tasks/TaskTable.vue', { ...bindings('rows', hydrated), deadlineCellView: tag, DEADLINE_TONE_CLASS: { plain: 'text-default' } })
+    const component = (hydrated: boolean) => templateComponent('components/pmo/tasks/TaskTable.vue', { ...bindings('rows', hydrated), controlKeys: createTaskControlKeys(), locale: 'ar', deadlineCellView: tag, DEADLINE_TONE_CLASS: { plain: 'text-default' } })
     const html = await render(component(false))
     expect(html).toContain('Server row')
     expect(html).not.toContain('Viewer deadline')
