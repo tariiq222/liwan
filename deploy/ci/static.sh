@@ -168,7 +168,7 @@ tests() {
     python3 -m pip install --quiet docutils==0.23.1
   fi
   npm -w packages/contracts run build
-  npm test
+  NODE_OPTIONS=--max-old-space-size=4096 npm test
 }
 
 part="${1:-all}"
