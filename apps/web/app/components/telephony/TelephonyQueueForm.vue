@@ -42,13 +42,31 @@ const FORM_FIELDS = new Set([
   'callbackEnabled', 'callbackDelaySeconds', 'callbackPromptId',
   'holdMusic', 'waitTimeAnnouncement', 'positionAnnouncement', 'positionAnnouncementSeconds', 'recording', 'noAnswerDestination',
 ])
+const BASICS_FIELDS = new Set(['name', 'number', 'active'])
+const MEMBERS_FIELDS = new Set(['strategy', 'members'])
+const WAITING_FIELDS = new Set([
+  'maxWaitSeconds', 'maxWaitingCallers', 'noAnswerRetries', 'holdMusic',
+  'waitTimeAnnouncement', 'positionAnnouncement', 'positionAnnouncementSeconds',
+  'callbackEnabled', 'callbackDelaySeconds', 'callbackPromptId',
+])
+const FALLBACK_FIELDS = new Set(['noAnswerDestination', 'recording'])
+
+type TelephonyQueueStep = 'basics' | 'members' | 'waiting' | 'fallback'
 
 const props = defineProps<{
   callbackAvailable?: boolean
   queue?: TelephonyQueue
   backTo: string
+  activeStep?: TelephonyQueueStep
 }>()
-const emit = defineEmits<{ saved: [queue: TelephonyQueue] }>()
+const emit = defineEmits<{
+  saved: [queue: TelephonyQueue]
+  next: []
+  prev: []
+  'error-step': [step: TelephonyQueueStep]
+}>()
+
+const isStepped = computed(() => props.activeStep !== undefined)
 
 const { t } = useI18n()
 const { $api } = useApi()
@@ -178,13 +196,67 @@ const destinationQueues = computed(() => (queuesQuery.data.value?.items ?? [])
   .filter(queue => queue.id !== props.queue?.id && (queue.active || String(queue.id) === form.noAnswer.queueId))
   .map(queue => ({ value: String(queue.id), label: `${queue.number} · ${queue.name}` })))
 
-function validate(): Record<string, string> {
+function stepForServerField(field: string | undefined): TelephonyQueueStep | null {
+  if (!field) return null
+  if (BASICS_FIELDS.has(field)) return 'basics'
+  if (MEMBERS_FIELDS.has(field)) return 'members'
+  if (WAITING_FIELDS.has(field)) return 'waiting'
+  if (FALLBACK_FIELDS.has(field)) return 'fallback'
+  return null
+}
+
+function validateBasics(): Record<string, string> {
   if (!form.name.trim()) return { name: t('telephony.queue.nameRequired') }
   if (!/^\d{2,10}$/.test(form.number.trim())) return { number: t('telephony.queue.numberInvalid') }
+  return {}
+}
+
+function validateWaiting(): Record<string, string> {
   if (form.callbackEnabled && !form.callbackPromptId) return { callbackPromptId: t('telephony.queue.callbackPromptRequired') }
   if (form.callbackEnabled && (form.callbackDelaySeconds < 15 || form.callbackDelaySeconds > 300 || form.callbackDelaySeconds >= form.maxWaitSeconds)) return { callbackDelaySeconds: t('telephony.queue.callbackDelayInvalid') }
+  return {}
+}
+
+function validateFallback(): Record<string, string> {
   if (destinationIncomplete(form.noAnswer)) return { noAnswerDestination: t('telephony.destination.incomplete') }
   return {}
+}
+
+function validate(): Record<string, string> {
+  const basics = validateBasics()
+  if (Object.keys(basics).length) return basics
+  const waiting = validateWaiting()
+  if (Object.keys(waiting).length) return waiting
+  return validateFallback()
+}
+
+function validateStep(target: TelephonyQueueStep): boolean {
+  if (!ready.value) return false
+  if (target === 'basics') {
+    const errors = validateBasics()
+    fieldErrors.value = errors
+    return Object.keys(errors).length === 0
+  }
+  if (target === 'members') return true
+  if (target === 'waiting') {
+    const errors = validateWaiting()
+    fieldErrors.value = errors
+    return Object.keys(errors).length === 0
+  }
+  const fallbackErrors = validateFallback()
+  if (Object.keys(fallbackErrors).length) {
+    fieldErrors.value = fallbackErrors
+    return false
+  }
+  if (!validateStep('basics')) {
+    emit('error-step', 'basics')
+    return false
+  }
+  if (!validateStep('waiting')) {
+    emit('error-step', 'waiting')
+    return false
+  }
+  return true
 }
 
 function buildPayload(): TelephonyQueueWrite {
@@ -213,8 +285,12 @@ function buildPayload(): TelephonyQueueWrite {
 async function submit() {
   if (locked.value) return
   summaryError.value = null
-  fieldErrors.value = validate()
-  if (Object.keys(fieldErrors.value).length) return
+  if (isStepped.value) {
+    if (!validateStep('fallback')) return
+  } else {
+    fieldErrors.value = validate()
+    if (Object.keys(fieldErrors.value).length) return
+  }
 
   submitting.value = true
   try {
@@ -232,6 +308,10 @@ async function submit() {
     if (error instanceof ApiError) {
       summaryError.value = error.message
       if (error.field && FORM_FIELDS.has(error.field)) fieldErrors.value = { [error.field]: error.message }
+      if (isStepped.value) {
+        const targetStep = stepForServerField(error.field)
+        if (targetStep) emit('error-step', targetStep)
+      }
     } else {
       summaryError.value = t('errors.generic')
     }
@@ -239,11 +319,22 @@ async function submit() {
     submitting.value = false
   }
 }
+
+function onFormSubmit() {
+  if (locked.value) return
+  if (isStepped.value && props.activeStep !== 'fallback') {
+    emit('next')
+    return
+  }
+  return submit()
+}
+
+defineExpose({ validateStep, submit, isPending: submitting })
 </script>
 
 <template>
   <SharedPageState :loading="!ready && !loadError" :error="loadError" @retry="retry">
-    <form class="grid gap-(--liwan-gap-card)" novalidate data-testid="telephony-queue-form" @submit.prevent="submit">
+    <form class="grid gap-(--liwan-gap-card)" novalidate data-testid="telephony-queue-form" @submit.prevent="onFormSubmit">
       <SharedUnsavedChanges :dirty="dirty" />
 
       <UAlert
@@ -256,7 +347,8 @@ async function submit() {
         data-testid="telephony-queue-form-error"
       />
 
-      <SharedFormSection panel :title="t('telephony.queue.basicsTitle')">
+      <div v-show="!isStepped || props.activeStep === 'basics'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-queue-step-basics">
+        <SharedFormSection panel :title="t('telephony.queue.basicsTitle')">
         <div class="grid gap-(--liwan-gap-card)">
           <div class="liwan-auto-grid liwan-field-grid">
             <UFormField name="queue-name" :label="t('telephony.queue.name')" required :error="fieldErrors.name">
@@ -270,9 +362,11 @@ async function submit() {
             <USwitch v-model="form.active" :aria-label="t('telephony.queue.active')" :disabled="locked" data-testid="telephony-queue-active" />
           </SharedSettingRow>
         </div>
-      </SharedFormSection>
+        </SharedFormSection>
+      </div>
 
-      <SharedFormSection panel :title="t('telephony.queue.membersTitle')" :description="t('telephony.queue.membersHint')">
+      <div v-show="!isStepped || props.activeStep === 'members'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-queue-step-members">
+        <SharedFormSection panel :title="t('telephony.queue.membersTitle')" :description="t('telephony.queue.membersHint')">
         <div class="grid gap-(--liwan-gap-card)">
           <UFormField name="queue-strategy" :label="t('telephony.queue.strategyLabel')" :error="fieldErrors.strategy">
             <SharedOptionCards
@@ -310,9 +404,11 @@ async function submit() {
             />
           </UFormField>
         </div>
-      </SharedFormSection>
+        </SharedFormSection>
+      </div>
 
-      <SharedFormSection panel :title="t('telephony.queue.waitingTitle')">
+      <div v-show="!isStepped || props.activeStep === 'waiting'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-queue-step-waiting">
+        <SharedFormSection panel :title="t('telephony.queue.waitingTitle')">
         <div class="grid gap-(--liwan-gap-card)">
           <div class="liwan-auto-grid liwan-field-grid">
             <UFormField name="queue-max-wait" :label="t('telephony.queue.maxWaitSeconds')" :help="t('telephony.queue.maxWaitSecondsHint')" :error="fieldErrors.maxWaitSeconds">
@@ -358,9 +454,11 @@ async function submit() {
           <UButton v-if="callbackAvailable" type="button" color="neutral" variant="link" :to="'/settings/apps/telephony/ivr'" :label="t('telephony.queue.callbackManagePrompts')" />
           <UAlert v-if="fieldErrors.callbackEnabled" role="alert" color="error" variant="subtle" :description="fieldErrors.callbackEnabled" />
         </div>
-      </SharedFormSection>
+        </SharedFormSection>
+      </div>
 
-      <SharedFormSection panel :title="t('telephony.queue.noAnswerTitle')" :description="t('telephony.queue.noAnswerHint')">
+      <div v-show="!isStepped || props.activeStep === 'fallback'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-queue-step-fallback">
+        <SharedFormSection panel :title="t('telephony.queue.noAnswerTitle')" :description="t('telephony.queue.noAnswerHint')">
         <TelephonyDestinationField
           v-model="form.noAnswer"
           name="telephony-queue-no-answer"
@@ -385,9 +483,68 @@ async function submit() {
             @update:model-value="form.recording = $event as TelephonyQueueRecording"
           />
         </UFormField>
-      </SharedFormSection>
+        </SharedFormSection>
+      </div>
 
-      <SharedFormActions>
+      <SharedFormActions v-if="isStepped">
+        <div class="flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="props.activeStep === 'basics'"
+            type="button"
+            color="neutral"
+            variant="outline"
+            :to="backTo"
+            :disabled="locked"
+            :label="t('app.cancel')"
+            data-testid="telephony-queue-cancel"
+          />
+          <template v-else>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-arrow-left"
+              :ui="{ leadingIcon: 'rtl:rotate-180' }"
+              :disabled="locked"
+              :label="t('states.previous')"
+              data-testid="telephony-queue-prev"
+              @click="emit('prev')"
+            />
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              :to="backTo"
+              :disabled="locked"
+              :label="t('app.cancel')"
+              data-testid="telephony-queue-cancel"
+            />
+          </template>
+        </div>
+        <div class="ms-auto flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="props.activeStep !== 'fallback'"
+            type="submit"
+            color="primary"
+            trailing-icon="i-lucide-arrow-right"
+            :ui="{ trailingIcon: 'rtl:rotate-180' }"
+            :disabled="locked"
+            :label="t('states.next')"
+            data-testid="telephony-queue-next"
+          />
+          <UButton
+            v-else
+            type="submit"
+            color="primary"
+            icon="i-lucide-check"
+            :disabled="locked"
+            :loading="submitting"
+            :label="queue ? t('app.save') : t('telephony.queue.create')"
+            data-testid="telephony-queue-submit"
+          />
+        </div>
+      </SharedFormActions>
+      <SharedFormActions v-else>
         <div class="ms-auto flex flex-wrap gap-2">
           <UButton type="button" color="neutral" variant="outline" :to="backTo" :disabled="locked" :label="t('app.cancel')" />
           <UButton type="submit" :disabled="locked" :loading="submitting" :label="queue ? t('app.save') : t('telephony.queue.create')" data-testid="telephony-queue-submit" />

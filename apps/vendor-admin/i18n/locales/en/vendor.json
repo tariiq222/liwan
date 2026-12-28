@@ -30,7 +30,9 @@
         "request_id": "The request identifier is invalid.",
         "page": "The selected page is invalid.",
         "admin_name": "Enter an administrator name.",
-        "admin_login": "Enter a valid administrator login."
+        "admin_login": "Enter a valid administrator login.",
+        "plan_revision_id": "Select a plan.",
+        "cadence": "Select a billing cycle."
       }
     },
     "pagination": {
