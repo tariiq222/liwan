@@ -46,6 +46,7 @@ from . import (
     notification_types,
     paid_announcement,
     payment_intent,
+    payment_link,
     payment_reminder,
     payment_statement,
     payment_transaction,
