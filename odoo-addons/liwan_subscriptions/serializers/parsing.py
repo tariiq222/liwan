@@ -70,7 +70,7 @@ def parse_cycle_name(value):
 
 def parse_line(item):
     """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price``, ``free_until`` and ``options``. An
-    ``options`` left out stays out: it keeps what the line has, while ``[]`` clears it."""
+    ``options`` left out stays out: it keeps what the line has. ``null`` is the whole application and ``[]`` the base alone."""
     if not isinstance(item, dict):
         raise ApiError(422, 'invalid', 'a line must be an object', field='lines')
     refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until', 'options'))
@@ -84,7 +84,8 @@ def parse_line(item):
     if item.get('free_until') is not None:
         line['free_until'] = parse_date(item['free_until'], 'lines')
     if 'options' in item:
-        check_options(item['options'])
+        if item['options'] is not None:
+            check_options(item['options'])
         line['options'] = item['options']
     return line
 

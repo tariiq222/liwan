@@ -83,8 +83,7 @@ class TestSubscriptionReads(LiwanSubscriptionsCase):
         self.assertEqual(body['admin'], {'name': 'Sara', 'login': 'sara@rowad.example.sa'})
         self.assertEqual(sorted(line['product_code'] for line in body['lines']), ['APP-CRM', 'APP-HELPDESK'])
         self.assertEqual(set(body['lines'][0]), {
-            'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until', 'options', 'usage_used',
-            'usage_limit',
+            'id', 'product_id', 'product_code', 'product_name', 'quantity', 'unit_price', 'free_until', 'usage_used', 'usage_limit',
         })
         self.assertEqual((body['charges'][0]['invoice_id'], body['charges'][0]['settlement']), (8001, None))
         self.assertEqual(body['refund'], {'allowed': False, 'reason': 'after_founding'})
@@ -212,7 +211,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.refuse_modules()
         before = self.subscription.revision
         for options in (
-            None, 'hr.payroll', {}, 7, ['hr.payroll', 7], [None], [''], [' hr.payroll'], ['hr.payroll '], ['k' * 65],
+            'hr.payroll', '', {}, 0, 7, False, ['hr.payroll', 7], [None], [''], [' hr.payroll'], ['hr.payroll '], ['k' * 65],
             [f'app.option{index}' for index in range(51)], ['hr.payroll', 'hr.payroll'],
             # Well formed, but no extension turned modules on.
             ['hr.payroll'],

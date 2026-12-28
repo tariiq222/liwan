@@ -5,8 +5,10 @@ from odoo.tests import tagged
 from odoo.addons.liwan_subscriptions.serializers.snapshot import dump_snapshot
 from odoo.addons.liwan_subscriptions.serializers.subscription import dump_subscription
 from odoo.addons.liwan_subscriptions.tests.common import (
+    ABSENT,
     SUBSCRIPTIONS,
     SubscriptionEventsCase,
+    line_options,
 )
 
 APPLICATION = 'probe.enabled'
@@ -90,10 +92,10 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
         for options in ([STAFF], [STAFF, PAY]):
             with self.subTest(options=options):
                 subscription = self.make(lines=self.specs(options=options[::-1]))
-                expected = [sorted(options), []]
+                expected = {'APP-CRM': sorted(options), 'APP-HELPDESK': ABSENT}
                 for body in (dump_subscription(subscription), dump_snapshot(subscription), self.events(subscription)[0]['data']):
-                    self.assertEqual([line['options'] for line in body['lines']], expected)
-                self.assertEqual(subscription.line_ids.sorted('id').mapped('options'), expected)
+                    self.assertEqual(line_options(body), expected)
+                self.assertEqual([line.options for line in subscription.line_ids.sorted('id')], [sorted(options), False])
 
     def test_a_lines_update_accepts_registered_modules(self):
         self.set_lines(options=[STAFF])
@@ -113,7 +115,7 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
             'customer_id': self.new_party().id, 'admin_name': 'Sara', 'admin_login': 'sara@rowad.example.sa', 'lines': lines,
         })
         for body in (updated, created):
-            self.assertEqual([line['options'] for line in body['lines']], [[PAY, STAFF], []])
+            self.assertEqual(line_options(body), {'APP-CRM': [PAY, STAFF], 'APP-HELPDESK': ABSENT})
 
     def test_an_unknown_key_is_refused(self):
         self.assert_refused_everywhere([STAFF, UNKNOWN], 'module_unknown', UNKNOWN)

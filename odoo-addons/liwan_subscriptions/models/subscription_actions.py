@@ -26,9 +26,11 @@ PERSONAL_FIELDS = ('admin_name', 'admin_login', 'workspace_slug')
 
 
 def _shown(value):
-    if isinstance(value, list):
-        return ', '.join(value) or '-'
     return '-' if value is False or value is None else value
+
+
+def _shown_options(options):
+    return 'whole application' if options is False else ', '.join(options) or 'base only'
 
 
 def clean_reason(reason):
@@ -67,7 +69,8 @@ class LiwanSubscriptionActions(models.Model):
     @api.model
     def _liwan_line_values(self, specs, partner, company, existing=None):
         """``[(variant, {quantity, unit_price, free_until, options})]`` for the line ``specs``; one line per product, a price
-        left out is the line's current price or the product's price, and options left out are the line's current ones or none."""
+        left out is the line's current price or the product's price. Options left out are the line's current ones, or not chosen
+        on a new line; ``None`` is not chosen."""
         if not specs:
             invalid('lines', 'a subscription has at least one line')
         existing = existing or {}
@@ -81,10 +84,10 @@ class LiwanSubscriptionActions(models.Model):
             price = spec.get('unit_price')
             if price is None:
                 price = current.unit_price if current else self._liwan_price_of(variant, partner, company)
-            options = spec.get('options', current and current.options)
+            options = spec.get('options', current.options if current else None)
             resolved.append((variant, {
                 'quantity': spec['quantity'], 'unit_price': price, 'free_until': spec.get('free_until') or False,
-                'options': sorted_options(options),
+                'options': False if options is None else sorted_options(options),
             }))
         return resolved
 
@@ -364,10 +367,12 @@ class LiwanSubscriptionActions(models.Model):
                     self.env['liwan.subscription.line'].create({'subscription_id': self.id, 'product_id': variant.id, **changes})
                     notes.append(
                         f'{code}: added quantity {changes["quantity"]} price {changes["unit_price"]} '
-                        f'free until {_shown(changes["free_until"])} options {_shown(changes["options"])}',
+                        f'free until {_shown(changes["free_until"])} options {_shown_options(changes["options"])}',
                     )
                 elif changes:
-                    notes.extend(f'{code}: {name} {_shown(line[name])} -> {_shown(value)}' for name, value in changes.items())
+                    for name, value in changes.items():
+                        shown = _shown_options if name == 'options' else _shown
+                        notes.append(f'{code}: {name} {shown(line[name])} -> {shown(value)}')
                     line.write(changes)
             for line in existing.values():
                 notes.append(f'{line.product_id.default_code}: removed')

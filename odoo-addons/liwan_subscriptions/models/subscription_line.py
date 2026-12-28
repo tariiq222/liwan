@@ -14,10 +14,10 @@ OPTIONS_MAX = 50
 
 
 def sorted_options(keys):
-    """``keys`` as a line stores them: in order, and ``[]`` for none. What is not a list of text is left for ``check_options``."""
+    """``keys`` in the order a line stores them. What is not a list of text is left as it is for ``check_options``."""
     if isinstance(keys, list) and all(isinstance(key, str) for key in keys):
         return sorted(keys)
-    return keys or []
+    return keys
 
 
 def check_options(keys):
@@ -33,10 +33,13 @@ def check_options(keys):
 
 
 class OptionKeys(fields.Json):
-    """A sorted list of feature keys. ``fields.Json`` stores an empty list as null; this one keeps it as ``[]``."""
+    """A sorted list of feature keys, or null (read as ``False``) when none was chosen. ``fields.Json`` stores every empty value
+    as null; this one keeps ``[]``, and leaves any other empty value for ``check_options``."""
 
     def convert_to_cache(self, value, record, validate=True):
-        return sorted_options(super().convert_to_cache(value, record, validate))
+        if value is None or value is False:
+            return None
+        return sorted_options(super().convert_to_cache(value, record, validate) or value)
 
 
 class LiwanSubscriptionLine(GatedMixin, models.Model):
@@ -54,8 +57,9 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
     unit_price = fields.Monetary(required=True, default=0.0)
     # The last free day of the line; a line is billed in a charge unless this day is on or after the charge's period end.
     free_until = fields.Date()
-    # The modules chosen for the application of the product, as feature keys such as ``hr.payroll``; ``[]`` is the base alone.
-    options = OptionKeys(required=True, default=list)
+    # The modules chosen for the application of the product, as feature keys such as ``hr.payroll``. Null: no choice was made, and
+    # the line is the whole application with every module added later. ``[]``: the base alone.
+    options = OptionKeys()
     usage_used = fields.Float()
     usage_limit = fields.Float()
 
@@ -67,7 +71,8 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
     @api.constrains('options')
     def _check_options(self):
         for line in self:
-            check_options(line.options)
+            if line.options is not False:
+                check_options(line.options)
 
     def write(self, vals):
         refuse_machine_write(self, vals, MACHINE_LINE_FIELDS)

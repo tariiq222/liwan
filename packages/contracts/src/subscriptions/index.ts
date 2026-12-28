@@ -24,18 +24,21 @@ export const WorkspaceSlugSchema = z.string().trim().toLowerCase().min(3).max(30
 /** A new or changed administrator login. Older rows may hold a login that is not an email, so answers stay plain strings. */
 export const AdminLoginSchema = z.string().trim().pipe(z.email().max(100))
 
-/** The modules chosen for a line's application, as feature keys such as `hr.payroll`; `[]` is the base alone. The server stores them sorted and unique. */
+/**
+ * The modules chosen for a line's application, as feature keys such as `hr.payroll`; `[]` is the base alone. A line without a choice has no
+ * `options` and is the whole application. The server stores the keys sorted and unique.
+ */
 export const SubscriptionLineOptionsSchema = z.array(
   z.string().min(1).max(SUBSCRIPTION_LIMITS.optionKey).refine((key) => key === key.trim()),
 ).max(SUBSCRIPTION_LIMITS.options).refine((keys) => new Set(keys).size === keys.length)
 
-// ---- The snapshot (spec section 7): strict, every key always present ----
+// ---- The snapshot (spec section 7): strict, every key always present except `workspace_slug` and a line's `options` ----
 
 const SnapshotLineSchema = z.object({
   product_code: z.string().min(1),
   quantity: z.number().int().min(1),
   free_until: IsoDay.nullable(),
-  options: SubscriptionLineOptionsSchema,
+  options: SubscriptionLineOptionsSchema.optional(),
 }).strict()
 
 const SnapshotAddressSchema = z.object({
@@ -129,7 +132,7 @@ export const SubscriptionLineSchema = z.object({
   free_until: IsoDay.nullable(),
   usage_used: z.number().min(0),
   usage_limit: z.number().min(0),
-  options: SubscriptionLineOptionsSchema,
+  options: SubscriptionLineOptionsSchema.optional(),
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -249,14 +252,14 @@ const Reason = z.string()
 
 /**
  * A line of a write: price and trial end are optional (the server prices from the product when it is absent).
- * `options` left out keeps what is stored for an existing product and is `[]` (the base alone) for a new line.
+ * `options` left out keeps what is stored for an existing product and is no choice for a new line; `null` is no choice (the whole application).
  */
 export const SubscriptionLineWriteSchema = z.object({
   product_id: Id,
   quantity: z.number().int().min(1).max(SUBSCRIPTION_LIMITS.quantity),
   unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price).nullish(),
   free_until: IsoDay.nullish(),
-  options: SubscriptionLineOptionsSchema.optional(),
+  options: SubscriptionLineOptionsSchema.nullish(),
 }).strict()
 
 export const SubscriptionCreateSchema = z.object({

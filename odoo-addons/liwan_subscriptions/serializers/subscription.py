@@ -23,6 +23,11 @@ def cycle_amount(subscription):
     return subscription.currency_id.round(sum(line.quantity * line.unit_price for line in subscription.line_ids))
 
 
+def dump_options(line):
+    """The ``options`` key of a line, left out when no choice was made: the line is the whole application."""
+    return {} if line.options is False else {'options': line.options}
+
+
 def dump_line(line):
     template = line.product_id.product_tmpl_id
     return {
@@ -33,7 +38,7 @@ def dump_line(line):
         'quantity': line.quantity,
         'unit_price': line.unit_price,
         'free_until': day(line.free_until),
-        'options': line.options,
+        **dump_options(line),
         'usage_used': line.usage_used,
         'usage_limit': line.usage_limit,
     }

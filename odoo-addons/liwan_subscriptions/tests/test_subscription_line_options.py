@@ -5,7 +5,13 @@ from datetime import timedelta
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
-from .common import SUBSCRIPTIONS, SubscriptionEventsCase, shape_problems
+from .common import (
+    ABSENT,
+    SUBSCRIPTIONS,
+    SubscriptionEventsCase,
+    line_options,
+    shape_problems,
+)
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.models.subscription import MACHINE_GROUP
@@ -41,8 +47,8 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
 
     # ---- the storage ----
 
-    def test_a_new_line_has_the_base_alone(self):
-        self.assertEqual((self.crm_line.options, self.stored(self.crm_line)), ([], []))
+    def test_a_new_line_has_no_choice(self):
+        self.assertEqual((self.crm_line.options, self.stored(self.crm_line)), (False, None))
 
     def test_the_options_are_stored_in_order(self):
         self.choose(self.crm_line, [PAYROLL, ATTENDANCE])
@@ -56,18 +62,23 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
             })
         self.assertEqual((line.options, self.stored(line)), ([ATTENDANCE, PAYROLL], [ATTENDANCE, PAYROLL]))
 
-    def test_no_options_are_an_empty_list_and_never_null(self):
-        for empty in ([], None, False):
-            with self.subTest(empty=empty):
+    def test_an_empty_list_and_no_choice_are_stored_apart(self):
+        for written, read, column in (([], [], []), (None, False, None), (False, False, None)):
+            with self.subTest(written=written):
                 self.choose(self.crm_line, [PAYROLL])
-                self.choose(self.crm_line, empty)
-                self.assertEqual((self.crm_line.options, self.stored(self.crm_line)), ([], []))
+                self.choose(self.crm_line, written)
+                self.assertEqual((self.crm_line.options, self.stored(self.crm_line)), (read, column))
+                self.crm_line.invalidate_recordset(['options'])
+                self.assertEqual(self.crm_line.options, read)
 
     def test_a_bad_list_is_refused(self):
         self.choose(self.crm_line, [PAYROLL])
         for name, options in {
             'text': PAYROLL,
+            'an empty text': '',
             'a mapping': {PAYROLL: True},
+            'an empty mapping': {},
+            'zero': 0,
             'a number in the list': [PAYROLL, 7],
             'a null in the list': [None],
             'an empty key': [''],
@@ -86,12 +97,11 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.choose(self.crm_line, options)
         self.assertEqual(self.crm_line.options, options)
 
-    def test_the_upgrade_gives_existing_lines_the_base_alone(self):
+    def test_the_upgrade_makes_no_choice_for_existing_lines(self):
         self.env.flush_all()
-        self.env.cr.execute('ALTER TABLE liwan_subscription_line ALTER COLUMN options DROP NOT NULL')
         self.env.cr.execute('UPDATE liwan_subscription_line SET options = NULL')
         self.env[LINE]._init_column('options')
-        self.assertEqual([self.stored(line) for line in (self.crm_line, self.desk_line)], [[], []])
+        self.assertEqual([self.stored(line) for line in (self.crm_line, self.desk_line)], [None, None])
 
     # ---- who writes them ----
 
@@ -101,22 +111,22 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         mine = self.crm_line.with_user(machine).with_company(self.company)
         with gate.opened(LINE), self.assertRaisesRegex(AccessError, 'cannot write options'):
             mine.write({'usage_used': 1.0, 'options': [PAYROLL]})
-        self.assertEqual(self.crm_line.options, [])
+        self.assertIs(self.crm_line.options, False)
 
     def test_the_options_are_written_by_the_actions_only(self):
         self.refused(lambda: self.crm_line.write({'options': [PAYROLL]}), 403, 'forbidden')
 
     # ---- the readers ----
 
-    def test_every_line_carries_its_options(self):
-        self.choose(self.crm_line, [PAYROLL, ATTENDANCE])
-        expected = {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': []}
-        for name, body in {
-            'snapshot': dump_snapshot(self.subscription), 'served': dump_subscription(self.subscription),
-            'route': self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}/{self.subscription.id}'),
-        }.items():
-            with self.subTest(name):
-                self.assertEqual({line['product_code']: line['options'] for line in body['lines']}, expected)
+    def test_a_line_carries_its_options_only_when_they_were_chosen(self):
+        for written, served in ((None, ABSENT), ([], []), ([PAYROLL, ATTENDANCE], [ATTENDANCE, PAYROLL])):
+            self.choose(self.crm_line, written)
+            for name, body in {
+                'snapshot': dump_snapshot(self.subscription), 'served': dump_subscription(self.subscription),
+                'route': self.call(self.reader, 'GET', f'{SUBSCRIPTIONS}/{self.subscription.id}'),
+            }.items():
+                with self.subTest(name, written=written):
+                    self.assertEqual(line_options(body), {'APP-CRM': served, 'APP-HELPDESK': ABSENT})
 
     # ---- the actions ----
 
@@ -148,23 +158,49 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
     def line_notes(self):
         return self.subscription.log_ids.filtered(lambda row: row.kind == 'line').sorted('id')
 
-    def test_a_create_stores_the_options_of_each_line_and_none_when_left_out(self):
+    def test_a_create_stores_the_options_of_each_line_and_no_choice_when_left_out(self):
         calls = self.allow()
         subscription = self.make(lines=self.specs(crm={'options': [PAYROLL, ATTENDANCE]}))
-        self.assertEqual(self.chosen(subscription), {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': []})
+        self.assertEqual(self.chosen(subscription), {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': False})
         self.assertEqual(calls, [('APP-CRM', [ATTENDANCE, PAYROLL])])
         events = self.events(subscription)
         self.assertEqual([(item['type'], item['data']['revision']) for item in events], [('subscription.created', 1)])
-        self.assertEqual([line['options'] for line in events[0]['data']['lines']], [[ATTENDANCE, PAYROLL], []])
+        self.assertEqual(line_options(events[0]['data']), {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': ABSENT})
+
+    def test_a_create_stores_the_base_alone_and_an_explicit_no_choice(self):
+        calls = self.allow()
+        subscription = self.make(lines=self.specs(crm={'options': []}, desk={'options': None}))
+        self.assertEqual(self.chosen(subscription), {'APP-CRM': [], 'APP-HELPDESK': False})
+        self.assertEqual(line_options(self.events(subscription)[0]['data']), {'APP-CRM': [], 'APP-HELPDESK': ABSENT})
+        self.assertEqual(calls, [])
+
+    def test_each_change_between_the_three_values_is_one_revision_and_no_change_is_none(self):
+        self.allow()
+        values = (None, [], [PAYROLL], [ATTENDANCE])
+        for old in values:
+            for new in values:
+                with self.subTest(old=old, new=new):
+                    self.set_lines(self.specs(crm={'options': old}))
+                    before = self.state()
+                    self.set_lines(self.specs(crm={'options': new}))
+                    after = self.state()
+                    self.assertEqual(self.chosen()['APP-CRM'], False if new is None else new)
+                    if old == new:
+                        self.assertEqual(after, before)
+                        continue
+                    self.assertEqual([now - then for now, then in zip(after[:3], before[:3])], [1, 1, 1])
+                    event = self.events(self.subscription)[-1]['data']
+                    self.assertEqual((event['revision'], line_options(event)['APP-CRM']), (after[0], ABSENT if new is None else new))
 
     def test_options_left_out_keep_the_list_and_options_given_replace_it(self):
         self.allow()
         self.set_lines(self.specs(crm={'options': [PAYROLL]}))
         self.set_lines(self.specs(crm={'quantity': 6}))
-        self.assertEqual(self.chosen(), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': []})
+        self.assertEqual(self.chosen(), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': False})
         self.set_lines(self.specs(crm={'quantity': 6, 'options': [ATTENDANCE]}))
         self.assertEqual(self.chosen()['APP-CRM'], [ATTENDANCE])
         self.set_lines(self.specs(crm={'quantity': 6, 'options': []}))
+        self.set_lines(self.specs(crm={'quantity': 7}))
         self.assertEqual(self.chosen()['APP-CRM'], [])
 
     def test_an_added_line_takes_its_options_and_a_removed_one_forgets_them(self):
@@ -172,7 +208,8 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.set_lines(self.specs(desk={'options': [PAYROLL]}))
         self.set_lines(self.specs()[:1])
         self.set_lines(self.specs())
-        self.assertEqual(self.chosen()['APP-HELPDESK'], [])
+        self.assertIs(self.chosen()['APP-HELPDESK'], False)
+        self.assertIn('options whole application', self.line_notes()[-1].detail)
         self.set_lines(self.specs()[:1])
         self.set_lines(self.specs(desk={'options': [PAYROLL, ATTENDANCE]}))
         self.assertEqual(self.chosen()['APP-HELPDESK'], [ATTENDANCE, PAYROLL])
@@ -182,9 +219,11 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.allow()
         self.set_lines(self.specs(crm={'options': [PAYROLL, ATTENDANCE]}), 'they hire')
         self.set_lines(self.specs(crm={'options': []}), 'they stopped')
+        self.set_lines(self.specs(crm={'options': None}), 'they want it all')
         self.assertEqual([(row.detail, row.reason, row.trigger, row.user_id, row.revision_after) for row in self.line_notes()], [
-            (f'APP-CRM: options - -> {ATTENDANCE}, {PAYROLL}', 'they hire', 'seller', self.manager, 2),
-            (f'APP-CRM: options {ATTENDANCE}, {PAYROLL} -> -', 'they stopped', 'seller', self.manager, 3),
+            (f'APP-CRM: options whole application -> {ATTENDANCE}, {PAYROLL}', 'they hire', 'seller', self.manager, 2),
+            (f'APP-CRM: options {ATTENDANCE}, {PAYROLL} -> base only', 'they stopped', 'seller', self.manager, 3),
+            ('APP-CRM: options base only -> whole application', 'they want it all', 'seller', self.manager, 4),
         ])
 
     def test_a_change_of_the_options_needs_a_reason(self):
@@ -198,6 +237,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.set_lines(self.specs(crm={'quantity': 6, 'options': [PAYROLL]}, desk={'options': []}))
         self.set_lines(self.specs(crm={'quantity': 7}))
         self.set_lines(self.specs(crm={'quantity': 7, 'options': []}))
+        self.set_lines(self.specs(crm={'quantity': 7, 'options': None}))
         self.assertEqual(len(calls), 1)
 
     def test_modules_are_refused_without_an_extension_and_nothing_is_saved(self):
@@ -211,8 +251,8 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         # The refusal of this addon names no reason; the one of an extension does.
         self.assertEqual((update.details, create.details), (None, None))
         self.assertFalse(self.env['liwan.subscription'].search([('partner_id', '=', party.id)]))
-        self.set_lines(self.specs(crm={'options': []}, desk={'options': []}))
-        self.assertEqual(self.state(), before)
+        self.set_lines(self.specs(crm={'options': []}, desk={'options': None}))
+        self.assertEqual(self.chosen(), {'APP-CRM': [], 'APP-HELPDESK': False})
 
     # ---- the first invoice and the states ----
 
@@ -226,7 +266,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         extra = self.product('Subscriptions extra', 'APP-EXTRA', 10.0)
         for name, specs in {
             'nothing': self.specs(),
-            'the same options': self.specs(crm={'options': []}),
+            'the same options': self.specs(crm={'options': None}),
             'a quantity': self.specs(crm={**chosen, 'quantity': 6}),
             'a quantity of another line': self.specs(crm=chosen, desk={'quantity': 6}),
             'a free day': self.specs(crm={**chosen, 'free_until': self.day(9)}),
@@ -238,7 +278,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
                 self.refused(lambda specs=specs: self.set_lines(specs), 409, 'conflict', reason='charge_invoiced')
         self.assertEqual(self.state(), before)
         self.set_lines(self.specs(crm=chosen))
-        self.assertEqual(self.chosen(), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': []})
+        self.assertEqual(self.chosen(), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': False})
         self.assertEqual(self.subscription.revision, before[0] + 1)
         self.assertEqual(self.subscription.charge_ids, charge)
         self.assertEqual(charge.line_ids.mapped(lambda line: (line.quantity, line.unit_price)), billed)
@@ -264,7 +304,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.refused(lambda: self.set_lines(specs), 409, 'conflict', reason='not_editable')
         self.subscription._liwan_end('over')
         self.refused(lambda: self.set_lines(specs), 409, 'conflict', reason='not_editable')
-        self.assertEqual(self.chosen()['APP-CRM'], [])
+        self.assertIs(self.chosen()['APP-CRM'], False)
 
     # ---- the revision ----
 
@@ -278,7 +318,10 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.assertEqual(event['data'], dump_snapshot(self.subscription))
         self.assertEqual(event['data']['lines'][0]['options'], [ATTENDANCE, PAYROLL])
         expected = self.fixture('subscription.updated')['data']
-        self.assertEqual(shape_problems(event['data']['lines'], expected['lines']), [])
+        # The fixture's lines have no choice of modules; everything else of the line is as there.
+        chosen_line = {**expected['lines'][0], 'options': [PAYROLL]}
+        self.assertEqual(shape_problems(event['data']['lines'][:1], [chosen_line]), [])
+        self.assertEqual(shape_problems(event['data']['lines'][1:], expected['lines']), [])
 
     def test_the_same_options_in_another_order_change_nothing(self):
         self.allow()
@@ -297,7 +340,8 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.assertEqual([item['data']['revision'] for item in new], [revision + 1])
         self.assertEqual([(line['quantity'], line['options']) for line in new[0]['data']['lines']], [(8, [PAYROLL]), (5, [ATTENDANCE])])
         self.assertEqual(self.line_notes().mapped('detail'), [
-            'APP-CRM: quantity 5 -> 8', f'APP-CRM: options - -> {PAYROLL}', f'APP-HELPDESK: options - -> {ATTENDANCE}',
+            'APP-CRM: quantity 5 -> 8', f'APP-CRM: options whole application -> {PAYROLL}',
+            f'APP-HELPDESK: options whole application -> {ATTENDANCE}',
         ])
 
     # ---- the routes ----
@@ -309,14 +353,18 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         def put(**crm):
             lines = [{'product_id': self.crm.id, 'quantity': 5, **crm}, {'product_id': self.desk.id, 'quantity': 5}]
             body = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines})
-            return {line['product_code']: line['options'] for line in body['lines']}
+            return line_options(body)
 
-        chosen = {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': []}
+        chosen = {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': ABSENT}
         self.assertEqual(put(options=[PAYROLL, ATTENDANCE]), chosen)
         self.assertEqual(put(), chosen)
-        self.assertEqual(put(options=[]), {'APP-CRM': [], 'APP-HELPDESK': []})
+        self.assertEqual(put(options=[]), {'APP-CRM': [], 'APP-HELPDESK': ABSENT})
+        self.assertEqual(put(), {'APP-CRM': [], 'APP-HELPDESK': ABSENT})
+        self.assertEqual(put(options=[PAYROLL]), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': ABSENT})
+        self.assertEqual(put(options=None), {'APP-CRM': ABSENT, 'APP-HELPDESK': ABSENT})
+        self.assertIsNone(self.stored(self.crm_line))
         created = self.call(self.manager, 'POST', SUBSCRIPTIONS, {
             'customer_id': self.new_party().id, 'admin_name': 'Sara', 'admin_login': 'sara@rowad.example.sa',
-            'lines': [{'product_id': self.crm.id, 'quantity': 1, 'options': [PAYROLL]}, {'product_id': self.desk.id, 'quantity': 1}],
+            'lines': [{'product_id': self.crm.id, 'quantity': 1, 'options': [PAYROLL]}, {'product_id': self.desk.id, 'quantity': 1, 'options': None}],
         })
-        self.assertEqual([line['options'] for line in created['lines']], [[PAYROLL], []])
+        self.assertEqual(line_options(created), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': ABSENT})

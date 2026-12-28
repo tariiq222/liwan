@@ -91,6 +91,7 @@
       "details": "Details",
       "delivery": "Workspace delivery",
       "freeUntil": "Free until",
+      "wholeApplication": "The whole application",
       "modules": "Modules",
       "baseOnly": "Base only, no modules",
       "perCycle": "Amount per cycle ({cycle})",

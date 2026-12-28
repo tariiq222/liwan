@@ -31,14 +31,12 @@
         {
           "product_code": "APP-CRM",
           "quantity": 5,
-          "free_until": null,
-          "options": []
+          "free_until": null
         },
         {
           "product_code": "APP-HELPDESK",
           "quantity": 5,
-          "free_until": "2027-01-31",
-          "options": []
+          "free_until": "2027-01-31"
         }
       ],
       "cycle": "yearly",

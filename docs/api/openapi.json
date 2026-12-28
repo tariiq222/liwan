@@ -25904,8 +25904,7 @@
                       "required": [
                         "product_code",
                         "quantity",
-                        "free_until",
-                        "options"
+                        "free_until"
                       ],
                       "type": "object"
                     },
@@ -26248,8 +26247,7 @@
                       "required": [
                         "product_code",
                         "quantity",
-                        "free_until",
-                        "options"
+                        "free_until"
                       ],
                       "type": "object"
                     },
@@ -26592,8 +26590,7 @@
                       "required": [
                         "product_code",
                         "quantity",
-                        "free_until",
-                        "options"
+                        "free_until"
                       ],
                       "type": "object"
                     },
@@ -158884,13 +158881,20 @@
                   ]
                 },
                 "options": {
-                  "items": {
-                    "maxLength": 64,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "maxItems": 50,
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "product_id": {
                   "exclusiveMinimum": 0,
@@ -159346,8 +159350,7 @@
               "required": [
                 "product_code",
                 "quantity",
-                "free_until",
-                "options"
+                "free_until"
               ],
               "type": "object"
             },
@@ -159509,8 +159512,7 @@
           "unit_price",
           "free_until",
           "usage_used",
-          "usage_limit",
-          "options"
+          "usage_limit"
         ],
         "type": "object"
       },
@@ -159531,13 +159533,20 @@
             ]
           },
           "options": {
-            "items": {
-              "maxLength": 64,
-              "minLength": 1,
-              "type": "string"
-            },
-            "maxItems": 50,
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "product_id": {
             "exclusiveMinimum": 0,
@@ -160419,8 +160428,7 @@
                     "required": [
                       "product_code",
                       "quantity",
-                      "free_until",
-                      "options"
+                      "free_until"
                     ],
                     "type": "object"
                   },
@@ -160902,8 +160910,7 @@
                 "unit_price",
                 "free_until",
                 "usage_used",
-                "usage_limit",
-                "options"
+                "usage_limit"
               ],
               "type": "object"
             },
@@ -161149,13 +161156,20 @@
                   ]
                 },
                 "options": {
-                  "items": {
-                    "maxLength": 64,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "maxItems": 50,
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "product_id": {
                   "exclusiveMinimum": 0,
@@ -161577,8 +161591,7 @@
               "required": [
                 "product_code",
                 "quantity",
-                "free_until",
-                "options"
+                "free_until"
               ],
               "type": "object"
             },

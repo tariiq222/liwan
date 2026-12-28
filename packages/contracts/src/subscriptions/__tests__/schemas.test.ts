@@ -66,7 +66,7 @@ describe('SubscriptionSnapshotSchema', () => {
     const data = fixture('subscription.created')
     const line = data.lines[0]
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, quantity: 0 }] }).success).toBe(false)
-    expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ product_code: 'APP-CRM', quantity: 1, options: [] }] }).success).toBe(false)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ product_code: 'APP-CRM', quantity: 1 }] }).success).toBe(false)
     const profile = { ...data.company_profile, address: { ...data.company_profile.address, country_code: 'SAU' } }
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, company_profile: profile }).success).toBe(false)
   })
@@ -216,7 +216,7 @@ describe('the session record', () => {
   })
 
   it('carries the usage of each line and the clocks of a failed delivery', () => {
-    const line = { id: 1, product_id: 2, product_code: 'APP-CRM', product_name: 'CRM', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5, options: [] }
+    const line = { id: 1, product_id: 2, product_code: 'APP-CRM', product_name: 'CRM', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
     expect(SubscriptionLineSchema.safeParse(line).success).toBe(true)
     expect(SubscriptionLineSchema.safeParse({ ...line, usage_used: -1 }).success).toBe(false)
     for (const key of ['usage_reported_at', 'delivery_failed_at', 'refund_due_at'] as const) {
@@ -260,11 +260,10 @@ describe('the session record', () => {
 
 describe('the modules of a line', () => {
   const snapshot = fixture('subscription.created')
-  const { options: _snapshotOptions, ...snapshotLine } = snapshot.lines[0]
   const served = { id: 1, product_id: 2, product_code: 'APP-HR', product_name: 'HR', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
   const write = { product_id: 2, quantity: 5 }
   const shapes = {
-    snapshot: (line: object) => SubscriptionSnapshotSchema.safeParse({ ...snapshot, lines: [{ ...snapshotLine, ...line }] }).success,
+    snapshot: (line: object) => SubscriptionSnapshotSchema.safeParse({ ...snapshot, lines: [{ ...snapshot.lines[0], ...line }] }).success,
     served: (line: object) => SubscriptionLineSchema.safeParse({ ...served, ...line }).success,
     write: (line: object) => SubscriptionLineWriteSchema.safeParse({ ...write, ...line }).success,
   }
@@ -276,13 +275,19 @@ describe('the modules of a line', () => {
     }
     for (const options of [
       [''], [' hr.payroll'], ['hr.payroll '], ['x'.repeat(SUBSCRIPTION_LIMITS.optionKey + 1)], ['hr.payroll', 'hr.payroll'],
-      keys(SUBSCRIPTION_LIMITS.options + 1), 'hr.payroll', null, [1],
+      keys(SUBSCRIPTION_LIMITS.options + 1), 'hr.payroll', {}, [1],
     ]) expect(accepts({ options }), JSON.stringify(options)).toBe(false)
   })
 
-  it('is always on the snapshot and served lines, and may be left out of a write', () => {
-    expect(shapes.snapshot({})).toBe(false)
-    expect(shapes.served({})).toBe(false)
-    expect(SubscriptionLineWriteSchema.parse(write)).toEqual(write)
+  it('is left out of a snapshot or served line without a choice, and never null there', () => {
+    expect(SubscriptionSnapshotSchema.parse(snapshot)).toEqual(snapshot)
+    expect(snapshot.lines[0]).not.toHaveProperty('options')
+    expect(SubscriptionLineSchema.parse(served)).toEqual(served)
+    expect(shapes.snapshot({ options: null })).toBe(false)
+    expect(shapes.served({ options: null })).toBe(false)
+  })
+
+  it('may be left out of a write, and null there is no choice', () => {
+    for (const line of [write, { ...write, options: null }, { ...write, options: [] }]) expect(SubscriptionLineWriteSchema.parse(line)).toEqual(line)
   })
 })

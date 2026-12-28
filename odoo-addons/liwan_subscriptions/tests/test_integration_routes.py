@@ -1,8 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The machine routes of Subscriptions (/api/v1/integration/subscriptions), by integration key alone."""
-import importlib.util
+import json
 from datetime import timedelta
-from pathlib import Path
 
 from odoo import fields
 from odoo.exceptions import AccessError
@@ -22,7 +21,6 @@ WRONG_VALUE = 'liwan_sk_' + 'A' * 43
 EPOCH = '2000-01-01T00:00:00Z'
 WORKSPACE = 'https://acme.workspace.example.sa'
 MACHINE_GROUP = 'liwan_integrations_sa.group_integration_key'
-ANNOUNCE_OPTIONS = Path(__file__).resolve().parents[1] / 'migrations' / '19.0.1.6.0' / 'post-announce-options.py'
 
 
 def stamp(moment):
@@ -272,49 +270,27 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         self.assertEqual(items[subscription.id], events[0]['data'])
         self.assertEqual(items[subscription.id]['company_profile']['address']['country_code'], 'SA')
 
-    def announce_options(self, version='19.0.1.5.0'):
-        """Run the script as an upgrade does, while the module is ``to upgrade``, and leave the module installed."""
-        module = self.env['ir.module.module'].search([('name', '=', 'liwan_subscriptions')])
-        self.addCleanup(self.env.registry.clear_cache, 'stable')
-        spec = importlib.util.spec_from_file_location('announce_options', ANNOUNCE_OPTIONS)
-        script = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(script)
-        for state, step in (('to upgrade', lambda: script.migrate(self.env.cr, version)), ('installed', self.env.invalidate_all)):
-            module.state = state
-            self.env.flush_all()
-            # The list of installed modules is cached; an upgrade starts without it.
-            self.env.registry.clear_cache('stable')
-            step()
-
-    def test_the_upgrade_raises_every_subscription_once_and_the_pull_brings_its_options(self):
+    def test_a_subscription_without_a_choice_of_modules_has_exactly_this_body(self):
+        """Byte for byte what the snapshot was before a line had ``options``: a receiver refuses another body under a revision it
+        already holds."""
         _key, value = self.machine_key(SCOPE_READ)
-        ended, active, founding = self.make(), self.active(), self.make()
-        ended._liwan_end('over')
-        subscriptions = ended | active | founding
-        # As the version before stored them: a revision of last year.
-        self.env.flush_all()
-        self.env.cr.execute("UPDATE liwan_subscription SET revised_at = '2020-01-01' WHERE id IN %s", (tuple(subscriptions.ids),))
-        self.env.invalidate_all()
-        revisions = {subscription.id: subscription.revision for subscription in subscriptions}
-        emitted, logged = len(self.events()), len(subscriptions.log_ids)
-        since = stamp(self.moment - timedelta(seconds=1))
-
-        self.announce_options(version=None)
-        self.assertEqual({item.id: item.revision for item in subscriptions}, revisions, 'a new database has nothing to announce')
-        self.assertEqual(self.pull(value, updated_since=since).json()['total'], 0)
-        for _call in range(2):
-            self.announce_options()
-            raised = {subscription_id: revision + 1 for subscription_id, revision in revisions.items()}
-            self.assertEqual({item.id: item.revision for item in subscriptions}, raised)
-        self.assertEqual((len(self.events()), len(subscriptions.log_ids)), (emitted, logged), 'an upgrade emits no event and logs nothing')
-
-        pulled = self.pull(value, updated_since=since).json()
-        self.assertEqual({item['id']: item['revision'] for item in pulled['items']}, raised)
-        self.assertEqual({item['id']: item['status'] for item in pulled['items']}, {
-            ended.id: 'ended', active.id: 'active', founding.id: 'founding',
-        })
-        for item in pulled['items']:
-            self.assertEqual([line['options'] for line in item['lines']], [[], []])
+        party = self.dress(self.new_party('Rowad Trading'))
+        subscription = self.make(party=party, cycle='yearly', external_ref='SUB-41', workspace_slug='rowad')
+        expected = (
+            f'{{"id":{subscription.id},"revision":1,"external_ref":"SUB-41","customer":{{"id":{party.id},"external_ref":"CUST-0318"}},'
+            '"company_profile":{"name":"Rowad Trading","legal_name":null,"tax_number":"300000000000003",'
+            '"commercial_registration":"1010000000","address":{"street":"King Fahd Road 100","city":"Riyadh","postal_code":"12211",'
+            f'"country_code":"SA"}},"phone":"+966500000001","email":"{party.email}","logo_url":null}},'
+            '"admin":{"name":"Sara","login":"sara@rowad.example.sa"},"workspace_slug":"rowad",'
+            '"lines":[{"product_code":"APP-CRM","quantity":5,"free_until":null},'
+            '{"product_code":"APP-HELPDESK","quantity":5,"free_until":null}],'
+            '"cycle":"yearly","status":"founding","founding_ends_on":"2027-01-24","renewal_date":"2027-01-24","covered_until":null,'
+            '"delivery_state":"pending","customer_portal_url":null,"updated_at":"2027-01-10T09:00:00Z"}'
+        )
+        pulled = next(item for item in self.pull(value).json()['items'] if item['id'] == subscription.id)
+        for name, body in {'event': self.events(subscription)[0]['data'], 'pull': pulled}.items():
+            with self.subTest(name):
+                self.assertEqual(json.dumps(body, separators=(',', ':')), expected)
 
     def test_pull_serves_shared_and_company_customers_alike(self):
         """The pull reads its customers by the rule of this addon, whichever other application narrows or widens the

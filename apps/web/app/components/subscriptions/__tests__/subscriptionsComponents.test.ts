@@ -187,21 +187,16 @@ describe('SubscriptionsLinesPanel', () => {
     expect(html).toContain('1300.00 SAR')
   })
 
-  it('shows each line\'s chosen module keys in LTR isolates, or says base only when none were chosen', async () => {
-    const html = await render('SubscriptionsLinesPanel.vue', { subscription: activeSubscription })
-    expect(html).toContain('data-testid="subscriptions-record-line-options-11"')
-    expect(html).toContain('subscriptions.record.baseOnly')
+  it.each<[string, string[] | undefined, string]>([
+    ['the whole application without a choice', undefined, 'wholeApplication'],
+    ['the base only for an empty choice', [], 'baseOnly'],
+    ['the chosen module keys in LTR isolates', ['hr.leave', 'hr.payroll'], 'modules'],
+  ])('shows %s', async (_name, options, shown) => {
+    const { options: _options, ...line } = activeSubscription.lines[1]!
+    const html = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [{ ...line, ...(options && { options }) }] } })
     expect(html).toContain('data-testid="subscriptions-record-line-options-12"')
-    expect(html).toContain('subscriptions.record.modules')
-    expect(html).toContain('<bdi dir="ltr">hr.attendance</bdi>')
-    expect(html).toContain('<bdi dir="ltr">hr.leave</bdi>')
-    expect(html).toContain('<bdi dir="ltr">hr.payroll</bdi>')
-    const baseOnly = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [activeSubscription.lines[0]!] } })
-    expect(baseOnly).toContain('subscriptions.record.baseOnly')
-    expect(baseOnly).not.toContain('subscriptions.record.modules')
-    const withModules = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [activeSubscription.lines[1]!] } })
-    expect(withModules).toContain('subscriptions.record.modules')
-    expect(withModules).not.toContain('subscriptions.record.baseOnly')
+    for (const key of ['wholeApplication', 'baseOnly', 'modules']) expect(html.includes(`subscriptions.record.${key}`), key).toBe(key === shown)
+    expect([...html.matchAll(/<bdi dir="ltr">(hr\.[^<]*)<\/bdi>/g)].map(match => match[1])).toEqual(options ?? [])
   })
 })
 

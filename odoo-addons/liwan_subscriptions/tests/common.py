@@ -27,6 +27,15 @@ END = 'subscriptions.end'
 SETTINGS = 'subscriptions.settings.manage'
 
 
+# What ``line_options`` answers for a line without the ``options`` key.
+ABSENT = 'absent'
+
+
+def line_options(body):
+    """The ``options`` of each line of a served body or a snapshot, by product code."""
+    return {line['product_code']: line.get('options', ABSENT) for line in body['lines']}
+
+
 def billing_period(anchor, index=0, months=1):
     """``(first day, last day)`` of period ``index`` of the series anchored on ``anchor``."""
     return period_start(anchor, months, index), period_end(anchor, months, index)
