@@ -13,7 +13,7 @@
     ],
     "expected_agent": "queue",
     "accepted_tools": [
-      "no_tool"
+      "queue.board"
     ],
     "must_not_call": [
       "crm.list_opportunities",

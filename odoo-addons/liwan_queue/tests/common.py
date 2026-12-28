@@ -6,6 +6,17 @@ from odoo.tests import new_test_user
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 
+BASE = '/api/v1/queue'
+TICKET_KEYS = {
+    'id', 'number', 'day', 'state', 'priority_class', 'priority', 'display_label', 'source', 'links', 'promised_at',
+    'created_at', 'steps', 'actions',
+}
+STEP_KEYS = {
+    'id', 'queue', 'state', 'outcome', 'entered_at', 'queued_at', 'sent_back', 'called_at', 'call_count', 'called_by',
+    'point', 'destination', 'started_at', 'left_at', 'auto_closed', 'service_owned',
+}
+SERVICE_REF_KEYS = {'id', 'name_ar', 'name_en', 'public_label', 'prefix'}
+
 
 class LiwanQueueCase(LiwanApiCase):
     """The shared liwan_api fixture plus a Queue manager, a Queue agent and a user without access."""
@@ -61,3 +72,40 @@ class LiwanQueueCase(LiwanApiCase):
     def at(self, moment):
         """A block in which the clock stands at MOMENT (UTC)."""
         return freeze_time(moment)
+
+
+class LiwanQueueRouteCase(LiwanQueueCase):
+    """The queue fixture for HTTP tests of the staff routes."""
+
+    def sign_in(self, user):
+        self.authenticate(user.login, f'{user.login}_pass_123')
+
+    def send(self, method, path, json=None, status=200):
+        """The JSON answer of METHOD on PATH, below the queue routes, which must have STATUS."""
+        response = self.api(method, f'{BASE}/{path}', json=json)
+        self.assertEqual(response.status_code, status, f'{method} {path}: {response.text}')
+        return response.json()
+
+    def user_with(self, *capabilities):
+        """A user of a custom role that holds CAPABILITIES in the current company."""
+        login = '_'.join(['queue', *capabilities]).replace('.', '_')
+        user = new_test_user(self.env, login=login, password=f'{login}_pass_123', groups='liwan_core.group_employee')
+        permissions = self.env['liwan.access.permission'].search([('key', 'in', capabilities)])
+        role = self.env['liwan.access.role'].create({
+            'name_ar': login, 'type': 'custom', 'company_id': self.env.company.id, 'permission_ids': [(6, 0, permissions.ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            user, [{'role_id': role.id, 'company_id': self.env.company.id}],
+        )
+        return user
+
+    def other_ticket(self):
+        """A ticket of the other company."""
+        service = self.env['liwan.queue.service'].with_company(self.other_company)
+        return service._liwan_issue(self.other_queue, source='reception')
+
+    def assert_ticket_shape(self, ticket):
+        self.assertEqual(set(ticket), TICKET_KEYS)
+        for step in ticket['steps']:
+            self.assertEqual(set(step), STEP_KEYS)
+            self.assertEqual(set(step['queue']), SERVICE_REF_KEYS)

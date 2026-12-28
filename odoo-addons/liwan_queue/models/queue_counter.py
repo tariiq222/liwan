@@ -23,8 +23,8 @@ class LiwanQueueCounter(models.Model):
     _queue_day_unique = models.Constraint('UNIQUE(queue_id, day)', 'a service has one counter per day')
 
     @api.model
-    def _liwan_next(self, queue, day):
-        """The next number of QUEUE for a ticket of branch day DAY.
+    def _liwan_next(self, queue, day, count=1):
+        """The next number of QUEUE for a ticket of branch day DAY; the counter advances by COUNT.
 
         One statement in the caller's transaction, because the ORM has no insert-or-increment: concurrent issuers wait
         on the row, and one whose snapshot is older than the other's commit fails serialization, which Odoo replays.
@@ -33,10 +33,19 @@ class LiwanQueueCounter(models.Model):
         mode = self.env['liwan.queue.settings']._liwan_numbering_mode(queue.company_id, day)
         self.env.cr.execute(
             """
-            INSERT INTO liwan_queue_counter (queue_id, day, last) VALUES (%s, %s, 1)
-            ON CONFLICT (queue_id, day) DO UPDATE SET last = liwan_queue_counter.last + 1
+            INSERT INTO liwan_queue_counter (queue_id, day, last) VALUES (%s, %s, %s)
+            ON CONFLICT (queue_id, day) DO UPDATE SET last = liwan_queue_counter.last + EXCLUDED.last
             RETURNING last
             """,
-            [queue.id, NEVER_DAY if mode == 'never' else day],
+            [queue.id, NEVER_DAY if mode == 'never' else day, count],
         )
         return self.env.cr.fetchone()[0]
+
+    @api.model
+    def _liwan_hold(self, queue, day):
+        """Take the row an issuer of QUEUE takes, and no number.
+
+        A change that must not miss a ticket on its way into QUEUE then takes turns with it: the later of the two fails
+        serialization, and its replay sees what the first one did.
+        """
+        self._liwan_next(queue, day, count=0)

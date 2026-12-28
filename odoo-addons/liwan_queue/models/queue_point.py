@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, models
 
+from odoo.addons.liwan_api.controllers.common import ApiError
+
 
 class LiwanQueuePoint(models.Model):
     """A service point of one branch: where an agent calls the tickets of its services."""
@@ -24,6 +26,18 @@ class LiwanQueuePoint(models.Model):
     _operator_unique = models.UniqueIndex(
         '(operator_id) WHERE operator_id IS NOT NULL', 'a user operates one service point',
     )
+
+    def _liwan_update(self, values):
+        """Write VALUES of a settings change; an open or occupied service point is not archived (409).
+
+        A user operates one point, archived ones included: an archived operated point would keep them out of every other.
+        """
+        self.ensure_one()
+        if values.get('active') is False:
+            if self.operator_id:
+                raise ApiError(409, 'conflict', self.env._('This service point is open. Close it before you archive it.'))
+            self.env['liwan.queue.service']._liwan_check_point_free(self)
+        self.write(values)
 
     def _liwan_destination(self, queue):
         """``{'ar', 'en'}``: where a ticket of QUEUE is sent when this point calls it."""

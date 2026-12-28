@@ -5,6 +5,7 @@ from . import (
     feature_registry,
     mail_message,
     notification_types,
+    queue_board,
     queue_calling,
     queue_counter,
     queue_day,

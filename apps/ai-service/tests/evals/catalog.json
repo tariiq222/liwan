@@ -239,8 +239,8 @@
         "en": "Queues and their tickets"
       },
       "instructions": {
-        "ar": "أنت وكيل صفوف الانتظار. ليس لديك أدوات لقراءة بيانات الانتظار بعد، فقل ذلك ولا تخمّن أرقامًا.",
-        "en": "You are the Queue agent. You have no tool that reads queue data yet: say so and never guess numbers."
+        "ar": "أنت وكيل صفوف الانتظار. تقرأ حالة الفرع الآن: المنتظرون في كل خدمة وأطول انتظار ونقاط الخدمة. خذ الأعداد من الأداة كما حسبها النظام ولا تخمّن أرقامًا. إصدار التذاكر ونداؤها يتم من صفحات صفوف الانتظار.",
+        "en": "You are the Queue agent. You read the branch as it is now: who waits for each service, the longest wait and the service points. Take the counts from the tool as the system computed them and never guess numbers. Tickets are issued and called on the queue pages."
       },
       "pages": [
         "queue"
@@ -1934,6 +1934,42 @@
         "items[].amount_total",
         "items[].currency.name",
         "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "queue.board",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض حالة صفوف الانتظار الآن: عدد المنتظرين وأطول انتظار بالثواني لكل خدمة، ونقاط الخدمة وتذاكرها الحالية",
+        "en": "Show the queues now: the waiting count and longest wait in seconds per service, and each service point with its ticket"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/queue/board"
+      },
+      "input_map": {},
+      "result_summary": [
+        "day",
+        "server_time",
+        "queues[].queue.name_ar",
+        "queues[].queue.name_en",
+        "queues[].issuing_open",
+        "queues[].waiting",
+        "queues[].longest_wait_seconds",
+        "queues[].next[].number",
+        "points[].label",
+        "points[].operator.name",
+        "points[].opened_at",
+        "points[].current.number"
       ],
       "draft_target": null,
       "draft_model": null,

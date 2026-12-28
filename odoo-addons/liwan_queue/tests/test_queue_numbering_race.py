@@ -7,6 +7,8 @@ from odoo.tools import mute_logger
 
 from .fake_consumer import FakeConsumer
 from .race_case import LiwanQueueRaceCase
+from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 RACES = 20
 KIND = 'test.kind'
@@ -103,3 +105,45 @@ class TestQueueNumberingRace(LiwanQueueRaceCase):
         with self.db.cursor() as cr:
             tickets = self._env(cr)['liwan.queue.ticket'].browse([closed_id, second])
             self.assertEqual([ticket.link_ids.mapped('ref') for ticket in tickets], [['7'], ['7', '8']])
+
+    def _updater(self, queue_id, **values):
+        """An operation that changes the settings of QUEUE_ID."""
+        return lambda env: env['liwan.queue.queue'].browse(queue_id)._liwan_update(values)
+
+    def _assert_second_replayed_and_refused(self, first, second, refusal, status):
+        """SECOND, which cannot see what FIRST did, fails serialization; its replay raises REFUSAL with STATUS."""
+        _answer, _none, error = self._overlap(first, second)
+        self.assertIsInstance(error, SerializationFailure)
+        with self.db.cursor() as cr:
+            with self.assertRaises(refusal) as caught:
+                second(self._env(cr))
+            cr.rollback()
+        self.assertEqual(caught.exception.status, status)
+
+    @mute_logger('odoo.sql_db')
+    def test_a_service_is_not_archived_or_renamed_under_a_ticket_issued_meanwhile(self):
+        for values in ({'active': False}, {'prefix': 'X'}):
+            self._assert_second_replayed_and_refused(
+                self._issuer(self.queue_a), self._updater(self.queue_a, **values), ApiError, 409,
+            )
+        with self.db.cursor() as cr:
+            queue = self._env(cr)['liwan.queue.queue'].browse(self.queue_a)
+            self.assertEqual((queue.active, queue.prefix), (True, 'A'))
+
+    @mute_logger('odoo.sql_db')
+    def test_no_ticket_is_issued_for_a_service_archived_meanwhile(self):
+        self._assert_second_replayed_and_refused(
+            self._updater(self.queue_a, active=False), self._issuer(self.queue_a), LiwanAccessRule, 404,
+        )
+        self.assertEqual(self._numbers(), [])
+
+    @mute_logger('odoo.sql_db')
+    def test_a_service_is_not_archived_under_a_ticket_transferred_to_it_meanwhile(self):
+        with self.db.cursor() as cr:
+            ticket_id, _number = self._issuer(self.queue_a)(self._env(cr))
+
+        def transfer(env):
+            step = env['liwan.queue.ticket'].browse(ticket_id).step_ids
+            env['liwan.queue.service']._liwan_transfer(step, env['liwan.queue.queue'].browse(self.queue_b))
+
+        self._assert_second_replayed_and_refused(transfer, self._updater(self.queue_b, active=False), ApiError, 409)

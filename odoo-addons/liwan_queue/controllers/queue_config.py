@@ -113,7 +113,7 @@ class QueueConfigController(http.Controller):
         queue = get_company_record('liwan.queue.queue', service_id)
         values = parse_service(payload, queue)
         _require_free_prefix(values, queue)
-        queue.write(values)
+        queue._liwan_update(values)
         return dump_service(queue)
 
     @http.route('/api/v1/queue/points', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -138,10 +138,7 @@ class QueueConfigController(http.Controller):
     def patch_point(self, point_id, **payload):
         point = get_company_record('liwan.queue.point', point_id)
         values = _point_values(parse_point(payload))
-        # A user operates one point, archived ones included: an archived operated point would keep them out of every other.
-        if values.get('active') is False and point.operator_id:
-            raise ApiError(409, 'conflict', 'the service point is open; close it before archiving')
-        point.write(values)
+        point._liwan_update(values)
         return dump_point(point)
 
     @http.route('/api/v1/queue/priorities', type='json2', auth='user', methods=['GET'], readonly=True)

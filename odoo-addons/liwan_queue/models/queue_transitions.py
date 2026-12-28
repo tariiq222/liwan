@@ -2,6 +2,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import LockError
 
+from .access_service import TICKETS_CALL, TICKETS_ISSUE
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 OPEN_STATES = ('waiting', 'called', 'serving')
@@ -106,7 +107,10 @@ class LiwanQueueService(models.AbstractModel):
         queue = self._liwan_active_record(queue)
         if not queue or queue == step.queue_id:
             raise ApiError(422, 'invalid', self.env._('Choose another active service of this branch.'), field='queue_id')
-        position = self.env['liwan.queue.settings']._liwan_value(step.ticket_id.company_id, 'transfer_position')
+        Settings = self.env['liwan.queue.settings']
+        # As an issuer does: QUEUE is not archived while this ticket moves into it.
+        self.env['liwan.queue.counter']._liwan_hold(queue, Settings._liwan_today(queue.company_id))
+        position = Settings._liwan_value(step.ticket_id.company_id, 'transfer_position')
         return self._liwan_leave(step, 'transferred', reopen={
             'queue_id': queue.id,
             'queued_at': step.queued_at if position == 'keep_time' else fields.Datetime.now(),
@@ -126,6 +130,15 @@ class LiwanQueueService(models.AbstractModel):
         if actions & SERVICE_ACTIONS and self.env['liwan.queue.links']._liwan_service_owner(step):
             actions -= SERVICE_ACTIONS
         return frozenset(actions)
+
+    @api.model
+    def _liwan_action_capabilities(self, step, action):
+        """The capabilities, any one of which lets a user do ACTION on STEP."""
+        if action == 'cancel':
+            return frozenset({TICKETS_ISSUE})
+        if action == 'transfer' and step.state == 'waiting':
+            return frozenset({TICKETS_ISSUE, TICKETS_CALL})
+        return frozenset({TICKETS_CALL})
 
     # Consumer moves, through a ``(kind, ref)`` link
 

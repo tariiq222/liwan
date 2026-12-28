@@ -238521,6 +238521,46 @@
         }
       }
     },
+    "/api/v1/queue/board": {
+      "get": {
+        "operationId": "liwan_queue.QueueBoardController.get_board.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_board",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueBoardController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_board",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/queue/hours": {
       "get": {
         "operationId": "liwan_queue.QueueConfigController.list_hours.get",
@@ -238829,6 +238869,165 @@
           ],
           "feature_operation": "write",
           "handler": "patch_point",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/points/{point_id}/close": {
+      "post": {
+        "operationId": "liwan_queue.QueuePointActionsController.close_point.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "point_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "close_point",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueuePointActionsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "close_point",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/points/{point_id}/next": {
+      "post": {
+        "operationId": "liwan_queue.QueuePointActionsController.call_next.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "point_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "call_next",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueuePointActionsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "call_next",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/points/{point_id}/open": {
+      "post": {
+        "operationId": "liwan_queue.QueuePointActionsController.open_point.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "point_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "open_point",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueuePointActionsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "open_point",
           "readonly": null,
           "route_type": "json2"
         }
@@ -239169,6 +239368,508 @@
           ],
           "feature_operation": "write",
           "handler": "patch_settings",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets": {
+      "get": {
+        "operationId": "liwan_queue.QueueTicketsController.list_tickets.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_tickets",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_tickets",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.issue_ticket.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "issue_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "issue_ticket",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}": {
+      "get": {
+        "operationId": "liwan_queue.QueueTicketsController.get_ticket.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_ticket",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/cancel": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.cancel_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cancel_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "cancel_ticket",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/finish": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.finish_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "finish_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "finish_ticket",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/no-show": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.mark_no_show.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "mark_no_show",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "mark_no_show",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/postpone": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.postpone_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "postpone_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "postpone_ticket",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/recall": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.recall_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "recall_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "recall_ticket",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/start": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.start_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "start_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "start_ticket",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/tickets/{ticket_id}/transfer": {
+      "post": {
+        "operationId": "liwan_queue.QueueTicketsController.transfer_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "transfer_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueTicketsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "transfer_ticket",
           "readonly": null,
           "route_type": "json2"
         }
