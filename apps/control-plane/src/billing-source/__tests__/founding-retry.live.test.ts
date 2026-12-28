@@ -5,6 +5,7 @@ import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { createRelease } from '../../commercial/catalog-releases.js'
 import { billingSourceFounding } from '../../admin-cli/billing-source-founding.js'
 import { expireSharedLeases, runSharedJob } from '../../shared/job-worker.js'
+import { dispatchSharedOnce } from '../../shared/job-dispatcher.js'
 import { processJobRecoveries } from '../../shared/job-recovery.js'
 import { processFoundingRetryRequests, requestFoundingRetry, stopFoundingRetry } from '../founding-retry.js'
 import { foundingRetryFixture } from './founding-retry-support.js'
@@ -200,6 +201,52 @@ suite('the operator retries the same interrupted founding before any effect star
     expect(await run(f, true)).toMatchObject({ state: 'pending', replay: false })
     expect(await row(f.jobId)).toEqual(before)
     expect((await pool.query('SELECT 1 FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rowCount).toBe(0)
+  })
+
+  it('quarantines a contended approved retry without advancing its marker, so ordinary jobs keep progressing', async () => {
+    const f = await fixture.create()
+    // Reserve the second founding before approving the first: reservation intentionally permits only one in flight.
+    const ordinary = await fixture.create('prepared', { preserveExisting: true })
+    await pool.query("UPDATE shared_jobs SET state='queued',lease_until=NULL WHERE id=$1", [ordinary.jobId])
+    await run(f)
+    const marker = (await pool.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rows[0]
+    const before = await row(f.jobId)
+    let retried = 0, unmarkedAttempts = 0
+    const adapter = { ...f.adapter,
+      observe: (job: Parameters<typeof f.adapter.observe>[0]) => job.requestId === f.payload.requestId ? f.adapter.observe(job) : ordinary.adapter.observe(job),
+      applyFenced: async (input: Parameters<typeof f.adapter.applyFenced>[0]) => {
+        if (input.job.requestId === f.payload.requestId) { retried++; throw new Error('runtime_writer_present') }
+        unmarkedAttempts++
+        if (unmarkedAttempts <= 2) throw new Error('runtime_writer_present')
+        await ordinary.adapter.applyFenced(input)
+      },
+    }
+    expect(await dispatchSharedOnce(pool, adapter)).toEqual({ state: 'needs_intervention', reason: 'runtime_writer_contended' })
+    const quarantined = await row(f.jobId)
+    expect(quarantined).toMatchObject({ state: 'needs_intervention', lease_until: null, receipt: null, payload: before.payload, payload_digest: before.payload_digest })
+    expect(Number(quarantined.fence)).toBe(Number(before.fence) + 1)
+    expect(quarantined.journal.stage).toBe('needs_intervention')
+    expect((await pool.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rows[0]).toEqual(marker)
+    expect((await pool.query(`SELECT j.state,o.stage,t.commercial_mode,t.operations_enabled,b.enabled,
+      j.payload->'binding'=jsonb_build_object('tenantId',b.tenant_id,'database',b.database_name,'filestore',b.filestore,'registryRevision',b.registry_revision) AS binding_matches
+      FROM shared_jobs j JOIN shared_onboardings o ON o.job_id=j.id JOIN tenants t ON t.id=j.control_tenant_id
+      JOIN shared_registry_bindings b ON b.control_tenant_id=t.id WHERE j.id=$1`, [ordinary.jobId])).rows[0])
+      .toMatchObject({ state: 'queued', stage: 'queued', commercial_mode: 'saas', operations_enabled: true, enabled: false, binding_matches: true })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await dispatchSharedOnce(pool, adapter)).toEqual({ state: 'contended', reason: 'runtime_writer_present' })
+      expect((await row(ordinary.jobId)).state).toBe('queued')
+      expect((await row(ordinary.jobId)).lease_until.getTime()).toBeGreaterThan(Date.now())
+      expect(await dispatchSharedOnce(pool, adapter)).toEqual({ state: 'idle' })
+      await pool.query('UPDATE shared_jobs SET lease_until=NULL WHERE id=$1', [ordinary.jobId])
+    }
+    expect(await dispatchSharedOnce(pool, adapter)).toMatchObject({ state: 'verified' })
+    expect([retried, unmarkedAttempts]).toEqual([1, 3])
+    expect((await pool.query('SELECT count(*)::int AS n FROM shared_effects WHERE tenant_id=$1', [f.payload.binding.tenantId])).rows[0].n).toBe(0)
+    expect((await pool.query('SELECT count(*)::int AS n FROM shared_effects WHERE tenant_id=$1', [ordinary.payload.binding.tenantId])).rows[0].n).toBe(1)
+    expect((await pool.query("SELECT count(*)::int AS n FROM shared_job_events WHERE job_id=$1 AND evidence->>'retry'='runtime_writer_present'", [ordinary.jobId])).rows[0].n).toBe(2)
+    expect((await pool.query('SELECT 1 FROM billing_source_founding_retries WHERE job_id=$1', [ordinary.jobId])).rowCount).toBe(0)
+    expect(await row(f.jobId)).toEqual(quarantined)
+    expect((await pool.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rows[0]).toEqual(marker)
   })
 
   it('exposes the retry through the operator CLI with required reason, identity and full dry-run checks', async () => {

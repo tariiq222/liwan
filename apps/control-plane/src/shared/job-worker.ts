@@ -498,10 +498,15 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       return { state: 'needs_intervention', reason: 'enrollment_authority_invalid' }
     }
     // runtime_writer_present from applyFenced is refused before the runtime gate is taken, so no
-    // effect ran. Return the job to queued at its prepared journal with a backoff, up to a cap.
+    // effect ran. An unmarked job may return to queued with bounded backoff. An approved founding retry
+    // cannot authorize another physical generation: retain its original marker and quarantine under ownership.
     // The same code from any other call (observe, finalize) takes the normal path below.
     if (fencedRefusal && error instanceof Error) {
       try {
+        if (retryProof) {
+          await append('needs_intervention',fencedRefusal.observation,'runtime_writer_contended')
+          return { state:'needs_intervention', reason:'runtime_writer_contended' }
+        }
         const retries = Number((await transaction(pool, client => client.query("SELECT count(*) AS n FROM shared_job_events WHERE job_id=$1 AND evidence->>'retry'='runtime_writer_present'", [id]))).rows[0]?.n ?? 0)
         if (retries >= MAX_WRITER_RETRIES) {
           await append('needs_intervention',fencedRefusal.observation,'runtime_writer_contended')

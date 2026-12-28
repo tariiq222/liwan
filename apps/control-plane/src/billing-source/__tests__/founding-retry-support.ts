@@ -29,11 +29,13 @@ export async function foundingRetryFixture(pool: Pool) {
   const at = (database: string) => { const url = new URL(pool.options.connectionString!); url.pathname = `/${database}`; return url.toString() }
   return {
     config,
-    async create(stage: 'prepared' | 'started' | null = 'prepared') {
+    async create(stage: 'prepared' | 'started' | null = 'prepared', options: { preserveExisting?: boolean } = {}) {
       // Previous failed cases must stay quarantined and must not trigger the global two-customer pause in another test.
-      await pool.query("UPDATE shared_onboardings SET stage='active',founding=NULL WHERE founding_sha256 IS NOT NULL AND stage<>'active'")
-      await pool.query("UPDATE shared_jobs SET state='verified' WHERE state IN ('queued','running','needs_intervention')")
-      await pool.query("UPDATE billing_source_founding_retries SET state='stopped',completed_at=clock_timestamp() WHERE state IN ('pending','checking')")
+      if (!options.preserveExisting) {
+        await pool.query("UPDATE shared_onboardings SET stage='active',founding=NULL WHERE founding_sha256 IS NOT NULL AND stage<>'active'")
+        await pool.query("UPDATE shared_jobs SET state='verified' WHERE state IN ('queued','running','needs_intervention')")
+        await pool.query("UPDATE billing_source_founding_retries SET state='stopped',completed_at=clock_timestamp() WHERE state IN ('pending','checking')")
+      }
       const id = Date.now() * 100 + ++sequence
       const base = snapshotOf({})
       const snapshot = snapshotOf({ id, revision: 3, status: 'active', delivery_state: 'failed',
