@@ -5,7 +5,7 @@ import type { AppManifest } from '../../modules/types'
 
 const fixture = (id: string): AppManifest => ({
   id, feature: `${id}.enabled`, routePrefixes: [`/${id}`, `/personal/${id}`], rail: [], nav: [],
-  personal: [{ id, labelKey: id, icon: 'i-lucide-user', to: `/personal/${id}`, capability: `${id}.items.read`, servedFromHomeCompany: true }],
+  personal: [{ id, labelKey: id, descriptionKey: id, section: 'profile', icon: 'i-lucide-user', to: `/personal/${id}`, capability: `${id}.items.read`, servedFromHomeCompany: true }],
   routeCapabilities: [{ pattern: new RegExp(`^/personal/${id}(?:/|$)`), capability: `${id}.items.read` }],
 })
 
