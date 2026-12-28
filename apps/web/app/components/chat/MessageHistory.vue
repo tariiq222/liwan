@@ -25,8 +25,6 @@ const props = defineProps<{
   peerSeenMessageId?: number | null
   direct?: boolean
   q?: string
-  /** Only the reader's starred messages: the list's Starred filter applied to the open thread. */
-  starred?: boolean
   /** False for a read-only tenant: no write action is offered and nothing is marked read. */
   writable?: boolean
 }>()
@@ -42,7 +40,7 @@ watch(chatDeletedBatch, (batch) => {
     if (event.conversationId === props.conversationId) items.value = dropMessage(items.value, event.messageId)
   }
 })
-const { data, dataUpdatedAt, isFetching, isError, error, refetch } = useChatMessages(() => props.conversationId, {}, () => props.q || '', () => props.starred === true)
+const { data, dataUpdatedAt, isFetching, isError, error, refetch } = useChatMessages(() => props.conversationId, {}, () => props.q || '')
 const { mutateAsync: markRead } = useMarkChatRead(() => props.conversationId)
 let historyGeneration = 0
 const readContext = () => `${props.conversationId}:${me.value?.company.id}:${me.value?.id}`
@@ -90,7 +88,7 @@ const rows = computed(() => {
   return out
 })
 
-watch([() => props.conversationId, () => props.q, () => props.starred, () => me.value?.id, () => me.value?.company.id], () => {
+watch([() => props.conversationId, () => props.q, () => me.value?.id, () => me.value?.company.id], () => {
   acknowledgeRead.dispose()
   historyGeneration++
   historyRequest?.abort()
@@ -184,7 +182,7 @@ async function loadOlder() {
   try {
     const page = await $api(`/api/v1/chat/conversations/${conversationId}/messages`, {
       signal: controller.signal,
-      query: { limit: CHAT_PAGE_SIZE, before: oldest.id, q: props.q || undefined, ...(props.starred ? { starred: '1' } : {}) },
+      query: { limit: CHAT_PAGE_SIZE, before: oldest.id, q: props.q || undefined },
       schema: ChatMessageListSchema,
     })
     if (ownGeneration !== historyGeneration || sealed.value) return
@@ -221,7 +219,7 @@ async function pollNewer(): Promise<boolean> {
     for (;;) {
       const page = await $api(`/api/v1/chat/conversations/${conversationId}/messages`, {
         signal: controller.signal,
-        query: { limit: CHAT_PAGE_SIZE, after, q: props.q || undefined, ...(props.starred ? { starred: '1' } : {}) },
+        query: { limit: CHAT_PAGE_SIZE, after, q: props.q || undefined },
         schema: ChatMessageListSchema,
       })
       if (controller.signal.aborted || ownGeneration !== historyGeneration || sealed.value) return false
@@ -285,7 +283,7 @@ function jumpToLatest() {
 }
 
 async function applyMessage(next: ChatMessage) {
-  items.value = items.value.flatMap(item => item.id !== next.id ? [item] : props.starred && !next.starred ? [] : [next])
+  items.value = items.value.map(item => item.id === next.id ? next : item)
 }
 
 async function runMessageAction(item: ChatMessage, work: () => Promise<ChatMessage>) {
@@ -391,9 +389,9 @@ watch(() => props.denied, (value) => { if (value) seal() })
     </div>
     <SharedEmptyState
       v-else-if="!items.length && !pendingBody"
-      :icon="q || starred ? 'i-lucide-filter-x' : 'i-lucide-messages-square'"
-      :title="t(q ? 'chat.emptySearchMessages' : starred ? 'chat.emptyStarredMessages' : 'chat.emptyThread')"
-      :description="q || starred ? undefined : t('chat.emptyThreadHint')"
+      :icon="q ? 'i-lucide-filter-x' : 'i-lucide-messages-square'"
+      :title="t(q ? 'chat.emptySearchMessages' : 'chat.emptyThread')"
+      :description="q ? undefined : t('chat.emptyThreadHint')"
       class="m-4"
     />
     <div v-else ref="scroller" class="liwan-chat-scroller min-h-0 flex-1 overflow-y-auto px-4 py-2" data-testid="chat-scroller" @scroll="onScroll">

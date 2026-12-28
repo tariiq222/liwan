@@ -34,7 +34,7 @@ export const chatKeys = {
   summaries: ['chat', 'conversations'] as const,
   list: (userId: number | undefined, route: ChatListRoute) => [...chatCacheScope(userId), 'list', chatListQuery(route)] as const,
   detail: (userId: number | undefined, id: number) => [...chatCacheScope(userId), 'detail', id] as const,
-  messages: (userId: number | undefined, id: number, cursor?: { before?: number; after?: number; q?: string; starred?: '1' }) => [...chatCacheScope(userId), 'messages', id, cursor ?? {}] as const,
+  messages: (userId: number | undefined, id: number, cursor?: { before?: number; after?: number; q?: string }) => [...chatCacheScope(userId), 'messages', id, cursor ?? {}] as const,
   members: (userId: number | undefined, id: number, offset = 0) => [...chatCacheScope(userId), 'members', id, offset] as const,
   attachments: (userId: number | undefined, id: number, offset = 0) => [...chatCacheScope(userId), 'attachments', id, offset] as const,
   recipients: (userId: number | undefined, q: string, offset = 0) => [...chatCacheScope(userId), 'recipients', q, offset] as const,
@@ -120,14 +120,13 @@ export function useChatMessages(
   id: MaybeRefOrGetter<number | undefined>,
   cursor: MaybeRefOrGetter<{ before?: number; after?: number } | undefined> = {},
   q: MaybeRefOrGetter<string> = '',
-  starred: MaybeRefOrGetter<boolean> = false,
 ) {
   const { $api } = useApi()
   const qc = useQueryClient()
   const userId = currentUserId()
   return useQuery({
     ...chatQueryBase(),
-    queryKey: computed(() => chatKeys.messages(userId.value, toValue(id) || 0, { ...toValue(cursor), q: toValue(q) || undefined, ...(toValue(starred) ? { starred: '1' as const } : {}) })),
+    queryKey: computed(() => chatKeys.messages(userId.value, toValue(id) || 0, { ...toValue(cursor), q: toValue(q) || undefined })),
     queryFn: ({ queryKey, signal }) => $api(`/api/v1/chat/conversations/${queryKey[3]}/messages`, {
       signal,
       query: { limit: CHAT_PAGE_SIZE, ...queryKey[4] },

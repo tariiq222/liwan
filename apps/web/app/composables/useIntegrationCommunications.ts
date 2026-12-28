@@ -80,6 +80,9 @@ export function useIntegrationSenders(filters: MaybeRefOrGetter<SenderFilters>, 
   })
 }
 
+/** The largest page the API answers. */
+const SENDER_OPTIONS_PAGE_SIZE = 200
+
 /** All active sender choices for filters and tests; directory cards retain their paginated list. */
 export function useIntegrationSenderOptions(filters: MaybeRefOrGetter<Omit<SenderFilters, 'page'>>, enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
@@ -87,19 +90,22 @@ export function useIntegrationSenderOptions(filters: MaybeRefOrGetter<Omit<Sende
     queryKey: computed(() => [...communicationKeys.senders, 'options', toValue(filters)] as const),
     enabled,
     queryFn: async ({ signal }) => {
-      const items: IntegrationSender[] = []
+      // Keyed by id: a sender added between two pages shifts the offsets and repeats a row.
+      const senders = new Map<number, IntegrationSender>()
+      let fetched = 0
       let total = 0
       do {
         const page = await $api('/api/v1/integrations/senders', {
-          query: { ...toValue(filters), limit: COMMUNICATION_PAGE_SIZE, offset: items.length },
+          query: { ...toValue(filters), limit: SENDER_OPTIONS_PAGE_SIZE, offset: fetched },
           schema: IntegrationSenderListSchema,
           signal,
         })
-        items.push(...page.items)
+        for (const sender of page.items) senders.set(sender.id, sender)
+        fetched += page.items.length
         total = page.total
         if (!page.items.length) break
-      } while (items.length < total)
-      return { items, total: items.length }
+      } while (fetched < total)
+      return { items: [...senders.values()], total: senders.size }
     },
     retry: false,
   })

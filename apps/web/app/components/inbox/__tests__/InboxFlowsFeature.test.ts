@@ -2,7 +2,7 @@ import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import * as interactive from '../../../composables/inbox/inboxInteractive'
 import * as template from '../../../composables/inbox/inboxTemplate'
-import { mountScript } from './scriptHarness'
+import { mountScript, renderTemplate } from './scriptHarness'
 
 const values = (list: Array<{ value: string }>) => list.map(item => item.value)
 
@@ -11,10 +11,10 @@ function builder(flowsOn: boolean) {
     ...interactive, InboxFlowBubble: {}, useInboxFlow: () => ({ data: Vue.ref(null) }), useInboxFlowsEnabled: () => Vue.ref(flowsOn),
   }, { modelValue: interactive.emptyInteractiveDraft(), kind: 'whatsapp', formsAvailable: true })
 }
-function buttonsEditor(flowsOn: boolean) {
+function buttonsEditor(flowsOn: boolean, buttons: unknown[] = []) {
   return mountScript(new URL('../InboxTemplateButtonsEditor.vue', import.meta.url), {
     ...template, InboxFlowPicker: {}, useInboxFlowsEnabled: () => Vue.ref(flowsOn),
-  }, { modelValue: [] })
+  }, { modelValue: buttons })
 }
 
 describe('form choices follow the inbox.flows feature', () => {
@@ -33,5 +33,18 @@ describe('form choices follow the inbox.flows feature', () => {
     expect(off.state.kinds).not.toContain('flow')
     off.state.add('flow')
     expect(off.state.buttons).toEqual([])
+  })
+
+  it('says why a stored form button cannot be saved without the feature', async () => {
+    const markup = (flowsOn: boolean) => {
+      const { state, props } = buttonsEditor(flowsOn, [template.emptyButton('flow')])
+      return renderTemplate(new URL('../InboxTemplateButtonsEditor.vue', import.meta.url), state, props)
+    }
+    const off = await markup(false)
+    expect(off).toContain('errors.codes.feature_not_included')
+    expect(off).not.toContain('InboxFlowPicker')
+    const on = await markup(true)
+    expect(on).not.toContain('errors.codes.feature_not_included')
+    expect(on).toContain('InboxFlowPicker')
   })
 })

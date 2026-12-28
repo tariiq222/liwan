@@ -75,6 +75,7 @@ function addUrlVariable(button: ButtonDraft) {
           <UFormField v-if="flowsOn" :label="t('inbox.templates.button.flow')" required>
             <InboxFlowPicker v-model="button.flowId" :channel-id="props.channelId ?? null" :disabled="props.disabled" :data-testid="`inbox-template-button-${index}-flow`" />
           </UFormField>
+          <p v-else class="text-xs text-error" role="status" :data-testid="`inbox-template-button-${index}-flow-unavailable`">{{ t('errors.codes.feature_not_included') }}</p>
         </template>
         <template v-else-if="button.type === 'copy_code'">
           <p class="text-xs text-muted">{{ t('inbox.templates.button.copyCodeHint') }}</p>

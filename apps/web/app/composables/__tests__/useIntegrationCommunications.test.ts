@@ -11,15 +11,15 @@ beforeEach(() => {
 })
 type Query = { queryFn: (context: { signal: AbortSignal }) => Promise<any>; enabled: () => boolean }
 describe('communication choices', () => {
-  it('reads every sender page and propagates a later-page refusal', async () => {
+  it('reads every sender page, keeps a repeated sender once and propagates a later-page refusal', async () => {
     const read = (communications as any).useIntegrationSenderOptions
     expect(read).toBeTypeOf('function')
     const query = read({ active: true }) as Query
     const signal = new AbortController().signal
-    api.mockResolvedValueOnce({ items: Array.from({ length: 20 }, (_, id) => ({ id })), total: 21 }).mockResolvedValueOnce({ items: [{ id: 20 }], total: 21 })
-    expect((await query.queryFn({ signal })).items).toHaveLength(21)
-    expect(api.mock.calls.map(call => call[1].query.offset)).toEqual([0, 20])
-    expect(api).toHaveBeenLastCalledWith('/api/v1/integrations/senders', { query: { active: true, limit: 20, offset: 20 }, schema: IntegrationSenderListSchema, signal })
+    api.mockResolvedValueOnce({ items: Array.from({ length: 200 }, (_, id) => ({ id })), total: 201 }).mockResolvedValueOnce({ items: [{ id: 199 }, { id: 200 }], total: 202 })
+    expect((await query.queryFn({ signal })).items).toHaveLength(201)
+    expect(api.mock.calls.map(call => call[1].query.offset)).toEqual([0, 200])
+    expect(api).toHaveBeenLastCalledWith('/api/v1/integrations/senders', { query: { active: true, limit: 200, offset: 200 }, schema: IntegrationSenderListSchema, signal })
     api.mockReset(); api.mockResolvedValueOnce({ items: [{ id: 1 }], total: 2 }).mockRejectedValueOnce(new Error('forbidden'))
     await expect(query.queryFn({ signal })).rejects.toThrow('forbidden')
   })

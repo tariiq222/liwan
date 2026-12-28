@@ -151,18 +151,19 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
               </span>
             </div>
             <div class="flex items-center gap-3">
-              <span v-if="extension.user">{{ extension.user.name }}</span>
-              <span v-else class="text-muted">{{ t('telephony.settings.extensionNoUser') }}</span>
               <SharedPersonPicker
                 v-if="canEdit"
                 :model-value="extension.user?.id ?? null"
                 :known="extension.user ? [extension.user] : []"
                 value-key="user_id"
+                :placeholder="t('telephony.settings.extensionNoUser')"
                 :aria-label="t('telephony.settings.extensionUser')"
                 :disabled="!hydrated || togglingId !== null"
                 :data-testid="`telephony-extension-user-${extension.id}`"
                 @update:model-value="assignUser(extension, $event)"
               />
+              <span v-else-if="extension.user">{{ extension.user.name }}</span>
+              <span v-else class="text-muted">{{ t('telephony.settings.extensionNoUser') }}</span>
               <UButton v-if="canEdit && extension.user" type="button" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('telephony.settings.extensionClearUser')" :disabled="!hydrated || togglingId !== null" :data-testid="`telephony-extension-user-clear-${extension.id}`" @click="assignUser(extension, null)" />
               <UButton
                 v-if="canEdit"

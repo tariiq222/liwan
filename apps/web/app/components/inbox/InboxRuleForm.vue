@@ -106,7 +106,6 @@ const tagItems = computed(() => tags.data.value?.items ?? [])
 const nameError = computed(() => attempted.value && !draft.name.trim() ? t('inbox.settings.requiredName') : undefined)
 const matchError = computed(() => {
   if (!attempted.value) return undefined
-  if (draft.matchKind === 'flow' && !flowsOn.value) return t('errors.codes.feature_not_included')
   if (isText.value && !draft.keywords.some(word => word.trim())) return t('inbox.automation.rules.keywordsRequired')
   if (draft.matchKind === 'option' && !draft.optionId.trim()) return t('inbox.automation.rules.optionRequired')
   if (draft.matchKind === 'flow' && draft.flowId === null) return t(draft.channelId === null ? 'inbox.automation.rules.flowNeedsChannel' : 'inbox.automation.rules.flowRequired')
@@ -182,6 +181,8 @@ async function submit() {
       <template v-else-if="draft.matchKind === 'flow'">
         <UFormField :label="t('inbox.automation.rules.flow')" :description="t('inbox.automation.rules.flowHint')" required :error="matchError ?? fieldError('flow_id')">
           <InboxFlowPicker v-if="flowsOn" v-model="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow" :disabled="off" :invalid="!!matchError" data-testid="inbox-rule-flow" />
+          <!-- Without the forms feature the forms cannot be listed: a stored rule names its own. -->
+          <p v-else class="text-sm text-highlighted" data-testid="inbox-rule-flow-name">{{ draft.flowId === null ? '—' : props.rule?.flow?.name }}</p>
         </UFormField>
         <div v-if="draft.flowId !== null && (inputFields.length > 0 || draft.flowFieldKey !== null)" class="liwan-card-grid">
           <UFormField :label="t('inbox.automation.rules.flowField')" :description="t('inbox.automation.rules.flowFieldHint')" :error="fieldError('flow_field_key')">

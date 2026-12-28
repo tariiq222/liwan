@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { InboxFlow, InboxRule } from '@liwan/contracts'
 import * as helpers from '../../../composables/inbox/inboxAutomation'
 import { PRIORITIES } from '../../../composables/inbox/inboxPresentation'
+import { renderTemplate } from './scriptHarness'
 
 const filename = new URL('../InboxRuleForm.vue', import.meta.url).pathname
 const STORED: InboxRule = {
@@ -277,12 +278,15 @@ describe('InboxRuleForm', () => {
     expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('flow')
   })
 
-  it('keeps the kind of a stored form rule but does not submit it while the forms feature is unavailable', async () => {
+  it('names the form of a stored form rule and saves it as the server does while the forms feature is unavailable', async () => {
     const rule: InboxRule = { ...STORED, match_kind: 'flow', keywords: [], channel: { id: 3, name: 'واتساب' }, flow: { id: 9, name: 'Form' } }
     const { state, save } = mountForm({ rule }, undefined, {}, [], false)
     expect(state.matchItems.map((item: { value: string }) => item.value)).toContain('flow')
+    const markup = await renderTemplate(new URL('../InboxRuleForm.vue', import.meta.url), state, { rule, backTo: '/back' })
+    expect(markup).toMatch(/data-testid="inbox-rule-flow-name"[^>]*>Form</)
+    expect(markup).not.toContain('InboxFlowPicker')
+    state.draft.name = 'اسم جديد'
     await state.submit()
-    expect(save).not.toHaveBeenCalled()
-    expect(state.matchError).toBe('errors.codes.feature_not_included')
+    expect(save).toHaveBeenCalledWith({ id: STORED.id, body: expect.objectContaining({ name: 'اسم جديد', match_kind: 'flow', flow_id: 9 }) })
   })
 })

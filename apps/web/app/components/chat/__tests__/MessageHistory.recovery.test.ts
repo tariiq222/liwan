@@ -39,7 +39,7 @@ const renderer = Vue.createRenderer<Node, Node>({
   patchProp: (el, key, _old, value) => { el.props[key] = value },
 })
 const messages = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i, body: `message ${from + i}`, author: { id: 1, name: 'Sender' }, created_at: '2026-11-06T10:00:00Z', attachments: [], reactions: [], pinned: false, deleted: false, reply_to: null }))
-async function mount(api: ReturnType<typeof vi.fn>, options: { read?: (conversation: number, message: number) => Promise<unknown>; writable?: boolean; focused?: boolean; starred?: boolean; star?: (message: number) => Promise<unknown> } = {}) {
+async function mount(api: ReturnType<typeof vi.fn>, options: { read?: (conversation: number, message: number) => Promise<unknown>; writable?: boolean; focused?: boolean; star?: (message: number) => Promise<unknown> } = {}) {
   const data = Vue.ref<any>(), updatedAt = Vue.ref(0), conversation = Vue.ref(1), q = Vue.ref(''), me = Vue.ref({ id: 2, company: { id: 1 } })
   const toast = { add: vi.fn() }
   for (const name of ['ref', 'computed', 'watch', 'nextTick', 'onMounted', 'onUnmounted', 'onBeforeUnmount'] as const) vi.stubGlobal(name, Vue[name])
@@ -54,7 +54,7 @@ async function mount(api: ReturnType<typeof vi.fn>, options: { read?: (conversat
   vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => options.focused ?? false, addEventListener() {}, removeEventListener() {} })
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} })
   const root = node()
-  const app = renderer.createApp({ render: () => Vue.h(MessageHistory, { conversationId: conversation.value, q: q.value, writable: options.writable ?? false, starred: options.starred }) })
+  const app = renderer.createApp({ render: () => Vue.h(MessageHistory, { conversationId: conversation.value, q: q.value, writable: options.writable ?? false }) })
   app.provide(Vue.ssrContextKey!, { modules: new Set() })
   app.config.warnHandler = () => {}
   app.mount(root)
@@ -248,18 +248,21 @@ it('offers Unstar for an already starred message', async () => {
   expect(history.setup.messageMenuItems(message)[0]?.[0]?.label).toBe('chat.unstar')
 })
 
-it.each([[true, [2]], [false, [1, 2]]])('drops an unstarred message only from the starred view (starred: %s)', async (starred, left) => {
-  const listed = messages(1, 2).map(message => ({ ...message, starred: true }))
-  const history = await mount(vi.fn(), { writable: true, starred, star: async () => ({ ...listed[0], starred: false }) })
-  await history.page(listed)
+it('keeps an unstarred message in the thread and asks for older messages without a starred filter', async () => {
+  const api = vi.fn(async (_path: string, _options: { query: Record<string, unknown> }) => ({ items: [], total: 60 }))
+  const listed = messages(11, 60).map(message => ({ ...message, starred: true }))
+  const history = await mount(api, { writable: true, star: async () => ({ ...listed[0], starred: false }) })
+  await history.page(listed, 60)
   history.setup.messageMenuItems(listed[0])[0]![0]!.onSelect()
-  await vi.waitFor(() => expect(history.ids()).toEqual(left))
+  await vi.waitFor(() => expect(history.setup.items[0]).toMatchObject({ id: 11, starred: false }))
+  await history.setup.loadOlder()
+  expect(api.mock.calls[0]?.[1].query).not.toHaveProperty('starred')
 })
 
-it('asks for older starred messages only while the starred view is open', async () => {
-  const api = vi.fn(async (_path: string, _options: { query: Record<string, unknown> }) => ({ items: [], total: 60 }))
-  const history = await mount(api, { starred: true })
-  await history.page(messages(11, 60), 60)
-  await history.setup.loadOlder()
-  expect(api.mock.calls[0]?.[1].query).toMatchObject({ before: 11, starred: '1' })
+it('shows a sent message beside starred ones', async () => {
+  const history = await mount(vi.fn(), { writable: true })
+  const starred = messages(1, 2).map(message => ({ ...message, starred: true }))
+  await history.page(starred)
+  await history.page([...starred, { ...messages(3, 3)[0], starred: false }])
+  expect(history.ids()).toEqual([1, 2, 3])
 })

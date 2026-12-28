@@ -99,7 +99,6 @@
     "emptyThread": "No messages yet",
     "emptyThreadHint": "Start the conversation by sending the first message below.",
     "emptySearchMessages": "No messages match this search.",
-    "emptyStarredMessages": "No starred messages in this conversation.",
     "loadOlderFailed": "Could not load older messages.",
     "moreActions": "More actions",
     "react": "Add reaction",

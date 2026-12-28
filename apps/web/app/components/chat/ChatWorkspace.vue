@@ -199,7 +199,6 @@ function updateRoute(next: ChatListRoute) {
             :peer-seen-message-id="data?.peer_seen_message_id"
             :direct="data?.type === 'direct'"
             :q="debouncedMessageQuery"
-            :starred="routeState.filter === 'starred'"
             @denied="onDenied"
             @reply="replyTo = $event"
           />
