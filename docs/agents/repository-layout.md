@@ -456,7 +456,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
   - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the eleven
     `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
-    tests run on a database of their own (`deploy/ci/odoo.sh`).
+    tests run on a database of their own (`deploy/ci/odoo.sh`). It depends on `liwan_subscriptions` and overrides
+    `liwan.subscription._liwan_check_line_options`, the hook on the modules of a subscription line.
 - `deploy` holds per-customer Docker, Caddy, provisioning, and branding
   templates.
 

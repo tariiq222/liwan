@@ -1198,28 +1198,46 @@ The release that carries `options` on subscription lines (`liwan_subscriptions` 
 which the control plane reads as the base only
 ([billing source](../../apps/control-plane/src/billing-source/README.md)).
 
-Precondition: the Liwan instance runs the vendor Odoo image with `liwan_platform_center` installed. Without it the fill of
-step 4 answers 422 `invalid` on `lines`, so every subscription grants the base only until that image exists. Meanwhile an
-application is opened per tenant with `entitlement-grant <tenant-id> --permanent --apps ... --replaces billing_source`
-([break-glass commands](../control-plane/OPERATIONS.md#break-glass-commands)). The grant moves the tenant to the `manual`
-source; `billing-source-adopt` hands it back.
+Precondition: the Liwan instance runs the vendor Odoo image with `liwan_platform_center` installed. No vendor Odoo image is
+built today (`deploy/production-images.json` has no vendor build), so this release must not start for a host that has tenants
+fed by `billing_source` (step 1). Without the module the fill of step 4 answers 422 `invalid` on `lines`. A pool set to
+`vendor` silently runs the customer images when the release document has no vendor build ("Image sets and the upstream
+proof"), so the pool setting proves nothing. Check both:
 
-1. On the control host, count the tenants this source feeds (read only):
+- `/release.json` of the candidate's `ghcr.io/tariiq222/liwan-release:<commit>` lists `liwan-odoo-vendor` under `images`.
+- `SELECT state FROM ir_module_module WHERE name='liwan_platform_center'`, run on the Liwan instance's database as the role
+  `odoo`, returns `installed`. The release does not install it: it installs only the `upgradeModules` of the release catalog,
+  which takes no vendor addon. The release tooling has no step that installs it yet, and one must exist before this procedure
+  can run.
+
+1. On the control host, count the bound tenants this source feeds (read only):
    `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d liwan_control -c "SELECT count(*) FROM billing_source_subscriptions s JOIN entitlement_state e USING (control_tenant_id) WHERE e.source='billing_source' AND s.status<>'ended'"`.
-   Zero means nothing can close: run the release and skip the other steps.
-2. On the Liwan instance, still on the old release, disable the control plane's integration key and its outbound endpoint:
-   `PATCH /api/v1/integrations/keys/{id}` and `PATCH /api/v1/integrations/endpoints/{id}`, each with `{"active": false}`.
-   Within 300 seconds `journalctl -u liwan-shared-worker` on the control host shows
-   `billing source pull of subscriptions failed: http_404`. The hold is at the source because a refused key stores nothing and
-   applies nothing restrictive, and a disabled endpoint sends no event that carries `[]`.
-3. Run the release as usual and wait for `RESULT: committed`. The run starts the worker of its own host; its pull keeps
-   failing and stores nothing. Do not stop the worker by hand.
-4. Fill the modules. Read each subscription's `product_lines[].application` and the module catalog from the control plane
-   (`POST /v1/platform/subscriptions/{id}/state`), then `PUT /api/v1/subscriptions/{id}/lines` on the Liwan instance. The call
-   replaces the lines: send each one with its `product_id`, `quantity` and `free_until` as they are and its `options`, with a
-   `reason` for the call. A `suspended` subscription answers 409 `not_editable`: fill it once it is `active` again.
+   On zero, skip only steps 2, 6 and 7. Steps 4 and 5 are still required for every subscription that has not ended: the count
+   misses unbound subscriptions and tenants on `manual`, and `[]` compiles, so a later founding or `billing-source-adopt`
+   would deliver the base only with no hold and no issue. Run `billing-source-adopt` for a tenant only after step 5 passes for
+   its subscription.
+2. Still on the old release, check that no delivery to the control plane's endpoint is pending:
+   `GET /api/v1/integrations/deliveries?endpoint_id={id}` lists attempts, newest first, and an event whose newest attempt is
+   `failed` with a `next_attempt_at` is pending (an event not attempted yet has no row). Then disable the control plane's
+   integration key and that endpoint: `PATCH /api/v1/integrations/keys/{id}` and `PATCH /api/v1/integrations/endpoints/{id}`,
+   each with `{"active": false}`. Within the pull interval (default 300 seconds, `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC`)
+   `journalctl -u liwan-shared-worker` on the control host shows `billing source pull of subscriptions failed: http_404`. The
+   hold is at the source because a refused key stores nothing and applies nothing restrictive, and a disabled endpoint sends no
+   event that carries `[]`.
+3. Run the release as usual, on the Liwan host first and then on the control host, and wait for `RESULT: committed` on both
+   (one `committed` when they are the same host). `options` that reach a control plane whose published catalog does not declare
+   the modules yet grant whole applications ([contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions)).
+   Each run starts the worker of its own host; while the hold is on, its pull fails and stores nothing. Do not stop the worker
+   by hand.
+4. Fill the modules of every subscription that has not ended. The `LIWAN_BILLING_SOURCE_MAPPING` file gives the application of
+   each product code (`products.<code>.app`). In `deploy/catalog/solutions/platform_v5.json` of the released checkout, the
+   `tiers[]` entry with that `id` gives its modules and their `requires` (`feature_modules`). To keep a tenant as it is, list
+   all of them. Then `PUT /api/v1/subscriptions/{id}/lines` on the Liwan instance. The call replaces the lines: send each one
+   with its `product_id`, `quantity` and `free_until` as they are and its `options`, with a `reason` for the call.
+   A `suspended` subscription answers 409 `not_editable`: record its id. Its modules are closed from the moment it becomes
+   `active` again until it is filled, and no issue opens, so fill it the same day it is reactivated.
 5. Check with `GET /api/v1/subscriptions/{id}` that every application line of every `founding` or `active` subscription
-   carries its list.
+   carries its list. Repeat for each recorded id once it is `active`.
 6. Enable the endpoint and the key again (`{"active": true}`).
 7. On the control host, `systemctl restart liwan-shared-worker`, because each further failed pass doubled the wait, up to one
    hour. Never do this while a release run is in progress. Then run these two queries with the `psql` command of step 1.
@@ -1227,9 +1245,21 @@ source; `billing-source-adopt` hands it back.
    success later than step 6 and no failures.
    `SELECT subscription_id, held_since FROM billing_source_subscriptions WHERE hold='compile_refused'` returns no row.
 
+If the release must go ahead without the vendor image, keep steps 2 and 3, and between the release and step 6 move every bound
+tenant to the `manual` source with `entitlement-grant <tenant-id> --permanent --apps <list> --replaces billing_source`
+([break-glass commands](../control-plane/OPERATIONS.md#break-glass-commands)). `--apps` is the tenant's full list: name every
+application it has, because an application left out is closed. While on `manual` its platform limits are unlimited and
+non-payment no longer suspends it. `billing-source-adopt` hands it back, after its modules are filled and pulled. Without the
+hold and without the grants, every bound tenant drops to the base on the next pull.
+
 If the run rolls back, the key and endpoint are still disabled, because step 2 came before the run: do steps 6 and 7 by hand.
-While they are off, write-backs and usage reports wait in their rows and the `pull_failing` issue opens. The issue closes after
-a successful pass, and the waiting write-backs go on their own retry, at most 60 minutes apart.
+
+While the key and endpoint are off, write-backs and usage reports wait in their rows, and the `pull_failing` and
+`writeback_failing` issues can open. `pull_failing` closes after a successful pass. The waiting write-backs go on their own
+retry, at most 60 minutes apart, and `writeback_failing` closes once they are sent. An `event_gap` issue may open about
+25 hours later if a delivery was pending, or if another active endpoint of the company receives the same event types. It is
+harmless here: the subscriptions pull (by `revised_at`) and the invoices pull repair the data. Unless the missing event is
+redelivered, it closes only when `received_events` drops its rows after 35 days.
 
 ## arm64 vendor host (owner decision 2026-12-22)
 
