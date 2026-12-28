@@ -18,8 +18,8 @@ function saved(run: HrPayrollRun) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrPayroll.runs.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('hrPayroll.runs.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" />
     <PayrollRunCreateForm v-else :back-to="backTo" @saved="saved" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

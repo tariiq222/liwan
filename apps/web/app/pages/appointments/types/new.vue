@@ -14,8 +14,8 @@ const backTo = computed(() => safeReturnTo(route.query.returnTo, '/appointments/
   <SharedListPage :title="t('appointments.types.title')" hide-header>
     <AppointmentTypesList background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('appointments.types.new')" :back-to="backTo">
+  <SharedActionModal :title="t('appointments.types.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.pageForbidden')" />
     <AppointmentTypeForm v-else :back-to="backTo" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

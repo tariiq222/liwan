@@ -108,7 +108,7 @@ async function submit() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('access.roles.createTitle')" :back-to="backTo">
+  <SharedActionModal :title="t('access.roles.createTitle')" :back-to="backTo">
     <SharedForbiddenState v-if="forbidden" :description="t('access.forbidden')" />
     <UForm v-else :state="{ nameAr, nameEn, description }" class="liwan-form" method="post" :loading-auto="false" novalidate @submit="submit">
       <SharedUnsavedChanges :dirty="dirty" />
@@ -156,5 +156,5 @@ async function submit() {
         </div>
       </SharedFormActions>
     </UForm>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

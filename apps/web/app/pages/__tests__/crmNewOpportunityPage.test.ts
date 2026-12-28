@@ -14,7 +14,7 @@ function render(access: { canCreate: boolean, manualOnly?: boolean, pending?: bo
     messages: { 'crm.opportunities.createManualOnly': 'الإسناد فقط' },
     stubs: {
       SharedListPage: slotted,
-      SharedCreatePanel: slotted,
+      SharedActionModal: slotted,
       SharedLoadingSkeleton: marker('loading'),
       SharedForbiddenState: Vue.defineComponent({ props: ['description'], setup: props => () => Vue.h('div', { 'data-testid': 'forbidden' }, props.description) }),
     },

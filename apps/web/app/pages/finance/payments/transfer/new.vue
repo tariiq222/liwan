@@ -9,8 +9,8 @@ const page = usePaymentCreatePage('transfer')
 
 <template>
   <SharedListPage v-bind="page.list"><PaymentList background /></SharedListPage>
-  <SharedCreatePanel :title="page.title" :back-to="page.backTo">
+  <SharedActionModal :title="page.title" :back-to="page.backTo">
     <TransferForm v-if="page.allowed" :back-to="page.backTo" />
     <SharedForbiddenState v-else :description="t('financeDocuments.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

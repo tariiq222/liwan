@@ -41,7 +41,7 @@ async function submit() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrAssets.categories.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('hrAssets.categories.new')" :back-to="backTo">
     <SharedUnsavedChanges :dirty="dirty" />
     <SharedForbiddenState v-if="!canManage" />
     <UForm v-else novalidate :state="{ name }" class="liwan-form" method="post" data-testid="hr-asset-category-form" @submit="submit">
@@ -66,5 +66,5 @@ async function submit() {
         </div>
       </SharedFormActions>
     </UForm>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

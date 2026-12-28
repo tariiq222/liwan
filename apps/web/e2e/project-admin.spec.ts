@@ -241,8 +241,8 @@ test('a milestone created on the project can be linked from the task detail page
   await milestoneForm.getByRole('button', { name: /^الموعد/ }).click()
   await calendarDays(page).nth(19).click()
   const milestoneCreated = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/projects/${id}/milestones` && r.request().method() === 'POST')
-  // The panel footer owns the actions, so the submit button is addressed there.
-  await page.locator('.liwan-create-panel-footer').getByRole('button', { name: 'إنشاء', exact: true }).click()
+  // The modal footer owns the actions, so the submit button is addressed there.
+  await page.locator('.liwan-action-modal-footer').getByRole('button', { name: 'إنشاء', exact: true }).click()
   const createdMilestone = await body(await milestoneCreated)
   // Creating a milestone opens its record page, keeping the milestone list as the way back.
   await expect(page).toHaveURL(new RegExp(`/projects/${id}/milestones/${createdMilestone.id}\\?returnTo=`))

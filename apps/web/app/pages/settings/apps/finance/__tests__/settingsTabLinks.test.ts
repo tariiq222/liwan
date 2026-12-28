@@ -54,7 +54,7 @@ async function backTo(page: Component): Promise<string> {
   const app = createSSRApp(page)
   const takesBack = defineComponent({ props: { backTo: { type: String, default: '' } }, setup: (props) => { found.push(props.backTo); return () => h('div') } })
   const pass = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
-  app.component('SharedPageHeader', takesBack).component('SharedCreatePanel', takesBack)
+  app.component('SharedPageHeader', takesBack).component('SharedActionModal', takesBack)
   for (const name of ['SharedPageContainer', 'SharedSettingsPage', 'SharedPageState', 'SharedForbiddenState', 'SharedFormSection']) app.component(name, pass)
   await renderToString(app)
   return found[0] ?? ''

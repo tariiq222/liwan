@@ -17,8 +17,8 @@ const backTo = computed(() => safeReturnTo(route.query.returnTo, DEFAULT_BACK_TO
   <SharedRecordPage :title="t('inbox.settings.canned.title')" hide-header>
     <InboxCannedRepliesSection v-if="canManage" />
   </SharedRecordPage>
-  <SharedCreatePanel :title="t('inbox.settings.canned.add')" :description="t('inbox.settings.canned.hint')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('inbox.settings.canned.add')" :description="t('inbox.settings.canned.hint')" :back-to="backTo">
     <InboxCannedReplyForm v-if="canManage" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     <SharedForbiddenState v-else />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>
