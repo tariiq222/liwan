@@ -254,5 +254,5 @@ class LiwanQueueService(models.AbstractModel):
         points = self.env['liwan.queue.point'].search([('queue_ids', 'in', queues.ids), ('operator_id', '!=', False)])
         payload = {'company_id': queues.company_id.id, 'queue_ids': queues.ids}
         bus = self.env['bus.bus']
-        for partner in points.operator_id.partner_id:
+        for partner in points.operator_partner_id:
             bus._sendone(partner, BUS_CHANNEL, payload)

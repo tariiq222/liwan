@@ -3,7 +3,8 @@ import json
 from datetime import timedelta
 
 from odoo import fields
-from odoo.tests import tagged
+from odoo.fields import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanQueueRouteCase
 from .fake_consumer import FakeConsumer
@@ -31,6 +32,18 @@ class TestQueueTicketRoutes(LiwanQueueRouteCase):
 
     def _move(self, ticket, move, json=None, status=200):
         return self.send('POST', f'tickets/{ticket.id}/{move}', json, status=status)
+
+    def test_a_ticket_moves_while_an_operator_is_outside_the_companies_of_the_caller(self):
+        former = new_test_user(
+            self.env, login='queue_former_operator', groups='liwan_core.group_employee',
+            company_id=self.other_company.id, company_ids=[Command.set(self.other_company.ids)],
+        )
+        self.point_1.operator_id = former
+        ticket = self.issue()
+        self.call(ticket)
+        # ``access.users.read`` narrows the users its holder reads to those of the working company.
+        self.sign_in(self.user_with(BOARD_READ, TICKETS_CALL, 'access.users.read', 'access.roles.read'))
+        self._move(ticket, 'recall')
 
     def _assert_every_route(self, ticket, status):
         """Every ticket route answers STATUS."""
