@@ -43,6 +43,15 @@ class TestSupportSalesperson(SalesWriteCase):
                 with self.subTest(customer=customer.name, maker=maker.login):
                     self.assertEqual(self.order_of(maker, customer).user_id, salesperson)
 
+    def test_an_order_made_by_a_user_outside_the_salesman_group_has_no_salesperson(self):
+        self.assertFalse(self.outsider.has_group('sales_team.group_sale_salesman'))
+        # The user holds no quotation rights, so the order is made with elevated rights and still in their name.
+        order = self.env['sale.order'].with_user(self.outsider).sudo().with_company(self.company).create({
+            'partner_id': self.led_customer.id, 'company_id': self.company.id, 'liwan_staff_document': True,
+        })
+        self.assertEqual(order.create_uid, self.outsider)
+        self.assertFalse(order.user_id)
+
     def test_a_saved_order_keeps_its_salesperson_or_none_when_its_customer_changes(self):
         for salesperson in (self.env['res.users'], self.agent):
             order = self.make_order(salesperson, lines=[])
