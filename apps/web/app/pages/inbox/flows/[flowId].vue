@@ -22,11 +22,14 @@ const page = computed(() => {
   const value = Number(route.query.page)
   return Number.isSafeInteger(value) && value > 0 ? value : 1
 })
-const flow = useInboxFlow(flowId)
+const inspectFlow = computed(() => ['inbox.conversations.reply', 'inbox.flows.manage', 'inbox.automation.manage', 'inbox.templates.manage', 'inbox.channels.manage'].some(capability => canView(capability)))
+const flow = useInboxFlow(() => inspectFlow.value ? flowId.value : null)
 const submissions = useInboxFlowSubmissions(flowId, () => ({
   date_from: dateFrom.value ?? undefined, date_to: dateTo.value ?? undefined, limit: PAGE_SIZE, offset: (page.value - 1) * PAGE_SIZE,
 }))
 const rows = computed(() => submissions.data.value?.items ?? [])
+const flowName = computed(() => flow.data.value?.name ?? rows.value.find(item => item.flow?.id === flowId.value)?.flow?.name)
+const loading = computed(() => flowId.value !== null && inspectFlow.value && flow.isPending.value)
 const pages = computed(() => Math.max(1, Math.ceil((submissions.data.value?.total ?? 0) / PAGE_SIZE)))
 const backTo = computed(() => flow.data.value && canView('inbox.flows.manage') ? `/inbox/flows/channels/${flow.data.value.channel.id}/${flow.data.value.id}` : '/inbox')
 const backLabel = computed(() => backTo.value === '/inbox' ? t('inbox.title') : t('inbox.flows.responses.backToForm'))
@@ -41,10 +44,10 @@ const clear = () => update({ date_from: undefined, date_to: undefined })
 
 <template>
   <SharedRecordPage
-    :title="flow.data.value ? t('inbox.flows.responses.pageTitle', { name: flow.data.value.name }) : t('inbox.flows.responses.title')"
+    :title="flowName ? t('inbox.flows.responses.pageTitle', { name: flowName }) : t('inbox.flows.responses.title')"
     :back-to="backTo"
     :back-label="backLabel"
-    :loading="flowId !== null && flow.isPending.value"
+    :loading="loading"
     :error="flowId === null ? { status: 404 } : flow.error.value"
     @retry="hydrated && flow.refetch()"
   >

@@ -29,7 +29,7 @@ export const daysUntil = (since: string, now: Date) => Math.max(0, businessDay(D
 export const daysSinceRenewal = (since: string, now: Date) => Math.max(0, businessDay(now.getTime()) - businessDay(Date.parse(since)))
 
 /** The precise page each kind of item is resolved on. */
-export function attentionPresentation(item: AttentionItem): AttentionPresentation {
+export function attentionPresentation(item: AttentionItem, canReadAudit: boolean): AttentionPresentation {
   const action = (kind: AttentionKind) => `vendor.today.actions.${kind}`
   switch (item.kind) {
     case 'past_due':
@@ -81,7 +81,7 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       // A payment no customer is shown to have made has no invoice to open; the audit log is where the provider's rejected payments are recorded.
       return item.customer_id
         ? { to: customerTab(item, 'invoices'), tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: action(item.kind) }
-        : { to: { path: '/audit', query: { action: PROVIDER_PAYMENT_REJECTED_ACTION } }, tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: `${action(item.kind)}_provider` }
+        : { to: canReadAudit ? { path: '/audit', query: { action: PROVIDER_PAYMENT_REJECTED_ACTION } } : null, tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: canReadAudit ? `${action(item.kind)}_provider` : null }
     case 'service_down':
       // Read only: a service that is down has no page of its own to open.
       return { to: null, tone: 'destructive', icon: 'i-lucide-server-off', actionKey: null }
@@ -94,7 +94,8 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
 
 /** The tab of the customer page an item is resolved on (null when it opens nothing): the customer page shows the item at the top of that tab. */
 export function attentionTab(item: AttentionItem): ClientTab | null {
-  const to = attentionPresentation(item).to
+  // The audit log is no tab of the customer, whoever may read it.
+  const to = attentionPresentation(item, false).to
   if (!to) return null
   if (to.path.startsWith('/invoices/')) return 'invoices'
   if (to.path.startsWith('/operations/')) return 'operations'

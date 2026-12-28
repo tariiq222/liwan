@@ -127,6 +127,9 @@ function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, w
 
 type InboxRuleHours = InboxRule['hours']
 export const RULE_MATCH_KINDS: readonly InboxRuleMatchKind[] = ['any', 'contains', 'exact', 'starts_with', 'option', 'flow', 'order']
+/** The matches a channel kind can produce: a submitted form and a cart come from WhatsApp alone. */
+export const ruleMatchKinds = (kind: InboxChannelKind): readonly InboxRuleMatchKind[] =>
+  kind === 'tiktok' ? RULE_MATCH_KINDS.filter(match => match !== 'flow' && match !== 'order') : RULE_MATCH_KINDS
 export const RULE_HOURS: readonly InboxRuleHours[] = ['any', 'inside', 'outside']
 export const TEXT_MATCH_KINDS: readonly InboxRuleMatchKind[] = ['contains', 'exact', 'starts_with']
 
@@ -168,8 +171,14 @@ export function ruleToDraft(rule: InboxRule): RuleDraft {
   }
 }
 
+/** Drops from a rule draft what its channel kind does not carry: a TikTok rule has no form or cart match and no product reply. */
+export function fitRuleDraft(draft: RuleDraft, kind: InboxChannelKind): void {
+  if (!ruleMatchKinds(kind).includes(draft.matchKind)) draft.matchKind = 'contains'
+  if (kind === 'tiktok' && draft.reply.mode === 'commerce') draft.reply.mode = 'text'
+}
+
 /** The write body for a draft: keywords only for a text match, the option id only for an option match, and a form (with optional field/answer pair) only for a flow match. */
-export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentOptions): Record<keyof InboxRuleWrite, unknown> {
+export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): Record<keyof InboxRuleWrite, unknown> {
   const text = TEXT_MATCH_KINDS.includes(draft.matchKind)
   const isFlow = draft.matchKind === 'flow'
   const flowFieldKey = isFlow && draft.flowFieldKey ? draft.flowFieldKey : null
@@ -182,7 +191,7 @@ export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentO
     flow_field_key: flowFieldKey,
     flow_answer_value: flowAnswerValue,
     hours: draft.hours, stop: draft.stop,
-    reply: draft.replyEnabled ? buildAutoContent(draft.reply, 'whatsapp', draft.active ? twilio : undefined) : null,
+    reply: draft.replyEnabled ? buildAutoContent(draft.reply, kind, draft.active ? twilio : undefined) : null,
     resolve: draft.resolve, department_id: draft.departmentId, assignee_id: draft.assigneeId, tag_ids: draft.tagIds, priority: draft.priority,
   }
 }
@@ -215,8 +224,8 @@ export function formatFlowRuleCondition(
 }
 
 /** The write body, or null while the draft is incomplete; a reply that is switched on but cannot be built is never sent as "no reply". */
-export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions): InboxRuleWrite | null {
-  const candidate = ruleWriteCandidate(draft, twilio)
+export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): InboxRuleWrite | null {
+  const candidate = ruleWriteCandidate(draft, twilio, kind)
   if (draft.replyEnabled && candidate.reply === null) return null
   const parsed = InboxRuleWriteSchema.safeParse(candidate)
   return parsed.success ? parsed.data : null

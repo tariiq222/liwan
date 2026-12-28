@@ -8,7 +8,7 @@ import { inboxContactName } from '@/composables/inbox/inboxContactName'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
 import { useInboxOrderKpis } from '@/composables/inbox/useInboxKpis'
 import { useInboxOrders } from '@/composables/inbox/useInboxOrders'
-import { useInboxChannels } from '@/composables/inbox/useInboxSettings'
+import { useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 import { listPageNumber, useLastPageClamp } from '@/composables/useRouteListFilters'
 import { formatCurrency } from '@/utils/formatCurrency'
 
@@ -25,10 +25,11 @@ const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const enabled = useInboxCatalogEnabled()
 const pick = (key: string, allowed: readonly string[]) => (typeof route.query[key] === 'string' && allowed.includes(route.query[key] as string) ? (route.query[key] as string) : '')
-const channels = useInboxChannels()
+const channels = useInboxChannelWork(enabled)
+const orderChannels = computed(() => channels.data.value?.items.filter(channel => channel.kind === 'whatsapp') ?? [])
 const state = computed(() => pick('state', STATES))
 const payment = computed(() => pick('payment_status', PAYMENTS))
-const channelId = computed(() => (channels.data.value?.items.some(item => String(item.id) === route.query.channel_id) ? Number(route.query.channel_id) : undefined))
+const channelId = computed(() => (orderChannels.value.some(item => String(item.id) === route.query.channel_id) ? Number(route.query.channel_id) : undefined))
 const committedSearch = computed(() => (typeof route.query.q === 'string' ? route.query.q : ''))
 const search = ref(committedSearch.value)
 watch(committedSearch, (value) => { search.value = value })
@@ -69,7 +70,7 @@ function update(values: Record<string, string | undefined>) {
 const withAll = (values: readonly string[], key: string, labelKey: string) => [{ value: ALL, label: t(`inbox.orders.filter.any.${key}`) }, ...values.map(value => ({ value, label: t(`${labelKey}.${value}`) }))]
 const stateItems = computed(() => withAll(STATES, 'state', 'inbox.orders.state'))
 const paymentItems = computed(() => withAll(PAYMENTS, 'payment', 'inbox.orders.payment'))
-const channelItems = computed(() => [{ value: ALL, label: t('inbox.orders.filter.any.channel') }, ...(channels.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name }))])
+const channelItems = computed(() => [{ value: ALL, label: t('inbox.orders.filter.any.channel') }, ...orderChannels.value.map(item => ({ value: String(item.id), label: item.name }))])
 function clear() {
   search.value = ''
   update({ state: undefined, payment_status: undefined, channel_id: undefined, q: undefined })

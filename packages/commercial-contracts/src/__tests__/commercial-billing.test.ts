@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { invoiceSchema, paymentAttemptSchema, paymentEventRecordSchema, adjustmentSchema, refundCreditNoteRequestSchema, customerInvoiceExtrasSchema, sellerIdentitySchema, voidBlockSchema, voidRenewalInvoiceRequestSchema, invoiceExportSchema, INVOICE_EXPORT_MAX_ROWS, releaseRefundHoldRequestSchema, recordReturnedRefundRequestSchema, stuckRefundSchema } from '../commercial/index.js'
+import { CUSTOMER_INVOICE_MAX_PAGE, customerInvoiceListQuerySchema, invoiceSchema, paymentAttemptSchema, paymentEventRecordSchema, adjustmentSchema, refundCreditNoteRequestSchema, customerInvoiceExtrasSchema, sellerIdentitySchema, voidBlockSchema, voidRenewalInvoiceRequestSchema, invoiceExportSchema, INVOICE_EXPORT_MAX_ROWS, releaseRefundHoldRequestSchema, recordReturnedRefundRequestSchema, stuckRefundSchema } from '../commercial/index.js'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
@@ -9,6 +9,20 @@ const inv = { id: 'i', number: 'INV-1', customer_id: 'c', subscription_id: 's', 
   tax_label: 'VAT 15% exclusive', official_tax_invoice: false }
 
 const note = { id: 'a', invoice_id: 'i', customer_id: 'c', kind: 'credit_note', origin: 'system', reason: 'late activation', amount: sar(500), created_at: 'x', created_by: 'v', refund_reference: null, refunded_at: null, refunded_by: null }
+
+describe('the query of the customer invoice list', () => {
+  it('answers the first page of 50 without a query and reads whole numbers from the address', () => {
+    expect(customerInvoiceListQuerySchema.parse({})).toEqual({ page: 1, limit: 50 })
+    expect(customerInvoiceListQuerySchema.parse({ page: '3', limit: '100' })).toEqual({ page: 3, limit: 100 })
+    expect(customerInvoiceListQuerySchema.parse({ page: String(CUSTOMER_INVOICE_MAX_PAGE) }).page).toBe(CUSTOMER_INVOICE_MAX_PAGE)
+  })
+  it.each([
+    { page: '0' }, { page: '-1' }, { page: '1.5' }, { page: '1e2' }, { page: ' 2' }, { page: '' }, { page: 'x' }, { page: String(CUSTOMER_INVOICE_MAX_PAGE + 1) },
+    { limit: '0' }, { limit: '101' }, { limit: '0x10' }, { offset: '50' },
+  ])('refuses %j', query => {
+    expect(customerInvoiceListQuerySchema.safeParse(query).success).toBe(false)
+  })
+})
 
 describe('invoice', () => {
   it('parses; never an official tax invoice', () => {

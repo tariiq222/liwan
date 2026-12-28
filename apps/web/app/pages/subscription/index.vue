@@ -13,18 +13,20 @@ const { can: canAccess } = useAccess()
 const isMissing = (cause: any) => (cause?.statusCode ?? cause?.status ?? cause?.response?.status) === 404
 const { data, error, pending, refresh } = await useAsyncData('subscription:overview', async () => {
   // A secondary section that fails is reported as failed, never shown as empty.
-  const failed = new Set<'usage' | 'branches' | 'invoices' | 'trial'>()
-  const soft = <T,>(key: 'usage' | 'branches' | 'invoices' | 'trial', request: Promise<T>) => request.catch((cause: any) => { if (key !== 'trial' || !isMissing(cause)) failed.add(key); return null })
-  const [sub, usage, branches, invoices] = await Promise.all([
+  const failed = new Set<'usage' | 'branches' | 'invoices' | 'trial' | 'cards' | 'deletion'>()
+  const soft = <T,>(key: 'usage' | 'branches' | 'invoices' | 'trial' | 'cards' | 'deletion', request: Promise<T>) => request.catch((cause: any) => { if (key !== 'trial' || !isMissing(cause)) failed.add(key); return null })
+  const [sub, usage, branches, invoices, cards, deletion] = await Promise.all([
     api.subscription().catch((cause: any) => { if (isMissing(cause)) return null; throw cause }),
     soft('usage', api.usage()), soft('branches', api.branches()),
     can('billing.read') ? soft('invoices', api.invoices()) : Promise.resolve(null),
+    can('billing.read') ? soft('cards', api.paymentMethods()) : Promise.resolve(null),
+    can('tenant.delete') ? soft('deletion', api.deletion()) : Promise.resolve(null),
   ])
   const trial = hasTrialPreview(sub) ? await soft('trial', api.trialEndPreview()) : null
   const bundleNames = trial && (trial.kept.bundle_revision_ids.length || trial.locked_bundle_revision_ids.length)
     ? await api.catalog().then(catalog => trialBundleNames(catalog.bundles), () => ({}))
     : {}
-  return { sub, usage, branches, invoices, trial, bundleNames, failed }
+  return { sub, usage, branches, invoices, cards, deletion, trial, bundleNames, failed }
 }, { immediate: allowed.value })
 // A change made here (cancel, resume, a deletion request, a removed card) also changes what the shell notice says.
 const refreshShellNotice = useRefreshShellNotice()
@@ -100,14 +102,14 @@ async function changeDeletion(action: 'request' | 'confirm' | 'withdraw', input?
     await reload()
   } catch (cause) { deletionError.value = t(deletionErrorKey(refusalCode(cause))) } finally { deletionBusy.value = false }
 }
-const removeBusy = ref(false); const removeFailure = ref<'not_removed' | 'failed' | null>(null)
+const removeBusy = ref(false); const removeFailure = ref<{ cardId: string; reason: 'not_removed' | 'failed' } | null>(null)
 // The provider could not delete the card (503): the card is still saved and renewals still charge it.
-async function removeCard() {
-  const card = data.value?.sub?.auto_renew.payment_method
+async function removeCard(cardId: string) {
+  const card = data.value?.cards?.items.find(item => item.id === cardId) ?? (data.value?.sub?.auto_renew.payment_method?.id === cardId ? data.value.sub.auto_renew.payment_method : null)
   if (!hydrated.value || removeBusy.value || !can('subscription.manage') || !card) return
   removeBusy.value = true; removeFailure.value = null
   try { await api.removeCard(card.id); await reload() }
-  catch (cause: any) { removeFailure.value = (cause?.statusCode ?? cause?.status) === 503 || refusalCode(cause) === 'provider_unavailable' ? 'not_removed' : 'failed' } finally { removeBusy.value = false }
+  catch (cause: any) { removeFailure.value = { cardId: card.id, reason: (cause?.statusCode ?? cause?.status) === 503 || refusalCode(cause) === 'provider_unavailable' ? 'not_removed' : 'failed' } } finally { removeBusy.value = false }
 }
 const arBusy = ref(false); const arError = ref<unknown>(null)
 async function setAutoRenew(enabled: boolean) {
@@ -196,14 +198,20 @@ definePageMeta({ middleware: 'customer-commercial' })
             :pending="cancelBusy" :hydrated="hydrated" :error="cancelError" @cancel="changeCancellation('cancel', $event)" @resume="changeCancellation('resume')" />
         </SharedRecordSection>
         <ShellTeamRequestEntry :kinds="requestKinds" />
-        <SharedRecordSection variant="panel" :title="t('subscription.paymentMethod.title')" data-testid="payment-method">
-          <SubscriptionPaymentMethodPanel :card="data.sub.auto_renew.payment_method" :auto-renew="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :pending="removeBusy" :hydrated="hydrated" :remove-failure="removeFailure" @remove="removeCard">
-            <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :vendor-support="vendorSupport" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
-            <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
-          </SubscriptionPaymentMethodPanel>
+      </div>
+      <div v-if="data" class="mt-(--liwan-gap-card) grid gap-(--liwan-gap-card)">
+        <SharedRecordSection v-if="can('billing.read') || data.sub" variant="panel" :title="t('subscription.paymentMethod.title')" data-testid="payment-method">
+          <UAlert v-if="data.failed.has('cards')" color="warning" variant="subtle" :title="t('subscription.sectionError')"><template #actions><UButton :label="t('app.retry')" :disabled="!hydrated" @click="refresh()" /></template></UAlert>
+          <template v-else>
+            <SubscriptionPaymentMethodPanel v-for="card in data.cards?.items ?? (data.sub?.auto_renew.payment_method ? [data.sub.auto_renew.payment_method] : [])" :key="card.id" :card="card" :auto-renew="!!data.sub?.auto_renew.enabled && data.sub.auto_renew.payment_method?.id === card.id" :can-manage="can('subscription.manage') && !!data.sub" :pending="removeBusy" :hydrated="hydrated" :remove-failure="removeFailure?.cardId === card.id ? removeFailure.reason : null" @remove="removeCard(card.id)" />
+            <SubscriptionPaymentMethodPanel v-if="!(data.cards?.items.length ?? (data.sub?.auto_renew.payment_method ? 1 : 0))" :card="null" :auto-renew="false" />
+          </template>
+          <SubscriptionAutoRenewControl v-if="data.sub" class="mt-4" :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :vendor-support="vendorSupport" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
+          <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
         </SharedRecordSection>
         <SharedRecordSection v-if="can('tenant.delete')" id="delete-workspace" variant="panel" :title="t('subscription.deletion.title')" class="ring-error/40" data-testid="delete-workspace">
-          <SubscriptionDeleteWorkspacePanel :deletion="data.sub.deletion ?? null" :pending="deletionBusy" :hydrated="hydrated" :error="deletionError" :can-export="canAccess('tenant.export') && rootCompany" @request="changeDeletion('request')" @confirm="changeDeletion('confirm', $event)" @withdraw="changeDeletion('withdraw')" />
+          <UAlert v-if="data.failed.has('deletion')" color="warning" variant="subtle" :title="t('subscription.sectionError')"><template #actions><UButton :label="t('app.retry')" :disabled="!hydrated" @click="refresh()" /></template></UAlert>
+          <SubscriptionDeleteWorkspacePanel v-else :deletion="data.deletion?.deletion ?? null" :pending="deletionBusy" :hydrated="hydrated" :error="deletionError" :can-export="canAccess('tenant.export') && rootCompany" @request="changeDeletion('request')" @confirm="changeDeletion('confirm', $event)" @withdraw="changeDeletion('withdraw')" />
         </SharedRecordSection>
       </div>
     </SharedPageState>

@@ -2,7 +2,7 @@ import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The recorder of the other query tests: what is asserted is the request each hook makes and the key it caches under.
-type Options = { queryKey?: unknown; enabled?: unknown; queryFn?: () => unknown; staleTime?: number }
+type Options = { queryKey?: unknown; enabled?: unknown; queryFn?: (context?: { signal?: AbortSignal }) => unknown; staleTime?: number }
 const seen: Options[] = []
 vi.mock('@tanstack/vue-query', () => ({
   useQuery: (options: Options) => { seen.push(options); return {} },
@@ -21,7 +21,8 @@ const RANGE = { from: '2026-10-01', to: '2026-10-07' }
 
 beforeEach(() => {
   seen.length = 0
-  $api.mockClear()
+  $api.mockReset()
+  $api.mockResolvedValue({})
   $download.mockClear()
   saveBlob.mockClear()
 })
@@ -72,12 +73,27 @@ describe('inbox report queries', () => {
     expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/reports/templates/7', expect.objectContaining({ query: RANGE }))
   })
 
-  it('takes the channel filter options from the cost report, which needs only the reports capability', async () => {
-    $api.mockResolvedValueOnce({ channels: [{ channel: { id: 1, name: 'A' }, synced_at: null, error: null }] })
-    hooks.useInboxReportChannels('2026-10-29')
-    const channels = await last().queryFn!()
-    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/reports/costs', expect.objectContaining({ query: { from: '2026-10-29', to: '2026-10-29' } }))
-    expect(channels).toEqual([{ id: 1, name: 'A' }])
+  it('loads channel references independently of billing currency or sync state and follows every page', async () => {
+    $api.mockResolvedValueOnce({ items: [{ id: 1, name: 'SAR WhatsApp' }], total: 3 })
+    $api.mockResolvedValueOnce({ items: [{ id: 2, name: 'USD WhatsApp' }, { id: 3, name: 'TikTok' }], total: 3 })
+    hooks.useInboxReportChannels()
+    const channels = await last().queryFn!({})
+    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/reports/options', expect.objectContaining({ query: { by: 'channel', limit: 200, offset: 1 } }))
+    expect(channels).toEqual([{ id: 1, name: 'SAR WhatsApp' }, { id: 2, name: 'USD WhatsApp' }, { id: 3, name: 'TikTok' }])
+  })
+
+  it('can restrict provider-specific reports to WhatsApp references', async () => {
+    $api.mockResolvedValueOnce({ items: [], total: 0 })
+    hooks.useInboxReportChannels(true, 'whatsapp')
+    await last().queryFn!({})
+    expect($api).toHaveBeenCalledWith('/api/v1/inbox/reports/options', expect.objectContaining({ query: { by: 'channel', kind: 'whatsapp', limit: 200, offset: 0 } }))
+  })
+
+  it.each(['department', 'agent'] as const)('reads only report references for the %s filter', async (by) => {
+    $api.mockResolvedValueOnce({ items: [{ id: 2, name: 'Reference' }], total: 1 })
+    hooks.useInboxReportOptions(by)
+    expect(await last().queryFn!({})).toEqual([{ id: 2, name: 'Reference' }])
+    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/reports/options', expect.objectContaining({ query: { by, limit: 200, offset: 0 } }))
   })
 })
 
