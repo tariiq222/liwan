@@ -28,7 +28,14 @@ export async function modulePricingProducts<T extends PricingProduct>(read: (off
 
 /** Seller-entered amounts are pre-tax, including zero. Currency precision is validated, never rounded silently. */
 export function modulePrice(value: string, currency: string): number | null {
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits
+  let digits: number | undefined
+  try {
+    digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits
+  } catch (error) {
+    if (error instanceof RangeError) return null
+    throw error
+  }
+  if (digits === undefined || !Number.isInteger(digits) || digits < 0) return null
   if (!/^\d+(?:\.\d+)?$/.test(value) || (value.split('.')[1]?.length ?? 0) > digits) return null
   const price = Number(value)
   return Number.isFinite(price) && price <= 1_000_000_000 ? price : null
