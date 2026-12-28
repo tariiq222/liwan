@@ -10,10 +10,10 @@ import * as workspaceMemory from '../../../../utils/projectWorkspaceMemory'
 import * as accessPolicy from '../../../../utils/accessPolicy'
 import * as sectionTabs from '@liwan/ui/app/utils/sectionTabs'
 
-async function links(path: string, level = 'sections') {
+async function links(path: string, level = 'sections', props: { active?: boolean } = { active: true }, project: object = { active: true }) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: {} }] })
   await router.push(path)
-  const html = await renderShared(resolve(import.meta.dirname, '../workspace/ProjectWorkspaceTabs.vue'), { projectId: 7, active: true, level }, {}, {
+  const html = await renderShared(resolve(import.meta.dirname, '../workspace/ProjectWorkspaceTabs.vue'), { projectId: 7, ...props, level }, {}, {
     globals: {
       useRoute: () => router.currentRoute.value,
       useMe: () => ({ me: ref({ capabilities: ['pmo.projects.read', 'pmo.tasks.read', 'meetings.read'] }) }),
@@ -23,7 +23,7 @@ async function links(path: string, level = 'sections') {
       '@/modules/pmo/governanceSections': governanceNavigation,
       '@/modules/pmo/projectRoutes': activeRoute,
       '@/modules/registry': { hasFeature: () => true },
-      '@/composables/useProjects': { useProject: () => ({ data: ref({ active: true }) }) },
+      '@/composables/useProjects': { useProject: () => ({ data: ref(project) }) },
       '@/utils/projectWorkspaceMemory': workspaceMemory,
       '@/utils/accessPolicy': accessPolicy,
     },
@@ -67,5 +67,9 @@ describe('project section navigation context', () => {
     }
     // Change control is off in this fixture. Baselines and EVM belong to planning and finance.
     expect(Object.keys(hrefs)).toHaveLength(4)
+  })
+  it.each([[true, ['finance-tab-overview', 'finance-tab-evm']], [false, ['finance-tab-overview']]])('reads the project state when the finance strip gets no active prop (active=%s)', async (active, tabs) => {
+    const hrefs = await links('/projects/7/evm', 'finance', {}, { active, tools: { planning: { enabled: true } } })
+    expect(Object.keys(hrefs)).toEqual(tabs)
   })
 })

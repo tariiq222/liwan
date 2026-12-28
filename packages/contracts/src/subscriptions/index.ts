@@ -260,9 +260,10 @@ export const SubscriptionCreateSchema = z.object({
   user_id: Id.nullish(),
 }).strict()
 
-/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. */
+/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. Administrator and address edits require the reviewed revision. */
 export const SubscriptionEditSchema = z.object({
   reason: Reason,
+  expected_revision: z.number().int().positive().optional(),
   admin_name: z.string().optional(),
   admin_login: z.string().optional(),
   workspace_slug: WorkspaceSlugSchema.nullable().optional(),
@@ -272,6 +273,9 @@ export const SubscriptionEditSchema = z.object({
 }).strict().refine(
   (body) => ['admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'].some((key) => key in body),
   { message: 'nothing to change' },
+).refine(
+  (body) => !['admin_name', 'admin_login', 'workspace_slug'].some((key) => key in body) || body.expected_revision !== undefined,
+  { message: 'the reviewed revision is required', path: ['expected_revision'] },
 )
 
 export const SubscriptionSetLinesSchema = z.object({

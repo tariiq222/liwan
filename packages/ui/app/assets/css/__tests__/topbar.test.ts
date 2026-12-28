@@ -99,6 +99,14 @@ describe('top bar on a phone', () => {
     expect(phone).toContain('.liwan-tools { display: contents; }')
   })
 
+  it('hides the search label from sight only, so it still names the icon button', () => {
+    const label = phone.match(/\.liwan-shell-header \.liwan-search-trigger-label \{([^}]*)\}/)?.[1] ?? ''
+    for (const declaration of ['position: absolute;', 'width: 1px;', 'height: 1px;', 'overflow: hidden;', 'clip-path: inset(50%);']) expect(label).toContain(declaration)
+    expect(label).not.toMatch(/display: none|visibility: hidden/)
+    expect(shell).not.toMatch(/\.liwan-search-trigger-label[^{}]*\{[^}]*(display: none|visibility: hidden)/)
+    expect(phone).toContain('.liwan-shell-header .liwan-search-trigger kbd { display: none; }')
+  })
+
   it('gives search, call chip and notifications one icon size', () => {
     expect(phone).toMatch(/\.liwan-shell-header \{ --liwan-bar-icon: 20px;/)
     for (const selector of ['.liwan-shell-header .liwan-search-trigger .iconify', '.liwan-tool .iconify', '.liwan-call-trigger .iconify']) {

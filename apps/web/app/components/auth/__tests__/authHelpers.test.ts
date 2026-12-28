@@ -12,11 +12,12 @@ const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]
 
 const inputStub = Vue.defineComponent({
   inheritAttrs: false,
-  props: { id: String, type: String, modelValue: String, disabled: Boolean, autocomplete: String },
+  props: { id: String, type: String, modelValue: String, disabled: Boolean, autocomplete: String, ui: Object },
   setup(props, { attrs, slots }) {
     return () => Vue.h('div', { class: 'u-input-stub' }, [
-      Vue.h('input', { ...attrs, id: props.id, type: props.type, value: props.modelValue, disabled: props.disabled, autocomplete: props.autocomplete }),
-      slots.trailing?.(),
+      Vue.h('input', { ...attrs, class: props.ui?.base, id: props.id, type: props.type, value: props.modelValue, disabled: props.disabled, autocomplete: props.autocomplete }),
+      slots.leading ? Vue.h('span', { 'data-slot': 'leading' }, slots.leading()) : null,
+      slots.trailing ? Vue.h('span', { 'data-slot': 'trailing' }, slots.trailing()) : null,
     ])
   },
 })
@@ -32,6 +33,23 @@ const buttonStub = Vue.defineComponent({
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('AuthPasswordInput', () => {
+  it.each([
+    ['rtl', 'text-end', 'leading'],
+    ['ltr', 'text-start', 'trailing'],
+  ])('aligns credentials to the locale start and reserves the eye slot (%s)', async (dir, alignment, slot) => {
+    const html = await renderShared(resolve(import.meta.dirname, '../PasswordInput.vue'), {
+      modelValue: 'Mixed!password123', placeholder: dir === 'rtl' ? 'كلمة المرور' : 'Password',
+    }, {}, {
+      stubs: { ...DEFAULT_STUBS, UInput: inputStub, UButton: buttonStub },
+      globals: { useI18n: () => ({ t: (key: string) => key, localeProperties: Vue.ref({ dir }) }) },
+    })
+    expect(html).toMatch(new RegExp(`<input[^>]*class="${alignment} pointer-coarse:${dir === 'rtl' ? 'ps' : 'pe'}-14"`))
+    expect(html).toMatch(/<input[^>]*dir="ltr"/)
+    expect(html).toContain('value="Mixed!password123"')
+    expect(html).toContain(`data-slot="${slot}"`)
+    expect(html).not.toContain(`data-slot="${slot === 'leading' ? 'trailing' : 'leading'}"`)
+  })
+
   it('renders an LTR password input with an accessible eye toggle button', async () => {
     const html = await renderShared(resolve(import.meta.dirname, '../PasswordInput.vue'), {
       id: 'password',

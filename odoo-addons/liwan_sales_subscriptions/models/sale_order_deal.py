@@ -36,6 +36,13 @@ def refused_as(reason, message=None):
 class SaleOrder(models.Model):
     _inherit = 'sale.order'
 
+    def _liwan_public_subscription_terms(self):
+        """Agreed billing terms, retained like the PDF even when Subscriptions is closed."""
+        self.ensure_one()
+        if self.liwan_subscription_cycle and not self.liwan_founding_ends_on:
+            invalid('founding_ends_on', 'the first billing day is missing: save the subscription terms again', 'founding_ends_on_missing')
+        return {'cycle': self.liwan_subscription_cycle, 'founding_ends_on': self.liwan_founding_ends_on.isoformat()} if self.liwan_subscription_cycle else None
+
     def _liwan_subscription_lines(self):
         """The product lines the subscription takes: no section, note, down payment or line of quantity zero."""
         self.ensure_one()
@@ -87,7 +94,7 @@ class SaleOrder(models.Model):
     def _liwan_check_subscription(self, user, needs_lines=True):
         """422 ``invalid`` with ``details.reason`` unless this quotation can open its subscription in the name of ``user``
         now. Writes nothing. Without ``needs_lines`` a quotation that has no product line yet is judged on the rest."""
-        self.ensure_one()
+        self._liwan_public_subscription_terms()
         company = self.company_id
         closed = not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE)
         refuse_first(
@@ -135,10 +142,9 @@ class SaleOrder(models.Model):
         } for line in self._liwan_subscription_lines()]
 
     def _liwan_require_openable(self):
-        """Refuse a quotation that could not open its subscription for its customer, whose answer or payment may open it
-        in the name of the salesperson."""
+        """Refuse terms that could not open a subscription in the salesperson's name on acceptance or payment."""
         self.ensure_one()
-        if self.liwan_subscription_cycle and self.state in QUOTATION_STATES:
+        if self._liwan_public_subscription_terms() and self.state in QUOTATION_STATES:
             self._liwan_check_subscription(self.user_id)
 
     def _liwan_subscription_problem(self):

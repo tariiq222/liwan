@@ -94,7 +94,7 @@ class TestFinanceBranchStrictness(LiwanApiCase):
         response = self.api('PATCH', '/api/v1/finance/branch-strictness', json={'enabled': False})
         self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
         self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
-            ('company_id', '=', self.parent.id), ('scope', '=', 'finance')]))
+            ('company_id', '=', self.parent.id), ('scope', '=', 'finance'), ('enabled', '=', True)]))
         self.assertEqual(version, self.service._liwan_branch_policy_version())
         self.assertEqual(self.scoped_companies(), [self.parent.id])
 
@@ -120,7 +120,7 @@ class TestFinanceBranchStrictness(LiwanApiCase):
         self.assertIn(READ, body['details']['permissions'])
         self.assertEqual(body['details']['branch'], {'id': self.branch.id, 'name': self.branch.name})
         self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
-            ('company_id', '=', self.parent.id), ('scope', '=', 'finance')]))
+            ('company_id', '=', self.parent.id), ('scope', '=', 'finance'), ('enabled', '=', True)]))
 
     def test_restricted_member_can_enable_finance_strictness(self):
         self.assertIn(self.branch.id, self.scoped_companies())

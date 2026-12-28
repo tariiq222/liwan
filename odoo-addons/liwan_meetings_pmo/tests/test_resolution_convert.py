@@ -7,12 +7,16 @@ from odoo.addons.liwan_meetings.serializers.meeting import dump_meeting
 from odoo.addons.liwan_pmo.serializers.task import dump_task, dump_task_detail
 
 
-@tagged('liwan')
+@tagged('post_install', '-at_install', 'liwan')
 class TestResolutionConvert(TransactionCase):
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # A task link is read only while the tenant policy keeps the projects application readable.
+        cls.env.ref('liwan_platform.tenant_profile')._liwan_initialize_legacy_policy(
+            cls.env['liwan.feature.registry']._liwan_installed_module_ids(),
+        )
         cls.company = cls.env.company
         meeting_user = 'liwan_core.group_employee,liwan_meetings.group_cap_meetings_read'
         cls.organizer = new_test_user(

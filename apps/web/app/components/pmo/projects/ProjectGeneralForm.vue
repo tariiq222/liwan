@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { joinList } from '@/utils/listFormat'
 import type { ProjectDetail, ProjectPatch, Visibility } from '@liwan/contracts'
 import { refDebounced } from '@vueuse/core'
 import TagPicker from '@/components/shared/form/TagPicker.vue'
@@ -12,18 +13,20 @@ const props = defineProps<{ project: ProjectDetail }>()
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canCreateTags = computed(() => can('pmo.projects.manage'))
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const toast = useToast()
 const { mutate: updateProject } = useUpdateProject()
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const saveError = ref('')
 const pendingPatch = shallowRef<ProjectPatch | null>(null)
-const controlsLocked = computed(() => !hydrated.value || saveState.value === 'saving' || saveState.value === 'error')
+const controlsLocked = computed(() => !props.project.active || !props.project.can_manage || !hydrated.value || saveState.value === 'saving' || saveState.value === 'error')
 
 // One request at a time: failed intent stays visible and is retried verbatim.
 // A pending approver selection belongs to the user, even if other fields refetch.
 function save(body: ProjectPatch) {
-  if (!hydrated.value || saveState.value === 'saving') return
+  if (!props.project.active || !props.project.can_manage || !hydrated.value || saveState.value === 'saving') return
   pendingPatch.value = body
   saveError.value = ''
   saveState.value = 'saving'
@@ -187,7 +190,10 @@ const approverItems = computed(() => {
 
       <UFormField as="section">
         <template #label><span id="project-settings-tags-label">{{ t('projects.settings.tags') }}</span></template>
-        <div id="project-settings-tags" aria-labelledby="project-settings-tags-label"><TagPicker :model-value="pendingTags ?? project.tags" :can-create="project.can_manage" labelledby="project-settings-tags-label" @update:model-value="onTagsChange" /></div>
+        <div id="project-settings-tags" aria-labelledby="project-settings-tags-label">
+          <span v-if="!project.active || !project.can_manage" class="text-sm">{{ joinList(project.tags.map(tag => tag.name), t) || '—' }}</span>
+          <TagPicker v-else :model-value="pendingTags ?? project.tags" :can-create="canCreateTags" labelledby="project-settings-tags-label" @update:model-value="onTagsChange" />
+        </div>
       </UFormField>
 
       <SharedSaduDivider />

@@ -61,7 +61,7 @@ async function openWithLiveSearch(event: MouseEvent) {
 
 // Copying needs the server's create signal (the same one the projects list uses); a one-row list query carries it.
 const { data: createSignal } = useProjectList(ref(false), { limit: 1 })
-const canCopy = computed(() => canCopyProject(true, createSignal.value?.can_create, can('pmo.tasks.read')))
+const canCopy = computed(() => canCopyProject(props.project.active, createSignal.value?.can_create, can('pmo.tasks.read')))
 const settingsTo = computed(() => projectSectionLocation(`/projects/${projectId.value}/settings`, route.path, route.query))
 const copyTo = computed(() => ({ path: '/projects/new', query: { copyFrom: String(projectId.value), ...returnToQuery(route.fullPath) } }))
 

@@ -55,6 +55,15 @@ const summary = { currency: { id: 1, name: 'SAR', symbol: 'SAR', decimal_places:
 const finance = () => load('../finance/FinanceSummaryCards.vue')
 
 describe('project finance estimate reference', () => {
+  it('links the estimate to an enabled charter with return context', async () => {
+    const html = await renderView(finance(), { projectId: 12, governanceEnabled: true, summary: { ...summary, charter_estimate: 100 } })
+    expect(html).toContain('/projects/12/charter?returnTo=')
+  })
+  it('keeps the estimate without a dead charter link when governance is disabled', async () => {
+    const html = await renderView(finance(), { projectId: 12, governanceEnabled: false, summary: { ...summary, charter_estimate: 100 } })
+    expect(html).toContain('project-finance-charter')
+    expect(html).not.toContain('/projects/12/charter')
+  })
   it('keeps budget figures while hiding an absent estimate', async () => {
     const html = await renderView(finance(), { projectId: 12, summary })
     expect(html).toContain('100.00 SAR')

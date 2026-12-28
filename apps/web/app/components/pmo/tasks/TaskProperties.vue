@@ -17,8 +17,9 @@ const props = defineProps<{ task: TaskDetail }>()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
+const canCreateTags = computed(() => can('pmo.projects.manage'))
 const { mutate: updateTask } = useUpdateTask()
-const projectId = computed(() => props.task.planning_enabled ? props.task.project?.id ?? null : null)
+const projectId = computed(() => props.task.planning_enabled && props.task.can_read_project ? props.task.project?.id ?? null : null)
 const { data: milestones } = useMilestones(projectId)
 const { data: project } = useProject(projectId)
 const deadlineError = ref<string | null>(null)
@@ -26,8 +27,8 @@ const selectedMilestone = computed(() => {
   const milestoneId = props.task.milestone?.id
   return milestones.value?.find(item => item.id === milestoneId)
 })
-const milestoneStart = computed(() => props.task.planning_enabled ? selectedMilestone.value?.start_date ?? project.value?.date_start ?? null : null)
-const milestoneDeadline = computed(() => props.task.planning_enabled ? selectedMilestone.value?.deadline ?? project.value?.date_end ?? null : null)
+const milestoneStart = computed(() => props.task.planning_enabled && props.task.can_read_project ? selectedMilestone.value?.start_date ?? project.value?.date_start ?? null : null)
+const milestoneDeadline = computed(() => props.task.planning_enabled && props.task.can_read_project ? selectedMilestone.value?.deadline ?? project.value?.date_end ?? null : null)
 
 // `can_approve` is about deciding, which vendor support never does; it still corrects what a project manager edits.
 const managesTask = computed(() => props.task.can_approve || can('pmo.tasks.approve'))
@@ -95,7 +96,7 @@ const deadlineButtonLabel = computed(() =>
 function setDeadline(date: CalendarDate | undefined, time: string) {
   if (!date) return
   const dateDeadline = deadlineFromDay(date.toString(), time)
-  const boundsError = props.task.planning_enabled ? validateTaskDates({
+  const boundsError = props.task.planning_enabled && props.task.can_read_project ? validateTaskDates({
     milestoneStart: milestoneStart.value,
     milestoneDeadline: milestoneDeadline.value,
     plannedStart: props.task.planned_start,
@@ -191,7 +192,7 @@ const facts = computed(() => [
     <dl class="divide-y divide-default border-t border-default">
       <SharedPropertyRow v-if="task.planning_enabled" :label="t('tasks.drawer.milestone')">
         <span id="task-milestone-label" class="sr-only">{{ t('tasks.drawer.milestone') }}</span>
-        <MilestoneSelect v-if="task.project && task.can_write" plain :task="task" labelledby="task-milestone-label" />
+        <MilestoneSelect v-if="task.can_read_project && task.project && task.can_write" plain :task="task" labelledby="task-milestone-label" />
         <span v-else>{{ task.milestone?.name || t('tasks.drawer.noMilestone') }}</span>
       </SharedPropertyRow>
       <SharedPropertyRow v-if="stageName" :label="t('tasks.detail.workflowStage')" :value="stageName" />
@@ -217,7 +218,7 @@ const facts = computed(() => [
       <SharedPropertyRow :label="t('tasks.drawer.tags')">
         <span id="task-tags-label" class="sr-only">{{ t('tasks.drawer.tags') }}</span>
         <span v-if="!task.can_write">{{ joinList(task.tags.map(tag => tag.name), t) || '—' }}</span>
-        <TagPicker v-else plain :model-value="task.tags" :can-create="managesTask" labelledby="task-tags-label" @update:model-value="onTagsChange" />
+        <TagPicker v-else plain :model-value="task.tags" :can-create="canCreateTags" labelledby="task-tags-label" @update:model-value="onTagsChange" />
       </SharedPropertyRow>
     </dl>
     <p data-testid="task-record-facts" class="border-t border-default pt-3 text-xs/5 text-muted">{{ facts }}</p>

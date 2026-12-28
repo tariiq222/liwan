@@ -41,7 +41,7 @@ async function createRelease() {
 }
 </script>
 <template>
-  <SharedCreatePanel :title="t('vendor.bundles.create')" :back-to="backTo">
+  <SharedActionModal :title="t('vendor.bundles.create')" :back-to="backTo" size="lg">
     <SharedPageState :loading="pending || versionsPending" :error="error ?? versionsError" @retry="retry">
       <p v-if="!can('vendor.catalog.manage')">{{ t('vendor.forbidden') }}</p>
       <form v-else-if="!releases.length && published.length" class="space-y-(--liwan-gap-card)" novalidate data-testid="release-create" @submit.prevent="createRelease">
@@ -66,5 +66,5 @@ async function createRelease() {
         <VendorBundleForm :releases="releases" :initial-app="appIgnored ? undefined : appParam" :busy="busy" :error="saveError" :reset-key="resetKey" :can-price="can('vendor.pricing.manage')" @save="save" @cancel="navigateTo(backTo)" />
       </template>
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

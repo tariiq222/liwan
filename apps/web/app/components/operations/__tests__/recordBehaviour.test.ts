@@ -35,7 +35,7 @@ function load(file: string, extra: Record<string, unknown> = {}, props = { perso
     const render = new Function('Vue', js(template.code))(Vue)
     const app = Vue.createSSRApp({ setup: () => ({ ...props, ...state }), render })
     const shell = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', [slots.default?.(), slots.aside?.(), slots.actions?.()]) })
-    for (const name of ['SharedRecordPage', 'SharedRecordSection', 'SharedUnsavedChanges', 'SharedPropertiesPanel', 'SharedPropertyRow', 'SharedPersonAvatar', 'SharedListPage', 'SharedCreatePanel', 'RequestList', 'UAlert', 'UButton', 'UTextarea', 'UFormField', 'SharedInlineConfirm', 'OperationStepRow', 'SharedFileField', 'SharedForbiddenState']) app.component(name, shell)
+    for (const name of ['SharedRecordPage', 'SharedRecordSection', 'SharedUnsavedChanges', 'SharedPropertiesPanel', 'SharedPropertyRow', 'SharedPersonAvatar', 'SharedListPage', 'SharedActionModal', 'RequestList', 'UAlert', 'UButton', 'UTextarea', 'UFormField', 'SharedInlineConfirm', 'OperationStepRow', 'SharedFileField', 'SharedForbiddenState']) app.component(name, shell)
     app.component('RequestForm', Vue.defineComponent({ props: ['selectionLocked'], setup: props => () => Vue.h('div', { 'data-selection-locked': String(Boolean(props.selectionLocked)) }) }))
     return renderToString(app)
   }

@@ -9,10 +9,15 @@ const task = {
   cycle_days: null, subtasks: [], depends_on: [], attachments: [], can_approve: false,
   created_at: '2030-01-01T00:00:00Z', updated_at: '2030-01-01T00:00:00Z', milestone: null,
   completion_pending: false, completion_revision: 0, completion_return_note: null,
-  completion_policy: 'none', completion_approver: null, completion_blocked_reason: null, planning_enabled: true, progress_method: 'binary', percent_complete: 0,
+  completion_policy: 'none', completion_approver: null, completion_blocked_reason: null, can_read_project: true, planning_enabled: true, progress_method: 'binary', percent_complete: 0,
 }
 
 describe('task lifecycle contracts', () => {
+  it('requires an explicit project access decision distinct from planning availability', () => {
+    expect(TaskDetailSchema.safeParse({ ...task, can_read_project: undefined }).success).toBe(false)
+    expect(TaskDetailSchema.parse({ ...task, can_read_project: false }).can_read_project).toBe(false)
+  })
+
   it('requires an explicit boolean planning signal for task-only readers', () => {
     expect(TaskDetailSchema.safeParse({ ...task, planning_enabled: undefined }).success).toBe(false)
     expect(TaskDetailSchema.parse({ ...task, planning_enabled: false }).planning_enabled).toBe(false)

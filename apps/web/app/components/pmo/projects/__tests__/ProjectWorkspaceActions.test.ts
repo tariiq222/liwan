@@ -73,6 +73,7 @@ describe('the project header actions', () => {
   })
   it('offers restore, not archive, on an archived project and nothing to a reader without rights', async () => {
     expect(labels(await actions({ active: false }))).toContain('projects.menu.unarchive')
+    expect(labels(await actions({ active: false }))).not.toContain('projects.copy.action')
     const reader = await actions({ canManage: false, canCreate: false, caps: [] })
     expect(labels(reader)).toEqual([])
     expect(reader).not.toContain('project-workspace-menu')

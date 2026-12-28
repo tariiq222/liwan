@@ -10,6 +10,14 @@ from odoo.addons.liwan_meetings.serializers.meeting import dump_minutes_form
 class LiwanMeetingMinuteForm(models.Model):
     _inherit = 'liwan.meeting.minute'
 
+    def _liwan_stored_minutes_form(self):
+        """The protected JSON as stored; the callers check the meeting access and never return it unprojected."""
+        return self.sudo().minutes_form_data
+
+    def _liwan_stored_topic_projects(self):
+        """``{topic key: project id}`` of the stored form."""
+        return {topic['key']: topic.get('project_id') for topic in (self._liwan_stored_minutes_form() or {}).get('topics', [])}
+
     @api.model
     def _liwan_validate_minutes_form(self, form):
         if not isinstance(form, dict):
@@ -23,6 +31,7 @@ class LiwanMeetingMinuteForm(models.Model):
         topics = form['topics']
         if not isinstance(topics, list) or len(topics) > 100:
             raise ValidationError(self.env._('minutes_form topics must contain at most 100 items.'))
+        stored_projects = self._liwan_stored_topic_projects()
         keys = set()
         resolution_ids = []
         total_text = sum(len(form[field]) for field in required[:-1])
@@ -41,7 +50,7 @@ class LiwanMeetingMinuteForm(models.Model):
             if topic['project_id'] is not None:
                 if isinstance(topic['project_id'], bool) or not isinstance(topic['project_id'], int) or topic['project_id'] <= 0:
                     raise ValidationError(self.env._('Minutes topic project is invalid.'))
-                self.env['liwan.meeting.links']._liwan_check_topic_project(topic['project_id'])
+                self.env['liwan.meeting.links']._liwan_check_topic_project(topic['project_id'], stored_projects.get(key))
             ids = topic['resolution_ids']
             if not isinstance(ids, list) or len(ids) > 200 or any(isinstance(item, bool) or not isinstance(item, int) or item <= 0 for item in ids):
                 raise ValidationError(self.env._('Minutes topic recommendations are invalid.'))
@@ -63,11 +72,7 @@ class LiwanMeetingMinuteForm(models.Model):
         self._liwan_check_human_write({'minutes_form_data': form})
         # The wire form redacts an unreadable topic project to null. Editing
         # visible minutes must not silently clear that server-owned association.
-        # Read only after the ordinary record/content checks above, using the
-        # same documented elevation that writes this protected JSON field.
-        meeting_sudo = self.sudo()
-        previous = meeting_sudo.minutes_form_data or {}
-        projects_by_key = {topic['key']: topic.get('project_id') for topic in previous.get('topics', [])}
+        projects_by_key = self._liwan_stored_topic_projects()
         form = {**form, 'topics': [dict(topic) for topic in form['topics']]}
         links = self.env['liwan.meeting.links']
         for topic in form['topics']:
@@ -77,7 +82,7 @@ class LiwanMeetingMinuteForm(models.Model):
         was_internal = _WORKSPACE_WRITE.get()
         token = _WORKSPACE_WRITE.set(True)
         try:
-            result = meeting_sudo.with_context(liwan_workspace_write=True).write({'minutes_form_data': form})
+            result = self.sudo().with_context(liwan_workspace_write=True).write({'minutes_form_data': form})
         finally:
             _WORKSPACE_WRITE.reset(token)
         if not was_internal:
@@ -90,5 +95,5 @@ class LiwanMeetingMinuteForm(models.Model):
         for meeting in self:
             meeting.check_access('read')
             meeting.minutes_form = dump_minutes_form(
-                meeting, meeting.sudo().minutes_form_data,
+                meeting, meeting._liwan_stored_minutes_form(),
             )

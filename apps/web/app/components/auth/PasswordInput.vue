@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // Password input with an accessible show/hide toggle shared by standalone auth, account-link and account pages.
 // `size` defaults to the large auth control; `testId` names the input and, with a `-toggle` suffix, its toggle.
-// Wrapped in an explicit `dir="ltr"` container so `#trailing` and Nuxt UI's logical `pe-*` padding always sit
-// on the end of the LTR password text in both RTL (Arabic) and LTR (English) documents without overlap.
+// Keep credentials LTR, but align them to the locale start. The eye uses the matching
+// Nuxt UI slot so its logical padding reserves space on the opposite side of the text.
 const model = defineModel<string>({ default: '' })
 
 const props = withDefaults(defineProps<{
@@ -25,14 +25,18 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ blur: [event: FocusEvent] }>()
 
-const { t } = useI18n()
+const { t, localeProperties } = useI18n()
+const isRtl = computed(() => localeProperties.value.dir === 'rtl')
+const toggleSlot = computed(() => isRtl.value ? 'leading' : 'trailing')
 const hydrated = useHydrated()
 const revealed = ref(false)
 </script>
 
 <template>
   <div dir="ltr" class="w-full">
+    <!-- Nuxt UI derives padding from slot presence; remount it when the locale moves the eye. -->
     <UInput
+      :key="localeProperties.dir"
       :id="props.id"
       v-model="model"
       :type="revealed ? 'text' : 'password'"
@@ -45,11 +49,11 @@ const revealed = ref(false)
       dir="ltr"
       :size="props.size"
       :data-testid="props.testId"
-      class="w-full text-start"
-      :ui="{ trailing: 'pe-1' }"
+      class="w-full"
+      :ui="{ base: isRtl ? 'text-end pointer-coarse:ps-14' : 'text-start pointer-coarse:pe-14', leading: 'ps-1', trailing: 'pe-1' }"
       @blur="emit('blur', $event)"
     >
-      <template #trailing>
+      <template #[toggleSlot]>
         <UButton
           type="button"
           color="neutral"

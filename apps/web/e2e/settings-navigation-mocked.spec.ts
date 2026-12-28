@@ -28,13 +28,13 @@ const ME = {
   access_policy_version: 1, is_root_company: true, company: { id: 1, name: 'ليوان' }, companies: [{ id: 1, name: 'ليوان' }], home_company_id: 1,
   modules: ['liwan_chat', 'liwan_hr', 'liwan_pmo'],
   entitlements: {
-    'pmo.enabled': true, 'meetings.enabled': true, 'hr.enabled': true, 'hr.shifts': true, 'chat.enabled': true,
+    'pmo.enabled': true, 'pmo.change_control': true, 'meetings.enabled': true, 'hr.enabled': true, 'hr.shifts': true, 'chat.enabled': true,
     'users.limit': null, 'projects.max_projects': null, 'storage.limit_mb': null,
   },
   platform: {
     schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false,
-    readable_features: ['chat.enabled', 'hr.enabled', 'hr.shifts', 'meetings.enabled', 'pmo.enabled'],
-    writable_features: ['chat.enabled', 'hr.enabled', 'hr.shifts', 'meetings.enabled', 'pmo.enabled'],
+    readable_features: ['chat.enabled', 'hr.enabled', 'hr.shifts', 'meetings.enabled', 'pmo.change_control', 'pmo.enabled'],
+    writable_features: ['chat.enabled', 'hr.enabled', 'hr.shifts', 'meetings.enabled', 'pmo.change_control', 'pmo.enabled'],
   },
   terminology: { ar: {}, en: {} },
 }

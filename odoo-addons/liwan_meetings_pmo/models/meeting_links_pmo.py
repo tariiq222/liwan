@@ -29,7 +29,7 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_project_id(self, record):
-        return record.project_id.id or None
+        return (record.project_id.id or None) if self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE) else None
 
     @api.model
     def _liwan_project_ref(self, record):
@@ -43,7 +43,7 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_visible_project_ref(self, project):
-        if not project:
+        if not project or not self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE):
             return None
         if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'pmo.projects.read'):
             return None
@@ -90,7 +90,10 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
         return {'project_id': project_id or False}
 
     @api.model
-    def _liwan_check_topic_project(self, project_id):
+    def _liwan_check_topic_project(self, project_id, stored_project_id=None):
+        if project_id != stored_project_id:
+            # The editor sends the whole form back, so only a new link is a write of the projects application.
+            self.env['liwan.entitlement.service'].require(PMO_FEATURE)
         project = self.env['project.project'].browse(project_id).exists()
         if not project or project.company_id != self.env.company:
             raise ValidationError(self.env._('Minutes topic project is not available in the current company.'))
@@ -108,10 +111,22 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_readable_links(self, resolutions):
-        links = super()._liwan_readable_links(resolutions)
-        domain = self._liwan_readable_task_domain()
+        return super()._liwan_readable_links(resolutions) | self._liwan_task_links(resolutions, self._liwan_readable_task_domain())
+
+    @api.model
+    def _liwan_snapshot_project_id(self, record):
+        return record.project_id.id or None
+
+    @api.model
+    def _liwan_snapshot_links(self, resolutions):
+        return super()._liwan_snapshot_links(resolutions) | self._liwan_task_links(resolutions, self._liwan_task_domain())
+
+    @api.model
+    def _liwan_task_links(self, resolutions, domain):
+        """The link entries of ``resolutions`` whose task matches ``domain``; none when the caller has no task domain."""
         if domain is None or not resolutions:
-            return links
+            return {}
+        links = {}
         tasks = self.env['project.task'].search(domain + [('resolution_id', 'in', resolutions.ids)])
         for task in tasks:
             if task.resolution_id:
@@ -125,6 +140,13 @@ class LiwanMeetingProjectLinks(models.AbstractModel):
 
     @api.model
     def _liwan_readable_task_domain(self):
+        if not self.env['liwan.entitlement.service']._liwan_feature_read(PMO_FEATURE):
+            return None
+        return self._liwan_task_domain()
+
+    @api.model
+    def _liwan_task_domain(self):
+        """The linked tasks the caller's own rights reach, or None; the feature is left to the caller."""
         Task = self.env['project.task']
         if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'pmo.tasks.read') or not Task.has_access('read'):
             return None

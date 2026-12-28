@@ -34,7 +34,7 @@ export function taskDetail(overrides: Record<string, unknown> = {}) {
   return TaskDetailSchema.parse({
     ...makeTask(),
     description_html: '', allocated_hours: 0, age_days: 3, cycle_days: null, subtasks: [], depends_on: [], attachments: [],
-    planning_enabled: true, can_manage_dependencies: false, milestone: null, created_at: '2026-09-01 08:00:00', updated_at: '2026-09-10 08:00:00',
+    can_read_project: true, planning_enabled: true, can_manage_dependencies: false, milestone: null, created_at: '2026-09-01 08:00:00', updated_at: '2026-09-10 08:00:00',
     planned_start: null, deliverables: [], allowed_actions: ['read', 'write'],
     completion_pending: false, completion_revision: 0, completion_return_note: null, completion_policy: 'none',
     completion_approver: null, completion_blocked_reason: null, progress_method: 'binary', percent_complete: 0,

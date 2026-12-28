@@ -19,8 +19,8 @@ const resources = useHelpdeskResources(canRead)
   <SharedSettingsPage>
     <HelpdeskTeamsSection v-if="canRead && resources.data.value" :rows="resources.data.value.teams" :can-edit="canManage" />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('helpdesk.settings.teams.add')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('helpdesk.settings.teams.add')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.forbidden')" />
     <HelpdeskTeamForm v-else @done="router.replace(backTo)" @cancel="router.push(backTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

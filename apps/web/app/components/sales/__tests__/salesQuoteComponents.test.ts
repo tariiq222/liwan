@@ -26,6 +26,7 @@ const globals = {
   useHydrated: () => hydrated,
   formatDate: (value: string) => value.slice(0, 10),
   formatCurrency: (amount: number, currency: string) => `${amount.toFixed(2)} ${currency}`,
+  SalesOrderLinesPanel: Vue.defineComponent({ props: ['order'], setup: () => () => Vue.h('div') }),
   SalesSignaturePad: Vue.defineComponent({ name: 'SalesSignaturePad', props: ['modelValue', 'disabled', 'method', 'methods', 'signerName'], setup: () => () => Vue.h('canvas') }),
 }
 
@@ -34,15 +35,16 @@ function stubs(app: Vue.App) {
   const alert = Vue.defineComponent({ props: ['title', 'description'], setup: (props, { attrs, slots }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.title, props.description, slots.description?.(), slots.actions?.()]) })
   const button = Vue.defineComponent({ props: ['label', 'color', 'variant'], setup: (props, { attrs }) => () => Vue.h('button', { ...attrs, 'data-testid': attrs['data-testid'], 'data-color': props.color, 'data-variant': props.variant }, props.label) })
   const confirm = Vue.defineComponent({ props: ['color', 'title'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] ?? 'inline-confirm', 'data-confirm-color': props.color }, props.title) })
+  app.component('SharedPropertyRow', Vue.defineComponent({ props: ['label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, props.value, slots.default?.()]) }))
   app.component('UAlert', alert)
   app.component('UButton', button)
   app.component('SharedInlineConfirm', confirm)
-  for (const name of ['SharedPropertiesPanel', 'SharedPropertyRow', 'SharedStatusBadge', 'SharedRecordSection', 'UFormField', 'UInput', 'UTextarea']) app.component(name, passthrough(name))
+  for (const name of ['SharedSubCard', 'SharedPropertiesPanel', 'SharedStatusBadge', 'SharedRecordSection', 'UFormField', 'UInput', 'UTextarea']) app.component(name, passthrough(name))
   return app
 }
 
 const QUOTE: SalesPublicQuotation = {
-  id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan', company_contact: { phone: '+966500000000', email: 'sales@liwan.sa' }, company_vat: '300000000000003', company_registry: '1010123456', customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14', terms: '',
+  id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan', company_contact: { phone: '+966500000000', email: 'sales@liwan.sa' }, company_vat: '300000000000003', company_registry: '1010123456', customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14', terms: '', subscription_terms: null,
   currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 0, amount_tax: 0, amount_total: 0, tax_applies: true, lines: [],
   answer_mode: 'accept', signature_methods: 'draw_or_type', answer: null, answered_at: null, signed_by: null, can_accept: true, can_decline: true,
 }
@@ -88,7 +90,6 @@ describe('SalesQuoteStatus', () => {
 async function renderCustomerAnswer(answer: SalesCustomerAnswer) {
   const component = new Function(...Object.keys(globals), compile('SalesCustomerAnswer.vue', true))(...Object.values(globals))
   const app = stubs(Vue.createSSRApp(component, { answer }))
-  app.component('SharedPropertyRow', Vue.defineComponent({ props: ['label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, props.value, slots.default?.()]) }))
   return renderToString(app)
 }
 
@@ -246,5 +247,30 @@ describe('SalesOrderLinesPanel', () => {
     const taxedHtml = await renderLines({ tax_applies: true, amount_untaxed: 1140, amount_tax: 171, amount_total: 1311, lines: [taxedLine] })
     expect(taxedHtml).toContain('data-testid="sales-untaxed"')
     expect(taxedHtml).toContain('data-testid="sales-tax"')
+  })
+})
+
+async function renderDocument(fields: Partial<SalesPublicQuotation>) {
+  const component = new Function(...Object.keys(globals), compile('SalesQuoteDocument.vue', true))(...Object.values(globals))
+  const app = stubs(Vue.createSSRApp(component, { quote: { ...QUOTE, ...fields } }))
+  return renderToString(app)
+}
+
+describe('SalesQuoteDocument subscription terms', () => {
+  it('shows the agreed cycle and first billing day before acceptance and after expiry', async () => {
+    for (const cycle of ['monthly', 'quarterly', 'yearly'] as const) {
+      for (const expired of [false, true]) {
+        const html = await renderDocument({ subscription_terms: { cycle, founding_ends_on: '2027-01-24' }, expired, can_accept: !expired })
+        expect(html).toContain(`sales.subscription.cycle.${cycle}`)
+        expect(html).toContain('sales.subscription.cycleLabel')
+        expect(html).toContain('sales.subscription.foundingEnds')
+        expect(html).toContain('2027-01-24')
+        expect(html).toContain('sales.quote.foundingPeriod')
+      }
+    }
+  })
+
+  it('omits subscription details for an ordinary quotation', async () => {
+    expect(await renderDocument({ subscription_terms: null })).not.toContain('quote-subscription-terms')
   })
 })

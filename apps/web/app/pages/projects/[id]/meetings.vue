@@ -25,7 +25,7 @@ const offset = computed(() => parseOffset(route.query.offset))
 // Without a valid project id the request would drop its only filter and list every meeting.
 const query = useMeetings(
   computed(() => ({ project_id: projectId.value ?? undefined, limit, offset: offset.value })),
-  { enabled: () => projectId.value !== null },
+  { enabled: () => projectId.value !== null && can('meetings.read') },
 )
 const items = computed(() => query.data.value?.items ?? [])
 const page = computed(() => Math.floor(offset.value / limit) + 1)

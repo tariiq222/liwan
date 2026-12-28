@@ -79,7 +79,7 @@ async function submit() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrRecruitment.newApplicant')" :back-to="backTo">
+  <SharedActionModal :title="t('hrRecruitment.newApplicant')" :back-to="backTo">
     <SharedUnsavedChanges :dirty="dirty" />
     <SharedForbiddenState v-if="!canManage" />
     <SharedPageState empty-icon="i-lucide-briefcase" v-else :loading="jobs.isLoading.value" :error="jobs.error.value" :empty="!jobs.isLoading.value && !jobOptions.length" :empty-text="t('hrRecruitment.form.noJobs')" @retry="jobs.refetch">
@@ -132,5 +132,5 @@ async function submit() {
         </SharedFormActions>
       </UForm>
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

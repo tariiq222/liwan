@@ -1026,8 +1026,11 @@ async function handle(req, res) {
   if (method === 'GET' && path === '/api/v1/hr/departments') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/users') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/roles') return json(res, 200, { items: [], total: 0 })
-  if (method === 'GET' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: false, version: 'p1-v1' })
-  if (method === 'PATCH' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: JSON.parse(await readBody(req)).approval_settings, version: 'p1-v2' })
+  if (method === 'GET' && path === '/api/v1/admin/support-access') return json(res, 200, { support_access_enabled: true, approval_settings: false, version: 'p1-v1' })
+  if (method === 'PATCH' && path === '/api/v1/admin/support-access') {
+    const { support_access_enabled, approval_settings } = JSON.parse(await readBody(req))
+    return json(res, 200, { support_access_enabled, approval_settings, version: 'p1-v2' })
+  }
   if (method === 'GET' && path === '/api/v1/chat/conversations') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/me/personal-stages') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/people') return json(res, 200, [{ id: 5, name: 'نورة الحربي', user_id: 5 }, { id: 6, name: 'سارة محمد', user_id: 6 }])

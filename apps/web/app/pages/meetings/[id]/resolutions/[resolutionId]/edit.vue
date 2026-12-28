@@ -11,6 +11,7 @@ const route = useRoute()
 const sourcePaths = useRecordListPaths(MEETING_LIST_PATHS)
 const { t } = useI18n()
 const hydrated = useHydrated()
+const canPickProject = useRecordPickerAvailable('project')
 const meetingId = computed(() => Number(route.params.id))
 const resolutionId = computed(() => Number(route.params.resolutionId))
 const query = useMeeting(meetingId)
@@ -131,7 +132,7 @@ async function save() {
             <UFormField :label="t('meetingMinutesForm.executionPeriod')" name="executionPeriod">
               <UInput id="resolution-period" v-model="executionPeriod" maxlength="500" class="w-full" :disabled="!hydrated || isPending" :placeholder="t('meetingMinutesForm.executionPeriodPlaceholder')" />
             </UFormField>
-            <UFormField class="liwan-span-full" :label="t('meetingMinutesForm.project')" name="project">
+            <UFormField v-if="canPickProject" class="liwan-span-full" :label="t('meetingMinutesForm.project')" name="project">
               <MeetingProjectFilter id="resolution-project" hide-label :model-value="projectId" :disabled="!hydrated || isPending" @update:model-value="projectId = $event" />
             </UFormField>
             <UFormField :label="t('meetingsUi.priority')" name="priority">

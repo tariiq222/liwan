@@ -31,12 +31,16 @@ STRICTNESS_PATHS = {
     '/api/v1/healthcare/branch-strictness': 'healthcare',
     '/api/v1/healthcare/records/branch-strictness': 'healthcare_records',
 }
+# Each switch while the company has made no choice.
+STRICTNESS_DEFAULTS = {'healthcare': False, 'healthcare_records': True}
 
 
 class HealthcareBranchFixture:
     """A parent and a branch that inherits the prescriber and the application manager.
 
-    ``clinician`` holds both roles in the parent and is a member of the branch; ``admin`` administers access only.
+    ``clinician`` holds both roles in the parent and is a member of the branch; ``admin`` administers access only;
+    ``manager`` holds the application manager in the parent and is no member of the branch, so opening a scope gives this
+    account nothing.
     """
 
     @classmethod
@@ -48,6 +52,8 @@ class HealthcareBranchFixture:
         admin_role = cls.env.ref('liwan_core.role_system_admin')
         cls.clinician = cls._member('hc_strict_clinician', inherited)
         cls.admin = cls._member('hc_strict_admin', admin_role)
+        cls.manager = cls._member(
+            'hc_root_manager', cls.env.ref('liwan_healthcare.role_healthcare_manager'), companies=cls.parent)
         setup = cls._service(cls.admin)
         setup._liwan_update_branch_policy(setup._liwan_branch_policy()['version'], 'inherited', [
             {'id': cls.branch.id, 'inherit': True, 'role_ids': inherited.ids},

@@ -65,13 +65,13 @@ def _ledger_label(line):
     return f'{line.ref} - {line.name}' if line.name else line.ref
 
 
-def _dump_ledger_line(entry, currency):
+def _dump_ledger_line(entry, currency, journals):
     line = entry['line']
     return {
         'id': line.id,
         'date': dump_day(line.date),
         'entry': line.move_name,
-        'journal': line.journal_id.code,
+        'journal': (line.journal_id & journals).code or '',  # empty for a parent journal the caller cannot read
         'partner': _partner(line.partner_id.id, line.partner_id.display_name),
         'label': _ledger_label(line),
         'debit': currency.round(line.debit),
@@ -85,10 +85,11 @@ def _dump_ledger_items(entries, currency):
     if not entries:
         return []
     lines = entries[0]['line'].env['account.move.line'].concat(*(entry['line'] for entry in entries))
+    journals = lines.journal_id._liwan_readable()
     balances = {entry['line']: entry['balance'] for entry in entries}
     return collapse_guarded_lines(
         lines,
-        lambda line: _dump_ledger_line({'line': line, 'balance': balances[line]}, currency),
+        lambda line: _dump_ledger_line({'line': line, 'balance': balances[line]}, currency, journals),
         ('debit', 'credit'),
         'label',
     )

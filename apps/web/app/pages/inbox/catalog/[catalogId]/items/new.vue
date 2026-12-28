@@ -17,10 +17,10 @@ const backTo = computed(() => ({ path: `/inbox/catalog/${id.value}`, query: rout
 <template>
   <template v-if="id">
     <SharedRecordPage :title="t('inbox.catalog.title')" hide-header><InboxCatalogItemsSection :catalog-id="id" :manage="manage" /></SharedRecordPage>
-    <SharedCreatePanel :title="t('inbox.catalog.items.add')" :description="t('inbox.catalog.itemForm.createHint')" :back-to="backTo">
+    <SharedActionModal size="md" :title="t('inbox.catalog.items.add')" :description="t('inbox.catalog.itemForm.createHint')" :back-to="backTo">
       <InboxCatalogItemForm v-if="manage" :catalog-id="id" :back-to="`/inbox/catalog/${id}`" @saved="item => navigateTo(`/inbox/catalog/${id}/items/${item.id}`, { replace: true })" />
       <SharedForbiddenState v-else />
-    </SharedCreatePanel>
+    </SharedActionModal>
   </template>
   <SharedNotFoundState v-else />
 </template>

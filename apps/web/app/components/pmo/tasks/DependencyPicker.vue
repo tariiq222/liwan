@@ -13,8 +13,8 @@ const stateBadge = (state: TaskState) => { const entry = taskStateBadge(state); 
 const hydrated = useHydrated()
 const toast = useToast()
 const q = ref('')
-const taskId = computed(() => props.task.planning_enabled ? props.task.id : null)
-const candidateTaskId = computed(() => props.task.planning_enabled && props.task.can_manage_dependencies ? props.task.id : null)
+const taskId = computed(() => props.task.planning_enabled && props.task.can_read_project ? props.task.id : null)
+const candidateTaskId = computed(() => props.task.planning_enabled && props.task.can_read_project && props.task.can_manage_dependencies ? props.task.id : null)
 const { data: dependencyState } = useTaskDependencies(taskId)
 const { data: candidates, hasNextPage, fetchNextPage, isFetchingNextPage } = useTaskDependencyCandidates(candidateTaskId, q)
 const { mutate: update, isPending } = useUpdateTaskDependencies()
@@ -26,7 +26,7 @@ const available = computed(() => (candidates.value?.pages ?? []).flatMap((page) 
 const availableItems = computed(() => available.value.map((candidate) => ({ label: candidate.name, value: candidate.id })))
 
 function commit(ids: number[]) {
-  if (!props.task.planning_enabled || !props.task.can_manage_dependencies || !hydrated.value || isPending.value) return
+  if (!props.task.planning_enabled || !props.task.can_read_project || !props.task.can_manage_dependencies || !hydrated.value || isPending.value) return
   update({ id: props.task.id, ids }, { onError: (error) => toast.add({ title: error instanceof ApiError ? error.message : t('errors.generic'), color: 'error' }) })
 }
 function remove(id: number) {
@@ -37,7 +37,7 @@ function remove(id: number) {
 
 <template>
   <RecordBlock v-if="task.planning_enabled" data-testid="dependency-picker" :title="t('taskLifecycle.dependencies')" :count="dependencies.length">
-    <template v-if="task.can_manage_dependencies" #actions>
+    <template v-if="task.can_read_project && task.can_manage_dependencies" #actions>
       <USelectMenu
         v-model:search-term="q"
         :model-value="[...selected]"
@@ -65,7 +65,7 @@ function remove(id: number) {
         <SharedStatusBadge v-bind="stateBadge(dep.state)" />
         <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ dep.name }}</span>
         <UButton
-          v-if="task.can_manage_dependencies"
+          v-if="task.can_read_project && task.can_manage_dependencies"
           color="neutral"
           variant="ghost"
           size="sm"

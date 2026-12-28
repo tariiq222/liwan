@@ -12,6 +12,7 @@ const router = useRouter()
 const sourcePaths = useRecordListPaths(MEETING_LIST_PATHS)
 const { t } = useI18n()
 const hydrated = useHydrated()
+const canPickProject = useRecordPickerAvailable('project')
 const id = computed(() => Number(route.params.id))
 const query = useMeeting(id)
 const { mutateAsync, isPending, error } = useCreateResolution()
@@ -86,7 +87,7 @@ async function save() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('meetingsUi.newResolution')" :back-to="backTo">
+  <SharedActionModal :title="t('meetingsUi.newResolution')" :back-to="backTo">
     <SharedPageState empty-icon="i-lucide-file-question" :loading="query.isLoading.value" :error="query.error.value" :empty="!query.isLoading.value && !query.error.value && !query.data.value" @retry="query.refetch">
     <UAlert v-if="query.data.value && !canCreate" color="neutral" variant="subtle" :title="t('meetingMinutesForm.readOnlyMeeting')" />
     <div v-else-if="hasReceipt" class="grid gap-(--liwan-gap-card)">
@@ -119,7 +120,7 @@ async function save() {
           <UFormField :label="t('meetingMinutesForm.executionPeriod')" name="executionPeriod">
             <UInput id="res-period" v-model="executionPeriod" maxlength="500" class="w-full" :disabled="!hydrated || isPending" :placeholder="t('meetingMinutesForm.executionPeriodPlaceholder')" />
           </UFormField>
-          <UFormField class="liwan-span-full" :label="t('meetingMinutesForm.project')" name="project">
+          <UFormField v-if="canPickProject" class="liwan-span-full" :label="t('meetingMinutesForm.project')" name="project">
             <MeetingProjectFilter id="res-project" hide-label :model-value="projectId" :disabled="!hydrated || isPending" @update:model-value="projectId = $event" />
           </UFormField>
           <UFormField :label="t('meetingsUi.priority')" name="priority">
@@ -144,5 +145,5 @@ async function save() {
       </SharedFormActions>
     </form>
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

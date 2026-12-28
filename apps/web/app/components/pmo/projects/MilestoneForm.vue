@@ -127,7 +127,7 @@ async function submit() {
     <SharedInlineConfirm v-if="confirmReload" :title="t('app.unsavedChangesTitle')" :description="t('app.unsavedChanges')" :confirm-label="t('projects.milestones.reload')" :pending="isPending" @confirm="loadLatest" @cancel="confirmReload = false" />
     <div v-if="error" class="grid gap-2 text-sm text-error">
       <UAlert role="alert" color="error" variant="subtle" :title="error" />
-      <NuxtLink v-if="projectScheduleMissing" class="justify-self-start underline underline-offset-4" :to="{ path: `/projects/${props.projectId}/charter`, query: { edit: '1' } }">{{ t('projects.milestones.openProjectFile') }}</NuxtLink>
+      <NuxtLink v-if="projectScheduleMissing" class="justify-self-start underline underline-offset-4" :to="{ path: `/projects/${props.projectId}/settings`, hash: '#project-basics' }">{{ t('projects.milestones.openProjectFile') }}</NuxtLink>
     </div>
     <UFormField :label="t('projects.milestones.name')" required :error="requiredError">
       <UInput id="milestone-name" v-model="name" class="w-full" required :disabled="!hydrated || isPending" />

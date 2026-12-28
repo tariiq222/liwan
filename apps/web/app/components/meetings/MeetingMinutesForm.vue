@@ -39,6 +39,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+const canPickProject = useRecordPickerAvailable('project')
 
 function update(patch: Partial<MeetingMinutesFormValue>) {
   emit('update:modelValue', { ...props.modelValue, ...patch })
@@ -133,7 +134,7 @@ function readAgenda() {
         <UFormField :label="t('meetingMinutesForm.discussion')" class="grid gap-1">
           <UTextarea :id="`minutes-topic-discussion-${topic.key}`" :model-value="topic.discussion" class="w-full" maxlength="50000" :rows="4" :disabled="readonly || pending || !hydrated" @update:model-value="updateTopic(index, { discussion: normalizeMeetingMinutesText(String($event)) })" />
         </UFormField>
-        <UFormField :label="t('meetingMinutesForm.project')" class="grid gap-1">
+        <UFormField v-if="canPickProject" :label="t('meetingMinutesForm.project')" class="grid gap-1">
           <MeetingProjectFilter :id="`minutes-topic-project-${topic.key}`" hide-label :model-value="topic.project_id ?? undefined" :disabled="readonly || pending || !hydrated" @update:model-value="updateTopic(index, { project_id: $event ?? null })" />
         </UFormField>
         <UButton v-if="!readonly" type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-plus" :disabled="pending || !hydrated" :label="t('meetingMinutesForm.saveAndCreateRecommendation')" @click="emit('save-and-create-resolution', topic.key)" />

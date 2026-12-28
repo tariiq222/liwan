@@ -14,7 +14,7 @@ const options = computed(() => PROJECT_STATUSES.map(s => ({ value: s, label: t(P
 
 // Pending → confirmed: the Select shows the server's value, never a guessed one.
 async function onChange(value: ProjectStatus | undefined) {
-  if (!value || value === props.project.status) return
+  if (!props.project.active || !props.project.can_manage || !hydrated.value || isPending.value || !value || value === props.project.status) return
   try {
     await mutateAsync({ id: props.project.id, status: value })
     toast.add({ title: t('projects.statusUpdated'), color: 'success' })
@@ -29,7 +29,7 @@ async function onChange(value: ProjectStatus | undefined) {
     :model-value="project.status ?? undefined"
     :items="options"
     :placeholder="t(PROJECT_STATUS_UNSET_KEY)"
-    :disabled="!hydrated || isPending"
+    :disabled="!project.active || !project.can_manage || !hydrated || isPending"
     size="sm"
     class="w-44"
     data-testid="project-status-select"

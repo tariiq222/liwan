@@ -26,6 +26,6 @@ export const CustomEndpoint: Story = {
 }
 export const FixedOptions: Story = {
   name: 'من قائمة ثابتة',
-  parameters: storyContext('apps/web/app/pages/meetings/[id]/resolutions/new.vue:106'),
+  parameters: storyContext('apps/web/app/pages/meetings/[id]/resolutions/new.vue:107'),
   args: { options: [{ id: 11, name: 'أحمد العتيبي' }, { id: 12, name: 'نورة الحربي' }], placeholder: 'المسؤول' },
 }

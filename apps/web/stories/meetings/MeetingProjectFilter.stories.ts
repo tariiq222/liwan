@@ -17,7 +17,7 @@ type Story = StoryObj<typeof meta>
 
 export const InFormField: Story = {
   name: 'داخل حقل نموذج',
-  parameters: storyContext('apps/web/app/pages/meetings/[id]/resolutions/new.vue:123'),
+  parameters: storyContext('apps/web/app/pages/meetings/[id]/resolutions/new.vue:124'),
   render: args => ({
     components: { FormSection, MeetingProjectFilter, PageContainer },
     setup: () => ({ args, t: useI18n().t, projectId: ref(args.modelValue) }),

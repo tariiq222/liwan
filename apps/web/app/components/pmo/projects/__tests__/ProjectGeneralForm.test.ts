@@ -1,3 +1,4 @@
+import { joinList } from '../../../../utils/listFormat'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,7 +42,7 @@ function loadForm() {
         project.value.completion_approval === 'specific_user' && !project.value.completion_approver ? 'specific_user' : null,
       )
       return {
-        project, t, displayedMode: computed(() => project.value.completion_approval),
+        project, t, joinList, displayedMode: computed(() => project.value.completion_approval),
         displayedApprover: computed(() => project.value.completion_approver),
         approverItems: computed(() => project.value.completion_approver ? [project.value.completion_approver] : []),
         choosingApprover: computed(() => pendingMode.value === 'specific_user'),

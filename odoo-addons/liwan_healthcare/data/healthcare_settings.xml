@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- The tenant's one record of the settings that every branch shares. -->
+    <record id="tenant_settings" model="liwan.healthcare.tenant.settings"/>
+</odoo>

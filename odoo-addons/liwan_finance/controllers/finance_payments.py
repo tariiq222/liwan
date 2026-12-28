@@ -38,6 +38,7 @@ from odoo.addons.liwan_finance.models.vendor_withholding import (
 )
 from odoo.addons.liwan_finance.serializers.parsing import parse_id_list, reject_unknown
 from odoo.addons.liwan_finance.serializers.payment import (
+    allocated_invoices,
     counterpart_lines,
     dump_payment,
     dump_payments,
@@ -135,6 +136,7 @@ def _require_payable_invoices(invoices):
     A single move type keeps the direction of the money and the sign of every residual the same:
     invoices are never paid together with credit notes or with the other side's documents.
     """
+    attempt(invoices._liwan_require_open_journal)
     if invoices.filtered(lambda invoice: invoice.state != 'posted'):
         raise ApiError(422, 'not_posted', 'only posted invoices can be paid', field='invoice_ids')
     if len(invoices.commercial_partner_id) != 1 or len(invoices.currency_id) != 1:
@@ -357,7 +359,8 @@ class FinancePaymentController(http.Controller):
             wizard = _checked_register_wizard(invoices, values)
             if immediate:
                 return _created_payments(wizard.action_create_payments())
-            return wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
+            payment = wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
+            return payment.with_env(request.env)  # the wizard's company would close a parent journal to who reads it
 
         payments = attempt(
             register, day=parsed['payment_date'], journal=journal,
@@ -384,6 +387,7 @@ class FinancePaymentController(http.Controller):
                 require_delivery_capability(leg.company_id, 'finance.payments.post')
             if leg.state in REVIVABLE_STATES:
                 raise ApiError(422, 'invalid_state', f'the payment is already {leg.state}')
+        attempt(allocated_invoices(payment)._liwan_require_open_journal)
         attempt(lambda: legs._liwan_change_legs('action_cancel'), day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
             request.env['liwan.finance.audit.event']._liwan_log(
@@ -523,6 +527,7 @@ class FinancePaymentController(http.Controller):
             if is_period_locked(leg.date, leg.journal_id, company=leg.company_id):
                 raise period_locked(field='date')
 
+        attempt(payment.liwan_intent_ids.move_line_id.move_id._liwan_require_open_journal)
         attempt(legs.with_company(payment.company_id).action_post, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
             request.env['liwan.finance.audit.event']._liwan_log('payment_posted', leg, outcome=leg.state)
@@ -580,6 +585,7 @@ class FinancePaymentController(http.Controller):
         reconciled = counterpart_lines(payment).filtered('matched_debit_ids') | counterpart_lines(payment).filtered('matched_credit_ids')
         if not reconciled:
             raise ApiError(422, 'invalid_state', 'the payment is not allocated')
+        attempt(allocated_invoices(payment)._liwan_require_open_journal)
         attempt(reconciled.remove_move_reconcile, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         request.env['liwan.finance.audit.event']._liwan_log('payment_unallocated', payment)
         return dump_payment(payment)

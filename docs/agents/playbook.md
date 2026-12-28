@@ -49,6 +49,9 @@ Fix, UI, Maintenance.
 - Flow: state scope and file ownership before editing. A user-visible behavior choice
   with materially different valid outcomes goes to the owner as options with a
   recommended default (`AGENTS.md`, "User-facing decisions").
+- Design: answer the four
+  [design checks](../../AGENTS.md#design-checks-before-a-plan--owner-decision-2026-12-28)
+  before writing a plan.
 - Verify: the policy commands plus `npm run check:fast` and the changed layer's checks
   (`npm run test:odoo`, `npm -w apps/web run lint`).
 - Owner words: as for Fix.

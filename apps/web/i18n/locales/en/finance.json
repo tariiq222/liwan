@@ -24,6 +24,7 @@
       "deposit_has_bounced_cheques": "This deposit batch contains a bounced cheque and cannot return to draft.",
       "deposit_already_cleared": "This deposit batch is already matched at the bank.",
       "empty_deposit": "Add at least one cheque before validating the deposit.",
+      "parent_journal": "Linked to a journal of the parent company. Ask the finance staff of the parent company.",
       "purchase_nature_required": "Choose the purchase supply nature (imported goods, imported services or customs VAT) on cross-border vendor lines before posting.",
       "import_tax_mismatch": "A line tax conflicts with the required Saudi import VAT treatment or vendor country. Review and update the draft before posting.",
       "tax_setup_missing": "A required Saudi import VAT tax or a tax used on this draft is missing or archived. Review Taxes and update the draft.",

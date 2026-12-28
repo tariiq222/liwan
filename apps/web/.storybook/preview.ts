@@ -28,7 +28,7 @@ initLucideIcons()
 // so vue-i18n's exact `{ ar, en }` message-map type cannot be declared statically.
 const i18n = createI18n({ legacy: false, locale: 'ar', fallbackLocale: 'ar', pluralRules, messages: messages as any })
 // @nuxtjs/i18n adds `localeProperties` (the active locale's config, incl. `dir`) to the composer;
-// plain vue-i18n lacks it, so components such as SharedCreatePanel threw reading `.value`.
+// plain vue-i18n lacks it, so components such as SharedActionModal threw reading `.value`.
 Object.assign(i18n.global, {
   localeProperties: computed(() => locales.find(l => l.code === i18n.global.locale.value) ?? locales[0]!),
 })

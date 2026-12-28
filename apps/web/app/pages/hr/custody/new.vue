@@ -20,9 +20,9 @@ function saved(custody: HrCustody) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrExpenses.custody.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('hrExpenses.custody.new')" :back-to="backTo">
     <SharedPageState :loading="settings.isLoading.value" :error="settings.error.value" @retry="settings.refetch">
       <CustodyForm v-if="settings.data.value" :currency="settings.data.value.currency" :back-to="backTo" @saved="saved" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

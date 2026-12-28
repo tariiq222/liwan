@@ -25,10 +25,10 @@ function retry() {
   <SharedSettingsPage>
     <HelpdeskStagesSection v-if="canRead && resources.data.value" :rows="resources.data.value.stages" :teams="resources.data.value.teams" :can-edit="canManage" />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('helpdesk.settings.stages.add')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('helpdesk.settings.stages.add')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.forbidden')" />
     <SharedPageState v-else :loading="resources.isPending.value" :error="resources.error.value" @retry="retry">
       <HelpdeskStageForm v-if="resources.data.value" :teams="resources.data.value.teams" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>
