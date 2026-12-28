@@ -23,10 +23,10 @@ const canReadLog = computed(() => can('integrations.log.read'))
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="t('integrations.communications.title')" :description="t('integrations.communications.hint')" :back-to="{ path: '/settings/messaging', query: { tab: 'channels' } }" :back-label="t('settings.domains.messaging.title')" />
-    <SharedForbiddenState v-if="!canRead" :description="t('integrations.errors.forbidden')" />
+    <SharedForbiddenState v-if="!canRead && !canReadLog" :description="t('integrations.errors.forbidden')" />
     <template v-else>
-      <CommunicationSendersCard :can-manage="canManage" />
-      <CommunicationLimitCard :can-manage="canManage" />
+      <CommunicationSendersCard v-if="canRead" :can-manage="canManage" />
+      <CommunicationLimitCard v-if="canRead" :can-manage="canManage" />
       <CommunicationTestCard v-if="canManage" :can-manage="canManage" :can-retry="canManage && canReadLog" />
       <CommunicationVoiceTestCard v-if="canManage" :can-manage="canManage" />
       <CommunicationLookupCard v-if="canManage" :can-manage="canManage" />

@@ -95,6 +95,8 @@ class TestFinanceIdempotency(KeyedPost, LiwanFinanceWriteCase):
 
     def branch_replay_fixture(self):
         branch = self.env['res.company'].create({'name': 'Replay Branch', 'parent_id': self.company.id})
+        self.env.cr.flush()  # stock gives the branch its own journals here, and the ZATCA format with them
+        self._unlink_zatca(branch)
         self.manager.company_ids = [Command.set((self.company | branch).ids)]
         accounts = self.env['account.account'].search([('company_ids', 'in', self.company.ids)])
         self.partner.with_company(branch).write({

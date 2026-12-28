@@ -26,7 +26,7 @@ const text = (root: Host): string => root.text + root.children.map(text).join(''
 const schedule = { id: 5, name: 'Weekly service', frequency: 'weekly', time: '08:00', timezone: 'Asia/Riyadh', queue: null, recipients: [{ id: 7, name: 'Nora' }], active: false, nextRunAt: null, lastRunAt: null, lastStatus: 'never' }
 const pass = (name: string) => Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h(name, attrs, [slots.actions?.(), slots.default?.()]) } })
 
-function mountForm(props: Record<string, unknown> = {}, hydrated = Vue.ref(true), failure?: ApiError) {
+function mountForm(props: Record<string, unknown> = {}, hydrated = Vue.ref(true), failure?: ApiError, queues: Array<{ id: number; name: string; active: boolean }> = []) {
   const writes: unknown[] = []
   const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
     if (options.method) {
@@ -35,7 +35,7 @@ function mountForm(props: Record<string, unknown> = {}, hydrated = Vue.ref(true)
       return { ...schedule, ...options.body as object }
     }
     if (path.endsWith('/recipients')) return { items: [{ id: 7, name: 'Nora' }], total: 1 }
-    if (path.endsWith('/queues')) return { items: [], total: 0 }
+    if (path.endsWith('/queues')) return { items: queues, total: queues.length }
     throw new Error(path)
   })
   const query = {
@@ -121,6 +121,32 @@ describe('scheduled report form', () => {
     find(screen.root, 'report-schedule-recipients').props.onPick(Array.from({ length: 21 }, (_, i) => i + 1))
     await submit(screen.root)
     expect(screen.writes).toEqual([])
+    screen.app.unmount()
+  })
+  it('offers only active queues', async () => {
+    const screen = mountForm({}, undefined, undefined, [{ id: 2, name: 'Active', active: true }, { id: 3, name: 'Inactive', active: false }])
+    await settle()
+    expect(find(screen.root, 'report-schedule-queue').props.items.map((item: { value: string }) => item.value)).toEqual(['all', '2'])
+    screen.app.unmount()
+  })
+  it('keeps the name of an archived queue and requires another queue before saving', async () => {
+    const screen = mountForm({ schedule: { ...schedule, queue: { id: 3, name: 'Retired' } } }, undefined, undefined, [{ id: 3, name: 'Retired', active: false }])
+    await settle()
+    expect(find(screen.root, 'report-schedule-queue').props.items).toContainEqual({ value: '3', label: 'Retired', disabled: true })
+    await submit(screen.root)
+    expect(screen.writes).toEqual([])
+    expect(text(screen.root)).toContain('telephony.schedules.queueInactive')
+    find(screen.root, 'report-schedule-queue').props.onPick('all')
+    await submit(screen.root)
+    expect(screen.writes[0]).toMatchObject({ body: { queueId: null } })
+    screen.app.unmount()
+  })
+  it('still stops an active schedule whose queue was archived', async () => {
+    const screen = mountForm({ schedule: { ...schedule, active: true, queue: { id: 3, name: 'Retired' } } }, undefined, undefined, [{ id: 3, name: 'Retired', active: false }])
+    await settle()
+    find(screen.root, 'report-schedule-active').props.onPick(false)
+    await submit(screen.root)
+    expect(screen.writes[0]).toMatchObject({ method: 'PATCH', body: { queueId: 3, active: false } })
     screen.app.unmount()
   })
 })

@@ -23,6 +23,7 @@ afterEach(() => {
 })
 
 interface MountLoginOptions {
+  direction?: 'rtl' | 'ltr'
   hydrated?: boolean
   branding?: { name: string; logo_url: string | null } | null
   isServer?: boolean
@@ -59,7 +60,7 @@ function loginBindings(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptio
     definePageMeta: () => {},
     useHead: (fn: () => { title: string }) => { headFactory = fn },
     useHydrated: () => Vue.ref(options.hydrated ?? true),
-    useI18n: () => ({ t: (key: string) => key }),
+    useI18n: () => ({ t: (key: string) => key, localeProperties: Vue.ref({ dir: options.direction ?? 'rtl' }) }),
     useBranding: () => ({ branding: Vue.ref(options.branding ?? null) }),
     useRoute: () => ({ query: { ...(options.reason ? { reason: options.reason } : {}), ...(options.next ? { next: options.next } : {}) } }),
     useRequestURL: () => new URL('https://acme.liwan.example/login'),
@@ -98,12 +99,24 @@ function renderLogin(options: MountLoginOptions) {
     props: { title: String, actions: Array as () => Array<{ label: string, to: string }> },
     setup: props => () => Vue.h('div', [props.title, ...(props.actions ?? []).map(action => Vue.h('a', { href: action.to }, action.label))]),
   })
-  for (const name of ['SharedStandalonePage', 'AuthLocaleToggle', 'AuthPasswordInput', 'UForm', 'UFormField', 'UInput', 'UButton']) app.component(name, Slot)
+  for (const name of ['SharedStandalonePage', 'AuthLocaleToggle', 'AuthPasswordInput', 'UForm', 'UFormField', 'UButton']) app.component(name, Slot)
+  app.component('UInput', Vue.defineComponent({
+    inheritAttrs: false,
+    props: { ui: Object },
+    setup: (props, { attrs }) => () => Vue.h('input', { ...attrs, class: props.ui?.base }),
+  }))
   app.component('UAlert', Alert)
   return renderToString(app)
 }
 
 describe('login page UX behaviors', () => {
+  it.each([['rtl', 'text-end'], ['ltr', 'text-start']] as const)('aligns the username at the locale start with LTR credential order (%s)', async (direction, alignment) => {
+    const html = await renderLogin({ direction })
+    expect(html).toMatch(new RegExp(`<input[^>]*id="login"[^>]*class="${alignment}"`))
+    expect(html).toMatch(/<input[^>]*id="login"[^>]*dir="ltr"/)
+    expect(html).toContain('autocomplete="username"')
+  })
+
   it.each([true, false])('uses the captured commercial mode for a verified login identity (SaaS=%s)', async customerCommercialEnabled => {
     const { state, navigateTo } = mountLogin(vi.fn(), { customerCommercialEnabled, next: '/settings/messaging' })
     await state.finishWith({

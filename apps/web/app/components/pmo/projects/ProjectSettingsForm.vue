@@ -54,7 +54,8 @@ const { mutate: addStage, isPending: adding } = useAddStage()
 const { mutate: updateStage, isPending: updating } = useUpdateStage()
 const { mutate: reorderStages, isPending: reordering } = useReorderStages()
 const { mutate: deleteStage, isPending: deleting } = useDeleteStage()
-const stagesBusy = computed(() => adding.value || updating.value || reordering.value || deleting.value)
+const canEdit = computed(() => hydrated.value && props.project.active && props.project.can_manage)
+const stagesBusy = computed(() => !canEdit.value || adding.value || updating.value || reordering.value || deleting.value)
 const sortedStages = computed(() => [...props.project.stages].sort((a, b) => a.sequence - b.sequence || a.id - b.id))
 
 function onApiError(e: unknown) {
@@ -62,22 +63,26 @@ function onApiError(e: unknown) {
 }
 const stageEditor = ref<InstanceType<typeof StageListEditor> | null>(null)
 function onAddStage(name: string) {
+  if (stagesBusy.value) return
   addStage({ projectId: props.project.id, name }, {
     onSuccess: () => { stageEditor.value?.clearNewName(); toast.add({ title: t('projects.toast.stageAdded'), color: 'success' }) },
     onError: onApiError,
   })
 }
 function onRenameStage(id: number | string, name: string) {
+  if (stagesBusy.value) return
   updateStage({ projectId: props.project.id, id: Number(id), patch: { name } }, { onSuccess: () => toast.add({ title: t('projects.toast.stageRenamed'), color: 'success' }), onError: onApiError })
 }
-function onFoldStage(id: number | string, fold: boolean) { updateStage({ projectId: props.project.id, id: Number(id), patch: { fold } }, { onError: onApiError }) }
+function onFoldStage(id: number | string, fold: boolean) { if (stagesBusy.value) return; updateStage({ projectId: props.project.id, id: Number(id), patch: { fold } }, { onError: onApiError }) }
 function onReorderStages(ids: (number | string)[]) {
+  if (stagesBusy.value) return
   reorderStages({ projectId: props.project.id, ids: ids.map(Number) }, {
     onSuccess: () => toast.add({ title: t('projects.toast.stagesReordered'), color: 'success' }),
     onError: (e) => { stageEditor.value?.restoreOrder(); onApiError(e) },
   })
 }
 function onDeleteStage(id: number | string) {
+  if (stagesBusy.value) return
   deleteStage({ projectId: props.project.id, id: Number(id) }, { onSuccess: () => toast.add({ title: t('projects.stages.deleted'), color: 'success' }), onError: onApiError })
 }
 </script>

@@ -203,7 +203,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `odoo-addons/liwan_healthcare` (application, rank 4) owns `healthcare.enabled`, the eleven `healthcare.*` capabilities
   with their groups and dependencies, and six built-in roles (reception, practitioner, prescriber, nursing, records
   officer, application manager), the only built-in holders of those capabilities. It owns two branch-strict scopes, for
-  the application and for clinical records. Its AI agent has no tool and declares every capability of the application
+  the application (off by default) and for clinical records (on by default). Its AI agent has no tool and declares every
+  capability of the application
   sensitive, so no tool or knowledge source can be registered behind one, and its tenant export hook keeps every
   `liwan.healthcare.*` model out of the general export except the two settings models, which are exported as settings
   datasets. It depends on the shared services `liwan_customers` and `liwan_directory`. Its settings are
