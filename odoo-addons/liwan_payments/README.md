@@ -23,7 +23,8 @@ added; this addon has no field pointing at any application.
 
 An online order has no salesperson, whoever is responsible for its customer (`res.partner.user_id`), so everyone who reads
 Sales sees it. When it is made, an invoice from an order takes the order's salesperson, or none when the order has none;
-any other invoice takes the user who made it (`_compute_invoice_default_sale_person`). If Finance later changes the customer
+any other invoice takes the internal user who made it, or none when a portal or public user did
+(`_compute_invoice_default_sale_person`). If Finance later changes the customer
 of an invoice that has no salesperson, the user who makes the change takes it, never the employee responsible for the
 customer. A final invoice that comes out negative, which stock turns into a credit note and computes again, keeps the order's
 salesperson; when the order has none it takes the user who made it, never the employee responsible for the customer. Stock

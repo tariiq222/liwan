@@ -8,7 +8,7 @@ from odoo import api, models
 from odoo.exceptions import AccessError
 from odoo.fields import Domain
 
-from odoo.addons.liwan_api.serializers.common import iso, ref
+from odoo.addons.liwan_api.serializers.common import iso, readable_ref
 
 NEWEST_FIRST = 'date desc NULLS LAST, id desc'
 
@@ -81,7 +81,8 @@ class LiwanTrackingHistory(models.AbstractModel):
         """One ``{items, total}`` page of the changes of ``fields`` on ``record``, newest first.
 
         Each change is ``{field, label, old, new, old_id, new_id}``: the ids are the records a many2one field left and
-        took, so a reader can join them; None for an empty side and for every other field type."""
+        took, so a reader can join them; None for an empty side and for every other field type.
+        ``author`` is None when the caller cannot read the contact of who made the change."""
         record.ensure_one()
         # A field the user may not read is dropped before the search: no item comes back empty and the total counts none.
         readable = [name for name in fields if record._has_field_access(record._fields[name], 'read')]
@@ -91,7 +92,7 @@ class LiwanTrackingHistory(models.AbstractModel):
         return {
             'items': [{
                 'id': message.id,
-                'author': ref(message.author_id),
+                'author': readable_ref(message.author_id),
                 'at': iso(message.date),
                 'changes': [
                     {**_change(tracking), **_record_ids(tracking)}

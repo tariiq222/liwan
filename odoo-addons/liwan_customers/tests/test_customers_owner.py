@@ -166,11 +166,16 @@ class TestCustomersOwner(CustomersCase):
         self.assertEqual(self.owned_ids(self.member.id), {mine})
         self.assertEqual(self.owned_ids(self.a_admin.id), {other})
         self.assertEqual(self.owned_ids('none'), {nobody})
-        for raw in ('me', '0', ''):
+        invalid = ('me', '0', '')
+        for raw in invalid:
             with self.subTest(raw=raw):
                 response = self.api('GET', f'{CUSTOMERS}?owner_id={raw}')
                 self.assertEqual((response.status_code, response.json()['field']), (422, 'owner_id'))
         self.sign_in('cu_exporter')
+        for raw in invalid:
+            with self.subTest(export=raw):
+                response = self.api('GET', f'{EXPORT}?owner_id={raw}')
+                self.assertEqual((response.status_code, response.json()['field']), (422, 'owner_id'))
         exported = self.api('GET', f'{EXPORT}?owner_id=none').content.decode('utf-8-sig').splitlines()
         self.assertEqual([line.split(',')[0] for line in exported], ['name', 'Nobody'])
         exported = self.api('GET', f'{EXPORT}?owner_id={self.member.id}').content.decode('utf-8-sig').splitlines()
@@ -202,6 +207,18 @@ class TestCustomersOwner(CustomersCase):
         ])
         second = self.history(customer_id, '?limit=1&offset=1')
         self.assertEqual((second['items'], second['total']), ([page['items'][1]], 3))
+
+    def test_the_history_opens_without_the_name_of_a_departed_author_of_another_branch(self):
+        self.sign_in('cu_a_staff')
+        customer_id = self.created({'name': 'Left behind'})['id']
+        self.set_owner(customer_id, self.member)
+        self.a_staff.partner_id.company_id = self.branch_a
+        self.a_staff.active = False
+        self.sign_in('cu_b_staff')
+        page = self.history(customer_id)
+        self.assertEqual(page['total'], 1)
+        self.assertIsNone(page['items'][0]['author'])
+        self.assertEqual([change['new_id'] for change in page['items'][0]['changes']], [self.member.id])
 
     def test_the_history_of_a_customer_the_caller_cannot_see_is_a_404(self):
         self.settings.sharing = 'branch'

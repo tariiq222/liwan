@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from unittest.mock import patch
 
+from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.fields import Domain
 from odoo.tests import new_test_user, tagged
@@ -137,6 +138,26 @@ class TestTrackingHistory(LiwanApiCase):
                 'old_id': self.first.id, 'new_id': self.second.id,
             }],
         }]})
+
+    def test_an_author_whose_contact_is_closed_to_the_reader_is_none_and_the_changes_stay(self):
+        foreign = self.env['res.company'].create({'name': 'History company of the departed'})
+        departed = new_test_user(
+            self.env, login='history_departed', name='Departed', groups='liwan_core.group_employee',
+            company_id=foreign.id, company_ids=[Command.set(foreign.ids)],
+        )
+        departed.partner_id.company_id = foreign
+        self._store_tracking()  # the messages of this set-up are not the departed user's
+        self._write({'email': 'departed@example.test'}, actor=departed)
+        self._write({'email': 'present@example.test'})
+        present = {'id': self.second.partner_id.id, 'name': 'Second owner'}
+        before = self._history(['email'])
+        self.assertEqual([item['author'] for item in before['items']], [present, {'id': departed.partner_id.id, 'name': 'Departed'}])
+        departed.active = False
+        with self.assertRaises(AccessError):
+            departed.partner_id.with_user(self.employee).check_access('read')
+        after = self._history(['email'])
+        self.assertEqual([item['author'] for item in after['items']], [present, None])
+        self.assertEqual(after, {**before, 'items': [before['items'][0], {**before['items'][1], 'author': None}]})
 
     def test_an_emptied_many2one_has_no_new_id_in_the_history(self):
         self._write({'user_id': False})

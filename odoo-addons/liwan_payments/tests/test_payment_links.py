@@ -81,7 +81,7 @@ class TestPaymentLinks(LiwanPayerCase):
         response = self.create_link(invoice.id)
         self.assertEqual((response.status_code, response.json()['code']), (403, 'link_access_required'), response.text)
 
-    def test_an_invoice_changed_or_made_by_an_outsider_takes_its_creator_not_the_customer_owner(self):
+    def test_an_invoice_changed_or_made_by_an_outsider_takes_its_internal_creator_or_nobody(self):
         # A user who is not internal acts with elevated rights, as on the public routes of a payment.
         owner = new_test_user(self.env, login='fallback_owner', groups='sales_team.group_sale_salesman')
         maker = new_test_user(self.env, login='fallback_maker', groups='account.group_account_invoice')
@@ -89,15 +89,18 @@ class TestPaymentLinks(LiwanPayerCase):
         other = self.env['res.partner'].create({'name': 'Owned customer', 'user_id': owner.id})
         values = {'move_type': 'out_invoice', 'partner_id': self.customer.id}
 
-        with self.subTest(creator='internal'):
-            invoice = self.env['account.move'].with_user(maker).create({**values, 'invoice_user_id': False})
-            changed = invoice.with_user(visitor).sudo()
-            changed.partner_id = other
-            self.assertEqual(changed.invoice_user_id, maker)
+        for actor in (visitor, self.env.ref('base.public_user')):
+            with self.subTest(creator='internal', actor=actor.login):
+                invoice = self.env['account.move'].with_user(maker).create({**values, 'invoice_user_id': False})
+                changed = invoice.with_user(actor).sudo()
+                changed.partner_id = other
+                self.assertEqual((changed.create_uid, changed.invoice_user_id), (maker, maker))
 
         with self.subTest(creator='portal'):
             made = self.env['account.move'].with_user(visitor).sudo().create({**values, 'partner_id': other.id})
-            self.assertEqual((made.create_uid, made.invoice_user_id), (visitor, visitor))
+            self.assertEqual((made.create_uid, made.invoice_user_id), (visitor, self.env['res.users']))
+            made.partner_id = self.customer
+            self.assertFalse(made.invoice_user_id)
 
     def without_invoice_access(self, allow):
         """The system administrator holds no invoice access; the company setting says whether that is enough."""

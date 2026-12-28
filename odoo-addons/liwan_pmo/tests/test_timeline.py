@@ -127,6 +127,24 @@ class TestTimeline(LiwanPmoCase):
         for entry in tracking:
             self.assertNotIn('body_html', entry)
 
+    def test_a_departed_author_closed_to_the_reader_is_none_and_the_entries_stay(self):
+        url = f'/api/v1/tasks/{self.task_overdue.id}'
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
+        self.assertEqual(self.api('POST', f'{url}/comments', {'body': 'from the departed'}).status_code, 201)
+        self.assertEqual(self.api('PATCH', url, {'name': 'Renamed by the departed'}).status_code, 200)
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        self.assertEqual(self.api('POST', f'{url}/comments', {'body': 'from the reader'}).status_code, 201)
+        before = self.api('GET', f'{url}/timeline').json()
+        departed = {'id': self.manager.partner_id.id, 'name': 'Mona'}
+        self.assertEqual({e['kind'] for e in before['items'] if e['author'] == departed}, {'comment', 'tracking'})
+        self.manager.active = False
+        self.manager.partner_id.company_id = self.env['res.company'].create({'name': 'Company of the departed'})
+        response = self.api('GET', f'{url}/timeline')
+        self.assertEqual(response.status_code, 200, response.text)
+        expected = [{**e, 'author': None if e['author'] == departed else e['author']} for e in before['items']]
+        self.assertEqual(response.json(), {**before, 'items': expected})
+        self.assertEqual(response.json()['items'][0]['author'], {'id': self.employee.partner_id.id, 'name': 'Sara'})
+
     def _subtask(self, name='Child task', parent=None):
         parent = parent or self.task_overdue
         return self.env['project.task'].create({
