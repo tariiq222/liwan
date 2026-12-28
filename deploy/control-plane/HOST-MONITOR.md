@@ -21,7 +21,8 @@ These column grants permit reading those operational values, not only their
 aggregates. The connection probe counts sessions from columns every role may
 read, so it needs no membership; parallel workers are counted too.
 No SELECT on another column, table, sequence or default privilege is granted.
-There is no future-table grant. Re-run after registry/schema changes.
+There is no future-table grant. Re-run after registry/schema changes, and once
+after a release on a host provisioned with an earlier helper (step 1 below).
 
 The runtime roles `odoo` and `liwan_ai` own the probed tables. The probe session
 refuses a view or a row policy in place of a table and resolves functions and
@@ -63,10 +64,12 @@ are not treated as workspace databases.
 1. Independently review the helper and run its isolated exercise below. Use the
    approved checkout; do not replace the deployed release or its probe scripts.
    The helper and the installed `deploy/alerts.py` must come from the same
-   release. An older `alerts.py` needs the membership and the search path this
-   helper removes: most of its checks then report `check_failed`, but its checkout
-   check finds no payment table and reports nothing. After a rollback, repeat this
-   procedure with the older release's helper.
+   release. Serve the release first, then run that release's helper once on every
+   host that was provisioned with an earlier helper. Until then the monitor keeps
+   `pg_read_all_stats` and no check reports it. An older `alerts.py` needs the
+   membership and the search path this helper removes: most of its checks then
+   report `check_failed`, but its checkout check finds no payment table and reports
+   nothing. After a rollback, repeat this procedure with the older release's helper.
 2. Freeze workspace provisioning/retirement and schema changes for this operation;
    capture the published registry and database/role ACLs in the private operator
    evidence location. Verify the snapshot belongs to this staging PostgreSQL
