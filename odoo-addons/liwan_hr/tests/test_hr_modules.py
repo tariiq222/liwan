@@ -71,6 +71,9 @@ class TestHrModules(PayrollCase):
         }])
         cls.make_employee(cls, 'Module Officer', user=cls.officer)
         cls.payroll_reader = cls.payroll_user(cls, 'mod_payroll', ['hr.payroll.read', 'hr.employees.read'])
+        cls.payroll_configurer = cls.payroll_user(cls, 'mod_payroll_config', [
+            'hr.payroll.read', 'hr.payroll.config', 'hr.employees.read',
+        ])
         cls.colleague = cls.make_employee(cls, 'Module Colleague', start=date(2023, 12, 1))
         cls.set_compensation(cls, cls.colleague, 8000, 2000)
 
@@ -145,9 +148,23 @@ class TestHrModules(PayrollCase):
                 self.assertEqual(
                     {other for other in MODULE_ROUTES if entitlement._liwan_feature_read(other)}, {key},
                 )
+                payload = {}
+                if key == 'hr.payroll':
+                    # HR management never grants sensitive payroll access, even when payroll is the only module.
+                    for denied_method, path in (('GET', read), (method, write)):
+                        refused = self.api(denied_method, path, json=None if denied_method == 'GET' else {})
+                        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+                    self._login(self.payroll_configurer)
+                    settings = self._assert_reads(write)
+                    payload = {'day_divisor': 29, 'revision': settings['revision']}
                 self._assert_reads(read)
-                response = self.api(method, write, json={})
-                self.assertIn(response.status_code, (200, 201, 204, 422), f'{method} {write}: {response.text[:200]}')
+                response = self.api(method, write, json=payload)
+                if key == 'hr.payroll':
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()['day_divisor'], 29)
+                    self._login(self.officer)
+                else:
+                    self.assertIn(response.status_code, (200, 201, 204, 422), f'{method} {write}: {response.text[:200]}')
                 self._assert_reads(f'{HR}/leave/types')
 
     def test_the_base_works_with_every_module_off(self):
