@@ -1,6 +1,6 @@
 import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, pathOpensReadOnly, sectionOpen } from '../modules/registry'
-import { activeManifests, bellSources, manifestForPath, settingsPartForPath } from '../modules/manifests'
-import { appSettingsPages, settingsPageForPath, settingsPages, type SettingsPage } from '../composables/nav/settingsSections'
+import { activeManifests, appManifests, bellSources, manifestForPath, settingsPartForPath } from '../modules/manifests'
+import { appSettingsPages, settingsPageOpeningPath, settingsPages, type SettingsPage } from '../composables/nav/settingsSections'
 import type { AppSection } from '../modules/types'
 import { isVendorSupportSession } from './customerCapabilities'
 import { normalizedPath } from './routePath'
@@ -42,9 +42,32 @@ export const NOTIFICATION_ACCESS = 'liwan.notifications'
 export function personalIdentity<T extends AccessIdentity>(identity: T): T {
   return identity && identity.home_capabilities ? { ...identity, capabilities: identity.home_capabilities } : identity
 }
+// The discovered declarations are static; mutable test overrides keep live scans.
+// No identity, capability or feature grant is retained in this metadata index.
+const personalPathIndexes = new WeakMap<ReturnType<typeof activeManifests>, Set<string> | null>()
+function personalPathIndex(): Set<string> | null {
+  const manifests = activeManifests()
+  if (personalPathIndexes.has(manifests)) return personalPathIndexes.get(manifests)!
+  const immutable = manifests === appManifests || manifests.every(manifest => Object.isFrozen(manifest)
+    && (!manifest.personal || (Object.isFrozen(manifest.personal) && manifest.personal.every(entry => Object.isFrozen(entry)))))
+  const index = immutable ? new Set(manifests.flatMap(manifest => (manifest.personal ?? [])
+    .filter(entry => entry.servedFromHomeCompany === true).map(entry => entry.to))) : null
+  personalPathIndexes.set(manifests, index)
+  return index
+}
 /** A path of a personal entry that declares `servedFromHomeCompany`: the entry's own page or a page beneath it. */
 export function isPersonalPath(path: string): boolean {
   const normalized = normalizedPath(path)
+  const index = personalPathIndex()
+  if (index) {
+    let end = normalized.length
+    while (true) {
+      if (index.has(normalized.slice(0, end))) return true
+      end = normalized.lastIndexOf('/', end - 1)
+      if (end < 0) return false
+      if (end === 0) return index.has('')
+    }
+  }
   return activeManifests().some(manifest => (manifest.personal ?? []).some(entry =>
     entry.servedFromHomeCompany === true && (normalized === entry.to || normalized.startsWith(`${entry.to}/`))))
 }
@@ -236,8 +259,8 @@ export function requiredCapabilityForPath(path: string, commercialOn = false): s
 /** The cards of a settings page when `path` is that page itself: it opens for anyone who may see one of them. */
 function settingsCardsOpeningPage(identity: AccessIdentity, path: string): Array<{ capability: string; path: string }> | null {
   const normalized = normalizedPath(path)
-  const page = settingsPageForPath(normalized)
-  if (!page || normalized !== page.to) return null
+  const page = settingsPageOpeningPath(normalized)
+  if (!page) return null
   const commercialOn = showsSaasOnlyParts(identity)
   const cards = page.parts.filter(part => part.to === undefined && (!part.saasOnly || commercialOn))
   return cards.length
