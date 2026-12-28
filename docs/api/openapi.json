@@ -86713,17 +86713,35 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "kind": {
+                  "enum": [
+                    "whatsapp",
+                    "tiktok"
+                  ],
+                  "type": "string"
+                },
                 "name": {
                   "type": "string"
                 },
                 "provider": {
                   "const": "twilio",
                   "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "draft",
+                    "connected",
+                    "error",
+                    "disabled"
+                  ],
+                  "type": "string"
                 }
               },
               "required": [
                 "id",
-                "name"
+                "name",
+                "kind",
+                "state"
               ],
               "type": "object"
             },
@@ -86738,6 +86756,50 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "InboxAutomationChannelSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "has_meta": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "whatsapp",
+              "tiktok"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "const": "twilio",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "connected",
+              "error",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "state"
         ],
         "type": "object"
       },
@@ -156642,6 +156704,9 @@
           "can_manage": {
             "type": "boolean"
           },
+          "can_manage_delivery": {
+            "type": "boolean"
+          },
           "customer_answer": {
             "enum": [
               "none",
@@ -212694,7 +212759,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The channels the caller works on (conversations, templates, forms or automation), as minimal references.",
+        "summary": "The channels the caller works on (conversations, templates, forms, automation or the catalog), as minimal references.",
         "tags": [
           "liwan_inbox"
         ],
@@ -217535,6 +217600,47 @@
           "handler": "export",
           "readonly": true,
           "route_type": "http"
+        }
+      }
+    },
+    "/api/v1/inbox/reports/options": {
+      "get": {
+        "operationId": "liwan_inbox.ReportController.options.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Names for report filters, scoped to the report's current company and independent of provider billing.",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "ReportController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.reports"
+          ],
+          "feature_operation": "read",
+          "handler": "options",
+          "readonly": true,
+          "route_type": "json2"
         }
       }
     },

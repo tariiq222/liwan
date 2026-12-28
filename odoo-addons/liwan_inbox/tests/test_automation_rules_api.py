@@ -13,6 +13,7 @@ BUTTONS = {
     'type': 'buttons', 'body': 'Which service?', 'header': None, 'footer': None,
     'buttons': [{'id': 'x', 'title': 'X'}, {'id': 'y', 'title': 'Y'}],
 }
+CATALOG_MESSAGE = {'type': 'catalog_message', 'body': 'Our products', 'footer': None, 'thumbnail_product_retailer_id': None}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -100,6 +101,38 @@ class TestRulesApi(AutomationCase):
         path = f'{RULES}/{rule["id"]}'
         for bad in ({'match_kind': 'option'}, {'keywords': []}, {'reply': None}, {}, {'option_id': 'x'}, {'channel_id': 999999}):
             self.assertError(self.api('PATCH', path, bad), 422, 'invalid')
+
+    def assertRefused(self, response, field, reason=None):
+        self.assertError(response, 422, 'invalid')
+        self.assertEqual((response.json()['field'], response.json().get('details', {}).get('reason')), (field, reason), response.text)
+
+    def test_a_tiktok_rule_takes_no_product_reply_and_no_form_or_cart_match(self):
+        tiktok = self.make_tiktok_channel()
+        unsupported = 'inbox_tiktok_unsupported_kind'
+        products = {'reply': {'commerce': CATALOG_MESSAGE}}
+        cart = {'match_kind': 'order', 'keywords': []}
+        form = {'match_kind': 'flow', 'keywords': [], 'flow_id': self.make_form().id}
+        self.assertRefused(self.create(channel_id=tiktok.id, **products), 'commerce', unsupported)
+        for match in (cart, form):
+            self.assertRefused(self.create(channel_id=tiktok.id, **match), 'match_kind')
+        self.assertFalse(self.env['liwan.inbox.rule'].search([]))
+        stored = self.create(channel_id=tiktok.id).json()
+        path = f'{RULES}/{stored["id"]}'
+        self.assertRefused(self.api('PATCH', path, products), 'commerce', unsupported)
+        self.assertRefused(self.api('PATCH', path, cart), 'match_kind')
+        self.assertEqual(self.get(path).json(), stored)
+
+    def test_a_whatsapp_rule_moves_to_tiktok_only_without_its_products_and_cart_match(self):
+        tiktok = self.make_tiktok_channel()
+        move = {'channel_id': tiktok.id}
+        products = self.create(channel_id=self.channel.id, reply={'commerce': CATALOG_MESSAGE})
+        cart = self.create(channel_id=self.channel.id, match_kind='order', keywords=[])
+        self.assertEqual((products.status_code, cart.status_code), (201, 201), products.text + cart.text)
+        products, cart = (f'{RULES}/{rule.json()["id"]}' for rule in (products, cart))
+        self.assertRefused(self.api('PATCH', products, move), 'reply', 'inbox_tiktok_unsupported_kind')
+        self.assertRefused(self.api('PATCH', cart, move), 'match_kind')
+        self.assertEqual(self.api('PATCH', products, {**move, 'reply': {'body': 'Hi'}}).json()['channel']['id'], tiktok.id)
+        self.assertEqual(self.api('PATCH', cart, {**move, 'match_kind': 'any'}).json()['channel']['id'], tiktok.id)
 
     def test_reorder_sets_the_evaluation_order(self):
         ids = [self.create(name=name).json()['id'] for name in ('A', 'B', 'C')]

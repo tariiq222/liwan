@@ -247,7 +247,7 @@ d('admin invitations', () => {
     expect((await first).status).toBe(200)
     expect(set).toHaveLength(0)
   }, 20000)
-  const check = async (token: unknown) => (await invitationHttp(pool, { method: 'POST', pathname: '/v1/invitations/check', raw: JSON.stringify({ token }), issuer: 'i', actor: 1, capabilities: [] }))!
+  const check = async (token: unknown) => (await invitationHttp(pool, { method: 'POST', pathname: '/v1/invitations/check', raw: JSON.stringify({ token }), issuer: 'i', actor: 1, capabilities: [], tenant }))!
   it('check answers usable only for a live invitation and one identical shape otherwise, with no side effects', async () => {
     await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') }); const token = tokenOf()
     const before = JSON.stringify((await pool.query('SELECT * FROM admin_invitations')).rows)
@@ -266,9 +266,17 @@ d('admin invitations', () => {
     await acceptInvitation(pool, { token, password: PW, tenant_id: tenant, setPassword })
     expect(await check(token)).toEqual(unusable)
   })
+  it('a workspace-bound check rejects another workspace and a missing binding without consuming the token', async () => {
+    await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') })
+    const token = tokenOf()
+    for (const [bound, usable] of [[tenant, true], [randomUUID(), false], [undefined, false]] as const) {
+      expect(await invitationHttp(pool, { method: 'POST', pathname: '/v1/invitations/check', raw: JSON.stringify({ token }), issuer: 'i', actor: 1, capabilities: [], tenant: bound })).toEqual({ status: 200, data: { usable } })
+    }
+    expect((await pool.query('SELECT consumed_at FROM admin_invitations')).rows[0].consumed_at).toBeNull()
+  })
   it('check rejects non-POST and malformed bodies without a token oracle', async () => {
     await expect(invitationHttp(pool, { method: 'GET', pathname: '/v1/invitations/check', raw: '', issuer: 'i', actor: 1, capabilities: [] })).rejects.toMatchObject({ status: 404 })
-    expect(await invitationHttp(pool, { method: 'POST', pathname: '/v1/invitations/check', raw: 'not json', issuer: 'i', actor: 1, capabilities: [] })).toEqual({ status: 200, data: { usable: false } })
+    expect(await invitationHttp(pool, { method: 'POST', pathname: '/v1/invitations/check', raw: 'not json', issuer: 'i', actor: 1, capabilities: [], tenant })).toEqual({ status: 200, data: { usable: false } })
   })
   it('check over HTTP is rate limited per client and does not spend the accept budget', async () => {
     const config = { installationId: 'inv-check', key: 'vendor-test-key-'.repeat(4), customerCommercialIssuer: 'i', customerCommercialServiceKey: 'customer-test-key-'.repeat(4),
@@ -296,13 +304,42 @@ d('admin invitations', () => {
       const addr = server.address(); if (!addr || typeof addr === 'string') throw Error('missing address')
       const path = '/v1/invitations/check'
       const post = (headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${addr.port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token: 'q'.repeat(43) }) })
-      const signed = (ip: string, signingKey = key) => ({ 'x-liwan-client-ip': ip, ...signServiceRequest({ method: 'POST', path, body: `liwan-invitation-client:${ip}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key: signingKey }) })
+      const signed = (ip: string, signingKey = key) => ({ 'x-liwan-tenant': tenant, 'x-liwan-client-ip': ip, ...signServiceRequest({ method: 'POST', path, body: `liwan-invitation-accept:${tenant}\n${ip}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key: signingKey }) })
       for (let n = 0; n < 10; n++) expect((await post(signed('203.0.113.7'))).status).toBe(200)
       expect((await post(signed('203.0.113.7'))).status).toBe(429)
       expect((await post(signed('203.0.113.8'))).status).toBe(200) // another visitor behind the same BFF
       // Forged: a header without a valid signature, or signed with another key, is the BFF's own socket address.
       for (let n = 0; n < 10; n++) expect((await post(n % 2 ? { 'x-liwan-client-ip': `198.51.100.${n}` } : signed(`198.51.100.${n}`, 'forged-test-key-'.repeat(4)))).status).toBe(200)
       expect((await post({ 'x-liwan-client-ip': '198.51.100.99' })).status).toBe(429)
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
+  })
+  it('check over HTTP answers for a live token only under the signature of its own workspace', async () => {
+    const key = 'customer-test-key-'.repeat(4)
+    const config = { installationId: 'inv-bound', key: 'vendor-test-key-'.repeat(4), customerCommercialIssuer: 'i', customerCommercialServiceKey: key,
+      inventoryPath: '', repositoryRoot: '', python: 'python3', stateDir: '' }
+    const other = randomUUID()
+    await pool.query(`INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T2','saas','dedicated_managed',$2,true)`, [other, 'inv-' + other])
+    await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') }); const token = tokenOf()
+    const server = createApp(pool, config).listen(0, '127.0.0.1')
+    await new Promise<void>(resolve => server.once('listening', resolve))
+    try {
+      const addr = server.address(); if (!addr || typeof addr === 'string') throw Error('missing address')
+      const path = '/v1/invitations/check', ip = '203.0.113.7'
+      const usable = async (headers: Record<string, string> = {}) => {
+        const answer = await fetch(`http://127.0.0.1:${addr.port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token }) })
+        expect(answer.status).toBe(200)
+        return (await answer.json() as { usable: boolean }).usable
+      }
+      const signed = (tid: string, signingKey = key) => ({ 'x-liwan-tenant': tid, 'x-liwan-client-ip': ip,
+        ...signServiceRequest({ method: 'POST', path, body: `liwan-invitation-accept:${tid}\n${ip}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key: signingKey }) })
+      const answers = {
+        forged_signature: await usable(signed(tenant, 'forged-test-key-'.repeat(4))),
+        missing_signature: await usable({ 'x-liwan-tenant': tenant, 'x-liwan-client-ip': ip }),
+        no_binding: await usable(),
+        other_workspace: await usable(signed(other)),
+        own_workspace: await usable(signed(tenant)),
+      }
+      expect(answers).toEqual({ forged_signature: false, missing_signature: false, no_binding: false, other_workspace: false, own_workspace: true })
     } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
   })
   describe('the signed workspace binding of accept', () => {

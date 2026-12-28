@@ -13,6 +13,7 @@ vi.mock('@tanstack/vue-query', async original => ({
 
 type Result = {
   shown: { value: boolean }
+  writable: { value: boolean }
   query: { queryFn: () => Promise<unknown> }
   write: { mutationFn: (action: StatementLinkAction) => Promise<unknown> }
 }
@@ -35,6 +36,17 @@ const read = (data: unknown, error: unknown) => {
 }
 
 describe('useStatementLink', () => {
+  it('keeps an existing link readable while the tenant is read-only', () => {
+    vi.stubGlobal('useApi', () => ({ $api: mocks.api }))
+    vi.stubGlobal('useMe', () => ({ me: ref({
+      capabilities: ['payments.links.manage'],
+      platform: { readable_features: ['payments.enabled'], writable_features: [], read_only: true },
+    }) }))
+    const link = useStatementLink(5) as unknown as Result
+    expect(link.shown.value).toBe(true)
+    expect(link.writable.value).toBe(false)
+  })
+
   it('reads, issues, replaces and withdraws the link of one customer', async () => {
     vi.stubGlobal('useApi', () => ({ $api: mocks.api }))
     vi.stubGlobal('useMe', () => ({ me: ref(null) }))

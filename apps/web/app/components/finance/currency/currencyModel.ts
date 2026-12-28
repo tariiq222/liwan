@@ -10,7 +10,7 @@ type Translate = (key: string, params?: Record<string, unknown>) => string
 
 export const CURRENCIES_PATH = '/settings/apps/finance/currencies'
 export const FX_REVALUATIONS_PATH = '/finance/accounting/fx-revaluations'
-export const FISCAL_SETUP_TO = '/settings/apps/finance?tab=setup#setup-fiscal'
+export const FISCAL_SETUP_TO = '/settings/apps/finance?tab=accounts#setup-fiscal'
 export const RATE_PAGE_SIZE = 25
 export const FX_PAGE_SIZE = 25
 

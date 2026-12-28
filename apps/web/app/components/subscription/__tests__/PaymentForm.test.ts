@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import * as commercialContracts from '@liwan/commercial-contracts'
 import * as cardPayment from '../../../utils/cardPayment'
 
 const component = resolve(__dirname, '../PaymentForm.vue')
@@ -16,7 +17,7 @@ const messages: Record<string, string> = {
 }
 const render = (props: Record<string, unknown>) => renderShared(component, props, {}, {
   messages,
-  modules: { '@/utils/cardPayment': cardPayment },
+  modules: { '@/utils/cardPayment': cardPayment, '@liwan/commercial-contracts': commercialContracts },
   globals: {
     ref: Vue.ref, computed: Vue.computed, onMounted: () => {}, onBeforeUnmount: () => {},
     useI18n: () => ({ t: (key: string) => messages[key] ?? key, locale: Vue.ref('ar') }),
@@ -24,8 +25,8 @@ const render = (props: Record<string, unknown>) => renderShared(component, props
 })
 
 describe('PaymentForm', () => {
-  it('for the test stack key, shows a clearly labelled stand-in and never a provider form', async () => {
-    const html = await render({ session: { ...session, publishable_key: cardPayment.STAND_IN_PUBLISHABLE_KEY }, saveCard: true })
+  it('for the key the payment simulator serves, shows a clearly labelled stand-in and never a provider form', async () => {
+    const html = await render({ session: { ...session, publishable_key: 'pk_test_simulator' }, saveCard: true })
     expect(html).toContain('data-testid="payment-form-stand-in"')
     expect(html).toContain(messages['subscription.pay.standIn.title'])
     expect(html).toContain(messages['subscription.pay.standIn.saving'])

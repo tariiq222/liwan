@@ -37,7 +37,7 @@ const DELIVERY = {
 describe('the delivery settings', () => {
   it('are absent without Inventory, two choices with it, and written with the revision', () => {
     expect(SalesSettingsSchema.parse(SETTINGS).delivery_mode).toBeUndefined()
-    const withBridge = { ...SETTINGS, delivery_mode: 'picking', goods_invoice_policy_default: 'delivered' }
+    const withBridge = { ...SETTINGS, delivery_mode: 'picking', goods_invoice_policy_default: 'delivered', can_manage_delivery: true }
     expect(SalesSettingsSchema.parse(withBridge)).toEqual(withBridge)
     expect(SalesDeliveryModeSchema.options).toEqual(['none', 'picking'])
     expect(SalesGoodsInvoicePolicySchema.options).toEqual(['ordered', 'delivered'])

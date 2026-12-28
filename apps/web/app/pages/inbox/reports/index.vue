@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDate, formatDateTime, localIsoDay } from '@liwan/ui/app/utils/formatDate'
+import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import InboxAgentTable from '@/components/inbox/reports/InboxAgentTable.vue'
 import InboxReportCharts from '@/components/inbox/reports/InboxReportCharts.vue'
 import InboxReportFilters from '@/components/inbox/reports/InboxReportFilters.vue'
@@ -7,9 +7,7 @@ import InboxReportTabs from '@/components/inbox/reports/InboxReportTabs.vue'
 import { overviewTiles } from '@/composables/inbox/inboxReportCharts'
 import { breakdownQuery, overviewQuery, parseInboxReportRoute, reportRange, serializeInboxReportRoute, type InboxReportRoute } from '@/composables/inbox/inboxReportRoute'
 import { REPORTS_PATH } from '@/composables/inbox/inboxReportNav'
-import { useInboxAgents } from '@/composables/inbox/useInbox'
-import { useInboxReportBreakdown, useInboxReportChannels, useInboxReportExport, useInboxReportOverview } from '@/composables/inbox/useInboxReports'
-import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxReportBreakdown, useInboxReportChannels, useInboxReportOptions, useInboxReportExport, useInboxReportOverview } from '@/composables/inbox/useInboxReports'
 
 // The inbox overview report: KPI strip with the change against the previous period, five charts and the agent table. The
 // filters (period, channel, department, agent) live in the address, so a direct link, a refresh and Back keep them.
@@ -29,9 +27,9 @@ function setFilters(next: InboxReportRoute) {
 const overview = useInboxReportOverview(() => overviewQuery(filters.value), hydrated)
 const departmentRows = useInboxReportBreakdown('department', () => breakdownQuery(filters.value), hydrated)
 const agentRows = useInboxReportBreakdown('agent', () => breakdownQuery(filters.value), hydrated)
-const channels = useInboxReportChannels(() => localIsoDay(), hydrated)
-const departments = useInboxDepartments(hydrated)
-const agents = useInboxAgents(hydrated)
+const channels = useInboxReportChannels(hydrated)
+const departments = useInboxReportOptions('department', hydrated)
+const agents = useInboxReportOptions('agent', hydrated)
 
 const data = computed(() => overview.data.value)
 const tiles = computed(() => data.value ? overviewTiles(data.value.totals, data.value.previous, t, locale.value, `${REPORTS_PATH}/templates`) : [])
@@ -62,7 +60,7 @@ async function exportCsv() {
       <div class="flex min-w-0 flex-col gap-3">
         <InboxReportTabs />
         <InboxReportFilters
-          :route="filters" :channels="channels.data.value" :departments="departments.data.value?.items" :agents="agents.data.value?.items"
+          :route="filters" :channels="channels.data.value" :departments="departments.data.value" :agents="agents.data.value"
           :disabled="!hydrated" @update:route="setFilters"
         />
       </div>

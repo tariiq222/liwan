@@ -30,6 +30,7 @@ from odoo.addons.liwan_inbox.controllers.reply_parsing import (
     parse_object,
     parse_string,
 )
+from odoo.addons.liwan_inbox.models.abstract_interactive import COMMERCE_TYPES
 from odoo.addons.liwan_inbox.models.access_service import MANAGE_AUTOMATION
 from odoo.addons.liwan_inbox.models.rule import (
     HOURS_CONDITIONS,
@@ -54,6 +55,8 @@ RULE_FIELDS = {
     'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'department_id', 'assignee_id', 'tag_ids', 'priority',
 }
 TEXT_MATCH_KINDS = ('contains', 'exact', 'starts_with')
+# What only a WhatsApp customer sends: a submitted form and a cart.
+WHATSAPP_MATCH_KINDS = ('flow', 'order')
 
 
 def parse_bool(value, key):
@@ -136,6 +139,8 @@ def parse_content(value, key='content', channel=None):
         reject(f'{key} carries exactly one of body, interactive, commerce', key)
     if 'body' in value:
         return {'body': parse_string(value['body'], 'body', MAX_BODY)}
+    if 'commerce' in value and channel is not None and channel.kind == 'tiktok':
+        reject('TikTok carries no product messages', 'commerce', 'inbox_tiktok_unsupported_kind')
     parsed = parse_interactive(value['interactive'], channel) if 'interactive' in value else parse_commerce(value['commerce'])
     parsed.pop('kind')
     return parsed
@@ -295,6 +300,14 @@ def check_rule_flow(flow, channel_id, company):
         reject('flow_id names a form of another channel or company', 'flow_id')
 
 
+def check_rule_tiktok(payload, state, rule):
+    """422 when the body gives a rule of a TikTok channel a form or cart match, or moves a stored product reply to one."""
+    if {'channel_id', 'match_kind'} & payload.keys() and state['match_kind'] in WHATSAPP_MATCH_KINDS:
+        reject('a TikTok channel receives no forms or carts', 'match_kind')
+    if rule and 'channel_id' in payload and 'reply' not in payload and rule.reply_ids.interactive_type in COMMERCE_TYPES:
+        reject('TikTok carries no product messages', 'reply', 'inbox_tiktok_unsupported_kind')
+
+
 def parse_rule(payload, rule=None):
     """The validated ParsedRule of a create (every field) or patch (any) body; `rule` is the stored rule of a patch."""
     check_fields(payload, RULE_FIELDS, required=RULE_FIELDS if rule is None else ())
@@ -321,6 +334,8 @@ def parse_rule(payload, rule=None):
         values['option_id'] = state['option_id'] or False
     channel_id = values.get('channel_id', rule.channel_id.id if rule else False)
     channel = request.env['liwan.inbox.channel'].browse(channel_id)
+    if channel.kind == 'tiktok':
+        check_rule_tiktok(payload, state, rule)
     if 'flow_id' in payload:
         flow = find_one('liwan.inbox.flow', payload['flow_id'], 'flow_id') if payload['flow_id'] is not None else None
         state['flow_id'] = flow.id if flow else None

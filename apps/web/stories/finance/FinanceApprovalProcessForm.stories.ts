@@ -36,7 +36,7 @@ const meta = {
     process,
     kind: 'customer_invoice',
     resolvers: [{ key: 'finance_reviewers', label: 'مراجعو المالية' }],
-    backTo: '/settings/apps/finance?tab=sections#approvals',
+    backTo: '/settings/apps/finance?tab=compliance#approvals',
     save: async () => process,
     refresh: async () => process,
   },

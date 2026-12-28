@@ -130,6 +130,7 @@ const DELIVERY_REFUSALS: Record<string, string> = {
   delivery_off: 'off',
   order_locked: 'locked',
   nothing_to_deliver: 'nothingToDeliver',
+  credit_limit_hold: 'creditLimitHold',
 }
 
 /** The locale key of a refused delivery in its own words (a state, a mode, a lock, goods already delivered, a right); null for any other refusal. */

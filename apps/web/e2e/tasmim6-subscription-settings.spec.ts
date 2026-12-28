@@ -18,6 +18,7 @@ test('a saved card shows masked beside the auto-renew control and never prints i
  // The page reads the subscription during the server render, which a browser route cannot answer: load another page first, then reach /subscription through the shell link so the browser makes the read.
  await open(page,'/subscription/branches')
  await page.route('**/api/commercial/v1/subscription', route => route.fulfill({ json: { ...subscription, auto_renew: { enabled: true, consent_at: '2026-10-01T08:00:00.000Z', payment_method: savedCard } } }))
+ await page.route('**/api/commercial/v1/payment-methods', route => route.fulfill({ json: { items: [savedCard], total: 1 } }))
  await page.getByTestId('context-link-settings-billing').click()
  const panel=page.getByTestId('payment-method')
  await expect(panel.locator('[data-slot="card-number"]')).toHaveText('•••• 4242'); await expect(panel.locator('[data-slot="card-expiry"]')).toHaveText('03/30')

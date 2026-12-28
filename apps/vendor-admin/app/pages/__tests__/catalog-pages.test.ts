@@ -6,9 +6,10 @@ import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/ut
 import { mountPage, type Captured } from '../../__tests__/pageHarness'
 import { actionBlockedReason, isEditable, lifecycleBadge, limitLabel } from '../../utils/vendorCommercial'
 import { catalogDiff, parseFeature } from '../../utils/catalogDiff'
-import { catalogLabel, tierLabel } from '../../utils/catalogLabels'
-import { bundlesWithApp, plansUsingBundles } from '../../utils/vendorCatalog'
-import { currentCatalogVersion } from '../../utils/vendorCatalogVersions'
+import { catalogLabel, notSellableLabel, tierLabel } from '../../utils/catalogLabels'
+import { bundlesWithApp, catalogReturn, catalogTabOf, plansUsingBundles } from '../../utils/vendorCatalog'
+import { currentCatalogVersion, legacyDraft, sellableTiers } from '../../utils/vendorCatalogVersions'
+import { elapsedSince } from '../../utils/vendorHealth'
 import { formatBusinessDate } from '../../utils/vendorTime'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -141,8 +142,8 @@ describe('VendorAppPricingEditor: inline pricing and capability gating', () => {
 const mounted: { stop: () => void }[] = []
 afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
-async function appPage(options: { hydrated?: boolean, reducedMotion?: boolean } = {}) {
-  const params = Vue.reactive({ app: 'pmo' })
+async function appPage(options: { hydrated?: boolean, reducedMotion?: boolean, app?: string, can?: (capability: string) => boolean } = {}) {
+  const params = Vue.reactive({ app: options.app ?? 'pmo' })
   const api = {
     releases: vi.fn(async () => fixtures.releases),
     listBundles: vi.fn(async () => ({ items: fixtures.bundles.items, total: fixtures.bundles.total })),
@@ -156,6 +157,7 @@ async function appPage(options: { hydrated?: boolean, reducedMotion?: boolean } 
     useRoute: () => ({ params, fullPath: `/catalog/apps/${params.app}`, query: {} }),
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useVendorCommercial: () => api,
+    useVendorContext: () => ({ can: options.can ?? (() => true) }),
     useVendorCatalogVersions: () => ({ load: async () => ({ data: Vue.ref(fixtures.catalogVersions.items), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }) }),
     refreshNuxtData,
     createError: (error: unknown) => error,
@@ -278,5 +280,34 @@ describe('/catalog/apps/[app]: the inline pricing editor, mounted', () => {
     expect(editorOf(await paint(page))).toBeDefined()
     expect(refreshNuxtData).toHaveBeenCalledTimes(1)
     expect(page.state.refreshUsage).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('creating an add-on needs vendor.catalog.manage', () => {
+  const withoutCatalog = (capability: string) => capability !== 'vendor.catalog.manage'
+
+  it('offers the settings link of an application with no add-on only to who may manage the catalog', async () => {
+    const settings = async (can?: (capability: string) => boolean) =>
+      (await paint((await appPage({ app: 'meetings', can })).page)).filter(node => node.props['data-testid'] === 'catalog-app-settings')
+    expect(await settings()).toHaveLength(1)
+    expect(await settings(withoutCatalog)).toHaveLength(0)
+  })
+
+  it('links a published release to a new add-on only for who may manage the catalog', async () => {
+    const links = async (can: (capability: string) => boolean) => {
+      const page = await mountPage('catalog/releases/[id].vue', {
+        formatBusinessDate, elapsedSince, lifecycleBadge, limitLabel, catalogLabel, notSellableLabel, tierLabel, catalogReturn, catalogTabOf, catalogDiff, parseFeature, legacyDraft, sellableTiers,
+        useI18n: () => ({ t: (key: string) => key, te: () => false, locale: Vue.ref('en') }),
+        useRoute: () => ({ params: { id: 'cat-1' }, query: {} }), createError: (error: unknown) => error,
+        useVendorContext: () => ({ can }), useVendorCommercial: () => ({ releases: async () => fixtures.releases }),
+        useVendorCatalogVersions: () => ({ load: async () => ({ data: Vue.ref(fixtures.catalogVersions.items), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }) }),
+      })
+      mounted.push(page)
+      const captured = await paint(page)
+      expect(captured.some(node => node.props['data-testid'] === 'catalog-next-step')).toBe(true)
+      return captured.filter(node => node.name === 'NuxtLink' && node.props.to === '/addons/new')
+    }
+    expect(await links(() => true)).toHaveLength(1)
+    expect(await links(withoutCatalog)).toHaveLength(0)
   })
 })

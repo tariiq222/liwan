@@ -116,12 +116,12 @@ def dump_template(template):
 
 
 def dump_channel_work(channel):
-    """A channel the caller works on (its templates, forms or automation): id, name, kind and department only.
+    """A channel the caller works on (its conversations, templates, forms, automation or catalog): id, name, kind and department only.
 
     Nothing an administrator sees (provider ids, secrets, health) belongs in this reference list.
     """
     return {
-        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'department': dump_ref(channel.department_id),
+        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'department': dump_ref(channel.department_id) if channel.department_id.has_access('read') else None,
         **dump_channel_provider(channel),
     }
 

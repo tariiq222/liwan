@@ -271,6 +271,9 @@
           }
         },
         "confirm": {
+          "receivedLabel": "Date the request was received",
+          "receivedHint": "Optional. If left empty, today's date is recorded.",
+          "receivedLater": "The date the request was received cannot be after today.",
           "title": "Confirm erasing personal data",
           "description": "What is listed above will be erased for good. The customer no longer shows under their name.",
           "action": "Erase the data for good",
@@ -287,6 +290,9 @@
           "other": "The erase failed and nothing changed. Try again."
         },
         "done": {
+          "receivedOn": "Request received on",
+          "replyDue": "Reply to the customer by",
+          "kept": "What was kept",
           "title": "The customer's personal data was erased",
           "description": "The customer now shows as erased and cannot be erased a second time. The request was logged with its reason."
         },
@@ -341,6 +347,7 @@
         "telephony_shared_calls": "More than one customer has this number, so it is not known whose calls these are."
       },
       "notCoveredKeys": {
+        "records_kept_by_law": "Some records are kept because the law requires keeping them.",
         "chatter_history": "The history of notes and changes on records",
         "free_text_notes": "Free-text notes staff wrote",
         "stored_documents": "Files and documents stored outside the customer record",

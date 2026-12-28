@@ -13,7 +13,7 @@ SETTINGS = '/api/v1/sales/settings'
 PRESETS = f'{SETTINGS}/presets'
 SALES_MANAGER = 'liwan_sales.role_sales_manager'
 INVENTORY_MANAGER = 'liwan_inventory.role_inventory_manager'
-DELIVERY_KEYS = {'delivery_mode', 'goods_invoice_policy_default'}
+DELIVERY_KEYS = {'delivery_mode', 'goods_invoice_policy_default', 'can_manage_delivery'}
 
 
 class InventorySalesCase(QuotationCase):

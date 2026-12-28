@@ -311,6 +311,20 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertEqual((body['total'], [row['id'] for row in body['items']]), (1, [self.channel.id]))
         self.assertNotIn(foreign.id, [row['id'] for row in body['items']])
 
+    def test_catalog_manager_reads_only_work_refs_without_channel_administration(self):
+        self.channel.department_id = self.department
+        user = self._capability_user('inbox_work_catalog_only', 'inbox.catalog.manage')
+        self.login(user)
+        response = self.get('/api/v1/inbox/channels/work')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([row['id'] for row in response.json()['items']], [self.channel.id])
+        self.assertIsNone(response.json()['items'][0]['department'])
+        self.assertTrue(all(set(row) == {'id', 'name', 'kind', 'department'} for row in response.json()['items']))
+        self.assertError(self.get('/api/v1/inbox/channels'), 403, 'forbidden')
+        self.assertError(self.get(f'/api/v1/inbox/channels/{self.channel.id}'), 403, 'forbidden')
+        set_probe_feature(self, key='inbox.catalog', enabled=False)
+        self.assertEqual(self.get('/api/v1/inbox/channels/work').json()['items'], [])
+
     def test_the_work_channel_list_is_a_picker_of_the_work_capabilities_only(self):
         self.channel.department_id = self.department
         self.login(self.templates_only)

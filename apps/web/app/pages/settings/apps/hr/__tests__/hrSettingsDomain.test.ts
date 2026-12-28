@@ -30,7 +30,7 @@ function stubComponent(name: string) {
   })
 }
 
-async function renderHrSettings(options: { visibleParts: string[]; activeTab?: string; hash?: string; me?: TenantIdentity }) {
+async function renderHrSettings(options: { visibleParts: string[]; activeTab?: string; hash?: string; me?: TenantIdentity; capabilities?: string[] }) {
   const settingsPage = settingsPages().find(page => page.id === 'hr')!
   const visibleParts = settingsPage.parts.filter(part => options.visibleParts.includes(part.id))
   const groups = visibleSettingsGroups(settingsPage.groups, visibleParts.map(part => part.id))
@@ -89,7 +89,7 @@ async function renderHrSettings(options: { visibleParts: string[]; activeTab?: s
     useMe: () => ({ me: Vue.ref(options.me ?? null) }),
     hrSettingsTextKeys,
     useHydrated: () => Vue.ref(true),
-    useAccess: () => ({ can: () => true }),
+    useAccess: () => ({ can: (capability: string) => !options.capabilities || options.capabilities.includes(capability) }),
     useSettingsDomain: () => ({
       title: Vue.ref('settings.domains.hr.title'),
       description: Vue.ref('settings.domains.hr.description'),
@@ -160,6 +160,18 @@ async function renderHrSettings(options: { visibleParts: string[]; activeTab?: s
 }
 
 describe('HR settings domain (Domain #8)', () => {
+  it('opens each accounting mapping to the grant its server route accepts', async () => {
+    const canEdit = (html: string, form: string) => html.match(new RegExp(`<div[^>]+data-stub="${form}"[^>]*>`))?.[0].includes('can-edit="true"')
+    const expenses = (capabilities: string[]) => renderHrSettings({ visibleParts: ['expenses'], capabilities })
+    const payroll = (capabilities: string[]) => renderHrSettings({ visibleParts: ['payroll'], capabilities: ['hr.payroll.read', ...capabilities] })
+
+    expect(canEdit(await expenses(['hr.expenses.config']), 'ExpenseFinanceSettingsForm')).toBe(true)
+    expect(canEdit(await expenses(['finance.setup.manage']), 'ExpenseFinanceSettingsForm')).toBe(false)
+    expect(canEdit(await payroll(['hr.payroll.finance.manage']), 'PayrollFinanceSettingsForm')).toBe(true)
+    expect(canEdit(await payroll(['finance.setup.manage']), 'PayrollFinanceSettingsForm')).toBe(true)
+    expect(canEdit(await payroll([]), 'PayrollFinanceSettingsForm')).toBe(false)
+  })
+
   it('declares three calm tabs ending with settings while preserving all eight part definitions', () => {
     const settings = hrManifest.settings!
     expect(settings.domain).toBe('hr')

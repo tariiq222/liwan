@@ -992,6 +992,7 @@
         },
         "active": "Rule is active",
         "replyAction": "Send a reply",
+        "productReplyDropped": "This rule's saved reply is products, and TikTok does not send products. Write a new reply.",
         "department": "Move to a department",
         "assignee": "Assign to an agent",
         "tags": "Add tags",
