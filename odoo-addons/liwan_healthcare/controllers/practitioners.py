@@ -33,8 +33,9 @@ class HealthcarePractitionersController(http.Controller):
     @requires_feature('healthcare.enabled', operation='read')
     @requires_capability(*READ_CAPABILITIES, match='any')
     def list_practitioners(self, **_):
-        filters = parse_filters(request.httprequest.args)
-        return dump_page(PRACTITIONER, [('company_id', '=', request.env.company.id), *filters], _dump)
+        domain = [('company_id', '=', request.env.company.id), *parse_filters(request.httprequest.args)]
+        today = _company_today()
+        return dump_page(PRACTITIONER, domain, lambda practitioner: dump_practitioner(practitioner, today))
 
     @http.route('/api/v1/healthcare/practitioners', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -75,10 +76,13 @@ class HealthcarePractitionersController(http.Controller):
         return _write(get_company_record(PRACTITIONER, practitioner_id), {'active': True})
 
 
-def _dump(practitioner):
+def _company_today():
     # A license is judged on the day of the company, whoever reads it.
-    today = request.env['liwan.entitlement.service']._liwan_company_today(request.env.company)
-    return dump_practitioner(practitioner, today)
+    return request.env['liwan.entitlement.service']._liwan_company_today(request.env.company)
+
+
+def _dump(practitioner):
+    return dump_practitioner(practitioner, _company_today())
 
 
 def _write(practitioner, values):
@@ -102,7 +106,9 @@ def _checked(practitioner, values):
 
 def _require_free_account(user_id):
     """422 for an account outside the people of the company, 409 for one that already has a practitioner there."""
-    if not request.env['liwan.directory']._liwan_people([user_id]):
+    account = request.env['liwan.directory']._liwan_people([user_id])
+    # The directory accepts vendor support for a record that already names it; this is a new pick.
+    if not account or request.env['liwan.access.service']._liwan_is_vendor_support(account):
         raise ApiError(422, 'invalid', 'the account is not one of the people of this company', field='user_id')
     # An archived practitioner still holds its account.
     existing = request.env[PRACTITIONER].with_context(active_test=False).search([

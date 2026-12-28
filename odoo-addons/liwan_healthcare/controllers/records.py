@@ -28,7 +28,11 @@ READ_CAPABILITIES = (
 
 
 def get_company_record(model, rec_id):
-    """The record (archived ones included) of the current company; another company's and a missing id are both not found."""
+    """The record the caller's record rules show, archived ones included; a hidden and a missing id are both not found.
+
+    Only the model's own record rule on the current company keeps out the records of the other companies the caller works in:
+    a model without one does not go through here.
+    """
     # Before the lookup, which finds nothing for a caller who holds no capability in this company.
     request.env['liwan.access.service']._liwan_require_healthcare_reader()
     return get_visible_record(model, rec_id)

@@ -112,8 +112,9 @@ class TestHealthcarePractitioners(HealthcareRouteCase):
         inactive.active = False
         portal = self._account('hc_pr_portal', 'Portal', groups='base.group_portal')
         elsewhere = self._account('hc_pr_elsewhere', 'Elsewhere', company=self.branch)
+        support = self._account('hc_pr_support', 'Support', groups='liwan_core.group_vendor_support')
         visitor = self._practitioner(name='Visitor')
-        for user_id in (inactive.id, portal.id, elsewhere.id, MISSING_ID, 0, True, 'x', [self.account.id]):
+        for user_id in (inactive.id, portal.id, elsewhere.id, support.id, MISSING_ID, 0, True, 'x', [self.account.id]):
             with self.subTest(user_id=user_id):
                 for method, url in (('POST', PRACTITIONERS), ('PATCH', self._url(visitor.id))):
                     payload = {'kind': 'nurse', 'user_id': user_id, 'name': None}
@@ -182,15 +183,31 @@ class TestHealthcarePractitioners(HealthcareRouteCase):
     def test_an_account_that_left_the_company_stays_on_its_practitioner(self):
         practitioner = self._practitioner(user_id=self.account.id)
         self.account.write({'company_ids': [(6, 0, self.branch.ids)], 'company_id': self.branch.id})
-        response = self.api('PATCH', self._url(practitioner.id), json={'user_id': self.account.id, 'kind': 'nurse'})
-        self.assertEqual((response.status_code, response.json().get('kind')), (200, 'nurse'), response.text)
+        senior = self._practitioner(name='Senior')
+        for field, value in (('kind', 'nurse'), ('specialty_id', self.specialty.id), ('supervisor_id', senior.id)):
+            for account in ({}, {'user_id': self.account.id}):
+                with self.subTest(field=field, account=account):
+                    practitioner.write({'kind': 'therapist', 'specialty_id': False, 'supervisor_id': False})
+                    response = self.api('PATCH', self._url(practitioner.id), json={**account, field: value})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(practitioner.read([field], load='')[0][field], value)
+        self.assertEqual(self._stored(practitioner.id), (self.account, False))
 
-    def test_an_access_administrator_who_manages_reads_accounts_homed_in_another_company(self):
-        """The holder of ``access.users.read`` sees only the users homed in the working company."""
+    def _sign_in_access_reader(self):
+        """A manager who also holds ``access.users.read`` sees only the users homed in the working company; the account is a
+        member of it, homed in the branch."""
         self.account.write({'company_ids': [(4, self.branch.id)], 'company_id': self.branch.id})
+        self._sign_in(self._member('hc_pr_both', self.manager_role | self.env.ref('liwan_core.role_system_admin')))
+
+    def test_an_access_reader_does_not_pick_an_account_homed_in_another_company(self):
+        self._sign_in_access_reader()
+        # Follows what the people directory shows a holder of ``access.users.read``, and changes when the directory does.
+        self._assert_refused(
+            self.api('POST', PRACTITIONERS, json={'kind': 'nurse', 'user_id': self.account.id}), 422, 'invalid', 'user_id')
+
+    def test_an_access_reader_lists_an_account_homed_in_another_company(self):
         self._practitioner(user_id=self.account.id)
-        both = self._member('hc_pr_both', self.manager_role | self.env.ref('liwan_core.role_system_admin'))
-        self._sign_in(both)
+        self._sign_in_access_reader()
         for query in ('', '?q=account'):
             # The requests of a test share its cache, where the name would be found without a read.
             self.env.invalidate_all()
@@ -238,6 +255,13 @@ class TestHealthcarePractitioners(HealthcareRouteCase):
             with self.subTest(query=query):
                 self._assert_refused(self.api('GET', f'{PRACTITIONERS}?{query}'), 422, 'invalid', field)
 
+    def test_a_search_by_account_name_stays_in_the_company(self):
+        elsewhere = self._account('hc_pr_elsewhere', 'Elsewhere', company=self.branch)
+        self._practitioner(self.branch, user_id=elsewhere.id)
+        self.assertEqual(self._listed('?q=elsewhere'), ([], 0))
+        self._sign_in(self.branch_manager, self.branch)
+        self.assertEqual(self._listed('?q=elsewhere'), (['Elsewhere'], 1))
+
     def test_a_practitioner_of_another_company_is_not_found(self):
         """The manager also works in the branch, whose own manager holds nothing in the parent."""
         own, foreign = self._practitioner(name='Own'), self._practitioner(self.branch, name='Elsewhere')
@@ -266,6 +290,16 @@ class TestHealthcarePractitioners(HealthcareRouteCase):
             for method, url, payload in refused:
                 with self.subTest(user=user.login, method=method, url=url):
                     self._assert_refused(self.api(method, url, json=payload), 403, 'forbidden')
+        self.assertEqual(self.env[MODEL].search([]), practitioner)
+        self.assertEqual((practitioner.active, practitioner.license_number), (True, False))
+
+    def test_a_closed_feature_refuses_the_manager(self):
+        practitioner = self._practitioner(name='Visitor')
+        set_probe_feature(self, key=FEATURE, enabled=False)
+        collection = (('GET', PRACTITIONERS, None), ('POST', PRACTITIONERS, {'name': 'New', 'kind': 'nurse'}))
+        for method, url, payload in (*collection, *self._requests(practitioner.id)):
+            with self.subTest(method=method, url=url):
+                self._assert_refused(self.api(method, url, json=payload), 403, 'feature_not_included')
         self.assertEqual(self.env[MODEL].search([]), practitioner)
         self.assertEqual((practitioner.active, practitioner.license_number), (True, False))
 
