@@ -17,6 +17,7 @@ import {
   SubscriptionListQuerySchema,
   SubscriptionLogRowSchema,
   SubscriptionReasonBodySchema,
+  SubscriptionRefundSchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
@@ -208,6 +209,14 @@ describe('session bodies', () => {
 })
 
 describe('the session record', () => {
+  it('accepts a refund awaiting execution verification without granting permission', () => {
+    const held = { allowed: false, reason: 'founding_execution_held' }
+    expect(SubscriptionRefundSchema.parse(held)).toEqual(held)
+    expect(SubscriptionRefundSchema.safeParse({ ...held, allowed: true }).success).toBe(false)
+    expect(SubscriptionRefundSchema.safeParse({ ...held, disbursement: true }).success).toBe(false)
+    expect(SubscriptionRefundSchema.safeParse({ ...held, reason: 'unknown_hold' }).success).toBe(false)
+  })
+
   it('a charge carries no kind and the record carries the server\'s day', () => {
     expect(Object.keys(SubscriptionChargeSchema.shape)).not.toContain('kind')
     expect(Object.keys(SubscriptionSchema.shape)).toContain('today')
