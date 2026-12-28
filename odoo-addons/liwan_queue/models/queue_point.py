@@ -20,6 +20,8 @@ class LiwanQueuePoint(models.Model):
     label = fields.Char(required=True)
     queue_ids = fields.Many2many('liwan.queue.queue', string='Services', check_company=True)
     operator_id = fields.Many2one('res.users', ondelete='set null', copy=False)
+    # Related, so read as superuser: whoever reads the point reads the name, also of an operator homed elsewhere.
+    operator_name = fields.Char(related='operator_id.name', string='Operator (name)')
     opened_at = fields.Datetime(copy=False)
     active = fields.Boolean(default=True)
 

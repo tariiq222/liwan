@@ -2,7 +2,8 @@
 from datetime import timedelta
 
 from odoo import fields
-from odoo.tests import tagged
+from odoo.fields import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import SERVICE_REF_KEYS, LiwanQueueRouteCase
 from .fake_consumer import FakeConsumer
@@ -62,6 +63,26 @@ class TestQueueBoardRoutes(LiwanQueueRouteCase):
         set_probe_feature(self, 'queue.enabled', enabled=False)
         self.sign_in(self.agent)
         self.send('GET', 'board', status=403)
+
+    def test_an_agent_outside_the_companies_of_the_reader_is_still_named(self):
+        former = new_test_user(
+            self.env, login='queue_former_agent', name='Former Agent', groups='liwan_core.group_employee',
+            company_id=self.other_company.id, company_ids=[Command.set(self.other_company.ids)],
+        )
+        ticket = self.issue()
+        step = self.call(ticket)
+        with self.service._liwan_writing():
+            step.write({'called_by_id': former.id})
+        self.point_1.operator_id = former
+        # ``access.users.read`` narrows the users its holder reads to those of the working company.
+        self.sign_in(self.user_with('queue.board.read', 'access.users.read', 'access.roles.read'))
+        named = {'id': former.id, 'name': 'Former Agent'}
+        point = next(row for row in self._board()['points'] if row['id'] == self.point_1.id)
+        self.assertEqual((point['operator'], point['current']['steps'][-1]['called_by']), (named, named))
+        self.assertEqual(self.send('GET', f'tickets/{ticket.id}')['steps'][-1]['called_by'], named)
+        self.assertEqual(self.send('GET', 'tickets')['items'][0]['steps'][-1]['called_by'], named)
+        points = self.send('GET', 'points')['items']
+        self.assertEqual(next(row for row in points if row['id'] == self.point_1.id)['operator'], named)
 
     def test_board_counts_waiting_and_longest_wait_and_names_my_point(self):
         with self.at(fields.Datetime.now() - timedelta(minutes=10)):

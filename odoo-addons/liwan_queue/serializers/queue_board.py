@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.addons.liwan_api.serializers.common import iso, ref
+from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_queue.serializers.queue_config import dump_operator
 from odoo.addons.liwan_queue.serializers.queue_ticket import (
     dump_service_ref,
     dump_ticket,
@@ -37,7 +38,7 @@ def _dump_point(row, capabilities):
         'id': point.id,
         'label': point.label,
         'queue_ids': point.queue_ids.ids,
-        'operator': ref(point.operator_id),
+        'operator': dump_operator(point),
         'opened_at': iso(point.opened_at),
         'current': dump_ticket(current, capabilities) if current else None,
     }

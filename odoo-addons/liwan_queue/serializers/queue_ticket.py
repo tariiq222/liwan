@@ -2,7 +2,7 @@
 import re
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
-from odoo.addons.liwan_api.serializers.common import iso, ref
+from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_queue.models.queue_transitions import ACTION_STATES
 from odoo.addons.liwan_queue.serializers.payload import reject_unknown, require_fields
 
@@ -40,7 +40,8 @@ def dump_step(step):
         'sent_back': step.sent_back,
         'called_at': iso(step.called_at),
         'call_count': step.call_count,
-        'called_by': ref(step.called_by_id),
+        # The name through the step: the reader may not read a user who has left their companies.
+        'called_by': {'id': step.called_by_id.id, 'name': step.called_by_name} if step.called_by_id else None,
         'point': {'id': point.id, 'label': point.label} if point else None,
         'destination': dump_destination(step),
         'started_at': iso(step.started_at),

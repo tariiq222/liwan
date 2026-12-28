@@ -143,7 +143,7 @@ class TestQueueReports(LiwanQueueRouteCase):
         with self.service._liwan_writing():
             step.write({'called_by_id': former.id})
         # ``access.users.read`` narrows the users its holder reads to those of the working company.
-        self.sign_in(self.user_with('queue.reports.read', 'access.users.read'))
+        self.sign_in(self.user_with('queue.reports.read', 'access.users.read', 'access.roles.read'))
         rows = self._report()['by_agent']
         self.assertEqual([(row['id'], row['name_ar']) for row in rows], [(former.id, 'Former Agent')])
 

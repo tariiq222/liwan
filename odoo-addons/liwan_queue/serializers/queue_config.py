@@ -2,7 +2,7 @@
 import re
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
-from odoo.addons.liwan_api.serializers.common import iso, ref
+from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_queue.models.queue_hours import HOURS_RANGES
 from odoo.addons.liwan_queue.models.queue_queue import PREFIX_PATTERN
 from odoo.addons.liwan_queue.models.queue_settings import INTEGER_RANGES
@@ -54,6 +54,11 @@ def dump_service(queue):
     }
 
 
+def dump_operator(point):
+    """``{id, name}`` of who operates POINT, or None; the name comes through the point, as the reader may not read them."""
+    return {'id': point.operator_id.id, 'name': point.operator_name} if point.operator_id else None
+
+
 def dump_point(point):
     return {
         'id': point.id,
@@ -61,7 +66,7 @@ def dump_point(point):
         # An archived service stays linked, so a save of what was read does not drop it.
         'queue_ids': point.with_context(active_test=False).queue_ids.ids,
         'active': point.active,
-        'operator': ref(point.operator_id),
+        'operator': dump_operator(point),
         'opened_at': iso(point.opened_at),
     }
 
