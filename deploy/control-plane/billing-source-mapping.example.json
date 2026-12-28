@@ -1,10 +1,25 @@
 {
   "version": 1,
   "base": { "users": 3, "storage_mb": 10240, "extra_branches": 0 },
-  "platform_limits": { "projects.max_projects": null },
+  "platform_limits": {
+    "ai.messages.monthly": 500,
+    "ai.tokens.monthly": 2500000,
+    "ai.assist.monthly": 100,
+    "ai.tool_calls.per_run": 8,
+    "ai.output_tokens.per_run": 2000
+  },
   "products": {
     "APP-CRM": { "kind": "app", "app": "crm" },
+    "APP-INBOX": { "kind": "app", "app": "inbox" },
+    "APP-PROJECTS": { "kind": "app", "app": "projects" },
     "APP-PEOPLE": { "kind": "app", "app": "people" },
+    "APP-FINANCE": { "kind": "app", "app": "finance" },
+    "APP-APPOINTMENTS": { "kind": "app", "app": "appointments" },
+    "APP-SALES": { "kind": "app", "app": "sales" },
+    "APP-HELPDESK": { "kind": "app", "app": "helpdesk" },
+    "APP-TELEPHONY": { "kind": "app", "app": "telephony" },
+    "APP-INVENTORY": { "kind": "app", "app": "inventory" },
+    "APP-SUBSCRIPTIONS": { "kind": "app", "app": "subscriptions" },
     "SETUP-FEE": { "kind": "ignored" },
     "USERS-EXTRA": { "kind": "users", "per_unit": 1 },
     "BRANCH-EXTRA": { "kind": "branches", "per_unit": 1 },
