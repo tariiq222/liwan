@@ -1,9 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Which restored copies this host has, whose they are and what they came from. Nothing is changed and no lock is taken.
 
-A copy outlives its tenant when the workspace is deleted after a finished ``prepare``: the deletion does not know the copy, and the
-registry then marks the tenant retired or no longer binds it. The state file still names the tenant and its database, which is
-how such an orphan is shown here and found by ``discard``.
+A copy may remain after its tenant is retired, unbound from this host or bound to another database. The state file still names
+the tenant and its original database, which is how such an orphan is shown here and found by ``discard``. An unbound or rebound
+tenant may still be served elsewhere; only the retired state describes deletion or deletion in progress.
 """
 from __future__ import annotations
 
@@ -160,7 +160,7 @@ def _unproven(digest: str) -> dict[str, object]:
 
 
 def _entry(**facts: object) -> dict[str, object]:
-    """One copy as ``status`` prints it: a fact nobody knows is null. ``orphan`` is a copy whose tenant is gone."""
+    """One copy as ``status`` prints it: unknown facts are null; an orphan's tenant no longer uses this database here."""
     unknown = ('tenant', 'tenant_state', 'database', 'copy', 'source_backup', 'captured_at', 'started_at', 'ready_at', 'age_seconds',
                'upgrade_required', 'upgrade', 'upgraded', 'parts')
     return {**dict.fromkeys(unknown), 'orphan': False, **facts}
