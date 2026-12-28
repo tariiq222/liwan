@@ -110,9 +110,9 @@ class SaleOrder(models.Model):
         return {**super()._liwan_staff_extras(user), 'invoicing': self._liwan_invoicing(user)}
 
     def _liwan_actions(self, user):
-        """The state table of Sales, with one rule added: an order with a posted invoice is not cancelled (the invoice is
-        credited in finance first), and an order with a draft invoice is cancelled only by someone who may cancel that
-        invoice, which stock does with the order: it needs ``finance.invoices.manage`` and Finance in the plan for writing."""
+        """The state table of Sales, with one rule added: an order with a posted invoice is not cancelled (it is credited in
+        finance first), and one with a draft invoice only by someone who may cancel that invoice, as stock does with the
+        order (``finance.invoices.manage``, Finance writable); a draft in a closed parent journal is refused by the route."""
         actions = super()._liwan_actions(user)
         if actions['cancel'] and self.state == CONFIRMED:
             live = self.invoice_ids.filtered(lambda move: move.state != 'cancel')
@@ -125,11 +125,8 @@ class SaleOrder(models.Model):
         return actions
 
     def _prepare_invoice(self):
-        """The invoice of a staff order made through Sales carries its company's own sales journal, as a finance invoice
-        does: stock's own pick may match a parent company's journal that a branch cannot read."""
+        """A parent's journal named by a quotation template gives way to the branch's own (``_search_default_journal``)."""
         values = super()._prepare_invoice()
-        if self.env.context.get('liwan_sales_invoice') and 'journal_id' not in values:
-            journal = self.env['account.journal'].search([('company_id', '=', self.company_id.id), ('type', '=', 'sale')], limit=1)
-            if journal:
-                values['journal_id'] = journal.id
+        if 'journal_id' in values and not self.env['account.journal']._liwan_is_own(self.company_id, values['journal_id']):
+            del values['journal_id']
         return values

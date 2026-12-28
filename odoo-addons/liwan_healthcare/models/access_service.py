@@ -54,9 +54,16 @@ class LiwanHealthcareAccessService(models.AbstractModel):
     @api.model
     def _liwan_branch_strict_definitions(self):
         # Clinical keys share the healthcare. prefix, so the general scope leaves them to the records scope, as HR leaves
-        # payroll to its own: the general switch alone still lets a branch inherit them, and both switches close everything.
+        # payroll to its own: once the records scope is opened, the general switch alone still lets a branch inherit them,
+        # and both switches close everything.
         return {**super()._liwan_branch_strict_definitions(),
                 'healthcare': ('healthcare.', CLINICAL_PREFIXES), 'healthcare_records': (CLINICAL_PREFIXES, ())}
+
+    @api.model
+    def _liwan_branch_strict_default_scopes(self):
+        # An inheritance rule or preset is written by an access administrator, who holds no healthcare key: clinical content
+        # stays out of the branches until a holder of the settings capability opens it.
+        return super()._liwan_branch_strict_default_scopes() | {'healthcare_records'}
 
     @api.model
     def _liwan_branch_strict_capabilities(self):

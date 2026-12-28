@@ -113,34 +113,113 @@ class TestHealthcareAccessComposition(TransactionCase):
 class TestHealthcareBranchStrictness(HealthcareBranchFixture, TransactionCase):
     """The two stricter branch scopes: clinical content has its own switch beside the rest of the application."""
 
-    def _branch_keys(self):
-        return healthcare_keys(self.service._liwan_capability_keys(self.clinician, company=self.branch))
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.prescriber_role = cls.env.ref('liwan_healthcare.role_healthcare_prescriber')
+        cls.prescriber = cls._member('hc_strict_prescriber', cls.prescriber_role)
 
-    def test_without_a_switch_the_branch_inherits_both_roles(self):
-        self.assertEqual(self._branch_keys(), ROLES['healthcare_prescriber'] | ROLES['healthcare_manager'])
+    def _branch_keys(self, user=None):
+        return healthcare_keys(self.service._liwan_capability_keys(user or self.clinician, company=self.branch))
 
-    def test_the_records_switch_keeps_all_clinical_content_out_prescriptions_included(self):
-        self.assertIn('healthcare.prescriptions.sign', self._branch_keys())
-        self.service._liwan_set_branch_strict('healthcare_records', True)
-        after = self._branch_keys()
-        self.assertNotIn('healthcare.prescriptions.sign', after)
-        self.assertEqual(after, {
+    def _open_records(self):
+        manager = self._service(self.manager).with_context(allowed_company_ids=self.parent.ids)
+        manager._liwan_set_branch_strict('healthcare_records', False)
+
+    def _set_policy(self, mode, changes):
+        admin = self._service(self.admin)
+        return admin._liwan_update_branch_policy(admin._liwan_branch_policy()['version'], mode, changes)
+
+    def _effective_keys(self, user):
+        """What USER may really do in the branch from a session of the parent, whose policy decides."""
+        service = self._service(user)
+        return healthcare_keys(service._liwan_effective_capability_keys(service.env.user, self.branch))
+
+    def test_without_a_choice_the_branch_inherits_both_roles_but_no_clinical_content(self):
+        self.assertEqual(self._branch_keys(), {
             'healthcare.patients.read', 'healthcare.encounters.manage', 'healthcare.settings.manage', 'healthcare.audit.read',
         })
 
+    def test_the_central_preset_and_a_written_rule_inherit_no_clinical_content(self):
+        kept = {'healthcare.patients.read', 'healthcare.encounters.manage'}
+        admin = self._service(self.admin)
+        policies = {
+            'preset': lambda: admin._liwan_apply_branch_preset(admin._liwan_branch_policy_version(), 'central_branches'),
+            'written rule': lambda: self._set_policy('inherited', [
+                {'id': self.branch.id, 'inherit': True, 'role_ids': self.prescriber_role.ids},
+            ]),
+        }
+        for label, apply in policies.items():
+            with self.subTest(label):
+                policy = apply()
+                self.assertEqual(policy['mode'], 'inherited')
+                self.assertIn(self.prescriber_role.id, policy['branches'][0]['role_ids'])
+                self.assertIn('healthcare_records', policy['strict_scopes'])
+                self.assertEqual(self._branch_keys(self.prescriber), kept)
+                self.assertEqual(self._effective_keys(self.prescriber), kept)
+
+    def test_the_records_switch_opens_and_closes_all_clinical_content_prescriptions_included(self):
+        closed = self._branch_keys()
+        self._open_records()
+        opened = self._branch_keys()
+        self.assertEqual(opened, ROLES['healthcare_prescriber'] | ROLES['healthcare_manager'])
+        self.assertIn('healthcare.prescriptions.sign', opened)
+        self.service._liwan_set_branch_strict('healthcare_records', True)
+        self.assertEqual(self._branch_keys(), closed)
+
     def test_the_application_switch_leaves_the_clinical_content_to_its_own(self):
+        self._open_records()
         before = self._branch_keys()
         self.service._liwan_set_branch_strict('healthcare', True)
         self.assertEqual(self._branch_keys(), {key for key in before if key.startswith(CLINICAL_PREFIXES)})
 
     def test_both_switches_keep_everything_out(self):
         self.service._liwan_set_branch_strict('healthcare', True)
-        self.service._liwan_set_branch_strict('healthcare_records', True)
         self.assertEqual(self._branch_keys(), set())
 
-    def test_an_administrator_without_the_settings_capability_changes_neither(self):
-        service = self._service(self.admin)
-        for scope in ('healthcare', 'healthcare_records'):
-            with self.subTest(scope), self.assertRaises(AccessError):
-                service._liwan_set_branch_strict(scope, True)
-        self.assertEqual(self._branch_keys(), ROLES['healthcare_prescriber'] | ROLES['healthcare_manager'])
+    def test_nobody_without_the_settings_capability_in_the_company_changes_either(self):
+        access_role = self.env['liwan.access.role'].create({
+            'key': 'hc_access_administrator', 'type': 'built_in', 'name_ar': 'مسؤول الصلاحيات فقط',
+            'permission_ids': self.env['liwan.access.permission'].search([
+                ('key', 'in', ['access.users.read', 'access.users.assign_roles', 'access.roles.read']),
+            ]).ids,
+        })
+        users = {
+            'system administrator': self.admin,
+            'access administrator': self._member('hc_access_administrator', access_role),
+            'manager of the branch only': self._member(
+                'hc_branch_only_manager', self.env.ref('liwan_healthcare.role_healthcare_manager'), granted_in=self.branch),
+        }
+        before = self._branch_keys()
+        for label, user in users.items():
+            for scope in ('healthcare', 'healthcare_records'):
+                for enabled in (True, False):
+                    with self.subTest(label, scope=scope, enabled=enabled), self.assertRaises(AccessError):
+                        self._service(user)._liwan_set_branch_strict(scope, enabled)
+        self.assertFalse(self.env['liwan.access.branch.strict'].search([('scope', 'in', ['healthcare', 'healthcare_records'])]))
+        self.assertEqual(self._branch_keys(), before)
+
+    def test_a_role_assigned_in_the_branch_keeps_its_clinical_content_there(self):
+        assigned = self._member('hc_branch_prescriber', self.prescriber_role, granted_in=self.branch)
+        self.assertEqual(self._effective_keys(assigned), ROLES['healthcare_prescriber'])
+
+    def test_the_other_modes_ignore_the_switch(self):
+        """They inherit nothing: the parent's prescriber has no key in the branch, the branch's own follows the mode alone."""
+        assigned = self._member('hc_branch_prescriber', self.prescriber_role, granted_in=self.branch)
+        expected = {'delegated': ROLES['healthcare_prescriber'], 'isolated': set()}
+
+        def check(records):
+            for mode, keys in expected.items():
+                with self.subTest(records=records, mode=mode):
+                    self._set_policy(mode, [])
+                    self.assertEqual(self._effective_keys(assigned), keys)
+                    self.assertEqual(self._effective_keys(self.prescriber), set())
+                    own_session = self._service(assigned).with_context(allowed_company_ids=self.branch.ids)
+                    self.assertEqual(
+                        healthcare_keys(own_session._liwan_capability_keys(assigned, company=self.branch)),
+                        ROLES['healthcare_prescriber'],
+                    )
+
+        check('strict by default')
+        self._open_records()
+        check('opened')

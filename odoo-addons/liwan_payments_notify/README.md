@@ -1,7 +1,8 @@
 # liwan_payments_notify
 
 Bridge (rank 5, `auto_install` on the shared services `liwan_payments` and `liwan_notify`). It mails a customer an invoice
-or a credit note, by itself only the invoice issued for an online payment and the credit note of its refund, and defines no model, route, capability or
+or a credit note, by itself only the invoice issued for an online payment, the credit note of its refund and the one of what nobody
+paid of a cancelled order, and defines no model, route, capability or
 setting.
 
 ## The shared entry
@@ -17,8 +18,8 @@ It fills the mail hooks `liwan_payments` declares in `models/account_move.py`, w
   or another address: Finance, when a contact leaves its customer and when the email of a partner changes. A mail that has not left and would go to an address the document no longer
   has is cancelled, and the document counts as not sent again. Letter case, a display name and surrounding spaces do not
   make another address (`same_mail_address` of `liwan_notify`). The cron is woken and mails the invoice of an online
-  payment to the new address, inside the two-day window below; the credit note of a refund goes there with the finishing cron of
-  `liwan_payments`, which is woken too. Another document is sent again by whoever sent it.
+  payment to the new address, inside the two-day window below; the credit note of a refund or unpaid part goes there with the finishing
+  cron of `liwan_payments`, which is woken too. Another document is sent again by whoever sent it.
 
 Every caller shares one kind of mail, `payments.invoice`. A resend is refused while a mail waits, and queues one more row
 otherwise; the sent flag stays. A mail that failed for good keeps the flag too, so nothing mails that address again by itself.
@@ -27,7 +28,7 @@ otherwise; the sent flag stays. A mail that failed for good keeps the flag too, 
 
 - `payment.transaction._send_invoice` is overridden without `super()`. Every stock path ends there: the post-processing
   of a payment, which wakes stock's cron, and that cron, `_cron_send_invoice`.
-- The hourly cron of `liwan_payments` mails the credit note of each refund, and what stock's cron left (below).
+- The hourly cron of `liwan_payments` mails the credit note of each refund and of each unpaid part, and what stock's cron left (below).
 - Only the invoices of a transaction of a confirmed order are mailed by `_send_invoice`, whoever calls. The payment of a statement, of a
   subscription or of an invoice link carries invoices too, and none of them is mailed here.
 - An invoice staff issued earlier is mailed too, once, when the online payment carries it. That holds for a staff

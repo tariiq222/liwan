@@ -35,7 +35,7 @@ SCRIPT_ERRORS = frozenset({
 BRANCH_LIMIT = 'branches.extra_limit'
 TRIAL_POLICY_KEYS = ('trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest')
 EXCESS_LIMITS = frozenset({'users.limit', 'storage.limit_mb', BRANCH_LIMIT})
-OPTIONAL_OBSERVATION_KEYS = frozenset({'post_trial_supported', 'excess_supported', 'excess_settled', 'excess', 'storage_bytes', 'over_limit_storage_bytes', *TRIAL_POLICY_KEYS})
+OPTIONAL_OBSERVATION_KEYS = frozenset({'suspension_reason', 'post_trial_supported', 'excess_supported', 'excess_settled', 'excess', 'storage_bytes', 'over_limit_storage_bytes', *TRIAL_POLICY_KEYS})
 BRANCH_ITEM_KEYS = frozenset({'branch_id', 'state', 'odoo_company_id', 'active', 'parent_is_root'})
 
 
@@ -256,7 +256,7 @@ def collect(profile):
         owner = item['module']
         gates[key] = sorted(k for k, other in definitions.items()
                             if other['type'] == 'boolean' and other['module'] == owner and owner != 'liwan_platform')
-    result = {'database': env.cr.dbname, 'root_company_id': root.id, 'status': profile.status, 'commercial_revision_id': profile.commercial_revision_id or None,
+    result = {'database': env.cr.dbname, 'root_company_id': root.id, 'status': profile.status, 'suspension_reason': getattr(profile, 'suspension_reason', None) or None, 'commercial_revision_id': profile.commercial_revision_id or None,
             'commercial_digest': profile.commercial_digest or None,
             'commercial_applied_at': str(profile.commercial_applied_at) if profile.commercial_applied_at else None,
             'commercial_valid_until': str(profile.commercial_valid_until) if getattr(profile, 'commercial_valid_until', None) else None,
@@ -488,6 +488,10 @@ def validate_observation(value):
     if (type(value['root_company_id']) is not int or value['root_company_id'] < 1
             or value['status'] not in ('active', 'suspended')):
         raise EffectError('observation_invalid')
+    if 'suspension_reason' in value:
+        reason = value['suspension_reason']
+        if reason not in (None, 'vendor', 'non_payment') or (value['status'] == 'active' and reason is not None):
+            raise EffectError('observation_invalid')
     validate_features(value['features'])
     for field in ('commercial_revision_id', 'commercial_digest', 'commercial_applied_at'):
         if value[field] is not None and not isinstance(value[field], str):

@@ -68,7 +68,7 @@ class FinanceApprovalController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     @requires_capability('finance.invoices.read')
     def invoice_approval(self, invoice_id, **_):
-        return _approval(_find_invoice(invoice_id, writable=True), dump_invoice_detail)
+        return _approval(_find_invoice(invoice_id, receipts=False), dump_invoice_detail)
 
     @http.route('/api/v1/finance/invoices/<int:invoice_id>/approval/submit', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

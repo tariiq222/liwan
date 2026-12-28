@@ -10,5 +10,5 @@ export const platformDemoSchema = z.strictObject({
 })
 export type PlatformDemo = z.infer<typeof platformDemoSchema>
 
-export const platformDemoListSchema = platformListSchema(platformDemoSchema)
+export const platformDemoListSchema = platformListSchema(platformDemoSchema).extend({ capacity: z.strictObject({ used: z.int().nonnegative(), limit: z.int().positive().nullable() }) })
 export type PlatformDemoList = z.infer<typeof platformDemoListSchema>

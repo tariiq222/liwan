@@ -46,6 +46,8 @@ def dump_binding(env, kind):
 def _actions(doc, record, result):
     if doc.state != 'draft' or not doc.env['liwan.entitlement.service']._liwan_feature_write('finance.enabled'):
         return
+    if doc._name == 'account.move' and doc._liwan_closed_documents():
+        return
     allowed = result['allowed_actions']
     if not result['frozen']:
         if result['required'] and can_manage(doc):

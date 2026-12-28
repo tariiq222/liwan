@@ -14,7 +14,7 @@ function flagEnabled(value: unknown): boolean {
   return value === true || value === 'true'
 }
 
-const { t } = useI18n()
+const { t, localeProperties } = useI18n()
 const { branding } = useBranding()
 const productName = computed(() => branding.value?.name ?? t('app.productName'))
 const route = useRoute()
@@ -260,7 +260,8 @@ async function verify(payload: { code: string; remember: boolean }) {
           :placeholder="$t('auth.usernamePlaceholder')"
           dir="ltr"
           size="xl"
-          class="w-full text-start"
+          class="w-full"
+          :ui="{ base: localeProperties.dir === 'rtl' ? 'text-end' : 'text-start' }"
           :disabled="pending"
         />
       </UFormField>

@@ -357,7 +357,7 @@ class SaleOrder(models.Model):
                 raise OtherCurrency(message)
             if self.currency_id.compare_amounts(asked, 0.0) > 0:
                 note = invoice._liwan_reversal(asked, credited)
-                note.ref = self.env._("Unpaid part of %s", invoice.name)
+                note.write({'ref': self.env._("Unpaid part of %s", invoice.name), 'liwan_credits_unpaid': True})
                 credited |= note
                 drafts |= note
             if self.currency_id.compare_amounts(given_back, 0.0) > 0:
@@ -370,14 +370,13 @@ class SaleOrder(models.Model):
 
     def _liwan_payment_recordable(self):
         """Whether stock can record a payment of this order: it cannot invoice it when invoicing on payment is on
-        and the company has no sales journal (finance not set up). No pay link is offered then, so the customer's
-        money never lands on an order whose payment fails to be recorded.
+        and the company has no sales journal of its own (finance not set up; a parent's journal never serves a branch). No pay
+        link is offered then, so the customer's money never lands on an order whose payment fails to be recorded.
         """
         self.ensure_one()
         if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return True
-        Journal = self.env['account.journal']
-        return bool(Journal.search_count([*Journal._check_company_domain(self.company_id), ('type', '=', 'sale')], limit=1))
+        return bool(self.env['account.journal'].search_count([('company_id', '=', self.company_id.id), ('type', '=', 'sale')], limit=1))
 
     @api.model
     def _liwan_cron_expire_unpaid(self):

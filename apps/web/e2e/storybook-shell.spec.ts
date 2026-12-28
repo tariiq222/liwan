@@ -228,6 +228,8 @@ test.describe('Tasmim shell (390px)', () => {
         // The search stays as an icon button and the bell stays; the tools the tab bar covers drop out.
         await expect(page.getByTestId('shell-header').locator('.liwan-shell-location')).toHaveText(locale === 'ar' ? 'المشاريع' : 'Projects')
         await expect(page.getByTestId('global-search-trigger')).toBeVisible()
+        // The label is clipped on a phone, and still names the button.
+        await expect(page.getByTestId('global-search-trigger')).toHaveAccessibleName(locale === 'ar' ? 'بحث في ليوان' : 'Search Liwan')
         await expect(page.getByTestId('notification-bell')).toBeVisible()
         await expect(page.getByTestId('chat-tool')).toBeHidden()
         for (const control of await page.getByTestId('shell-header').getByRole('button').all()) {

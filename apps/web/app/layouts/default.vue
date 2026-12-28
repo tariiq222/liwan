@@ -11,7 +11,8 @@ import { appScopeFor } from '@/utils/appScope'
 import { shellDocumentTitle } from '@/utils/documentTitle'
 import { shellBreadcrumb } from '@/composables/nav/breadcrumb'
 import { useCallChipHost } from '@/composables/useCallChipHost'
-import { useShellModel } from '@/composables/useShellModel'
+import { provideShellModel } from '@/composables/useShellModel'
+import { provideApplicationNavigation } from '@/composables/useApplicationNavigation'
 import { useShellNotice } from '@/composables/useShellNotice'
 import { usePageHeaderTitle } from '@liwan/ui/app/composables/usePageHeader'
 import { providePageTrail } from '@liwan/ui/app/composables/usePageTrail'
@@ -19,7 +20,9 @@ import { providePageApp } from '@liwan/ui/app/composables/usePageApp'
 const route = useRoute()
 const { t, te } = useI18n()
 const hydrated = useHydrated()
-const { rail, activeModule, identity } = useShellModel()
+const shell = provideShellModel()
+const { rail, activeModule, identity } = shell
+provideApplicationNavigation(shell)
 const { branding } = useBranding()
 const routeError = useError()
 useCallChipHost()

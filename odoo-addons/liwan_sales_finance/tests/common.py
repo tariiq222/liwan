@@ -33,8 +33,8 @@ class SalesFinanceCase(QuotationCase):
         cls.env['account.chart.template'].try_loading('sa', cls.fin)
         cls.unlink_zatca(cls.fin)
         cls.fin_branch = cls.branch
-        cls.unlink_zatca(cls.fin_branch)
         cls.env['account.journal'].create({'name': 'Branch sales', 'code': 'BRS', 'type': 'sale', 'company_id': cls.fin_branch.id})
+        cls.unlink_zatca(cls.fin_branch)
         cls.vat = cls.env['account.tax'].search([
             ('company_id', '=', cls.fin.id), ('type_tax_use', '=', 'sale'), ('amount_type', '=', 'percent'), ('amount', '=', 15),
         ], limit=1)

@@ -155,7 +155,7 @@ class TestTrialStorage(ExcessCase):
         limit, files = self._files()
         self._set_limit('storage.limit_mb', limit)
         self.assertEqual(self.service._liwan_excess_capabilities(), {'users.limit', 'branches.extra_limit', 'storage.limit_mb'})
-        self.service._liwan_apply_flags(files[-1], {'liwan_over_storage_limit': False})
+        self.service._liwan_write_flags(files[-1], {'liwan_over_storage_limit': False})
         self.assertFalse(self.service._liwan_excess_is_settled())
         self.assertTrue(self.service._liwan_settle_excess())
         self.assertTrue(self.service._liwan_excess_is_settled())

@@ -35,7 +35,6 @@ class TestFinanceCreditLimit(LiwanFinanceCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.branch = cls.env['res.company'].create({'name': 'CL1 Branch', 'parent_id': cls.company.id})
-        cls._unlink_zatca(cls.branch)
         cls.branch_manager = cls._user_with_caps(
             'cl1_branch_mgr', cls.branch,
             ['finance.setup.read', 'finance.setup.manage', 'finance.partners.read', 'finance.partners.manage'],
@@ -70,6 +69,8 @@ class TestFinanceCreditLimit(LiwanFinanceCase):
             'role_id': cls.env.ref('liwan_finance.role_finance_manager').id,
             'company_id': cls.branch.id,
         })
+        # Last: creating a user of the branch links the ZATCA format to its journals again.
+        cls._unlink_zatca(cls.branch)
 
     @classmethod
     def _user_with_caps(cls, login, company, caps, *, companies=None, parent_caps=None):

@@ -1,6 +1,8 @@
 import { parseArgs, type CliCommand } from '../admin-cli/args.js'
-import { recordCliAudit, runAudited } from '../admin-cli/audit.js'
+import { recordCliAudit } from '../admin-cli/audit.js'
+import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { transaction } from '../db.js'
+import { dropDemo, extendDemo } from './operator.js'
 import { endSession, lockAllocation } from './transitions.js'
 
 // The operator's commands for the disposable demos. They write the database only: the shared worker applies an extension and drops
@@ -34,14 +36,14 @@ const demoExtend: CliCommand = async ({ pool, out }, args) => {
   const parsed = parseArgs(args, { positional: ['slug'], options: ['hours'] })
   const slug = slugOf(parsed.positional[0])
   const hours = hoursOf(parsed.options.hours)
-  const until = await runAudited(pool, parsed, { action: 'demo.extended', subject: slug, metadata: { hours } }, handle => transaction(handle, async client => {
-    const extended = await client.query<{ expires_at: Date }>(
-      `UPDATE demo_sessions SET expires_at = expires_at + make_interval(hours => $2), extended_count = extended_count + 1
-       WHERE slug=$1 AND state='active' AND expires_at > now() RETURNING expires_at`, [slug, hours])
-    return extended.rows[0]?.expires_at ?? null
-  }), result => result !== null)
-  if (!until) throw new Error('demo is not active')
-  out(parsed.dryRun ? `dry run: would extend ${slug} to ${until.toISOString()}` : `extended ${slug} to ${until.toISOString()}; the shared worker applies it`)
+  let until: string
+  try {
+    until = (await extendDemo(pool, parsed, { slug, hours })).expires_at!
+  } catch (error) {
+    if (error instanceof CommercialHttpError && ['demo_not_active', 'not_found'].includes(error.code)) throw new Error('demo is not active')
+    throw error
+  }
+  out(parsed.dryRun ? `dry run: would extend ${slug} to ${until}` : `extended ${slug} to ${until}; the shared worker applies it`)
 }
 
 /** `--clear-cooldown` is a flag without a value, which `parseArgs` does not know: it is taken out before the rest is parsed. */
@@ -56,15 +58,13 @@ const demoDrop: CliCommand = async ({ pool, out }, args) => {
   const { clearCooldown, rest } = takeClearCooldown(args)
   const parsed = parseArgs(rest, { positional: ['slug'] })
   const slug = slugOf(parsed.positional[0])
-  const outcome = await runAudited(pool, parsed, { action: 'demo.dropped', subject: slug }, handle => transaction(handle, async client => {
-    const session = (await client.query<{ id: string }>('SELECT id FROM demo_sessions WHERE slug=$1 FOR UPDATE', [slug])).rows[0]
-    if (!session) return 'not_found'
-    if (await endSession(client, session.id, { reason: 'operator', revokeClaim: clearCooldown })) return 'dropped'
-    if (!clearCooldown) return 'already_ended'
-    const cleared = await client.query('UPDATE demo_claims SET revoked_at=now() WHERE session_id=$1 AND revoked_at IS NULL', [session.id])
-    return cleared.rowCount ? 'cooldown_cleared' : 'already_ended'
-  }), result => result === 'dropped' || result === 'cooldown_cleared')
-  if (outcome === 'not_found') throw new Error('demo not found')
+  let outcome: string
+  try {
+    outcome = (await dropDemo(pool, parsed, { slug, clearCooldown })).outcome
+  } catch (error) {
+    if (error instanceof CommercialHttpError && error.code === 'not_found') throw new Error('demo not found')
+    throw error
+  }
   const prefix = parsed.dryRun && outcome !== 'already_ended' ? 'dry run: would be ' : ''
   out(`${prefix}${outcome === 'dropped' ? 'dropped' : outcome === 'cooldown_cleared' ? 'cooldown cleared' : 'already ended'}: ${slug}`)
 }

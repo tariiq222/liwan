@@ -4,7 +4,7 @@ import type { IconTint } from '@liwan/ui/app/types/shell'
 // plain `vitest run`, and this module is unit-tested directly.
 import { canReach, canReachPath, isCustomerCommercialEnabled, mayDecide, SETTINGS_ENTRY_PATH, showsSaasOnlyParts, type AccessIdentity } from '../../utils/accessPolicy'
 import { hasFeature, sectionOpen } from '../../modules/registry'
-import { activeManifests } from '../../modules/manifests'
+import { activeManifests, appManifests } from '../../modules/manifests'
 import { normalizedPath } from '../../utils/routePath'
 import { LAUNCHER_MODULE_ID } from './activeRoute'
 import {
@@ -16,7 +16,7 @@ import {
   type SettingsDomainGroup,
   type SettingsPage,
 } from './settingsSections'
-import type { AppIcon, AppSettingsPart, AppSidebarMenu } from '../../modules/types'
+import type { AppIcon, AppManifest, AppSettingsPart, AppSidebarMenu } from '../../modules/types'
 import { CUSTOMER_COMMERCIAL_CAPABILITIES, isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { SETUP_PATH } from '../setup/setupSteps'
 
@@ -64,14 +64,60 @@ function settingsNavItems(): NavItem[] {
 }
 const FOUNDATION_MODULES: ReadonlySet<string> = new Set(['home', 'settings'])
 
+interface ShellMetadata {
+  owners: Map<string, AppManifest>
+  nav: NavItem[]
+  modules: ShellModuleDefinition[]
+}
+
+const metadataByManifests = new WeakMap<readonly AppManifest[], ShellMetadata | null>()
+
+/** Only static declarations are retained; mutable test overrides keep their live semantics. */
+function immutableMetadata(value: unknown): boolean {
+  return value === null || typeof value !== 'object'
+    || (Object.isFrozen(value) && Object.values(value).every(immutableMetadata))
+}
+
+function copyNavItem(item: NavItem): NavItem {
+  return {
+    ...item,
+    ...(item.anyCapabilities ? { anyCapabilities: [...item.anyCapabilities] } : {}),
+    ...(item.capabilityPaths ? { capabilityPaths: { ...item.capabilityPaths } } : {}),
+  }
+}
+
+function shellMetadata(): ShellMetadata {
+  const manifests = activeManifests()
+  const cached = metadataByManifests.get(manifests)
+  if (cached) return cached
+  // Discovered manifests have a stable lifetime by contract, even without runtime freezing.
+  const reusable = cached === undefined && (manifests === appManifests || manifests.every(manifest =>
+    Object.isFrozen(manifest) && immutableMetadata(manifest.rail) && immutableMetadata(manifest.nav)
+    && immutableMetadata(manifest.settings),
+  ))
+  const owners = new Map<string, AppManifest>()
+  const applications: NavItem[] = []
+  for (const manifest of manifests) {
+    for (const entry of manifest.rail) {
+      // Match find/some: the first manifest declaring an id owns its feature and sidebar.
+      if (!owners.has(entry.id)) owners.set(entry.id, manifest)
+    }
+    for (const item of manifest.nav) {
+      applications.push(copyNavItem({ ...item, group: manifest.defaultRail ?? manifest.id, module: item.module ?? manifest.id }))
+    }
+  }
+  const metadata = {
+    owners,
+    nav: [homeItem, ...applications, ...settingsNavItems(), setupItem].map(copyNavItem),
+    modules: buildShellModuleList(manifests),
+  }
+  metadataByManifests.set(manifests, reusable ? metadata : null)
+  return metadata
+}
+
 /** Application items in manifest (rail) order, then the settings pages and root-company setup wizard. */
 export function allNavItems(): NavItem[] {
-  const applications = activeManifests().flatMap(manifest => manifest.nav.map((item): NavItem => ({
-    ...item,
-    group: manifest.defaultRail ?? manifest.id,
-    module: item.module ?? manifest.id,
-  })))
-  return [homeItem, ...applications, ...settingsNavItems(), setupItem]
+  return shellMetadata().nav.map(copyNavItem)
 }
 
 /**
@@ -81,7 +127,7 @@ export function allNavItems(): NavItem[] {
 export function featureForRailModule(id: string | undefined): string | null | undefined {
   if (!id) return undefined
   if (FOUNDATION_MODULES.has(id)) return null
-  return activeManifests().find(manifest => manifest.rail.some(entry => entry.id === id))?.feature
+  return shellMetadata().owners.get(id)?.feature
 }
 const COMMERCIAL_CAPABILITIES: readonly string[] = CUSTOMER_COMMERCIAL_CAPABILITIES
 
@@ -98,19 +144,20 @@ function navAllowed(identity: AccessIdentity, capability: string, to?: string, f
 export function useNav(identity: AccessIdentity): NavItem[] {
   // Shared-inbox access has no capability key: an authenticated identity may use the application when its feature is open.
   // A rail module no manifest declares stays gated.
+  const metadata = shellMetadata()
   const internalAccess = (item: NavItem) => {
-    const feature = featureForRailModule(item.module)
+    const feature = !item.module ? undefined : FOUNDATION_MODULES.has(item.module) ? null : metadata.owners.get(item.module)?.feature
     return Array.isArray(identity?.capabilities) && feature !== undefined && hasFeature(identity, feature)
       && canReachPath(identity, item.to)
   }
-  return allNavItems().filter((item) => {
+  return metadata.nav.filter((item) => {
     if (item.rootOnly && !isRootCompanySession(identity)) return false
     if (item.saasOnly && !showsSaasOnlyParts(identity)) return false
     if (item.capability === 'liwan.internal') return internalAccess(item)
     return [item.capability, ...(item.anyCapabilities ?? [])].some(key =>
       navAllowed(identity, key, capabilityTargetPath(key, item.to, item.capabilityPaths), item.feature),
     )
-  })
+  }).map(copyNavItem)
 }
 
 export interface ShellModuleDefinition {
@@ -134,8 +181,8 @@ export const isPinnable = (module: ShellModuleDefinition): boolean => module.cor
 export const LAUNCHER_MODULE: ShellModuleDefinition = { id: LAUNCHER_MODULE_ID, labelKey: 'nav.apps', icon: 'i-lucide-layout-grid', to: '/' }
 
 /** Every rail module: home, the applications by manifest `order`, then settings (the rail places each by `core` or `base`). */
-export function shellModuleList(): ShellModuleDefinition[] {
-  const applications = activeManifests().flatMap(manifest => manifest.rail).sort((a, b) => a.order - b.order)
+function buildShellModuleList(manifests: readonly AppManifest[]): ShellModuleDefinition[] {
+  const applications = manifests.flatMap(manifest => manifest.rail).sort((a, b) => a.order - b.order)
   return [
     { id: 'home', labelKey: 'nav.home', icon: House, to: '/' },
     ...applications.map(({ id, labelKey, shortLabelKey, icon, to, core, base, unpinned }) => ({ id, labelKey, shortLabelKey, icon, to, ...(core ? { core } : {}), ...(base ? { base } : {}), ...(unpinned ? { unpinned } : {}) })),
@@ -144,13 +191,23 @@ export function shellModuleList(): ShellModuleDefinition[] {
   ]
 }
 
+export function shellModuleList(): ShellModuleDefinition[] {
+  return shellMetadata().modules.map(module => ({ ...module }))
+}
+
 export function visibleShellModules(identity: AccessIdentity): ShellModuleDefinition[] {
-  const nav = useNav(identity)
+  const destinations = new Map<string, { first: string; paths: Set<string> }>()
+  for (const item of useNav(identity)) {
+    if (item.module === undefined) continue
+    const existing = destinations.get(item.module)
+    if (existing) existing.paths.add(item.to)
+    else destinations.set(item.module, { first: item.to, paths: new Set([item.to]) })
+  }
   return shellModuleList().flatMap(module => {
-    const destinations = nav.filter(item => item.module === module.id)
-    if (!destinations.length) return []
-    // Settings opens its entry address, which redirects to the first reachable page; the other modules open their rail target when visible, else their first page.
-    return [{ ...module, to: module.id === 'settings' ? module.to : destinations.find(item => item.to === module.to)?.to ?? destinations[0]!.to }]
+    const target = destinations.get(module.id)
+    if (!target) return []
+    // Settings opens its redirect; other modules prefer their rail target, then the first reachable item.
+    return [{ ...module, to: module.id === 'settings' || target.paths.has(module.to) ? module.to : target.first }]
   })
 }
 
@@ -316,14 +373,14 @@ function settingsContextLinks(_path: string | undefined, identity?: AccessIdenti
 }
 
 function resolveContextLinks(module: ShellModule, path: string | undefined, identity?: AccessIdentity): ShellContextLink[] {
-  const owner = activeManifests().find(manifest => manifest.rail.some(entry => entry.id === module))
+  const owner = shellMetadata().owners.get(module)
   if (owner) return owner.contextLinks?.(path) ?? []
   return module === 'settings' ? settingsContextLinks(path, identity) : []
 }
 
 /** The flat sidebar menu the application behind a rail module declares, or undefined for the generic context-link menu. */
 export function sidebarMenuForModule(module: ShellModule): AppSidebarMenu | undefined {
-  return activeManifests().find(manifest => manifest.rail.some(entry => entry.id === module))?.sidebar
+  return shellMetadata().owners.get(module)?.sidebar
 }
 
 /** A module's context links before capability filtering (the breadcrumb names the page the user is on). */

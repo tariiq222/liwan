@@ -23,6 +23,10 @@ describe('quarantine codes', () => {
     expect(reported.filter(code => !PROVISION_ERROR_CODES.has(code))).toEqual([])
   })
 
+  it.each(['applied_order_missing', 'commercial_lifecycle_authority_unavailable'])('preserves the restore refusal %s for quarantine', code => {
+    expect(quarantineCode(Error(code))).toBe(code)
+  })
+
   it('passes on a known code and never other text', () => {
     expect(quarantineCode(Error('restore_target_unverified'))).toBe('restore_target_unverified')
     for (const other of [Error('Traceback: /srv/liwan/secret'), Error('looks_like_a_code'), undefined, null, {}]) expect(quarantineCode(other)).toBe('unrecognized_error')

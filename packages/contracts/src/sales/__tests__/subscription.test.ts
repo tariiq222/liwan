@@ -16,6 +16,7 @@ describe('the subscription of an order', () => {
   it('is empty for an ordinary quotation and carries the terms, the problem or the subscription', () => {
     for (const shape of [
       { terms: null, problem: null, subscription: null },
+      { terms: TERMS, problem: { reason: 'founding_ends_on_missing', message: 'Save the subscription terms again' }, subscription: null },
       { terms: TERMS, problem: { reason: 'customer_has_live_subscription', message: 'x' }, subscription: null },
       { terms: { ...TERMS, admin_name: null, admin_login: null }, problem: { reason: 'administrator_missing', message: 'x' }, subscription: null },
       { terms: { ...TERMS, admin_name: null, admin_login: null }, problem: null, subscription: { id: 9, reference: 'SUB-00009', status: 'founding' } },

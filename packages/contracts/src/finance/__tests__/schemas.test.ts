@@ -115,6 +115,10 @@ describe('finance schemas', () => {
     expect(() => FinanceJournalSchema.parse({ ...JOURNAL, secret: 1 })).toThrow()
   })
 
+  it('accepts a null invoice journal, which a caller who may not read it receives', () => {
+    expect(FinanceInvoiceSchema.parse({ ...INVOICE, journal: null }).journal).toBeNull()
+  })
+
   it('rejects an unknown move type, state or account type', () => {
     expect(() => FinanceInvoiceSchema.parse({ ...INVOICE, move_type: 'entry' })).toThrow()
     expect(() => FinanceInvoiceSchema.parse({ ...INVOICE, state: 'open' })).toThrow()
@@ -196,7 +200,7 @@ describe('the action contract of a finance record', () => {
       'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
       'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
       'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
-      'invalid_tax_mapping', 'customer_email_missing', 'zatca_pending', 'mail_waiting',
+      'invalid_tax_mapping', 'parent_journal', 'customer_email_missing', 'zatca_pending', 'mail_waiting',
     ]) {
       expect(FinanceInvoiceDetailSchema.parse({ ...detail, allowed_actions: [], blocked_actions: [{ action: 'post', reason }] }).blocked_actions[0]?.reason).toBe(reason)
     }

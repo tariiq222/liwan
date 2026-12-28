@@ -166,7 +166,7 @@ describe('team settings overview page', () => {
           '@/composables/useBranchAccess': { useBranchPolicy: () => query(undefined) },
           '@/composables/useAccessPolicy': { useAccessPolicy: () => query({ mode: 'restricted', revision: 1 }) },
           '@/components/access/support/SupportAccessCard.vue': { __esModule: true, default: passthrough },
-          '@/composables/useSupportAccess': { useSupportAccess: () => query({ approval_settings: false, version: 'p1' }) },
+          '@/composables/useSupportAccess': { useSupportAccess: () => query({ support_access_enabled: true, approval_settings: false, version: 'p1' }) },
           '@/components/access/audit/auditActionLabels': { AUDIT_ACTION_LABELS },
           '@/utils/settingsPreview': { userPreview, rolePreview, eventPreview },
         },

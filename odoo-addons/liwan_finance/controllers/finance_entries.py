@@ -274,6 +274,7 @@ class FinanceEntryController(http.Controller):
         if not lines:
             raise ApiError(422, 'invalid_state', 'the entry has no reconciled lines')
         counterparts = (lines.matched_debit_ids.debit_move_id | lines.matched_credit_ids.credit_move_id).move_id
+        attempt((entry | counterparts)._liwan_require_open_journal)
         for move in entry | counterparts:
             require_open_period(move.date, move.journal_id, company=move.company_id)
         attempt(lines.remove_move_reconcile, day=entry.date, journal=entry.journal_id, company=entry.company_id)
