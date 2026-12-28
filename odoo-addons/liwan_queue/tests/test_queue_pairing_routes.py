@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 from odoo import fields
+from odoo.exceptions import MissingError
 from odoo.tests import tagged
 
 from .device_case import LiwanQueueDeviceCase
@@ -77,6 +78,7 @@ class TestQueuePairingRoutes(LiwanQueueDeviceCase):
             'id as text': {'device_id': str(pending.id), 'secret': secret},
             'id as a flag': {'device_id': True, 'secret': secret},
             'nothing': {},
+            'unknown field, no secret': {'unexpected': 'x'},
         }
         answers = {case: self.ask(STATUS, body) for case, body in bodies.items()}
         set_probe_feature(self, 'queue.enabled', enabled=False)
@@ -102,30 +104,61 @@ class TestQueuePairingRoutes(LiwanQueueDeviceCase):
 
     def test_an_unknown_field_is_422(self):
         self.assertEqual(self.answer('pairing', {'kind': 'kiosk'}, status=422)['field'], 'kind')
-        self.assertEqual(self.answer(STATUS, {'token': 'x'}, status=422)['field'], 'token')
+        device, _code, secret = self.guest._liwan_new_pairing()
+        poll = {'device_id': device.id, 'secret': secret, 'token': 'x'}
+        self.assertEqual(self.answer(STATUS, poll, status=422)['field'], 'token')
 
     def test_a_secret_in_the_query_string_is_not_read(self):
         device, _code, secret = self.guest._liwan_new_pairing()
         self.answer(f'{STATUS}?device_id={device.id}&secret={secret}', status=404)
 
-    def test_fifty_pending_devices_cap_the_next_pairing_at_429(self):
-        devices = [self.guest._liwan_new_pairing()[0] for _ in range(MAX_PENDING)]
-        self.assertEqual(self.answer('pairing', status=429)['code'], 'rate_limited')
-        # A bound device waits for nobody, and an expired pairing is dropped.
-        self._bind(devices[0].pairing_code)
-        self.answer('pairing')
-        self.answer('pairing', status=429)
-        devices[1].pairing_expires_at = fields.Datetime.now()
-        self.answer('pairing')
-        self.assertFalse(devices[1].exists())
-        self.assertTrue(devices[0].exists())
+    def _fill(self):
+        """``[(device, code, secret)]`` of as many pending devices as there may be, oldest first."""
+        return [self.guest._liwan_new_pairing() for _ in range(MAX_PENDING)]
 
-    def test_a_refused_pairing_spends_the_budget(self):
-        for _ in range(MAX_PENDING):
-            self.guest._liwan_new_pairing()
-        self.answer('pairing', status=429)
-        counter = self.env['liwan.api.public.limit'].search([('scope', '=', PAIRING_COUNTER)])
-        self.assertEqual((counter.res_id, counter.reads), (self._profile().id, 1))
+    def _pending_ids(self):
+        return self.env['liwan.queue.device'].search([('company_id', '=', False)], order='id').ids
+
+    def test_at_the_cap_a_new_device_replaces_the_oldest_pending_one(self):
+        pairings = self._fill()
+        (oldest, code, secret), (second, _code, _secret) = pairings[:2]
+        oldest_id = oldest.id
+        pairing = self.answer('pairing')
+        self.assertFalse(oldest.exists())
+        self.assertEqual(self._pending_ids(), [*(device.id for device, _code, _secret in pairings[1:]), pairing['device_id']])
+        # The device pushed out is told what an expired one is, and its code binds nothing.
+        self.answer(STATUS, {'device_id': oldest_id, 'secret': secret}, status=404)
+        with self.assertRaises(MissingError):
+            self._bind(code)
+        # The new one pairs as usual.
+        self._bind(pairing['code'])
+        poll = {'device_id': pairing['device_id'], 'secret': pairing['secret']}
+        self.assertEqual(self.answer(STATUS, poll)['state'], 'paired')
+        # Binding freed a place, so the next request pushes nobody out.
+        self.answer('pairing')
+        self.assertTrue(second.exists())
+
+    def test_expired_pending_devices_go_before_any_waiting_one(self):
+        pairings = self._fill()
+        oldest, newest = pairings[0][0], pairings[-1][0]
+        newest.pairing_expires_at = fields.Datetime.now()
+        self.answer('pairing')
+        self.assertFalse(newest.exists())
+        self.assertTrue(oldest.exists())
+
+    def test_a_bound_device_survives_any_number_of_pairings(self):
+        unclaimed, secret = self.bound()
+        paired, token = self.paired('display')
+        for _ in range(2):
+            self._fill()
+        self.assertEqual(len(self._pending_ids()), MAX_PENDING)
+        # An expired binding stays too: the manager sees it in the list and deletes it.
+        late, _secret = self.bound()
+        late.pairing_expires_at = fields.Datetime.now()
+        self.answer('pairing')
+        self.assertTrue(late.exists())
+        self.assertEqual(self.guest._liwan_device(paired.id, token, 'display'), paired)
+        self.assertEqual(self.answer(STATUS, {'device_id': unclaimed.id, 'secret': secret})['state'], 'paired')
 
     def test_new_codes_are_capped_a_minute_for_the_tenant(self):
         self.spend(PAIRING_COUNTER, self._profile(), PAIRING_LIMIT)

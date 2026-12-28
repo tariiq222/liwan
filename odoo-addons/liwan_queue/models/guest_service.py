@@ -7,7 +7,6 @@ from odoo.exceptions import MissingError
 from odoo.tools import consteq
 
 from .queue_device import CODE_ALPHABET, CODE_LENGTH, MAX_PENDING
-from odoo.addons.liwan_api.controllers.common import ApiError
 
 TOKEN_BYTES = 32
 MAX_TOKEN_LENGTH = 128
@@ -44,12 +43,17 @@ class LiwanQueueGuest(models.AbstractModel):
 
     @api.model
     def _liwan_new_pairing(self):
-        """``(device, code, secret)`` of a new pending device; 429 while ``MAX_PENDING`` wait. Expired ones are dropped."""
+        """``(device, code, secret)`` of a new pending device. Expired ones are dropped, and past ``MAX_PENDING`` the oldest.
+
+        Refusing at the cap would let an anonymous caller close pairing to everyone. A device a manager bound is not
+        pending, whether or not it has claimed its token, so no caller can push it out.
+        """
         Device = self._liwan_elevated('liwan.queue.device')
         now = fields.Datetime.now()
-        Device.search([('company_id', '=', False), ('pairing_expires_at', '<=', now)]).unlink()
-        if Device.search_count([('company_id', '=', False)]) >= MAX_PENDING:
-            raise ApiError(429, 'rate_limited', self.env._('Too many devices are waiting to be paired. Try again in a few minutes.'))
+        pending = Device.search([('company_id', '=', False)], order='id')
+        waiting = pending.filtered(lambda device: device.pairing_expires_at > now)
+        evicted = waiting[:max(0, len(waiting) - MAX_PENDING + 1)]
+        (pending - waiting + evicted).unlink()
         code, secret = self._liwan_free_code(Device), secrets.token_urlsafe(TOKEN_BYTES)
         device = Device.create({
             'pairing_code': code,
