@@ -5,8 +5,12 @@ import { createBodyAdmission, createFairQueue, createResponseAdmission, HEAVY_CR
 import { INTEGRATION_API_NAMESPACE } from './integrationNamespace'
 import { BEARER_KEY, isServiceAuthorizedRequest } from './serviceAuthorization'
 import { tenantUpstreamHeaders } from './tenantRequest'
+import { canonicalApiPath } from './apiPath'
 import { uiLocaleHeaders } from './uiLocale'
 import { HEAVY_TIMEOUT, UPSTREAM_TIMEOUT } from './upstreamDeadlines'
+
+const SUPPORT_ENTRY_PATH = '/api/v1/auth/support/enter'
+const isSupportEntryPath = (path: string) => canonicalApiPath(path).split('?')[0] === SUPPORT_ENTRY_PATH
 
 const MAX_REQUEST = 16 * 1024 * 1024
 // Public MFA carries a single code field; both entry points share this wire budget.
@@ -284,6 +288,7 @@ function operatorUpstream(configuredUpstream: string, path: string): URL {
  */
 export async function legacyTenantResponse(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: Buffer; headers: Record<string, string>; heavy?: HeavyBudget; integration?: boolean }): Promise<Response> {
   if ((process.env.LIWAN_TENANCY_MODE ?? 'dedicated') !== 'dedicated' || process.env.LIWAN_RELEASE_ROUTES_DIR) throw failure()
+  if (isSupportEntryPath(path)) throw failure()
   const base = operatorUpstream(configuredUpstream, path)
   if (options.body && Buffer.byteLength(options.body) > MAX_REQUEST) throw payloadTooLarge()
   try {
@@ -294,7 +299,7 @@ export async function legacyTenantResponse(event: H3Event, configuredUpstream: s
       // The browser's own credentials header never reaches Odoo on this path: h3's proxy headers keep it, and the one request
       // allowed to carry a key (the AI usage report) is built by the server and never goes through here.
       // An integration-namespace request is the exception: its key travels as the bearer token, so that header stays.
-      for (const name of ['host', 'content-length', ...(carriesIntegrationKey(path, options.integration) ? [] : ['authorization']), ...hop, ...nominated(getHeader(event, 'connection'))]) headers.delete(name)
+      for (const name of ['host', 'content-length', 'x-liwan-support-entry', ...(carriesIntegrationKey(path, options.integration) ? [] : ['authorization']), ...hop, ...nominated(getHeader(event, 'connection'))]) headers.delete(name)
       const response = await fetch(new URL(path, base), { method: options.method, body: options.body ? new Uint8Array(options.body) : undefined, headers, signal, redirect: 'manual' })
       if (response.status >= 300 && response.status < 400 && response.status !== 304 && !isCallbackRedirect(path, response.status, response.headers.get('location'))) { await response.body?.cancel(); throw failure() }
       const forwarded = new Headers(response.headers)
@@ -324,9 +329,14 @@ function carriesIntegrationKey(path: string, integration: boolean | undefined): 
  * `authorization` is the server-held credential of the one request allowed to carry it (the AI usage report): any other
  * method or path is refused outright, so a caller cannot widen where the key goes. A browser's own `Authorization` header
  * is never read here: only this explicit option reaches the upstream, and the `integration` option for the integration namespace. */
-export async function tenantTransport(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: string | Buffer; headers?: Record<string, string>; authorization?: string; signal?: AbortSignal; ignoreClientClose?: boolean; heavy?: HeavyBudget; integration?: boolean } = {}): Promise<Response> {
+export async function tenantTransport(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: string | Buffer; headers?: Record<string, string>; authorization?: string; signal?: AbortSignal; ignoreClientClose?: boolean; heavy?: HeavyBudget; integration?: boolean; supportEntry?: boolean } = {}): Promise<Response> {
   const binding = tenantUpstreamHeaders(event)
   if (!binding.host) throw failure()
+  // Only the handoff BFF selects this operation. Its route, method and isolation are inseparable;
+  // browser-provided headers never select it or enter the authentication exchange.
+  const supportEntry = options.supportEntry === true
+  if (supportEntry ? (process.env.LIWAN_TENANCY_MODE !== 'shared' || path !== SUPPORT_ENTRY_PATH || options.method !== 'POST'
+      || options.authorization !== undefined || options.integration || options.heavy) : isSupportEntryPath(path)) throw failure()
   if (options.authorization !== undefined && (!isServiceAuthorizedRequest(options.method, path) || !BEARER_KEY.test(options.authorization))) throw failure()
   const base = operatorUpstream(configuredUpstream, path)
   const body = options.body
@@ -339,14 +349,19 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
   // `idempotency-key` is the client's retry key for a finance write; Odoo's `idempotent` decorator replays the first answer
   // for it, so dropping it would silently turn duplicate protection off. A service-authorized request is the server's own
   // call and never carries a browser's key.
-  const statesContext = options.authorization === undefined
-  for (const name of ['content-type', 'accept', 'if-none-match', 'if-modified-since', 'range',
+  const statesContext = options.authorization === undefined && !supportEntry
+  const selectedHeaders = supportEntry ? [] : ['content-type', 'accept', 'if-none-match', 'if-modified-since', 'range',
     ...(options.authorization === undefined ? ['idempotency-key'] : []),
-    ...(statesContext ? ['x-liwan-expected-user-id', 'x-liwan-expected-company-id'] : [])]) {
+    ...(statesContext ? ['x-liwan-expected-user-id', 'x-liwan-expected-company-id'] : [])]
+  for (const name of selectedHeaders) {
     const value = options.headers?.[name] ?? getHeader(event, name)
     if (value) headers[name] = value
   }
   // An integration route carries its key as the bearer token and the browser's origin; the caller also passes `cookie: ''`.
+  if (supportEntry) {
+    headers['content-type'] = 'application/json'
+    headers['x-liwan-support-entry'] = 'server-to-server'
+  }
   if (carriesIntegrationKey(path, options.integration)) {
     for (const name of INTEGRATION_CLIENT_HEADERS) {
       const value = getHeader(event, name)
@@ -366,10 +381,10 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
   const signature = signatureHeader ? getHeader(event, signatureHeader) : undefined
   if (signatureHeader && signature) headers[signatureHeader] = signature
   // A service-authorized request is the server's own call: the user's session cookie must not ride along with the key.
-  const cookie = options.authorization !== undefined ? undefined : (options.headers?.cookie ?? getHeader(event, 'cookie'))
+  const cookie = options.authorization !== undefined || supportEntry ? undefined : (options.headers?.cookie ?? getHeader(event, 'cookie'))
   if (cookie) headers.cookie = cookie
   if (options.authorization !== undefined) headers.authorization = options.authorization
-  Object.assign(headers, uiLocaleHeaders(event))
+  if (!supportEntry) Object.assign(headers, uiLocaleHeaders(event))
   if (body) headers['content-length'] = String(Buffer.byteLength(body))
   const cancellation = clientCancellation(event, options)
   let releaseSlots: (() => void) | undefined
