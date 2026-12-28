@@ -1,5 +1,6 @@
 import { loaders, pages, shellLoaders } from '#liwan-route-locales'
 import { createRouteLocaleLoader } from '../lib/routeLocaleLoader'
+import { createLocaleTransitions } from '../lib/routeLocaleTransitions'
 
 // These tables contain build metadata and import functions only. A request's
 // installed promises, composer and current route stay inside setup.
@@ -19,11 +20,20 @@ export default defineNuxtPlugin({
       fallback: () => i18n.fallbackLocale.value,
       always: ['$shell'],
     })
-    let target = nuxtApp.$router.currentRoute.value
-    nuxtApp.$router.beforeEach(to => { target = to })
-    nuxtApp.$router.afterEach((to, _from, failure) => { target = failure ? nuxtApp.$router.currentRoute.value : to })
-    nuxtApp.$router.beforeResolve(async to => { await loader.ensure(to, i18n.locale.value) })
-    nuxtApp.hook('i18n:beforeLocaleSwitch', async ({ newLocale }) => { await loader.ensure(target, newLocale) })
-    await loader.ensure(target, i18n.locale.value)
+    const nativeSetLocale = i18n.setLocale.bind(i18n)
+    const transitions = createLocaleTransitions({
+      currentRoute: () => nuxtApp.$router.currentRoute.value,
+      currentLocale: () => i18n.locale.value,
+      ensure: loader.ensure,
+      setLocale: nativeSetLocale,
+    })
+    nuxtApp.$router.beforeEach(to => { transitions.begin(to) })
+    nuxtApp.$router.afterEach(to => { transitions.finish(to) })
+    nuxtApp.$router.onError((_error, to) => { transitions.finish(to) })
+    nuxtApp.$router.beforeResolve(to => transitions.resolve(to))
+    nuxtApp.hook('i18n:beforeLocaleSwitch', ({ newLocale }) => transitions.beforeSwitch(newLocale))
+    nuxtApp.hook('i18n:localeSwitched', ({ newLocale }) => transitions.afterSwitch(newLocale))
+    await transitions.ready()
+    return { provide: { liwanSetLocale: transitions.setLocale } }
   },
 })
