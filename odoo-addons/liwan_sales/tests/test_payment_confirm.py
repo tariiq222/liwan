@@ -168,6 +168,7 @@ class TestConfirmByPayment(ReceiptMoves, SalesPaymentsCase):
         order = self.online_order(prepayment_percent=0.3)
         self.assertFalse(order.liwan_staff_document)
         product = order.order_line
+        self.assertEqual(len(product), 1)
         order.order_line = [
             Command.create({'display_type': 'line_section', 'name': 'Visible sale section', 'sequence': 0}),
             Command.create({'display_type': 'line_note', 'name': 'Visible sale note', 'sequence': 20}),
