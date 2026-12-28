@@ -365,10 +365,9 @@ class LiwanSubscriptionTimers(models.Model):
     def _liwan_run_timers(self):
         """The hourly run: every live subscription settles its due step and sends its due notices. On an ended one the held-back
         mail goes out, a lost refund mark comes back, a running delivery clock is judged and money that arrived after the end is
-        announced if nobody was told yet. ``_liwan_visit_in_turn`` gives each its turn. While the feature is closed it only
-        holds the delivery clocks."""
+        announced if nobody was told yet. ``_liwan_visit_in_turn`` gives each its turn. While the feature is closed it writes
+        nothing; the original delivery deadline continues to run and is settled when the feature opens."""
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
-            self._liwan_hold_delivery_clocks()
             return
         ended = Domain('status', '=', 'ended') & (
             Domain('delivery_failed_at', '!=', False) | Domain('refund_due_at', '!=', False)

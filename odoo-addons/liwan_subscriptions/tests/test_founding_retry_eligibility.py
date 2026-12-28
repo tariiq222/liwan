@@ -2,6 +2,7 @@
 """The source's current, read-only decision; it never grants a second founding job."""
 from datetime import timedelta
 
+from odoo import fields
 from odoo.tests import tagged
 
 from .common import SubscriptionEventsCase
@@ -103,3 +104,34 @@ class TestFoundingRetryEligibility(SubscriptionEventsCase):
         _enabled, enabled = self.key()
         set_probe_feature(self, key='subscriptions.enabled', enabled=False)
         self.assertEqual(self.get(subscription, enabled).content, baseline.content)
+
+    def test_delivery_key_receives_a_terminal_deadline_refusal_without_financial_access(self):
+        subscription = self.make()
+        self.today = subscription.founding_ends_on
+        self.assertEqual(self.pay(subscription), 'applied')
+        reported = fields.Datetime.now() - timedelta(minutes=2)
+        subscription._liwan_apply_delivery('failed', reported, reason='worker interrupted')
+        before = subscription.read()[0], self.events(subscription), subscription.log_ids.ids
+        self.moment += timedelta(hours=72)
+        _key, value = self.key(('subscriptions.delivery.write',))
+
+        def deliver(at, **extra):
+            return self.url_open(f'{BASE}/{subscription.id}/delivery', method='PUT', headers={
+                'Authorization': f'Bearer {value}', 'Content-Type': 'application/json',
+            }, json={'state': 'delivered', 'reported_at': at.strftime('%Y-%m-%dT%H:%M:%SZ'), **extra})
+
+        # The caller timestamp predates the cutoff but is newer than its failed report.
+        response = deliver(reported + timedelta(seconds=1), workspace_url='https://late.example.sa')
+        self.assertEqual((response.status_code, response.json()), (200, {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        }), response.text)
+        subscription.invalidate_recordset()
+        self.assertEqual((subscription.read()[0], self.events(subscription), subscription.log_ids.ids), before)
+        self.assertEqual(self.decision(subscription)['reason'], 'delivery_failure_expired')
+        # Ordinary ordering refusals retain their original shape, even after the source deadline.
+        stale = deliver(reported)
+        self.assertEqual((stale.status_code, stale.json()), (200, {'applied': False}), stale.text)
+        invalid = deliver(reported + timedelta(seconds=2), workspace_url='http://invalid.example.sa')
+        self.assertEqual((invalid.status_code, invalid.json().get('field')), (422, 'workspace_url'), invalid.text)
+        subscription.invalidate_recordset()
+        self.assertEqual((subscription.read()[0], self.events(subscription), subscription.log_ids.ids), before)

@@ -124,7 +124,7 @@ class LiwanSubscription(models.Model):
     revised_at = fields.Datetime(required=True, default=fields.Datetime.now, readonly=True, copy=False)
     # The moment ``delivery_state`` became ``failed`` from another state, null otherwise: the 72-hour refund clock starts here.
     delivery_failed_at = fields.Datetime(readonly=True, copy=False)
-    # The moment the system marked the subscription as owing a refund: a paid deal whose delivery stayed failed 72 hours, or
+    # The refund's due time: original 72-hour deadline when held money is proved, otherwise its recognition time, or
     # money that arrived after the end.
     refund_due_at = fields.Datetime(readonly=True, copy=False)
     refund_due = fields.Boolean(compute='_compute_refund_due')
@@ -375,7 +375,7 @@ class LiwanSubscription(models.Model):
                 'subscription_id': self.id, 'kind': kind, 'trigger': trigger, 'reason': reason,
                 'from_status': from_status, 'to_status': to_status, 'old_date': old_date, 'new_date': new_date,
                 'detail': detail, 'charge_id': charge.id if charge else False, 'invoice_id': invoice_id or False,
-                'user_id': self.env.uid if trigger == 'seller' else False, 'revision_after': self.revision,
+                'user_id': self.env.uid if trigger == 'seller' else False, 'revision_after': self.revision, 'at': self._liwan_now(),
             })
 
     def _liwan_log_delivery(self, before, reason=None):

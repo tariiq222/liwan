@@ -282,13 +282,31 @@ mark; it does not refund (the billing bridge reads the mark).
   too. So does late money that a period served unpaid had taken and an accountant took off it again: its arrival is only a `payment`
   row of the log (`SERVED_PERIOD_PAID`), which the run looks for. A subscription that no payment reached after its end is never marked this way.
 - Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
-- `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
+- A newer `delivered` report is accepted only strictly before the running failure clock reaches 72 hours and while no
+  `refund_due_at` mark exists (owner decision Q10, 2026-12-28). The source checks its current time after taking the
+  subscription lock; the caller's `reported_at` cannot backdate success. At/after the deadline, or with a mark already
+  present, it leaves the state, report timestamp, address, revision and original clock unchanged and returns
+  `{"applied": false, "reason": "delivery_deadline_reached"}`. This is a terminal delivery refusal requiring reconciliation,
+  not a stale packet to restamp. Ordinary stale packets still return `{"applied": false}`, and ended subscriptions keep their
+  existing no-change acknowledgement. A successful delivery with no running failure clock retains normal replay behavior.
+- The refusal wakes the trusted timer to check the actual money and emit the existing once-per-episode notice. The machine
+  route reads no financial records, awards no refund, and sends no team alert. An expired unpaid/unknown-money delivery is
+  held for verification too; the timer still marks no refund when nothing is held. `refund_due_at` is the original
+  failure deadline only when currently refundable money is authoritatively proved held by it. The source uses the
+  associated non-refunded paid charge's server-created `invoice_paid` log timestamp. Prepaid evidence belongs to the
+  billing bridge's `_liwan_prepaid_held_by(deadline)` hook, whose default is False; an old or unallocated receipt or a date
+  alone is no proof. Late or unproved receipt time keeps the recognition timestamp and requires team verification,
+  so a late first payment is never silently backdated. Subscription log times use the owning trusted UTC clock.
+  This source guard does not establish physical execution/routing exclusion or authorize payout; those require the separate
+  durable execution and inactive-closure contract.
+- An accepted `delivered` report stops `delivery_failed_at`. A failure after it starts a new clock. A refund that leaves
   nothing to give back clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
   failed keeps its clock.
-- While the feature is closed the routes refuse the reports, so the timer only holds the clocks: each one older than 68 hours is
-  moved forward to 68, so at least `CLOSED_GATE_MARGIN_HOURS` (4) remain after the last hourly hold. Each row is moved in its own
-  savepoint; a failing one is logged and the rest still move. The notices of the episode move
-  with its start, so nobody is told twice.
+- While the feature is closed the routes refuse reports and the timer writes nothing. The original failure clock keeps
+  running: it is never shifted and no new clock is invented (owner decisions Q11/Q12, 2026-12-28). When the feature opens,
+  the timer recognizes proven money held by the cutoff as due at that original cutoff and notifies once for the unchanged
+  episode. When nothing was paid it refers the case to the team once without awarding money. Both paid and unpaid late
+  activations stay refused. The earlier 68-hour/4-hour extension is removed.
 
 ## Charges and billing
 
