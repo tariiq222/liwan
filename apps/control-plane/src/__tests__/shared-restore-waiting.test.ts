@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import type { SharedJob } from '@liwan/commercial-contracts/shared'
-import { migrate, transaction } from '../db.js'
+import { transaction } from '../db.js'
 import { businessKey, payloadDigest } from '../shared/provisioning.js'
 import { runSharedJob, type SharedFencedAdapter } from '../shared/job-worker.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
@@ -11,7 +11,8 @@ import { resolveCommercialOdooRestore } from '../shared/odoo-backup.js'
 import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
 import { commercialRestoreGate, readCommercialRestoreSnapshot, revalidateCommercialRestorePublication } from '../shared/shared-backup.js'
 import type { ObserveRunner } from '../shared/subscription-reconcile.js'
-import { url } from './commercial-helpers.js'
+import { url, setup, client as commercialClient } from './commercial-helpers.js'
+import { grantPermanentEntitlement } from '../entitlements/manual.js'
 import { vendorAccount, replaceRoles } from './helpers/vendor-session.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { declareWriter, switchSource } from '../entitlements/source.js'
@@ -35,7 +36,8 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
     for (const tenant of fixtureTenants.splice(0)) await pool.query('UPDATE tenants SET operations_enabled=false WHERE id=$1', [tenant])
   })
   beforeAll(async () => {
-    await migrate(pool)
+    const { version } = await setup(pool)
+    expect((await commercialClient(pool)('POST', '/catalog/releases', { catalog_version: version, reason: 'Restore publication concurrency' })).status).toBe(201)
     await vendorAccount(pool, ['operations'], 7)
   })
   afterAll(() => pool.end())
@@ -129,6 +131,55 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
     } else if (change === 'coverage') await pool.query('UPDATE entitlement_state SET coverage_revision=coverage_revision+1 WHERE control_tenant_id=$1', [f.tenant])
     else await transaction(pool, client => writeSourceStatus(client, 'manual', f.tenant, { status: 'suspended', reason: 'vendor' }))
     expect(await transaction(pool, client => revalidateCommercialRestorePublication(client, f.tenant, snapshot))).toBe(false)
+  })
+
+  it('serializes publication behind a real manual grant without a tenant/state deadlock', async () => {
+    const f = await sourceFixture('manual')
+    const snapshot = await readCommercialRestoreSnapshot(pool, f.tenant)
+    const writer = await pool.connect(), publisher = await pool.connect()
+    let resume!: () => void, stateLocked!: () => void
+    const stateReady = new Promise<void>(resolve => { stateLocked = resolve })
+    const proceed = new Promise<void>(resolve => { resume = resolve })
+    const writerClient = {
+      async query(sql: string, params: unknown[]) {
+        const result = await writer.query(sql, params)
+        if (sql.startsWith('SELECT source,status,suspension_reason,applied_release_id FROM entitlement_state')) { stateLocked(); await proceed }
+        return result
+      },
+      release() {},
+    }
+    const writerPool = { connect: async () => writerClient } as unknown as Pool
+    let grant: Promise<unknown> | undefined, publication: Promise<boolean> | undefined
+    try {
+      await writer.query("SET statement_timeout='5s'")
+      await publisher.query("SET statement_timeout='5s'")
+      const writerPid = (await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+      const publisherPid = (await publisher.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+      grant = grantPermanentEntitlement(writerPool, { tenantId: f.tenant, apps: ['crm'], replaces: undefined, actor: 'test', reason: 'Concurrent restore publication', dryRun: false })
+      // Attach a rejection handler immediately: either failed transaction is part of the assertion below.
+      void grant.catch(() => {})
+      await stateReady
+      await publisher.query('BEGIN')
+      publication = revalidateCommercialRestorePublication(publisher, f.tenant, snapshot)
+      void publication.catch(() => {})
+      const deadline = Date.now() + 3000
+      for (;;) {
+        const blocked = (await pool.query('SELECT $1::int=ANY(pg_blocking_pids($2)) AS waiting', [writerPid, publisherPid])).rows[0].waiting
+        if (blocked) break
+        if (Date.now() >= deadline) throw Error('publication_did_not_wait_for_writer')
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      resume()
+      await expect(grant).resolves.toMatchObject({ outcome: 'granted' })
+      await expect(publication).resolves.toBe(false)
+      await publisher.query('COMMIT')
+    } finally {
+      resume()
+      await publisher.query('ROLLBACK')
+      await Promise.allSettled([grant, publication])
+      await writer.query('RESET statement_timeout'); await publisher.query('RESET statement_timeout')
+      writer.release(); publisher.release()
+    }
   })
 
   it('quarantines a non-billing restore whose current source has ended, retaining its physical receipt and exact reason', async () => {

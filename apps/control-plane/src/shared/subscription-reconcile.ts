@@ -10,7 +10,7 @@ import { sourceOf } from '../entitlements/source.js'
 
 export type ObserveRunner = (input: {tenant_id:string;database:string;restore_id?:string;signal?:AbortSignal}) => Promise<{
   commercial_revision_id:string|null;commercial_digest:string|null;
-  status:'active'|'suspended';commercial_valid_until:string|null;
+  status:'active'|'suspended';suspension_reason?:'vendor'|'non_payment'|null;commercial_valid_until:string|null;
   branches:{branch_id:string;odoo_company_id:number|null;active:boolean}[]
   /** The tenant's current feature values, when the observation carries them (the Odoo observation does). */
   features?:Record<string,boolean|number|null>
@@ -68,7 +68,8 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
     if (changedRefusal) return {ready:false,reason:changedRefusal}
 
     // The exact source job carries the date derived by fulfillment/trial rules.
-    // Earlier or restore jobs are never authorities for current lifecycle state.
+    // Non-billing writers advance the global coverage fence before a replacement applies.
+    // Its pending/canceled job cannot replace the applied release's policy; the global fence is checked independently above.
     let expiry:string|null=null
     let fallback: Pick<SharedReconfigureJob['authority'], 'trial_ends_at' | 'post_trial_features' | 'post_trial_modules' | 'post_trial_digest' | 'excess_settle'> = billing ? {} : {trial_ends_at:null}
     if(Number(row.coverage_revision)>0){
@@ -76,7 +77,7 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
         WHERE control_tenant_id=$1 AND payload->>'operation'='reconfigure'
         AND COALESCE(payload->>'restore','false')='false'
         AND payload->'authority'->>'target_revision_id'=$2
-        AND payload->'authority'->>'commercial_valid_until_revision'=$3
+        AND ($4::uuid IS NOT NULL OR payload->'authority'->>'commercial_valid_until_revision'=$3)
         AND ($4::uuid IS NULL OR payload->'authority'->>'order_id'=$4::text)
         AND (payload->'authority') ? 'commercial_valid_until' ORDER BY created_at DESC,id DESC LIMIT 1`,
       [input.tenant_id,row.applied_revision_id,String(row.coverage_revision),billing?null:row.applied_release_id])
@@ -90,7 +91,8 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
       }
     }
     const status=row.wanted_status
-    if(observed.status!==status || observed.commercial_valid_until!==expiry)
+    if(observed.status!==status || observed.commercial_valid_until!==expiry ||
+      (status==='suspended' && observed.suspension_reason!==row.suspension_reason))
       return {ready:false,reason:'commercial_lifecycle_mismatch'}
     // A backup older than a top-up (or a refund) restores the revision but the AI values of its day: they are ledger values,
     // not part of the digest, so they are compared on their own.

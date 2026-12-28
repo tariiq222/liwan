@@ -69,11 +69,13 @@ export async function revalidateCommercialRestorePublication(client: PoolClient,
     const owner = await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE', [tenantId])
     if (!owner.rowCount) return false
   }
+  // Writers hold subscription/state before inserting a release whose FK takes tenant KEY SHARE.
+  // Take existing rows first, then lock absence through the tenant and read again after that lock.
+  let current = await readCommercialRestoreSnapshot(client, tenantId, true)
   if (!expected.subscription || !expected.entitlement) {
-    // Missing rows can be inserted after readback: serialize against their tenant FK's key-share lock.
     await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [tenantId])
+    current = await readCommercialRestoreSnapshot(client, tenantId, true)
   }
-  const current = await readCommercialRestoreSnapshot(client, tenantId, true)
   return JSON.stringify(current) === JSON.stringify(expected)
 }
 
