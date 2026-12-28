@@ -149,8 +149,20 @@ class TestHrModules(PayrollCase):
         created = self.api('POST', f'{HR}/employees', json={'name': 'Base Only'})
         self.assertEqual(created.status_code, 201, created.text)
         self._assert_reads(f"{HR}/employees/{created.json()['id']}")
-        archived = self.api('POST', f"{HR}/employees/{created.json()['id']}/archive", json={})
+        employee_id = created.json()['id']
+        archive_path = f'{HR}/employees/{employee_id}/archive'
+        refused = self.api('POST', archive_path, json={})
+        self.assertEqual((refused.status_code, refused.json()['code']), (422, 'departure_missing'), refused.text)
+        self.assertTrue(self._assert_reads(f'{HR}/employees/{employee_id}')['active'])
+        reasons = self._assert_reads(f'{HR}/departure-reasons')
+        departure = self.api('POST', f'{HR}/employees/{employee_id}/departure', json={
+            'departure_date': date.today().isoformat(), 'departure_reason_id': reasons['items'][0]['id'],
+        })
+        self.assertEqual(departure.status_code, 201, departure.text)
+        self.assertTrue(departure.json()['active'])
+        archived = self.api('POST', archive_path, json={})
         self.assertEqual(archived.status_code, 200, archived.text)
+        self.assertFalse(archived.json()['active'])
 
     def test_employee_documents_and_accounts_work_with_every_module_off(self):
         for key in MODULE_ROUTES:

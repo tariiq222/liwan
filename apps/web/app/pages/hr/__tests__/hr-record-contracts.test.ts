@@ -131,6 +131,25 @@ describe('HR record capability boundaries', () => {
     expect(html).not.toContain('data-testid="hr-eos-save"')
   })
 
+  it.each([false, true])('only loads an employee settlement after a recorded departure (%s), without offboarding access', (recorded) => {
+    let settlementEmployeeId = -1
+    const departure = { employee: { id: 3, name: 'Leaver' }, active: true, departure_date: recorded ? '2026-12-28' : null, reason: null, description: null }
+    const { state } = setupSfc(file('employees/[employeeId].vue'), {}, {
+      ...base, EMPLOYEE_LIST_PATHS: ['/hr'], recordChildTo: (path: string) => path, hrAccessBadge: () => ({ tone: 'neutral', labelKey: 'account' }), useRoute: () => ({ ...route, path: '/hr/employees/3' }),
+      useAccess: () => ({ can: (key: string) => ['hr.employees.read', 'hr.payroll.read'].includes(key), mayDecide: Vue.ref(true) }),
+      useMe: () => ({ me: Vue.ref(null) }), useEmployeeAccountBridge: () => ({ available: Vue.ref(false) }),
+      useHrEmployee: () => query({ id: 3, name: 'Leaver', active: true }), useHrEmployeeDeparture: () => query(departure),
+      useHrCompensation: () => query(), useArchiveHrEmployee: () => ({ ...mutation(vi.fn()), error: Vue.ref(null), reset: vi.fn() }), useUnarchiveHrEmployee: () => mutation(vi.fn()),
+      useHrSettlement: (id: Vue.ComputedRef<number>) => { settlementEmployeeId = id.value; return query() },
+      useHrEosEstimate: () => query(), useSaveHrSettlement: () => mutation(vi.fn()), useConfirmHrSettlement: () => mutation(vi.fn()),
+      usePayrollConflict: () => ({ failure: Vue.ref(null), conflict: Vue.ref(false), reloading: Vue.ref(false), reloadFailure: Vue.ref(null), reload: vi.fn() }),
+      EmployeeCard: {}, EmployeeProperties: {}, CompensationSection: {}, EosSettlementSection: {}, formatDate: String, payrollErrorMessage: () => '',
+    })
+    expect(state.canReadDeparture.value).toBe(true)
+    expect(state.canReadPayroll.value).toBe(true)
+    expect(settlementEmployeeId).toBe(recorded ? 3 : 0)
+  })
+
   it('keeps the clearance launch form after a failed launch and explains the code', async () => {
     const filename = file('offboarding/[employeeId].vue')
     const departure = { employee: { id: 3, name: 'Leaver' }, clearance: { run_id: null, total: 0, done: 0 }, reason: null }

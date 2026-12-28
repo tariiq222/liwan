@@ -1,0 +1,13 @@
+{
+  "active": true,
+  "departure_date": "2026-11-30",
+  "description": "معلومات خاصة",
+  "employee": {
+    "id": 1,
+    "name": "Base Departure Employee"
+  },
+  "reason": {
+    "id": 1,
+    "name": "Resigned"
+  }
+}

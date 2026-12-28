@@ -419,14 +419,14 @@ class LiwanHrEmployee(models.Model):
         ``settlement_missing`` (no confirmed final settlement for the current departure). ``details`` names
         the employees (and equipment) concerned. The clearance checklist is deliberately not a blocker.
 
-        Each blocker applies only while the sub-feature that can resolve it is enabled for the tenant:
-        ``hr.offboarding`` records the departure, ``hr.assets`` returns the equipment and ``hr.payroll``
-        confirms the settlement. A tenant without a feature cannot satisfy its blocker, so it never blocks.
+        Departure recording belongs to base HR, so its missing date always blocks archiving.
+        Equipment and settlement blockers apply only while their resolving sub-features are enabled:
+        ``hr.assets`` returns the equipment and ``hr.payroll`` confirms the settlement.
         """
         blockers = []
         departed = self.filtered('departure_date')
         undeparted = self - departed
-        if undeparted and self._liwan_exit_feature('hr.offboarding'):
+        if undeparted:
             blockers.append(self._liwan_exit_blocker(
                 'departure_missing', self.env._('Record the departure date of the employee first.'), undeparted,
             ))

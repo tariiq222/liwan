@@ -390,16 +390,14 @@
     },
     "shiftSettings": {
       "title": "Default work schedule and timezone",
-      "hint": "Choose the reference timezone used for employee schedules and the default work schedule assigned to new employees.",
+      "hint": "Choose the reference timezone used for employee schedule days.",
       "reference": "Day reference",
       "company": "Company timezone (default)",
       "user": "Each user timezone",
       "defaultHint": "Company timezone: {timezone}. Users without a timezone use the company timezone.",
       "conflict": "These settings changed while you were editing. Reload to review the latest value before saving.",
       "reload": "Discard draft and reload",
-      "saveError": "Could not save schedule settings",
-      "defaultSchedule": "Company default work schedule",
-      "defaultScheduleHint": "The schedule new employees start on. It does not change anyone already added."
+      "saveError": "Could not save schedule settings"
     },
     "self": {
       "profile": "My employment profile",
@@ -491,6 +489,33 @@
     },
     "settingsGroups": {
       "label": "HR settings sections"
+    },
+    "departure": {
+      "title": "Employee departure",
+      "record": "Record departure",
+      "empty": "No departure has been recorded for this employee.",
+      "noReason": "No reason recorded",
+      "forbidden": "You do not have permission to manage employees.",
+      "form": {
+        "departureDate": "Departure date",
+        "departureReason": "Departure reason",
+        "departureReasonRequired": "Choose a departure reason",
+        "description": "Departure notes",
+        "setContractEnd": "End the contract on the departure date",
+        "saveError": "Could not save the departure"
+      }
+    },
+    "workWeek": {
+      "title": "Work week",
+      "hint": "The company default work days and hours. Edits apply to employees using this schedule and to leave duration calculations.",
+      "name": "Schedule name",
+      "timezone": "Timezone",
+      "defaultSchedule": "Default work schedule",
+      "defaultHint": "Changing the default applies only to new employees. Existing employees keep their schedules. Save work-week edits before changing the default.",
+      "otherSchedules": "{count} employee uses another schedule | {count} employees use another schedule",
+      "defaultBadge": "Default",
+      "editDefault": "Edit in work-week settings",
+      "timeTab": "Time and work schedules"
     },
     "lifecycle": {
       "stepDetails": "Plan details"

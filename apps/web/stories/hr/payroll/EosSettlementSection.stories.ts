@@ -3,7 +3,7 @@ import EosSettlementSection from '../../../app/components/hr/payroll/EosSettleme
 import RecordPage from '@liwan/ui/app/components/shared/layout/RecordPage.vue'
 import { storyContext } from '../../support/context'
 
-// The end-of-service settlement on the offboarding record: the server's estimate before anything is saved, a draft that
+// The end-of-service settlement on the employee record: the server's estimate before anything is saved, a draft that
 // is saved with its case and open deductions, and a confirmed settlement that is read-only. Confirming asks inline and
 // stays pending until the server answers.
 const employee = { id: 2, name: 'خالد الشمري' }
@@ -43,7 +43,7 @@ const meta = {
   component: EosSettlementSection,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/offboarding/[employeeId].vue:192', 'قسم تسوية نهاية الخدمة في سجل مغادرة الموظف: تقدير المكافأة وبدل الإجازة، وحفظ المسودة بحالتها وخصوماتها، واعتماد التسوية بتأكيد مضمّن يبقى معلّقًا حتى يردّ الخادم.'),
+    ...storyContext('apps/web/app/pages/hr/employees/[employeeId].vue:186', 'قسم تسوية نهاية الخدمة في سجل مغادرة الموظف: تقدير المكافأة وبدل الإجازة، وحفظ المسودة بحالتها وخصوماتها، واعتماد التسوية بتأكيد مضمّن يبقى معلّقًا حتى يردّ الخادم.'),
   },
   args: {
     settlement: null,
@@ -60,7 +60,7 @@ const meta = {
   render: args => ({
     components: { EosSettlementSection, RecordPage },
     setup: () => ({ args }),
-    template: '<RecordPage title="خالد الشمري" back-to="/hr/offboarding"><EosSettlementSection v-bind="args" /></RecordPage>',
+    template: '<RecordPage title="خالد الشمري" back-to="/hr"><EosSettlementSection v-bind="args" /></RecordPage>',
   }),
 } satisfies Meta<typeof EosSettlementSection>
 

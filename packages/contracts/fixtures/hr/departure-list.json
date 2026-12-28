@@ -4,14 +4,14 @@
       "active": true,
       "clearance": {
         "done": 0,
-        "run_id": 15,
-        "total": 2
+        "run_id": null,
+        "total": 0
       },
       "departure_date": "2026-11-30",
-      "description": "استقالة شخصية",
+      "description": "معلومات خاصة",
       "employee": {
         "id": 1,
-        "name": "Leaving Employee"
+        "name": "Base Departure Employee"
       },
       "reason": {
         "id": 2,

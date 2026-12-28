@@ -91,7 +91,7 @@ LOCALE_ROOTS = (
 STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'access/branches/BranchRoleAssignments.vue',
     'auth/LoginCodeStep.vue',
-    'hr/shifts/ShiftSettingsForm.vue',
+    'hr/WorkWeekForm.vue', 'hr/DepartureForm.vue', 'hr/shifts/ShiftSettingsForm.vue',
     'hr/warnings/WarningSettingsForm.vue', 'hr/warnings/WarningTypesCard.vue',
     'hr/insurance/InsuranceSettingsForm.vue', 'hr/insurance/InsuranceProvidersCard.vue',
     'hr/LeaveSettingsForm.vue', 'hr/LeaveApprovalCard.vue',
@@ -1644,7 +1644,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('pages/hr/shifts/assignments/[assignmentId].vue',
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '<ShiftAssignmentForm'), ()),
     ('pages/hr/onboarding/new.vue', ('<SharedActionModal', '<SharedUnsavedChanges :dirty="dirty"'), ()),
-    ('components/hr/lifecycle/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
+    ('components/hr/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
     ('components/hr/lifecycle/RunCancel.vue', ('<SharedInlineConfirm', '<UTextarea', 'color="error"'), ()),
     ('pages/hr/departments/[departmentId].vue',
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '/hr/documents/department-'), (re.compile(r'<SharedDataTable\b'),)),
