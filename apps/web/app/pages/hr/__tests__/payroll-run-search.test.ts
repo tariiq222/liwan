@@ -56,7 +56,8 @@ describe('payroll run employee search', () => {
     const run = { id: 3, month: '2026-12', state: 'draft', allowed_actions: [], warnings: [], employee_count: 2, totals: {} }
     const shared = {
       computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick,
-      useRoute: () => route, useRouter: () => ({ replace }), useHydrated: () => Vue.ref(true),
+      useRoute: () => route, useRouter: () => ({ replace, afterEach: () => () => {}, onError: () => () => {} }), useHydrated: () => Vue.ref(true),
+      useNuxtApp: () => ({ hook: () => () => {} }),
     }
     for (const [name, value] of Object.entries(shared)) vi.stubGlobal(name, value)
     const globals = {
