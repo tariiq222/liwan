@@ -15,11 +15,15 @@ import { commercialRestoreGate, finalizeVerifiedRestore, revalidateCommercialRes
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import { runSubscriptionReconfigure, type SubscriptionAdapter } from './subscription-reconfigure.js'
 import { actorLabel } from '../admin-auth/grants.js'
+import { FoundingRetryRefused, readFoundingRetryProof, refuseFoundingRetryClaim, requireFoundingRetryProof, type FoundingRetryProof, type FoundingRetryGeneration } from '../billing-source/founding-retry.js'
+import type { SourceClient } from '../billing-source/client.js'
 
 /** The physical adapter must atomically enforce fence validity at each mutation.
  * A caller-provided callback or a preflight lease check alone is NOT sufficient.
  * No production adapter is configured by default. */
 export interface SharedFencedAdapter extends SubscriptionAdapter {
+  /** The authoritative source read required only by an explicitly retried founding. */
+  getFoundingRetryEligibility?: SourceClient['getFoundingRetryEligibility']
   /** An observation that cannot be made is `unknown`; `onFailure` receives why. */
   observe(job: SharedJob, onFailure?: (error: unknown) => void): Promise<unknown>
   applyFenced(input: { job: SharedJob; attemptId: string; fence: number; assertOwned: () => Promise<void> }): Promise<void>
@@ -271,6 +275,8 @@ const LEASE_RENEWAL_MS = 15_000
 export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFencedAdapter, captures?: CaptureSlot) {
   if (!adapter) throw new Error('shared_adapter_unavailable')
   z.uuid().parse(id)
+  let retryProof: FoundingRetryProof | null = null
+  let retryGeneration: FoundingRetryGeneration | undefined
   // Preflight only on the subscription-capable path; legacy adapters (no
   // subscriptionRunner/observeSubscription) never see this extra query.
   const subscriptionCapable=Boolean(adapter.subscriptionRunner || adapter.observeSubscription || adapter.observeRestoreSubscription)
@@ -329,7 +335,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     if(job.operation!=='restore' || row.state!=='queued' || !row.receipt)throw Error('shared_job_not_claimable')
     return finishCommercialRestore(job,row)
   }
-  const claim = await transaction(pool, async client => {
+  const claimOnce = () => transaction(pool, async client => {
     const result = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND state='queued' AND (lease_until IS NULL OR lease_until<=clock_timestamp()) FOR UPDATE", [id])
     if (!result.rowCount) throw new Error('shared_job_not_claimable')
     const row = result.rows[0]
@@ -342,6 +348,10 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       await quarantineEnrollment(client, id)
       return null
     }
+    if (row.payload?.operation === 'provision') {
+      const generation = await requireFoundingRetryProof(client, row, retryProof, 'claim')
+      if (generation) return { retryPreflight: generation }
+    }
     const job = bindJob(row.payload)
     if (row.business_key !== businessKey(job) || row.payload_digest !== payloadDigest(job)) throw new Error('shared_job_identity_corrupt')
     const target = await resolveProvisionTarget(client,row.control_tenant_id,job)
@@ -352,6 +362,21 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     await client.query("UPDATE shared_jobs SET state='running',attempt_id=$1,fence=$2,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$3", [attemptId,fence,id])
     return { row,job,attemptId,fence }
   })
+  let result: Awaited<ReturnType<typeof claimOnce>>
+  try {
+    result = await claimOnce()
+    if (result && typeof result === 'object' && 'retryPreflight' in result) {
+      retryGeneration = result.retryPreflight
+      // Only an explicit provision retry takes this path. Its first pass changes nothing and releases every lock.
+      retryProof = await readFoundingRetryProof(pool, id, adapter.getFoundingRetryEligibility, retryGeneration!)
+      result = await claimOnce()
+    }
+  } catch (error) {
+    if (error instanceof FoundingRetryRefused && retryGeneration) return refuseFoundingRetryClaim(pool, id, error, retryGeneration)
+    throw error
+  }
+  if (result && typeof result === 'object' && 'retryPreflight' in result) throw new Error('founding_retry_job_changed')
+  const claim = result
   if (claim === 'capture') {
     if (!captures) throw new Error('shared_job_not_claimable')
     return startCaptureJob(pool, id, adapter, captures)
@@ -361,13 +386,17 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     const current = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() FOR UPDATE", [id,claim.attemptId,claim.fence])
     if (!current.rowCount) throw new Error('shared_lease_lost')
     await requireWorkerAuthority(client, current.rows[0])
+    if (current.rows[0].payload?.operation === 'provision') await requireFoundingRetryProof(client, current.rows[0], retryProof, 'effect')
     const target = await resolveProvisionTarget(client,claim.row.control_tenant_id,claim.job)
     reconcileSharedJob(claim.job,target,current.rows[0].journal,{state:'unknown'})
     return action(client,current.rows[0])
   })
-  const assertOwned = () => owned(async client => {
-    await client.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp()", [id,claim.attemptId,claim.fence])
-  })
+  const assertOwned = async () => {
+    if (retryProof) retryProof = await readFoundingRetryProof(pool, id, adapter.getFoundingRetryEligibility, retryGeneration!)
+    return owned(async client => {
+      await client.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp()", [id,claim.attemptId,claim.fence])
+    })
+  }
   // `code` names what stopped the job and belongs to the needs_intervention stage only: it is audited with the transition.
   const append = async (stage: 'prepared'|'started'|'needs_intervention', observation: unknown, code?: string) => {
     const appended = await owned(async (client,row) => {
@@ -407,6 +436,10 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       decision = reconcileSharedJob(claim.job,target,journal,observation)
     }
     if (decision.action === 'execute') {
+      if (retryProof) {
+        // Remote source reads stay outside control transactions; the owned step pins the returned deadline again.
+        await assertOwned()
+      }
       journal = await append('started',observation)
       await assertOwned()
       try { await adapter.applyFenced({job:claim.job,attemptId:claim.attemptId,fence:claim.fence,assertOwned}) }
@@ -455,6 +488,9 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       return { state:'verified',receipt }
     })
   } catch (error) {
+    if (retryProof && error instanceof FoundingRetryRefused) {
+      return refuseFoundingRetryClaim(pool, id, error, retryGeneration!, { attemptId: claim.attemptId, fence: claim.fence })
+    }
     if (error instanceof Error && error.message === 'enrollment_authority_invalid') {
       await transaction(pool, async client => {
         const current = await client.query("SELECT id FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' FOR UPDATE", [id, claim.attemptId, claim.fence])

@@ -1,4 +1,4 @@
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { SourceError, type DeliveryBody, type SourceClient, type UsageLine } from './client.js'
 import type { FoundingHold } from './founding-state.js'
 import type { Queryable } from './mapping.js'
@@ -17,18 +17,47 @@ const DEFAULT_SEND_LIMIT = 20
 const BACKOFF = 'clock_timestamp() + make_interval(mins => LEAST(60, (2 ^ LEAST(attempts, 6))::int))'
 /** `YYYY-MM-DDTHH:MM:SS.UUUUUUZ` of a row's `reported_at`: exact for matching the row again, cut to milliseconds for the instance. */
 const EXACT_TIMESTAMP = `to_char(w.reported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+const retryExists = (subscription: string) => `EXISTS(SELECT 1 FROM billing_source_founding_retries r WHERE r.subscription_id=${subscription})`
+
+/** Serialize pending dispatches without a transaction/row lock. A recovery waits for already-sent feedback to finish. */
+async function withPendingDeliveryLock<T>(pool: Pool, subscriptionId: string, action: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect(), key = `billing-source-pending-delivery:${subscriptionId}`
+  try { await client.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [key]) }
+  catch (error) { client.release(true); throw error }
+  let failed = false, discard = false
+  try { return await action(client) }
+  catch (error) { failed = true; throw error }
+  finally {
+    try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]) }
+    catch (error) { discard = true; if (!failed) throw error }
+    finally { client.release(discard) }
+  }
+}
+
+/** The request marker is already durable; drain older pending sends, then read source eligibility outside every lock. */
+export async function waitForPendingDelivery(pool: Pool, subscriptionId: string): Promise<boolean> {
+  return withPendingDeliveryLock(pool, subscriptionId, async client => {
+    const uncertain = await client.query(`SELECT 1 FROM billing_source_writebacks WHERE subscription_id=$1 AND kind='delivery'
+      AND body->>'state'='pending' AND acknowledged_at IS DISTINCT FROM reported_at AND last_error IS NOT NULL`, [subscriptionId])
+    return !uncertain.rowCount
+  })
+}
 
 /**
  * Queues the delivery state for the instance. A body that equals the stored one changes nothing; `delivered` never goes back
- * to another state (the tenant has an applied release for good).
+ * to another state (the tenant has an applied release for good). A founding recovery holds intermediate pending feedback,
+ * including a missing or pending local outbox: the failure episode may already exist at the source, and sending pending
+ * would bump its revision and invalidate the request. Failed and delivered outcomes keep their normal paths.
  */
 export async function reportDelivery(client: Queryable, input: { subscriptionId: string; state: 'pending' | 'delivered' | 'failed'; reason?: WritebackReason; workspaceUrl?: string }): Promise<void> {
   const body: DeliveryBody = { state: input.state, ...(input.reason ? { reason: input.reason } : {}), ...(input.workspaceUrl ? { workspace_url: input.workspaceUrl } : {}) }
   await client.query(`INSERT INTO billing_source_writebacks(subscription_id,kind,body,reported_at,next_attempt_at)
-    VALUES ($1,'delivery',$2::jsonb,clock_timestamp(),clock_timestamp())
+    SELECT $1,'delivery',$2::jsonb,clock_timestamp(),clock_timestamp()
+    WHERE NOT ($2::jsonb->>'state'='pending' AND ${retryExists('$1')})
     ON CONFLICT (subscription_id,kind) DO UPDATE SET body=EXCLUDED.body, reported_at=EXCLUDED.reported_at, next_attempt_at=EXCLUDED.next_attempt_at, attempts=0, last_error=NULL
     WHERE billing_source_writebacks.body IS DISTINCT FROM EXCLUDED.body
-      AND NOT (billing_source_writebacks.body->>'state'='delivered' AND EXCLUDED.body->>'state'<>'delivered')`,
+      AND NOT (billing_source_writebacks.body->>'state'='delivered' AND EXCLUDED.body->>'state'<>'delivered')
+      AND NOT (EXCLUDED.body->>'state'='pending' AND ${retryExists('$1')})`,
   [input.subscriptionId, JSON.stringify(body)])
 }
 
@@ -62,34 +91,57 @@ export async function sendDueWritebacks(pool: Pool, deps: { client: SourceClient
     LEFT JOIN entitlement_state e ON e.control_tenant_id=s.control_tenant_id
     WHERE w.acknowledged_at IS DISTINCT FROM w.reported_at AND w.next_attempt_at <= clock_timestamp()
       AND (s.control_tenant_id IS NULL OR e.source='billing_source')
+      AND NOT (w.kind='delivery' AND w.body->>'state'='pending' AND ${retryExists('w.subscription_id')})
     ORDER BY w.next_attempt_at, w.subscription_id LIMIT $1`, [deps.limit ?? DEFAULT_SEND_LIMIT])).rows
   let acknowledged = 0
   let failed = 0
   for (const row of due) {
     if (deps.signal?.aborted) break
+    let failureRecorded = false
     try {
       // The instance compares milliseconds; the row is matched again on the exact value.
       const sentAt = `${row.reported_at.slice(0, 23)}Z`
-      const applied = row.kind === 'delivery'
-        ? await deps.client.putDelivery(row.subscription_id, row.body, sentAt)
-        : await deps.client.putUsage(row.subscription_id, { lines: row.body.lines ?? [] }, sentAt)
-      await settle(pool, row, applied)
-      acknowledged++
+      const send = async (database: Queryable) => {
+        const applied = row.kind === 'delivery'
+          ? await deps.client.putDelivery(row.subscription_id, row.body, sentAt)
+          : await deps.client.putUsage(row.subscription_id, { lines: row.body.lines ?? [] }, sentAt)
+        await settle(database, row, applied)
+      }
+      if (row.kind === 'delivery' && row.body.state === 'pending') {
+        const sent = await withPendingDeliveryLock(pool, row.subscription_id, async client => {
+          const current = await client.query(`SELECT 1 FROM billing_source_writebacks WHERE subscription_id=$1 AND kind='delivery'
+            AND reported_at=$2::timestamptz AND body=$3::jsonb AND NOT ${retryExists('$1')}`, [row.subscription_id, row.reported_at, JSON.stringify(row.body)])
+          if (!current.rowCount) return false
+          try { await send(client) }
+          catch (error) {
+            // Record uncertainty before releasing the barrier, so recovery cannot race the failure bookkeeping.
+            await recordFailure(client, row, error)
+            failureRecorded = true
+            throw error
+          }
+          return true
+        })
+        if (sent) acknowledged++
+      } else { await send(pool); acknowledged++ }
     } catch (error) {
       failed++
       const errorClass = error instanceof SourceError ? error.code : 'internal_error'
       deps.log?.(`billing source write-back ${row.kind} failed: ${errorClass}`)
-      await pool.query(`UPDATE billing_source_writebacks SET attempts=attempts+1, last_error=$4,
-        next_attempt_at=${BACKOFF}
-        WHERE subscription_id=$1 AND kind=$2 AND reported_at=$3::timestamptz`, [row.subscription_id, row.kind, row.reported_at, errorClass])
+      if (!failureRecorded) await recordFailure(pool, row, error)
     }
   }
   return { acknowledged, failed }
 }
 
+async function recordFailure(pool: Queryable, row: DueRow, error: unknown): Promise<void> {
+  const code = error instanceof SourceError ? error.code : 'internal_error'
+  await pool.query(`UPDATE billing_source_writebacks SET attempts=attempts+1,last_error=$4,next_attempt_at=${BACKOFF}
+    WHERE subscription_id=$1 AND kind=$2 AND reported_at=$3::timestamptz`, [row.subscription_id, row.kind, row.reported_at, code])
+}
+
 /** `applied`: the row is acknowledged. Not applied: the instance holds a newer `reported_at`; a usage row is closed (a fresher report follows),
  * a delivery row is stamped again and sent again with backoff. */
-async function settle(pool: Pool, row: DueRow, applied: boolean): Promise<void> {
+async function settle(pool: Queryable, row: DueRow, applied: boolean): Promise<void> {
   const at = [row.subscription_id, row.kind, row.reported_at]
   if (applied || row.kind === 'usage') {
     await pool.query('UPDATE billing_source_writebacks SET acknowledged_at=reported_at, attempts=0, last_error=NULL WHERE subscription_id=$1 AND kind=$2 AND reported_at=$3::timestamptz', at)

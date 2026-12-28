@@ -40,8 +40,8 @@ const foundingRetryEligibilitySchema = z.union([
 ])
 export type FoundingRetryEligibility = z.infer<typeof foundingRetryEligibilitySchema>
 /** A decision is a current read, never reusable authority to start an effect later. */
-const FOUNDING_RETRY_READ_MAX_AGE_MS = 30_000
-const FOUNDING_RETRY_CLOCK_SKEW_MS = 5_000
+export const FOUNDING_RETRY_READ_MAX_AGE_MS = 30_000
+export const FOUNDING_RETRY_CLOCK_SKEW_MS = 5_000
 
 export type SourceClient = {
   /** One keyset page, the items still unparsed: the pass decides what a bad item means. */

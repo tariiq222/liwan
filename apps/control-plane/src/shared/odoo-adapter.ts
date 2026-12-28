@@ -12,6 +12,7 @@ import { businessKey,payloadDigest } from './provisioning.js'
 import { foundingDigest,type FoundingPayload } from './founding-payload.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
 import { CAPTURE_LEASE_MS, type SharedFencedAdapter } from './job-worker.js'
+import { createSourceClient } from '../billing-source/client.js'
 import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 import { provisionAdmin, requireOnboardingAuthority } from './onboarding.js'
 import { requireJobAuthority } from './job-store.js'
@@ -72,6 +73,7 @@ const captureResultSchema=z.strictObject({state:z.literal('captured'),capturedAt
 export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):SharedFencedAdapter & Required<import('../commercial/invitation-odoo.js').OdooPasswordAdapter> & {setTenantStatus:import('../commercial/suspension.js').TenantStatusRunner;reconcileBackup(job:SharedJob,attemptId?:string):Promise<'done'>} {
   if(!config.sharedRuntimeConfigPath || !config.tenantRegistryPath)throw Error('shared_adapter_unavailable')
   const runtime=loadSharedRuntimeConfig(config.sharedRuntimeConfigPath)
+  const retrySource=config.billingSource?.key?createSourceClient({sourceUrl:config.billingSource.sourceUrl,key:config.billingSource.key,signal}):undefined
   const adminPasswordRunner=createAdminPasswordRunner(pool,config)
   const tenantStatusRunner=createTenantStatusRunner(pool,config,signal)
   const execute=async(job:SharedJob,action:'observe'|'apply'|'reconcile',claim?:{attemptId:string;fence:number;assertOwned:()=>Promise<void>},attemptId?:string)=>{
@@ -269,6 +271,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     })
   }
   return {
+    getFoundingRetryEligibility:config.founding?retrySource?.getFoundingRetryEligibility:undefined,
     subscriptionRunner,observeSubscription,observeUsage,
     observeRestoreSubscription,reconcileBackup,capture,
     async observe(job,onFailure){
