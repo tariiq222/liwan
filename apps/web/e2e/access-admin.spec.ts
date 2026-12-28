@@ -129,6 +129,7 @@ test('employee preselection invites an account through the complete routed form'
   await expect(page.locator('#employee-search')).toBeDisabled()
   await expect(page.locator('#login')).toHaveValue(loginName)
   await expect(page.locator('input[type="password"]')).toHaveCount(0)
+  await page.getByTestId('settings-user-next').click()
   await page.getByRole('checkbox', { name: employeeRole.name.ar, exact: true }).check()
   await page.getByRole('button', { name: 'إرسال الدعوة', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: `أرسلنا دعوة إلى ${loginName}` })).toBeVisible()
@@ -167,7 +168,8 @@ test('a new account is invited from name, login and roles without an employee, a
   await expect(page.locator('input[type="password"]')).toHaveCount(0)
   await page.locator('#name').fill('حساب بلا موظف')
   await page.locator('#login').fill(loginName)
-  // The role choices are `UCheckbox` rows labelled by the role name (users/new.vue:149-157).
+  await page.getByTestId('settings-user-next').click()
+  // The role choices are `UCheckbox` rows labelled by the role name (users/new.vue).
   await page.getByRole('checkbox', { name: employeeRole.name.ar, exact: true }).check()
   await page.getByRole('button', { name: 'إرسال الدعوة', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: `أرسلنا دعوة إلى ${loginName}` })).toBeVisible()

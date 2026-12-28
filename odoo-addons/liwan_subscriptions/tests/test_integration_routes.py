@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The machine routes of Subscriptions (/api/v1/integration/subscriptions), by integration key alone."""
+import json
 from datetime import timedelta
 
 from odoo import fields
@@ -268,6 +269,28 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         items = {item['id']: item for item in self.pull(value).json()['items']}
         self.assertEqual(items[subscription.id], events[0]['data'])
         self.assertEqual(items[subscription.id]['company_profile']['address']['country_code'], 'SA')
+
+    def test_a_subscription_without_a_choice_of_modules_has_exactly_this_body(self):
+        """Byte for byte what the snapshot was before a line had ``options``: a receiver refuses another body under a revision it
+        already holds."""
+        _key, value = self.machine_key(SCOPE_READ)
+        party = self.dress(self.new_party('Rowad Trading'))
+        subscription = self.make(party=party, cycle='yearly', external_ref='SUB-41', workspace_slug='rowad')
+        expected = (
+            f'{{"id":{subscription.id},"revision":1,"external_ref":"SUB-41","customer":{{"id":{party.id},"external_ref":"CUST-0318"}},'
+            '"company_profile":{"name":"Rowad Trading","legal_name":null,"tax_number":"300000000000003",'
+            '"commercial_registration":"1010000000","address":{"street":"King Fahd Road 100","city":"Riyadh","postal_code":"12211",'
+            f'"country_code":"SA"}},"phone":"+966500000001","email":"{party.email}","logo_url":null}},'
+            '"admin":{"name":"Sara","login":"sara@rowad.example.sa"},"workspace_slug":"rowad",'
+            '"lines":[{"product_code":"APP-CRM","quantity":5,"free_until":null},'
+            '{"product_code":"APP-HELPDESK","quantity":5,"free_until":null}],'
+            '"cycle":"yearly","status":"founding","founding_ends_on":"2027-01-24","renewal_date":"2027-01-24","covered_until":null,'
+            '"delivery_state":"pending","customer_portal_url":null,"updated_at":"2027-01-10T09:00:00Z"}'
+        )
+        pulled = next(item for item in self.pull(value).json()['items'] if item['id'] == subscription.id)
+        for name, body in {'event': self.events(subscription)[0]['data'], 'pull': pulled}.items():
+            with self.subTest(name):
+                self.assertEqual(json.dumps(body, separators=(',', ':')), expected)
 
     def test_pull_serves_shared_and_company_customers_alike(self):
         """The pull reads its customers by the rule of this addon, whichever other application narrows or widens the

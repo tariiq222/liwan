@@ -126,6 +126,8 @@ policies() {
     tools/shared_isolation_acceptance/known-regressions.test.mjs tools/shared_isolation_acceptance/t17-image-negative.test.mjs
   PYTHONPATH=deploy/shared python3 -B -m unittest deploy/shared/test_odoo_config.py deploy/shared/test_assets.py deploy/shared/test_dbselect.py
   # The control-plane runtime tests drive the local-runtime scripts with fake docker/lsof/npm/curl and the Node on PATH (no Docker, database or fixed port).
+  # The host monitor grant tests also start a private cluster from the runner's PostgreSQL 16; on CI missing binaries fail instead of skipping.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then export LIWAN_TEST_PG_BIN=/usr/lib/postgresql/16/bin; fi
   python3 -B -m unittest deploy/control-plane/test_*.py
   PYTHONPATH=tools/documents_acceptance python3 -B -m unittest tools/documents_acceptance/test_acceptance.py
   # The telephony package: the agent's tests (they put their own src on sys.path) and the renderer's. Neither tests
