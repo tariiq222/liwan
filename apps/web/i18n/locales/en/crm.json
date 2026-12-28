@@ -565,7 +565,6 @@
       },
       "flow": {
         "title": "Import a file",
-        "step": "Step {current} of {total}: {name}",
         "steps": {
           "upload": "Upload the file",
           "mapping": "Map the columns",

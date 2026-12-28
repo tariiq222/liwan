@@ -24,7 +24,7 @@ import {
 const NO_WITHHOLDING = { mode: 'off', applicable: false, options: [], missing_line_indexes: [] }
 
 // Mocked Playwright spec for Finance T1 (Fiscal Positions & Saudi Import VAT):
-// 1. Settings CRUD: protected localization position, create via SharedCreatePanel, edit with 422 shared_tax_mapping &
+// 1. Settings CRUD: protected localization position, create via SharedActionModal, edit with 422 shared_tax_mapping &
 //    409 conflict recovery, archive/unarchive with 422 position_in_use refusal.
 // 2. Partner fiscal position override: automatic effective position, manual override set/clear, and read-only view
 //    when caller lacks finance.taxes.manage (no fiscal_position_id sent on save).

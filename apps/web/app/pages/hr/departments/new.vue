@@ -15,11 +15,11 @@ const backTo = computed(() => owningListBack(route.query, sourcePaths.value, rou
 function saved(department: { id: number }) { void navigateTo({ path: `/hr/departments/${department.id}`, query: { returnTo: router.resolve(backTo.value).fullPath } }, { replace: true }) }
 </script>
 <template>
-  <SharedCreatePanel :title="t('hr.depts.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('hr.depts.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" />
     <SharedPageState v-else :loading="departments.isLoading.value || employees.isLoading.value" :error="initialDataReady ? undefined : dependencyError" @retry="retryDependencies">
       <DepartmentForm :initial-parent-id="initialParentId" :departments="departments.data.value?.items ?? []" :employees="employees.data.value?.items ?? []" :back-to="backTo" @saved="saved" />
     </SharedPageState>
     <SharedPageState v-if="canManage && initialDataReady && dependencyError" :error="dependencyError" @retry="retryDependencies" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

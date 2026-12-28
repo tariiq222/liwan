@@ -10,8 +10,8 @@ const backTo = '/inbox/catalog'
 
 <template>
   <SharedRecordPage :title="t('inbox.catalog.title')" hide-header><InboxCatalogsSection /></SharedRecordPage>
-  <SharedCreatePanel :title="t('inbox.catalog.connect.title')" :description="t('inbox.catalog.connect.hint')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('inbox.catalog.connect.title')" :description="t('inbox.catalog.connect.hint')" :back-to="backTo">
     <InboxCatalogConnectForm v-if="can('inbox.catalog.manage')" :back-to="backTo" @saved="catalog => navigateTo(`${backTo}/${catalog.id}`, { replace: true })" />
     <SharedForbiddenState v-else />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

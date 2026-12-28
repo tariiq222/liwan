@@ -41,7 +41,7 @@ test.describe('Storybook stories render without errors', () => {
         // `toBeEmpty()` checks text content, so icon-only or skeleton-only stories
         // (no visible text, real DOM) would be misreported as empty; a rendered
         // child element is the right signal that the story actually painted.
-        // A route-backed panel (SharedCreatePanel's USlideover) teleports its dialog
+        // A route-backed action modal (SharedActionModal's UModal) teleports its dialog
         // to <body>, leaving only a comment in the root; that open dialog is then the
         // painted element. Every other story still needs an element in its root.
         await expect(page.locator('#storybook-root > *, body > [role="dialog"][data-state="open"]').first()).toBeVisible({ timeout: 10_000 })

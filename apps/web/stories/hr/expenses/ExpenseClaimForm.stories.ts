@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
+import { useI18n } from 'vue-i18n'
 import ExpenseClaimForm from '../../../app/components/hr/expenses/ExpenseClaimForm.vue'
-import CreatePanel from '@liwan/ui/app/components/shared/layout/CreatePanel.vue'
+import ActionModal from '@liwan/ui/app/components/shared/layout/ActionModal.vue'
 import { storyContext } from '../../support/context'
 import { claimFixture, categoriesFixture, custodyFixture } from './fixtures'
 
@@ -9,7 +10,7 @@ const meta = {
   component: ExpenseClaimForm,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/expenses/new.vue:33', 'نموذج المطالبة داخل `SharedCreatePanel`: التاريخ ومصدر الدفع وبنود المصروف مع إجماليها، وتذييل واحد `SharedFormActions`.'),
+    ...storyContext('apps/web/app/pages/hr/expenses/new.vue:41', 'نموذج المطالبة داخل `SharedActionModal`: التاريخ ومصدر الدفع وبنود المصروف مع إجماليها، وتذييل واحد `SharedFormActions`.'),
   },
   args: {
     categories: categoriesFixture.filter(category => category.active),
@@ -18,9 +19,9 @@ const meta = {
     backTo: '/hr/expenses',
   },
   render: args => ({
-    components: { ExpenseClaimForm, CreatePanel },
-    setup: () => ({ args }),
-    template: '<CreatePanel title="مطالبة جديدة" back-to="/hr/expenses"><ExpenseClaimForm v-bind="args" /></CreatePanel>',
+    components: { ExpenseClaimForm, ActionModal },
+    setup: () => ({ args, t: useI18n().t }),
+    template: '<ActionModal :title="t(\'hrExpenses.new\')" back-to="/hr/expenses"><ExpenseClaimForm v-bind="args" /></ActionModal>',
   }),
 } satisfies Meta<typeof ExpenseClaimForm>
 

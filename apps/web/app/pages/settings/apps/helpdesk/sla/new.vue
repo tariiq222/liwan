@@ -35,7 +35,7 @@ function retry() {
       :can-edit="canManage"
     />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('helpdesk.settings.sla.add')" :back-to="backTo">
+  <SharedActionModal :title="t('helpdesk.settings.sla.add')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.forbidden')" />
     <SharedPageState v-else :loading="resources.isPending.value" :error="resources.error.value" @retry="retry">
       <HelpdeskSlaForm
@@ -48,5 +48,5 @@ function retry() {
         @cancel="router.push(backTo)"
       />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>
