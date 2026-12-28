@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { existsSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
-import { addTemplate, addTypeTemplate, defineNuxtModule, getLayerDirectories, updateTemplates } from '@nuxt/kit'
+import { addTemplate, addTypeTemplate, defineNuxtModule, getLayerDirectories, updateTemplates } from 'nuxt/kit'
 import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles.ts'
 import { buildLocalePlan } from './routeLocalePlan'
 

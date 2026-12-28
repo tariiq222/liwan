@@ -103,9 +103,9 @@ describe('route locale discovery', () => {
   it('follows registered shared-layer components and package aliases to discovery-only messages', () => {
     const f = fixture()
     f.file('app/pages/finance.vue', '<template><SharedFinanceSummary /></template>')
-    const component = f.file('layers/ui/app/components/shared/FinanceSummary.vue', '<script setup>import { label } from "@fixture/ui/app/utils/label"</script><template>{{ $t(label) }}</template>')
+    const component = f.file('layers/ui/app/components/shared/FinanceSummary.vue', '<script setup>import { label } from "@liwan/ui/app/utils/label"</script><template>{{ $t(label) }}</template>')
     f.file('layers/ui/app/utils/label.ts', 'export const label = "finance.document.body"')
-    const plan = f.plan({ layerDirs: [join(f.root, 'layers/ui/app')], aliases: { '@fixture/ui': join(f.root, 'layers/ui') }, components: [{ pascalName: 'SharedFinanceSummary', filePath: component }] })
+    const plan = f.plan({ layerDirs: [join(f.root, 'layers/ui/app')], aliases: { '@liwan/ui': join(f.root, 'layers/ui') }, components: [{ pascalName: 'SharedFinanceSummary', filePath: component }] })
     expect(plan.pages['pages/finance.vue']).toEqual(['finance'])
     expect(plan.shell.ar).not.toHaveProperty('finance.document')
   })
