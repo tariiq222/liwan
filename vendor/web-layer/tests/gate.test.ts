@@ -34,9 +34,9 @@ afterEach(() => { vi.restoreAllMocks() })
 const withOnly = (...names: string[]) => { centre.state.capabilities = { status: 200, body: { capabilities: names } } }
 
 describe('the route table', () => {
-  it('lists exactly the 13 reads and the withdrawal, and nothing that starts a deletion or restores', () => {
+  it('lists exactly the 14 reads and the withdrawal, and nothing that starts a deletion or restores', () => {
     expect(PLATFORM_CENTER_ROUTES.map(route => `${route.method} ${route.name}`)).toEqual([
-      'GET workspaces.list', 'GET workspaces.state', 'GET demos.list', 'GET operations.list', 'GET operations.get', 'GET backups.list', 'GET backups.workspace',
+      'GET workspaces.list', 'GET workspaces.state', 'GET subscriptions.state', 'GET demos.list', 'GET operations.list', 'GET operations.get', 'GET backups.list', 'GET backups.workspace',
       'GET health.components', 'GET attention.list', 'GET releases.catalog', 'GET releases.hosts', 'GET audit.list', 'GET audit.platform_calls', 'POST workspaces.deletion.withdraw',
     ])
     expect(PLATFORM_CENTER_ROUTES.filter(route => route.method === 'POST').map(route => route.name)).toEqual(['workspaces.deletion.withdraw'])
@@ -52,6 +52,26 @@ describe('the route table', () => {
     expect((await centre.get('/workspaces/not-a-uuid/state')).status).toBe(404)
     expect(centre.odooSeen).toHaveLength(0)
     expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it('only reads a subscription by a canonical, bounded billing id', async () => {
+    for (const id of ['0', '01', '-1', '1234567890123456', WORKSPACE]) {
+      expect((await centre.get(`/subscriptions/${id}/state`)).status).toBe(404)
+    }
+    expect((await centre.post('/subscriptions/23/state', {})).status).toBe(404)
+    expect(centre.controlSeen).toHaveLength(0)
+    const body = {
+      subscription_id: 23, revision: 1, status: 'founding', hold: null, source: null, workspace: null,
+      entitlement: null, applied: null, usage: null, mapping_available: false, product_lines: [], module_catalog: null,
+      releases: [], releases_total: 0, first_applied_at: null,
+    }
+    centre.state.control = { status: 200, body }
+    const response = await centre.get('/subscriptions/23/state')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(JSON.parse(response.text)).toEqual(body)
+    centre.state.control = { status: 200, body: { ...body, extra: true } }
+    expect((await centre.get('/subscriptions/23/state')).status).toBe(503)
   })
 
   it('refuses a read by POST and the withdrawal by GET', async () => {
@@ -245,7 +265,7 @@ describe('request session admission', () => {
 
 function sample(name: string): string {
   const paths: Record<string, string> = {
-    'workspaces.list': '/workspaces', 'workspaces.state': `/workspaces/${WORKSPACE}/state`, 'demos.list': '/demos', 'operations.list': '/operations', 'operations.get': `/operations/${WORKSPACE}`,
+    'workspaces.list': '/workspaces', 'workspaces.state': `/workspaces/${WORKSPACE}/state`, 'subscriptions.state': '/subscriptions/23/state', 'demos.list': '/demos', 'operations.list': '/operations', 'operations.get': `/operations/${WORKSPACE}`,
     'backups.list': '/backups', 'backups.workspace': `/workspaces/${WORKSPACE}/backups`, 'health.components': '/health', 'attention.list': '/attention', 'releases.catalog': '/releases/catalog', 'releases.hosts': '/releases/hosts',
     'audit.list': '/audit', 'audit.platform_calls': '/audit/platform-calls',
   }
@@ -281,6 +301,7 @@ describe('the signed call', () => {
     const cases: Array<[string, string, unknown]> = [
       ['/workspaces', '/v1/platform/workspaces', { page: 1 }],
       [`/workspaces/${WORKSPACE}/state`, `/v1/platform/workspaces/${WORKSPACE}/state`, {}],
+      ['/subscriptions/23/state', '/v1/platform/subscriptions/23/state', {}],
       ['/demos?page=3', '/v1/platform/demos', { page: 3 }],
       [`/operations?workspace_id=${WORKSPACE}&status=failed`, '/v1/platform/operations', { page: 1, workspace_id: WORKSPACE, status: 'failed' }],
       [`/operations/${WORKSPACE}?source=shared`, `/v1/platform/operations/${WORKSPACE}`, { source: 'shared' }],
@@ -312,7 +333,7 @@ describe('the signed call', () => {
 
 describe('input', () => {
   it.each([
-    '/workspaces?page=0', '/workspaces?page=x', '/workspaces?page=1&page=2', '/workspaces?unknown=1', '/workspaces?mode=nope', '/workspaces?q=',
+    '/subscriptions/23/state?page=1', '/workspaces?page=0', '/workspaces?page=x', '/workspaces?page=1&page=2', '/workspaces?unknown=1', '/workspaces?mode=nope', '/workspaces?q=',
     `/operations/${WORKSPACE}`, `/operations/${WORKSPACE}?source=other`, '/audit?from=2026-12-02&to=2026-12-01', '/audit/platform-calls?user_id=0',
   ])('answers 422 for %s and calls no control plane', async (path) => {
     const answer = await centre.get(path)

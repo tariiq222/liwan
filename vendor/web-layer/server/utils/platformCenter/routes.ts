@@ -4,7 +4,8 @@ import {
   platformAttentionInputSchema, platformAttentionSchema, platformAuditListInputSchema, platformAuditListSchema, platformBackupStatusSchema, platformCallListInputSchema, platformCallListSchema,
   platformCatalogListSchema, platformDemoListSchema, platformHealthInputSchema, platformHealthSchema, platformHostReleaseListSchema,
   platformOperationDetailInputSchema, platformOperationDetailSchema, platformOperationListInputSchema, platformOperationListSchema,
-  platformPageInputSchema, platformWorkspaceBackupsInputSchema, platformWorkspaceBackupsSchema, platformWorkspaceListInputSchema,
+  platformPageInputSchema, platformSubscriptionStateInputSchema, platformSubscriptionStateSchema,
+  platformWorkspaceBackupsInputSchema, platformWorkspaceBackupsSchema, platformWorkspaceListInputSchema,
   platformWorkspaceListSchema, platformWorkspaceStateInputSchema, platformWorkspaceStateSchema,
 } from '@liwan/commercial-contracts/platform/read'
 import { platformDeletionWithdrawResultSchema } from '../../../shared/platformCenter'
@@ -41,10 +42,11 @@ const read = (name: string, path: string, capability: PlatformCapability, input:
   name, method: 'GET', pattern: new RegExp(`^${path}$`), upstream: match => `/v1/platform${match[0]}`, capability, input, query, response,
 })
 
-/** The 13 reads and the one withdrawal. There is no route that asks for or confirms a deletion, drives its run, restores a workspace, suspends one or touches an operation. */
+/** The 14 reads and the one withdrawal. There is no route that asks for or confirms a deletion, drives its run, restores a workspace, suspends one or touches an operation. */
 export const PLATFORM_CENTER_ROUTES: readonly PlatformCenterRoute[] = [
   read('workspaces.list', '/workspaces', 'workspaces.read', platformWorkspaceListInputSchema, platformWorkspaceListSchema, { ...page, q: str('q'), mode: str('mode') }),
   read('workspaces.state', `/workspaces/${UUID}/state`, 'workspaces.read', platformWorkspaceStateInputSchema, platformWorkspaceStateSchema, {}),
+  read('subscriptions.state', '/subscriptions/([1-9][0-9]{0,14})/state', 'workspaces.read', platformSubscriptionStateInputSchema, platformSubscriptionStateSchema, {}),
   read('demos.list', '/demos', 'workspaces.read', platformPageInputSchema, platformDemoListSchema),
   read('operations.list', '/operations', 'workspaces.read', platformOperationListInputSchema, platformOperationListSchema, { ...page, workspace_id: str('workspace_id'), status: str('status') }),
   read('operations.get', `/operations/${UUID}`, 'workspaces.read', platformOperationDetailInputSchema, platformOperationDetailSchema, { source: str('source') }),

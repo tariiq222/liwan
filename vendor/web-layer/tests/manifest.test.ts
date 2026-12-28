@@ -79,6 +79,22 @@ describe('the platform centre manifest, registered', () => {
     for (const path of ['/platform-center/workspaces', '/platform-center/operations', '/platform-center/audit']) expect(canReachPath(user, path), path).toBe(false)
   })
 
+  it('requires both workspace and customer access for customer files and navigation', () => {
+    const path = '/platform-center/customers'
+    const access = ['platform_center.workspaces.read', 'customers.read']
+    const features = ['platform_center.enabled', 'customers.enabled']
+    const granted = identity(access, features)
+    expect(canReachPath(granted, path)).toBe(true)
+    expect(canReachPath(granted, `${path}/23`)).toBe(true)
+    expect(contextLinksForModule('platform-center', granted).map(link => link.to)).toContain(path)
+    for (const user of [identity(access), identity(access, ['customers.enabled']), ...access.map(key => identity([key], features))]) {
+      expect(canReachPath(user, path)).toBe(false)
+      expect(canReachPath(user, `${path}/23`)).toBe(false)
+      expect(useNav(user).map(item => item.to)).not.toContain(path)
+      expect(contextLinksForModule('platform-center', user).map(link => link.to)).not.toContain(path)
+    }
+  })
+
   it('lands on the first page the user may open', () => {
     expect(firstAllowedPath(identity(['platform_center.backups.read', 'platform_center.audit.read']))).toBe('/platform-center/backups')
   })
@@ -87,7 +103,7 @@ describe('the platform centre manifest, registered', () => {
 describe('locale files', () => {
   const dir = join(__dirname, '..', 'i18n', 'locales')
   const read = (code: string, name: string) => JSON.parse(readFileSync(join(dir, code, `${name}.json`), 'utf8')) as Record<string, unknown>
-  const FILES = ['platformCenter', 'platformCenterWorkspaces', 'platformCenterOperations', 'platformCenterBackups', 'platformCenterHealth', 'platformCenterReleases', 'platformCenterAudit']
+  const FILES = ['platformCenter', 'platformCenterWorkspaces', 'platformCenterOperations', 'platformCenterBackups', 'platformCenterHealth', 'platformCenterReleases', 'platformCenterAudit', 'platformCenterCustomers', 'platformCenterModules', 'platformCenterJourney']
   const paths = (value: unknown, prefix = ''): string[] => value && typeof value === 'object'
     ? Object.entries(value).flatMap(([key, item]) => paths(item, prefix ? `${prefix}.${key}` : key)) : [prefix]
 

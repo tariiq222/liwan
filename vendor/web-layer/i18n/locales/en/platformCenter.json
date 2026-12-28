@@ -3,6 +3,7 @@
     "title": "Platform center",
     "nav": {
       "health": "Service health",
+      "customers": "Customer files",
       "workspaces": "Workspaces",
       "operations": "Operations",
       "backups": "Backups",

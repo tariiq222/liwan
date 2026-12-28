@@ -1,6 +1,6 @@
 import { defineNuxtConfig } from 'nuxt/config'
 
-const FAMILIES = ['Workspaces', 'Operations', 'Backups', 'Health', 'Releases', 'Audit']
+const FAMILIES = ['Workspaces', 'Operations', 'Backups', 'Health', 'Releases', 'Audit', 'Customers', 'Modules', 'Journey']
 
 // The vendor web layer: a build that names it (`nuxt build --extends ../../vendor/web-layer`) gains the platform centre; a
 // customer build never does. Nothing here is read at run time unless the first three server values below are set.
@@ -21,7 +21,7 @@ export default defineNuxtConfig({
   // The app's icon scan reads its own sources; the layer names the icons its manifest and pages use.
   icon: {
     clientBundle: {
-      icons: ['server-cog', 'activity', 'building-2', 'workflow', 'database-backup', 'rocket', 'scroll-text'].map(name => `lucide:${name}`),
+      icons: ['server-cog', 'contact-round', 'activity', 'building-2', 'workflow', 'database-backup', 'rocket', 'scroll-text'].map(name => `lucide:${name}`),
     },
   },
 })

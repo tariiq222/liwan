@@ -34,6 +34,7 @@ A query or body key `actor_user_id` (any case, any depth) is refused with 400. T
 | --- | --- | --- | --- |
 | `GET /workspaces` | `workspaces.read` | `page`, `q`, `mode` | `platformWorkspaceListSchema` |
 | `GET /workspaces/{id}/state` | `workspaces.read` | none | `platformWorkspaceStateSchema` |
+| `GET /subscriptions/{subscription_id}/state` | `workspaces.read` | none | `platformSubscriptionStateSchema` |
 | `GET /demos` | `workspaces.read` | `page` | `platformDemoListSchema` |
 | `GET /operations` | `workspaces.read` | `page`, `workspace_id`, `status` | `platformOperationListSchema` |
 | `GET /operations/{id}` | `workspaces.read` | `source` (`legacy` or `shared`, required) | `platformOperationDetailSchema` |
@@ -47,6 +48,7 @@ A query or body key `actor_user_id` (any case, any depth) is refused with 400. T
 | `GET /audit/platform-calls` | `audit.read` | `page`, `user_id`, `capability`, `result`, `route` | `platformCallListSchema` |
 | `POST /workspaces/{customer_id}/deletion/withdraw` | `workspaces.deletion.withdraw` | body `{ reason }` only (3 to 1000 characters) | `platformDeletionWithdrawResultSchema` from `shared/platformCenter.ts` |
 
+`{subscription_id}` is the positive numeric billing subscription ID (up to 15 digits).
 `{id}` is a lowercase UUID, the workspace's. The withdrawal is the one exception: despite the `workspaces/` segment its id is the
 owning customer's (a workspace record's `customer_id`), and a workspace id answers 404. A list answers
 `{items, total, page, page_size: 25}`. There is no route to ask for or confirm a
@@ -75,6 +77,7 @@ The client capability keys are the Odoo keys, `platform_center.<name>`.
 | Nav item | Path | Capability |
 | --- | --- | --- |
 | Service health (the index) | `/platform-center` | `platform_center.health.read` or `platform_center.workspaces.read` (health and the attention list each need their own) |
+| Customer files | `/platform-center/customers`, `/platform-center/customers/[id]` | `platform_center.workspaces.read` and `customers.read` |
 | Workspaces | `/platform-center/workspaces`, `/platform-center/workspaces/[id]` | `platform_center.workspaces.read` |
 | Operations | `/platform-center/operations`, `/platform-center/operations/[id]` | `platform_center.workspaces.read` |
 | Backups | `/platform-center/backups` | `platform_center.backups.read` |
@@ -97,6 +100,9 @@ A page that needs `workspaces.deletion.withdraw` (the withdraw form on `/platfor
 | `platformCenterBackups.json` | operations and backups package | `platformCenterBackups` |
 | `platformCenterHealth.json` | health, releases and audit package | `platformCenterHealth` |
 | `platformCenterReleases.json` | health, releases and audit package | `platformCenterReleases` |
+| `platformCenterCustomers.json` | customer directory, file and invoices | `platformCenterCustomers` |
+| `platformCenterModules.json` | subscription modules | `platformCenterModules` |
+| `platformCenterJourney.json` | journey and history | `platformCenterJourney` |
 | `platformCenterAudit.json` | health, releases and audit package | `platformCenterAudit` |
 
 ar and en carry the same keys (tests check it). Arabic is the default and the UI is RTL-first, so pages use logical Tailwind

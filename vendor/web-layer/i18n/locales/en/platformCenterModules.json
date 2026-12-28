@@ -1,0 +1,49 @@
+{
+  "platformCenterModules": {
+    "title": "Subscription and modules",
+    "hint": "Module access changes immediately. Prices change from the next invoice. Chosen modules and delivered access are shown separately.",
+    "edit": "Edit modules",
+    "save": "Save modules",
+    "reason": "Reason for the change",
+    "readOnly": "Module changes are unavailable",
+    "blocked": {
+      "permission": "You do not have permission to manage subscriptions.",
+      "unavailable": "Subscription mapping or its published module catalog is unavailable.",
+      "mismatch": "The delivered subscription does not match the current subscription revision. Refresh the profile before editing.",
+      "source": "This workspace is managed by another entitlement source or is not connected yet.",
+      "contract": "This version does not support saving module choices safely. Existing choices are retained.",
+      "status": "Module changes are not allowed in this subscription state.",
+      "modules": "There are no optional modules that can be safely edited in this catalog."
+    },
+    "choice": {
+      "whole": "Modules not chosen · whole application",
+      "base": "Base only",
+      "selected": "Selected modules",
+      "unsupported": "Unrecognized selection"
+    },
+    "wholeHint": "No selection means the whole application, including its modules. Choosing base only explicitly disables all optional modules.",
+    "unmapped": "This line cannot be matched safely to an application in the published catalog.",
+    "unsupportedChoice": "The existing selection includes unavailable modules or dependencies. It is preserved and cannot be edited here.",
+    "baseOnly": "Choose base only",
+    "selectAll": "Choose all current modules",
+    "requires": "Requires:",
+    "delivered": {
+      "unknown": "Delivered: unavailable",
+      "on": "Delivered: enabled",
+      "off": "Delivered: disabled"
+    },
+    "noModules": "This application has no optional modules in the published catalog.",
+    "noLines": "No subscription lines",
+    "unknownModule": "Module {key}",
+    "stale": "The subscription or catalog changed while you were editing. Cancel and open the editor again before saving.",
+    "registryUnavailable": "Module names and presets are unavailable with the current access or connection. Catalog keys remain visible.",
+    "confirmTitle": "Confirm module removal",
+    "confirmHint": "The following modules and affected dependencies will lose access immediately. Their existing data stays readable. A reason is required.",
+    "status": {
+      "founding": "Founding",
+      "active": "Active",
+      "suspended": "Suspended",
+      "ended": "Ended"
+    }
+  }
+}

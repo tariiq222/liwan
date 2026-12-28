@@ -1,0 +1,74 @@
+{
+  "platformCenterJourney": {
+    "title": "Customer journey",
+    "description": "Recorded milestones, elapsed time and the employee responsible at the time.",
+    "history": "Full history",
+    "historyDescription": "Available events from sources you may read, newest first.",
+    "partial": "Some sources are incomplete or could not be loaded. Only available data is shown; an incomplete history cannot establish the first event.",
+    "unavailable": "Some journey data is unavailable in the current system version.",
+    "unknownDate": "Date not recorded",
+    "unknownOwner": "Responsible employee unknown",
+    "unknownActor": "Not recorded",
+    "unknownInterval": "Not enough dates to calculate elapsed time",
+    "responsible": "Responsible at milestone",
+    "actor": "Performed by",
+    "elapsed": "Days since the previous recorded milestone: {days}",
+    "days": "Days: {days}",
+    "demoUnknown": "The latest demo report does not establish when the demo started.",
+    "empty": "No events are available for this customer.",
+    "retry": "Retry",
+    "count": "No events | 1 event | {count} events",
+    "milestones": {
+      "crm_entry": "Added to CRM",
+      "demo": "24-hour demo",
+      "first_delivery": "Real workspace trial started",
+      "payment": "First recorded payment"
+    },
+    "sources": {
+      "customer": "Customer",
+      "crm": "CRM",
+      "subscription": "Subscription",
+      "workspace": "Workspace"
+    },
+    "status": {
+      "founding": "Founding",
+      "active": "Active",
+      "suspended": "Suspended",
+      "ended": "Ended"
+    },
+    "delivery": {
+      "pending": "Pending delivery",
+      "delivered": "Delivered",
+      "failed": "Delivery failed"
+    },
+    "events": {
+      "customer_created": "Customer created",
+      "subscription_created": "Subscription created",
+      "crm_entry": "Added to CRM",
+      "demo_report": "Demo status report",
+      "first_delivery": "First workspace delivery",
+      "paid_charge": "Recorded payment",
+      "won": "Opportunity won",
+      "owner": "Responsible employee changed",
+      "stage": "Stage changed",
+      "other": "Recorded event",
+      "created": "Subscription created",
+      "status": "Subscription status changed",
+      "founding_end": "Founding end changed",
+      "renewal": "Renewal changed",
+      "cycle": "Billing cycle changed",
+      "line": "Subscription lines changed",
+      "edit": "Subscription edited",
+      "grace": "Payment grace changed",
+      "payment": "Payment recorded",
+      "manual_cover": "Manual cover",
+      "void": "Invoice voided",
+      "refund": "Refund",
+      "invoice": "Invoice issued",
+      "alert": "Subscription alert",
+      "refund_due": "Refund due",
+      "delivery": "Delivery status changed"
+    },
+    "loading": "Loading dates"
+  }
+}

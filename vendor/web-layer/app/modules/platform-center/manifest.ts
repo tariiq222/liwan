@@ -10,6 +10,8 @@ const cap = (name: string) => `platform_center.${name}`
 // The index holds two sections, service health and the attention list; either one's capability opens it.
 const INDEX = { capability: cap('health.read'), anyCapabilities: [cap('workspaces.read')] }
 
+const CUSTOMERS = { to: `${PREFIX}/customers`, labelKey: 'platformCenter.nav.customers', icon: 'i-lucide-contact-round', capability: cap('workspaces.read') } as const
+
 const manifest: AppManifest = {
   id: 'platform-center',
   feature: 'platform_center.enabled',
@@ -17,6 +19,7 @@ const manifest: AppManifest = {
   rail: [{ id: 'platform-center', labelKey: 'platformCenter.title', icon: 'i-lucide-server-cog', to: PREFIX, order: 900 }],
   nav: [
     { to: PREFIX, labelKey: 'platformCenter.nav.health', icon: 'i-lucide-activity', shortcut: '', ...INDEX },
+    { ...CUSTOMERS, shortcut: '' },
     { to: `${PREFIX}/workspaces`, labelKey: 'platformCenter.nav.workspaces', icon: 'i-lucide-building-2', shortcut: '', capability: cap('workspaces.read') },
     { to: `${PREFIX}/operations`, labelKey: 'platformCenter.nav.operations', icon: 'i-lucide-workflow', shortcut: '', capability: cap('workspaces.read') },
     { to: `${PREFIX}/backups`, labelKey: 'platformCenter.nav.backups', icon: 'i-lucide-database-backup', shortcut: '', capability: cap('backups.read') },
@@ -25,6 +28,7 @@ const manifest: AppManifest = {
   ],
   contextLinks: () => [
     { id: 'health', labelKey: 'platformCenter.nav.health', icon: 'i-lucide-activity', to: PREFIX, ...INDEX, exact: true },
+    { id: 'customers', ...CUSTOMERS },
     { id: 'workspaces', labelKey: 'platformCenter.nav.workspaces', icon: 'i-lucide-building-2', to: `${PREFIX}/workspaces`, capability: cap('workspaces.read') },
     { id: 'operations', labelKey: 'platformCenter.nav.operations', icon: 'i-lucide-workflow', to: `${PREFIX}/operations`, capability: cap('workspaces.read') },
     { id: 'backups', labelKey: 'platformCenter.nav.backups', icon: 'i-lucide-database-backup', to: `${PREFIX}/backups`, capability: cap('backups.read') },
@@ -40,6 +44,7 @@ const manifest: AppManifest = {
     { path: `${PREFIX}/audit`, capability: cap('audit.read') },
   ],
   routeCapabilities: [
+    { pattern: /^\/platform-center\/customers(?:\/|$)/, capability: CUSTOMERS.capability, requiredCapabilities: ['customers.read'] },
     { pattern: /^\/platform-center\/workspaces(?:\/|$)/, capability: cap('workspaces.read') },
     { pattern: /^\/platform-center\/operations(?:\/|$)/, capability: cap('workspaces.read') },
     { pattern: /^\/platform-center\/backups(?:\/|$)/, capability: cap('backups.read') },
