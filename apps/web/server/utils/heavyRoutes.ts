@@ -19,9 +19,9 @@ const HEAVY_ROUTES: ReadonlyArray<{ kind: HeavyKind; pattern: RegExp }> = [
   { kind: 'read', pattern: /^\/api\/v1\/reports\/projects\/(?:summary|analytics)$/ },
   // Sales reports and their export (liwan_sales)
   { kind: 'read', pattern: /^\/api\/v1\/sales\/reports\/(?:summary|breakdown|export)$/ },
-  // PDF documents (liwan_meetings, liwan_finance, liwan_sales), the customer's public quotation PDF included
+  // PDF documents (liwan_meetings, liwan_finance, liwan_sales, liwan_purchase, liwan_sales_subscriptions), the customer's public quotation PDF included
   // (liwan_sales limits it per quotation, so the heavy pool is not open to one leaked link)
-  { kind: 'read', pattern: new RegExp(`^/api/v1/(?:meetings/${ID}/minutes\\.pdf|finance/invoices/${ID}/pdf|sales/orders/${ID}/pdf|public/sales/quotations/${ID}/pdf)$`) },
+  { kind: 'read', pattern: new RegExp(`^/api/v1/(?:meetings/${ID}/minutes\\.pdf|finance/invoices/${ID}/pdf|sales/orders/${ID}/pdf|purchase/orders/${ID}/pdf|subscriptions/${ID}/contract/pdf|public/sales/quotations/${ID}/pdf)$`) },
   // CRM lead export (a GET) and import column detection, preview and commit (POSTs) (liwan_crm)
   { kind: 'read', pattern: /^\/api\/v1\/crm\/export$/ },
   { kind: 'write', pattern: /^\/api\/v1\/crm\/imports(?:\/preview|\/columns)?$/ },

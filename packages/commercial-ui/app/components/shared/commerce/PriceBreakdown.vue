@@ -2,7 +2,7 @@
 import type { Quote } from '@liwan/commercial-contracts'
 import type { InvoiceLineView } from '../../../utils/invoiceLines'
 import { cadenceLabel, formatCommercialMoney, quoteLinesByTiming } from '../../../utils/commercial'
-const props = defineProps<{ quote?: Quote | null; pending?: boolean; error?: string; includedExtraBranches?: number; hqIncluded?: boolean }>()
+const props = defineProps<{ quote?: Quote | null; pending?: boolean; error?: string; hqIncluded?: boolean }>()
 defineEmits<{ retry: [] }>()
 const { t, locale } = useI18n()
 const money = (m: Quote['due_now']) => formatCommercialMoney(m, locale.value)

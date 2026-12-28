@@ -9,7 +9,7 @@ import { NO_RECORD, accountChoicesFor, payrollFinanceDraft, payrollFinancePatch,
 import { payrollFieldError } from '@/utils/payrollErrors'
 
 // The accounting mapping of payroll: the journal the entry goes to, its level of detail, the default cost center and the
-// account of each role. It saves only what changed, and only for `finance.setup.manage`; the pickers are filled from the
+// account of each role. It saves only what changed, and only for `hr.payroll.finance.manage` or `finance.setup.manage`; the pickers are filled from the
 // finance lookups the user may read. The mapping carries no revision, so the card saves the changed parts alone.
 const props = defineProps<{
   settings: HrPayrollFinanceSettings

@@ -7,7 +7,7 @@ events are fixed, so no module can send an arbitrary text through this file: it
 names one of :class:`AlertEvent` or it does not send. The channels are fixed for
 the same reason (owner decision: email and Telegram, never WhatsApp).
 
-The certificate, inode, connection, queue, cron and checkout checks measure their own value
+The certificate, disk (with ``--path``), inode, connection, queue, cron and checkout checks measure their own value
 (standard library, plus ``psql`` for the four database checks, connected through the
 usual ``PG*`` variables). A check that cannot measure sends ``check_failed`` and exits
 non-zero: it is never read as a pass.
@@ -36,6 +36,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import smtplib
 import socket
 import ssl
@@ -513,6 +514,15 @@ def _read_inodes(path: str) -> tuple[int, int]:
     return stats.f_files, stats.f_ffree
 
 
+def _read_disk(path: str) -> tuple[int, int]:
+    """``(total, free)`` bytes of the filesystem holding ``path``; reserved blocks count as used."""
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError as error:
+        raise CheckError(f'the filesystem could not be read ({type(error).__name__})') from error
+    return usage.total, usage.free
+
+
 def _run_query(psql: str, database: str, sql: str) -> str:
     command = [psql, '--no-psqlrc', '--no-password', '--tuples-only', '--no-align',
                '--set', 'ON_ERROR_STOP=1', '--dbname', database, '--command', sql]
@@ -534,6 +544,7 @@ class Probes:
 
     tls_expiry: Callable[[str, int, str, str | None], datetime] = _read_tls_expiry
     inodes: Callable[[str], tuple[int, int]] = _read_inodes
+    disk: Callable[[str], tuple[int, int]] = _read_disk
     query: Callable[[str, str, str], str] = _run_query
 
 
@@ -874,6 +885,15 @@ def _evaluate_percent(event: AlertEvent, *, target: str, used_percent: float, th
                         threshold=f'{threshold_percent:.1f}%', timestamp=timestamp)
 
 
+def check_disk(probes: Probes, *, host: str, path: str, timestamp: datetime,
+               threshold_percent: float = DEFAULT_DISK_USAGE_PERCENT) -> AlertMessage | None:
+    total, free = probes.disk(path)
+    if total <= 0:
+        raise CheckError('the filesystem reports no size')
+    return evaluate_disk_usage(host=host, used_percent=100 * (total - free) / total,
+                               threshold_percent=threshold_percent, timestamp=timestamp)
+
+
 def check_inodes(probes: Probes, *, host: str, path: str, timestamp: datetime,
                  threshold_percent: float = DEFAULT_INODE_USAGE_PERCENT) -> AlertMessage | None:
     total, free = probes.inodes(path)
@@ -984,7 +1004,7 @@ def _check_target(args: argparse.Namespace) -> str:
 
 def _check_key(args: argparse.Namespace) -> tuple[str, str] | None:
     """What a repeated run of this command is about: the check and its target, for the commands a timer repeats."""
-    if args.command in MEASURING_COMMANDS:
+    if args.command in MEASURING_COMMANDS or (args.command == AlertEvent.DISK_HIGH.value.name and args.path is not None):
         return args.command, _check_target(args)
     if args.command in (AlertEvent.BACKUP_FAILED.value.name, AlertEvent.BACKUP_STALE.value.name):
         return args.command, args.database
@@ -1002,6 +1022,9 @@ def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes
         not_after = probes.tls_expiry(args.host, args.port, args.server_name or args.host, args.ca_file)
         return evaluate_tls_expiry(endpoint=_check_target(args), not_after=not_after,
                                    min_days=args.min_days, timestamp=timestamp)
+    if event is AlertEvent.DISK_HIGH:
+        return check_disk(probes, host=args.host, path=args.path,
+                          threshold_percent=args.threshold_percent, timestamp=timestamp)
     if event is AlertEvent.INODES_HIGH:
         return check_inodes(probes, host=args.host, path=args.path,
                             threshold_percent=args.threshold_percent, timestamp=timestamp)
@@ -1023,7 +1046,7 @@ def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) 
     if event is AlertEvent.BACKUP_STALE:
         return evaluate_backup_age(database=args.database, age_seconds=args.age_seconds,
                                    rpo_seconds=args.rpo_seconds, timestamp=timestamp)
-    if event is AlertEvent.DISK_HIGH:
+    if event is AlertEvent.DISK_HIGH and args.used_percent is not None:
         return evaluate_disk_usage(host=args.host, used_percent=args.used_percent,
                                    threshold_percent=args.threshold_percent, timestamp=timestamp)
     if event is AlertEvent.CONTAINER_UNHEALTHY:
@@ -1044,7 +1067,7 @@ def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) 
     if event is AlertEvent.CHECK_FAILED:
         return check_failed_message(check=args.check, target=args.target, reason=args.reason,
                                     timestamp=timestamp)
-    if event in (AlertEvent.TLS_EXPIRING, AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
+    if event in (AlertEvent.TLS_EXPIRING, AlertEvent.DISK_HIGH, AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
                  *TENANT_CHECKS):
         return _checked_message(event, args, probes, timestamp)
     raise AlertError(f'no message is defined for the event {event.value.name!r}')
@@ -1097,8 +1120,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help=f'the RPO in seconds (default {DEFAULT_BACKUP_RPO_SECONDS})')
     disk = commands.add_parser(AlertEvent.DISK_HIGH.value.name, help=AlertEvent.DISK_HIGH.value.title)
     disk.add_argument('--host', required=True, help='host whose filesystem was measured')
-    disk.add_argument('--used-percent', type=float, required=True,
-                      help='used percentage of the filesystem')
+    measured = disk.add_mutually_exclusive_group(required=True)
+    measured.add_argument('--used-percent', type=float, help='used percentage of the filesystem')
+    measured.add_argument('--path', help='a path on the filesystem to measure')
     disk.add_argument('--threshold-percent', type=float, default=DEFAULT_DISK_USAGE_PERCENT,
                       help=f'the alert threshold (default {DEFAULT_DISK_USAGE_PERCENT})')
     unhealthy = commands.add_parser(AlertEvent.CONTAINER_UNHEALTHY.value.name,

@@ -93,15 +93,13 @@ class DocumentLinks(models.AbstractModel):
 
     @api.model
     def _liwan_prepare_context(self, context):
-        if context is None:
-            return {'department_id': False, 'employee_id': False}
-        if context.get('kind') == 'hr.employee':
+        if context and context.get('kind') == 'hr.employee':
             if set(context) != {'kind', 'id'}:
                 msg = 'invalid'
                 raise LiwanAccessRule(msg, 'invalid employee context', field='context')
             self.env['liwan.document']._liwan_check_employee(context['id'])
-            return {'employee_id': context['id'], 'department_id': False}
-        if context.get('kind') != 'hr.department':
+            return {'employee_id': context['id']}
+        if not context or context.get('kind') != 'hr.department':
             return super()._liwan_prepare_context(context)
         if set(context) != {'kind', 'id'}:
             msg = 'invalid'
@@ -109,7 +107,7 @@ class DocumentLinks(models.AbstractModel):
                 msg, 'invalid department context', field='context',
             )
         self.env['liwan.document']._liwan_check_department(context['id'])
-        return {'department_id': context['id'], 'employee_id': False}
+        return {'department_id': context['id']}
 
     @api.model
     def _liwan_dump_contexts(self, documents):

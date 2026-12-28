@@ -1,4 +1,4 @@
-import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type PaymentMethodView, type TenantDeletion, type BranchQuoteRequest, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type PaymentMethodView, type TenantDeletion, type BranchQuoteRequest, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type CustomerInvoiceListQuery, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { isRootCompanySession, isVendorSupportSession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
@@ -58,7 +58,8 @@ export function useSubscriptionApi() {
     usage: () => request<UsageSnapshot>('usage'),
     paymentMethods: () => request<SubscriptionList<PaymentMethodView>>('payment-methods'),
     deletion: () => request<{ deletion: TenantDeletion | null }>('deletion'),
-    invoices: () => request<SubscriptionList<Invoice>>('invoices'),
+    /** One page of the invoices, newest first; without a query the control plane answers its first page. */
+    invoices: (query?: CustomerInvoiceListQuery) => request<SubscriptionList<Invoice>>('invoices', { query }),
     invoice: (id: string) => request<CustomerInvoice>(`invoices/${encodeURIComponent(id)}`),
     /** Where to transfer while an invoice is unpaid; the control plane answers 409 until the vendor sets the account. */
     bankTransfer: (id: string) => request<BankTransferInstructions>(`invoices/${encodeURIComponent(id)}/bank-transfer`),

@@ -1,10 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date, timedelta
 
-from odoo import fields
-from odoo.tests import tagged
+from odoo import Command, fields
+from odoo.tests import new_test_user, tagged
 
-from .common import LiwanInboxCase
+from .common import PASSWORD, LiwanInboxCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
 BASE = '/api/v1/inbox/reports'
@@ -25,6 +25,56 @@ class TestReportsApi(LiwanInboxCase):
         cls.today = cls.env['liwan.inbox.report.build']._liwan_today(cls.env.company)
         cls.branch = cls.env['res.company'].create({'name': 'Report branch company'})
         cls.branch_channel = cls.make_channel(phone_id='720000000001', owner_company_id=cls.branch.id)
+
+    def test_report_options_are_minimal_current_company_refs_without_provider_billing(self):
+        tiktok = self.make_tiktok_channel()
+        foreign = self.branch_channel
+        self.login(self.reports_only)
+        response = self.get(f'{BASE}/options?by=channel&limit=200')
+        self.assertEqual(response.status_code, 200, response.text)
+        records = response.json()['items']
+        self.assertIn({'id': tiktok.id, 'name': tiktok.name}, records)
+        self.assertIn({'id': self.channel.id, 'name': self.channel.name}, records)
+        self.assertNotIn(foreign.id, [row['id'] for row in records])
+        self.assertTrue(all(set(row) == {'id', 'name'} for row in records))
+        whatsapp = self.get(f'{BASE}/options?by=channel&kind=whatsapp').json()['items']
+        self.assertNotIn(tiktok.id, [row['id'] for row in whatsapp])
+        self.assertIn(self.channel.id, [row['id'] for row in whatsapp])
+        self.assertError(self.get(f'{BASE}/options?by=agent&kind=whatsapp'), 422, 'invalid')
+        self.assertError(self.get(f'{BASE}/options?by=unknown'), 422, 'invalid')
+        self.login(self.reader_only)
+        self.assertError(self.get(f'{BASE}/options?by=channel'), 403, 'forbidden')
+        self.login(self.reports_only)
+        set_probe_feature(self, key='inbox.reports', enabled=False)
+        self.assertError(self.get(f'{BASE}/options?by=channel'), 403, 'feature_not_included')
+
+    def test_report_options_name_no_department_or_agent_of_another_company(self):
+        """A supervisor of the parent and its branch reads the current company's names only, although the branch records are visible to them."""
+        child = self.env['res.company'].create({'name': 'Report child branch', 'parent_id': self.env.company.id})
+        Department, service = self.env['liwan.inbox.department'], self.env['liwan.access.service']
+        foreign = {'department': Department, 'agent': self.env['res.users']}
+        for company in (child, self.branch):
+            foreign['department'] |= Department.create({'name': f'Desk of {company.name}', 'company_id': company.id})
+            agent = new_test_user(
+                self.env, login=f'report_agent_{company.id}', password=PASSWORD, name=f'Agent of {company.name}',
+                groups='liwan_core.group_employee', company_id=company.id,
+            )
+            service._liwan_replace_assignments(agent, [{'role_id': self.env.ref('liwan_inbox.role_inbox_agent').id, 'company_id': company.id}])
+            foreign['agent'] |= agent
+        self.supervisor.company_ids = [Command.link(child.id), Command.link(self.branch.id)]
+        for company in (child, self.branch):
+            self.env['liwan.access.assignment'].create({
+                'user_id': self.supervisor.id, 'role_id': self.env.ref('liwan_inbox.role_inbox_supervisor').id, 'company_id': company.id,
+            })
+        self.login(self.supervisor)
+        for by, own in (('department', self.department), ('agent', self.agent)):
+            with self.subTest(by=by):
+                response = self.get(f'{BASE}/options?by={by}&limit=200')
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertIn({'id': own.id, 'name': own.name}, body['items'])
+                self.assertFalse({row['id'] for row in body['items']} & set(foreign[by].ids))
+                self.assertEqual(body['total'], len(body['items']))
 
     def row(self, days_ago, agent=None, department=None, channel=None, **counters):
         return self.env['liwan.inbox.report.day'].create({

@@ -207,6 +207,8 @@ export const SalesSettingsSchema = z.object({
   // both are absent while the tenant has no Inventory.
   delivery_mode: SalesInventorySettingsShape.delivery_mode.optional(),
   goods_invoice_policy_default: SalesInventorySettingsShape.goods_invoice_policy_default.optional(),
+  // Whether this session also manages the Inventory settings, which writing the two keys above needs.
+  can_manage_delivery: z.boolean().optional(),
   revision: z.number().int().positive(),
   // Whether this session may change the settings: the capability, in the root company.
   can_manage: z.boolean(),

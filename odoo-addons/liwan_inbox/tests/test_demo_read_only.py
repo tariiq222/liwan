@@ -181,6 +181,7 @@ class TestDemoReadOnly(LiwanCatalogCase):
             same(f'{INBOX}/reports/breakdown', query=f'by=channel&{period}'),
             same(f'{INBOX}/reports/export', query=f'by=channel&{period}'),
             same(f'{INBOX}/reports/costs', query=period),
+            same(f'{INBOX}/reports/options', channel.id, 'by=channel'),
             same(f'{INBOX}/reports/templates', query=f'channel_id={channel.id}&{period}'),
             (f'{INBOX}/reports/templates/<int:template_id>',
              (f'{INBOX}/reports/templates/{template.id}?{period}', None)),

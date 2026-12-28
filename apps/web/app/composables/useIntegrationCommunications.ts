@@ -7,6 +7,7 @@ import {
   IntegrationCommunicationSettingsSchema,
   IntegrationLookupResultSchema,
   IntegrationMessageListSchema,
+  IntegrationMessageTemplateListSchema,
   IntegrationMessageStateViewSchema,
   IntegrationSenderListSchema,
   IntegrationSenderSchema,
@@ -75,6 +76,50 @@ export function useIntegrationSenders(filters: MaybeRefOrGetter<SenderFilters>, 
       const { channel, connection_id, active, page } = toValue(filters)
       return $api('/api/v1/integrations/senders', { query: { channel, connection_id, active, ...paging(page) }, schema: IntegrationSenderListSchema })
     },
+    retry: false,
+  })
+}
+
+/** The largest page the API answers. */
+const SENDER_OPTIONS_PAGE_SIZE = 200
+
+/** All active sender choices for filters and tests; directory cards retain their paginated list. */
+export function useIntegrationSenderOptions(filters: MaybeRefOrGetter<Omit<SenderFilters, 'page'>>, enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => [...communicationKeys.senders, 'options', toValue(filters)] as const),
+    enabled,
+    queryFn: async ({ signal }) => {
+      // Keyed by id: a sender added between two pages shifts the offsets and repeats a row.
+      const senders = new Map<number, IntegrationSender>()
+      let fetched = 0
+      let total = 0
+      do {
+        const page = await $api('/api/v1/integrations/senders', {
+          query: { ...toValue(filters), limit: SENDER_OPTIONS_PAGE_SIZE, offset: fetched },
+          schema: IntegrationSenderListSchema,
+          signal,
+        })
+        for (const sender of page.items) senders.set(sender.id, sender)
+        fetched += page.items.length
+        total = page.total
+        if (!page.items.length) break
+      } while (fetched < total)
+      return { items: [...senders.values()], total: senders.size }
+    },
+    retry: false,
+  })
+}
+
+/** Templates belong to the selected sender's provider account; this call contacts that provider. */
+export function useIntegrationMessageTemplates(connectionId: MaybeRefOrGetter<number | null>, enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => ['integrations', 'message-templates', toValue(connectionId)] as const),
+    enabled: () => toValue(enabled) && toValue(connectionId) !== null,
+    queryFn: ({ signal }) => $api('/api/v1/integrations/messaging/templates', {
+      query: { connection_id: toValue(connectionId) }, schema: IntegrationMessageTemplateListSchema, signal,
+    }),
     retry: false,
   })
 }

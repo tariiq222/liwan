@@ -40,14 +40,19 @@ const recipientItems = computed(() => {
   const available = new Set([...(recipients.data.value?.items ?? []).map(person => person.id), ...form.recipientIds])
   return [...recipientNames.value].filter(([id]) => available.has(id)).map(([value, label]) => ({ value, label }))
 })
+const queueUnavailable = computed(() => form.queueId !== 'all' && queues.data.value !== undefined && !(queues.data.value.items ?? []).some(queue => String(queue.id) === form.queueId && queue.active))
 const queueItems = computed(() => {
-  const known = new Map((queues.data.value?.items ?? []).map(queue => [queue.id, queue.name]))
-  if (props.schedule?.queue) known.set(props.schedule.queue.id, props.schedule.queue.name)
-  return [{ value: 'all', label: t('telephony.calls.allQueues') }, ...[...known].map(([value, label]) => ({ value: String(value), label }))]
+  const listed = (queues.data.value?.items ?? []).filter(queue => queue.active).map(queue => ({ value: String(queue.id), label: queue.name, disabled: false }))
+  if (props.schedule?.queue && form.queueId === String(props.schedule.queue.id) && !listed.some(queue => queue.value === form.queueId)) {
+    listed.push({ value: form.queueId, label: props.schedule.queue.name, disabled: queueUnavailable.value })
+  }
+  return [{ value: 'all', label: t('telephony.calls.allQueues'), disabled: false }, ...listed]
 })
 const frequencies = computed(() => ['daily', 'weekly', 'monthly'].map(value => ({ value, label: t(`telephony.schedules.frequency.${value}`) })))
 function validate() {
   const errors: Record<string, string> = {}
+  // The server still lets an active schedule be stopped after its queue was archived.
+  if (queueUnavailable.value && !(props.schedule?.active && !form.active)) errors.queueId = t('telephony.schedules.queueInactive')
   if (!form.name.trim() || form.name.trim().length > 80) errors.name = t('telephony.schedules.nameRequired')
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.time)) errors.time = t('telephony.schedules.timeInvalid')
   try { new Intl.DateTimeFormat('en', { timeZone: form.timezone }).format() } catch { errors.timezone = t('telephony.schedules.timezoneInvalid') }
