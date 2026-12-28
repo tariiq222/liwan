@@ -8,7 +8,9 @@ import { settingsActiveGroup, settingsPageForPath, settingsPartTarget, visibleSe
 import { visibleSettingsPages } from '../../../../../composables/nav/shellModules'
 import FinanceSettingsPage from '../index.vue'
 
-const { stubComponent, anchorStub, mockSetupData, mockSetupRead, mockSettingsData, mockPresetsData } = vi.hoisted(() => ({
+const { visits, stubComponent, anchorStub, mockSetupData, mockSetupRead, mockSettingsData, mockPresetsData } = vi.hoisted(() => ({
+  // SSR renders one tab; `all` stands for a page whose tabs were all visited (first-visit mounting has its own test).
+  visits: { all: false },
   stubComponent: (tag: string) => ({
     inheritAttrs: false,
     render(this: { $attrs: Record<string, unknown> }) {
@@ -28,6 +30,15 @@ const { stubComponent, anchorStub, mockSetupData, mockSetupRead, mockSettingsDat
   mockPresetsData: { value: null as Record<string, unknown> | null },
 }))
 
+// vitest has no `@` alias, so the page's import is served the real composable from its relative path.
+vi.mock('@/composables/settings/useVisitedSettingsParts', async () => {
+  const actual = await import('../../../../../composables/settings/useVisitedSettingsParts')
+  return {
+    useVisitedSettingsParts: (...[parts, inTab]: Parameters<typeof actual.useVisitedSettingsParts>) => visits.all
+      ? () => true
+      : actual.useVisitedSettingsParts(parts, inTab),
+  }
+})
 vi.mock('@/components/access/branches/BranchStrictCard.vue', () => ({
   default: {
     inheritAttrs: false,
@@ -111,6 +122,7 @@ const ALL_CAPABILITIES = [
 const FEATURES = { readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] }
 
 afterEach(() => {
+  visits.all = false
   mockSetupData.value = null
   mockSettingsData.value = null
   mockPresetsData.value = null
@@ -327,7 +339,7 @@ describe('finance settings 3-tab structure', () => {
     expect(settingsPartTarget(financePage, byId('modules'))).toEqual({ path: '/settings/apps/finance', query: { tab: 'settings' }, hash: '#modules' })
   })
 
-  it('renders all 8 CRUD list links at the top of Tab 1 (accounts) and keeps other tabs hidden via v-show', async () => {
+  it('renders all 8 CRUD list links at the top of Tab 1 (accounts) and leaves unvisited tabs unmounted', async () => {
     const { html } = await renderPage({ tab: 'accounts' })
     expect(html).toContain('data-title="settings.domains.finance.title"')
     expect(html).toContain('data-description="settings.domains.finance.description"')
@@ -349,18 +361,18 @@ describe('finance settings 3-tab structure', () => {
       expect(html, id).toContain(`data-tint="${tint}"`)
     }
 
-    // Tab 1 lists card is visible (not display:none), while Tab 2 compliance policies and Tab 3 settings are v-show hidden.
+    // Tab 1 lists card is visible (not display:none); Tab 2 compliance policies and Tab 3 settings are not mounted yet.
     expect(html).toMatch(/id="finance-lists"[^>]*data-testid="finance-lists-nav"/)
     expect(html).not.toMatch(/id="finance-lists"[^>]*style="display:none;"/)
-    expect(html).toMatch(/data-testid="finance-compliance-policies"[^>]*style="display:none;"/)
-    expect(html).toMatch(/data-testid="finance-sections"[^>]*style="display:none;"/)
+    expect(html).not.toContain('data-testid="finance-compliance-policies"')
+    expect(html).not.toContain('data-testid="finance-sections"')
   })
 
   it('shows compliance & operations cards on Tab 2 and hides Tab 1 and Tab 3', async () => {
     const { html } = await renderPage({ tab: 'compliance' })
     expect(html).toMatch(/id="finance-lists"[^>]*style="display:none;"/)
-    expect(html).toMatch(/id="setup"[^>]*style="display:none;"/)
-    expect(html).toMatch(/data-testid="finance-sections"[^>]*style="display:none;"/)
+    expect(html).not.toContain('id="setup"')
+    expect(html).not.toContain('data-testid="finance-sections"')
     expect(html).not.toMatch(/id="zatca"[^>]*style="display:none;"/)
     expect(html).not.toMatch(/id="closing"[^>]*style="display:none;"/)
     expect(html).not.toMatch(/id="audit"[^>]*style="display:none;"/)
@@ -389,10 +401,9 @@ describe('finance settings 3-tab structure', () => {
     expect(html).toContain(`data-testid="${state}"`)
   })
 
-  it('keeps Tab 3 (settings) hidden on Tab 1 even for read-only users without presets capability', async () => {
+  it('shows Tab 3 (settings) read-only without the presets capability', async () => {
     const readOnlyCaps = ALL_CAPABILITIES.filter(cap => cap !== 'finance.setup.manage')
-    const { html } = await renderPage({ capabilities: readOnlyCaps, tab: 'accounts', canManage: false })
-    expect(html).toMatch(/data-testid="finance-sections"[^>]*style="display:none;"/)
+    const { html } = await renderPage({ capabilities: readOnlyCaps, tab: 'settings', canManage: false })
     expect(html).toContain('data-testid="finance-sections-readonly"')
     expect(html).not.toContain('data-stub="FinancePresetsCard"')
     expect(html).toContain('data-stub="FinanceModulesCard"')
@@ -418,6 +429,7 @@ describe('finance settings 3-tab structure', () => {
   })
 
   it('renders zero duplicate DOM ids across all tabs and cards', async () => {
+    visits.all = true
     const { html } = await renderPage({ tab: 'accounts' })
     const { ids } = parseElements(html)
     const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index)
@@ -442,6 +454,7 @@ describe('finance settings 3-tab structure', () => {
   ] as const)(
     'reveals hidden card #$cardId from Tab $startTab via revealSettingsCard onto Tab $expectedTab',
     async ({ cardId, startTab, expectedTab }) => {
+      visits.all = true
       const { html: beforeHtml } = await renderPage({ tab: startTab })
       const { byId } = parseElements(beforeHtml)
       const card = byId.get(cardId)
@@ -512,7 +525,7 @@ describe('finance settings 3-tab structure', () => {
       hydrated: false,
     })
     expect(preHydrate).toContain('data-testid="settings-tab-accounts" data-active="true"')
-    expect(preHydrate).toMatch(/data-testid="finance-compliance-policies"[^>]*style="display:none;"/)
+    expect(preHydrate).not.toContain('data-testid="finance-compliance-policies"')
     expect(preHydrateReplace).not.toHaveBeenCalled()
 
     // Prototype keys and malformed percent-encodings fall back safely.

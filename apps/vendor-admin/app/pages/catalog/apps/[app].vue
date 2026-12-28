@@ -11,6 +11,7 @@ import { useVendorCatalogVersions } from '@/composables/useVendorCatalogVersions
 import { useVendorCommercial } from '@/composables/useVendorCommercial'
 definePageMeta({ capability: 'vendor.read' })
 const { t, te, locale } = useI18n(); const route = useRoute(); const hydrated = useHydrated(); const api = useVendorCommercial()
+const { can } = useVendorContext()
 const appId = computed(() => String(route.params.app))
 // The control plane has no single-entry read: the versions list is loaded and the entry found in it.
 const { data: versions, error: loadError, pending, refresh } = await useVendorCatalogVersions().load()
@@ -183,7 +184,7 @@ const retry = () => Promise.all([refresh(), refreshUsage()])
           @click="toggleEditor"
         >{{ editorOpen ? t('vendor.catalog.app.pricingEditor.close') : t('vendor.catalog.app.pricingEditor.edit') }}</UButton>
         <UButton
-          v-else-if="selectable"
+          v-else-if="selectable && can('vendor.catalog.manage')"
           :to="addonsUnavailable || !usage ? undefined : newAddonTo"
           :disabled="addonsUnavailable || !usage"
           color="neutral"

@@ -23,8 +23,8 @@ export const FINANCE_SETUP_TARGETS: Readonly<Record<Blocker, string>> = {
   company_vat_missing: '/settings/company#profile',
   company_registry_missing: '/settings/company#profile',
   company_address_incomplete: '/settings/company#address',
-  zatca_not_onboarded: '/settings/apps/finance?tab=zatca#zatca',
-  zatca_test_environment: '/settings/apps/finance?tab=zatca#zatca',
+  zatca_not_onboarded: '/settings/apps/finance?tab=compliance#zatca',
+  zatca_test_environment: '/settings/apps/finance?tab=compliance#zatca',
 }
 
 /** The route that fixes one step. */

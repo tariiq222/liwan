@@ -38,10 +38,12 @@ const tiles = computed(() => WORK_KINDS.map(kind => ({
       class="liwan-lift flex items-center gap-(--liwan-gap-card) rounded-card ring ring-default bg-default px-5 py-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary max-md:flex-col max-md:items-start max-md:gap-2 max-md:p-3"
     >
       <div>
-        <USkeleton v-if="tile.loading" class="h-9 w-12 max-md:h-7.5" data-slot="indicator-skeleton" />
-        <div v-else class="flex items-center gap-2">
-          <b class="liwan-soft-in block w-fit max-w-full font-display text-(length:--liwan-fs-display) font-bold leading-none tracking-tight tabular-nums text-highlighted" dir="ltr">{{ tile.value ?? '—' }}</b>
-          <SharedSaduLoader v-if="stillLoading" variant="dots" class="opacity-60" data-slot="indicator-updating" />
+        <div data-slot="indicator-figure" class="flex h-(--liwan-fs-display) items-center gap-2">
+          <USkeleton v-if="tile.loading" class="h-full w-12" data-slot="indicator-skeleton" />
+          <template v-else>
+            <b class="liwan-soft-in block w-fit max-w-full font-display text-(length:--liwan-fs-display) font-bold leading-none tracking-tight tabular-nums text-highlighted" dir="ltr">{{ tile.value ?? '—' }}</b>
+            <SharedSaduLoader v-if="stillLoading" variant="dots" class="opacity-60" data-slot="indicator-updating" />
+          </template>
         </div>
         <span class="mt-1 block text-sm text-muted">{{ tile.label }}</span>
       </div>

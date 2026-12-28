@@ -32,12 +32,12 @@ export async function queueWorkspaceLookup(pool: Pool, i: { email: string; clien
   await enqueueOutbox(pool, { kind: WORKSPACE_LOOKUP_KIND, aggregate_id: id, dedupe_key: id, payload: { email: i.email, client_address: i.client_address } })
 }
 
-/** Workspaces a manager may be told about: delivered (a first plan applied) and bound to an enabled host, or to one closed for
+/** Workspaces a manager may be told about: delivered (a first entitlement release applied) and bound to an enabled host, or to one closed for
  *  maintenance, whose address stays. A suspended subscription or a deletion request does not hide one: the manager must be able to
  *  reach it to pay or to withdraw. */
 const MATCHES = `SELECT c.id, c.name FROM customers c
   JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND ${routeStandsSql('b')}
-  JOIN subscriptions s ON s.customer_id=c.id AND s.applied_revision_id IS NOT NULL
+  JOIN entitlement_state e ON e.control_tenant_id=c.tenant_id AND e.applied_release_id IS NOT NULL
   WHERE c.admin_login IS NOT NULL AND lower(c.admin_login)=$1 ORDER BY c.created_at, c.id`
 
 /** Looks `email` up, decides whether a mail may go and, if so, records it and queues the notice, all in one transaction with the

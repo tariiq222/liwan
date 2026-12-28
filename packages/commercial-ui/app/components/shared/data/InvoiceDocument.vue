@@ -9,7 +9,7 @@ import { invoiceCreditSummary, invoiceDay, invoiceLinesView, invoicePeriod, sell
 const props = defineProps<{ invoice: CustomerInvoice }>()
 const { t, locale } = useI18n()
 const money = (value: CustomerInvoice['total']) => formatCommercialMoney(value, locale.value)
-const view = computed(() => invoiceLinesView(props.invoice, t, locale.value))
+const view = computed(() => invoiceLinesView(props.invoice, t, locale.value, 'table'))
 const totals = computed(() => props.invoice.tax_label === null
   ? [{ label: t('commercial.invoice.total'), value: money(props.invoice.total) }]
   : view.value.totals)

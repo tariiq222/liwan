@@ -3,7 +3,7 @@ import ar from '../../../../i18n/locales/ar/customers.json'
 import en from '../../../../i18n/locales/en/customers.json'
 import { ApiError } from '../../useApi'
 import { customerPrivacyRefusal } from '../customerPrivacyErrors'
-import { blockedByOwner, canRunErase, distinctReasons, groupPrivacyItems, knownPrivacyReason } from '../customerPrivacyView'
+import { blockedByOwner, canRunErase, distinctReasons, groupPrivacyItems, knownPrivacyReason, privacyKeyLabels } from '../customerPrivacyView'
 
 const blocker = { key: 'sale.order', owner: 'sale', reason: 'application_has_no_hook' }
 
@@ -13,6 +13,7 @@ describe('customerPrivacyRefusal', () => {
     expect(customerPrivacyRefusal(new ApiError(422, 'invalid_token', 'x')).kind).toBe('token')
     expect(customerPrivacyRefusal(new ApiError(422, 'invalid', 'x', 'confirmation')).kind).toBe('confirmation')
     expect(customerPrivacyRefusal(new ApiError(422, 'invalid', 'x', 'reason')).kind).toBe('reason')
+    expect(customerPrivacyRefusal(new ApiError(422, 'invalid', 'x', 'received_on')).kind).toBe('received')
     expect(customerPrivacyRefusal(new ApiError(409, 'conflict', 'x')).kind).toBe('conflict')
     expect(customerPrivacyRefusal(new ApiError(403, 'forbidden', 'x')).kind).toBe('forbidden')
     expect(customerPrivacyRefusal(new ApiError(404, 'not_found', 'x')).kind).toBe('missing')
@@ -48,6 +49,24 @@ describe('privacy view helpers', () => {
     ])
     expect(reasons).toEqual(['application_has_no_hook', 'caller_cannot_reach_all_records', 'brand_new'])
     expect(knownPrivacyReason('brand_new')).toBeNull()
+  })
+})
+
+describe('privacyKeyLabels', () => {
+  const known: Record<string, string> = {
+    'customers.privacy.items.tags': 'Tags',
+    'customers.privacy.notCoveredKeys.backups': 'Backups',
+    'customers.privacy.keptWhy.finance_payments': 'Books',
+    'customers.privacy.erase.keptWhyFallback': 'Kept',
+  }
+  const labels = privacyKeyLabels(key => known[key] ?? key, key => key in known)
+
+  it('names the keys it knows', () => {
+    expect([labels.item('tags'), labels.notCovered('backups'), labels.keptWhy('finance_payments')]).toEqual(['Tags', 'Backups', 'Books'])
+  })
+
+  it('shows an unknown key as the server named it, with the general reason', () => {
+    expect([labels.item('new_key'), labels.notCovered('new_key'), labels.keptWhy('new_key')]).toEqual(['new_key', 'new_key', 'Kept'])
   })
 })
 

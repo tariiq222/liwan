@@ -14,6 +14,7 @@ import {
   useLaunchHrOffboardingRun,
 } from '@/composables/useHrOffboarding'
 import { ApiError } from '@/composables/useApi'
+import { lifecycleLaunchErrorMessage } from '@/utils/hrLifecycleErrors'
 import { payrollErrorMessage } from '@/utils/payrollErrors'
 import type { HrEosCase, HrSettlementWrite } from '@liwan/contracts'
 
@@ -158,8 +159,8 @@ async function confirmEos(revision: number) {
       </template>
     </SharedIdentityCard>
     <SharedRecordSection v-if="departure" :title="t(`${NAMESPACE}.departures.clearance`)">
-      <UAlert v-if="stepError" role="alert" color="error" variant="subtle" :title="t(`${NAMESPACE}.form.saveError`)" />
-      <template v-else-if="!clearanceId">
+      <UAlert v-if="stepError" role="alert" color="error" variant="subtle" :title="t(`${NAMESPACE}.form.saveError`)" :description="lifecycleLaunchErrorMessage(stepError, t, t('errors.generic'))" />
+      <template v-if="!clearanceId">
         <SharedPageState empty-icon="i-lucide-list-checks" :empty="true" :empty-text="t(`${NAMESPACE}.run.noSteps`)" />
         <div v-if="canManage" class="flex flex-wrap items-end gap-2" data-testid="hr-clearance-launch">
           <UFormField class="min-w-56 flex-1" :label="t(`${NAMESPACE}.form.clearancePlan`)" name="hr-clearance-plan">

@@ -36,3 +36,17 @@ export function blockedByOwner(incomplete: CustomerPrivacyIncomplete[], reason: 
   }
   return [...byOwner].map(([owner, keys]) => ({ owner, keys }))
 }
+
+/**
+ * The words for the keys the privacy routes answer with, shared by the review and the result of an erase. A key this
+ * build does not know is shown as the server named it, and a kept record without its own reason gets the general one.
+ */
+export function privacyKeyLabels(t: (key: string) => string, te: (key: string) => boolean) {
+  const known = (group: 'items' | 'notCoveredKeys' | 'keptWhy', key: string) =>
+    te(`customers.privacy.${group}.${key}`) ? t(`customers.privacy.${group}.${key}`) : null
+  return {
+    item: (key: string) => known('items', key) ?? key,
+    notCovered: (key: string) => known('notCoveredKeys', key) ?? key,
+    keptWhy: (key: string) => known('keptWhy', key) ?? t('customers.privacy.erase.keptWhyFallback'),
+  }
+}

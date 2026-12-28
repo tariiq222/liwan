@@ -200,6 +200,15 @@ Unmerged branches and local lanes are not tracked here; check live state with
   service `liwan_payments` (hourly cron). Pages are under `/subscriptions` in `apps/web`, its settings at
   `/settings/apps/subscriptions`; its AI agent and tool are registered inside `liwan_subscriptions` itself. It has no
   `sudo()`. Its contract is `odoo-addons/liwan_subscriptions/README.md`.
+- `odoo-addons/liwan_healthcare` (application, rank 4) owns `healthcare.enabled`, the eleven `healthcare.*` capabilities
+  with their groups and dependencies, and six built-in roles (reception, practitioner, prescriber, nursing, records
+  officer, application manager), the only built-in holders of those capabilities. It owns two branch-strict scopes, for
+  the application and for clinical records. Its AI agent has no tool and declares every capability of the application
+  sensitive, so no tool or knowledge source can be registered behind one, and its tenant export hook keeps every
+  `liwan.healthcare.*` model out of the general export. It depends on the shared services `liwan_customers` and
+  `liwan_directory`. Its only routes read and change the two branch-strict switches
+  (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`); it has no clinical model yet, and
+  `/healthcare` in `apps/web` is an empty page.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
