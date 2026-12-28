@@ -5,7 +5,7 @@ import AnalyticAccountsSection from '@/components/finance/analytic/AnalyticAccou
 import AnalyticPlansSection from '@/components/finance/analytic/AnalyticPlansSection.vue'
 import { useFinanceAnalyticPlans } from '@/composables/finance/useFinanceAnalytic'
 
-const DEFAULT_BACK_TO = '/settings/apps/finance?tab=accounting#analytic'
+const DEFAULT_BACK_TO = '/settings/apps/finance?tab=accounts#analytic'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()

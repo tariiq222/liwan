@@ -133,10 +133,15 @@ class LiwanNotifyService(models.AbstractModel):
     def _liwan_readable_kinds(self):
         """Kinds whose application feature is still readable (on, or kept read-only); a switched-off application's rows are hidden."""
         entitlement = self.env['liwan.entitlement.service']
-        return [
-            kind for kind, item in self.env['liwan.notify.registry']._liwan_notification_type_map().items()
-            if not item.get('feature_key') or entitlement._liwan_feature_read(item['feature_key'])
-        ]
+        features = {}
+        kinds = []
+        for kind, item in self.env['liwan.notify.registry']._liwan_notification_type_map().items():
+            key = item.get('feature_key')
+            if key and key not in features:
+                features[key] = entitlement._liwan_feature_read(key)
+            if not key or features[key]:
+                kinds.append(kind)
+        return kinds
 
     @api.model
     def _liwan_recipient_domain(self):
@@ -171,17 +176,26 @@ class LiwanNotifyService(models.AbstractModel):
         return collected[start:start + limit]
 
     @api.model
-    def _liwan_visible_count(self, domain):
-        """Counted in SQL, except the rows of ``live`` kinds, which are re-checked one by one."""
+    def _liwan_visible_counts(self, domain, unread=None):
+        """Requested total and unread count, sharing one bounded scan of live rows."""
         registry = self.env['liwan.notify.registry']
         Notification = self.env['mail.notification'].sudo()
         domain = Domain(domain) & self._liwan_recipient_domain()
+        if unread is True:
+            # Both counters need only unread rows in this view.
+            domain &= Domain('is_read', '=', False)
         live_kinds = list(registry._liwan_notify_live_kinds())
-        if not live_kinds:
-            return Notification.search_count(domain)
-        total = Notification.search_count(
+        total = unread_count = 0
+        for is_read, count in Notification._read_group(
             domain & Domain('mail_message_id.liwan_notification_kind', 'not in', live_kinds),
-        )
+            ['is_read'], ['__count'],
+        ):
+            if not is_read:
+                unread_count += count
+            if unread is None or is_read == (not unread):
+                total += count
+        if not live_kinds:
+            return total, unread_count
         live_domain = domain & Domain('mail_message_id.liwan_notification_kind', 'in', live_kinds)
         last_id = None
         while True:
@@ -190,8 +204,14 @@ class LiwanNotifyService(models.AbstractModel):
             if not batch:
                 break
             last_id = batch.ids[-1]
-            total += sum(1 for row in batch if registry._liwan_notify_row_visible(row)[0])
-        return total
+            for row in batch:
+                if not registry._liwan_notify_row_visible(row)[0]:
+                    continue
+                if not row.is_read:
+                    unread_count += 1
+                if unread is None or row.is_read == (not unread):
+                    total += 1
+        return total, unread_count
 
     @api.model
     def _liwan_list(self, limit, offset=0, unread=None):
@@ -200,10 +220,11 @@ class LiwanNotifyService(models.AbstractModel):
         domain = base if unread is None else base & Domain('is_read', '=', not unread)
         registry = self.env['liwan.notify.registry']
         rows = self._liwan_visible_rows(domain, limit=limit, offset=offset)
+        total, unread_count = self._liwan_visible_counts(base, unread=unread)
         return {
             'items': [registry._liwan_notify_dump(row, extra) for row, extra in rows],
-            'total': self._liwan_visible_count(domain),
-            'unread_count': self._liwan_visible_count(base & Domain('is_read', '=', False)),
+            'total': total,
+            'unread_count': unread_count,
         }
 
     @api.model

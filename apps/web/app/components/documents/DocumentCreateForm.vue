@@ -7,7 +7,7 @@ import DocumentEditor from './DocumentEditor.vue'
 import DocumentMetadataFields from './DocumentMetadataFields.vue'
 const props = defineProps<{ initialContext?: { kind: string; id: number } | null; backTo: RouteLocationRaw; contextualSave?: (body: DocumentCreate) => Promise<DocumentDetail> }>()
 const emit = defineEmits<{ saved: [id: number] }>()
-const { t } = useI18n(); const hydrated = useHydrated(); const toast = useToast()
+const { t } = useI18n(); const { can } = useAccess(); const hydrated = useHydrated(); const toast = useToast()
 const name = ref(''); const body = ref(''); const expiry = ref<string | null>(null); const context = ref(props.initialContext ?? null); const tags = ref<number[]>([]); const shareWithEmployee = ref(false)
 const nameInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const saved = ref(false); const attempted = ref(false); const error = ref('')
@@ -26,7 +26,7 @@ async function submit() {
     const values = { name: name.value.trim(), body: body.value, expiry_date: expiry.value || null, context: context.value, tag_ids: tags.value }
     const document = await (props.contextualSave ?? mutation.mutateAsync)(values)
     saved.value = true; toast.add({ title: t('documents.created'), color: 'success' })
-    if (shareWithEmployee.value && context.value?.kind === 'hr.employee') {
+    if (can('documents.access.manage') && shareWithEmployee.value && context.value?.kind === 'hr.employee') {
       try { await share.mutateAsync({ id: document.id, expected_revision: document.revision }) } catch { toast.add({ title: t('documents.shareWithEmployeeFailed'), color: 'warning' }) }
     }
     await nextTick(); emit('saved', document.id)

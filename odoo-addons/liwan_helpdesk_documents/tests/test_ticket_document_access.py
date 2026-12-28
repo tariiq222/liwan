@@ -3,6 +3,7 @@
 import base64
 
 from odoo.exceptions import AccessError
+from odoo.tests import tagged
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import set_probe_feature
@@ -11,6 +12,7 @@ from odoo.addons.liwan_helpdesk.tests.common import FEATURE, LiwanHelpdeskCase
 CONTENT = b'ticket file'
 
 
+@tagged('post_install', '-at_install', 'liwan')
 class TicketDocumentAccessTest(LiwanHelpdeskCase):
 
     @classmethod
@@ -163,6 +165,110 @@ class TicketDocumentAccessTest(LiwanHelpdeskCase):
             })
             self.assertEqual(refused.status_code, 404, f'{user.login} {refused.text}')
             self.assertEqual(self.document.helpdesk_ticket_id, self.ticket, user.login)
+
+    def patch_context(self, user, context, document=None, **values):
+        document = document or self.document
+        self.as_user(user)
+        return self.api('PATCH', f'/api/v1/documents/{document.id}', {
+            'expected_revision': document.revision, 'context': context, **values,
+        })
+
+    def curator(self):
+        """An agent of the ticket's team who also decides who reads the library's documents."""
+        user = self._member('ticket_doc_curator', 'liwan_helpdesk.role_helpdesk_agent')
+        self.team.write({'user_ids': [(4, user.id)]})
+        access = self._role('ticket_library_curator', [
+            'documents.items.read', 'documents.items.manage', 'documents.access.manage',
+        ])
+        self._assign(user, self.env.ref('liwan_helpdesk.role_helpdesk_agent'), access)
+        return user
+
+    def test_clearing_the_ticket_of_a_company_document_needs_the_access_right(self):
+        refused = self.patch_context(self.agent, None, name='Renamed')
+        self.assertEqual((refused.status_code, self.error(refused)), (403, 'forbidden'), refused.text)
+        self.assertEqual((self.document.helpdesk_ticket_id, self.document.name), (self.ticket, 'Ticket invoice'))
+        self.assertHidden(self.reader)
+        cleared = self.patch_context(self.curator(), None)
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()['context'])
+        self.assertFalse(self.document.helpdesk_ticket_id)
+        self.assertReads(self.reader)
+
+    def test_clearing_the_ticket_of_a_granted_document_needs_the_access_right(self):
+        curator = self.curator()
+        self.document.visibility = 'restricted'
+        self.env['liwan.document.grant'].create([
+            {'document_id': self.document.id, 'user_id': user.id, 'access': access}
+            for user, access in ((self.agent, 'editor'), (curator, 'editor'), (self.stranger, 'reader'))
+        ])
+        refused = self.patch_context(self.agent, None)
+        self.assertEqual((refused.status_code, self.error(refused)), (403, 'forbidden'), refused.text)
+        self.assertEqual(self.document.helpdesk_ticket_id, self.ticket)
+        self.assertHidden(self.stranger)
+        cleared = self.patch_context(curator, None)
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertReads(self.stranger)
+
+    def test_moving_to_another_ticket_needs_the_access_right(self):
+        second = self.ticket_of(self.team, user_id=self.agent.id)
+        context = {'kind': 'helpdesk.ticket', 'id': second.id}
+        refused = self.patch_context(self.agent, context)
+        self.assertEqual((refused.status_code, self.error(refused)), (403, 'forbidden'), refused.text)
+        self.assertEqual(self.document.helpdesk_ticket_id, self.ticket)
+        moved = self.patch_context(self.curator(), context)
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(self.document.helpdesk_ticket_id, second)
+
+    def test_filing_or_keeping_a_ticket_needs_no_access_right(self):
+        context = {'kind': 'helpdesk.ticket', 'id': self.ticket.id}
+        kept = self.patch_context(self.agent, context, name='Renamed')
+        self.assertEqual((kept.status_code, kept.json()['name']), (200, 'Renamed'), kept.text)
+        filed = self.patch_context(self.agent, context, self.plain)
+        self.assertEqual(filed.status_code, 200, filed.text)
+        self.assertEqual(self.plain.helpdesk_ticket_id, self.ticket)
+
+    def require_hr(self):
+        if 'employee_id' not in self.env['liwan.document']._fields:
+            self.skipTest('liwan_hr is not installed: it owns the employee and department contexts')
+        set_probe_feature(self, key='hr.enabled', enabled=True)
+
+    def test_an_employee_link_gives_way_to_a_ticket_with_the_employee_right(self):
+        self.require_hr()
+        employee = self.env['hr.employee'].create({'name': 'Document employee', 'company_id': self.company.id})
+        document = self.env['liwan.document'].create({
+            'name': 'Employee letter', 'company_id': self.company.id, 'employee_id': employee.id,
+        })
+        self.env['liwan.document.grant'].create([
+            {'document_id': document.id, 'user_id': user.id, 'access': 'editor'} for user in (self.agent, self.agent2)
+        ])
+        editor = self.env['liwan.access.role'].search([('key', '=', 'ticket_library_editor')])
+        staff = self._role('ticket_staff_manager', ['hr.employees.read', 'hr.employees.manage'])
+        self._assign(self.agent2, self.env.ref('liwan_helpdesk.role_helpdesk_agent'), editor, staff)
+        context = {'kind': 'helpdesk.ticket', 'id': self.ticket.id}
+        refused = self.patch_context(self.agent, context, document)
+        self.assertEqual((refused.status_code, self.error(refused)), (403, 'forbidden'), refused.text)
+        self.assertEqual((document.employee_id, document.helpdesk_ticket_id.id), (employee, False))
+        replaced = self.patch_context(self.agent2, context, document)
+        self.assertEqual(replaced.status_code, 200, replaced.text)
+        self.assertEqual((document.employee_id.id, document.helpdesk_ticket_id), (False, self.ticket))
+
+    def test_a_ticket_gives_way_to_a_department_with_the_access_and_department_rights(self):
+        self.require_hr()
+        department = self.env['hr.department'].create({'name': 'Maintenance', 'company_id': self.company.id})
+        context = {'kind': 'hr.department', 'id': department.id}
+        editor = self.env['liwan.access.role'].search([('key', '=', 'ticket_library_editor')])
+        departments = self._role('ticket_department_reader', ['hr.departments.read'])
+        self._assign(self.agent, self.env.ref('liwan_helpdesk.role_helpdesk_agent'), editor, departments)
+        curator = self.curator()
+        for user in (self.agent, curator):
+            refused = self.patch_context(user, context)
+            self.assertEqual((refused.status_code, self.error(refused)), (403, 'forbidden'), refused.text)
+            self.assertEqual((self.document.helpdesk_ticket_id, self.document.department_id.id), (self.ticket, False))
+        access = self.env['liwan.access.role'].search([('key', '=', 'ticket_library_curator')])
+        self._assign(curator, self.env.ref('liwan_helpdesk.role_helpdesk_agent'), access, departments)
+        replaced = self.patch_context(curator, context)
+        self.assertEqual(replaced.status_code, 200, replaced.text)
+        self.assertEqual((self.document.helpdesk_ticket_id.id, self.document.department_id), (False, department))
 
     def test_nothing_is_filed_against_a_ticket_out_of_reach(self):
         context = {'kind': 'helpdesk.ticket', 'id': self.ticket.id}

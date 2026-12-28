@@ -142,7 +142,7 @@ describe('ZatcaEnvironment refused establishment switch', () => {
 
   it.each([
     ['company_profile_incomplete', '/settings/company'],
-    ['zatca_backlog_pending', '/settings/apps/finance?tab=zatca#zatca'],
+    ['zatca_backlog_pending', '/settings/apps/finance?tab=compliance#zatca'],
   ])('keeps the current company correction link for %s', async (code, href) => {
     const { root, app } = await refusedSwitch(code, {}, 'en')
     try { expect(allNodes(root).find(el => el.type === 'a')?.props.href).toBe(href) }

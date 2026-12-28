@@ -1,4 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from 'vitest'
+import { foundedWorkspace } from './helpers/founded-workspace.js'
+import { transaction } from '../db.js'
+import { insertRelease, markApplied } from '../entitlements/store.js'
 import { renderMail } from '../commercial/mail-layout.js'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
@@ -22,7 +25,7 @@ d('find my workspace', () => {
   let pool: Pool
   const sent: MailMessage[] = []
   const mail: MailAdapter = { async send(m) { sent.push(m); return { accepted: true, provider_message_id: 'p-' + m.message_id } } }
-  const origin = (p: Pool) => tenantReturnOrigin(p, ['https://*.liwan.test'])
+  const origin = (p: Pool) => tenantReturnOrigin(p, ['https://*.liwan.test', 'https://*.founded.test'])
   beforeAll(async () => { pool = new Pool({ connectionString: url }); await setup(pool) })
   afterAll(async () => { await pool.end() })
   beforeEach(async () => {
@@ -48,6 +51,11 @@ d('find my workspace', () => {
       const revision = randomUUID()
       await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', randomUUID()])
       await pool.query('UPDATE subscriptions SET applied_revision_id=$1, revision=revision+1 WHERE id=$2', [revision, sub])
+      await transaction(pool, async client => {
+        const release = randomUUID()
+        await insertRelease(client, { id: release, tenantId: tenant, source: 'billing', revisionId: revision, entitlement: { modules: [], features: {}, digest: 'a'.repeat(64), compiler_version: 1 } })
+        await markApplied(client, release)
+      })
     }
     if (o.subscription) await pool.query(`UPDATE subscriptions SET state=$2, revision=revision+1 WHERE id=$1`, [sub, o.subscription])
     return { tenant, customer, host, sub }
@@ -75,6 +83,15 @@ d('find my workspace', () => {
       await run()
       expect(sent).toHaveLength(1)
       expect(sent[0]!.text).toContain(a.host); expect(sent[0]!.text).toContain(b.host); expect(sent[0]!.text).not.toContain(c.host)
+    })
+    it('finds delivered Liwan-founded workspaces without a billing subscription and omits undelivered ones', async () => {
+      const delivered = await foundedWorkspace(pool, 'Delivered lookup', { delivered: true })
+      const pending = await foundedWorkspace(pool, 'Pending lookup')
+      await pool.query('UPDATE customers SET admin_login=$2 WHERE id=ANY($1::uuid[])', [[delivered.customer, pending.customer], 'founded@x.test'])
+      await ask('founded@x.test'); await run()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.text).toContain(delivered.host)
+      expect(sent[0]!.text).not.toContain(pending.host)
     })
     it('sends nothing for an unknown address and leaves no trace of the typed one', async () => {
       await workspace()

@@ -1,17 +1,28 @@
 <script setup lang="ts">
+import { CUSTOMER_INVOICE_MAX_PAGE } from '@liwan/commercial-contracts'
 import type { TableColumn } from '@nuxt/ui'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { formatSubscriptionMoney } from '@/utils/subscription'
+import { formatSubscriptionMoney, INVOICES_LIST_PATH } from '@/utils/subscription'
+import { listLocation, safeListReturnTo, useLastPageClamp, useRouteListFilters } from '@/composables/useRouteListFilters'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t, locale } = useI18n(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities()
 const allowed = computed(() => can('billing.read'))
-const { data, error, pending, refresh } = await useAsyncData('subscription:invoices', () => api.invoices(), { immediate: allowed.value })
+const PAGE_SIZE = 50
+const { hydrated, filterQuery, page: requestedPage, update } = useRouteListFilters({ fallbackPath: () => INVOICES_LIST_PATH, safeReturnTo: value => safeListReturnTo(INVOICES_LIST_PATH, value) })
+const page = computed(() => Math.min(requestedPage.value, CUSTOMER_INVOICE_MAX_PAGE))
+const { data, error, pending, refresh } = await useAsyncData('subscription:invoices', () => api.invoices({ page: page.value, limit: PAGE_SIZE }), { immediate: allowed.value, watch: [page] })
 const items = computed(() => data.value?.items ?? [])
+const total = computed(() => data.value?.total ?? 0)
+const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+// After hydration only: replacing the route during the server render would leave the two renders on different pages.
+useLastPageClamp({ page: () => page.value, total: () => hydrated.value ? data.value?.total : undefined, pageSize: PAGE_SIZE })
 definePageMeta({ middleware: 'customer-commercial' })
 
-const invoiceTo = (inv: (typeof items.value)[number]) => `/subscription/invoices/${encodeURIComponent(inv.id)}`
-const printTo = (inv: (typeof items.value)[number]) => `/subscription/invoices/print/${encodeURIComponent(inv.id)}`
+// An invoice and its printable page return to the list page they were opened from.
+const returnTo = computed(() => listLocation(INVOICES_LIST_PATH, ['page'], filterQuery.value))
+const invoiceTo = (inv: (typeof items.value)[number]) => ({ path: `/subscription/invoices/${encodeURIComponent(inv.id)}`, query: { returnTo: returnTo.value } })
+const printTo = (inv: (typeof items.value)[number]) => ({ path: `/subscription/invoices/print/${encodeURIComponent(inv.id)}`, query: { returnTo: returnTo.value } })
 const printLabel = (inv: (typeof items.value)[number]) => t('subscription.invoices.print.rowAction', { number: inv.number ?? inv.id })
 const periodText = (inv: (typeof items.value)[number]) => t('subscription.pay.periodRange', {
   start: formatDate(inv.period_start, 'Asia/Riyadh') || inv.period_start,
@@ -52,7 +63,7 @@ const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [
       </div>
     </div>
   </template>
-  <template #footer><SharedListFooter :count-label="t('subscription.invoices.count', { count: items.length }, items.length)" :page="1" :pages="1" /></template>
+  <template #footer><SharedListFooter :count-label="t('subscription.invoices.count', { count: total }, total)" :page="page" :pages="pages" :disabled="!hydrated || pending" @update:page="value => update({ page: value > 1 ? String(value) : undefined })" /></template>
 </SharedDataTable>
 </SharedListCard>
 </SharedListPage>

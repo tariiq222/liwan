@@ -12,7 +12,7 @@ const base: CustomerInvoice = { ...invoice, customer_name: 'شركة المثا�
 const meta = {
   title: 'Shared/InvoiceDocument',
   component: InvoiceDocument,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/subscription/invoices/print/[id].vue:23') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/subscription/invoices/print/[id].vue:25') },
   args: { invoice: base },
 } satisfies Meta<typeof InvoiceDocument>
 export default meta

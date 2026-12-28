@@ -21,7 +21,8 @@ class ProjectTaskTransitions(models.Model):
         self.ensure_one()
         return self._liwan_can_approve() and self.env['liwan.access.service']._liwan_may_decide()
 
-    def _liwan_allowed_transitions(self):
+    def _liwan_allowed_transitions(self, *, can_write, can_approve):
+        """Project state choices from the caller's already resolved permission flags."""
         self.ensure_one()
         api_to_state = {
             'in_progress': '01_in_progress',
@@ -34,8 +35,6 @@ class ProjectTaskTransitions(models.Model):
         state_to_api = {odoo: api for api, odoo in api_to_state.items()}
         current = state_to_api.get(self.state)
         allowed = []
-        can_write = self._liwan_can_write()
-        can_approve = self._liwan_can_decide_state()
         required = self._liwan_completion_required()
         for api_state, odoo_state in api_to_state.items():
             if api_state == current:

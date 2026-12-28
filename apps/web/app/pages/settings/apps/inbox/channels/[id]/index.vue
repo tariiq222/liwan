@@ -224,7 +224,7 @@ function confirmDelete() {
       </form>
 
       <InboxTwilioWebhook v-if="readable && isTwilio" :url="channel.twilio_webhook_url ?? null" />
-      <InboxChannelCommerceSection v-if="canManageMeta && catalogOn && readable" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
+      <InboxChannelCommerceSection v-if="canManageMeta && catalogOn && readable && (canView('inbox.catalog.manage') || canView('inbox.conversations.reply'))" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
 
       <InboxChannelOpportunityMode v-if="manage" :channel-id="channel.id" />
 

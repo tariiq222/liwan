@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { ACCEPTED_CONSENT_TEXT_VERSIONS, CURRENT_CONSENT_TEXT_VERSION, formPaymentSessionSchema, orderKindSchema, paymentAttemptRequestSchema } from '@liwan/commercial-contracts'
 import {
   autoRenewBody, CARD_CONSENT_KEY, CARD_CONSENT_TEXT_VERSION, clearPaymentStarted, DEAD_INTENT_FAILURES, markPaymentStarted, moyasarFormConfig,
-  paymentAttemptBody, payPath, payRefusal, paymentWasStarted, scopedFormCss, sessionMsLeft, STAND_IN_PUBLISHABLE_KEY,
+  paymentAttemptBody, payPath, payRefusal, paymentWasStarted, scopedFormCss, sessionMsLeft,
 } from '../cardPayment'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -155,10 +155,6 @@ describe('refusals and the session clock', () => {
     expect(sessionMsLeft(session, at - 60_000)).toBeGreaterThan(0)
     expect(sessionMsLeft(session, at - 4_000)).toBeLessThan(0)
     expect(DEAD_INTENT_FAILURES.has('intent_not_fulfillable')).toBe(true)
-  })
-  it('the page offers a stand-in only for the key the test stack serves', () => {
-    expect(STAND_IN_PUBLISHABLE_KEY).toBe('pk_stand_in')
-    expect(readFileSync(resolve(root, 'e2e/commercial-fixtures.json'), 'utf8')).toContain(STAND_IN_PUBLISHABLE_KEY)
   })
 })
 

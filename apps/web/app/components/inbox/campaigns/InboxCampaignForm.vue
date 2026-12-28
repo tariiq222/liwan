@@ -76,7 +76,13 @@ watch(() => draft.templateId, (_, before) => {
 })
 
 const dirty = computed(() => !saved.value && baseline.value !== null && campaignDraftSignature(draft) !== baseline.value)
-const channelItems = computed(() => (channels.data.value?.items ?? []).map(item => ({ value: item.id, label: item.name })))
+// A campaign is sent from a connected channel; the stored one stays listed after it is disabled or fails.
+const channelItems = computed(() => {
+  const connected = (channels.data.value?.items ?? []).filter(item => item.state === 'connected')
+  const stored = props.campaign?.channel
+  const choices = stored && !connected.some(item => item.id === stored.id) ? [stored, ...connected] : connected
+  return choices.map(item => ({ value: item.id, label: item.name }))
+})
 const audienceItems = computed(() => (audiences.data.value?.items ?? []).map(item => ({ value: item.id, label: `${item.name} · ${t('inbox.campaigns.audiences.reachableOf', { reachable: item.reachable_count, total: item.contact_count })}` })))
 const audience = computed(() => audiences.data.value?.items.find(item => item.id === draft.audienceId) ?? null)
 

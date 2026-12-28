@@ -35,6 +35,8 @@ describe('inbox template pages', () => {
   it('the channel pages stay behind channel administration', () => {
     expect(reach(CHANNEL, 'inbox.channels.manage')).toBe(true)
     expect(reach(CHANNEL, 'inbox.templates.manage')).toBe(false)
+    expect(reach(CHANNEL, 'inbox.automation.manage')).toBe(false)
+    expect(reach(CHANNEL, 'inbox.flows.manage')).toBe(false)
     expect(reach('/settings/apps/inbox/channels/new', 'inbox.templates.manage')).toBe(false)
   })
 })

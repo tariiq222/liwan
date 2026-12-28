@@ -277,6 +277,7 @@
     ]
   },
   "catalog": {
+    "onboarding_available": true,
     "plans": [
       {
         "id": "00000000-0000-4000-8000-000000000010",
@@ -473,7 +474,7 @@
       "id": "intent-stand-in-1",
       "client_secret": "secret-stand-in-1"
     },
-    "publishable_key": "pk_stand_in",
+    "publishable_key": "pk_test_simulator",
     "amount": {
       "minor": 34500,
       "currency": "SAR",

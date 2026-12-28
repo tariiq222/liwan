@@ -246,6 +246,7 @@
       "backspace": "Delete last digit",
       "invalidNumber": "Enter a valid extension or international phone number.",
       "phoneNotReady": "The phone is not ready to place a call yet.",
+      "commandNotDelivered": "The phone did not carry out the action. Try again.",
       "failure": {
         "connectionClosed": "The phone connection closed.",
         "registrationFailed": "Could not register the phone.",

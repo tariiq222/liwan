@@ -47,7 +47,7 @@ describe('ZATCA environment switch', () => {
 
   it('links a refused switch to where it is fixed', () => {
     expect(modeErrorLink(new ApiError(422, 'company_profile_incomplete', 'x'))?.to).toBe('/settings/company')
-    expect(modeErrorLink(new ApiError(422, 'zatca_backlog_pending', 'x'))?.to).toContain('tab=zatca')
+    expect(modeErrorLink(new ApiError(422, 'zatca_backlog_pending', 'x'))?.to).toContain('tab=compliance')
     expect(modeErrorLink(new ApiError(422, 'zatca_mode_not_allowed', 'x'))).toBeNull()
     expect(modeErrorLink('boom')).toBeNull()
   })

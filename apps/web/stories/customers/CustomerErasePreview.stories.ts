@@ -23,7 +23,7 @@ const meta = {
   component: CustomerErasePreview,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/customers/[id]/privacy.vue:118', 'مراجعة المسح بلغة بسيطة: ما سيُمسح مع أعداده، وما يبقى وسببه، وما لا يغيّره المسح. وحين يمنع شيء المسح يذكر لكل عنصر سببه والإجراء المطلوب.'),
+    ...storyContext('apps/web/app/pages/customers/[id]/privacy.vue:151', 'مراجعة المسح بلغة بسيطة: ما سيُمسح مع أعداده، وما يبقى وسببه، وما لا يغيّره المسح. وحين يمنع شيء المسح يذكر لكل عنصر سببه والإجراء المطلوب.'),
   },
   args: { preview },
 } satisfies Meta<typeof CustomerErasePreview>

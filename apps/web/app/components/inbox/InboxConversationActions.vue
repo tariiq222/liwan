@@ -12,7 +12,7 @@ const { me } = useMe()
 const { save, patching } = useInboxConversationSave(() => props.conversation)
 const locked = computed(() => !hydrated.value || patching.value)
 
-const canAssignToMe = computed(() => props.conversation.can_assign && !!me.value && props.conversation.assignee?.id !== me.value.id)
+const canAssignToMe = computed(() => props.conversation.can_assign && props.conversation.can_reply && !!me.value && props.conversation.assignee?.id !== me.value.id)
 const resolved = computed(() => props.conversation.state === 'resolved' || props.conversation.state === 'closed')
 const stateAction = computed(() => ({
   state: (resolved.value ? 'open' : 'resolved') as InboxConversationPatch['state'],
@@ -37,7 +37,7 @@ const moreItems = computed(() => {
 const showMore = computed(() => moreItems.value.length > 0)
 
 function assignToMe() {
-  if (me.value) save({ assignee_id: me.value.id })
+  if (canAssignToMe.value && !locked.value && me.value) save({ assignee_id: me.value.id })
 }
 function changeState() {
   save({ state: stateAction.value.state })
