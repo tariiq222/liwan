@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from psycopg2.errors import UniqueViolation
+
 from odoo import api, fields, models
 from odoo.exceptions import LockError
 
@@ -45,9 +47,19 @@ class LiwanQueueService(models.AbstractModel):
             return point
         if point.operator_id:
             raise ApiError(409, 'conflict', self.env._('Another user is working at this service point.'))
-        if self.env['liwan.queue.point'].search_count([('operator_id', '=', self.env.uid)], limit=1):
-            raise ApiError(409, 'conflict', self.env._('Close your other service point first.'))
+        # Built before the write: after a refusal by the database, no query runs until the rollback.
+        holds_another = ApiError(409, 'conflict', self.env._('Close your other service point first.'))
+        Point = self.env['liwan.queue.point'].with_context(active_test=False)
+        if Point.search_count([('operator_id', '=', self.env.uid)], limit=1):
+            raise holds_another
         point.write({'operator_id': self.env.uid, 'opened_at': fields.Datetime.now()})
+        try:
+            # The search misses a point in a branch the user cannot read now, or opened by a concurrent transaction.
+            point.flush_recordset()
+        except UniqueViolation as error:
+            if error.diag.constraint_name != Point._operator_unique.full_name(Point):
+                raise
+            raise holds_another from error
         return point
 
     @api.model

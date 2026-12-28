@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from odoo.exceptions import LockError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .common import LiwanQueueCase
 from .fake_consumer import FakeConsumer
@@ -89,6 +90,9 @@ class TestQueueNext(LiwanQueueCase):
             point.operator_id = self.env.user
             self.assert_refused(404, 'not_found', self._next, self.service, self.queue_a, point)
             self.assert_refused(404, 'not_found', self.service._liwan_open_point, point)
+            # Released and stored before the next one: a user operates one point.
+            point.operator_id = False
+            self.env.flush_all()
         self.assertEqual(ticket.step_ids.state, 'waiting')
 
     def test_next_refuses_a_service_of_another_company(self):
@@ -130,6 +134,21 @@ class TestQueueNext(LiwanQueueCase):
         as_manager._liwan_open_point(self.point_1)
         self.as_agent._liwan_open_point(self.point_2)
         self.assertEqual((self.point_1.operator_id, self.point_2.operator_id), (self.manager, self.agent))
+
+    @mute_logger('odoo.sql_db')
+    def test_a_point_held_in_another_branch_or_archived_refuses_a_second_one(self):
+        self.as_agent._liwan_close_point(self.point_1.with_user(self.agent))
+        archived = self.env['liwan.queue.point'].create({'label': '3', 'active': False})
+        # The agent cannot read this one, so only the unique index knows of it.
+        foreign = self.env['liwan.queue.point'].create({'label': '1', 'company_id': self.other_company.id})
+        for held in (archived, foreign):
+            with self.subTest(held=held):
+                held.operator_id = self.agent
+                self.assert_refused(409, 'conflict', self.as_agent._liwan_open_point, self.point_1)
+                self.assertFalse(self.point_1.operator_id)
+                held.operator_id = False
+                self.env.flush_all()
+        self.assertEqual(self.as_agent._liwan_open_point(self.point_1).operator_id, self.agent)
 
     def test_close_point_refuses_while_a_ticket_is_called_or_serving(self):
         self.issue()

@@ -1,102 +1,38 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-import threading
-
 from psycopg2.errors import SerializationFailure
 
-from odoo import SUPERUSER_ID, api, sql_db
 from odoo.exceptions import ConcurrencyError
-from odoo.tests import BaseCase, get_db_name, tagged
+from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .fake_consumer import FakeConsumer
+from .race_case import LiwanQueueRaceCase
 
 RACES = 20
-WAIT_SECONDS = 10
 KIND = 'test.kind'
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestQueueNumberingRace(BaseCase):
-    """Real concurrent transactions issue tickets; the counter row and the unique indexes make them take turns.
+class TestQueueNumberingRace(LiwanQueueRaceCase):
+    """Real concurrent transactions issue tickets; the counter row and the unique indexes make them take turns."""
 
-    A BaseCase holds no test transaction: fixtures are committed through their own cursor and removed afterwards.
-    The second transaction waits for the first one, so it runs on its own thread.
-    """
-
-    def setUp(self):
-        super().setUp()
-        # A hard gate, not a skip: committed concurrency tests never touch a development database.
-        if not get_db_name().startswith('liwan_scratch_'):
-            self.fail('Committed concurrency tests require a liwan_scratch_ database.')
-        self.db = sql_db.db_connect(get_db_name())
-        with self.db.cursor() as cr:
-            self.queue_ids = self._env(cr)['liwan.queue.queue'].create([
-                {'name_ar': prefix, 'name_en': prefix, 'public_label': prefix, 'prefix': prefix} for prefix in ('A', 'B')
-            ]).ids
-        self.addCleanup(self._remove_fixtures)
-        self.queue_a, self.queue_b = self.queue_ids
-
-    def _env(self, cr):
-        return api.Environment(cr, SUPERUSER_ID, {})
-
-    def _remove_fixtures(self):
-        with self.db.cursor() as cr:
-            env = self._env(cr)
-            with env['liwan.queue.service']._liwan_writing():
-                env['liwan.queue.ticket'].search([('step_ids.queue_id', 'in', self.queue_ids)]).unlink()
-            env['liwan.queue.queue'].browse(self.queue_ids).unlink()
-
-    def _cursor(self):
-        cursor = self.db.cursor()
-        # The snapshot of a REPEATABLE READ transaction starts at its first query; a bound keeps a failure from hanging.
-        cursor.execute("SET LOCAL lock_timeout = '%ds'" % WAIT_SECONDS)
-        cursor.execute('SELECT 1')
-        return cursor
-
-    def _wait_until_blocked(self, thread):
-        with self.db.cursor() as cr:
-            for _ in range(WAIT_SECONDS * 20):
-                cr.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
-                if cr.fetchone()[0] or not thread.is_alive():
-                    return
-                thread.join(0.05)
-        self.fail('the second transaction never waited for the first')
+    def _create_fixtures(self, env):
+        queues = self._create_queues(env, 'A', 'B')
+        self.queue_a, self.queue_b = queues.ids
+        return queues, env['liwan.queue.point']
 
     def _race(self, first, second):
-        """The answers of FIRST and SECOND, run in overlapping transactions: FIRST commits while SECOND waits for it.
+        """The answers of FIRST and SECOND, run in overlapping transactions.
 
         A SECOND that fails is run once more in a new transaction, as Odoo's request retry does; the error it failed
         with is the third answer.
         """
-        outcome = {}
-        with self._cursor() as winner, self._cursor() as loser:
-            first_answer = first(self._env(winner))
-            winner.flush()
-            # Built here: creating an environment takes the registry lock, which module loading holds
-            # while this test runs, so the thread must not create one.
-            env = self._env(loser)
-
-            def run():
-                try:
-                    outcome['answer'] = second(env)
-                    loser.flush()
-                except Exception as error:  # noqa: BLE001 - handed to the asserting thread
-                    outcome['error'] = error
-
-            thread = threading.Thread(target=run)
-            thread.start()
-            self._wait_until_blocked(thread)
-            winner.commit()
-            thread.join(WAIT_SECONDS)
-            self.assertFalse(thread.is_alive(), 'the waiting transaction never returned')
-            error = outcome.get('error')
-            if error:
-                self.assertIsInstance(error, (SerializationFailure, ConcurrencyError))
-                loser.rollback()
+        first_answer, second_answer, error = self._overlap(first, second)
         if error:
+            self.assertIsInstance(error, (SerializationFailure, ConcurrencyError))
             with self.db.cursor() as cr:
-                outcome['answer'] = second(self._env(cr))
-        return first_answer, outcome['answer'], error
+                second_answer = second(self._env(cr))
+        return first_answer, second_answer, error
 
     def _issuer(self, queue_id, **kwargs):
         """An operation that issues a ticket of QUEUE_ID and answers its ``(id, number)``."""

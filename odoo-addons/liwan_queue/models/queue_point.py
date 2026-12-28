@@ -21,6 +21,10 @@ class LiwanQueuePoint(models.Model):
     opened_at = fields.Datetime(copy=False)
     active = fields.Boolean(default=True)
 
+    _operator_unique = models.UniqueIndex(
+        '(operator_id) WHERE operator_id IS NOT NULL', 'a user operates one service point',
+    )
+
     def _liwan_destination(self, queue):
         """``{'ar', 'en'}``: where a ticket of QUEUE is sent when this point calls it."""
         self.ensure_one()

@@ -1,63 +1,38 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from psycopg2.errors import SerializationFailure
 
-from odoo import SUPERUSER_ID, api, sql_db
+from odoo import SUPERUSER_ID
 from odoo.modules.registry import Registry
-from odoo.tests import BaseCase, get_db_name, tagged
+from odoo.tests import get_db_name, tagged
 from odoo.tools import mute_logger
 
+from .race_case import LiwanQueueRaceCase
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestQueueNextRace(BaseCase):
-    """Real overlapping transactions call the next ticket.
+class TestQueueNextRace(LiwanQueueRaceCase):
+    """Real overlapping transactions call the next ticket and open or close service points.
 
-    A BaseCase holds no test transaction: fixtures are committed through their own cursor and removed afterwards. No
-    lock of the service waits, so both transactions run on this thread.
+    No lock of the service waits, so both transactions run on this thread, except where a unique index makes one wait.
     """
 
     def setUp(self):
-        super().setUp()
-        # A hard gate, not a skip: committed concurrency tests never touch a development database.
-        if not get_db_name().startswith('liwan_scratch_'):
-            self.fail('Committed concurrency tests require a liwan_scratch_ database.')
-        self.db = sql_db.db_connect(get_db_name())
-        # Calls tell the operators over the bus, which would commit rows and notify real listeners.
+        # Before the fixtures: a new ticket tells the operators over the bus, which would commit rows and notify listeners.
         self.patch(Registry(get_db_name())['bus.bus'], '_sendone', lambda *_args: None)
-        with self.db.cursor() as cr:
-            env = self._env(cr)
-            queue = env['liwan.queue.queue'].create({
-                'name_ar': 'A', 'name_en': 'A', 'public_label': 'A', 'prefix': 'A',
-            })
-            self.operator_ids = (SUPERUSER_ID, env.ref('base.user_admin').id)
-            points = env['liwan.queue.point'].create([
-                {'label': str(label), 'queue_ids': [(6, 0, queue.ids)], 'operator_id': operator_id}
-                for label, operator_id in enumerate(self.operator_ids, 1)
-            ])
-            self.queue_id, self.point_ids = queue.id, points.ids
-            service = env['liwan.queue.service']
-            self.step_ids = [service._liwan_issue(queue, source='reception').step_ids.id for _ticket in range(3)]
-        self.addCleanup(self._remove_fixtures)
+        super().setUp()
 
-    def _env(self, cr, uid=SUPERUSER_ID):
-        # Elevated: the races are about rows, and access has its own tests.
-        return api.Environment(cr, uid, {}, su=True)
-
-    def _remove_fixtures(self):
-        with self.db.cursor() as cr:
-            env = self._env(cr)
-            with env['liwan.queue.service']._liwan_writing():
-                env['liwan.queue.ticket'].search([('step_ids.queue_id', '=', self.queue_id)]).unlink()
-            env['liwan.queue.point'].browse(self.point_ids).unlink()
-            env['liwan.queue.queue'].browse(self.queue_id).unlink()
-
-    def _cursor(self):
-        cursor = self.db.cursor()
-        # The snapshot of a REPEATABLE READ transaction starts at its first query; a bound keeps a failure from hanging.
-        cursor.execute("SET LOCAL lock_timeout = '10s'")
-        cursor.execute('SELECT 1')
-        return cursor
+    def _create_fixtures(self, env):
+        queue = self._create_queues(env, 'A')
+        self.queue_id = queue.id
+        self.operator_ids = (SUPERUSER_ID, env.ref('base.user_admin').id)
+        points = env['liwan.queue.point'].create([
+            {'label': str(label), 'queue_ids': [(6, 0, queue.ids)], 'operator_id': operator_id}
+            for label, operator_id in enumerate(self.operator_ids, 1)
+        ])
+        service = env['liwan.queue.service']
+        self.step_ids = [service._liwan_issue(queue, source='reception').step_ids.id for _ticket in range(3)]
+        return queue, points
 
     def _next(self, cr, agent=0):
         """The id of the step that AGENT, the operator of the point of the same position, calls on CR."""
@@ -122,3 +97,19 @@ class TestQueueNextRace(BaseCase):
         with self.db.cursor() as cr:
             point = self._env(cr)['liwan.queue.point'].browse(self.point_ids[0])
             self.assertEqual(point.operator_id.id, self.operator_ids[0])
+
+    @mute_logger('odoo.sql_db')
+    def test_one_user_opening_two_points_at_once_gets_one(self):
+        with self.db.cursor() as cr:
+            self._env(cr)['liwan.queue.point'].browse(self.point_ids).write({'operator_id': False})
+
+        def opener(point_id):
+            return lambda env: env['liwan.queue.service']._liwan_open_point(env['liwan.queue.point'].browse(point_id)).id
+
+        opened, _none, error = self._overlap(*(opener(point_id) for point_id in self.point_ids))
+        self.assertEqual(opened, self.point_ids[0])
+        self.assertIsInstance(error, ApiError)
+        self.assertEqual((error.status, error.code), (409, 'conflict'))
+        with self.db.cursor() as cr:
+            points = self._env(cr)['liwan.queue.point'].browse(self.point_ids)
+            self.assertEqual([point.operator_id.id for point in points], [SUPERUSER_ID, False])

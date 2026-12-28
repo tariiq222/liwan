@@ -29,8 +29,9 @@ class TestQueueOrdering(LiwanQueueCase):
         return self.env['liwan.queue.priority'].create({'name_ar': 'أولوية', 'name_en': 'Priority', 'weight': weight})
 
     def _waiting(self, queues=None, pick=None):
-        """The waiting tickets of QUEUES (service A by default) in call order."""
-        step_ids = self.env['liwan.queue.ordering']._liwan_ordered_waiting(queues or self.queue_a, NOW, pick)
+        """The waiting tickets of QUEUES (service A when None) in call order."""
+        queues = self.queue_a if queues is None else queues
+        step_ids = self.env['liwan.queue.ordering']._liwan_ordered_waiting(queues, NOW, pick)
         return [step.ticket_id for step in self.env['liwan.queue.ticket.step'].browse(step_ids)]
 
     def _call(self, times, queues=None):
@@ -138,6 +139,23 @@ class TestQueueOrdering(LiwanQueueCase):
         # Another order has one list, which a pick leaves whole.
         self.queue_a.call_order = 'arrival'
         self.assertEqual(self._waiting(pick='booked'), [walk_in, booked, last])
+
+    def test_a_pick_never_holds_back_a_special_ticket(self):
+        self.queue_a.call_order = 'separate'
+        walk_in, booked = self._arrived('07:00'), self._arrived('07:01', 'booked')
+        special = self._arrived('07:02', 'special', priority=self._priority(1))
+        self.assertEqual(self._waiting(pick='booked'), [special, booked])
+        self.assertEqual(self._waiting(pick='walk_in'), [special, walk_in])
+
+    def test_a_pick_leaves_the_other_services_of_the_point_whole(self):
+        self.queue_a.call_order = 'separate'
+        walk_in_a = self._arrived('07:00')
+        walk_in_b = self._arrived('07:01', queue=self.queue_b)
+        booked_a = self._arrived('07:02', 'booked')
+        booked_b = self._arrived('07:03', 'booked', self.queue_b)
+        both = self.queue_a | self.queue_b
+        self.assertEqual(self._waiting(both, pick='booked'), [walk_in_b, booked_a, booked_b])
+        self.assertEqual(self._waiting(both, pick='walk_in'), [walk_in_a, walk_in_b, booked_b])
 
     def test_a_point_of_two_services_takes_special_first_then_the_oldest(self):
         self.queue_a.call_order = 'booked_first'
