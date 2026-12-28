@@ -452,28 +452,37 @@ test.describe('payroll salary files', () => {
   })
 })
 
-// The settlement section of the offboarding record (leavers of the offboarding preview: 2 resigned, 3 is the signed-in
+// The settlement section of the employee record (leavers of the offboarding preview: 2 resigned, 3 is the signed-in
 // employee with no mapped reason). The first read of a settlement that does not exist yet is a 404, and a missing case or
 // a refused confirmation is a 422 or 403: the browser logs those requests, they are the behaviour under test.
-// Only refused requests to the end-of-service routes are expected, and one console error per refused response is dropped.
+// Only end-of-service refusals and each employee's missing compensation fixture are expected; each recorded response
+// accounts for one browser resource error, while all other console and page errors still fail the test.
 
 test.describe('end of service', () => {
   let withoutEosRefusals: (messages: string[]) => string[]
   test.beforeEach(({ page }) => { withoutEosRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/eos/') })
 
-  test('offboarding record shows the settlement only with payroll read', async ({ page }) => {
+  test('employee record shows the settlement only with payroll read', async ({ page }) => {
+    const withoutCompensationRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/compensation/2')
     await open(page, '/hr/offboarding/2', 'خالد الشمري')
+    await page.getByRole('link', { name: 'سجل الموظف والمغادرة والتسوية', exact: true }).click()
+    await expect(page).toHaveURL(url => url.pathname === '/hr/employees/2')
+    await expect(heading(page, 'خالد الشمري')).toBeVisible()
     await expect(page.getByTestId('hr-eos-section')).toBeVisible()
     await expect(page.getByTestId('hr-eos-figures')).toContainText('سنوات الخدمة')
     await page.context().addCookies([{ name: 'mock_caps', value: 'no_payroll', url: new URL(page.url()).origin }])
     await page.reload()
     await expect(heading(page, 'خالد الشمري')).toBeVisible()
     await expect(page.getByTestId('hr-eos-section')).toHaveCount(0)
-    errors = withoutEosRefusals(errors)
+    errors = withoutCompensationRefusals(withoutEosRefusals(errors))
   })
 
   test('a settlement is saved with Arabic-digit deductions and confirmed inline', async ({ page }) => {
+    const withoutCompensationRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/compensation/2')
     await open(page, '/hr/offboarding/2', 'خالد الشمري')
+    await page.getByRole('link', { name: 'سجل الموظف والمغادرة والتسوية', exact: true }).click()
+    await expect(page).toHaveURL(url => url.pathname === '/hr/employees/2')
+    await expect(heading(page, 'خالد الشمري')).toBeVisible()
     await expect(page.getByTestId('hr-eos-case')).toContainText('استقالة')
     await page.getByTestId('hr-eos-deductions').fill('٣٠٠')
     await page.getByTestId('hr-eos-save').click()
@@ -494,11 +503,15 @@ test.describe('end of service', () => {
     await page.getByTestId('inline-confirm-action').click()
     await expect(page.getByTestId('hr-eos-state')).toHaveText('معتمدة')
     await expect(page.getByTestId('hr-eos-save')).toHaveCount(0)
-    errors = withoutEosRefusals(errors)
+    errors = withoutCompensationRefusals(withoutEosRefusals(errors))
   })
 
   test('a draft another officer changed is not confirmed until the approver reloads it', async ({ page }) => {
+    const withoutCompensationRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/compensation/2')
     await open(page, '/hr/offboarding/2', 'خالد الشمري')
+    await page.getByRole('link', { name: 'سجل الموظف والمغادرة والتسوية', exact: true }).click()
+    await expect(page).toHaveURL(url => url.pathname === '/hr/employees/2')
+    await expect(heading(page, 'خالد الشمري')).toBeVisible()
     await page.getByTestId('hr-eos-deductions').fill('300')
     await page.getByTestId('hr-eos-save').click()
     await expect(page.getByTestId('hr-eos-total')).toContainText('9,307.50')
@@ -516,11 +529,15 @@ test.describe('end of service', () => {
     await page.getByTestId('hr-eos-confirm').click()
     await page.getByTestId('inline-confirm-action').click()
     await expect(page.getByTestId('hr-eos-state')).toHaveText('معتمدة')
-    errors = withoutEosRefusals(errors)
+    errors = withoutCompensationRefusals(withoutEosRefusals(errors))
   })
 
   test('a reason without a case asks for one, and the own settlement cannot be confirmed', async ({ page }) => {
+    const withoutCompensationRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/compensation/3')
     await open(page, '/hr/offboarding/3', 'منى القحطاني')
+    await page.getByRole('link', { name: 'سجل الموظف والمغادرة والتسوية', exact: true }).click()
+    await expect(page).toHaveURL(url => url.pathname === '/hr/employees/3')
+    await expect(heading(page, 'منى القحطاني')).toBeVisible()
     await expect(page.getByTestId('hr-eos-failure')).toContainText('سبب المغادرة غير مربوط بحالة مكافأة')
     await page.getByTestId('hr-eos-case').click()
     await page.getByRole('option', { name: 'إنهاء من صاحب العمل' }).click()
@@ -531,7 +548,7 @@ test.describe('end of service', () => {
     await page.getByTestId('inline-confirm-action').click()
     await expect(page.getByTestId('hr-eos-failure')).toContainText('لا يمكنك اعتماد تسوية نهاية خدمتك')
     await expect(page.getByTestId('hr-eos-state')).toHaveText('مسودة')
-    errors = withoutEosRefusals(errors)
+    errors = withoutCompensationRefusals(withoutEosRefusals(errors))
   })
 
   test('the settings map a departure reason to a case', async ({ page }) => {

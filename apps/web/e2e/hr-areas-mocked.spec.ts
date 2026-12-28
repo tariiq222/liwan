@@ -240,14 +240,27 @@ test.describe('offboarding', () => {
   })
 
   test('departure fields are edited from the employee record and return there with the directory origin', async ({ page }) => {
-    const withoutEosRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/eos/')
-    await open(page, '/hr/employees/2/departure?returnTo=%2Fhr%3Fdepartment_id%3D1', 'مغادرة الموظف')
+    // This employee has neither compensation nor a saved settlement in the synthetic stack.
+    const withoutCompensationRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/compensation/2')
+    const withoutEosRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/eos/2/settlement')
+    const directoryOrigin = '/hr?department_id=1'
+    const recordQuery = new URLSearchParams({ returnTo: directoryOrigin }).toString()
+    const childQuery = new URLSearchParams({ listOrigin: directoryOrigin }).toString()
+    await open(page, `/hr/employees/2?${recordQuery}`, 'خالد الشمري')
+    await page.getByRole('region', { name: 'مغادرة الموظف', exact: true }).getByRole('link', { name: 'تعديل', exact: true }).click()
+    await expect(page).toHaveURL(url => url.pathname === '/hr/employees/2/departure' && url.searchParams.toString() === childQuery)
+    await expect(heading(page, 'مغادرة الموظف')).toBeVisible()
     await expect(page.locator('#hr-departure-date')).toBeVisible()
     await expect(page.locator('#hr-departure-plan')).toHaveCount(0)
     await page.getByRole('link', { name: 'إلغاء', exact: true }).click()
-    await expect(page).toHaveURL(/\/hr\/employees\/2\?returnTo=/)
+    await expect(page).toHaveURL(url => url.pathname === '/hr/employees/2' && url.searchParams.toString() === recordQuery)
     await expect(heading(page, 'خالد الشمري')).toBeVisible()
-    errors = withoutEosRefusals(errors)
+    const directoryBack = page.getByRole('link', { name: 'رجوع', exact: true })
+    await expect(directoryBack).toHaveAttribute('href', directoryOrigin)
+    await directoryBack.click()
+    await expect(page).toHaveURL(url => url.pathname === '/hr' && url.searchParams.toString() === 'department_id=1')
+    await expect(page.locator('#hr-directory-department')).toContainText('إدارة العمليات')
+    errors = withoutCompensationRefusals(withoutEosRefusals(errors))
   })
 
   test('the plans list shows the mock plan', async ({ page }) => {
