@@ -11,6 +11,7 @@ import { entitledFeaturePrefixes } from '@liwan/commercial-ui/app/utils/entitlem
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { safeListReturnTo } from '../../composables/useRouteListFilters'
 import * as cardPayment from '../../utils/cardPayment'
 import * as customerCapabilities from '../../utils/customerCapabilities'
 import { queryText } from '../../utils/routeQuery'
@@ -53,7 +54,7 @@ async function mountPage(file: string, session: Session, view: Record<string, un
   }
   const caps = customerCapabilities.sessionCustomerCapabilities(session) as string[]
   const bindings = {
-    ...commercial, ...cardPayment, ...subscriptionUtils, BRANCH_NAME_MAX_LENGTH, branchNameSchema, subscriptionDisplayState, entitledFeaturePrefixes, humanizeId, queryText, invoiceLinesView, formatDate: (value: string) => `date:${value}`,
+    ...commercial, ...cardPayment, ...subscriptionUtils, BRANCH_NAME_MAX_LENGTH, branchNameSchema, subscriptionDisplayState, entitledFeaturePrefixes, humanizeId, queryText, safeListReturnTo, invoiceLinesView, formatDate: (value: string) => `date:${value}`,
     _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onMounted: () => {}, onBeforeUnmount: () => {}, definePageMeta: () => {}, navigateTo: vi.fn(),
     useI18n: () => ({ t: (key: string) => key, te: () => false, locale: Vue.ref('en') }), useToast: () => ({ add: vi.fn() }), useHydrated: () => Vue.ref(true),

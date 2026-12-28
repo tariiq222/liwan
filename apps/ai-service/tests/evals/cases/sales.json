@@ -1,0 +1,21 @@
+[
+  {
+    "id": "sales-by-product-ar",
+    "prompt": "اعرض المبيعات مقسمة حسب المنتج.",
+    "locale": "ar",
+    "context": {
+      "page": "sales"
+    },
+    "persona": [
+      "sales"
+    ],
+    "expected_capability": "analysis",
+    "expected_agent": "sales",
+    "accepted_tools": [
+      "sales.get_sales_breakdown"
+    ],
+    "expected_arguments": {
+      "by": "product"
+    }
+  }
+]

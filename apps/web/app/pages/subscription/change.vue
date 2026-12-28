@@ -3,7 +3,7 @@ import { payPath } from '@/utils/cardPayment'
 import type { Quote } from '@liwan/commercial-contracts'
 import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { queryText } from '@/utils/routeQuery'
-import { fitStorageMb, hasTrialPreview, initialBundleSelection, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction, sameQuoteEconomics, storageOptions, storageUnlisted, trialBundleNames, trialEndActions, usersOverCap } from '@/utils/subscription'
+import { fitStorageMb, hasTrialPreview, initialBundleSelection, latestOnly, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction, sameQuoteEconomics, storageOptions, storageUnlisted, trialBundleNames, trialEndActions, usersOverCap } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const requestedAddId = computed(() => queryText(route.query.add))
@@ -38,8 +38,12 @@ const allowedBundleIds = computed(() => new Set<string>([...(plan.value?.optiona
 const selectableBundles = computed(() => bundles.value.filter(b => allowedBundleIds.value.has(b.id) && !includedIds.value.has(b.id)))
 const keyOf = (c: { unit: string; count: number }) => `${c.unit}:${c.count}`
 const cadence = computed(() => { const [unit, count] = cadenceKey.value.split(':'); return { unit: unit as 'month' | 'year', count: Number(count) } })
+// The server refuses a change of the billing cycle (`cadence_change_unsupported`), so a subscriber is offered the applied one only.
+const appliedCadence = computed(() => data.value?.sub?.applied?.cadence ?? null)
 const fullyPriced = computed(() => new Set((plan.value?.prices ?? []).filter((p: { cadence: { unit: string; count: number } }) => priceFor(plan.value?.user_prices, keyOf(p.cadence)) && priceFor(plan.value?.storage_prices, keyOf(p.cadence))).map((p: { cadence: { unit: string; count: number } }) => keyOf(p.cadence))))
-const cadenceOptions = computed(() => (plan.value?.prices ?? []).filter((p: { cadence: { unit: string; count: number } }) => fullyPriced.value.has(keyOf(p.cadence))).map((p: { cadence: { unit: 'month' | 'year'; count: number }; amount: Quote['due_now'] }) => ({ value: keyOf(p.cadence), label: `${cadenceLabel(p.cadence, t)} · ${formatCommercialMoney(p.amount, locale.value)}` })))
+const cadenceOptions = computed(() => (plan.value?.prices ?? []).filter((p: { cadence: { unit: string; count: number } }) => fullyPriced.value.has(keyOf(p.cadence)) && (!appliedCadence.value || keyOf(p.cadence) === keyOf(appliedCadence.value))).map((p: { cadence: { unit: 'month' | 'year'; count: number }; amount: Quote['due_now'] }) => ({ value: keyOf(p.cadence), label: `${cadenceLabel(p.cadence, t)} · ${formatCommercialMoney(p.amount, locale.value)}` })))
+/** The applied cycle has no complete price on the chosen plan: nothing can be quoted, and the customer is told why. */
+const unpricedCadence = computed(() => plan.value && !cadenceOptions.value.length ? appliedCadence.value : null)
 const priceFor = (rows: Array<{ cadence: { unit: string; count: number; }; amount: Quote['due_now'] }> | undefined, key = cadenceKey.value) => rows?.find(p => keyOf(p.cadence) === key)
 const money = (m: Quote['due_now']) => formatCommercialMoney(m, locale.value)
 const userUnit = computed(() => priceFor(plan.value?.user_prices))
@@ -77,7 +81,7 @@ const firstOrder = computed(() => !data.value?.sub?.applied)
 const onboardingAvailable = computed(() => firstOrder.value && data.value?.catalog.onboarding_available === true)
 const body = computed(() => {
   const s = data.value?.sub; const p = plan.value
-  if (!p || !cadenceKey.value) return null
+  if (!p || !cadenceOptions.value.some((o: { value: string }) => o.value === cadenceKey.value)) return null
   return {
     kind: s?.applied ? 'change' as const : 'new' as const, plan_revision_id: p.id, bundle_revision_ids: bundleIds.value,
     cadence: cadence.value, requested_extra_branches: extra.value, requested_users: users.value,
@@ -90,8 +94,8 @@ const dirty = computed(() => !redirecting.value && Boolean(baseline.value) && JS
 function syncPlanDefaults() {
   const p = plan.value
   if (!p) return
-  // Only cadences with complete unit prices are offered; a missing one is unavailable, never zero.
-  if (!cadenceOptions.value.some((o: { value: string }) => o.value === cadenceKey.value)) cadenceKey.value = cadenceOptions.value[0]?.value ?? ''
+  // Only cadences with complete unit prices are offered; a missing one is unavailable, never zero. An applied cadence is never swapped for another.
+  if (!appliedCadence.value && !cadenceOptions.value.some((o: { value: string }) => o.value === cadenceKey.value)) cadenceKey.value = cadenceOptions.value[0]?.value ?? ''
   users.value = Math.max(users.value, minUsers.value)
   storageMb.value = fitStorageMb(storageChoices.value, storageMb.value)
   extra.value = Math.max(extra.value, minBranches.value)
@@ -118,7 +122,7 @@ watch(data, d => {
     includedBundleIds: includedIds.value,
     requestedAddId: addBundle && bundleSelectable(addBundle) ? addId : null,
   })
-  baseline.value = body.value ? JSON.stringify(body.value) : ''
+  baseline.value = JSON.stringify(body.value)
 }, { immediate: true })
 watch(planId, syncPlanDefaults)
 // The storage options depend on the plan and the cadence: a different plan or cycle must not keep a quantity it does not sell.
@@ -127,51 +131,59 @@ watch(storageChoices, (options) => {
   storageMb.value = fitStorageMb(options, storageMb.value)
 })
 // Live server quote: only ids and quantities are sent; every amount comes back from the control plane.
-let timer: ReturnType<typeof setTimeout> | undefined; let seq = 0
+let timer: ReturnType<typeof setTimeout> | undefined; const previewTickets = latestOnly()
 async function runPreview() {
   const value = body.value
   if (!value || !hydrated.value || orderBlocked.value) return
   if (overCap.value) { quote.value = null; previewError.value = t('subscription.change.usersCapNote'); return }
   const { subscription_id: _subscription, ...previewBody } = value
-  const mine = ++seq
+  const ticket = previewTickets.next()
   previewPending.value = true; previewError.value = ''
-  try { const result = await api.preview(previewBody); if (mine === seq) quote.value = result }
+  try { const result = await api.preview(previewBody); if (previewTickets.isCurrent(ticket)) quote.value = result }
   catch (cause: unknown) {
-    if (mine !== seq) return
+    if (!previewTickets.isCurrent(ticket)) return
     quote.value = null
     // A refused storage quantity gets its own explanation; every other cause keeps the generic preview failure.
     const key = refusalKey(refusalCode(cause))
     previewError.value = key ? t(key) : t('subscription.change.previewFailed')
   }
-  finally { if (mine === seq) previewPending.value = false }
+  finally { if (previewTickets.isCurrent(ticket)) previewPending.value = false }
 }
 function schedule() {
-  quote.value = null; notice.value = null
+  // The answer to the earlier selection must not land during the debounce, beside quantities it did not price.
+  previewTickets.cancel(); previewPending.value = false
+  quote.value = null; previewError.value = ''; notice.value = null
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => void runPreview(), 350)
 }
 watch(cadenceKey, () => { bundleIds.value = bundleIds.value.filter(id => { const b = bundles.value.find(x => x.id === id); return Boolean(b && bundlePrice(b)) }) })
 watch([planId, bundleIds, cadenceKey, users, storageMb, extra, onboarding], schedule, { deep: true })
-onMounted(() => void runPreview()); onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
+onMounted(() => void runPreview()); onBeforeUnmount(() => { previewTickets.cancel(); if (timer) clearTimeout(timer) })
 function retryPreview() { notice.value = null; void runPreview() }
 async function accept() {
-  const value = body.value; const sub = data.value?.sub
-  if (!hydrated.value || busy.value || !value || overCap.value || orderBlocked.value) return
-  if (quote.value && QUOTE_IS_EXPIRED(quote.value)) { notice.value = 'expired'; void runPreview(); return }
+  const value = body.value; const sub = data.value?.sub; const shown = quote.value
+  if (!hydrated.value || busy.value || previewPending.value || !value || !shown || overCap.value || orderBlocked.value) return
+  if (QUOTE_IS_EXPIRED(shown)) { notice.value = 'expired'; void runPreview(); return }
+  // An edit while the quote is asked for cancels the ticket: the customer no longer sees that selection or its total, so it is not ordered.
+  const ticket = previewTickets.next(); let ordering = false
   busy.value = true; notice.value = null
   try {
     // Persist the accepted quote now, not on every keystroke, and refuse a silent price change.
     const fresh = await api.quote(value)
-    if (quote.value && !sameQuoteEconomics(fresh, quote.value)) {
+    if (!previewTickets.isCurrent(ticket)) return
+    if (!sameQuoteEconomics(fresh, shown)) {
       quote.value = fresh; notice.value = 'changed'; return
     }
     const action = safeIdemAction('change', sub?.id ?? '', sub?.revision ?? 0, JSON.stringify(value))
+    ordering = true
     const { order } = await api.accept(action, { quote_id: fresh.id, expected_subscription_revision: sub?.revision ?? 0 })
     redirecting.value = true
     api.done(action)
     // An unpaid order is paid on its own page, which opens the card form; a paid or free one goes straight to its status.
     await navigateTo(order.payment_state === 'awaiting_payment' ? payPath(order.id) : { path: '/subscription/status', query: { order: order.id } })
   } catch (cause: any) {
+    // A refused quote of an earlier selection says nothing about the form now; a failed order is always reported.
+    if (!ordering && !previewTickets.isCurrent(ticket)) return
     redirecting.value = false
     const key = refusalKey(refusalCode(cause))
     if (key) { refusal.value = key; notice.value = 'refused' }
@@ -204,7 +216,8 @@ definePageMeta({ middleware: 'customer-commercial' })
           <SharedFormSection panel :title="t('subscription.change.plan')">
             <div class="space-y-(--liwan-gap-card)">
               <UFormField :label="t('subscription.change.plan')"><USelect v-model="planId" :items="plans.map(p => ({ value: p.id, label: p.name }))" :disabled="!hydrated" class="w-full" /></UFormField>
-              <UFormField :label="t('subscription.change.cadence')"><USelect v-model="cadenceKey" :items="cadenceOptions" :disabled="!hydrated" class="w-full" /></UFormField>
+              <UFormField :label="t('subscription.change.cadence')" :help="appliedCadence && !unpricedCadence ? t('subscription.change.cadenceLocked') : undefined"><USelect v-model="cadenceKey" :items="cadenceOptions" :disabled="!hydrated || Boolean(appliedCadence)" class="w-full" /></UFormField>
+              <UAlert v-if="unpricedCadence" color="warning" variant="subtle" role="status" :title="t('subscription.change.cadenceUnpriced', { cadence: cadenceLabel(unpricedCadence, t) })" :description="t('subscription.change.cadenceLocked')" data-testid="change-cadence-unpriced" />
             </div>
           </SharedFormSection>
           <SharedFormSection panel :title="t('subscription.change.applications')">

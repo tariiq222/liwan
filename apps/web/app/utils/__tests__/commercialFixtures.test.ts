@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { formPaymentSessionSchema, branchSummarySchema, paymentMethodViewSchema, invoiceSchema, subscriptionViewSchema, usageSnapshotSchema } from '@liwan/commercial-contracts'
+import { SIMULATOR_PUBLISHABLE_KEY, formPaymentSessionSchema, branchSummarySchema, paymentMethodViewSchema, invoiceSchema, subscriptionViewSchema, usageSnapshotSchema } from '@liwan/commercial-contracts'
 
 // The stub control plane serves these records to the mock e2e. They must be valid wire shapes, or a
 // page spec would pass against data the real control plane can never send.
@@ -46,6 +46,7 @@ describe('the payable order of the pay page', () => {
     expect(stubResponse('GET', `/v1/customer/orders/${fixtures.payOrder.id}`).body).toEqual(fixtures.payOrder)
     expect(stubResponse('GET', '/v1/customer/orders/order-x').status).toBe(404)
     expect(() => formPaymentSessionSchema.parse(fixtures.payFormSession)).not.toThrow()
+    expect(fixtures.payFormSession.publishable_key).toBe(SIMULATOR_PUBLISHABLE_KEY)
     const opened = post(`/v1/customer/orders/${fixtures.payOrder.id}/payment-attempts`, { method: 'form', save_card: false })
     expect(opened.status).toBe(201)
     expect(opened.answer).toEqual(fixtures.payFormSession)
@@ -59,6 +60,13 @@ describe('customer commercial mock read operations', () => {
     expect(stubResponse('GET', `/v1/customer/invoices/${invoice.id}`).body).toEqual(invoice)
     expect(stubResponse('GET', '/v1/customer/invoices/missing').status).toBe(404)
     expect(stubResponse('POST', '/v1/customer/orders').status).toBe(501)
+  })
+
+  it('serves the invoice list one page at a time, as the control plane does', () => {
+    const [first, second] = fixtures.invoices.items
+    expect(stubResponse('GET', '/v1/customer/invoices').body).toEqual({ items: [first, second], total: 2 })
+    expect(stubResponse('GET', '/v1/customer/invoices?page=2&limit=1').body).toEqual({ items: [second], total: 2 })
+    expect(stubResponse('GET', '/v1/customer/invoices?page=9&limit=50').body).toEqual({ items: [], total: 2 })
   })
 
   it('serves the saved cards and the deletion request the subscription page reads', () => {

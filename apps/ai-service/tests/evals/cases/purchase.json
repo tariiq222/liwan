@@ -1,0 +1,17 @@
+[
+  {
+    "id": "purchase-orders-en",
+    "prompt": "List our purchase orders.",
+    "locale": "en",
+    "context": {
+      "page": "purchase"
+    },
+    "persona": [
+      "purchase"
+    ],
+    "expected_agent": "purchase",
+    "accepted_tools": [
+      "purchase.list_orders"
+    ]
+  }
+]

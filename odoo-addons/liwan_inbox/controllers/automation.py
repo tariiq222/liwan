@@ -136,7 +136,7 @@ class AutomationController(http.Controller):
         Channel = request.env['liwan.inbox.channel']
         return {
             'items': [
-                {**dump_ref(channel), **dump_channel_provider(channel)}
+                {**dump_ref(channel), 'kind': channel.kind, 'state': channel.state, **dump_channel_provider(channel)}
                 for channel in Channel.search(domain, limit=limit, offset=offset)
             ],
             'total': Channel.search_count(domain),

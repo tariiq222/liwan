@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import InboxChannelAutomationForm from '@/components/inbox/InboxChannelAutomationForm.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
-import { useInboxChannelAutomation } from '@/composables/inbox/useInboxAutomation'
-import { useInboxChannel } from '@/composables/inbox/useInboxSettings'
+import { useInboxAutomationChannels, useInboxChannelAutomation } from '@/composables/inbox/useInboxAutomation'
 
 // A TikTok channel's automatic messages: its welcome (which TikTok sends itself), its away message and its
 // satisfaction survey, edited with TikTok's limits. The page exists for TikTok only; a WhatsApp channel edits the
@@ -16,8 +15,9 @@ const id = computed(() => {
   return Number.isSafeInteger(value) && value > 0 ? value : null
 })
 const backTo = '/settings/apps/inbox#channels'
-const channelQuery = useInboxChannel(id)
-const channel = channelQuery.data
+const channelQuery = useInboxAutomationChannels()
+const channel = computed(() => channelQuery.data.value?.items.find(item => item.id === id.value))
+const pageError = computed(() => id.value === null || (!channelQuery.isPending.value && !channel.value && !channelQuery.error.value) ? { status: 404 } : channelQuery.error.value)
 const automation = useInboxChannelAutomation(id)
 </script>
 
@@ -27,7 +27,7 @@ const automation = useInboxChannelAutomation(id)
     :back-to="backTo"
     :back-label="t('inbox.settings.channels.title')"
     :loading="id !== null && channelQuery.isPending.value"
-    :error="id === null ? { status: 404 } : channelQuery.error.value"
+    :error="pageError"
     @retry="hydrated && channelQuery.refetch()"
   >
     <template v-if="channel && id">

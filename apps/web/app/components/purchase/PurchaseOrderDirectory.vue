@@ -16,7 +16,7 @@ const { can } = useAccess()
 const { hydrated, filterQuery, search, update } = useRouteListFilters({ background: () => props.background, fallbackPath: () => PURCHASE_LIST_PATH, safeReturnTo: value => safeListReturnTo(PURCHASE_LIST_PATH, value) })
 
 const state = computed(() => parsePurchaseListQuery(filterQuery.value))
-const query = usePurchaseOrders(state)
+const query = usePurchaseOrders(state, () => can('purchase.orders.read'))
 const items = computed(() => query.data.value?.items ?? [])
 const total = computed(() => query.data.value?.total ?? 0)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PURCHASE_PAGE_SIZE)))

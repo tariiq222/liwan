@@ -2,17 +2,20 @@ import type { MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import {
   InboxCostReportSchema,
+  InboxRefListSchema,
   InboxReportBreakdownSchema,
   InboxReportOverviewSchema,
   InboxTemplateAnalyticsDetailSchema,
   InboxTemplateAnalyticsListSchema,
   type InboxCostQuery,
+  type InboxChannelKind,
   type InboxReportBreakdownBy,
   type InboxReportBreakdownQuery,
   type InboxReportQuery,
   type InboxTemplateAnalyticsDetailQuery,
   type InboxTemplateAnalyticsQuery,
 } from '@liwan/contracts'
+import { fetchAllPages } from '../../utils/pagedList'
 import { saveBlob } from '../../utils/saveBlob'
 
 // Every key starts with 'inbox', so the bus handler's invalidation of ['inbox'] refreshes a report when the inbox changes.
@@ -88,19 +91,22 @@ export function useInboxTemplateAnalyticsDetail(id: MaybeRefOrGetter<number | nu
   })
 }
 
-/**
- * The channels the viewer's reports can be narrowed to. The cost report lists every channel with its last sync, and needs
- * only the reports capability (the channel administration list needs more), so it is the one source for the filters.
- */
-export function useInboxReportChannels(day: MaybeRefOrGetter<string>, enabled: MaybeRefOrGetter<boolean> = true) {
+/** Minimal filter references for the current report company: no admin settings or provider billing request. */
+export function useInboxReportOptions(by: InboxReportBreakdownBy, enabled: MaybeRefOrGetter<boolean> = true, kind?: InboxChannelKind) {
   const { $api } = useApi()
   return useQuery({
-    queryKey: computed(() => ['inbox', 'reports', 'channels', toValue(day)] as const),
+    queryKey: ['inbox', 'reports', 'options', by, kind ?? null],
     enabled: computed(() => toValue(enabled)),
     staleTime: REPORT_STALE_MS,
     retry: false,
-    queryFn: async () => (await $api('/api/v1/inbox/reports/costs', { query: { from: toValue(day), to: toValue(day) }, schema: InboxCostReportSchema })).channels.map(item => item.channel),
+    queryFn: async ({ signal }) => (await fetchAllPages(offset => $api('/api/v1/inbox/reports/options', {
+      signal, query: { by, ...(kind ? { kind } : {}), limit: 200, offset }, schema: InboxRefListSchema,
+    }), signal)).items,
   })
+}
+
+export function useInboxReportChannels(enabled: MaybeRefOrGetter<boolean> = true, kind?: InboxChannelKind) {
+  return useInboxReportOptions('channel', enabled, kind)
 }
 
 /** Downloads the breakdown as CSV (UTF-8 with BOM), named by the server. */

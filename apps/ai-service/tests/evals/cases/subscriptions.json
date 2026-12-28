@@ -1,0 +1,17 @@
+[
+  {
+    "id": "subscriptions-list-en",
+    "prompt": "Which customer subscriptions do we have?",
+    "locale": "en",
+    "context": {
+      "page": "subscriptions"
+    },
+    "persona": [
+      "subscriptions"
+    ],
+    "expected_agent": "subscriptions",
+    "accepted_tools": [
+      "subscriptions.list_subscriptions"
+    ]
+  }
+]

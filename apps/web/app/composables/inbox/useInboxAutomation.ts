@@ -1,4 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
+import { fetchAllPages } from '../../utils/pagedList'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   InboxAutomationChannelListSchema,
@@ -31,7 +32,7 @@ export function useInboxAutomationChannels() {
   return useQuery({
     queryKey: inboxAutomationKeys.channels,
     retry: false,
-    queryFn: () => $api('/api/v1/inbox/automation/channels', { schema: InboxAutomationChannelListSchema }),
+    queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/automation/channels', { query: { limit: 200, offset }, schema: InboxAutomationChannelListSchema })),
   })
 }
 

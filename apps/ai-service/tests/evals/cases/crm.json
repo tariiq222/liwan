@@ -1,0 +1,21 @@
+[
+  {
+    "id": "crm-due-follow-ups-ar",
+    "prompt": "وش الفرص اللي عليها متابعة مستحقة؟",
+    "locale": "ar",
+    "context": {
+      "page": "crm"
+    },
+    "persona": [
+      "crm"
+    ],
+    "expected_capability": "quick",
+    "expected_agent": "crm",
+    "accepted_tools": [
+      "crm.list_opportunities"
+    ],
+    "expected_arguments": {
+      "due": "true"
+    }
+  }
+]

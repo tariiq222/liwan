@@ -69,7 +69,14 @@ const subscriberFixture = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-async function mountChangePage(options: { sub: Record<string, unknown> | null; add?: string; capabilities?: string[]; rootCompany?: boolean; onboardingAvailable?: boolean } = { sub: null }) {
+type PageState = Record<string, Vue.Ref> & { runPreview: () => Promise<void>; accept: () => Promise<void> }
+type PageApi = Record<'preview' | 'quote' | 'accept', ReturnType<typeof vi.fn>>
+type ChangePageOptions = {
+  sub: Record<string, unknown> | null; add?: string; capabilities?: string[]; rootCompany?: boolean; onboardingAvailable?: boolean
+  /** Works the mounted page before it is rendered and stopped. */
+  act?: (state: PageState, api: PageApi) => Promise<void>
+}
+async function mountChangePage(options: ChangePageOptions = { sub: null }) {
   const capabilities = options.capabilities ?? ['subscription.read', 'subscription.manage', 'billing.read']
   const api = {
     catalog: vi.fn(async () => ({ ...catalogFixture(), onboarding_available: options.onboardingAvailable ?? false })),
@@ -118,6 +125,7 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
   const state = await scope.run(() => component.setup({}, { expose: () => {} }))
   await Vue.nextTick()
   await Vue.nextTick()
+  await options.act?.(state, api)
 
   const app = Vue.createSSRApp(Vue.defineComponent({
     setup: () => Object.fromEntries(Object.entries(state).filter(([key]) => !key.startsWith('$'))),
@@ -132,6 +140,9 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
         return () => Vue.h('div', {
           'data-component': name,
           'data-label': attrs.label as string | undefined,
+          'data-testid': attrs['data-testid'] as string | undefined,
+          'data-help': attrs.help as string | undefined,
+          'data-text': [attrs.title, attrs.description].filter(Boolean).join(' ') || undefined,
           'data-checked': checked !== undefined ? String(checked) : undefined,
           'data-dirty': attrs.dirty !== undefined ? String(attrs.dirty) : undefined,
         }, [slots.default?.(), slots.actions?.()])
@@ -142,6 +153,7 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
   const snapshot = {
     planId: state.planId.value as string,
     cadenceKey: state.cadenceKey.value as string,
+    cadences: (state.cadenceOptions.value as { value: string }[]).map(option => option.value),
     bundleIds: [...(state.bundleIds.value as string[])],
     dirty: state.dirty.value as boolean,
     body: state.body.value as Record<string, unknown> | null,
@@ -183,7 +195,17 @@ describe('/subscription/change ?add= pre-selection', () => {
     expect(res.body).toMatchObject({ kind: 'change', bundle_revision_ids: ['b-crm', 'b-hr'], cadence: Y })
   })
 
-  it('falls back to the first valid cadence when the applied plan is withdrawn and its cadence is unavailable, keeping ?add=', async () => {
+  it('offers a subscriber the applied billing cycle only, and a first-time buyer every priced one', async () => {
+    const subscriber = await mountChangePage({ sub: subscriberFixture() })
+    expect(subscriber.cadences).toEqual(['year:1'])
+    expect(subscriber.html).toContain('data-help="subscription.change.cadenceLocked"')
+    expect(subscriber.html).not.toContain('change-cadence-unpriced')
+    const buyer = await mountChangePage({ sub: null })
+    expect(buyer.cadences).toEqual(['month:1', 'year:1'])
+    expect(buyer.html).not.toContain('subscription.change.cadenceLocked')
+  })
+
+  it('keeps the applied cadence, asks for no price and says to contact us when the plan has no price for it', async () => {
     const withdrawn = subscriberFixture({
       applied: {
         plan_revision_id: 'plan-withdrawn',
@@ -195,9 +217,11 @@ describe('/subscription/change ?add= pre-selection', () => {
     })
     const res = await mountChangePage({ sub: withdrawn, add: 'b-hr' })
     expect(res.planId).toBe('plan-1')
-    expect(res.cadenceKey).toBe('month:1')
-    expect(res.bundleIds).toEqual(['b-crm', 'b-hr'])
+    expect(res.cadenceKey).toBe('month:3')
+    expect(res.cadences).toEqual([])
+    expect(res.body).toBeNull()
     expect(res.dirty).toBe(false)
+    expect(res.html).toMatch(/data-testid="change-cadence-unpriced" data-text="subscription\.change\.cadenceUnpriced subscription\.change\.cadenceLocked"/)
   })
 
   it('ignores unknown, unpriced-for-cadence, and already-included ?add= ids safely with dirty=false', async () => {
@@ -222,4 +246,96 @@ it('offers assisted onboarding only when the catalog enables it for a first orde
   expect((await mountChangePage({ sub: null, onboardingAvailable: false })).html).not.toContain('subscription.change.onboardingChoice')
   expect((await mountChangePage({ sub: null, onboardingAvailable: true })).html).toContain('subscription.change.onboardingChoice')
   expect((await mountChangePage({ sub: subscriberFixture(), onboardingAvailable: true })).html).not.toContain('subscription.change.onboardingChoice')
+})
+
+it('drops a price answered during the debounce, which priced the quantities before the edit', async () => {
+  await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+    const answers: Array<(quote: unknown) => void> = []
+    api.preview.mockImplementation(() => new Promise(resolve => { answers.push(resolve) }))
+    const earlier = state.runPreview()
+    state.users!.value += 1
+    await Vue.nextTick()
+    answers[0]!({ id: 'earlier-quantities' })
+    await earlier
+    expect(state.quote!.value).toBeNull()
+    const current = state.runPreview()
+    answers[1]!({ id: 'current-quantities' })
+    await current
+    expect(state.quote!.value).toEqual({ id: 'current-quantities' })
+    expect(state.previewPending!.value).toBe(false)
+  } })
+})
+
+describe('Continue orders only the total on the screen', () => {
+  const priced = (id: string, minor: number) => ({ id, bundle_revision_ids: [], lines: [], due_now: sar(minor), next_renewal: sar(minor), expires_at: '2099-01-01T00:00:00.000Z' })
+  const order = { order: { id: 'order-1', payment_state: 'awaiting_payment' } }
+  /** Shows `total`, presses Continue, and leaves the persisted quote unanswered. */
+  async function pressContinue(state: PageState, api: PageApi, total: number) {
+    let answer!: { resolve: (quote: unknown) => void; reject: (cause: unknown) => void }
+    api.preview.mockResolvedValue(priced('shown', total)); api.accept.mockResolvedValue(order)
+    api.quote.mockImplementation(() => new Promise((resolve, reject) => { answer = { resolve, reject } }))
+    await state.runPreview()
+    const pressed = state.accept()
+    return { pressed, answer }
+  }
+  const edit = async (state: PageState) => { state.users!.value += 1; await Vue.nextTick() }
+
+  it.each([['at another price', 90000], ['at the price it had', 50000]])('places no order when the form is edited before the quote answers %s', async (_case, minor) => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      await edit(state)
+      answer.resolve(priced('earlier-selection', minor)); await pressed
+      expect(api.accept).not.toHaveBeenCalled()
+      expect([state.quote!.value, state.notice!.value, state.busy!.value]).toEqual([null, null, false])
+    } })
+  })
+  it('keeps the newer total when the quote of the earlier selection answers with a changed price', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      await edit(state)
+      api.preview.mockResolvedValue(priced('newer-selection', 60000)); await state.runPreview()
+      answer.resolve(priced('earlier-selection', 90000)); await pressed
+      expect(state.quote!.value).toMatchObject({ id: 'newer-selection' })
+      expect(state.notice!.value).toBeNull()
+      expect(api.accept).not.toHaveBeenCalled()
+    } })
+  })
+  it('does not show the refusal of an earlier selection on the edited form', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      await edit(state)
+      answer.reject({ statusCode: 422, data: { code: 'storage_step_invalid' } }); await pressed
+      expect(state.notice!.value).toBeNull()
+    } })
+  })
+  it('shows a changed price first, and orders it only when Continue is pressed on it', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const first = await pressContinue(state, api, 50000)
+      first.answer.resolve(priced('changed', 90000)); await first.pressed
+      expect(state.notice!.value).toBe('changed')
+      expect(state.quote!.value).toMatchObject({ id: 'changed' })
+      expect(api.accept).not.toHaveBeenCalled()
+      api.quote.mockResolvedValue(priced('confirmed', 90000))
+      await state.accept()
+      expect(api.accept).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({ quote_id: 'confirmed' }))
+    } })
+  })
+  it('orders nothing while no total is shown', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      await state.accept()
+      expect(api.quote).not.toHaveBeenCalled(); expect(api.accept).not.toHaveBeenCalled()
+    } })
+  })
+  it('still reports a failed order after an edit', async () => {
+    await mountChangePage({ sub: subscriberFixture(), act: async (state, api) => {
+      const { pressed, answer } = await pressContinue(state, api, 50000)
+      let fail!: (cause: unknown) => void
+      api.accept.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject }))
+      answer.resolve(priced('same', 50000))
+      await vi.waitFor(() => expect(api.accept).toHaveBeenCalled())
+      await edit(state)
+      fail({ statusCode: 503 }); await pressed
+      expect(state.notice!.value).toBe('failed')
+    } })
+  })
 })
