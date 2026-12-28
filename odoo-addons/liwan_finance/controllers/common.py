@@ -27,6 +27,16 @@ def require_capability(capability):
     require_capabilities(capability)
 
 
+def require_company_capability(capability):
+    """Refuse unless ``capability`` is held in the working company itself; return that company.
+
+    ``require_capability`` also admits a grant held in a descendant branch. A route that acts on one company's own
+    settings or books calls this after it, so the grant must be held in that same company."""
+    if not request.env['liwan.finance.settings']._liwan_holds(capability):
+        raise ApiError(403, 'forbidden', f'{capability} is required in the company it acts on')
+    return request.env.company
+
+
 def require_any_capability(capabilities):
     require_capabilities(*capabilities, match='any')
 

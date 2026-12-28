@@ -6,7 +6,7 @@ from psycopg2 import IntegrityError
 from odoo import Command
 from odoo.exceptions import AccessError, ValidationError
 from odoo.models import Model
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
@@ -410,6 +410,49 @@ class TestFinanceClosingAccess(ClosingCase):
         self.assertEqual(self.statuses('finance_closing_reader'), {'list': 200, 'preview': 200, 'close': 403})
         self.assertFalse(self.company.fiscalyear_lock_date)
         self.assertEqual(self.statuses('finance_closing_manager'), {'list': 200, 'preview': 200, 'close': 200})
+        self.assertEqual(self.company.fiscalyear_lock_date, END_2025)
+
+    def member_granted_in(self, company, branch):
+        """Sign in a member of the first company and ``branch`` who works in the first and may close in ``company`` only."""
+        login = f'finance_closing_member_{company.id}'
+        user = new_test_user(
+            self.env, login=login, password=PASSWORD, name=login, groups='liwan_core.group_employee',
+            company_id=self.company.id, company_ids=[Command.set((self.company | branch).ids)],
+        )
+        permissions = self.env['liwan.access.permission'].search([
+            ('key', 'in', ['finance.closing.read', 'finance.closing.manage', 'finance.setup.read', 'finance.setup.manage']),
+        ])
+        role = self.env['liwan.access.role'].with_company(company)._liwan_access_create({
+            'key': login, 'name_ar': login, 'permission_ids': [Command.set(permissions.ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': user.id, 'role_id': role.id, 'company_id': company.id,
+        })
+        self.authenticate(login, PASSWORD)
+
+    def test_a_grant_in_a_branch_neither_previews_nor_closes_the_parent(self):
+        branch = self.env['res.company'].create({'name': 'Closing Branch', 'parent_id': self.company.id})
+        line = self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'amount': 100, 'date': '2025-11-10', 'payment_ref': 'parent line',
+        })
+        self.member_granted_in(branch, branch)
+        for result, capability in (
+            (self.api('GET', f'{YEARS}/2025/closing-preview'), 'finance.closing.read'), (self.close(), 'finance.closing.manage'),
+        ):
+            with self.subTest(capability=capability):
+                self.assertRefused(result, 403, 'forbidden')
+                self.assertEqual(result.json()['message'], f'{capability} is required in the company it acts on')
+        self.assertFalse(self.company.fiscalyear_lock_date)
+
+        # The same membership with the grant in the parent itself: the count is answered and the year closes.
+        self.member_granted_in(self.company, branch)
+        preview = self.api('GET', f'{YEARS}/2025/closing-preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(
+            [(item['code'], item['details']) for item in preview.json()['blockers']], [('unreconciled_bank_lines', {'count': 1})],
+        )
+        line.unlink()
+        self.assertEqual(self.close().status_code, 200)
         self.assertEqual(self.company.fiscalyear_lock_date, END_2025)
 
 

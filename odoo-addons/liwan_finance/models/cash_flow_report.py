@@ -1,13 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from .analytic_report import PROFIT_AND_LOSS_GROUPS
+
 CASH_TYPES = ('asset_cash',)
 OPERATING_TYPES = (
     'asset_receivable', 'asset_current', 'asset_prepayments', 'liability_payable', 'liability_credit_card', 'liability_current',
 )
 INVESTING_TYPES = ('asset_fixed', 'asset_non_current')
 FINANCING_TYPES = ('equity', 'equity_unaffected', 'liability_non_current')
-PROFIT_GROUPS = ('income', 'expense')
 DEPRECIATION_TYPE = 'expense_depreciation'
 
 
@@ -65,7 +66,7 @@ class LiwanFinanceCashFlow(models.AbstractModel):
         opening = sum(self._liwan_position(company, day_before, CASH_TYPES).values())
         closing = sum(self._liwan_position(company, date_to, CASH_TYPES).values())
         profit = self._liwan_balances(company, [
-            ('date', '>=', date_from), ('date', '<=', date_to), ('account_id.internal_group', 'in', PROFIT_GROUPS),
+            ('date', '>=', date_from), ('date', '<=', date_to), ('account_id.internal_group', 'in', PROFIT_AND_LOSS_GROUPS),
         ])
         net_income = currency.round(-sum(profit.values()))
         depreciation = currency.round(sum(

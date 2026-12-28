@@ -5,12 +5,12 @@ from odoo.tests import tagged
 
 from .oca_common import REPORTS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
+from odoo.addons.liwan_finance.models.analytic_report import PROFIT_AND_LOSS_GROUPS
 from odoo.addons.liwan_finance.models.cash_flow_report import (
     CASH_TYPES,
     FINANCING_TYPES,
     INVESTING_TYPES,
     OPERATING_TYPES,
-    PROFIT_GROUPS,
 )
 
 CASH_FLOW = f'{REPORTS}/cash-flow'
@@ -64,7 +64,7 @@ class TestFinanceCashFlow(LiwanFinanceOcaCase):
     def test_every_account_type_is_classified_exactly_once(self):
         types = [value for value, _label in self.env['account.account']._fields['account_type'].selection]
         # The profit is read by group. Off-balance accounts meet only each other in an entry, so they never move cash.
-        elsewhere = [value for value in types if value.split('_')[0] in PROFIT_GROUPS or value == 'off_balance']
+        elsewhere = [value for value in types if value.split('_')[0] in PROFIT_AND_LOSS_GROUPS or value == 'off_balance']
         self.assertCountEqual([*CASH_TYPES, *OPERATING_TYPES, *INVESTING_TYPES, *FINANCING_TYPES, *elsewhere], types)
 
     def test_a_movement_on_retained_earnings_is_financing_and_a_year_close_is_not(self):

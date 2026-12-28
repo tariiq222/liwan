@@ -1088,8 +1088,16 @@ Stock Odoo already needs no closing entry for its reports: the balance sheet add
 the open and earlier years to the `equity_unaffected` account itself. Closing is therefore the accounting act of
 allocating the year's result and locking the year. OCA `account_fiscal_year_closing` (account-closing, 19.0)
 exists but is a wizard over closing templates that the Saudi chart has none of, so it is not pinned; the
-smallest correct close is built here from public ORM reads, with no new `sudo()`.
+smallest correct close is built here from public ORM reads in the caller's environment, except the blocker counts below.
 
+- The preview and the close need their capabilities in the working company itself: the route gate also admits a grant held
+  in a descendant branch, so both recheck it and a grant held only in a branch answers 403 `forbidden` from a parent session.
+- Four blocker counts are elevated (documented `sudo()` cases), because the lock date binds every branch while the caller may
+  read none of them: `unreconciled_bank_lines` (`account.bank.statement.line._liwan_unreconciled_count`),
+  `unposted_depreciation` (`account.asset.line._liwan_unposted_depreciation_count`), `draft_assets_in_period`
+  (`account.asset._liwan_locked_draft_count`), and `fx_reversal_pending` or `fx_revaluation_stale`
+  (`liwan.finance.fx.revaluation._liwan_lock_blockers`). Each covers the company and its branches up to the year end, and only
+  a number leaves the elevated call (`details.count`), never a record, a company or an amount.
 - A fiscal year is named by the calendar year in which it ends; its dates come from the company's fiscal year
   day and month (`compute_fiscalyear_dates`). `result` is net profit (negative: loss) of the posted income and
   expense lines, closing entry excluded.
@@ -1102,9 +1110,10 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
   `blockers`: the refusals a close would hit now (`code`, `message`, `details`). It writes nothing.
 - `POST /fiscal-years/<year>/close` creates and posts ONE balanced entry dated the last day of the year in the
   company's first miscellaneous journal, then sets `fiscalyear_lock_date` to the year end. A year with no income
-  or expense is only locked. Refusals (422), in this order: `already_closed`, `year_not_ended` (the year end is
-  not before today), `has_drafts` (`details.drafts`), `unreconciled_bank_lines` (`details.count`: the check of the lock dates,
-  bank statement lines of the company and its branches up to the year end), `previous_year_open`, `account_not_closable`
+  or expense is only locked. Refusals (422), in this order: `already_closed`, `fx_reversal_pending` or `fx_revaluation_stale`
+  (`details.count`), `year_not_ended` (the year end is not before today), `has_drafts` (`details.drafts`),
+  `unreconciled_bank_lines` (`details.count`: the check of the lock dates, bank statement lines of the company and its branches
+  up to the year end), `unposted_depreciation` and `draft_assets_in_period` (`details.count`), `previous_year_open`, `account_not_closable`
   (`details.account_ids`: an archived account or one with a forced foreign currency holds a balance),
   `no_retained_earnings_account`, `no_general_journal`, and `period_locked` (a lock date, for example the hard
   lock, covers the year end). Closing lines carry no analytic distribution.
@@ -1119,8 +1128,8 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
   set; `liwan.finance.closing._liwan_closing_moves` returns them.
 - The lock date is written through `liwan.finance.setup._liwan_write_company`, the existing documented setup
   elevation, so `POST /close` requires BOTH `finance.closing.manage` and `finance.setup.manage` (the dependency map
-  makes a role with the first carry the second). Only ever a later date (the tighten-only rule); nothing else is
-  elevated and the documented sudo case is not widened.
+  makes a role with the first carry the second). Only ever a later date (the tighten-only rule). It is the only elevated
+  write LiwanOS makes in the close; its elevated reads are the four counts above.
 - Reopening a year is deliberately not offered: lock dates only tighten here, so a reopen needs an approved
   policy first. Until then an accounting administrator loosens the lock in Odoo.
 - `GET /reports/profit-loss`, `GET /reports/zakat-base` and the year `result` leave the closing entries out, so a
