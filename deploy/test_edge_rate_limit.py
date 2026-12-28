@@ -31,6 +31,7 @@ LOCAL_ENV = ROOT / 'deploy' / 'environments' / 'local.env.example'
 ZONE_BUDGETS = {
     'liwan_auth': (20, 60), 'liwan_provider_hook': (1200, 60), 'liwan_account': (20, 60), 'liwan_integration': (600, 60),
     'liwan_api': (300, 60), 'liwan_api_session': (750, 15), 'liwan_public_appointments_ip': (60, 60),
+    'liwan_queue_pairing': (4, 60),
     'liwan_odoo_image': (1200, 60), 'liwan_odoo': (600, 60), 'liwan_public_site': (30, 60), 'liwan_demo': (30, 60),
     'liwan_websocket': (120, 60), 'liwan_web': (600, 60), 'liwan_tiktok': (1200, 60),
 }
@@ -74,6 +75,13 @@ SHARED_ZONE_CASES = (
     ('/api/v1/inbox/hooks/tiktok', {'liwan_provider_hook'}),
     ('/api/v1/public/account/password/forgot', {'liwan_account'}),
     ('/api/v1/public/appointments/bookings/7/slots', {'liwan_public_appointments_ip'}),
+    ('/api/v1/public/queue/pairing', {'liwan_queue_pairing'}),
+    ('/api/v1/public/queue/pairing/', {'liwan_queue_pairing'}),
+    ('/api/v1/public/queue/pairing?x=1', {'liwan_queue_pairing'}),
+    ('/API/v1/public/queue/Pairing', {'liwan_queue_pairing'}),
+    ('//api/v1/public//queue/%70airing', {'liwan_queue_pairing'}),
+    ('/api/v1/public/queue/pairing/status', {'liwan_api'}),
+    ('/api/v1/public/queue/displays/7/board', {'liwan_api'}),
     ('/websocket', {'liwan_websocket'}),
     ('/WebSocket', {'liwan_websocket'}),
     ('/websocket?version=1', {'liwan_websocket'}),
@@ -120,6 +128,8 @@ SESSION_PATH_CASES = (
     ('/api/v1/admin/tenant-export', 'liwan_api_session'),
     ('/api/v1/public/account/password/forgot', 'liwan_account'),
     ('/api/v1/public/appointments/bookings/7/slots', 'liwan_public_appointments_ip'),
+    ('/api/v1/public/queue/pairing', 'liwan_queue_pairing'),
+    ('/api/v1/public/queue/pairing/status', 'liwan_api'),
     ('/api/v1/auth/verify', 'liwan_auth'),
     ('/api/v1/inbox/hooks/whatsapp', 'liwan_provider_hook'),
     ('/api/v1/integration/crm/leads', 'liwan_integration'),
@@ -677,10 +687,12 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         self.assertEqual(api[0]['path'], ['/api/v1/*'])
         excluded, session_cookie = api[0]['not']
         self.assertEqual(excluded['path'], ['/api/v1/auth/*', '/api/v1/public/account/*', '/api/v1/public/appointments/*',
+                                            '/api/v1/public/queue/pairing', '/api/v1/public/queue/pairing/',
                                             '/api/v1/inbox/hooks/*', '/api/v1/integration/*'])
         self.assertEqual(set(session_cookie['header_regexp']), {'Cookie'})
         self.assertEqual(api[1], {'path': ['/api/v1/public/*', '/api/v1/branding', '/api/v1/branding/', '/api/v1/admin/tenant-export/*'],
-                                  'not': [{'path': ['/api/v1/public/account/*', '/api/v1/public/appointments/*']}]})
+                                  'not': [{'path': ['/api/v1/public/account/*', '/api/v1/public/appointments/*',
+                                                    '/api/v1/public/queue/pairing', '/api/v1/public/queue/pairing/']}]})
         self.assertEqual(zones['liwan_api_session']['match'], [{
             'path': ['/api/v1/*'], **session_cookie,
             'not': [{'path': ['/api/v1/auth/*', '/api/v1/public/*', '/api/v1/inbox/hooks/*', '/api/v1/integration/*',
@@ -800,6 +812,25 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         # A refused signed-in call may retry within its own short window, a cookie-less one within the minute.
         self.assertTrue(0 < results[1][-1][1] <= session_window, results[1][-1])
         self.assertTrue(session_window < results[0][-1][1] <= window, results[0][-1])
+
+    def test_pairing_codes_have_a_small_budget_of_their_own(self) -> None:
+        """Behavioral: the fifth code of a minute is refused, by any spelling of the path, and nothing else of the client is."""
+        host = 'a.example.test'
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'), domain=host,
+                                          env={'LIWAN_TRUSTED_PROXIES': '127.0.0.1/32'})
+        budget, client, pairing = ZONE_BUDGETS['liwan_queue_pairing'][0], '203.0.113.5', '/api/v1/public/queue/pairing'
+        results = _probe_bursts(_echo_upstreams(_probe_config(adapted, host)), host, [
+            (budget + 1, client, pairing, None),
+            (1, client, pairing + '/', None),
+            (1, client, pairing, SESSION_COOKIE),
+            (ZONE_BUDGETS['liwan_api'][0], client, pairing + '/status', None),
+            (1, '203.0.113.6', pairing, None),
+        ])
+        statuses = [[status for status, _ in burst] for burst in results]
+        self.assertEqual(statuses[0], [200] * budget + [429])
+        self.assertEqual(statuses[1] + statuses[2], [429, 429])
+        self.assertEqual(statuses[3], [200] * ZONE_BUDGETS['liwan_api'][0], 'the polls of a waiting screen are not refused with it')
+        self.assertEqual(statuses[4], [200], 'another client has a budget of its own')
 
     def test_the_export_file_spends_the_cookie_less_budget(self) -> None:
         """Behavioral: a signed-in export download draws on the 300 a minute and leaves the whole signed-in budget."""
@@ -1071,7 +1102,8 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         integration = text.split('zone liwan_integration {', 1)[1].split('zone liwan_api {', 1)[0]
         self.assertIn('events 600', integration)
         self.assertIn('path /api/v1/integration/*', integration)
-        self.assertIn('not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/inbox/hooks/*', api)
+        self.assertIn('not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* '
+                      '/api/v1/public/queue/pairing /api/v1/public/queue/pairing/ /api/v1/inbox/hooks/*', api)
         # The provider webhook budget is the larger one and holds the hook paths alone.
         self.assertIn('events 1200', hook)
         self.assertIn('path /api/v1/inbox/hooks/*', hook)

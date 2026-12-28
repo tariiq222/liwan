@@ -74,7 +74,7 @@ limit_memory_hard = 838860800
 | `NUXT_ODOO_POOL_SESSION_ACTIVE` | `max(4, workers - 2)` = 4 | تحسبه `compute_web_admission` في `deploy/odoo_sizing.py` ويكتبه `deploy/stack/render.py` في `sizing.env` لكل من `web` و`guard` |
 | `NUXT_ODOO_POOL_SESSION_QUEUED` | `16 × active` = 64 | طابور حوض الجلسات بالنسبة الافتراضية نفسها (16 لكل رصيد نشط)؛ الأحواض الخمسة الأخرى (`public`, `booking`, `integration`, `heavy`, `pdf`) و`NUXT_ODOO_MAX_CONCURRENCY` (32) تبقى على افتراضاتها في الشيفرة ويرفض `render.py` أي مفتاح سعة في ملف البيئة |
 | `NUXT_SESSION_CHECK_CONCURRENCY` | `max(1, workers // 2)` = 1 | تحسبه `compute_web_admission` نفسها ويكتبه `render.py` في `sizing.env`؛ نصف العمال حتى لا تحجز كوكيز مزوّرة كل العمال |
-| `proxy` (حد و`LIWAN_PROXY_GOMEMLIMIT`) | `320m` / `280MiB` | محسوب من مناطق التحديد الـ18 في `deploy/stack/Caddyfile` والقصاصات التجارية المركَّبة تحت `/etc/caddy/commercial/` في `deploy/stack/compose.yml` (`deploy/control-plane/Caddyfile.snippet` و`deploy/vendor-admin/Caddyfile.snippet` و`deploy/control-plane/Caddyfile.platform.snippet`) بمجموع `273,780` بايت لكل عنوان؛ بميزانية 1000 عنوان على `jeddah_a1` (`320m` / `280MiB`)، و750 عنوانًا على `staging_12g` (`256m` / `224MiB`)، و4000 عنوان على `e5_6ocpu_48g` (`1216m` / `1064MiB`) |
+| `proxy` (حد و`LIWAN_PROXY_GOMEMLIMIT`) | `320m` / `280MiB` | محسوب من مناطق التحديد الـ19 في `deploy/stack/Caddyfile` والقصاصات التجارية المركَّبة تحت `/etc/caddy/commercial/` في `deploy/stack/compose.yml` (`deploy/control-plane/Caddyfile.snippet` و`deploy/vendor-admin/Caddyfile.snippet` و`deploy/control-plane/Caddyfile.platform.snippet`) بمجموع `274,660` بايت لكل عنوان؛ بميزانية 1000 عنوان على `jeddah_a1` (`320m` / `280MiB`)، و750 عنوانًا على `staging_12g` (`256m` / `224MiB`)، و4000 عنوان على `e5_6ocpu_48g` (`1216m` / `1064MiB`) |
 
 الترتيب هنا **العملاء أولًا** (القرار الموصى به، ولم يطلب المالك غيره): الخطة تختار أكبر عدد عمال
 يبقى معه حوض الاتصالات كافيًا لـ40 عميلًا. ولا يُضبط شيء لإبقاء عدد معيّن من العمال: الرقم أعلاه هو ما يعطيه `compute()`.
@@ -94,7 +94,7 @@ limit_memory_hard = 838860800
   و`deploy/vendor-admin/Caddyfile.snippet` و`deploy/control-plane/Caddyfile.platform.snippet`)، مع ميزانية العناوين لكل ملف تعريف
   (`4000` على `e5_6ocpu_48g`، و`1000` على `jeddah_a1`، و`750` على `staging_12g`).
   قيس على صورة الحافة في 2026-12-25 أن كل منطقة تحجز نحو `760` بايت لكل مفتاح مضافًا إليها `30` بايت لكل `events` فوق قاعدة تقارب 13 MiB
-  (تُحجز `16` MiB)، فيكون مجموع المناطق الـ18 الحالية `273,780` بايت لكل عنوان يمرّ على كل المناطق.
+  (تُحجز `16` MiB)، فيكون مجموع المناطق الـ19 الحالية `274,660` بايت لكل عنوان يمرّ على كل المناطق.
   الصيغة: `proxy_mib = round_up((16 + address_budget * bytes_per_address / 1048576) * 8 / 7, 64)` و`gomemlimit_mib = proxy_mib * 7 // 8`
   (يُمرَّر كـ`GOMEMLIMIT` عبر `LIWAN_PROXY_GOMEMLIMIT` ويرفض `render.py` ضبطه يدويًا في ملف البيئة، كما يساوي `memswap_limit` قيمة `mem_limit`
   ليقع قتل OOM وإعادة تشغيل Docker بدل التعليق على الـswap).
@@ -258,7 +258,7 @@ limit_memory_hard = 838860800
 | مساحة PostgreSQL للـbackend | 10 MiB | قياس فعلي عند الحمل |
 | `shared_buffers` | 6 GiB | تغيير حجم الخادم |
 | الاحتياط للخادم | 2048 MiB | تغيير صورة النظام |
-| ميزانية عناوين `proxy` | 4000 على `e5_6ocpu_48g`، و1000 على `jeddah_a1`، و750 على `staging_12g` | إضافة أو تعديل مناطق `rate_limit` في `deploy/stack/Caddyfile` أو القصاصات المركَّبة تحت `/etc/caddy/commercial/` في `deploy/stack/compose.yml` (`deploy/control-plane/Caddyfile.snippet` و`deploy/vendor-admin/Caddyfile.snippet` و`deploy/control-plane/Caddyfile.platform.snippet`؛ `sum(760 + 30 * events)` = `273,780` بايت/عنوان)، أو تغيير ميزانية العناوين لكل ملف؛ تعني عناوين تلمس كل المناطق (الزائر المجهول يكلّف أقل بكثير) |
+| ميزانية عناوين `proxy` | 4000 على `e5_6ocpu_48g`، و1000 على `jeddah_a1`، و750 على `staging_12g` | إضافة أو تعديل مناطق `rate_limit` في `deploy/stack/Caddyfile` أو القصاصات المركَّبة تحت `/etc/caddy/commercial/` في `deploy/stack/compose.yml` (`deploy/control-plane/Caddyfile.snippet` و`deploy/vendor-admin/Caddyfile.snippet` و`deploy/control-plane/Caddyfile.platform.snippet`؛ `sum(760 + 30 * events)` = `274,660` بايت/عنوان)، أو تغيير ميزانية العناوين لكل ملف؛ تعني عناوين تلمس كل المناطق (الزائر المجهول يكلّف أقل بكثير) |
 
 حدود الحاويات التالية **افتراضات غير مقاسة**، قيم بدء يصححها التمرين H12 (أما `proxy` فمشتق من صيغة مناطق التحديد المقاسة أعلاه):
 
@@ -309,7 +309,7 @@ limit_memory_hard = 838860800
 | PostgreSQL | `max_connections` 491، `shared_buffers` 12GB (ربع الذاكرة)، حد الحاوية 17408m |
 | Odoo | حد 10240m، حجز 7680m |
 | حوض الجلسات وفحص الجلسة | `NUXT_ODOO_POOL_SESSION_ACTIVE` = 7، `NUXT_ODOO_POOL_SESSION_QUEUED` = 112، `NUXT_SESSION_CHECK_CONCURRENCY` = 4 (في `sizing.env` لكل من `web` و`guard`، مع حد `guard` 384m) |
-| حاوية الحافة (`proxy`) | حد `1216m` (`memswap_limit` يساوي `mem_limit`) و`LIWAN_PROXY_GOMEMLIMIT` = `1064MiB` (ميزانية 4000 عنوان عبر المناطق الـ18 في `deploy/stack/Caddyfile` والقصاصات الثلاث المركَّبة تحت `/etc/caddy/commercial/` في `deploy/stack/compose.yml`)؛ فحص الصحة `http://127.0.0.1:2019/reverse_proxy/upstreams` |
+| حاوية الحافة (`proxy`) | حد `1216m` (`memswap_limit` يساوي `mem_limit`) و`LIWAN_PROXY_GOMEMLIMIT` = `1064MiB` (ميزانية 4000 عنوان عبر المناطق الـ19 في `deploy/stack/Caddyfile` والقصاصات الثلاث المركَّبة تحت `/etc/caddy/commercial/` في `deploy/stack/compose.yml`)؛ فحص الصحة `http://127.0.0.1:2019/reverse_proxy/upstreams` |
 | المحجوز من الذاكرة | 35296 MiB من 49152، والحر 13856 MiB (الاحتياط 1024 MiB)، بلا تجاوز |
 
 - **حوض الجلسات (7 / 112) محسوب من عدد العمال ومستند إلى قياس 2026-12-25 على staging.** عند 4 أرصدة (الافتراضي القديم) توقف
