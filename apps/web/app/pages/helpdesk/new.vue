@@ -17,8 +17,8 @@ function opened(ticket: { id: number }) {
   <SharedListPage :title="t('helpdesk.title')" hide-header>
     <HelpdeskTicketDirectory background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('helpdesk.new')" :back-to="backTo">
+  <SharedActionModal :title="t('helpdesk.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('helpdesk.tickets.write') && !can('helpdesk.requests.create')" />
     <HelpdeskTicketForm v-else :back-to="backTo" @saved="opened" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

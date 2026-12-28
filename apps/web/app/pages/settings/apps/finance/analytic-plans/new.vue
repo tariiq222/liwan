@@ -25,11 +25,11 @@ const needsParentWithoutPlans = computed(() => !loading.value && mustChooseParen
     <AnalyticPlansSection v-if="canRead" />
     <AnalyticAccountsSection v-if="canRead" background />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('financeAnalytic.plans.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('financeAnalytic.plans.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('financeAnalytic.forbidden')" />
     <SharedPageState v-else :loading="loading" :error="plans.error.value" @retry="plans.refetch">
       <SharedForbiddenState v-if="needsParentWithoutPlans" :description="t('financeAnalytic.forbidden')" />
       <AnalyticPlanEditor v-else :plans="planList" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

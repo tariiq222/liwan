@@ -51,7 +51,7 @@ async function render(settings: Settings | undefined, can: (capability: string) 
   const app = Vue.createSSRApp({ render: () => Vue.h(loadPage(settings, can)) })
   app.config.globalProperties.$t = fakeT() as never
   const real = { SharedForbiddenState: loadShared('ForbiddenState') }
-  for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, SharedCreatePanel: layout, SharedPageState: layout, ...real })) app.component(tag, stub)
+  for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, SharedActionModal: layout, SharedPageState: layout, ...real })) app.component(tag, stub)
   return renderToString(app)
 }
 

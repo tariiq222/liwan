@@ -48,7 +48,7 @@ async function submit() {
   <SharedListPage :title="t('appointments.resources.title')" hide-header>
     <AppointmentResourcesList background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('appointments.resources.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('appointments.resources.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.pageForbidden')" />
     <template v-else>
       <SharedUnsavedChanges :dirty="dirty" />
@@ -68,5 +68,5 @@ async function submit() {
         </SharedFormActions>
       </form>
     </template>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

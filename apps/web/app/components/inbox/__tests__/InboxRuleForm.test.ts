@@ -30,7 +30,7 @@ type FormChannel = { id: number; name: string; kind?: 'whatsapp' | 'tiktok'; pro
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
 function mountForm(
-  props: { rule?: InboxRule } = {},
+  props: { rule?: InboxRule; activeStep?: 'when' | 'then' | 'after' } = {},
   saveImpl?: () => Promise<unknown>,
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
   channels: FormChannel[] | Vue.Ref<{ items: FormChannel[]; total: number } | undefined> = [],
@@ -41,6 +41,7 @@ function mountForm(
   const save = vi.fn(saveImpl ?? (async (_input: { id?: number; body: unknown }) => ({ ...STORED, id: 9 })))
   const toast = vi.fn()
   const emitted: Array<[string, unknown]> = []
+  const exposed: Record<string, unknown> = {}
   const list = (items: unknown[] = []) => ({ data: Vue.ref({ items, total: items.length }) })
   const bindings = {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
@@ -58,8 +59,12 @@ function mountForm(
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
-  const state = Vue.proxyRefs(Vue.effectScope().run(() => component.setup(Vue.reactive({ backTo: '/back', ...props }), { expose: () => {}, emit: (name: string, value: unknown) => { emitted.push([name, value]) } })))
-  return { state, save, toast, emitted }
+  const reactiveProps = Vue.reactive({ backTo: '/back', ...props })
+  const state = Vue.proxyRefs(Vue.effectScope().run(() => component.setup(reactiveProps, {
+    expose: (value?: Record<string, unknown>) => { if (value) Object.assign(exposed, value) },
+    emit: (name: string, value: unknown) => { emitted.push([name, value]) },
+  })))
+  return { state, props: reactiveProps, exposed, save, toast, emitted }
 }
 
 describe('InboxRuleForm', () => {
@@ -288,5 +293,171 @@ describe('InboxRuleForm', () => {
     state.draft.name = 'اسم جديد'
     await state.submit()
     expect(save).toHaveBeenCalledWith({ id: STORED.id, body: expect.objectContaining({ name: 'اسم جديد', match_kind: 'flow', flow_id: 9 }) })
+  })
+
+  describe('stepped mode', () => {
+    const stepTag = (markup: string, step: 'when' | 'then' | 'after') =>
+      markup.match(new RegExp(`<div[^>]*data-testid="inbox-rule-step-${step}"[^>]*>`))?.[0] ?? ''
+
+    it('shows only the active step block via v-show and renders stepped SharedFormActions', async () => {
+      for (const activeStep of ['when', 'then', 'after'] as const) {
+        const { state } = mountForm({ activeStep })
+        const markup = await renderTemplate(new URL('../InboxRuleForm.vue', import.meta.url), state, { backTo: '/back', activeStep })
+
+        for (const step of ['when', 'then', 'after'] as const) {
+          const tag = stepTag(markup, step)
+          expect(tag, `${activeStep} -> ${step}`).toContain(`data-testid="inbox-rule-step-${step}"`)
+          if (step === activeStep) expect(tag, `${activeStep} -> ${step}`).not.toContain('display:none')
+          else expect(tag, `${activeStep} -> ${step}`).toContain('display:none')
+        }
+
+        expect(markup).toContain('<SharedFormActions')
+        if (activeStep === 'when') {
+          expect(markup).toContain('data-testid="inbox-rule-cancel"')
+          expect(markup).not.toContain('data-testid="inbox-rule-prev"')
+          expect(markup).toContain('data-testid="inbox-rule-next"')
+          expect(markup).not.toContain('data-testid="inbox-rule-submit"')
+        } else if (activeStep === 'then') {
+          expect(markup).toContain('data-testid="inbox-rule-prev"')
+          expect(markup).toContain('data-testid="inbox-rule-next"')
+          expect(markup).not.toContain('data-testid="inbox-rule-submit"')
+        } else {
+          expect(markup).toContain('data-testid="inbox-rule-prev"')
+          expect(markup).not.toContain('data-testid="inbox-rule-next"')
+          expect(markup).toContain('data-testid="inbox-rule-submit"')
+        }
+      }
+
+      // Full-page mode (no activeStep): all three blocks visible, no stepped navigation buttons.
+      const { state } = mountForm({ rule: STORED })
+      const fullMarkup = await renderTemplate(new URL('../InboxRuleForm.vue', import.meta.url), state, { rule: STORED, backTo: '/back' })
+      for (const step of ['when', 'then', 'after'] as const) {
+        expect(stepTag(fullMarkup, step)).not.toContain('display:none')
+      }
+      expect(fullMarkup).not.toContain('<SharedFormActions')
+      expect(fullMarkup).not.toContain('data-testid="inbox-rule-next"')
+      expect(fullMarkup).toContain('data-testid="inbox-rule-submit"')
+    })
+
+    it('validates the when step without tripping then-step errors prematurely', () => {
+      const { state } = mountForm({ activeStep: 'when' })
+      expect(state.validateStep('when')).toBe(false)
+      expect(state.nameError).toBe('inbox.settings.requiredName')
+      expect(state.matchError).toBe('inbox.automation.rules.keywordsRequired')
+      expect(state.actionError).toBeUndefined()
+      expect(state.replyError).toBeUndefined()
+
+      state.draft.name = 'رد الأسعار'
+      expect(state.validateStep('when')).toBe(false)
+      expect(state.nameError).toBeUndefined()
+      expect(state.matchError).toBe('inbox.automation.rules.keywordsRequired')
+
+      state.draft.keywords = ['سعر']
+      expect(state.validateStep('when')).toBe(true)
+      expect(state.matchError).toBeUndefined()
+    })
+
+    it('validates the then step independently of when-step fields', () => {
+      const { state } = mountForm({ activeStep: 'then' })
+      // Name and keywords are still empty, yet only then-step rules apply here.
+      state.draft.replyEnabled = false
+      expect(state.validateStep('then')).toBe(false)
+      expect(state.actionError).toBe('inbox.automation.rules.actionRequired')
+      expect(state.nameError).toBeUndefined()
+
+      state.draft.replyEnabled = true
+      expect(state.validateStep('then')).toBe(false)
+      expect(state.actionError).toBeUndefined()
+      expect(state.replyError).toBe('inbox.automation.contentRequired')
+
+      state.draft.reply.body = 'أهلًا بك'
+      expect(state.validateStep('then')).toBe(true)
+      expect(state.replyError).toBeUndefined()
+    })
+
+    it('validates all steps on after and emits error-step when an earlier step is invalid', () => {
+      const { state, emitted } = mountForm({ activeStep: 'after' })
+      expect(state.validateStep('after')).toBe(false)
+      expect(emitted).toEqual([['error-step', 'when']])
+
+      state.draft.name = 'رد الأسعار'
+      state.draft.keywords = ['سعر']
+      state.draft.replyEnabled = false
+      expect(state.validateStep('after')).toBe(false)
+      expect(emitted).toEqual([['error-step', 'when'], ['error-step', 'then']])
+
+      state.draft.resolve = true
+      expect(state.validateStep('after')).toBe(true)
+    })
+
+    it('advances via next on enter/submit for steps 1-2 and submits on step 3', async () => {
+      const { state, props, save, emitted } = mountForm({ activeStep: 'when' })
+      state.draft.name = 'رد الأسعار'
+      state.draft.keywords = ['سعر']
+      state.draft.reply.body = 'الأسعار في القائمة'
+
+      await state.onFormSubmit()
+      expect(save).not.toHaveBeenCalled()
+      expect(emitted).toEqual([['next', undefined]])
+
+      props.activeStep = 'then'
+      await state.onFormSubmit()
+      expect(save).not.toHaveBeenCalled()
+      expect(emitted).toEqual([['next', undefined], ['next', undefined]])
+
+      props.activeStep = 'after'
+      await state.onFormSubmit()
+      expect(save).toHaveBeenCalledOnce()
+      expect(emitted).toContainEqual(['saved', expect.objectContaining({ id: 9 })])
+    })
+
+    it('emits error-step for mapped server field errors and keeps unmapped errors on after', async () => {
+      const whenRefusal = Object.assign(new Error('الكلمات مطلوبة'), { field: 'keywords' })
+      const whenCase = mountForm({ activeStep: 'after' }, async () => { throw whenRefusal })
+      whenCase.state.draft.name = 'قاعدة'
+      whenCase.state.draft.keywords = ['سعر']
+      whenCase.state.draft.reply.body = 'مرحبًا'
+      await whenCase.state.submit()
+      expect(whenCase.emitted).toEqual([['error-step', 'when']])
+      expect(whenCase.state.fieldError('keywords')).toBe('الكلمات مطلوبة')
+
+      const thenRefusal = Object.assign(new Error('القسم غير صالح'), { field: 'department_id' })
+      const thenCase = mountForm({ activeStep: 'after' }, async () => { throw thenRefusal })
+      thenCase.state.draft.name = 'قاعدة'
+      thenCase.state.draft.keywords = ['سعر']
+      thenCase.state.draft.reply.body = 'مرحبًا'
+      await thenCase.state.submit()
+      expect(thenCase.emitted).toEqual([['error-step', 'then']])
+      expect(thenCase.state.fieldError('department_id')).toBe('القسم غير صالح')
+
+      const genericRefusal = new Error('تعذر الحفظ مؤقتًا')
+      const genericCase = mountForm({ activeStep: 'after' }, async () => { throw genericRefusal })
+      genericCase.state.draft.name = 'قاعدة'
+      genericCase.state.draft.keywords = ['سعر']
+      genericCase.state.draft.reply.body = 'مرحبًا'
+      await genericCase.state.submit()
+      expect(genericCase.emitted).toEqual([])
+      expect(genericCase.state.generalServerError).toBe('تعذر الحفظ مؤقتًا')
+      // General server alert sits outside the step v-show containers, so it stays visible on every step.
+      const genericOnWhen = await renderTemplate(new URL('../InboxRuleForm.vue', import.meta.url), genericCase.state, { backTo: '/back', activeStep: 'when' })
+      expect(genericOnWhen).toContain('data-testid="inbox-rule-error"')
+      expect(genericOnWhen.indexOf('data-testid="inbox-rule-error"')).toBeLessThan(genericOnWhen.indexOf('data-testid="inbox-rule-step-when"'))
+    })
+
+    it('jumps to when and visibly renders inline error when server rejects field "active"', async () => {
+      const refusal = Object.assign(new Error('لا يمكن تفعيل القاعدة الآن'), { field: 'active' })
+      const { state, emitted } = mountForm({ activeStep: 'after' }, async () => { throw refusal })
+      state.draft.name = 'قاعدة'
+      state.draft.keywords = ['سعر']
+      state.draft.reply.body = 'مرحبًا'
+      await state.submit()
+      expect(emitted).toEqual([['error-step', 'when']])
+      expect(state.fieldError('active')).toBe('لا يمكن تفعيل القاعدة الآن')
+      expect(state.generalServerError).toBeUndefined()
+
+      const markup = await renderTemplate(new URL('../InboxRuleForm.vue', import.meta.url), state, { backTo: '/back', activeStep: 'when' })
+      expect(stepTag(markup, 'when')).not.toContain('display:none')
+      expect(markup).toMatch(/data-testid="inbox-rule-active-error"[^>]*>لا يمكن تفعيل القاعدة الآن</)
+    })
   })
 })

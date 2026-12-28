@@ -23,7 +23,7 @@ const loading = computed(() => canRead.value && plans.isPending.value)
     <AnalyticPlansSection v-if="canRead" />
     <AnalyticAccountsSection v-if="canRead" background />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('financeAnalytic.accounts.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('financeAnalytic.accounts.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage || !canRead" :description="t('financeAnalytic.forbidden')" />
     <SharedPageState
       v-else
@@ -36,5 +36,5 @@ const loading = computed(() => canRead.value && plans.isPending.value)
     >
       <AnalyticAccountEditor :plans="planList" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

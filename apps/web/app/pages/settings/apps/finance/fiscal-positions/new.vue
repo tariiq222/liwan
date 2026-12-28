@@ -20,8 +20,8 @@ function created(id: number) {
   <SharedListPage :title="t('financeRecords.fiscalPositions.title')" hide-header>
     <FiscalPositionsSection v-if="canRead" background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('financeRecords.fiscalPositions.new')" :back-to="backTo">
+  <SharedActionModal :title="t('financeRecords.fiscalPositions.new')" :back-to="backTo">
     <FiscalPositionEditor v-if="canManage" @done="created" @cancel="router.push(backTo)" />
     <SharedForbiddenState v-else :description="t('financeRecords.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

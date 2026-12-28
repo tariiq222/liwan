@@ -562,11 +562,14 @@ class StaticGateTest(unittest.TestCase):
         owners = {
             self.COMPONENTS + "shell/GlobalSearch.vue": "<UModal />",
             self.COMPONENTS + "shell/AppDrawer.vue": "<USlideover />",
-            policy.UI_COMPONENTS + "shared/layout/CreatePanel.vue": "<USlideover />",
+            policy.UI_COMPONENTS + "shared/layout/ActionModal.vue": "<UModal />",
             policy.UI_COMPONENTS + "shared/form/UnsavedChanges.vue": "<UModal />",
             policy.VENDOR_ADMIN_COMPONENTS + "AdminMobileNav.vue": "<USlideover />",
         }
         self.assertEqual(policy.overlay_errors(owners), [])
+        self.assertTrue(policy.overlay_errors({
+            self.COMPONENTS + "crm/opportunity/CrmOpportunityMoveSheet.vue": "<USlideover />",
+        }))
 
     def test_command_palette_and_define_shortcuts_have_one_owner(self):
         palette = "<template><UCommandPalette :groups='g' /></template>"
@@ -601,6 +604,8 @@ class StaticGateTest(unittest.TestCase):
         self.assertTrue(any("theme colors" in error for error in policy.theme_errors(moved)))
         added = self.whole(**{config: self.whole()[config].replace("  },", "    carousel: {},\n  },")})
         self.assertTrue(any("carousel" in error for error in policy.theme_errors(added)))
+        stepper = self.whole(**{config: self.whole()[config].replace("  },", "    stepper: {},\n  },")})
+        self.assertEqual([error for error in policy.theme_errors(stepper) if "stepper" in error], [])
 
     def test_theme_probes_tolerate_reformatting(self):
         spaced = self.whole(**{UI + "app.config.ts":
