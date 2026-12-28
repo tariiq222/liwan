@@ -30,8 +30,8 @@ for the trusted operator only. A second call returns the account and changes not
 
 `support_entry.py` implements the customer verifier for the normative
 [support-entry contract](../../packages/commercial-contracts/src/support-entry.ts), using Odoo's existing
-`cryptography` Ed25519 implementation. It is a pure library: no route, startup wiring, session, replay record or
-external call is added here.
+`cryptography` Ed25519 implementation. The verifier stays a pure library; the private broker and HTTP
+session adapter described below own admission and request enforcement.
 
 The trusted operator adapter calls `load_support_entry_config(settings, commercial_mode=...)` before handling tokens.
 `SUPPORT_ENTRY_PUBLIC_KEYS` is a mapping, or a JSON object, from key id to the canonical base64url encoding of a raw
@@ -47,10 +47,10 @@ returns immutable `CheckedSupportEntry` claims: `entry_id`, `workspace_id`, `emp
 local identity, never the request. `SupportEntryRefused.reason` is an internal diagnostic; every public refusal is
 `support_entry_refused`. The library logs and retains no token.
 
-These claims establish authenticity only. Before any future session can open, its owner must atomically recheck the
-customer support switch and uniquely consume `entry_id`, retaining it through `exp`; obtain both live support grants,
-the trusted employee identity and mandatory reason through the owning authority contract; and bind employee/visit
-attribution to the session. Recheck that authority on every request, stop on revocation or unavailability, and end the
+These claims establish authenticity only. Before a session opens, the adapter atomically rechecks the
+customer support switch and uniquely consumes `entry_id`, retaining it through `exp`; obtains both live support grants,
+the trusted employee identity and mandatory reason through the private broker; and binds employee/visit
+attribution to the session. It rechecks that authority on every request, stops on revocation or unavailability, and ends the
 visit within 30 minutes. The 60-second token expiry is the redemption window, not the visit duration. No `reason`
 claim is added to the signed format.
 
@@ -72,11 +72,11 @@ by runtime code.
 The system operator calls `_liwan_redeem(CheckedSupportEntry)` after signature verification. The private adapter
 `_liwan_local_workspace_id()` must return the immutable locally configured audience and
 `_liwan_live_authority(entry_id)` must resolve fresh `SupportVisitAuthority` from the original issuance. Both
-currently return `None`, so unconfigured installations deny admission. The proof binds exact issuer, subject,
+use the protected environment and private Unix broker. Unconfigured installations deny admission. The proof binds exact issuer, subject,
 original immutable grant, employee id/name, required reason, entry/workspace ids and protected worker account,
 with explicit granted decisions on both sides. A new grant never replaces the original grant. These values
 never come from browser input or context. Provider exceptions refuse access. Proof is fetched before acquiring
-local locks; the real adapter must settle proof freshness across lock waits before it is enabled.
+local locks; after acquiring locks the adapter refuses proofs older than the combined 1500 ms transport budget.
 
 Admission locks company then profile, flushes the dedicated `support_visit_revision` write dependency for Odoo's
 REPEATABLE READ transactions, checks for an already spent `entry_id`, and inserts the unique id inside a savepoint. The precheck avoids failed-INSERT
@@ -91,10 +91,73 @@ returns `False`. The adapter **must commit that denial**, without raising an exc
 end. `_liwan_close()` records normal closure. Every profile write that disables support ends outstanding
 visits in that same transaction, including trusted policy delivery; reopening support never revives them.
 
-No HTTP/Odoo session adapter is installed yet. Request enforcement, denial commits, restoration boundaries,
-provider freshness, browser session attribution and connection to a real authority remain integration gates.
-The schema is `19.0.1.20.0`, authorized locally for the identity branch after `19.0.1.19.0`; neither version
-composition nor a production migration is established by this change alone.
+The Odoo session adapter uses the stock `Session.finalize` hard rotation and session token. Its server-side
+`liwan_support_visit` value binds a session to the spent entry. `ir.http._match` rechecks a marked session before
+routing reads or business dispatch, including stock routes and fallbacks. A separate primary cursor commits
+terminal denial before the request is refused, so readonly requests and handler rollbacks cannot undo it.
+Ordinary request checks do not bump `support_visit_revision`: they retain the common company advisory lock
+and take the profile lock shared, then lock the visit. This serializes only the short local check, avoiding
+stock `lock_for_update`'s SKIP LOCKED contention; authority calls happen first. Redemption alone flushes the
+revision dependency. Serialization failures and deadlocks retry at most three times on a fresh primary cursor,
+fetching authority again each time; an earlier positive proof is never reused. One absolute 1500 ms
+monotonic deadline covers transport, lock waits, retries and terminal cleanup together. Session authorization
+uses the first 1200 ms; the final 300 ms is reserved to invalidate the exact visit without network or unrelated
+company/profile locks. Timeout or refusal never resumes grant checks during cleanup. Admission and check
+locks apply transaction-local `lock_timeout` from the remaining budget, preserving a shorter existing setting
+and restoring it afterward (savepoint rollback restores it on errors). Native logout uses the same narrow
+visit-only terminal operation and the original deadline. An independently blocked exact visit row or an
+unavailable database can still prevent persistence within a finite budget; the native cookie is cleared and
+rotated, and no late access is granted.
+`ir.http._post_logout` closes the visit; restoring an old cookie cannot reopen a terminal visit. When configured,
+the protected worker has no session fallback without a visit. Ordinary customer sessions remain native.
+
+`models/support_visit_audit.py` links each access, finance or HR audit event created during an admitted
+support request to its original visit. `liwan.support.visit.audit` stores only a visit foreign key and the
+actual immutable audit row's model/id reference, with one link per audit row. Employee identity, name,
+original grant and reason remain solely on the private visit; no audit payload, URL, credential or token
+is copied. The link model has no customer or support read ACL and no public mutation API.
+
+The HTTP gate installs an immutable, server-only marker after its successful fresh check. The logger
+accepts only that typed marker bound to the exact HTTP request, database and original worker. Neither
+session claims alone nor ORM context establish attribution. Each owning logger creates its existing
+event (and HR change rows) plus the private link inside one savepoint; any link failure rolls back the
+event even when the caller catches the error. HR's existing postcommit refusal logger retains the same
+request binding and creates event and link together on its new cursor. Ordinary customer or independent
+ORM calls create their existing audit rows without a support link. No additional capability or role is granted.
+
+### Operator configuration and entry transport
+
+All configuration comes from the server environment, never a tenant setting or request context:
+
+- `LIWAN_SUPPORT_WORKSPACES`: JSON object mapping each trusted local database name to its immutable workspace UUID.
+  An absent mapping, a database not listed in it, or non-SaaS mode disables this transport. Reusing a UUID across
+  database names is refused.
+- `LIWAN_SUPPORT_BROKER_SOCKET`: absolute Unix socket path mounted by the operator. The broker directory and socket
+  are operator-only; there is no TCP, HTTP URL, provider credential or network fallback in the customer addon.
+- `LIWAN_SUPPORT_ENTRY_PEERS`: nonempty JSON list of exact upstream socket-source IP addresses allowed to send the
+  server-to-server entry request. Use the BFF's actual upstream address. Forwarded headers never identify the peer;
+  when ProxyFix is applied, its saved original `REMOTE_ADDR` is checked.
+- `SUPPORT_ENTRY_PUBLIC_KEYS`: the existing public verification-key map. No vendor private signing key or platform
+  service credential is installed in the customer build.
+
+The BFF calls `POST /api/v1/auth/support/enter` with JSON `{"token":"..."}` and
+`X-Liwan-Support-Entry: server-to-server`, using a fresh session with no cookie, pending sign-in, Origin or
+Sec-Fetch headers. It strips client headers/cookies before forwarding. The edge must restrict this upstream entry
+to the configured BFF peers; the marker header alone is not authentication. Query parameters are refused.
+Admission returns only `{"ok":true}` and Odoo's native rotated session cookie. A refusal returns the fixed
+`403 support_entry_refused`, without ticket, staff identity or provider diagnostics.
+
+The customer sends `POST /check` over the private Unix socket with
+`{"entry_id":"...","workspace_id":"...","database":"..."}`. A positive JSON response contains exactly
+`entry_id, workspace_id, issuer, subject, grant_id, employee_id, employee_name, reason`. Both grants must have
+been freshly checked by the broker against their original immutable identities. The worker user id is resolved
+locally from `liwan_platform.support_account`. Connect, send and response reads share a 1500 ms deadline; malformed,
+oversize, refused or unavailable broker responses fail closed. The addon logs neither tickets, cookies nor response
+payloads. A local database failure logs a fixed diagnostic and still clears/rotates the native session; a database
+outage cannot establish that a visit termination was persisted.
+
+No model or schema changes are introduced by this adapter. Deployment and runtime configuration remain outside
+these local implementation checks.
 
 `TestSupportVisit` covers native ORM admission, replay, permission/identity changes, time boundaries and
 terminal visits. `TestSupportVisitConcurrency` includes two independent cursors racing the same entry,

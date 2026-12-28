@@ -231,6 +231,7 @@ class LiwanHrAuditEvent(models.Model):
     _description = 'LiwanOS HR payroll audit event'
     _liwan_scope = 'company'
     _order = 'id desc'
+    _liwan_support_audit_event = True
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     action = fields.Selection(ACTION_SELECTION, required=True, index=True)
@@ -296,28 +297,30 @@ class LiwanHrAuditEvent(models.Model):
         refused = action in REFUSAL_ACTIONS
         old = self._liwan_policy_snapshot(record) if deleting else {} if refused else before or {}
         new = self._liwan_policy_snapshot(record) if not (deleting or refused) else {}
-        event = super().create([{
-            'company_id': company.id, 'action': action, 'res_model': res_model, 'res_id': record.id,
-        }])
-        value_fields = tracked[res_model][0]
-        rows = [
-            {
-                'event_id': event.id,
-                'field_name': name,
-                'old_value': old.get(name, False) if name in value_fields else False,
-                'new_value': new.get(name, False) if name in value_fields else False,
-            }
-            for name in sorted(set(old) | set(new)) if old.get(name, False) != new.get(name, False)
-        ]
-        rows += [
-            {'event_id': event.id, 'field_name': name, 'old_value': False, 'new_value': False}
-            for name in sorted(set(names) - set(old) - set(new))
-        ]
-        if rows:
-            # The change model refuses ``create`` like the event; its rows are written past that refusal
-            # here only, so no second entry point can attach a change to an event.
-            models.Model.create(self.env['liwan.hr.audit.change'], rows)
-        return event
+        with self.env.cr.savepoint():
+            event = super().create([{
+                'company_id': company.id, 'action': action, 'res_model': res_model, 'res_id': record.id,
+            }])
+            value_fields = tracked[res_model][0]
+            rows = [
+                {
+                    'event_id': event.id,
+                    'field_name': name,
+                    'old_value': old.get(name, False) if name in value_fields else False,
+                    'new_value': new.get(name, False) if name in value_fields else False,
+                }
+                for name in sorted(set(old) | set(new)) if old.get(name, False) != new.get(name, False)
+            ]
+            rows += [
+                {'event_id': event.id, 'field_name': name, 'old_value': False, 'new_value': False}
+                for name in sorted(set(names) - set(old) - set(new))
+            ]
+            if rows:
+                # The change model refuses ``create`` like the event; its rows are written past that refusal
+                # here only, so no second entry point can attach a change to an event.
+                models.Model.create(self.env['liwan.hr.audit.change'], rows)
+            self.env['liwan.support.visit.audit']._liwan_link_event(event)
+            return event
 
     @api.model
     def _liwan_log_refused_write(self, action, record, names):

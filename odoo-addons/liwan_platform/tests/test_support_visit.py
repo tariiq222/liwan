@@ -3,6 +3,8 @@
 import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -10,10 +12,11 @@ from psycopg2.errors import SerializationFailure
 
 from odoo import SUPERUSER_ID, api
 from odoo.exceptions import AccessError
+from odoo.orm.registry import DummyRLock
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
-from odoo.addons.liwan_platform.models import support_visit
+from odoo.addons.liwan_platform.models import ir_http, support_visit
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_platform.models.support_visit import SupportVisitAuthority
 from odoo.addons.liwan_platform.support_entry import (
@@ -47,12 +50,29 @@ class TestSupportVisit(TransactionCase):
         self.start_patch.start()
         self.addCleanup(self.start_patch.stop)
         self.patch(type(self.visits), '_liwan_local_workspace_id', lambda _self: WORKSPACE)
-        self.patch(type(self.visits), '_liwan_live_authority', lambda _self, _entry: self.proof)
+        self.patch(type(self.visits), '_liwan_live_authority', lambda _self, _entry, _deadline=None: self.proof)
         # Classification is established by the runner. Do not silently reclassify an independent database.
         self.assertEqual(self.profile.commercial_mode, 'saas', 'run the authorized SaaS scratch fixture')
 
     def redeem(self, claims=None):
         return self.visits._liwan_redeem(self.claims if claims is None else claims)
+
+    def test_support_logout_cursor_choice_preserves_ordinary_dynamic_readonly(self):
+        controller, rule, args = object(), object(), {'id': 7}
+        seen = []
+
+        def original(*values):
+            seen.append(values)
+            return True
+
+        with patch.object(ir_http, 'request', SimpleNamespace(session={})):
+            self.assertTrue(ir_http._support_logout_readonly(True, controller, rule, args))
+            self.assertFalse(ir_http._support_logout_readonly(False, controller, rule, args))
+            self.assertTrue(ir_http._support_logout_readonly(original, controller, rule, args))
+        self.assertEqual(seen, [(controller, rule, args)])
+        with patch.object(ir_http, 'request', SimpleNamespace(session={ir_http.SUPPORT_VISIT_KEY: self.claims.entry_id})):
+            self.assertFalse(ir_http._support_logout_readonly(original, controller, rule, args))
+        self.assertEqual(len(seen), 1)
 
     def test_redemption_persists_attribution_and_unique_spent_entry(self):
         visit = self.redeem()
@@ -79,6 +99,38 @@ class TestSupportVisit(TransactionCase):
             with self.subTest(claims=claims), self.assertRaises(AccessError):
                 self.redeem(claims)
         self.assertFalse(self.visits.search([]))
+
+    def test_authority_that_ages_while_waiting_for_locks_is_not_admitted(self):
+        clock = [100.0]
+
+        def stale_authority(_self, _entry, _deadline=None):
+            clock[0] += 2
+            return self.proof
+
+        with patch.object(support_visit, 'monotonic', side_effect=lambda: clock[0]):
+            with patch.object(type(self.visits), '_liwan_live_authority', stale_authority), self.assertRaises(AccessError):
+                self.redeem()
+        self.assertFalse(self.visits.search([('entry_id', '=', self.claims.entry_id)]))
+        visit = self.redeem()
+        with patch.object(support_visit, 'monotonic', side_effect=lambda: clock[0]):
+            with patch.object(type(self.visits), '_liwan_live_authority', stale_authority), self.assertRaises(AccessError):
+                visit._liwan_check_request(self.worker.id)
+
+    def test_support_lock_timeout_is_scoped_to_the_operation(self):
+        cursor = self.env.cr
+        cursor.execute("SELECT current_setting('lock_timeout')")
+        original = cursor.fetchone()[0]
+        cursor.execute("SELECT set_config('lock_timeout', '321ms', true)")
+        try:
+            self.redeem()
+            cursor.execute("SELECT current_setting('lock_timeout')")
+            self.assertEqual(cursor.fetchone()[0], '321ms')
+            with self.assertRaises(AccessError):
+                self.visits._liwan_locked_profile(deadline=monotonic() - 1)
+            cursor.execute("SELECT current_setting('lock_timeout')")
+            self.assertEqual(cursor.fetchone()[0], '321ms')
+        finally:
+            cursor.execute("SELECT set_config('lock_timeout', %s, true)", [original])
 
     def test_switch_off_before_redemption_refuses_without_spending(self):
         self.profile.write({'support_access_enabled': False})
@@ -155,7 +207,7 @@ class TestSupportVisit(TransactionCase):
         self.proof = second_proof
         second = self.redeem(second_claims)
         proofs = {first.entry_id: None, second.entry_id: second_proof}
-        self.patch(type(self.visits), '_liwan_live_authority', lambda _self, entry: proofs[entry])
+        self.patch(type(self.visits), '_liwan_live_authority', lambda _self, entry, _deadline=None: proofs[entry])
         self.assertFalse(first._liwan_check_request(self.worker.id))
         self.assertTrue(second._liwan_check_request(self.worker.id))
         self.assertFalse(second.ended_at)
@@ -168,7 +220,7 @@ class TestSupportVisit(TransactionCase):
         self.proof = replace(self.proof, entry_id=self.claims.entry_id)
         other = self.redeem()
 
-        def unavailable(_self, _entry):
+        def unavailable(_self, _entry, _deadline=None):
             message = 'unavailable'
             raise TimeoutError(message)
 
@@ -218,7 +270,7 @@ class TestSupportVisitConcurrency(TransactionCase):
             setup_cursor.commit()
         model = type(self.env['liwan.support.visit'])
         self.patch(model, '_liwan_local_workspace_id', lambda _self: WORKSPACE)
-        self.patch(model, '_liwan_live_authority', lambda _self, entry: proof if entry == claims.entry_id else None)
+        self.patch(model, '_liwan_live_authority', lambda _self, entry, _deadline=None: proof if entry == claims.entry_id else None)
         barrier = threading.Barrier(2)
         try:
             environments = []
@@ -292,3 +344,122 @@ class TestSupportVisitConcurrency(TransactionCase):
                     contact.unlink()
                     env.registry.clear_cache()
                 cleanup_cursor.commit()
+
+    def test_overlapping_valid_session_gates_both_allow_without_mutating_profile(self):
+        if not self.env.cr.dbname.startswith('liwan_scratch_'):
+            self.fail('Committed support races require a liwan_scratch_ database.')
+        entry_id = str(uuid4())
+        outcomes, errors, threads, calls = [], [], [], []
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, {OPERATOR_CONTEXT: True})
+            profile = env.ref('liwan_platform.tenant_profile')
+            original_enabled = profile.support_access_enabled
+            created_worker = not bool(env.ref('liwan_platform.support_account', raise_if_not_found=False))
+            profile.write({'support_access_enabled': True})
+            worker = profile._liwan_ensure_support_account('Scratch support gate', 'support_gate@vendor.example')
+            worker_id = worker.id
+            seconds = int(datetime.now(timezone.utc).timestamp())
+            claims = CheckedSupportEntry(entry_id, WORKSPACE, SupportEntryEmployee(7, 'Sara'), seconds, seconds + 60)
+            proof = SupportVisitAuthority('scratch-issuer', 'scratch-subject', str(uuid4()), 7, 'Sara',
+                                         'Scratch overlapping requests', WORKSPACE, entry_id, worker_id, True, True)
+            model = type(env['liwan.support.visit'])
+            self.patch(model, '_liwan_local_workspace_id', lambda _self: WORKSPACE)
+            self.patch(model, '_liwan_live_authority', lambda _self, _entry, _deadline=None: proof)
+            env['liwan.support.visit']._liwan_redeem(claims)
+            revision = profile.support_visit_revision
+            cursor.commit()
+        barrier = threading.Barrier(2)
+
+        def authority(_self, _entry, _deadline=None):
+            calls.append(threading.get_ident())
+            barrier.wait(5)
+            return proof
+
+        def check():
+            try:
+                outcomes.append(self.env['liwan.support.visit']._liwan_session_visit(entry_id, worker_id))
+            except Exception as error:  # noqa: BLE001 -- report real concurrent production-gate failures to the parent test.
+                errors.append(error)
+
+        self.patch(model, '_liwan_live_authority', authority)
+        # Stock cross-thread harness patch releases the bootstrap registry lock.
+        # Keep real independent PostgreSQL cursors and all authorization gates.
+        with patch.object(type(self.registry), '_lock', DummyRLock()):
+            try:
+                threads = [threading.Thread(target=check, daemon=True) for _index in range(2)]
+                with mute_logger('odoo.sql_db'):
+                    for thread in threads:
+                        thread.start()
+                    for thread in threads:
+                        thread.join(12)
+                self.assertFalse(any(thread.is_alive() for thread in threads), 'support gate overlap timed out')
+                self.assertEqual(errors, [])
+                self.assertEqual(outcomes, [True, True])
+                self.assertEqual(len(calls), 2, 'healthy revalidation must not need serialization retries')
+                with self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, {OPERATOR_CONTEXT: True})
+                    self.assertEqual(env.ref('liwan_platform.tenant_profile').support_visit_revision, revision)
+                    visit = env['liwan.support.visit'].search([('entry_id', '=', entry_id)])
+                    self.assertFalse(visit.ended_at)
+
+                # A separate committed transaction holds the actual company
+                # advisory lock. The production gate must finish without waiting
+                # for us to release it, including its transaction-local timeout.
+                reached, done = threading.Event(), threading.Event()
+                contention_errors, contention_results = [], []
+
+                def live_authority(_self, _entry, _deadline=None):
+                    reached.set()
+                    return proof
+
+                def contended_check():
+                    try:
+                        contention_results.append(self.env['liwan.support.visit']._liwan_session_visit(entry_id, worker_id))
+                    except Exception as error:  # noqa: BLE001 -- assert the real bounded production refusal below.
+                        contention_errors.append(error)
+                    finally:
+                        done.set()
+
+                self.patch(model, '_liwan_live_authority', live_authority)
+                with self.registry.cursor() as holder:
+                    env = api.Environment(holder, SUPERUSER_ID, {OPERATOR_CONTEXT: True})
+                    profile = env.ref('liwan_platform.tenant_profile')
+                    env['liwan.access.service']._liwan_lock_company(profile.root_company_id)
+                    blocked = threading.Thread(target=contended_check, daemon=True)
+                    threads.append(blocked)
+                    started = monotonic()
+                    blocked.start()
+                    try:
+                        self.assertTrue(reached.wait(2), 'contention did not reach live authority')
+                        bounded = done.wait(2.5)
+                        elapsed = monotonic() - started
+                    finally:
+                        holder.rollback()
+                    blocked.join(3)
+                self.assertTrue(bounded, 'gate waited for the held transaction instead of its own deadline')
+                self.assertLess(elapsed, 2.5)
+                self.assertEqual(contention_results, [False])
+                self.assertEqual(contention_errors, [])
+                with self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, {OPERATOR_CONTEXT: True})
+                    visit = env['liwan.support.visit'].search([('entry_id', '=', entry_id)])
+                    self.assertEqual(visit.end_reason, 'authority_lost')
+            finally:
+                for thread in threads:
+                    thread.join(6)
+                if any(thread.is_alive() for thread in threads):
+                    self.fail('support gate workers remained active; preserve fixture')
+                with self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, {OPERATOR_CONTEXT: True})
+                    visit = env['liwan.support.visit'].search([('entry_id', '=', entry_id)])
+                    super(support_visit.LiwanSupportVisit, visit).unlink()
+                    env.ref('liwan_platform.tenant_profile').write({'support_access_enabled': original_enabled})
+                    if created_worker:
+                        worker = env['res.users'].browse(worker_id)
+                        partner = worker.partner_id
+                        env['ir.model.data'].search([('module', '=', 'liwan_platform'),
+                                                    ('name', 'in', ['support_account', 'support_account_contact'])]).unlink()
+                        worker.unlink()
+                        partner.unlink()
+                        env.registry.clear_cache()
+                    cursor.commit()

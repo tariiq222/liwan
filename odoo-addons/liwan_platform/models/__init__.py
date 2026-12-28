@@ -30,4 +30,4 @@ from . import (
 
 # support_account extends the tenant profile that tenant_profile defines, so it loads after it.
 # isort: split
-from . import support_account, support_visit
+from . import support_account, support_visit, support_visit_audit
