@@ -224,7 +224,8 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
                 self._sign_in(user)
                 response = self.api('GET', SETTINGS)
                 self.assertEqual((response.status_code, response.json()), (200, DEFAULT_BODY))
-                self._assert_refused(self._patch({'break_glass': False}), 403, 'forbidden')
+                for revision in (0, 7):
+                    self._assert_refused(self._patch({'break_glass': False}, revision), 403, 'forbidden')
         self._assert_nothing_stored()
 
     def test_nobody_without_a_healthcare_capability_reads_or_writes(self):
@@ -276,7 +277,8 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
         saved = self._saved({'patient_sharing': 'branch', 'clinical_retention_years': 20})
         self._sign_in(self.branch_manager)
         self._assert_refused(self.api('GET', SETTINGS), 403, 'forbidden')
-        self._assert_refused(self._patch({'clinical_retention_years': 1}, revision=1), 403, 'forbidden')
+        for revision in (1, 7):
+            self._assert_refused(self._patch({'clinical_retention_years': 1}, revision), 403, 'forbidden')
         self._assert_refused(self._patch({'patient_sharing': 'establishment'}, revision=1), 403, 'forbidden')
         self._sign_in(self.manager)
         self.assertEqual(self.api('GET', SETTINGS).json(), saved)
@@ -291,6 +293,8 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
                 self._sign_in(user, self.branch)
                 refused = self._patch({'clinical_retention_years': 5, 'patient_sharing': 'branch'})
                 self._assert_refused(refused, 403, 'forbidden', 'patient_sharing')
+                # The branch has no row, so revision 7 is stale: the missing right is answered, not the conflict.
+                self._assert_refused(self._patch({'patient_sharing': 'branch'}, revision=7), 403, 'forbidden', 'patient_sharing')
                 self._assert_nothing_stored()
         self._sign_in(both)
         self.assertEqual(self._saved({'patient_sharing': 'branch'})['values'], {**DEFAULTS, 'patient_sharing': 'branch'})
