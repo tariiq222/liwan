@@ -62926,6 +62926,773 @@
         ],
         "type": "object"
       },
+      "HealthcareConfidentialPresenceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "hidden",
+          "shown"
+        ],
+        "type": "string"
+      },
+      "HealthcareExpiredLicensePolicySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "warn",
+          "blocked"
+        ],
+        "type": "string"
+      },
+      "HealthcareIdentityRequiredSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "required",
+          "optional"
+        ],
+        "type": "string"
+      },
+      "HealthcarePatientSharingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "establishment",
+          "branch"
+        ],
+        "type": "string"
+      },
+      "HealthcareRecordVisibilitySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "care_team",
+          "specialty",
+          "company"
+        ],
+        "type": "string"
+      },
+      "HealthcareSettingsOptionsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "clinical_retention_years": {
+            "additionalProperties": false,
+            "properties": {
+              "max": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "min": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "type": "object"
+          },
+          "confidential_presence": {
+            "items": {
+              "enum": [
+                "hidden",
+                "shown"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expired_license_policy": {
+            "items": {
+              "enum": [
+                "warn",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "file_number_prefix": {
+            "additionalProperties": false,
+            "properties": {
+              "max_length": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern",
+              "max_length"
+            ],
+            "type": "object"
+          },
+          "identity_required": {
+            "items": {
+              "enum": [
+                "required",
+                "optional"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "patient_sharing": {
+            "items": {
+              "enum": [
+                "establishment",
+                "branch"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "prescription_valid_days": {
+            "additionalProperties": false,
+            "properties": {
+              "max": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "min": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "type": "object"
+          },
+          "record_visibility": {
+            "items": {
+              "enum": [
+                "care_team",
+                "specialty",
+                "company"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unsigned_note_reminder_hours": {
+            "additionalProperties": false,
+            "properties": {
+              "max": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "min": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "type": "object"
+          },
+          "visiting_note_policy": {
+            "items": {
+              "enum": [
+                "supervisor_signature",
+                "account_required"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "patient_sharing",
+          "identity_required",
+          "record_visibility",
+          "confidential_presence",
+          "visiting_note_policy",
+          "expired_license_policy",
+          "unsigned_note_reminder_hours",
+          "prescription_valid_days",
+          "clinical_retention_years",
+          "file_number_prefix"
+        ],
+        "type": "object"
+      },
+      "HealthcareSettingsPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "values": {
+            "additionalProperties": false,
+            "properties": {
+              "break_glass": {
+                "type": "boolean"
+              },
+              "clinical_retention_years": {
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "confidential_presence": {
+                "enum": [
+                  "hidden",
+                  "shown"
+                ],
+                "type": "string"
+              },
+              "expired_license_policy": {
+                "enum": [
+                  "warn",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              "file_number_prefix": {
+                "pattern": "^[A-Z0-9]{1,10}$",
+                "type": "string"
+              },
+              "finish_requires_diagnosis": {
+                "type": "boolean"
+              },
+              "finish_requires_signed_note": {
+                "type": "boolean"
+              },
+              "identity_required": {
+                "enum": [
+                  "required",
+                  "optional"
+                ],
+                "type": "string"
+              },
+              "patient_sharing": {
+                "enum": [
+                  "establishment",
+                  "branch"
+                ],
+                "type": "string"
+              },
+              "prescription_valid_days": {
+                "maximum": 365,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "record_visibility": {
+                "enum": [
+                  "care_team",
+                  "specialty",
+                  "company"
+                ],
+                "type": "string"
+              },
+              "unsigned_note_reminder_hours": {
+                "maximum": 720,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "visiting_note_policy": {
+                "enum": [
+                  "supervisor_signature",
+                  "account_required"
+                ],
+                "type": "string"
+              },
+              "walk_in_encounters": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "values"
+        ],
+        "type": "object"
+      },
+      "HealthcareSettingsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "additionalProperties": false,
+            "properties": {
+              "break_glass": {
+                "type": "boolean"
+              },
+              "clinical_retention_years": {
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "confidential_presence": {
+                "enum": [
+                  "hidden",
+                  "shown"
+                ],
+                "type": "string"
+              },
+              "expired_license_policy": {
+                "enum": [
+                  "warn",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              "file_number_prefix": {
+                "pattern": "^[A-Z0-9]{1,10}$",
+                "type": "string"
+              },
+              "finish_requires_diagnosis": {
+                "type": "boolean"
+              },
+              "finish_requires_signed_note": {
+                "type": "boolean"
+              },
+              "identity_required": {
+                "enum": [
+                  "required",
+                  "optional"
+                ],
+                "type": "string"
+              },
+              "patient_sharing": {
+                "enum": [
+                  "establishment",
+                  "branch"
+                ],
+                "type": "string"
+              },
+              "prescription_valid_days": {
+                "maximum": 365,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "record_visibility": {
+                "enum": [
+                  "care_team",
+                  "specialty",
+                  "company"
+                ],
+                "type": "string"
+              },
+              "unsigned_note_reminder_hours": {
+                "maximum": 720,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "visiting_note_policy": {
+                "enum": [
+                  "supervisor_signature",
+                  "account_required"
+                ],
+                "type": "string"
+              },
+              "walk_in_encounters": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "patient_sharing",
+              "file_number_prefix",
+              "identity_required",
+              "record_visibility",
+              "break_glass",
+              "confidential_presence",
+              "walk_in_encounters",
+              "finish_requires_signed_note",
+              "finish_requires_diagnosis",
+              "unsigned_note_reminder_hours",
+              "visiting_note_policy",
+              "expired_license_policy",
+              "prescription_valid_days",
+              "clinical_retention_years"
+            ],
+            "type": "object"
+          },
+          "options": {
+            "additionalProperties": false,
+            "properties": {
+              "clinical_retention_years": {
+                "additionalProperties": false,
+                "properties": {
+                  "max": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "min": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "confidential_presence": {
+                "items": {
+                  "enum": [
+                    "hidden",
+                    "shown"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "expired_license_policy": {
+                "items": {
+                  "enum": [
+                    "warn",
+                    "blocked"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "file_number_prefix": {
+                "additionalProperties": false,
+                "properties": {
+                  "max_length": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pattern",
+                  "max_length"
+                ],
+                "type": "object"
+              },
+              "identity_required": {
+                "items": {
+                  "enum": [
+                    "required",
+                    "optional"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "patient_sharing": {
+                "items": {
+                  "enum": [
+                    "establishment",
+                    "branch"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "prescription_valid_days": {
+                "additionalProperties": false,
+                "properties": {
+                  "max": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "min": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "record_visibility": {
+                "items": {
+                  "enum": [
+                    "care_team",
+                    "specialty",
+                    "company"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unsigned_note_reminder_hours": {
+                "additionalProperties": false,
+                "properties": {
+                  "max": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "min": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "visiting_note_policy": {
+                "items": {
+                  "enum": [
+                    "supervisor_signature",
+                    "account_required"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "patient_sharing",
+              "identity_required",
+              "record_visibility",
+              "confidential_presence",
+              "visiting_note_policy",
+              "expired_license_policy",
+              "unsigned_note_reminder_hours",
+              "prescription_valid_days",
+              "clinical_retention_years",
+              "file_number_prefix"
+            ],
+            "type": "object"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "values": {
+            "additionalProperties": false,
+            "properties": {
+              "break_glass": {
+                "type": "boolean"
+              },
+              "clinical_retention_years": {
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "confidential_presence": {
+                "enum": [
+                  "hidden",
+                  "shown"
+                ],
+                "type": "string"
+              },
+              "expired_license_policy": {
+                "enum": [
+                  "warn",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              "file_number_prefix": {
+                "pattern": "^[A-Z0-9]{1,10}$",
+                "type": "string"
+              },
+              "finish_requires_diagnosis": {
+                "type": "boolean"
+              },
+              "finish_requires_signed_note": {
+                "type": "boolean"
+              },
+              "identity_required": {
+                "enum": [
+                  "required",
+                  "optional"
+                ],
+                "type": "string"
+              },
+              "patient_sharing": {
+                "enum": [
+                  "establishment",
+                  "branch"
+                ],
+                "type": "string"
+              },
+              "prescription_valid_days": {
+                "maximum": 365,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "record_visibility": {
+                "enum": [
+                  "care_team",
+                  "specialty",
+                  "company"
+                ],
+                "type": "string"
+              },
+              "unsigned_note_reminder_hours": {
+                "maximum": 720,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "visiting_note_policy": {
+                "enum": [
+                  "supervisor_signature",
+                  "account_required"
+                ],
+                "type": "string"
+              },
+              "walk_in_encounters": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "patient_sharing",
+              "file_number_prefix",
+              "identity_required",
+              "record_visibility",
+              "break_glass",
+              "confidential_presence",
+              "walk_in_encounters",
+              "finish_requires_signed_note",
+              "finish_requires_diagnosis",
+              "unsigned_note_reminder_hours",
+              "visiting_note_policy",
+              "expired_license_policy",
+              "prescription_valid_days",
+              "clinical_retention_years"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "values",
+          "defaults",
+          "options",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "HealthcareSettingsValuesSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "break_glass": {
+            "type": "boolean"
+          },
+          "clinical_retention_years": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "confidential_presence": {
+            "enum": [
+              "hidden",
+              "shown"
+            ],
+            "type": "string"
+          },
+          "expired_license_policy": {
+            "enum": [
+              "warn",
+              "blocked"
+            ],
+            "type": "string"
+          },
+          "file_number_prefix": {
+            "pattern": "^[A-Z0-9]{1,10}$",
+            "type": "string"
+          },
+          "finish_requires_diagnosis": {
+            "type": "boolean"
+          },
+          "finish_requires_signed_note": {
+            "type": "boolean"
+          },
+          "identity_required": {
+            "enum": [
+              "required",
+              "optional"
+            ],
+            "type": "string"
+          },
+          "patient_sharing": {
+            "enum": [
+              "establishment",
+              "branch"
+            ],
+            "type": "string"
+          },
+          "prescription_valid_days": {
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "record_visibility": {
+            "enum": [
+              "care_team",
+              "specialty",
+              "company"
+            ],
+            "type": "string"
+          },
+          "unsigned_note_reminder_hours": {
+            "maximum": 720,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visiting_note_policy": {
+            "enum": [
+              "supervisor_signature",
+              "account_required"
+            ],
+            "type": "string"
+          },
+          "walk_in_encounters": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "patient_sharing",
+          "file_number_prefix",
+          "identity_required",
+          "record_visibility",
+          "break_glass",
+          "confidential_presence",
+          "walk_in_encounters",
+          "finish_requires_signed_note",
+          "finish_requires_diagnosis",
+          "unsigned_note_reminder_hours",
+          "visiting_note_policy",
+          "expired_license_policy",
+          "prescription_valid_days",
+          "clinical_retention_years"
+        ],
+        "type": "object"
+      },
+      "HealthcareVisitingNotePolicySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "supervisor_signature",
+          "account_required"
+        ],
+        "type": "string"
+      },
       "HelpdeskAttachmentSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -197713,6 +198480,84 @@
           ],
           "feature_operation": "write",
           "handler": "patch_records_strictness",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/settings": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcareSettingsController.get_settings.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_settings",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcareSettingsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_settings",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcareSettingsController.patch_settings.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_settings",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcareSettingsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_settings",
           "readonly": false,
           "route_type": "json2"
         }
