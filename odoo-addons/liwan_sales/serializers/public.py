@@ -49,6 +49,7 @@ def dump_public_quotation(order):
         'date': iso(order.date_order),
         'validity_date': order.validity_date.isoformat() if order.validity_date else None,
         'terms': html2plaintext(order.note) if order.note else '',
+        'subscription_terms': order._liwan_public_subscription_terms(),
         'currency': dump_currency(currency),
         'amount_untaxed': currency.round(order.amount_untaxed),
         'amount_tax': currency.round(order.amount_tax),

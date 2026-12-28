@@ -155022,6 +155022,7 @@
                   },
                   "reason": {
                     "enum": [
+                      "founding_ends_on_missing",
                       "subscriptions_closed",
                       "currency",
                       "administrator_missing",
@@ -155610,6 +155611,35 @@
             ],
             "type": "string"
           },
+          "subscription_terms": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cycle": {
+                    "enum": [
+                      "monthly",
+                      "quarterly",
+                      "yearly"
+                    ],
+                    "type": "string"
+                  },
+                  "founding_ends_on": {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "cycle",
+                  "founding_ends_on"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tax_applies": {
             "type": "boolean"
           },
@@ -155635,6 +155665,7 @@
           "expired",
           "company_name",
           "company_contact",
+          "subscription_terms",
           "company_vat",
           "company_registry",
           "customer_name",
@@ -155654,6 +155685,29 @@
           "signed_by",
           "can_accept",
           "can_decline"
+        ],
+        "type": "object"
+      },
+      "SalesPublicSubscriptionTermsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "cycle": {
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "founding_ends_on": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cycle",
+          "founding_ends_on"
         ],
         "type": "object"
       },
@@ -156642,6 +156696,7 @@
       "SalesSubscriptionProblemReasonSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
+          "founding_ends_on_missing",
           "subscriptions_closed",
           "currency",
           "administrator_missing",

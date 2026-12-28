@@ -14,3 +14,6 @@ type Story = StoryObj<typeof meta>
 
 export const Quotation: Story = { name: 'عرض سعر' }
 export const WithoutValidityAndTerms: Story = { name: 'بلا صلاحية ولا شروط', args: { quote: { ...publicQuote, validity_date: null, terms: '' } } }
+
+export const Subscription: Story = { name: 'عرض اشتراك', args: { quote: { ...publicQuote, subscription_terms: { cycle: 'quarterly', founding_ends_on: '2027-01-15' } } } }
+export const ExpiredSubscription: Story = { name: 'عرض اشتراك منتهي الصلاحية', args: { quote: { ...publicQuote, expired: true, can_accept: false, subscription_terms: { cycle: 'yearly', founding_ends_on: '2027-01-15' } } } }

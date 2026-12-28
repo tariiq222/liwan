@@ -194,6 +194,10 @@ class SaleOrder(models.Model):
         lines = super()._get_order_lines_to_report()
         return lines.filtered(lambda line: not (line.is_downpayment and line.order_id.liwan_staff_document))
 
+    def _liwan_public_subscription_terms(self):
+        """Public billing terms of this document, supplied only by the subscription bridge."""
+        self.ensure_one()
+
     def _liwan_public_open(self):
         """Whether the customer's page of this order opens: a staff document sent for an answer and not reopened since."""
         self.ensure_one()
