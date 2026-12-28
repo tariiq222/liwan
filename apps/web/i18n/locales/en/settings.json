@@ -895,6 +895,11 @@
           "settings": "Settings"
         }
       }
+    },
+    "teamUsers": {
+      "nameRequired": "Enter the user's name.",
+      "employeeRequired": "Select an eligible employee to grant an account.",
+      "roleRequired": "Select at least one role."
     }
   }
 }

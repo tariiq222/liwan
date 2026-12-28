@@ -491,6 +491,12 @@
     },
     "settingsGroups": {
       "label": "أقسام إعدادات الموارد البشرية"
+    },
+    "lifecycle": {
+      "stepDetails": "بيانات الخطة"
+    },
+    "insurance": {
+      "stepValidity": "الصلاحية والتكلفة"
     }
   }
 }

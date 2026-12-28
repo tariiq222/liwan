@@ -138,6 +138,7 @@ test('real settings invite, disable and reactivate use employee scope and enforc
   expect(role).toBeTruthy()
   await open(page, `/settings/team/users/new?employee_id=${fixture.grant_employee}`)
   const panel = page.getByRole('dialog')
+  await panel.getByTestId('settings-user-next').click()
   await panel.getByRole('checkbox', { name: role.name.ar, exact: true }).check()
   await expect(panel.locator('#password')).toHaveCount(0)
   const created = responseFor(page, '/api/v1/admin/employee-accounts', 'POST')
