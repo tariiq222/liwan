@@ -572,7 +572,6 @@ SEARCH_OVERLAY_OWNER = COMPONENTS + 'shell/GlobalSearch.vue'
 OVERLAY_OWNERS = {
     SEARCH_OVERLAY_OWNER,
     COMPONENTS + 'shell/AppDrawer.vue',
-    COMPONENTS + 'setup/SetupWizardModal.vue',
     UI_COMPONENTS + 'shared/layout/ActionModal.vue',
     UI_COMPONENTS + 'shared/form/UnsavedChanges.vue',
     VENDOR_ADMIN_COMPONENTS + 'AdminMobileNav.vue',

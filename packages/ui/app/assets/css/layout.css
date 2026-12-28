@@ -220,7 +220,8 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
 @media (pointer: coarse) {
   :is(.liwan-action-modal, .liwan-search-dialog, [data-testid="unsaved-changes-dialog"], [data-testid="action-modal-unsaved-dialog"]) :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]),
   .liwan-action-modal-rail button,
-  .liwan-action-modal-stepper [data-slot="trigger"] {
+  .liwan-action-modal-stepper [data-slot="trigger"],
+  .liwan-stepper [data-slot="trigger"] {
     min-height: 44px;
     min-width: 44px;
   }
