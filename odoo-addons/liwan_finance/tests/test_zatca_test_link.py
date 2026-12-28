@@ -204,6 +204,8 @@ class TestZatcaTestLink(LiwanZatcaCase):
         self.onboarded_journal()
         branch = self.env['res.company'].create({'name': 'Waiting Branch', 'parent_id': self.company.id})
         branch.write({key: self.company[key] for key in ('street', 'city', 'zip')} | {'state_id': self.company.state_id.id})
+        # Stock loads the chart of a new branch, its receivable account among it, only before the commit.
+        self.env.cr.flush()
         moves = self.env['account.move'].with_company(branch).create([{
             'move_type': 'out_invoice', 'company_id': branch.id, 'journal_id': self.sale_journal.id, 'partner_id': buyer.id,
             'invoice_date': self.today(), 'invoice_line_ids': [Command.create({
