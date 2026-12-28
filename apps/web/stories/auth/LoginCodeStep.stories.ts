@@ -13,7 +13,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/login.vue:289', 'الخطوة الثانية في تسجيل الدخول: اختيار قناة إرسال الرمز ثم إدخال الرمز المرسل.'),
+    ...storyContext('apps/web/app/pages/login.vue:290', 'الخطوة الثانية في تسجيل الدخول: اختيار قناة إرسال الرمز ثم إدخال الرمز المرسل.'),
   },
   args: {
     channels: twoChannels,
