@@ -130,7 +130,7 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) x
-    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND NOT a.attisdropped
     AND x.grantee IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}'))
     AND (x.grantee=0 OR x.privilege_type <> 'SELECT' OR x.is_grantable OR NOT ({allowed_columns}))) THEN
     RAISE EXCEPTION 'unexpected monitor/PUBLIC column ACL';

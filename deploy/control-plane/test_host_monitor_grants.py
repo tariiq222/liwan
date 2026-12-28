@@ -347,6 +347,14 @@ class PrivatePostgres(unittest.TestCase):
         self.probe(STUCK_KNOWLEDGE, 'live')
         self.assertEqual(self.planted_runs()[-1], '1')
 
+    def test_a_dropped_column_does_not_block_a_new_grant(self):
+        self.workspaces('live')
+        self.sql(helper().build_sql(['live'], apply=True))
+        self.sql('ALTER TABLE ir_cron DROP COLUMN nextcall; ALTER TABLE ir_cron ADD COLUMN nextcall timestamp; '
+                 "UPDATE ir_cron SET nextcall = '2000-01-01';", 'live', 'odoo')
+        self.sql(helper().build_sql(['live'], apply=True))
+        self.assertEqual(self.probe(STUCK_CRONS, 'live'), '1')
+
 
 if __name__ == '__main__':
     unittest.main()
