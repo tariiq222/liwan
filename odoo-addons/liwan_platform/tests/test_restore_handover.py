@@ -8,6 +8,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_platform.models.restore_handover import RestoreBinding
+from odoo.addons.liwan_platform.models.tenant_profile import LiwanTenantProfile
 
 TENANT = '11111111-1111-4111-8111-111111111111'
 DATABASE = '22222222-2222-4222-8222-222222222222'
@@ -33,6 +34,33 @@ class TestRestoreHandover(TransactionCase):
     def test_default_is_open(self):
         # A missing implementation produces a normal assertion failure for the initial RED.
         self.assertIs(getattr(self.service, '_liwan_restore_hold_active', lambda: None)(), False)
+
+    def test_persisted_defaults_cannot_initialize_a_held_profile(self):
+        defaults = {
+            'restore_hold': True, 'restore_tenant_id': TENANT,
+            'restore_database_uuid': DATABASE, 'restore_operation_id': OPERATION,
+            'restore_candidate_id': CANDIDATE,
+        }
+        for name, value in defaults.items():
+            self.env['ir.default'].set('liwan.tenant.profile', name, value)
+        Profile = self.env['liwan.tenant.profile']
+        self.assertEqual(Profile.default_get(list(defaults)), defaults)
+        singleton = self.profile.id
+
+        def expand_defaults(records, vals_list):
+            # Stop before the singleton create guard; exercise the real stock
+            # expansion against persisted defaults without creating any row.
+            return [records._add_missing_default_values(vals) for vals in vals_list]
+
+        with patch.object(LiwanTenantProfile, 'create', new=expand_defaults):
+            expanded = Profile.create([{'root_company_id': self.profile.root_company_id.id}])
+        self.assertEqual({name: expanded[0][name] for name in defaults}, {
+            'restore_hold': False, 'restore_tenant_id': False,
+            'restore_database_uuid': False, 'restore_operation_id': False,
+            'restore_candidate_id': False,
+        })
+        self.assertEqual(Profile.search([]).ids, [singleton])
+        self.assertFalse(self.profile.restore_hold)
 
     def test_hold_stops_outward_work_but_keeps_permitted_login_codes(self):
         self.profile._liwan_restore_begin_hold(self._binding())

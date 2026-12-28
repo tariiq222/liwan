@@ -69,7 +69,10 @@ class LiwanRestoreProfile(models.Model):
         if (any(RESTORE_FIELDS.intersection(vals) for vals in vals_list)
                 or any(self.env.context.get(f'default_{name}') for name in RESTORE_FIELDS)):
             raise AccessError(self.env._('Restore state is written only by a trusted offline restore.'))
-        return super().create(vals_list)
+        # Stock expands persisted ir.default values after this override. Supply
+        # every protected field explicitly so no default can create a hold.
+        empty_restore = dict.fromkeys(RESTORE_FIELDS, False)
+        return super().create([{**vals, **empty_restore} for vals in vals_list])
 
     def write(self, vals):
         if RESTORE_FIELDS.intersection(vals):
