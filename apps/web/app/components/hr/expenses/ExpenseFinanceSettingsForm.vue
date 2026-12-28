@@ -6,7 +6,7 @@ import { hrExpenseErrorMessage } from '@/utils/hrExpenses'
 
 // The accounting mapping of expenses: the journal the claim entries go to, the employee payable account the claimant
 // is owed through, and the custody account the issued money sits in. It exists only when the finance bridge answers,
-// saves only what changed, and only for `finance.setup.manage`; the pickers are filled from the finance lookups the user
+// saves only what changed, and only for `hr.expenses.config`; the pickers are filled from the finance lookups the user
 // may read. It saves with the revision of the settings row the manager read, shared with the policy card: a save after
 // someone else's answers 409, keeps the draft and locks the card until the mapping is reloaded.
 const props = defineProps<{
