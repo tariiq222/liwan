@@ -1,10 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
 
+import psycopg2
+
 from odoo import api, models
 from odoo.exceptions import AccessError, MissingError
 from odoo.fields import Domain
 
+from . import storage_ledger
 from .entitlement_service_seats import BRANCH_LIMIT, USER_LIMIT
 from .read_only_guard import _owner_path
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -44,29 +47,86 @@ class LiwanEntitlementStorage(models.AbstractModel):
         return cached[1:]
 
     @api.model
-    def _liwan_recount_storage(self):
-        """Rewrite the stored total from the attachment table and return ``(old, new)`` bytes.
+    def _liwan_storage_used(self):
+        """Stored bytes as this transaction sees them: every committed change and its own."""
+        return storage_ledger.total(self.env.cr)
 
-        ``storage_used_bytes`` is the single source for claims and usage; every create, resize and unlink moves it under the
-        profile row lock. The paths that bypass those hooks (stock asset bundles delete the previous bundle by SQL, an
-        attachment size set by SQL, a changed limit) are repaired here: after a technical asset is created, when the limit
-        changes, in the migration and by a daily cron.
+    @api.model
+    def _liwan_count_storage_bytes(self):
+        """Bytes of every binary attachment, read from the attachment table. Claims and usage read ``_liwan_storage_used``."""
+        self.env['ir.attachment'].flush_model(['type', 'file_size'])
+        return storage_ledger.sums(self.env.cr)[1]
+
+    @api.model
+    def _liwan_record_storage(self, delta_bytes):
+        """Record a change of the stored bytes with this transaction, without a limit check: freed bytes and generated assets."""
+        storage_ledger.record(self.env.cr, delta_bytes)
+
+    @api.model
+    def _liwan_reserve_storage(self, delta_bytes, limit_bytes):
+        """Hold ``delta_bytes`` for this transaction before the content is written.
+
+        Returns the usage before the claim, or None when the claim does not fit. A total that refuses is recounted first:
+        paths that bypass the attachment hooks (stock asset bundles delete the previous bundle by SQL) can leave it too high,
+        and an upload that fits must not wait for the daily recount.
         """
-        profile = self._liwan_profile()._liwan_lock()
-        new = int(self._liwan_count_storage_bytes())
-        previous = profile._liwan_set_storage_used(new)
+        with storage_ledger.ledger_writer(self.env) as cr:
+            own_cursor = cr is not self.env.cr
+            owner_xid, own_bytes = storage_ledger.own_net(self.env.cr)
+            used = own_bytes + storage_ledger.used_by_others(cr, owner_xid)
+            if used + delta_bytes > limit_bytes:
+                if own_cursor:
+                    storage_ledger.recount(cr)
+                else:
+                    self._liwan_recount_storage()
+                    owner_xid, own_bytes = storage_ledger.own_net(self.env.cr)
+                used = own_bytes + storage_ledger.used_by_others(cr, owner_xid)
+                if used + delta_bytes > limit_bytes:
+                    return None
+            if own_cursor:
+                storage_ledger.reserve(cr, owner_xid, own_bytes + delta_bytes)
+            return used
+
+    @api.model
+    def _liwan_recount_storage(self):
+        """Correct the total from the attachment table inside this transaction and return ``(old, new)`` bytes.
+
+        For an install, a migration and tests, where nothing else writes: two transactions correcting the same drift would
+        both record it. A running server recounts through ``_liwan_recount_and_settle_storage`` or a refused claim, which
+        take the ledger lock.
+        """
+        self.env['ir.attachment'].flush_model(['type', 'file_size'])
         self._liwan_invalidate_storage_plan()
-        return previous, new
+        return storage_ledger.recount(self.env.cr)
 
     @api.model
-    def _liwan_repair_storage_drift(self, used, delta_bytes):
-        _logger.warning('storage total %s cannot take %s bytes: recounting', used, delta_bytes)
-        self._liwan_recount_storage()
+    def _liwan_recount_and_settle_storage(self, *, fold=False):
+        """Recount the committed attachments on a cursor of its own, then settle the over-limit flags on another.
+
+        The settle writes attachment rows, so it starts after the ledger lock is released, on a snapshot that holds the
+        recounted total. ``fold`` also merges the committed entries into one row.
+        """
+        with storage_ledger.ledger_writer(self.env) as cr:
+            own_cursor = cr is not self.env.cr
+            if own_cursor:
+                storage_ledger.recount(cr)
+                if fold:
+                    storage_ledger.fold(cr)
+        if not own_cursor:
+            self._liwan_recount_storage()
+            self._liwan_settle_storage()
+            return
+        with self.env.registry.cursor() as cr:
+            self.with_env(self.env(cr=cr))._liwan_settle_storage()
 
     @api.model
-    def _liwan_recount_and_settle_storage(self):
-        self._liwan_recount_storage()
-        self._liwan_settle_storage()
+    def _liwan_recount_after_commit(self):
+        """The postcommit recount of a replaced asset bundle. The request is already committed, so a failure only leaves
+        the total too high until a refused claim or the daily cron recounts it."""
+        try:
+            self._liwan_recount_and_settle_storage()
+        except (psycopg2.Error, LiwanAccessRule) as error:
+            _logger.warning('storage recount after an asset change failed: %s', type(error).__name__)
 
     @api.model
     def _liwan_storage_unchanged(self, limit, attachments_sudo):
@@ -74,7 +134,7 @@ class LiwanEntitlementStorage(models.AbstractModel):
 
         The stored total fits the limit (or there is none) and no attachment is flagged, so the plan is empty.
         """
-        if limit is not None and self._liwan_profile().storage_used_bytes > limit * BYTES_PER_MIB:
+        if limit is not None and self._liwan_storage_used() > limit * BYTES_PER_MIB:
             return False
         return not attachments_sudo.search_fetch([(STORAGE_FLAG, '=', True)], ['id'], limit=1)
 
@@ -187,12 +247,10 @@ class LiwanEntitlementStorage(models.AbstractModel):
 
     @api.model
     def _liwan_settle_storage(self):
-        profile = self._liwan_profile()
-        profile._liwan_lock()
         _over_limit, mark, clear, _bytes = self._liwan_storage_plan()
         Attachment = self.env['ir.attachment']
-        self._liwan_apply_flags(Attachment.browse(mark), {STORAGE_FLAG: True})
-        self._liwan_apply_flags(Attachment.browse(clear), {STORAGE_FLAG: False})
+        self._liwan_write_flags(Attachment.browse(mark), {STORAGE_FLAG: True})
+        self._liwan_write_flags(Attachment.browse(clear), {STORAGE_FLAG: False})
         return bool(mark or clear)
 
     @api.model

@@ -22,6 +22,7 @@ from . import (
     res_company,
     res_users,
     sms_gateway,
+    storage_ledger,
     storage_orphan_check,
     tenant_branch,
     tenant_profile,
