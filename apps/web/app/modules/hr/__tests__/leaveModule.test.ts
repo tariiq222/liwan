@@ -69,8 +69,9 @@ describe('the leave module', () => {
 describe('the leave and shifts settings tab and neutral HR description', () => {
   const manager = (...features: string[]) => ({ ...identity(...features), capabilities: [...CAPABILITIES, 'hr.shifts.manage'] })
   const tabParts = (actor: ReturnType<typeof identity>) => {
-    const { page, parts } = visibleSettingsPages(actor).find(entry => entry.page.id === 'hr')!
-    return visibleSettingsGroups(page.groups, parts.map(part => part.id)).find(group => group.id === 'leave')?.parts
+    const visible = visibleSettingsPages(actor).find(entry => entry.page.id === 'hr')
+    if (!visible) return undefined
+    return visibleSettingsGroups(visible.page.groups, visible.parts.map(part => part.id)).find(group => group.id === 'leave')?.parts
   }
 
   it('keeps the full domain description and default time tab when all four named modules are open', () => {
@@ -93,6 +94,7 @@ describe('the leave and shifts settings tab and neutral HR description', () => {
 
   it('leaves the time settings group hidden without any visible part', () => {
     expect(hrSettingsTextKeys(manager())).toEqual({ description: 'settings.domains.hr.descriptionNeutral' })
+    expect(visibleSettingsPages(manager()).find(entry => entry.page.id === 'hr')).toBeUndefined()
     expect(tabParts(manager())).toBeUndefined()
   })
 
