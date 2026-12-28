@@ -70,7 +70,8 @@ def parse_cycle_name(value):
 
 def parse_line(item):
     """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price``, ``free_until`` and ``options``. An
-    ``options`` left out stays out: it keeps what the line has. ``null`` is the whole application and ``[]`` the base alone."""
+    ``options`` left out stays out: it keeps what the line has. ``null`` is no choice (the whole application), which a line with a choice refuses, and ``[]`` the base
+    alone."""
     if not isinstance(item, dict):
         raise ApiError(422, 'invalid', 'a line must be an object', field='lines')
     refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until', 'options'))

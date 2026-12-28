@@ -174,13 +174,13 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.assertEqual(line_options(self.events(subscription)[0]['data']), {'APP-CRM': [], 'APP-HELPDESK': ABSENT})
         self.assertEqual(calls, [])
 
-    def test_each_change_between_the_three_values_is_one_revision_and_no_change_is_none(self):
+    def test_each_change_to_a_choice_is_one_revision_and_no_change_is_none(self):
         self.allow()
-        values = (None, [], [PAYROLL], [ATTENDANCE])
-        for old in values:
-            for new in values:
+        choices = ([], [PAYROLL], [ATTENDANCE])
+        for old in (None, *choices):
+            for new in choices if old is not None else (None, *choices):
                 with self.subTest(old=old, new=new):
-                    self.set_lines(self.specs(crm={'options': old}))
+                    self.subscription = self.make(lines=self.specs(crm={'options': old}))
                     before = self.state()
                     self.set_lines(self.specs(crm={'options': new}))
                     after = self.state()
@@ -219,11 +219,9 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.allow()
         self.set_lines(self.specs(crm={'options': [PAYROLL, ATTENDANCE]}), 'they hire')
         self.set_lines(self.specs(crm={'options': []}), 'they stopped')
-        self.set_lines(self.specs(crm={'options': None}), 'they want it all')
         self.assertEqual([(row.detail, row.reason, row.trigger, row.user_id, row.revision_after) for row in self.line_notes()], [
             (f'APP-CRM: options whole application -> {ATTENDANCE}, {PAYROLL}', 'they hire', 'seller', self.manager, 2),
             (f'APP-CRM: options {ATTENDANCE}, {PAYROLL} -> base only', 'they stopped', 'seller', self.manager, 3),
-            ('APP-CRM: options base only -> whole application', 'they want it all', 'seller', self.manager, 4),
         ])
 
     def test_a_change_of_the_options_needs_a_reason(self):
@@ -237,7 +235,6 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         self.set_lines(self.specs(crm={'quantity': 6, 'options': [PAYROLL]}, desk={'options': []}))
         self.set_lines(self.specs(crm={'quantity': 7}))
         self.set_lines(self.specs(crm={'quantity': 7, 'options': []}))
-        self.set_lines(self.specs(crm={'quantity': 7, 'options': None}))
         self.assertEqual(len(calls), 1)
 
     def test_modules_are_refused_without_an_extension_and_nothing_is_saved(self):
@@ -346,23 +343,30 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
 
     # ---- the routes ----
 
-    def test_the_routes_set_keep_and_clear_the_options(self):
+    def test_the_routes_set_and_keep_the_options_and_refuse_to_clear_them(self):
         self.allow()
         url = f'{SUBSCRIPTIONS}/{self.subscription.id}/lines'
 
-        def put(**crm):
+        def put(expect=200, **crm):
             lines = [{'product_id': self.crm.id, 'quantity': 5, **crm}, {'product_id': self.desk.id, 'quantity': 5}]
-            body = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines})
-            return line_options(body)
+            body = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines}, expect=expect)
+            return line_options(body) if expect == 200 else body
 
-        chosen = {'APP-CRM': [ATTENDANCE, PAYROLL], 'APP-HELPDESK': ABSENT}
-        self.assertEqual(put(options=[PAYROLL, ATTENDANCE]), chosen)
-        self.assertEqual(put(), chosen)
-        self.assertEqual(put(options=[]), {'APP-CRM': [], 'APP-HELPDESK': ABSENT})
-        self.assertEqual(put(), {'APP-CRM': [], 'APP-HELPDESK': ABSENT})
-        self.assertEqual(put(options=[PAYROLL]), {'APP-CRM': [PAYROLL], 'APP-HELPDESK': ABSENT})
+        before = self.state()
         self.assertEqual(put(options=None), {'APP-CRM': ABSENT, 'APP-HELPDESK': ABSENT})
-        self.assertIsNone(self.stored(self.crm_line))
+        self.subscription.invalidate_recordset()
+        self.assertEqual(self.state(), before, 'no choice on a line without one changes nothing')
+        for written, kept in (([PAYROLL, ATTENDANCE], [ATTENDANCE, PAYROLL]), ([], [])):
+            with self.subTest(kept=kept):
+                served = {'APP-CRM': kept, 'APP-HELPDESK': ABSENT}
+                self.assertEqual(put(options=written), served)
+                self.assertEqual(put(), served)
+                self.env.invalidate_all()
+                before = self.state()
+                refusal = put(expect=422, quantity=9, options=None)
+                self.assertEqual((refusal['code'], refusal['field'], refusal['details']), ('invalid', 'lines', {'reason': 'module_choice_kept'}))
+                self.env.invalidate_all()
+                self.assertEqual((self.state(), self.stored(self.crm_line), self.crm_line.quantity), (before, kept, 5))
         created = self.call(self.manager, 'POST', SUBSCRIPTIONS, {
             'customer_id': self.new_party().id, 'admin_name': 'Sara', 'admin_login': 'sara@rowad.example.sa',
             'lines': [{'product_id': self.crm.id, 'quantity': 1, 'options': [PAYROLL]}, {'product_id': self.desk.id, 'quantity': 1, 'options': None}],

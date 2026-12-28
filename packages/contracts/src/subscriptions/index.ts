@@ -252,7 +252,8 @@ const Reason = z.string()
 
 /**
  * A line of a write: price and trial end are optional (the server prices from the product when it is absent).
- * `options` left out keeps what is stored for an existing product and is no choice for a new line; `null` is no choice (the whole application).
+ * `options` left out keeps what is stored for an existing product and is no choice (the whole application) for a new line. `null` is no choice:
+ * the server refuses it (422 on `lines`) for a line that already has a choice, `[]` included.
  */
 export const SubscriptionLineWriteSchema = z.object({
   product_id: Id,

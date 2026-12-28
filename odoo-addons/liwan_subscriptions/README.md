@@ -128,14 +128,19 @@ An application is sold as a base and modules. `options` of a line is the choice 
 
 | `options` | The line is | Served line and snapshot |
 | --- | --- | --- |
-| null, the default: no choice was made | the whole application, with every module added to it later | no `options` key |
+| null, the default: no choice was ever made | the whole application, with every module added to it later | no `options` key |
 | `[]` | the base alone, only ever by an explicit choice | `[]` |
 | a list | exactly those modules | the list |
 
 A list holds feature keys such as `hr.payroll`: at most 50 different keys of at most 64 characters, stored in order.
 
-- In a create or an edit of the lines, `options` sets the value: `null`, `[]` or a list. Left out, a line that exists keeps what it
-  has and a new line has no choice. Anything else is 422 `invalid` on `lines`.
+- In a create or an edit of the lines, `[]` or a list sets the choice. Left out, a line that exists keeps what it has and a new line
+  has no choice. `null` is no choice, accepted on a new line and on one that has none. A value of another shape is 422 `invalid` on
+  `lines`.
+- **A choice is permanent.** `null` on a line that has one, `[]` included, is 422 `invalid` on `lines` with `details.reason`
+  `module_choice_kept`, and nothing is written: list the modules instead, all of them for everything the application has today. So
+  once a line carries `options` in the snapshot it always carries it, which the integration contract promises: a receiver holds a
+  delivered choice whose key disappears.
 - A change is logged as one `line` row with its old and new value (`whole application`, `base only` or the keys). The
   same keys in another order are no change.
 - Modules change no price and no invoice, so an edit that changes nothing else is allowed while the first charge has a live invoice.

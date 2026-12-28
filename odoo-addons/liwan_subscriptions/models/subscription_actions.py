@@ -341,7 +341,8 @@ class LiwanSubscriptionActions(models.Model):
         """Make the lines exactly ``specs``. Allowed while founding (before any invoice) and while active (it bills from
         the next charge: an invoice's lines never change). A change of the options alone bills nothing, so an invoice does not
         stop it. A change of a product, a quantity, a free day or the options raises the revision, once for the whole call; a
-        price alone does not. Every change is logged with its old and new value."""
+        price alone does not. A line with a choice of modules, the base alone included, never goes back to no choice: a receiver holds
+        a choice whose ``options`` disappear. Every change is logged with its old and new value."""
         reason = clean_reason(reason)
         self._liwan_begin()
         if self.status not in ('founding', 'active'):
@@ -356,7 +357,9 @@ class LiwanSubscriptionActions(models.Model):
         options_only = changed == {'options'} and not existing
         if self.status == 'founding' and self._liwan_has_invoice() and not options_only:
             conflict('charge_invoiced', 'the first charge already has an invoice')
-        for variant, _line, changes in plan:
+        for variant, line, changes in plan:
+            if line is not None and changes.get('options') is False:
+                invalid('lines', f'{variant.default_code} keeps a choice of modules: list the modules instead', 'module_choice_kept')
             if changes.get('options'):
                 self._liwan_check_line_options(variant, changes['options'])
         notes, bump = [], bool({'quantity', 'free_until', 'options'} & changed)
