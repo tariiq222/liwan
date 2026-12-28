@@ -64,3 +64,28 @@ describe('stable journey offset pages', () => {
     expect(await readJourneyPages(async () => ({ items: [], total: 0 }))).toEqual({ items: [], complete: true })
   })
 })
+
+import { QueryClient } from '@tanstack/vue-query'
+
+it('hides the real query cache after denial and throughout a pending authorized retry', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  try {
+    const previous = fresh()
+    previous.sources.push({ events: [{ id: 'cached private log' }], complete: true })
+    const queryKey = ['journey authorization regression']
+    await client.fetchQuery({ queryKey, queryFn: async () => previous })
+    const refusal = { statusCode: 403 }
+    await expect(client.fetchQuery({ queryKey, queryFn: async () => { throw refusal } })).rejects.toBe(refusal)
+    const failed = client.getQueryState<typeof previous>(queryKey)!
+    expect(failed.data).toBe(previous)
+    expect(journeySnapshotCurrent(failed.data, 7, 'read', failed.error)).toBeUndefined()
+    let finish!: (snapshot: typeof previous) => void
+    const retry = client.fetchQuery({ queryKey, queryFn: () => new Promise<typeof previous>(resolve => { finish = resolve }) })
+    const pending = client.getQueryState<typeof previous>(queryKey)!
+    expect(journeySnapshotCurrent(pending.data, 7, 'read', pending.error)).toBeUndefined()
+    finish(fresh())
+    await retry
+    const recovered = client.getQueryState<typeof previous>(queryKey)!
+    expect(journeySnapshotCurrent(recovered.data, 7, 'read', recovered.error)).toBe(recovered.data)
+  } finally { client.clear() }
+})
