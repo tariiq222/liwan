@@ -2,7 +2,7 @@
 import type { AttentionItem } from '@liwan/commercial-contracts'
 import { attentionMessage, attentionPresentation } from '@/utils/vendorAttention'
 const props = defineProps<{ items: readonly AttentionItem[], now: Date }>()
-const { t, te } = useI18n()
+const { t, te } = useI18n(); const { can } = useVendorContext()
 const NuxtLink = resolveComponent('NuxtLink')
 const duration = (days: number) => t('vendor.today.duration', { count: days }, days)
 function sentence(item: AttentionItem) {
@@ -11,7 +11,7 @@ function sentence(item: AttentionItem) {
   const operation = m.operation ? (detailKey ? t(detailKey) : m.operation) : ''
   return t(`vendor.today.kinds.${m.key}`, { duration: m.days === null ? '' : duration(m.days), operation })
 }
-const rows = computed(() => props.items.map((item, index) => ({ item, index, view: attentionPresentation(item) })))
+const rows = computed(() => props.items.map((item, index) => ({ item, index, view: attentionPresentation(item, can('vendor.audit.read')) })))
 </script>
 <template>
   <ul class="divide-y divide-default rounded-card ring ring-default" data-slot="attention-list">

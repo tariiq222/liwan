@@ -11,6 +11,7 @@ CORE_AGENT = 'core'
 AI_SERVICE_FEATURE = 'ai.enabled'
 AGENT_TEXT = ('owner', 'feature_key', 'name_ar', 'name_en', 'description_ar', 'description_en', 'instructions_ar', 'instructions_en')
 FIELD_NAME = re.compile(r'^[a-z_][a-z0-9_]*$')
+CAPABILITY_KEY = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
 # The page names the assistant's run context carries: a rail module id or a record scope kind (``project``).
 PAGE = re.compile(r'^[a-z][a-z_-]{0,39}$')
 
@@ -56,6 +57,9 @@ class LiwanAiAgentRegistry(models.AbstractModel):
         sensitive = item.get('sensitive_fields', ())
         if not isinstance(sensitive, (list, tuple)) or not all(isinstance(name, str) and FIELD_NAME.match(name) for name in sensitive):
             self._liwan_ai_error(key, 'sensitive_fields must be field names')
+        blocked = item.get('sensitive_capabilities', ())
+        if not isinstance(blocked, (list, tuple)) or not all(isinstance(entry, str) and CAPABILITY_KEY.match(entry) for entry in blocked):
+            self._liwan_ai_error(key, 'sensitive_capabilities must be capability keys or prefixes')
 
     @api.model
     def _liwan_ai_agent_map(self):

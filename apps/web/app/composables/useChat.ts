@@ -31,6 +31,7 @@ import {
 
 export const chatKeys = {
   root: (userId?: number) => chatCacheScope(userId),
+  summaries: ['chat', 'conversations'] as const,
   list: (userId: number | undefined, route: ChatListRoute) => [...chatCacheScope(userId), 'list', chatListQuery(route)] as const,
   detail: (userId: number | undefined, id: number) => [...chatCacheScope(userId), 'detail', id] as const,
   messages: (userId: number | undefined, id: number, cursor?: { before?: number; after?: number; q?: string }) => [...chatCacheScope(userId), 'messages', id, cursor ?? {}] as const,
@@ -200,7 +201,10 @@ export function useChatRecipients(q: MaybeRefOrGetter<string>, offset: MaybeRefO
 }
 
 function invalidateChatConversation(qc: ReturnType<typeof useQueryClient>, userId: number | undefined, id: number) {
-  return qc.invalidateQueries({ queryKey: chatKeys.root(userId), predicate: q => q.queryKey[2] === 'list' || q.queryKey[3] === id }, { cancelRefetch: false })
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: chatKeys.root(userId), predicate: q => q.queryKey[2] === 'list' || q.queryKey[3] === id }, { cancelRefetch: false }),
+    qc.invalidateQueries({ queryKey: chatKeys.summaries }, { cancelRefetch: false }),
+  ])
 }
 
 export function useCreateConversation() {
@@ -214,7 +218,10 @@ export function useCreateConversation() {
       body,
       schema: ChatConversationSchema,
     }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [...chatKeys.root(userId.value), 'list'] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: [...chatKeys.root(userId.value), 'list'] }),
+      qc.invalidateQueries({ queryKey: chatKeys.summaries }),
+    ]),
   })
 }
 
@@ -254,6 +261,7 @@ export function useMarkChatRead(id: MaybeRefOrGetter<number>) {
       if (owner !== identity()) return
       qc.setQueryData(chatKeys.detail(userId.value, detail.id), detail)
       void qc.invalidateQueries({ queryKey: [...chatKeys.root(userId.value), 'list'] }, { cancelRefetch: false })
+      void qc.invalidateQueries({ queryKey: chatKeys.summaries }, { cancelRefetch: false })
     },
   })
   const capture = (messageId: number): CapturedRead => ({ conversationId: toValue(id), messageId, owner: identity() })

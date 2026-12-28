@@ -1,16 +1,12 @@
 <script setup lang="ts">
+import { defineAsyncComponent, type Component } from 'vue'
+import SharedErrorState from '@liwan/ui/app/components/shared/feedback/ErrorState.vue'
 import { SETUP_STEP_KEYS, type SetupOutcome, type SetupStepKey } from '@liwan/contracts'
-import SetupAccessStep from '@/components/setup/SetupAccessStep.vue'
-import SetupAppsStep from '@/components/setup/SetupAppsStep.vue'
-import SetupCapacityStep from '@/components/setup/SetupCapacityStep.vue'
-import SetupChannelsStep from '@/components/setup/SetupChannelsStep.vue'
-import SetupCompanyStep from '@/components/setup/SetupCompanyStep.vue'
 import SetupCompleteView from '@/components/setup/SetupCompleteView.vue'
-import SetupContactsStep from '@/components/setup/SetupContactsStep.vue'
-import SetupTeamStep from '@/components/setup/SetupTeamStep.vue'
 import SetupWelcomeView from '@/components/setup/SetupWelcomeView.vue'
 import {
   canUseSetup,
+  firstOpenStep,
   handledSteps,
   SETUP_STEP_COUNT,
   SETUP_STEP_ICONS,
@@ -19,6 +15,35 @@ import {
 } from '@/composables/setup/setupSteps'
 import { useChangeSetupProgress, useSetupProgress } from '@/composables/setup/useSetupProgress'
 import { isSetupSaas, useSetupWizard } from '@/composables/setup/useSetupWizard'
+
+// Share warm-up and render requests; keep failures local to the affected step.
+function deferredStep<T extends Component>(loader: () => Promise<{ default: T }>) {
+  let pending: Promise<{ default: T }> | undefined
+  const failed = ref(false)
+  const load = () => pending ??= loader().catch((error: unknown) => {
+    pending = undefined
+    failed.value = true
+    throw error
+  })
+  return { component: defineAsyncComponent({ loader: load, errorComponent: SharedErrorState }), load, failed }
+}
+
+const stepBodies = {
+  company: deferredStep(() => import('@/components/setup/SetupCompanyStep.vue')),
+  apps: deferredStep(() => import('@/components/setup/SetupAppsStep.vue')),
+  capacity: deferredStep(() => import('@/components/setup/SetupCapacityStep.vue')),
+  access: deferredStep(() => import('@/components/setup/SetupAccessStep.vue')),
+  team: deferredStep(() => import('@/components/setup/SetupTeamStep.vue')),
+  channels: deferredStep(() => import('@/components/setup/SetupChannelsStep.vue')),
+  contacts: deferredStep(() => import('@/components/setup/SetupContactsStep.vue')),
+}
+const SetupCompanyStep = stepBodies.company.component
+const SetupAppsStep = stepBodies.apps.component
+const SetupCapacityStep = stepBodies.capacity.component
+const SetupAccessStep = stepBodies.access.component
+const SetupTeamStep = stepBodies.team.component
+const SetupChannelsStep = stepBodies.channels.component
+const SetupContactsStep = stepBodies.contacts.component
 
 // First-entry welcome screen + interactive 7-step setup wizard modal (DESIGN.md §5).
 // Mounted once in layouts/default.vue; opened automatically on first entry for fresh root-company admins,
@@ -44,6 +69,8 @@ const {
   maybeAutoOpen,
 } = useSetupWizard()
 
+const activeStepLoadFailed = computed(() => stepBodies[activeStep.value].failed.value)
+
 const isSaas = computed(() => me.value !== null && isSetupSaas(me.value.commercial?.mode))
 const companyName = computed(() => me.value?.company?.name ?? branding.value?.name ?? '')
 const doneCount = computed(() => (progress.value ? handledSteps(progress.value) : 0))
@@ -62,6 +89,16 @@ watch(
   { immediate: true },
 )
 
+// Welcome remains immediate; warm only the next body, without mounting its forms or queries.
+watch([hydrated, allowed, open, progress, view, activeStep], () => {
+  if (!hydrated.value || !allowed.value || !open.value || !setupIsOpen(progress.value) || view.value === 'complete') return
+  const step = view.value === 'welcome' ? firstOpenStep(progress.value) : activeStep.value
+  if (!step) return
+  void stepBodies[step].load().catch((error: unknown) => {
+    console.error(`[setup] Could not preload ${step} step`, error)
+  })
+}, { immediate: true })
+
 watch(() => route.fullPath, () => {
   if (open.value) handleClose()
 })
@@ -73,6 +110,10 @@ watch(open, (isOpen) => {
 watch(view, () => {
   change.reset?.()
 })
+
+function retryStepLoad() {
+  stepBodies[activeStep.value].failed.value = false
+}
 
 function selectStep(step: SetupStepKey) {
   if (change.isPending.value) return
@@ -237,8 +278,13 @@ const modalTitle = computed(() => {
                 data-testid="setup-modal-error"
               />
 
+              <SharedErrorState
+                v-if="activeStepLoadFailed"
+                data-testid="setup-step-load-error"
+                @retry="retryStepLoad"
+              />
               <SetupCompanyStep
-                v-if="activeStep === 'company'"
+                v-else-if="activeStep === 'company'"
                 :busy="change.isPending.value"
                 @done="markAndAdvance('company', 'done')"
                 @skip="markAndAdvance('company', 'skipped')"

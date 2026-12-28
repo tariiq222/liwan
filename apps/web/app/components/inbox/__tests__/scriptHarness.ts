@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
 
@@ -30,4 +31,17 @@ export function mountScript(file: URL, bindings: Record<string, unknown>, props:
   const scope = Vue.effectScope()
   const state = Vue.proxyRefs(scope.run(() => component.setup(reactiveProps, { expose: () => {}, emit })))
   return { state, props: reactiveProps, emitted, stop: () => scope.stop() }
+}
+
+/** The component's template drawn from that script state: every child component is a tag that keeps its attributes and slot. */
+export async function renderTemplate(file: URL, state: Record<string, unknown>, props: Record<string, unknown>): Promise<string> {
+  const filename = file.pathname
+  const template = parse(readFileSync(filename, 'utf8'), { filename }).descriptor.template!.content
+  const compiled = compileTemplate({ source: template, filename, id: filename, compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } })
+  const code = ts.transpileModule(compiled.code, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
+  const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...state, props }), render: new Function('Vue', code)(Vue) }))
+  for (const name of new Set([...template.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) {
+    app.component(name, Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(name, attrs, slots.default?.()) }))
+  }
+  return renderToString(app)
 }

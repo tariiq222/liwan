@@ -1,6 +1,7 @@
 import {
   IntegrationCallStateSchema,
   type IntegrationCallState,
+  type IntegrationCall,
   type IntegrationCallStateView,
 } from '@liwan/contracts'
 
@@ -21,4 +22,13 @@ export function callIsFinal(call: Pick<IntegrationCallStateView, 'state'>): bool
 export function callDuration(seconds: number | null): string | null {
   if (seconds === null) return null
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/** Stored `to` is the first dialed leg: the agent for a bridge, the recipient for a spoken call. */
+export function callRecipient(call: Pick<IntegrationCall, 'mode' | 'to' | 'bridge_to'>): string {
+  return call.mode === 'bridge' ? call.bridge_to ?? call.to : call.to
+}
+
+export function callAgent(call: Pick<IntegrationCall, 'mode' | 'to'>): string | null {
+  return call.mode === 'bridge' ? call.to : null
 }

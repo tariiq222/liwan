@@ -5,12 +5,13 @@ import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { subscriptionDisplayState } from '@liwan/commercial-contracts'
+import { BRANCH_NAME_MAX_LENGTH, branchNameSchema, subscriptionDisplayState } from '@liwan/commercial-contracts'
 import * as commercial from '@liwan/commercial-ui/app/utils/commercial'
 import { entitledFeaturePrefixes } from '@liwan/commercial-ui/app/utils/entitlementApps'
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { safeListReturnTo } from '../../composables/useRouteListFilters'
 import * as cardPayment from '../../utils/cardPayment'
 import * as customerCapabilities from '../../utils/customerCapabilities'
 import { queryText } from '../../utils/routeQuery'
@@ -45,6 +46,7 @@ async function mountPage(file: string, session: Session, view: Record<string, un
   const writes = Object.fromEntries(['quote', 'accept', 'branchQuote', 'cancelOrder', 'startCardPayment', 'cancelSubscription', 'resumeSubscription', 'setAutoRenew', 'removeCard', 'convertTrial', 'retryTrialEnd', 'claimBankTransfer', 'requestDeletion', 'confirmDeletion', 'withdrawDeletion'].map(name => [name, vi.fn()]))
   const api = {
     ...writes, done: vi.fn(), preview: vi.fn(async () => null),
+    paymentMethods: vi.fn(async () => ({ items: [], total: 0 })), deletion: vi.fn(async () => ({ deletion: null })),
     subscription: vi.fn(async () => { if (!view) throw Object.assign(new Error('none'), { statusCode: 404 }); return view }),
     catalog: vi.fn(async () => ({ plans: [{ id: 'p', name: 'Plan', prices: [] }], bundles: [] })), usage: vi.fn(async () => null),
     branches: vi.fn(async () => ({ items: [] })), trialEndPreview: vi.fn(async () => null),
@@ -52,7 +54,7 @@ async function mountPage(file: string, session: Session, view: Record<string, un
   }
   const caps = customerCapabilities.sessionCustomerCapabilities(session) as string[]
   const bindings = {
-    ...commercial, ...cardPayment, ...subscriptionUtils, subscriptionDisplayState, entitledFeaturePrefixes, humanizeId, queryText, invoiceLinesView, formatDate: (value: string) => `date:${value}`,
+    ...commercial, ...cardPayment, ...subscriptionUtils, BRANCH_NAME_MAX_LENGTH, branchNameSchema, subscriptionDisplayState, entitledFeaturePrefixes, humanizeId, queryText, safeListReturnTo, invoiceLinesView, formatDate: (value: string) => `date:${value}`,
     _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onMounted: () => {}, onBeforeUnmount: () => {}, definePageMeta: () => {}, navigateTo: vi.fn(),
     useI18n: () => ({ t: (key: string) => key, te: () => false, locale: Vue.ref('en') }), useToast: () => ({ add: vi.fn() }), useHydrated: () => Vue.ref(true),

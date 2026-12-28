@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from psycopg2 import IntegrityError
 
-from odoo.tests import tagged
+from odoo import Command
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanSubscriptionsCase
@@ -73,6 +74,33 @@ class TestSubscriptionCreate(LiwanSubscriptionsCase):
         self.refused(lambda: self.make(admin_login='two words'), 422, 'invalid', field='admin_login')
         self.refused(lambda: self.make(admin_login='not@@mail'), 422, 'invalid', field='admin_login')
         self.refused(lambda: self.make(admin_name='  '), 422, 'invalid', field='admin_name')
+
+    def test_the_seller_defaults_to_the_customers_responsible_employee_when_eligible(self):
+        eligible = self.new_party()
+        eligible.write({'user_id': self.reader.id})
+        self.assertEqual(self.make(party=eligible).user_id, self.reader)
+
+        ineligible = self.new_party()
+        ineligible.write({'user_id': self.outsider.id})
+        self.assertEqual(self.make(party=ineligible).user_id, self.manager)
+
+        other_company = self.env['res.company'].create({'name': 'Other seller default company'})
+        foreign = new_test_user(
+            self.env, login='subscriptions_default_foreign', name='Foreign default seller', groups='liwan_core.group_employee',
+            company_id=other_company.id, company_ids=[Command.set([other_company.id])],
+        )
+        foreign_party = self.new_party()
+        foreign_party.write({'user_id': foreign.id})
+        self.assertEqual(self.make(party=foreign_party).user_id, self.manager)
+
+        unassigned = self.new_party()
+        self.assertFalse(unassigned.user_id)
+        self.assertEqual(self.make(party=unassigned).user_id, self.manager)
+
+        override = self.new_party()
+        override.write({'user_id': self.reader.id})
+        self.refused(lambda: self.make(party=override, user_id=self.outsider.id), 422, 'invalid', field='user_id')
+        self.assertEqual(self.make(party=override, user_id=self.manage_only.id).user_id, self.manage_only)
 
 
 @tagged('post_install', '-at_install', 'liwan')

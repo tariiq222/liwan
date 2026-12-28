@@ -11,6 +11,7 @@ const route = useRoute()
 const sourcePaths = useRecordListPaths(MEETING_LIST_PATHS)
 const { t } = useI18n()
 const hydrated = useHydrated()
+const canPickProject = useRecordPickerAvailable('project')
 const meetingId = computed(() => Number(route.params.id))
 const resolutionId = computed(() => Number(route.params.resolutionId))
 const query = useMeeting(meetingId)
@@ -44,6 +45,7 @@ const deadline = ref('')
 const deadlineField = computed({ get: () => deadline.value || null, set: value => { deadline.value = value || '' } })
 const executionPeriod = ref('')
 const projectId = ref<number | undefined>(undefined)
+const initialProjectId = ref<number | undefined>(undefined)
 const priority = ref<'0' | '1' | '2' | '3'>('0')
 const result = ref('')
 const loaded = ref(false)
@@ -60,6 +62,7 @@ function seedResolution(item: typeof resolution.value) {
   deadline.value = item.deadline ?? ''
   executionPeriod.value = item.execution_period ?? ''
   projectId.value = item.project?.id
+  initialProjectId.value = projectId.value
   priority.value = item.priority
   result.value = item.result
   baseline.value = snapshot()
@@ -85,7 +88,7 @@ async function save() {
     if (responsibleId.value) body.responsible_id = Number(responsibleId.value)
     body.deadline = deadline.value || null
     body.execution_period = executionPeriod.value.trim()
-    body.project_id = projectId.value ?? null
+    if (projectId.value !== initialProjectId.value) body.project_id = projectId.value ?? null
     body.priority = priority.value
   }
   if (canEditResult.value) body.result = result.value
@@ -129,7 +132,7 @@ async function save() {
             <UFormField :label="t('meetingMinutesForm.executionPeriod')" name="executionPeriod">
               <UInput id="resolution-period" v-model="executionPeriod" maxlength="500" class="w-full" :disabled="!hydrated || isPending" :placeholder="t('meetingMinutesForm.executionPeriodPlaceholder')" />
             </UFormField>
-            <UFormField class="liwan-span-full" :label="t('meetingMinutesForm.project')" name="project">
+            <UFormField v-if="canPickProject" class="liwan-span-full" :label="t('meetingMinutesForm.project')" name="project">
               <MeetingProjectFilter id="resolution-project" hide-label :model-value="projectId" :disabled="!hydrated || isPending" @update:model-value="projectId = $event" />
             </UFormField>
             <UFormField :label="t('meetingsUi.priority')" name="priority">

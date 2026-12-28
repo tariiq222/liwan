@@ -4,7 +4,7 @@ import { SourceError, type SourceClient } from '../client.js'
 import { snapshotOf } from './support.js'
 
 /** A subscription row as the snapshot store leaves it, bound to the tenant when one is given. */
-export async function seedSubscription(pool: Pool, input: { id: number; tenantId?: string; status?: 'founding' | 'active' | 'suspended' | 'ended'; lines?: { product_code: string; quantity: number; free_until: string | null }[]; deliveryState?: 'pending' | 'delivered' | 'failed' }): Promise<void> {
+export async function seedSubscription(pool: Pool, input: { id: number; tenantId?: string; status?: 'founding' | 'active' | 'suspended' | 'ended'; lines?: { product_code: string; quantity: number; free_until: string | null; options?: string[] }[]; deliveryState?: 'pending' | 'delivered' | 'failed' }): Promise<void> {
   const snapshot = snapshotOf({ id: input.id, status: input.status ?? 'active', delivery_state: input.deliveryState ?? 'pending', ...(input.lines ? { lines: input.lines } : {}) })
   await pool.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,control_tenant_id,bound_at)
     VALUES($1,$2,$3::jsonb,'event',$4,CASE WHEN $4::uuid IS NULL THEN NULL ELSE now() END)`, [input.id, snapshot.revision, JSON.stringify(snapshot), input.tenantId ?? null])

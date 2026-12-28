@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from lxml import etree
 
+from .common import zatca_test_documents
 from .test_finance_zatca import secret_keys
 from .write_common import PASSWORD, LiwanFinanceWriteCase
 
@@ -147,7 +148,8 @@ class LiwanZatcaCase(LiwanFinanceWriteCase):
     """Company A with a complete Saudi identity and ZATCA sales journal, plus a B2B and a B2C buyer.
 
     The shared fixture sells through journals without the ZATCA format; this class links it back and
-    leaves the sales journal not onboarded: each test onboards it (or not) through the routes.
+    leaves the sales journal not onboarded: each test onboards it (or not) through the routes. The gateway is the
+    sandbox, so the class allows test documents, as the operator of a test installation does.
     """
 
     SECRET_PARTS = (FAKE_SECRET, 'BEGIN', 'binarySecurityToken')
@@ -155,6 +157,7 @@ class LiwanZatcaCase(LiwanFinanceWriteCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        cls.enterClassContext(zatca_test_documents())
         saudi_arabia = cls.env.ref('base.sa')
         state = cls.env['res.country.state'].search([('country_id', '=', saudi_arabia.id)], limit=1)
         cls.company.write({

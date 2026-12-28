@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import {
   HrGosiRateListSchema,
@@ -41,12 +41,12 @@ export async function deleteHrGosiRate($api: Api, qc: QueryClient, { id, revisio
   void qc.invalidateQueries({ queryKey: hrPayrollKeys.gosiRates })
 }
 
-export function useHrPayrollSettings() {
+export function useHrPayrollSettings(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { can } = useAccess()
   return useQuery({
     queryKey: hrPayrollKeys.settings,
-    enabled: computed(() => can('hr.payroll.read')),
+    enabled: computed(() => toValue(enabled) && can('hr.payroll.read')),
     queryFn: () => $api(SETTINGS_PATH, { schema: HrPayrollSettingsSchema }),
   })
 }
@@ -57,12 +57,12 @@ export function usePatchHrPayrollSettings() {
   return useMutation({ mutationFn: (body: HrPayrollSettingsPatch) => patchHrPayrollSettings($api, qc, body) })
 }
 
-export function useHrGosiRates() {
+export function useHrGosiRates(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { can } = useAccess()
   return useQuery({
     queryKey: hrPayrollKeys.gosiRates,
-    enabled: computed(() => can('hr.payroll.read')),
+    enabled: computed(() => toValue(enabled) && can('hr.payroll.read')),
     queryFn: () => $api(RATES_PATH, { schema: HrGosiRateListSchema }),
   })
 }
@@ -80,12 +80,12 @@ export function useDeleteHrGosiRate() {
 }
 
 /** The payroll structures of the company, for the settings picker (a short list). */
-export function useHrPayrollStructures() {
+export function useHrPayrollStructures(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { can } = useAccess()
   return useQuery({
     queryKey: hrPayrollKeys.structures,
-    enabled: computed(() => can('hr.payroll.read')),
+    enabled: computed(() => toValue(enabled) && can('hr.payroll.read')),
     queryFn: () => $api('/api/v1/hr/payroll/structures', { schema: HrPayrollStructureListSchema }),
   })
 }

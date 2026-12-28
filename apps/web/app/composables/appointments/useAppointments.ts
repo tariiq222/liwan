@@ -19,11 +19,19 @@ export const appointmentKeys = {
 export function useAppointmentBookings(query: MaybeRefOrGetter<Partial<AppointmentBookingListQuery>>, enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { me } = useMe()
+  const filters = computed(() => {
+    const value = { ...toValue(query) }
+    if (value.state === 'pending') {
+      delete value.from
+      delete value.to
+    }
+    return value
+  })
   return useQuery({
-    queryKey: computed(() => appointmentKeys.bookings(me.value?.company?.id, toValue(query))),
+    queryKey: computed(() => appointmentKeys.bookings(me.value?.company?.id, filters.value)),
     enabled: computed(() => toValue(enabled) && !!me.value),
     placeholderData: keepPreviousData,
-    queryFn: () => $api('/api/v1/appointments/bookings', { query: toValue(query) as Record<string, unknown>, schema: AppointmentBookingListSchema }),
+    queryFn: () => $api('/api/v1/appointments/bookings', { query: filters.value as Record<string, unknown>, schema: AppointmentBookingListSchema }),
   })
 }
 

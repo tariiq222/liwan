@@ -3,6 +3,8 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { customerRoute, forwardCustomerRequest, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
 import { deriveCustomerCapabilities } from '../../../app/utils/customerCapabilities'
 
+// These events are bare objects, so the session's admission is answered here; the apiSessionAdmission suites run the real one on this route.
+vi.mock('../apiSessionAdmission', () => ({ requireRequestSession: vi.fn(async () => undefined) }))
 vi.mock('../tenantRequest', async (orig) => ({ ...(await orig<typeof import('../tenantRequest')>()), tenantRequest: vi.fn(() => undefined) }))
 vi.mock('../tenantTransport', async original => ({
   ...(await original<typeof import('../tenantTransport')>()), boundedTenantBody: vi.fn(), withTenantBody: async (_event: unknown, _scope: unknown, run: () => unknown) => run(),

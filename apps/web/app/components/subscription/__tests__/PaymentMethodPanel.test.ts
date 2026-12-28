@@ -33,6 +33,14 @@ describe('PaymentMethodPanel', () => {
   it('says renewals are paid manually when auto-renew is off', async () => {
     expect(await render({ card: saved, autoRenew: false, now: before })).toContain(messages['subscription.paymentMethod.paidManually'])
   })
+  it('speaks of renewals only for the default active card', async () => {
+    expect(await render({ card: saved, autoRenew: false, now: before })).toContain('data-slot="renewal-hint"')
+    for (const other of [{ ...saved, status: 'inactive' }, { ...saved, is_default: false }]) {
+      const html = await render({ card: other, autoRenew: false, now: before })
+      expect(html).toContain('data-slot="saved-card"')
+      expect(html).not.toContain('data-slot="renewal-hint"')
+    }
+  })
   it('never prints the card id, and reads inactive and expired cards as such with a reason', async () => {
     const inactive = await render({ card: { ...saved, status: 'inactive' }, autoRenew: false, now: before })
     expect(inactive).toContain('data-state="inactive"')
@@ -61,7 +69,7 @@ describe('PaymentMethodPanel', () => {
     const failed = await withStubs({ card: saved, autoRenew: true, now: before, canManage: true, removeFailure: 'not_removed' })
     expect(failed).toContain('data-testid="remove-card-failed"')
     expect(failed).toContain(messages['subscription.paymentMethod.remove.not_removed'])
-    expect(messages['subscription.paymentMethod.remove.not_removed']).toContain('NOT removed')
+    expect(messages['subscription.paymentMethod.remove.not_removed']).toContain('was not removed')
     expect(messages['subscription.paymentMethod.remove.descriptionAutoRenew']).toContain('automatic renewal stops')
   })
   it('without a card, says none is saved and that paying an invoice by card offers to save one', async () => {

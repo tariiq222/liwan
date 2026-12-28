@@ -24,6 +24,7 @@
       "deposit_has_bounced_cheques": "This deposit batch contains a bounced cheque and cannot return to draft.",
       "deposit_already_cleared": "This deposit batch is already matched at the bank.",
       "empty_deposit": "Add at least one cheque before validating the deposit.",
+      "parent_journal": "Linked to a journal of the parent company. Ask the finance staff of the parent company.",
       "purchase_nature_required": "Choose the purchase supply nature (imported goods, imported services or customs VAT) on cross-border vendor lines before posting.",
       "import_tax_mismatch": "A line tax conflicts with the required Saudi import VAT treatment or vendor country. Review and update the draft before posting.",
       "tax_setup_missing": "A required Saudi import VAT tax or a tax used on this draft is missing or archived. Review Taxes and update the draft.",
@@ -39,7 +40,10 @@
       "withholding_duplicate": "A line carries more than one withholding tax. Keep one.",
       "withholding_mixed": "A line carries both a deducted and a company-borne withholding tax. Keep one.",
       "withholding_tax_invalid": "The selected tax is not a valid withholding tax of this company. Choose one of the offered categories.",
-      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents."
+      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents.",
+      "customer_email_missing": "The customer has no deliverable email address.",
+      "zatca_pending": "ZATCA has not accepted the document yet.",
+      "mail_waiting": "The previous email of this document has not left yet."
     },
     "nav": {
       "overview": "Overview",
@@ -287,12 +291,16 @@
       "no": "No",
       "stepsTitle": "Setup steps",
       "stepsEmpty": "No steps",
+      "warnings": {
+        "zatca_test_documents_allowed": "Test documents are allowed on this system: a link to a test environment counts, and ZATCA never receives what it issues as real invoices."
+      },
       "steps": {
         "vat_15_tax_missing": "15% VAT tax",
         "company_vat_missing": "Company tax number",
         "company_registry_missing": "Company commercial registration",
         "company_address_incomplete": "Company address",
-        "zatca_not_onboarded": "ZATCA onboarding"
+        "zatca_not_onboarded": "ZATCA onboarding",
+        "zatca_test_environment": "ZATCA link in production (the present link to a test environment does not count)"
       },
       "company": {
         "title": "Company tax identity",
@@ -389,6 +397,7 @@
         "states": {
           "not_started": "Not started",
           "compliance_checked": "Compliance checked",
+          "test_link": "Linked to a test environment only",
           "onboarded": "Onboarded"
         }
       }

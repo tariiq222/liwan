@@ -16,7 +16,7 @@ describe('finance bell rows', () => {
   it('shows the ZATCA threshold sentence and opens the ZATCA settings tab', () => {
     expect(financeBellTitle(row)).toBe(row.body)
     expect(financeBellTitle({ title: 'Sales' })).toBe('Sales')
-    expect(financeBellHref()).toBe('/settings/apps/finance?tab=zatca#zatca')
+    expect(financeBellHref()).toBe('/settings/apps/finance?tab=compliance#zatca')
   })
 
   it('matches the recurring_held contract and routes each document kind to its record page', () => {

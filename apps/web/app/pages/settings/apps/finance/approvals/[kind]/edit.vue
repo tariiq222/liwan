@@ -16,7 +16,7 @@ import {
 const route = useRoute()
 const { t } = useI18n()
 const { me } = useMe()
-const backTo = '/settings/apps/finance?tab=sections#approvals'
+const backTo = '/settings/apps/finance?tab=compliance#approvals'
 
 const parsedKind = computed<FinancePostingKind | null>(() => {
   const result = FinancePostingKindSchema.safeParse(route.params.kind)

@@ -297,7 +297,13 @@
       "title": "Merge duplicates",
       "hint": "Search another ticket and tick it to merge it into this one; its attachments move and it closes as a duplicate.",
       "search": "Search by number or subject",
-      "submit": "Merge {count} tickets",
+      "selected": "Tickets chosen to merge",
+      "remove": "Remove ticket {number}",
+      "submit": "Merge 1 ticket | Merge {count} tickets",
+      "confirmTitle": "Merge and close 1 ticket? | Merge and close {count} tickets?",
+      "confirmBody": "These tickets will be closed as duplicates and their attachments moved here: {tickets}",
+      "confirmAction": "Merge and close duplicates",
+      "searchFailed": "Could not search tickets.",
       "failed": "The merge could not be completed."
     },
     "reports": {

@@ -7,7 +7,7 @@ import ts from 'typescript'
 import { computed, nextTick, ref, watch } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 
-function page(flags: { can_edit_decision: boolean; can_update_execution: boolean }, listOrigin?: string) {
+function page(flags: { can_edit_decision: boolean; can_update_execution: boolean; project?: { id: number; name: string } | null }, listOrigin?: string) {
   const source = readFileSync(resolve('app/pages/meetings/[id]/resolutions/[resolutionId]/edit.vue'), 'utf8')
   const resolution = {
     id: 9,
@@ -29,7 +29,7 @@ function page(flags: { can_edit_decision: boolean; can_update_execution: boolean
     attendees: [{ id: 11, name: 'Amina' }],
     resolutions: [resolution],
   })
-  const mutateAsync = vi.fn(async () => resolution)
+  const mutateAsync = vi.fn(async (_input: { meetingId: number; resolutionId: number; body: Record<string, unknown> }) => resolution)
   const navigateTo = vi.fn(async () => {})
   const route = { params: { id: '7', resolutionId: '9' }, query: listOrigin ? { listOrigin } : { returnTo: '/meetings?state=confirmed' }, hash: listOrigin ? '#resolutions' : '' }
   const scope = { useMeetingFormFeedback, ...recordNavigation,
@@ -40,6 +40,7 @@ function page(flags: { can_edit_decision: boolean; can_update_execution: boolean
     useRoute: () => route,
     useI18n: () => ({ t: (key: string) => key }),
     useHydrated: () => ref(true),
+    useRecordPickerAvailable: () => computed(() => true),
     useSsrQuerySeed: () => {}, // Client workflow harness; real SSR is covered separately.
     useMeeting: () => ({ data: meeting, isLoading: ref(false), error: ref(null), refetch: vi.fn() }),
     usePatchResolution: () => ({ mutateAsync, isPending: ref(false), error: ref(null) }),
@@ -50,7 +51,7 @@ function page(flags: { can_edit_decision: boolean; can_update_execution: boolean
   const js = ts.transpileModule(script, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText
-  const exposed = '{ canEditDecision, canEditResult, canSave, knownPeople, name, responsibleId, deadline, priority, result, save }'
+  const exposed = '{ canEditDecision, canEditResult, canSave, knownPeople, name, responsibleId, deadline, projectId, priority, result, save }'
   return {
     ...new Function(...Object.keys(scope), `${js}; return ${exposed}`)(...Object.values(scope)),
     meeting,
@@ -88,12 +89,29 @@ describe('meeting resolution edit workflow', () => {
         responsible_id: 4,
         deadline: '2026-09-12',
         execution_period: '',
-        project_id: null,
         priority: '3',
         result: '<p>Venue confirmed.</p>',
       },
     })
     expect(edit.navigateTo).toHaveBeenCalledWith('/meetings/7')
+  })
+
+  it('preserves a hidden project link when only other decision fields change', async () => {
+    const edit = page({ can_edit_decision: true, can_update_execution: true, project: null })
+    edit.name.value = 'Renamed recommendation'
+    await edit.save()
+    expect(edit.mutateAsync.mock.calls[0]?.[0].body).not.toHaveProperty('project_id')
+  })
+
+  it('sends an explicit project selection or removal', async () => {
+    const selected = page({ can_edit_decision: true, can_update_execution: true, project: null })
+    selected.projectId.value = 13
+    await selected.save()
+    expect(selected.mutateAsync.mock.calls[0]?.[0].body.project_id).toBe(13)
+    const cleared = page({ can_edit_decision: true, can_update_execution: true, project: { id: 4, name: 'Visible project' } })
+    cleared.projectId.value = undefined
+    await cleared.save()
+    expect(cleared.mutateAsync.mock.calls[0]?.[0].body.project_id).toBeNull()
   })
 
   it('saves only the execution result for an assignee', async () => {

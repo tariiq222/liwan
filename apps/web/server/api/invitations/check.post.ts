@@ -1,5 +1,5 @@
 import { assertPublicMutationOrigin, pickCheckBody } from '../../utils/invitation-accept'
-import { customerControlBase, invitationClientHeaders } from '../../utils/customer-commercial'
+import { customerControlBase, invitationAcceptHeaders } from '../../utils/customer-commercial'
 import { boundedTenantBody, withTenantBody } from '../../utils/tenantTransport'
 
 // Public, read-only pre-check for the invitation page. Answers {usable} and nothing else: an unknown,
@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
   try {
     const target = new URL('/v1/invitations/check', base)
     const response = await $fetch<{ usable?: unknown }>(target.toString(), {
-      method: 'POST', body: JSON.stringify(body), headers: { ...invitationClientHeaders(event, config, target), 'content-type': 'application/json', accept: 'application/json' },
+      method: 'POST', body: JSON.stringify(body), headers: { ...invitationAcceptHeaders(event, config, target), 'content-type': 'application/json', accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(10000),
     })
     return { usable: response?.usable === true }

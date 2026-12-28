@@ -1,7 +1,9 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import * as kpiTile from '@liwan/ui/app/utils/kpiTile'
+import * as kpiShares from '../kpiShares'
 
 const file = resolve(import.meta.dirname, '../TaskKpiStrip.vue')
 const projectFile = resolve(import.meta.dirname, '../../projects/ProjectKpiStrip.vue')
@@ -37,5 +39,45 @@ describe('KPI strips', () => {
     const html = await render(file, { '@/composables/useTasks': { useTaskSummary: () => ({ data: Vue.ref(undefined), isError: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }) } }, {})
     expect(html).toContain('data-loading="true"')
     expect(html).not.toContain('task-kpi-error')
+  })
+
+  it.each([
+    [{}, true],
+    [{ state: ['in_progress'] }, false],
+    [{ deadline: 'overdue' }, false],
+  ])('reserves the selected task figure layout while its summary is pending (%j)', async (params, progress) => {
+    const globals = { useKpiVisibility: () => ({ shown: Vue.ref(true) }), useRoute: () => ({ path: '/tasks' }) }
+    const data = Vue.ref<{ total: number; open: number; overdue: number; done: number }>()
+    const options = {
+      globals,
+      modules: {
+        './kpiShares': kpiShares,
+        '@/composables/useTasks': { useTaskSummary: () => ({ data, isError: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }) },
+      },
+      stubs: {
+        SharedKpiStrip: loadShared('KpiStrip', { globals, modules: { '../../../utils/kpiTile': kpiTile } }),
+        SharedMetricTile: loadShared('MetricTile'),
+        SharedErrorState: errorStub(() => {}),
+        SharedProgress: loadShared('Progress'),
+        UProgress: Vue.defineComponent({ props: ['modelValue'], setup: props => () => Vue.h('div', { role: 'progressbar', 'aria-valuenow': props.modelValue }) }),
+      },
+    }
+    const html = await renderShared(file, { params }, {}, options)
+    expect((html.match(/data-testid="metric-tile-skeleton"/g) ?? [])).toHaveLength(4)
+    expect((html.match(/data-slot="metric-progress-skeleton"/g) ?? [])).toHaveLength(progress ? 4 : 0)
+    expect(html).not.toContain('data-testid="metric-tile"')
+    expect(html).not.toContain('progressbar')
+    expect(html).not.toContain('app.notAvailable')
+
+    data.value = { total: 10, open: 6, overdue: 2, done: 4 }
+    const ready = await renderShared(file, { params }, {}, options)
+    expect((ready.match(/data-testid="metric-tile"/g) ?? [])).toHaveLength(4)
+    expect((ready.match(/role="progressbar"/g) ?? [])).toHaveLength(progress ? 4 : 0)
+    expect(ready).not.toContain('metric-tile-skeleton')
+    expect(ready).not.toContain('metric-progress-skeleton')
+
+    data.value = { total: 0, open: 0, overdue: 0, done: 0 }
+    const empty = await renderShared(file, { params }, {}, options)
+    expect(empty).not.toContain('metric-progress')
   })
 })

@@ -18,6 +18,7 @@ const pageError = computed(() => query.error.value ?? (validId.value ? null : ne
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
 
 const canManage = computed(() => can('hr.recruitment.manage'))
+const canReadDepartments = computed(() => can('hr.departments.read'))
 const departments = useHrDepartments()
 const { mutateAsync: updateJob, isPending } = useUpdateHrRecruitmentJob()
 
@@ -83,7 +84,7 @@ async function submit() {
       id: id.value,
       body: {
         name: form.name.trim(),
-        department_id: form.departmentId,
+        ...(canReadDepartments.value ? { department_id: form.departmentId } : {}),
         no_of_recruitment: form.noOfRecruitment,
         description: form.description,
         active: form.active,
@@ -151,7 +152,7 @@ const applicantsTo = computed(() => ({ path: '/hr/recruitment', query: { job_id:
             />
           </UFormField>
           <div class="liwan-auto-grid gap-4">
-            <UFormField :label="t('hrRecruitment.jobs.columns.department')" name="hr-recruitment-edit-department">
+            <UFormField v-if="canReadDepartments" :label="t('hrRecruitment.jobs.columns.department')" name="hr-recruitment-edit-department">
               <USelect
                 id="hr-recruitment-edit-department"
                 class="w-full"

@@ -20,11 +20,10 @@ export type IconTint = 'ink' | 'indigo' | 'emerald' | 'coral' | 'blue' | 'teal' 
 export interface ShellQuickItem { id: string; label: string; icon: string; to: RouteLocationRaw; active?: boolean; count?: number; app?: string; tint?: IconTint }
 
 /**
- * One button of the sidebar's bottom row: a link when `to` is set, a plain button otherwise. `label` is its caption, short
- * enough for one line in a third of the column; `tip`, when it says more than the caption (the full name, or «قريبًا»), is
- * its accessible name and its tooltip, which a `disabled` button shows at every width.
+ * One link of the sidebar's bottom row. `label` is its caption, short enough for one line in a third of the column;
+ * `tip`, when it says more than the caption (the full name), is its accessible name and its tooltip.
  */
-export interface ShellFooterTool { id: string; label: string; tip?: string; icon: string; to?: RouteLocationRaw; active?: boolean; /** A button that is announced as disabled yet stays focusable, so its tooltip shows. */ disabled?: boolean }
+export interface ShellFooterTool { id: string; label: string; tip?: string; icon: string; to: RouteLocationRaw; active?: boolean }
 
 /** A link row of the sidebar, optionally with nested rows; `testId` is the full Playwright hook of the row. */
 export interface ShellNavigationLink extends ShellQuickItem {

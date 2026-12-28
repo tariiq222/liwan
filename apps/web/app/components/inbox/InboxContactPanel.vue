@@ -15,7 +15,7 @@ import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 import { isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { inboxAgentOptionName } from '@/composables/inbox/inboxAgents'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
-import { useInboxWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CONVERSATION_STATES, PRIORITIES } from '@/composables/inbox/inboxPresentation'
 
 // The contact and the conversation controls. Assignment and department need the assign capability (`can_assign`), the
@@ -27,7 +27,10 @@ const toast = useToast()
 const { me } = useMe()
 const { can } = useAccess()
 const campaignsOn = useInboxCampaignsEnabled()
+const flowsOn = useInboxFlowsEnabled()
 const writable = useInboxWritable()
+// The server takes a marketing write from whoever may reply or manages campaigns.
+const canWriteMarketing = computed(() => writable.value && (props.conversation.can_reply || can('inbox.campaigns.manage')))
 const { save, patching } = useInboxConversationSave(() => props.conversation)
 const { mutate: patchContact, isPending: savingContact } = usePatchInboxContact(() => props.conversation.contact.id)
 const contactId = computed(() => props.conversation.contact.id)
@@ -130,7 +133,7 @@ function saveContact() {
           />
           <div v-if="props.conversation.can_assign" class="mt-1.5 flex flex-wrap gap-2">
             <UButton
-              v-if="me && props.conversation.assignee?.id !== me.id"
+              v-if="me && props.conversation.can_reply && props.conversation.assignee?.id !== me.id"
               type="button" size="xs" color="neutral" variant="outline"
               :disabled="lockedAssign" :label="t('inbox.panel.assignToMe')"
               @click="save({ assignee_id: me.id })"
@@ -209,8 +212,8 @@ function saveContact() {
 
     <InboxTicketsCard :conversation-id="props.conversation.id" />
 
-    <InboxContactMarketing v-if="campaignsOn" :contact-id="props.conversation.contact.id" :can-write="props.conversation.can_reply" />
+    <InboxContactMarketing v-if="campaignsOn" :contact-id="props.conversation.contact.id" :can-write="canWriteMarketing" />
 
-    <InboxFlowSubmissionsSection v-if="isWhatsAppChannel(props.conversation.channel.kind)" :conversation-id="props.conversation.id" />
+    <InboxFlowSubmissionsSection v-if="flowsOn && isWhatsAppChannel(props.conversation.channel.kind)" :conversation-id="props.conversation.id" />
   </div>
 </template>

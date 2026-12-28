@@ -63,6 +63,7 @@ The policy is read on the server for the route and mirrored in `can_invoice` and
 | A posted credit note of a final invoice, reset to draft or cancelled, once the deposit that final deducts no longer holds what all its live finals would deduct without the note (the freed deposit was credited, reset to draft or cancelled since, or a new final deducts it again) | 422 `invalid`, naming the credit note, the deposit invoice and the finals that would deduct it: put the deposit back (post it again, or reset its credit notes to draft), or reset a final that deducts it to draft and cancel it, first. Same doors, same callers; while the deposit still holds the amount the note may leave, and the final deducts the deposit again |
 | Another request holds the order of the deposit while it is reset, cancelled or credited, or while a credit note of the final that deducts it is reset or cancelled | 409 `conflict` (retry): the guards take the order lock of the billing plan before they read |
 | The company has no sales journal (a branch has none of its own until one is made) | 422 `no_journal` on `journal_id` |
+| Cancelling a branch order whose draft invoice is in a parent company's journal the caller cannot read | 422 `parent_journal` with finance's message; the action stays offered on the order |
 | Either application not included | 403 `feature_not_included` |
 
 ## Concurrency
@@ -106,15 +107,15 @@ Money reaches an order through two doors and `amount_paid` counts one: what paym
 what posted credit notes gave back. The amounts come from the Sales billing plan, which counts the order's customer invoices
 and credit notes only (no payments table, no elevated read), so the order's two doors cannot disagree.
 
-- `sale.automatic_invoice` on (the LiwanOS default, set by `liwan_payments`): stock's settlement hook
-  (`payment.transaction._invoice_sale_orders`) sends a confirmed staff order to the Sales billing plan instead of billing it
+- `sale.automatic_invoice` on (the LiwanOS default, set by `liwan_payments`): the settlement hook of `liwan_payments`
+  (`payment.transaction._liwan_make_order_invoices`) sends a confirmed staff order to the Sales billing plan instead of billing it
   again. The plan settles the posted receivables of the order first and links them, then makes at most the one invoice the
   receipt still earns: stock's final invoice when the receipt pays the order whole and a quantity is left to invoice, else a
   down payment of what the receivables did not cover, within the amount the order has left to invoice. A sale already
   billed in full therefore gains no invoice when a late settlement arrives: the money settles the posted invoice,
-  `amount_paid` counts it and `amount_to_invoice` stays zero. Stock's payment post-processing posts the invoices the plan
-  links, as it posts stock's own, reconciled with the payment; a repeated notification bills nothing more and applies its
-  payment once.
+  `amount_paid` counts it and `amount_to_invoice` stays zero. The invoices the plan makes are posted with it and reconciled
+  with the payment; a repeated notification bills nothing more and applies its payment once. An invoice that is refused never
+  undoes the payment: it is made by a later run of the finishing cron, through the same plan.
 - Off: the transaction stays on the order and only the payment block of `liwan_sales` shows it. When staff make the
   invoice here, stock links the transaction to it, and when finance posts the invoice stock reconciles them: `amount_paid`
   counts the money from that moment. Until then `amount_paid` is 0 and the money is the order's `payment.amount_received`.
@@ -156,6 +157,14 @@ present in the settings only while the tenant has Finance; writing either withou
 the finance credit mode of the order's company is `block` and the customer's other debt is above the limit. The rule, its
 locks and the 409 `conflict` of a concurrent admission are owned by `liwan_finance` ("Customer credit limits").
 
+## Credit hold before a payment
+
+In `block` mode an order whose confirmation the limit would refuse takes no online payment (`_liwan_confirmation_held`, no lock):
+the payer reads `not_payable`, and the staff who ask for its link get 422 `order_held`. An online order that asks to be paid
+whole is exempt from the limit once paid, so it stays payable. A deposit whose checkout started before the limit was passed is
+recorded: the order stays open with the cause `order_held` until its deadline, then its confirmation is tried once more, and it
+is confirmed and invoiced or cancelled with the deposit due back.
+
 ## `sudo()`
 
 The bridge has one elevated read, `account.move._liwan_ledger` (`self.sudo()`, kind `required` in
@@ -178,8 +187,9 @@ environment.
 `fixed_amount`, `deduct_down_payments`, `consolidated_billing`, `sale_order_ids`), `sale.order` (`_create_invoices`,
 `_prepare_invoice`, `_get_invoiceable_lines`, `invoice_ids`, `invoice_status`), `sale.order.line._prepare_invoice_line` and
 `account.move.line.is_downpayment` are pinned by `tests/test_stock_entry_points.py`, so a stock rename fails there; the
-wizard is now called by the Sales billing plan, not by the bridge. `_prepare_invoice` is extended (a public hook) to give
-the invoice its company's own sales journal, `account.move.action_post` to refuse a final invoice whose deducted down
+wizard is now called by the Sales billing plan, not by the bridge. The invoice takes its company's own sales journal from
+`liwan_finance` (`account.move._search_default_journal`); `_prepare_invoice` is extended (a public hook) to drop a parent
+company's journal a quotation template names. `account.move.action_post` is extended to refuse a final invoice whose deducted down
 payment the order no longer holds or a credit note of a deposit a live final deducts (or of a part of one the standing sale
 will deduct), and `button_draft` with
 `button_cancel` to keep a posted deposit invoice a live final deducts on the ledger, and the posted credit note of a final

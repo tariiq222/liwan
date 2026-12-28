@@ -33,7 +33,26 @@ test.describe('Plan 6d: the search page', () => {
       await expect(page.locator('main a[href^="/projects"]').first()).toBeVisible()
     })
 
+    test('minimal project suggestions fold Arabic and paginate the matching fixture records', async ({ page }) => {
+      const options = async (q: string, limit: number, offset: number) => {
+        const query = new URLSearchParams({ minimal: '1', q, limit: String(limit), offset: String(offset), sort: 'name' })
+        const response = await page.request.get(`/api/v1/projects?${query}`)
+        expect(response.status()).toBe(200)
+        return await response.json() as Array<{ id: number; name: string }>
+      }
+      const arabic = await options('الفا', 21, 0)
+      expect(arabic).toEqual([{ id: 1, name: 'مشروع ألفا' }])
+      expect(await options('أَلْفَا', 21, 0)).toEqual(arabic)
+      const all = await options('مشروع', 21, 0)
+      expect(all.length).toBeGreaterThanOrEqual(3)
+      expect(await options('مشروع', 1, 1)).toEqual(all.slice(1, 2))
+      expect(await options('مشروع', 1, all.length)).toEqual([])
+    })
+
     test('a term nothing matches shows the shared empty state', async ({ page }) => {
+      const response = await page.request.get('/api/v1/projects?minimal=1&q=zzzzqqqq&limit=21&offset=0&sort=name')
+      expect(response.status()).toBe(200)
+      expect(await response.json()).toEqual([])
       await openShell(page, '/search?q=zzzzqqqq')
       await expect(page.locator('[role="status"]', { hasText: 'لا نتائج' })).toBeVisible()
     })

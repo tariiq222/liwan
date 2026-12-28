@@ -4,8 +4,7 @@ import SalesDeliveryCard from '../../app/components/sales/settings/SalesDelivery
 import { storyContext } from '../support/context'
 import { meWith, salesSettingsWithDelivery } from './salesFixtures'
 
-const manage = http.get('/api/v1/me', () => HttpResponse.json(meWith(['sales.settings.manage', 'inventory.settings.manage'])))
-const salesOnly = http.get('/api/v1/me', () => HttpResponse.json(meWith(['sales.settings.manage'])))
+const manage = http.get('/api/v1/me', () => HttpResponse.json(meWith(['sales.settings.manage'])))
 const save = http.patch('/api/v1/sales/settings', async ({ request }) => HttpResponse.json({ ...salesSettingsWithDelivery, ...await request.json() as object, revision: 4 }))
 const openDeliveries = http.patch('/api/v1/sales/settings', () => HttpResponse.json({
   code: 'open_deliveries', message: 'Open deliveries exist', details: {
@@ -25,5 +24,5 @@ type Story = StoryObj<typeof meta>
 export const Editable: Story = { name: 'قابل للتعديل' }
 export const Delivering: Story = { name: 'تسليم بإذن وفوترة على المسلّم', args: { settings: { ...salesSettingsWithDelivery, delivery_mode: 'picking', goods_invoice_policy_default: 'delivered' } } }
 export const OpenDeliveries: Story = { name: 'إيقاف مرفوض لوجود أذونات مفتوحة', args: { settings: { ...salesSettingsWithDelivery, delivery_mode: 'picking' } }, parameters: { msw: { handlers: { api: [manage, openDeliveries] } } } }
-export const NeedsInventoryRight: Story = { name: 'بلا صلاحية إعدادات المخزون', parameters: { msw: { handlers: { api: [salesOnly, save] } } } }
+export const NeedsInventoryRight: Story = { name: 'بلا صلاحية إعدادات المخزون', args: { settings: { ...salesSettingsWithDelivery, can_manage_delivery: false } } }
 export const ViewOnly: Story = { name: 'للعرض فقط', args: { canEdit: false, settings: { ...salesSettingsWithDelivery, can_manage: false } } }

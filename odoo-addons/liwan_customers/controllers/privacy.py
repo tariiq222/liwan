@@ -38,8 +38,8 @@ class CustomersPrivacyController(http.Controller):
     @requires_registered_feature(SERVICE, FEATURE_HOOK, keys=FEATURE_KEYS, operation='write', match='any')
     @requires_capability(CUSTOMERS_ERASE)
     def erase_customer(self, customer_id, **payload):
-        token, confirmation, reason = parse_erase(payload)
-        logged, counts = request.env[PRIVACY]._liwan_erase(customer_id, token, confirmation, reason)
+        token, confirmation, reason, received_on = parse_erase(payload)
+        logged, counts = request.env[PRIVACY]._liwan_erase(customer_id, token, confirmation, reason, received_on)
         return dump_erase(customer_id, logged or request.env['liwan.customers.privacy.request'], counts)
 
     @http.route('/api/v1/customers/<int:customer_id>/privacy/export', type='json2', auth='user', methods=['POST'], readonly=False)

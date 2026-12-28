@@ -6,6 +6,7 @@ import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles'
 import { ApiError } from '../useApi'
 import { useApi } from '../useApi'
 import arCommon from '../../../i18n/locales/ar/common.json'
+import enCommon from '../../../i18n/locales/en/common.json'
 import arOffboarding from '../../../i18n/locales/ar/hr-offboarding.json'
 
 // `me` is not loaded unless a test states it.
@@ -202,6 +203,13 @@ describe('localized server refusals', () => {
     expect(error.message).toBe(arOffboarding.errors.reasons.departure_needs_customer_hr)
   })
 
+  it('says why no payment of an order that cannot be confirmed is offered', async () => {
+    ar['errors.codes.order_held'] = arCommon.errors.codes.order_held
+    const error = await fail(422, { code: 'order_held', message: 'This order cannot be confirmed now, so no payment of it is taken.' })
+    expect(error.message).toBe(arCommon.errors.codes.order_held)
+    expect(enCommon.errors.codes.order_held).toBeTruthy()
+  })
+
   it('shows a server message already written in the UI language', async () => {
     expect((await fail(422, { code: 'invalid', message: 'الاسم مستخدم من قبل', field: 'name' })).message).toBe('الاسم مستخدم من قبل')
     locale = 'en'
@@ -303,6 +311,23 @@ describe('useApi expected company header', () => {
     await $download('/api/v1/finance/export')
     expect((globalThis as any).$fetch.mock.calls[0][1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '5' })
     expect((globalThis as any).$fetch.raw.mock.calls[0][1].headers).toMatchObject({ 'X-Liwan-Expected-Company-Id': '5' })
+  })
+
+  it.each(['/api/ai/memory', '/api/ai/company-memory/12/approve', '/api/ai/config/key', '/api/ai/runs'])('states the loaded company on AI BFF route %s', async (path) => {
+    nuxtMe(5)
+    await useApi().$api(path)
+    expect((globalThis as any).$fetch.mock.calls[0][1].headers).toEqual({ 'X-Liwan-Expected-Company-Id': '5' })
+  })
+
+  it.each([
+    'https://elsewhere.example/api/ai/memory', '//elsewhere.example/api/ai/memory',
+    '/api/ai/../v1/me', '/api/ai/./memory', '/api/ai//memory', '/api/ai/%2e%2e/memory',
+    '/api/ai/memory?secret=x', '/api/ai/memory#x', '/api/aiX/memory', '/api/ai/\\memory',
+    '/api/ai/memory%3Fsecret=x', '/api/other/memory',
+  ])('forwards no identity to unsafe or unowned route %s', async (path) => {
+    nuxtMe(5)
+    await useApi().$api(path, { headers: { 'X-Liwan-Expected-Company-Id': '9', cookie: 'private' } })
+    expect((globalThis as any).$fetch.mock.calls[0][1].headers).toEqual({})
   })
 
   it('sends nothing before me is known, and nothing to a path that forwards no identity', async () => {

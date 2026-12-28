@@ -37,7 +37,7 @@ class TestFinanceActionsZatca(LiwanZatcaCase):
         self.onboarded_journal()
         invoice = self.sale_invoice()
         self.sale_journal.sudo().l10n_sa_production_csid_json = False
-        self.assertEqual(self.actions(invoice)[1], {'zatca_submit': 'zatca_not_onboarded'})
+        self.assertEqual(self.actions(invoice)[1], {'send': 'zatca_pending', 'zatca_submit': 'zatca_not_onboarded'})
         self.assertRefused(self.submit(invoice), 422, 'zatca_not_onboarded')
 
     def test_without_the_submit_capability_no_zatca_action_is_offered(self):

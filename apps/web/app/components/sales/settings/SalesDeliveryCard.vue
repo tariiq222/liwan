@@ -10,7 +10,6 @@ import { useSalesSettingsCard } from '@/composables/sales/useSalesSettingsCard'
 const props = defineProps<{ settings: SalesSettings; canEdit: boolean; reloadSettings: () => Promise<SalesSettings> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { can } = useAccess()
 const { draft, state, save, revert, reload, refusedField, refusal } = useSalesSettingsCard(['delivery_mode', 'goods_invoice_policy_default'] as const, { settings: () => props.settings, reload: () => props.reloadSettings() })
 const modes: SalesDeliveryMode[] = ['none', 'picking']
 const policies: SalesGoodsInvoicePolicy[] = ['ordered', 'delivered']
@@ -26,8 +25,8 @@ const policyItems = computed(() => policies.map(value => ({
 })))
 const pairInvalid = computed(() => mode.value === 'none' && policy.value === 'delivered')
 const policyError = computed(() => pairInvalid.value || refusedField.value === 'goods_invoice_policy_default' ? t('sales.settings.delivery.policy.needsPicking') : undefined)
-const editable = computed(() => props.canEdit && can('inventory.settings.manage'))
-const missingInventoryRight = computed(() => props.canEdit && !can('inventory.settings.manage'))
+const editable = computed(() => props.canEdit && props.settings.can_manage_delivery === true)
+const missingInventoryRight = computed(() => props.canEdit && !props.settings.can_manage_delivery)
 // What keeps the deliveries on: the open delivery moves (a transfer and its product each), or only that goods products are invoiced on delivery.
 const blockers = computed(() => {
   const failure = refusal.value

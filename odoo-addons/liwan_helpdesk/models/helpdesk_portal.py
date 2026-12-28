@@ -11,7 +11,7 @@ from contextlib import suppress
 
 from odoo import api, fields, models
 from odoo.exceptions import MissingError
-from odoo.tools import consteq
+from odoo.tools import consteq, plaintext2html
 
 from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -152,7 +152,7 @@ class LiwanHelpdeskPortal(models.AbstractModel):
         if ticket.stage_id.closed:
             raise LiwanAccessRule(INVALID, self.env._('the ticket is closed'), field='body', status=422)
         ticket.message_post(
-            body=text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('\n', '<br>'),
+            body=plaintext2html(text),
             message_type='comment', subtype_xmlid='mail.mt_comment',
             author_id=ticket.partner_id.id or ticket.create_uid.partner_id.id,
         )

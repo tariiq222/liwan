@@ -55,8 +55,14 @@ class TestLeaveBell(LiwanHrCase):
         self.assertEqual(res.status_code, 201, res.text)
         return res.json()['id']
 
-    def _decide(self, leave_id, action, expected_state='confirm'):
-        self._login('hr_bell_mgr')
+    def _use_a_direct_manager(self):
+        self.env['liwan.access.service']._liwan_replace_assignments(self.other, [
+            {'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id},
+        ])
+        self.staff.leave_manager_id = self.other
+
+    def _decide(self, leave_id, action, expected_state='confirm', login='hr_bell_mgr'):
+        self._login(login)
         return self.api('POST', f'/api/v1/hr/leave/requests/{leave_id}/{action}', json={'expected_state': expected_state})
 
     def _rows(self, login):
@@ -79,8 +85,9 @@ class TestLeaveBell(LiwanHrCase):
         self.assertEqual(self._rows('hr_bell_other'), [])
 
     def test_only_the_final_of_two_approvals_reaches_the_employee(self):
+        self._use_a_direct_manager()
         leave_id = self._request_leave()
-        self.assertEqual(self._decide(leave_id, 'approve').json()['state'], 'validate1')
+        self.assertEqual(self._decide(leave_id, 'approve', login='hr_bell_other').json()['state'], 'validate1')
         self.assertEqual(self._rows('api_emp'), [])
         self.assertEqual(self._decide(leave_id, 'approve', 'validate1').json()['state'], 'validate')
         self.assertEqual([(r['kind'], r['leave_id']) for r in self._rows('api_emp')], [('hr.leave_approved', leave_id)])
@@ -98,7 +105,7 @@ class TestLeaveBell(LiwanHrCase):
         leave_id = self._request_leave()
         self._login('hr_bell_mgr')
         kinds = [item['kind'] for item in self.api('GET', '/api/v1/notifications').json()['items']]
-        self.assertIn('hr.leave_awaits_first_approval', kinds)
+        self.assertIn('hr.leave_awaits_final_approval', kinds)
         self.assertEqual(self._decide(leave_id, 'refuse').status_code, 200)
         set_hr_feature(self, 'hr.leave', False)
         self.assertEqual(self._rows('api_emp'), [])
@@ -109,8 +116,9 @@ class TestLeaveBell(LiwanHrCase):
         self.assertEqual([row['leave_id'] for row in self._rows('api_emp')], [leave_id])
 
     def test_a_retried_decision_adds_no_second_row(self):
+        self._use_a_direct_manager()
         leave_id = self._request_leave()
-        self.assertEqual(self._decide(leave_id, 'approve').status_code, 200)
+        self.assertEqual(self._decide(leave_id, 'approve', login='hr_bell_other').status_code, 200)
         self.assertEqual(self._decide(leave_id, 'approve', 'validate1').status_code, 200)
         self.assertEqual(self._decide(leave_id, 'approve', 'validate1').status_code, 409)
         leave = self.env['hr.leave'].browse(leave_id)

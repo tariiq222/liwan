@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisitedSettingsParts } from '@/composables/settings/useVisitedSettingsParts'
 import BranchStrictCard from '@/components/access/branches/BranchStrictCard.vue'
 import SettingsPreviewCard from '@/components/settings/SettingsPreviewCard.vue'
 import SetupChecklist from '@/components/finance/SetupChecklist.vue'
@@ -7,6 +8,7 @@ import AnalyticPlansSection from '@/components/finance/analytic/AnalyticPlansSec
 import AuditPreview from '@/components/finance/governance/AuditPreview.vue'
 import ClosingView from '@/components/finance/governance/ClosingView.vue'
 import ZatcaView from '@/components/finance/governance/ZatcaView.vue'
+import { ZATCA_JOURNAL_TONE } from '@/components/finance/governance/zatcaOnboarding'
 import FiscalHardLockCard from '@/components/finance/FiscalHardLockCard.vue'
 import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
 import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
@@ -37,18 +39,12 @@ const domain = useSettingsDomain('finance')
 const canManage = computed(() => can('finance.setup.manage'))
 const setup = useFinanceSetup(computed(() => can('finance.setup.read')))
 const data = computed(() => setup.data.value)
-// The section switches and, for the manager only, the sector presets.
 const settings = useFinanceSettings(computed(() => can('finance.setup.read')))
-const presets = useFinancePresets(() => shows('presets'))
 async function reloadSettings() {
   const result = await settings.refetch()
   if (result.isError) throw result.error
   if (!result.data) throw new Error(t('errors.generic'))
   return result.data
-}
-async function reloadPresets() {
-  const result = await presets.refetch()
-  if (result.isError) throw result.error
 }
 
 interface FinanceListRowMeta {
@@ -111,6 +107,12 @@ const inTab = (partId: string) => {
   return !group || group.id === subCardTab.value
 }
 const isTabActive = (tabId: 'accounts' | 'compliance' | 'settings') => !activeTab.value || activeTab.value === tabId
+const readPart = useVisitedSettingsParts(parts, inTab)
+const presets = useFinancePresets(() => readPart('presets'))
+async function reloadPresets() {
+  const result = await presets.refetch()
+  if (result.isError) throw result.error
+}
 // Keep `query.tab` aligned when a sub-card hash switches tabs so `useSettingsScrollSpy` and reloads follow the open tab.
 watch([subCardTab, () => route.query.tab, () => groups.value.length], ([target, currentTab, count]) => {
   if (!target || count < 2 || currentTab === target) return
@@ -119,8 +121,7 @@ watch([subCardTab, () => route.query.tab, () => groups.value.length], ([target, 
 const pageTitle = computed(() => domain.title.value || t('settings.domains.finance.title'))
 const pageDescription = computed(() => domain.description.value || t('settings.domains.finance.description'))
 
-// Finance settings across three tabs (accounts & lists, compliance & operations, settings); every tab stays mounted
-// with `v-show` so unsaved drafts across cards survive tab switches and save together through SharedSettingsSaveBar.
+// Sections mount on the first visit of their tab and stay mounted via `v-show`, so drafts survive and save together.
 const headerTags = computed<PageHeaderTag[]>(() => data.value
   ? [{ label: t(data.value.ready ? 'finance.setup.ready' : 'finance.setup.notReady'), tone: data.value.ready ? 'success' : 'warning', testId: 'finance-setup-state' }]
   : [])
@@ -140,7 +141,6 @@ async function reloadSetup() {
   if (!result.data) throw new Error(t('errors.generic'))
   return result.data
 }
-const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboarded: 'success' } as const
 </script>
 
 <template>
@@ -170,7 +170,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
         />
       </SharedSettingsNavList>
 
-      <section v-if="shows('setup')" v-show="inTab('setup')" id="setup" class="liwan-settings-anchor">
+      <section v-if="readPart('setup')" v-show="inTab('setup')" id="setup" class="liwan-settings-anchor">
         <SharedPageState empty-icon="i-lucide-settings" :loading="setup.isLoading.value" :error="setup.error.value" :empty="!data" @retry="setup.refetch">
           <div v-if="data" class="grid gap-(--liwan-gap-card)">
             <SharedRecordSection variant="panel" :title="t('finance.setup.stepsTitle')" :description="progress ? t('finance.overview.setupProgress', { done: progress.done, total: progress.total }) : undefined" data-testid="finance-setup-steps">
@@ -220,7 +220,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
                   <SharedStatusBadge size="sm" :tone="data.zatca.onboarded ? 'success' : 'warning'" :label="t(data.zatca.onboarded ? 'finance.setup.yes' : 'finance.setup.no')" />
                 </SharedPropertyRow>
                 <SharedPropertyRow v-for="journal in data.zatca.journals" :key="journal.journal.id" :label="journal.journal.name">
-                  <SharedStatusBadge size="sm" :tone="ZATCA_TONE[journal.state]" :label="t(`finance.setup.zatca.states.${journal.state}`)" />
+                  <SharedStatusBadge size="sm" :tone="ZATCA_JOURNAL_TONE[journal.state]" :label="t(`finance.setup.zatca.states.${journal.state}`)" />
                 </SharedPropertyRow>
               </SharedPropertiesPanel>
             </SharedRecordSection>
@@ -228,21 +228,21 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
         </SharedPageState>
       </section>
 
-      <section v-if="shows('analytic')" v-show="inTab('analytic')" id="analytic" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+      <section v-if="readPart('analytic')" v-show="inTab('analytic')" id="analytic" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
         <AnalyticPlansSection />
         <AnalyticAccountsSection />
       </section>
 
       <!-- Tab 2: Compliance & Operations -->
-      <section v-if="shows('zatca')" v-show="inTab('zatca')" id="zatca" class="liwan-settings-anchor"><ZatcaView /></section>
-      <section v-if="shows('closing')" v-show="inTab('closing')" id="closing" class="liwan-settings-anchor"><ClosingView /></section>
-      <section v-if="shows('audit')" v-show="inTab('audit')" id="audit" class="liwan-settings-anchor">
+      <section v-if="readPart('zatca')" v-show="inTab('zatca')" id="zatca" class="liwan-settings-anchor"><ZatcaView /></section>
+      <section v-if="readPart('closing')" v-show="inTab('closing')" id="closing" class="liwan-settings-anchor"><ClosingView /></section>
+      <section v-if="readPart('audit')" v-show="inTab('audit')" id="audit" class="liwan-settings-anchor">
         <SettingsPreviewCard :title="t('financeGovernance.audit.title')" :all-label="t('settings.preview.allAudit')" all-to="/settings/apps/finance/audit" test-id="finance-audit-card">
           <AuditPreview />
         </SettingsPreviewCard>
       </section>
 
-      <section v-if="shows('approvals') || shows('credit-limits')" v-show="isTabActive('compliance')" class="grid gap-(--liwan-gap-card)" data-testid="finance-compliance-policies">
+      <section v-if="readPart('approvals') || readPart('credit-limits')" v-show="isTabActive('compliance')" class="grid gap-(--liwan-gap-card)" data-testid="finance-compliance-policies">
         <SharedPageState empty-icon="i-lucide-shield-check" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
           <template v-if="settings.data.value">
             <template v-if="shows('approvals')">
@@ -260,7 +260,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
       </section>
 
       <!-- Tab 3: Settings -->
-      <section v-if="shows('modules') || shows('presets') || shows('currency')" v-show="isTabActive('settings')" class="grid gap-(--liwan-gap-card)" data-testid="finance-sections">
+      <section v-if="readPart('modules') || readPart('presets') || readPart('currency')" v-show="isTabActive('settings')" class="grid gap-(--liwan-gap-card)" data-testid="finance-sections">
         <SharedPageState empty-icon="i-lucide-settings" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
           <template v-if="settings.data.value">
             <UAlert v-if="!settings.data.value.can_manage" color="info" variant="subtle" icon="i-lucide-lock" :title="t('finance.sections.readOnlyTitle')" :description="t('finance.sections.readOnly')" data-testid="finance-sections-readonly" />

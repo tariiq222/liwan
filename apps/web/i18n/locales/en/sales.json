@@ -536,7 +536,7 @@
       },
       "attention": {
         "title": "A payment needs attention",
-        "payment_not_recorded": "Money was received but was not recorded on the order. Check it in payments.",
+        "payment_not_recorded": "Money was received but is not recorded on the order, or its invoice is still waiting. Check it in payments.",
         "payment_reversed": "A payment that counted toward confirming the order was voided, so the order now holds less than it asked. Check it in payments.",
         "payment_awaits_confirmation": "The required amount arrived and the quotation is waiting to be confirmed. Confirm the order to complete it."
       }
@@ -771,6 +771,7 @@
         "off": "Order delivery is turned off in the Sales settings.",
         "locked": "The order is locked, so no delivery is created for it. Unlock it and try again.",
         "nothingToDeliver": "A delivery was already created for all the goods of this order. Refresh the page.",
+        "creditLimitHold": "The delivery cannot be created because the customer is above the credit limit. Contact finance to review the limit.",
         "forbidden": "Creating the delivery needs the rights to confirm orders and to manage inventory, and being the order's salesperson or holding the right to assign orders."
       },
       "pickingStates": {

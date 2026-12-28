@@ -17,7 +17,7 @@ class TestParseIsoDate(TransactionCase):
         self.assertIsNone(parse_iso_date(None, 'validity_date'))
 
     def test_anything_else_is_a_422_naming_the_field(self):
-        for value in ('2027-13-01', '2027-02-30', '20270131', '2027-1-31', '2027-01-31T00:00:00', '', 5, True, ['2027-01-31']):
+        for value in ('2027-13-01', '2027-02-30', '20270131', '2027-1-31', '2027-01-31T00:00:00', '2026-W45-1', '2026-00045', '', 5, True, ['2027-01-31']):
             with self.subTest(value=value), self.assertRaises(ApiError) as caught:
                 parse_iso_date(value, 'validity_date')
             error = caught.exception

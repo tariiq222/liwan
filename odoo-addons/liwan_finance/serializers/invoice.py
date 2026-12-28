@@ -18,6 +18,7 @@ from .withholding import dump_line_taxes, tax_kinds
 from .zatca import dump_zatca_submission, zatca_document
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 from odoo.addons.liwan_finance.models.purchase_tax import PURCHASE_NATURES
 
 WRITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice', 'out_refund', 'in_refund')
@@ -29,7 +30,9 @@ CREATE_FIELDS = EDITABLE_FIELDS | {'move_type', 'journal_id'}
 PREVIEW_FIELDS = frozenset({'invoice_id', 'move_type', 'partner_id', 'journal_id', 'invoice_date', 'currency', 'lines'})
 
 
-def dump_invoice(move, *, detail=False):
+def dump_invoice(move, *, detail=False, journals=None):
+    """``journals`` are the readable journals of the page, resolved once by a list; a parent journal the caller cannot read is null."""
+    journals = move.journal_id._liwan_readable() if journals is None else journals
     return {
         'approval': dump_approval(move, detail=detail),
         'schedule': dump_schedule(move),
@@ -39,7 +42,7 @@ def dump_invoice(move, *, detail=False):
         'state': move.state,
         'payment_state': move.payment_state,
         'partner': dump_ref(move.partner_id),
-        'journal': dump_ref(move.journal_id),
+        'journal': dump_ref(move.journal_id & journals),
         'date': dump_day(move.date),
         'invoice_date': dump_day(move.invoice_date),
         'invoice_date_due': dump_day(move.invoice_date_due),
@@ -102,6 +105,26 @@ def dump_invoice_zatca(move):
     }
 
 
+def _can_read_customer_address(move):
+    """Whether the caller sees the address a document was mailed to: whoever mails documents, or reads the customers."""
+    access = move.env['liwan.access.service']
+    return any(
+        access._liwan_has_capability(move.env.user, key, company=move.company_id)
+        for key in ('finance.invoices.post', CUSTOMERS_READ)
+    )
+
+
+def dump_invoice_delivery(move):
+    """How the mail of the document to its customer stands (``account.move._liwan_mail_delivery``)."""
+    delivery = move._liwan_mail_delivery()[move.id]
+    return {
+        'status': delivery['status'],
+        'at': iso(delivery['at']),
+        'to': delivery['to'] if _can_read_customer_address(move) else None,
+        'with_document': delivery['with_document'],
+    }
+
+
 def dump_invoice_detail(move):
     shares = distribution_shares(move.invoice_line_ids)
     kinds = tax_kinds(move.invoice_line_ids.tax_ids)
@@ -113,6 +136,7 @@ def dump_invoice_detail(move):
         'credit_origin': dump_ref(move.reversed_entry_id),
         'zatca': dump_invoice_zatca(move),
         'reminder_email_missing': move._liwan_reminder_email_missing(),
+        'delivery': dump_invoice_delivery(move),
         'lines': [dump_invoice_line(line, shares, kinds) for line in move.invoice_line_ids],
         **move.env['liwan.finance.actions']._liwan_invoice_actions(move),
         **move._liwan_detail_extras(),
@@ -120,7 +144,8 @@ def dump_invoice_detail(move):
 
 
 def dump_invoices(moves):
-    return [dump_invoice(move) for move in moves]
+    journals = moves.journal_id._liwan_readable()
+    return [dump_invoice(move, journals=journals) for move in moves]
 
 
 def _parse_line(raw, index):

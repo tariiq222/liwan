@@ -73,6 +73,12 @@ class FingerprintTest(RepoTestCase):
         before, after = self.keys_after_change('odoo-addons/liwan_core/models/m.py', ('e2e-mock', 'rtl-stories'))
         self.assertEqual(before, after)
 
+    def test_an_addon_file_the_ai_service_stage_reads_is_its_input(self):
+        path = ci_scope.AI_SERVICE_ADDON_INPUTS[0]
+        before, after = self.keys_after_change(path, ('ai-service', 'e2e-mock'))
+        self.assertNotEqual(before['ai-service'], after['ai-service'])
+        self.assertEqual(before['e2e-mock'], after['e2e-mock'])
+
     def test_addon_file_is_an_input_of_the_odoo_stages(self):
         stages = ci_scope.ODOO_STAGES
         before, after = self.keys_after_change('odoo-addons/liwan_core/models/m.py', stages)

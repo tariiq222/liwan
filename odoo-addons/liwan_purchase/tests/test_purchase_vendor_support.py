@@ -43,6 +43,8 @@ class TestPurchaseVendorSupport(LiwanPurchaseCase):
         service = self.env['liwan.access.service']
         owned = {key for key, item in service._liwan_capability_map().items() if item['owner'] == 'liwan_purchase'}
         self.assertEqual(service._liwan_capability_keys(self.support) & owned, set(PERMISSIONS))
+        # The customers grant is the manager's alone: no addon gives support either right.
+        self.assertFalse(service._liwan_capability_keys(self.support) & {'customers.read', 'customers.manage'})
 
     def test_the_group_implies_exactly_the_matching_capability_groups(self):
         implied = self.env.ref('liwan_core.group_vendor_support').implied_ids.get_external_id().values()

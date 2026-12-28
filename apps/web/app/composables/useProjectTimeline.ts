@@ -1,5 +1,6 @@
 import { toValue, type MaybeRefOrGetter, type Ref } from 'vue'
 import type ScheduleGantt from '@/components/pmo/projects/schedule/ScheduleGantt.vue'
+import { hasFeature } from '../modules/registry'
 import { useBaselineVariance } from './useProjectBaselines'
 import { useProjectSchedule } from './useProjectSchedule'
 import { MONTH_DAYS, buildScheduleAxis, scheduleColumnSpan, type ScheduleScale } from '@/utils/projectSchedule'
@@ -14,13 +15,14 @@ export function useProjectTimeline(
   project: Ref<{ date_start?: string | null; date_end?: string | null } | undefined>,
   active: MaybeRefOrGetter<boolean>,
 ) {
+  const { me } = useMe()
   const route = useRoute()
   const router = useRouter()
   const { t, te, locale } = useI18n()
   const scheduleId = computed(() => (toValue(active) ? projectId.value : null))
   const schedule = useProjectSchedule(scheduleId)
   // A failed baseline read just leaves the bars unmarked.
-  const baselineVariance = useBaselineVariance(projectId, active)
+  const baselineVariance = useBaselineVariance(projectId, () => toValue(active) && hasFeature(me.value, 'pmo.baselines'))
   const baseline = computed(() => {
     const data = baselineVariance.data.value
     if (!data?.baseline || !data.schedule) return undefined

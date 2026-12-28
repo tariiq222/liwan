@@ -78,7 +78,7 @@ const MESSAGING: SettingsPage = {
     { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', icon: 'i-lucide-bell-ring', capability: 'finance.setup.read', anyCapabilities: MESSAGING_REMINDER_CAPABILITIES, capabilityPaths: { 'finance.setup.read': '/settings/apps/finance' } },
     { id: 'templates', labelKey: 'settings.messageTemplates.title', icon: 'i-lucide-file-pen-line', capability: 'mail.templates.manage' },
     { id: 'mail', labelKey: 'settings.mail.title', icon: 'i-lucide-mail-check', capability: 'mail.domain.manage', saasOnly: true },
-    { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
+    { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', anyCapabilities: ['integrations.log.read'], within: '/settings/integrations/communications' },
     { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage'] },
   ],
   groups: [
@@ -108,7 +108,7 @@ const SYSTEM: SettingsPage = {
   domain: 'system', tint: 'ink',
   parts: [
     { id: 'storage', labelKey: 'settings.storage.title', icon: 'i-lucide-hard-drive', capability: 'settings.company.manage', within: '/settings/system/storage' },
-    { id: 'maintenance', labelKey: 'settings.maintenance.title', icon: 'i-lucide-calendar-clock', capability: 'settings.maintenance.manage' },
+    { id: 'maintenance', labelKey: 'settings.maintenance.title', icon: 'i-lucide-calendar-clock', capability: 'settings.maintenance.manage', rootOnly: true },
     // The export belongs to the root company: a branch session never sees the entry (`rootOnly`) and a direct link shows why.
     { id: 'export', labelKey: 'settings.tenantExport.title', icon: 'i-lucide-archive', capability: 'tenant.export', within: '/settings/system/export', rootOnly: true },
     // Kept after `maintenance` so maintenance booking sub-routes continue resolving their required capability to `settings.maintenance.manage`.

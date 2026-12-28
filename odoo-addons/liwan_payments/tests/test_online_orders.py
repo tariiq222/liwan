@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from odoo import Command, fields
 from odoo.exceptions import LockError, UserError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import (
@@ -24,7 +24,7 @@ from odoo.addons.liwan_payments.models.order_service import (
 ORDER_KEYS = {
     'id', 'merchant', 'company_contact', 'company_vat', 'company_registry', 'number', 'expires_at',
     'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'amount_paid',
-    'status', 'receipt', 'last_attempt_failed', 'options',
+    'status', 'receipt', 'last_attempt_failed', 'options', 'invoice',
 }
 
 
@@ -68,6 +68,51 @@ class TestOnlineOrders(LiwanOrderCase):
         self.assertTrue(self.env['ir.config_parameter'].sudo().get_param('sale.async_emails'))
         staff_order = self.env['sale.order'].create({'partner_id': self.customer.id})
         self.assertEqual(staff_order.access_url, f'/my/orders/{staff_order.id}')
+
+    def test_an_online_order_is_nobodys_even_when_its_customer_has_an_owner(self):
+        owner = new_test_user(self.env, login='orders_owner', groups='liwan_core.group_employee')
+        house = self.env['res.partner'].create({'name': 'Owned house', 'is_company': True, 'user_id': owner.id})
+        contact = self.env['res.partner'].create({'name': 'Its contact', 'parent_id': house.id})
+        contact.user_id = False
+        self.customer.user_id = owner
+        for partner in (self.customer, house, contact):
+            with self.subTest(partner=partner.name):
+                order = self.env['liwan.payments.service']._liwan_new_order(self.env.company, partner)
+                self.assertFalse(order.user_id)
+        paid = self.online_order()
+        self.pay(paid, 115.0)
+        self.assertTrue(paid.invoice_ids)
+        self.assertFalse(paid.user_id | paid.invoice_ids.invoice_user_id)
+
+    def test_only_the_salesperson_of_an_order_gets_its_upsell_activity(self):
+        owner, seller = (
+            new_test_user(self.env, login=login, groups='liwan_core.group_employee,sales_team.group_sale_salesman')
+            for login in ('upsell_owner', 'upsell_seller')
+        )
+        self.customer.user_id = owner
+        for salesperson in (self.env['res.users'], seller):
+            with self.subTest(salesperson=salesperson.login):
+                order = self.online_order()
+                order.user_id = salesperson
+                self.pay(order, 115.0)
+                # A service is delivered by hand (stock ``service_type`` manual), so no stock or timesheet addon is needed.
+                order.order_line.qty_delivered = 2
+                self.assertEqual(order.invoice_status, 'upselling')
+                self.assertEqual(order.activity_ids.user_id, salesperson)
+                self.assertNotIn(owner.partner_id, order.message_partner_ids)
+
+    def test_a_credit_note_made_of_a_negative_final_invoice_is_never_the_customer_owners(self):
+        self.customer.user_id = new_test_user(self.env, login='credited_owner', groups='liwan_core.group_employee')
+        seller = new_test_user(self.env, login='credited_seller', groups='sales_team.group_sale_salesman')
+        for salesperson, expected in ((self.env['res.users'], self.env.user), (seller, seller)):
+            with self.subTest(salesperson=salesperson.login):
+                order = self.online_order(quantity=2)
+                order.user_id = salesperson
+                self.pay(order, 230.0)
+                order.order_line.product_uom_qty = 1
+                credit_note = order._create_invoices(final=True)
+                self.assertEqual((credit_note.move_type, credit_note.amount_total), ('out_refund', 115.0))
+                self.assertEqual(credit_note.invoice_user_id, expected)
 
     def test_the_payer_sees_and_starts_an_online_order_like_an_invoice(self):
         order = self.online_order()
@@ -203,7 +248,7 @@ class TestOnlineOrderMoney(LiwanOrderCase):
         order.liwan_payment_deadline = fields.Datetime.now() - timedelta(minutes=1)
         return order
 
-    def test_a_received_payment_that_is_not_recorded_holds_the_order_then_needs_a_person(self):
+    def test_a_received_payment_that_is_not_recorded_holds_the_order_and_needs_a_person(self):
         order = self.past_deadline(self.online_order())
         tx = self.paymob_transaction(115.0, sale_order_ids=[Command.set(order.ids)])
         tx._process('paymob', self.paymob_notification(tx, 11500))
@@ -214,11 +259,10 @@ class TestOnlineOrderMoney(LiwanOrderCase):
         self.assertFalse(service._liwan_summary(order)['needs_attention'])
         self.age(tx, hours=2)
         self.assertTrue(service._liwan_summary(order)['needs_attention'])
-        # Once stock stops retrying the post-processing, the order is released and the money is due back.
-        self.age(tx, days=4)
+        self.age(tx, days=30)
         self.expire()
         summary = service._liwan_summary(order)
-        self.assertEqual((order.state, summary['status'], summary['amount_to_refund']), ('cancel', 'cancelled', 115.0))
+        self.assertEqual((order.state, summary['status'], summary['needs_attention']), ('draft', 'processing', True))
 
     def test_a_payment_left_pending_releases_the_order_after_a_day(self):
         order = self.past_deadline(self.online_order())
@@ -277,6 +321,19 @@ class TestOnlineOrderMoney(LiwanOrderCase):
         self.assertEqual(self.env['liwan.payments.payer']._liwan_status(order), 'not_payable')
         self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'False')
         self.assertEqual(self.env['liwan.payments.payer']._liwan_status(order), 'payable')
+
+    def test_the_sales_journal_of_the_parent_offers_a_branch_no_pay_link(self):
+        branch = self.env['res.company'].create(branch_values('Orders branch', self.env.company))
+        self.env.cr.flush()  # stock gives the branch its journals here
+        journals = self.env['account.journal'].search([('type', '=', 'sale')])
+        self.assertIn(self.env.company, journals.company_id)
+        journals.filtered(lambda journal: journal.company_id == branch).active = False
+        order = self.online_order(company=branch)
+        self.assertFalse(order._liwan_payment_recordable())
+        with self.assertRaises(NotInvoiceable):
+            self.env['liwan.payments.service']._liwan_payment_path(order)
+        self.env['account.journal'].create({'name': 'Branch orders', 'code': 'BRO', 'type': 'sale', 'company_id': branch.id})
+        self.assertTrue(order._liwan_payment_recordable())
 
     def test_without_invoice_when_paid_a_paid_order_is_confirmed_without_an_invoice(self):
         self.env['ir.config_parameter'].sudo().set_param('sale.automatic_invoice', 'False')

@@ -58,8 +58,9 @@ APPLICATION_RANK = 4
 
 
 CATALOG_WARNING = (
-    'WARNING the current release catalog was edited in place, which changes its sha256. After the first publish a new '
-    'application needs a new platform_vN.json, decided before the first server deploy.'
+    'WARNING the current release catalog was edited in place, which changes its sha256. A release must not go out while '
+    'a provisioning reserved under an earlier catalog version is unfinished (docs/agents/integration-rules.md, '
+    'Release numbers).'
 )
 
 

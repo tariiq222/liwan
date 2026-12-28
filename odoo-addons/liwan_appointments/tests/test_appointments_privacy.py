@@ -378,7 +378,12 @@ class TestAppointmentsPrivacy(LiwanAppointmentsCase):
         self.assertEqual((by_key[BOOKING_KEY]['count'], by_key[BOOKING_KEY]['complete']), (1, True))
         content, _filename, logged = service._liwan_export(guest.id, 'Access request')
         workbook = openpyxl.load_workbook(io.BytesIO(content))
-        self.assertNotEqual(workbook.sheetnames[0], 'Not included')
+        # A sealing application adds the sheet to every export, with its one fixed row and nothing else.
+        if self.env['liwan.customers.privacy.hooks']._liwan_subject_sealed():
+            key = core_hooks.RECORDS_KEPT_BY_LAW
+            self.assertEqual(list(workbook['Not included'].values), [('key', 'owner', 'reason'), (key, core_hooks.CORE_OWNER, key)])
+        else:
+            self.assertNotEqual(workbook.sheetnames[0], 'Not included')
         self.assertEqual({row[0] for row in list(workbook['Appointments'].values)[1:]}, {assigned_booking.id})
         self.assertEqual(logged.counts[BOOKING_KEY], 1)
         # Adding an unassigned/other-staff booking in Branch B keeps it hidden from export and marks preview incomplete.

@@ -4,7 +4,7 @@ from odoo.exceptions import MissingError
 from odoo.http import request
 
 from .common import list_page, parse_choice, require_capability, require_finance_module
-from .write_support import company_records
+from .write_support import company_records, require_active_accounts
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -133,6 +133,7 @@ class FinanceAssetProfileController(http.Controller):
     def unarchive_asset_profile(self, profile_id, **_):
         require_capability('finance.assets.manage')
         profile = _find_profile(profile_id)
+        require_active_accounts(profile)
         profile.active = True
         request.env['liwan.finance.audit.event']._liwan_log('asset_profile_unarchived', profile)
         return dump_asset_profile(profile)

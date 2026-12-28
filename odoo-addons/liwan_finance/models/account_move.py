@@ -12,17 +12,23 @@ from .credit_limit import (
     evaluate_collected_invoice_post,
     open_cheque_exposure,
 )
-from .payment_transaction import remember_invoices
 from .purchase_tax import require_valid_move_taxes
 from .vendor_withholding import check_manual_payment_entry, check_partial
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
+    PARENT_JOURNAL,
     PostingKind,
     PostingRefused,
     accounting_date,
     is_period_locked,
 )
-from odoo.addons.liwan_finance.serializers.zatca import ZATCA_FORMAT_CODE
+from odoo.addons.liwan_finance.serializers.zatca import (
+    TEST_ENVIRONMENTS,
+    ZATCA_FORMAT_CODE,
+    is_dead_test_document,
+    is_other_environment_invoice,
+    zatca_document,
+)
 
 MOVE_TYPE_KINDS = {
     'out_invoice': 'customer_invoice', 'out_receipt': 'customer_invoice', 'out_refund': 'customer_credit_note',
@@ -97,6 +103,70 @@ class AccountMove(models.Model):
             record, current_amount=current_amount, exclude_current=exclude_current, exclude_amount=exclude_amount,
         )
 
+    def _liwan_branch_journal(self, company, currency):
+        """The branch ``company``'s own journal for this invoice, bill or note in ``currency``; 422 ``no_journal`` when it has
+        none."""
+        journal = self.env['account.journal']._liwan_own_journal(company, self._get_valid_journal_types()[0], currency)
+        if not journal:
+            raise PostingRefused(
+                self.env._('Create a journal for this kind of document in the finance settings first.'), 'no_journal', 'journal_id',
+            )
+        return journal
+
+    def _search_default_journal(self):
+        """Override reason: stock also matches the journals of the parent companies (``_check_company_domain``), so an invoice
+        of a branch could be booked in a journal the branch cannot read. A branch invoice takes the branch's own journal,
+        one in the invoice's currency first as in stock; root companies and entries keep stock. Remove when ``test_stock_still_picks_a_parent_journal`` fails: stock no
+        longer gives a branch its parent's journal (docs/odoo-update-assessment.md, section 9)."""
+        company = self.company_id or self.env.company
+        if company.parent_id and self.is_invoice(include_receipts=True):
+            currency = self.env['res.currency']
+            # As in stock: a currency not computed yet waits for the journal, so it is not asked for here.
+            if self.env.cache.contains(self, self._fields['currency_id']):
+                currency = self.currency_id or currency.browse(self.env.context.get('default_currency_id'))
+            return self._liwan_branch_journal(company, currency)
+        return super()._search_default_journal()
+
+    def copy_data(self, default=None):
+        """A reversal, a debit note and a recurring copy take the journal of their source: a branch invoice recorded in a
+        parent journal is copied into the branch's own one."""
+        vals_list = super().copy_data(default)
+        for move, vals in zip(self, vals_list):
+            company = move.company_id
+            if (company.parent_id and move.is_invoice(include_receipts=True) and vals.get('journal_id')
+                    and not self.env['account.journal']._liwan_is_own(company, vals['journal_id'])):
+                vals['journal_id'] = move._liwan_branch_journal(company, move.currency_id).id
+        return vals_list
+
+    def _liwan_closed_documents(self):
+        """The documents of a branch among these whose journal, or the journal of the invoice they reverse, is a parent
+        company's journal the caller cannot read. A document the caller cannot read at all is not one of them: a cheque of the
+        parent may settle a branch invoice its bank clerk never sees.
+
+        Ask in the environment of the request: ``with_company(branch)`` closes the parent's journals to a user of both.
+        """
+        moves = self._filtered_access('read').filtered('company_id.parent_id')
+        journals = (moves | moves.reversed_entry_id).journal_id
+        closed = journals - journals._liwan_readable()
+        return moves.filtered(lambda move: (move.journal_id | move.reversed_entry_id.journal_id) & closed)
+
+    def _liwan_require_open_journal(self):
+        """422 ``parent_journal`` when one of these is a document ``_liwan_closed_documents`` names."""
+        closed = self._liwan_closed_documents()
+        if closed:
+            raise self._liwan_parent_journal_refusal(closed[0].company_id)
+
+    @api.model
+    def _liwan_parent_journal_refusal(self, branch):
+        """The one refusal of a write on, or through, a document of ``branch`` in a closed parent journal. The parent company is
+        named only to a caller who reads it."""
+        parent = branch.with_env(self.env).parent_id._filtered_access('read')
+        return PostingRefused(self.env._(
+            'This document, or one it pays, credits or is matched with, is recorded in a journal of the parent company, so '
+            'this cannot be done from this branch. Ask the finance staff of %(company)s.',
+            company=parent.name or self.env._('the parent company'),
+        ), PARENT_JOURNAL)
+
     @api.model
     def _liwan_closing_entry(self, values):
         return self.with_context(_closing=_CLOSING).create(values).with_env(self.env)
@@ -144,7 +214,6 @@ class AccountMove(models.Model):
         for move in moves.filtered(lambda item: item.auto_post != 'no'):
             control.lock_policies(move.company_id)
             control.check_schedule(move, move.auto_post)
-        remember_invoices(moves)
         return moves
 
     def write(self, vals):
@@ -183,11 +252,32 @@ class AccountMove(models.Model):
 
     def button_draft(self):
         self._liwan_guard_cheque_move_lifecycle()
+        self._liwan_free_zatca_test_document()
         return super().button_draft()
 
+    def _liwan_free_zatca_test_document(self):
+        """Take the chain index of each of these documents that waits under a test link which does not count here.
+
+        Stock keeps the index of a document without an answer (a timeout, a 401 or 403), because ZATCA may have it, and then
+        its content, its journal and the environment stay as they are until the answer. A test environment never holds a real
+        invoice and nothing is sent to it any more, so that answer never comes.
+        """
+        self.filtered(is_dead_test_document).write({'l10n_sa_chain_index': False})
+
     def button_cancel(self):
+        self._liwan_require_open_journal()
         self._liwan_guard_cheque_move_lifecycle()
         return super().button_cancel()
+
+    def _is_ready_to_be_sent(self):
+        """A document of another ZATCA environment never goes to its customer: ZATCA never received it as a real one.
+
+        Odoo's hook for exactly this (account/models/account_move.py:7339), which account_edi extends the same way: stock
+        holds a document back only while its EDI document waits, and one that the sandbox or the simulation accepted waits
+        no more. Everything that mails a document asks here, so no caller checks the environment by itself; False makes
+        stock and LiwanOS skip the mail and nothing else.
+        """
+        return super()._is_ready_to_be_sent() and not is_other_environment_invoice(self)
 
     def _liwan_guard_cheque_move_lifecycle(self):
         for move in self:
@@ -376,9 +466,16 @@ class AccountMove(models.Model):
             for move in (posted & ready).filtered('liwan_approval_request_id'):
                 control.consume(move)
             for move in posted:
+                move._liwan_log_zatca_test_document()
                 if move.id in warned:
                     commit_collected_invoice_post_warning(move)
             return posted
+
+    def _liwan_log_zatca_test_document(self):
+        """Record each document posted under a link to a ZATCA test environment: ZATCA never receives it as a real invoice."""
+        environment = zatca_document(self).liwan_zatca_environment
+        if environment in TEST_ENVIRONMENTS:
+            self.env['liwan.finance.audit.event']._liwan_log('zatca_test_document_issued', self, outcome=environment)
 
     def _liwan_is_asset_linked_entry(self):
         """True when this journal entry is a fixed-asset depreciation/disposal move or its reversal.

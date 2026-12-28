@@ -3,7 +3,9 @@
 # build, with github.com/mholt/caddy-ratelimit, onto the official runtime.
 ARG CADDY_VERSION=2.11.7
 ARG XCADDY_VERSION=0.4.7
-ARG RATELIMIT_MODULE=github.com/mholt/caddy-ratelimit@v0.1.0
+# An untagged commit of master (5625512f24f6f59d6f64fb3aafe5eecff0b286db, 2026-06-12): upstream has no tag after v0.1.0, and v0.1.0 has no
+# `ipv6_prefix` and silently ignores every zone option it does not know. This commit groups IPv6 clients and refuses an unknown option.
+ARG RATELIMIT_MODULE=github.com/mholt/caddy-ratelimit@v0.1.1-0.20260612195517-5625512f24f6
 # Caddy 2.11.7 builds against go-jose v4.1.5, x/net v0.59.0 and klauspost/compress v1.20.1, which carry fixed vulnerabilities: build with the fixed releases.
 ARG GO_JOSE_MODULE=github.com/go-jose/go-jose/v4@v4.1.6
 ARG X_NET_MODULE=golang.org/x/net@v0.64.0

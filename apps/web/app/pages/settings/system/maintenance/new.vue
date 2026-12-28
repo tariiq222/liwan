@@ -7,7 +7,8 @@ const backTo = '/settings/system#maintenance'
 const router = useRouter()
 const { t } = useI18n()
 const { shows } = useSettingsPage('system')
-const canAccess = computed(() => shows('maintenance'))
+const { me } = useMe()
+const canAccess = computed(() => shows('maintenance') && me.value?.read_only === false)
 const { data, isLoading, error, refetch } = useMaintenance(() => canAccess.value)
 const { booking } = useMaintenanceActions()
 </script>

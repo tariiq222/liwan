@@ -333,6 +333,25 @@ class TestHrRecruitment(LiwanHrCase):
         })
         self.assertEqual((res.status_code, res.json()['field']), (422, 'employee_id'))
 
+    def test_a_hired_applicant_cannot_be_reset_or_change_stage(self):
+        applicant = self._applicant('ClosedHiring')
+        self._as_recruiter()
+        hired = self.api('POST', f'/api/v1/hr/recruitment/applicants/{applicant.id}/hire', json={})
+        self.assertEqual(hired.status_code, 200, hired.text)
+        employee = hired.json()['employee']
+        for method, suffix, payload in (
+            ('POST', '/reset', {}),
+            ('PATCH', '', {'stage_id': self.env.ref('hr_recruitment.stage_job2').id}),
+            ('PATCH', '', {'stage_id': None}),
+        ):
+            response = self.api(method, f'/api/v1/hr/recruitment/applicants/{applicant.id}{suffix}', json=payload)
+            self.assertEqual((response.status_code, response.json().get('field')), (422, 'employee_id'), response.text)
+            current = self.api('GET', f'/api/v1/hr/recruitment/applicants/{applicant.id}').json()
+            self.assertEqual((current['status'], current['employee']), ('hired', employee))
+        priority = self.api('PATCH', f'/api/v1/hr/recruitment/applicants/{applicant.id}', json={'priority': '2'})
+        self.assertEqual(priority.status_code, 200, priority.text)
+        self.assertEqual((priority.json()['status'], priority.json()['priority']), ('hired', '2'))
+
     def test_hire_creates_an_employee_through_the_stock_conversion(self):
         applicant = self._applicant('Hana')
         self._as_recruiter()

@@ -169,7 +169,7 @@ requires successful recording and comparison, including when the comparison was 
 
 The `static` stage is one job with six matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
 tests and the web type check), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
-`deploy-restore`, `deploy-restore-upgrade` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm test`).
+`deploy-restore`, `deploy-restore-upgrade` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm -w packages/contracts run build` and `npm test`).
 `deploy/ci/static.sh` lists the groups in `DEPLOY_RESTORE_TESTS` (a glob, so a new `deploy/test_workspace_restore_*.py` joins it unless its
 next letter is `u`), `DEPLOY_RESTORE_UPGRADE_TESTS` (the copy upgrade file alone) and `DEPLOY_SLOW_TESTS`; `deploy` runs every other file of
 `deploy/test_*.py`, so a new file needs no entry, and all the deploy parts fail when a listed file is gone or listed twice, or a listed glob
@@ -253,7 +253,9 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   templates). Storybook files and `apps/web/e2e-rtl` select `rtl-stories`; web unit tests and `apps/web/*.md`
   select nothing beyond `static`. The push to `main` runs every stage.
 - An addon file selects `static`, the Odoo stages with affected modules, and `e2e-odoo`. The other stages in the
-  addon rule run on the push to `main`.
+  addon rule run on the push to `main`. Three files also select `ai-service`, whose tests load them:
+  `odoo-addons/liwan_platform/outbound_terms.py`, `odoo-addons/liwan_platform/outbound_scan.py` and
+  `odoo-addons/liwan_platform/data/sensitive_terms.json`.
 - A change limited to `apps/web/server/` does not select `rtl-stories`: the Storybook build imports no
   server file.
 - The `odoo` stages reach only the affected release modules: the addons changed under `odoo-addons/<addon>/`

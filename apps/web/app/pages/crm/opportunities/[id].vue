@@ -185,7 +185,7 @@ const onCustomerLink = (choice: CustomerLink) => (linkOpen.value ? conflict.choo
 // applications' capabilities. A refusal (403) from the section's own read hides it and leaves the page working.
 const taskAccess = useOpportunityTaskAccess()
 const meetingAccess = useOpportunityMeetingAccess()
-const orderAccess = useOpportunityOrderAccess()
+const orderAccess = useOpportunityOrderAccess(record)
 const refused = (error: unknown) => (error as { status?: number } | null)?.status === 403
 const taskList = useOpportunityTasks(id, taskAccess.read)
 const meetingList = useOpportunityMeetings(id, meetingAccess.read)

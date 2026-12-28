@@ -76,11 +76,12 @@ class TestQuotationRefunds(SalesPaymentsCase):
     def test_an_online_order_is_refunded_by_payments_not_by_sales(self):
         online = self.online_order()
         self.pay(online, online.amount_total)
-        # The agent's visibility does not reach an unassigned online order under `own`... (404)
-        self.refused(self.refund(online, 1.0), 404, 'not_found')
-        # ...and one that reads every order may still not change it in Sales (403).
-        self.set_visibility('all')
-        self.refused(self.refund(online, 1.0), 403, 'forbidden')
+        # Every agent reads an unassigned online order, whatever the visibility, and none may change it in Sales.
+        self.assertFalse(online.user_id)
+        for mode in ('own', 'all'):
+            self.set_visibility(mode)
+            with self.subTest(visibility=mode):
+                self.refused(self.refund(online, 1.0), 403, 'forbidden')
         self.assertEqual(online._liwan_net_received(), online.amount_total)
 
     def test_the_route_is_closed_without_online_payments(self):

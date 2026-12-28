@@ -75,7 +75,7 @@ class PaymentToken(models.Model):
         The caller runs on an elevated environment: this model is system-only for writes.
 
         :param partner: the customer the card belongs to.
-        :param provider: the enabled gateway that holds the token; its code must keep cards.
+        :param provider: the gateway that holds the token; it takes payments and its code must keep cards.
         :param dict gateway_token: ``id``, ``status`` (must be ``active``), ``brand``, ``last_four`` and ``key_fingerprint``.
         :param datetime consent_at: when the payer agreed.
         :return: the saved card.
@@ -89,8 +89,8 @@ class PaymentToken(models.Model):
             raise CardRefused(self.env._("This gateway does not keep cards."), 'not_supported')
         if not provider._liwan_payments_hold_shared():
             raise CardRefused(self.env._("This gateway is being changed; try again in a moment."), 'provider_busy')
-        state, key_fingerprint = provider._liwan_payments_committed_key_state()
-        if state != 'enabled':
+        takes_payments, key_fingerprint = provider._liwan_payments_committed_key_state()
+        if not takes_payments:
             raise CardRefused(self.env._("This gateway is not live."), 'provider_disabled')
         if not (
             isinstance(gateway_token, dict) and is_text(gateway_token.get('id')) and is_text(gateway_token.get('brand'))
@@ -138,8 +138,8 @@ class PaymentToken(models.Model):
     def _handle_archiving(self):
         """Delete each saved card at the gateway before stock archives it, whatever archives it.
 
-        Stock calls this, elevated, before every ``active = False`` write: our own removal, a gateway leaving its live
-        state, a payment method being deactivated and the privacy erase. A card is archived only once the gateway no
+        Stock calls this, elevated, before every ``active = False`` write: our own removal, a change of the gateway's
+        mode, a payment method being deactivated and the privacy erase. A card is archived only once the gateway no
         longer holds it, and its gateway id and last digits are replaced, so no archived row names a gateway token.
 
         :raise CardRemovalFailed: when the gateway could not delete a card; nothing is archived.

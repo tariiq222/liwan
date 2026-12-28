@@ -165,6 +165,7 @@ const payerOrder = (id, status, extra = {}) => ({
   company_registry: '1010000001',
   number: `S${String(id).padStart(5, '0')}`,
   expires_at: '2026-10-31T12:30:00Z',
+  invoice: status === 'paid' ? 'issued' : null,
   currency: 'SAR',
   amount_untaxed: 14700,
   amount_tax: 2205,

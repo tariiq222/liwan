@@ -294,7 +294,7 @@ class TestCampaignsApi(CampaignCase):
     def test_a_campaigns_only_role_lists_its_channels_as_references(self):
         listing = self.get(f'{BASE}/automation/channels')
         self.assertEqual(listing.status_code, 200, listing.text)
-        self.assertIn({'id': self.channel.id, 'name': self.channel.name}, listing.json()['items'])
+        self.assertIn({'id': self.channel.id, 'name': self.channel.name, 'kind': self.channel.kind, 'state': self.channel.state}, listing.json()['items'])
         self.login(self.agent)
         self.assertError(self.get(f'{BASE}/automation/channels'), 403, 'forbidden')
 

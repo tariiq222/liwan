@@ -320,7 +320,7 @@ function onEditKeydown(event: KeyboardEvent, item: ChatMessage) {
 
 function messageMenuItems(item: ChatMessage) {
   const primary = [
-    { label: t('chat.star'), icon: 'i-lucide-star', onSelect: () => { void runMessageAction(item, () => starMessage(item.id)) } },
+    { label: t(item.starred ? 'chat.unstar' : 'chat.star'), icon: 'i-lucide-star', onSelect: () => { void runMessageAction(item, () => starMessage(item.id)) } },
     { label: item.pinned ? t('chat.unpin') : t('chat.pin'), icon: 'i-lucide-pin', onSelect: () => { void runMessageAction(item, () => pinMessage({ messageId: item.id, pinned: !item.pinned })) } },
   ]
   if (item.author.id !== me.value?.id) return [primary]
@@ -427,6 +427,7 @@ watch(() => props.denied, (value) => { if (value) seal() })
               <template v-else>
                 {{ row.item.body }}
                 <span v-if="row.item.edited" class="ms-1 text-xs opacity-70">{{ t('chat.edited') }}</span>
+                <span v-if="row.item.starred" class="ms-1 text-xs opacity-70" data-testid="chat-message-starred">{{ t('chat.filterStarred') }}</span>
                 <span v-if="row.item.pinned" class="ms-1 text-xs opacity-70">{{ t('chat.pinned') }}</span>
               </template>
               <div v-if="row.item.attachments.length" class="mt-2 flex flex-col gap-1">
