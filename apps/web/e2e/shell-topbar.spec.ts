@@ -84,11 +84,16 @@ test.describe('top bar (desktop)', () => {
       const trigger = page.getByTestId('navigation-app-block')
       await expect(trigger).toBeEnabled()
       await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
-      // Let the long-page style and any direction change finish layout before
-      // taking the baseline; only opening the modal menu should change next.
-      await page.evaluate(() => new Promise<void>(resolve => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      }))
+      // A direction change transitions the workspace's inline margin. Two frames
+      // start layout, but the finite transition must finish before the baseline.
+      await page.locator('.liwan-shell-workspace').evaluate(async workspace => {
+        await new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        })
+        await Promise.all(workspace.getAnimations()
+          .filter(animation => animation instanceof CSSTransition)
+          .map(animation => animation.finished))
+      })
       const before = (await header.boundingBox())!
       const expectStableGeometry = async () => {
         await expect(page.locator('html')).toHaveAttribute('dir', direction)
