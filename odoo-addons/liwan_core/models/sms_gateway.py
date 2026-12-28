@@ -1,11 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import hashlib
+import hmac
 import logging
 import os
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass
 
 import requests
 
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.modules import module
 
@@ -38,6 +42,49 @@ TWILIO_ENDPOINT = 'https://verify.twilio.com/v2/Services/{service}/Verifications
 TWILIO_TIMEOUT = (3, 5)
 SAUDI_MOBILE_PATTERN = re.compile(r'\+9665[0-9]{8}')
 OTP_PATTERN = re.compile(r'[0-9]{6}')
+
+
+_SIGNIN_ISSUER = object()
+_SIGNIN_DELIVERY = ContextVar('liwan_signin_delivery', default=None)
+
+
+@dataclass(frozen=True, repr=False)
+class _SigninDeliveryScope:
+    """Process-local authority for one validated, capped sign-in issuance; never an ORM context value."""
+    issuer: object
+    database: str
+    record_id: int
+    user_id: int
+    channel: str
+    destination: str
+    code_hash: str
+
+
+def _signin_delivery_valid(env, scope, channel, destination=None, body=None):
+    if type(scope) is not _SigninDeliveryScope or scope.issuer is not _SIGNIN_ISSUER:
+        return False
+    if scope.database != env.cr.dbname or scope.channel != channel:
+        return False
+    if destination is not None and destination != scope.destination:
+        return False
+    if body is not None and (not isinstance(body, str) or not hmac.compare_digest(
+            hashlib.sha256(body.encode()).hexdigest(), scope.code_hash)):
+        return False
+    record = env['liwan.login.code'].browse(scope.record_id).exists()
+    if not record:
+        return False
+    record.invalidate_recordset()
+    user = record.user_id
+    user.invalidate_recordset()
+    if (record.purpose != 'signin' or record.user_id.id != scope.user_id
+            or record.channel != channel or record.destination != scope.destination
+            or not hmac.compare_digest(record.code_hash, scope.code_hash)
+            or record.revoked_at or record.consumed_at or record.expires_at <= fields.Datetime.now()
+            or not user.active or user.share):
+        return False
+    current = user._liwan_account_address() if channel == 'email' else user.liwan_mobile
+    return (current == scope.destination and (channel != 'sms' or bool(user.liwan_mobile_verified_at))
+            and env['liwan.sms.gateway']._liwan_signin_user_allowed(user))
 
 
 class SmsDeliveryError(Exception):
@@ -147,6 +194,16 @@ class LiwanSmsGateway(models.AbstractModel):
         if provider == AUTHENTICA:
             return self._liwan_authentica_config() is not None
         return not self._liwan_is_production()
+
+    @api.model
+    def _liwan_signin_user_allowed(self, user):
+        """Owner extension point for rechecking a sign-in account at its delivery boundary."""
+        return True
+
+    @api.model
+    def _liwan_code_delivery_allowed(self, purpose):
+        """Owner extension point before code creation; callers still enforce all account and rate gates."""
+        return True
 
     @api.model
     def _liwan_send(self, channel, destination, body):
