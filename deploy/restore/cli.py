@@ -241,7 +241,7 @@ def _run_status(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     _answer(status)
     for copy in status['copies']:
         if copy['orphan']:
-            _say(f'orphan copy: tenant {copy["tenant"]} is gone ({copy["tenant_state"]}) and its copy {copy["copy"]} is still here; '
+            _say(f'orphan copy: tenant {copy["tenant"]} is {copy["tenant_state"]}; its copy {copy["copy"]} is still here; '
                  'remove it with discard --copy')
     return EXIT_OK
 

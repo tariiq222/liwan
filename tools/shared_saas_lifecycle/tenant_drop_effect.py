@@ -32,9 +32,13 @@ import sys
 import time
 import unicodedata
 
+from deploy.backup.errors import BackupError
 from deploy.backup.tenant_restore import WORK_DIRECTORY_PREFIX as RESTORE_WORK_PREFIX
 from deploy.release import databases as release_copies
 from deploy.release.tenant_postgres import AI_DATABASE, session_role
+from deploy.restore.record import replacement_path
+from deploy.restore.stack import RuntimeConfig, Stack
+from deploy.restore.workspace_copy import CopyNames, STATUS_CONTAINER_MARK, WorkspaceCopy
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import (
     EffectError, MAX_OUTPUT, TENANT_DB_ROLE, TENANT_MARKER_PARAMETER, no_symlink, permit, validate_host,
@@ -59,7 +63,7 @@ FENCE_WAIT_SECONDS = 30
 # The copies of a workspace beside the live one, by the word `verify` reports each with, and how each name follows from the
 # database's. The removal and the proof both walk these tables: a new kind of copy is one row. Not so the `liwan_copy_*` of
 # `deploy.restore prepare`: it is a template database, which the plain DROP of `_drop_database` cannot remove (`drop_template_script`
-# of `deploy/backup/tenant_restore.py` can). Neither table nor proof knows it: the operator's `status` and `discard --copy` do.
+# of `deploy/backup/tenant_restore.py` can). It is proof-only below: `discard --copy` owns its identity checks and removal.
 DATABASE_COPIES = {'release_snapshot': release_copies.snapshot_name}
 FILESTORE_COPIES = {
     'filestore_pre': lambda database: database + release_copies.FILESTORE_SNAPSHOT_SUFFIX,
@@ -77,6 +81,7 @@ ERROR_CODES = frozenset({
     'identity_profile_mode', 'identity_company_mismatch', 'identity_marker_missing', 'identity_marker_mismatch',
     'restore_target_invalid', 'backup_id_invalid', 'database_missing', 'database_fence_unproven',
     'restore_copy_unreadable', 'restore_copy_marker_missing', 'restore_copy_marker_mismatch', 'restore_copy_unbound',
+    'workspace_restore_copy_requires_discard', 'workspace_restore_probe_failed',
     'backup_tenant_mismatch',
     'database_command_failed', 'database_fence_failed', 'database_drop_failed', 'database_still_present',
     'files_command_failed', 'files_still_present',
@@ -228,6 +233,10 @@ class Backend:
     def filestore(self, service, payload):
         raise NotImplementedError
 
+    def workspace_restore_helpers(self, names):
+        """Whether any helper of this copy remains; an unsupported probe never proves absence."""
+        raise EffectError('workspace_restore_probe_failed')
+
 
 PSQL_FLAGS = ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1']
 
@@ -260,6 +269,7 @@ class ComposeBackend(Backend):
 
     def __init__(self, config, data_dir=files.CONTAINER_DATA_DIR):
         self._data_dir = data_dir
+        self.runtime = RuntimeConfig(config['projectName'], Path(config['composeFile']), Path(config['envFile']), Path(config['stateDir']))
         self.base = ['docker', 'compose', '--project-name', config['projectName'], '--env-file', config['envFile'],
                      '--file', config['composeFile'], '--profile', 'restore']
 
@@ -277,12 +287,21 @@ class ComposeBackend(Backend):
         args = self.base + ['exec', '-T', service, '/opt/venv/bin/python', '-c', source]
         return _parse_files_output(_run(args, json.dumps(payload), 300, 'files_command_failed'))
 
+    def workspace_restore_helpers(self, names):
+        # The owning survey only lists containers, including stopped ones. It refuses an incomplete project list.
+        stack = Stack(self.runtime, subprocess.run, container_mark=STATUS_CONTAINER_MARK)
+        try:
+            return bool(WorkspaceCopy(names, stack, tenant=None).containers())
+        except (BackupError, OSError):
+            raise EffectError('workspace_restore_probe_failed') from None
+
 
 class LocalBackend(Backend):
     """A server and data directories reachable from this process (tests, and an operator running on the host)."""
 
-    def __init__(self, psql_argv, data_dirs):
+    def __init__(self, psql_argv, data_dirs, restore_helpers=None):
         self.psql_argv, self.data_dirs = psql_argv, data_dirs
+        self.restore_helpers = restore_helpers
 
     def psql(self, service, database, sql):
         argv = list(self.psql_argv[service])
@@ -294,6 +313,11 @@ class LocalBackend(Backend):
 
     def filestore(self, service, payload):
         return _parse_files_output(json.dumps(files.run(payload)))
+
+    def workspace_restore_helpers(self, names):
+        if self.restore_helpers is None:
+            raise EffectError('workspace_restore_probe_failed')
+        return self.restore_helpers(names)
 
 
 def quote_literal(value):
@@ -329,7 +353,10 @@ class TenantDrop:
     def _permit(self, stage):
         """One permit per mutating stage, asked before its first change and never for a dry run."""
         if not self.dry_run and stage not in self._permitted:
+            database = validate_tenant_database(self.plan)
+            self._require_no_workspace_restore_copy(database)
             self.permit(stage)
+            self._require_no_workspace_restore_copy(database)
             self._permitted.add(stage)
 
     def _database_state(self, service, database):
@@ -529,8 +556,39 @@ class TenantDrop:
             **{word: self._files('odoo', name, dry_run=True)['state'] != 'absent' for word, name in filestores.items()},
             'restore_work': any(entry.startswith(f'{RESTORE_WORK_PREFIX}{database}-') for entry in entries),
             'release_work': release_copies.COPIES_DIRECTORY in entries and self._release_may_hold(database),
+            **self._workspace_restore_parts(database, entries),
         }
         return [word for word, present in held.items() if present]
+
+    def _workspace_restore_parts(self, database, entries=None):
+        """Proof only; never feed a template copy to the plain database or filestore removal tables.
+
+        The owning helper derives every name. A malformed state, dangling link or unfinished replacement is still
+        retained evidence; no content is trusted to declare absence or to authorize deleting it. Only the documented
+        `deploy.restore discard --copy` identity checks may authorize the operator's removal.
+        """
+        names = CopyNames(database)
+        if entries is None:
+            try:
+                entries = os.listdir(self.state_dir)
+            except OSError:
+                raise EffectError('path_invalid') from None
+        state_path = names.state_path(self.state_dir)
+        helpers = self.backend.workspace_restore_helpers(names)
+        if type(helpers) is not bool:
+            raise EffectError('workspace_restore_probe_failed')
+        return {
+            'workspace_restore_database': self._exists('db', names.database),
+            'workspace_restore_filestore': self._files('odoo', names.database, dry_run=True)['state'] != 'absent',
+            'workspace_restore_state': state_path.name in entries,
+            'workspace_restore_state_pending': replacement_path(state_path).name in entries,
+            'workspace_restore_work': any(entry.startswith(names.work_prefix) for entry in entries),
+            'workspace_restore_helpers': helpers,
+        }
+
+    def _require_no_workspace_restore_copy(self, database):
+        if any(self._workspace_restore_parts(database).values()):
+            raise EffectError('workspace_restore_copy_requires_discard')
 
     @staticmethod
     def _names(copies, database):
@@ -598,6 +656,7 @@ class TenantDrop:
         """The copies of the database go first, so a run killed in between resumes with the live database still there to prove
         the identity from. With no live database left, the copies go by their names."""
         database = validate_tenant_database(self.plan)
+        self._require_no_workspace_restore_copy(database)
         copies = self._names(DATABASE_COPIES, database)
         absent = {'state': 'absent', 'sessionsTerminated': 0}
         proven = self._prove_identity(database)

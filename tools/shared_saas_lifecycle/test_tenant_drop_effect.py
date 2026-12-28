@@ -20,6 +20,8 @@ from unittest import mock
 import uuid
 
 from deploy.release import databases as release_copies, kept_copies
+from deploy.restore.record import replacement_path
+from deploy.restore.workspace_copy import CopyNames
 from tools.shared_saas_lifecycle import tenant_drop_effect as effect
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
@@ -85,6 +87,7 @@ class GuardTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix='liwan-drop-guard-')).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / 'state').mkdir()
 
     def refuse(self, code, **override):
         plan = make_plan(**override)
@@ -129,7 +132,7 @@ class GuardTests(unittest.TestCase):
                 self.refuse('backup_id_invalid', backupIds=[value])
 
     def test_the_compose_backend_runs_sql_as_the_admin_role_not_the_runtime_role(self):
-        backend = effect.ComposeBackend({'projectName': 'liwan-shared-droptest', 'envFile': 'runtime.env', 'composeFile': 'compose.yml'})
+        backend = effect.ComposeBackend(make_request(self.root, 'verify', make_plan())['config'])
         with mock.patch.object(effect, '_run', return_value='') as run:
             backend.psql('db', 'postgres', 'SELECT 1')
         args = run.call_args.args[0]
@@ -137,7 +140,7 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn('odoo', args[args.index('psql'):])
 
     def test_the_compose_backend_logs_in_as_the_application_role_inside_a_tenant_database(self):
-        backend = effect.ComposeBackend({'projectName': 'liwan-shared-droptest', 'envFile': 'runtime.env', 'composeFile': 'compose.yml'})
+        backend = effect.ComposeBackend(make_request(self.root, 'verify', make_plan())['config'])
         for service, database, role in (('db', 'liwan_scratch_' + 'a' * 32, 'odoo'), ('restore-db', 'liwan_scratch_' + 'a' * 32, 'odoo'),
                                         ('db', 'postgres', 'postgres')):
             with self.subTest(database=database, service=service), mock.patch.object(effect, '_run', return_value='') as run:
@@ -243,8 +246,10 @@ class GuardTests(unittest.TestCase):
         config = request['config']
         for dry in (True, False):
             request['dryRun'] = dry
-            with mock.patch.object(effect, '_run', side_effect=container):
-                result = effect.execute(request, effect.ComposeBackend(config, data_dir=str(data)), lambda stage: None)
+            backend = effect.ComposeBackend(config, data_dir=str(data))
+            with mock.patch.object(effect, '_run', side_effect=container), \
+                    mock.patch.object(backend, 'workspace_restore_helpers', return_value=False):
+                result = effect.execute(request, backend, lambda stage: None)
             self.assertEqual(result['state'], 'would_remove' if dry else 'removed')
         self.assertTrue(shipped and all(set(payload) == files.PAYLOAD_KEYS for payload in shipped))
         self.assertTrue(all(payload['dataDir'] == str(data) for payload in shipped))
@@ -396,6 +401,149 @@ class FilesModuleTests(unittest.TestCase):
         with self.assertRaises(files.FileRefused):
             files.remove_file(directory, 'link.json', False)
         self.assertTrue((directory / 'other.json').exists())
+
+
+class RetainedCopyBackend(effect.LocalBackend):
+    """In-memory database facts, real temporary filestores; never starts PostgreSQL or Docker."""
+
+    def __init__(self, root):
+        super().__init__({}, {'odoo': root / 'data', 'restore-odoo': root / 'restore-data'})
+        self.databases = {}
+        self.mutations = []
+        self.helpers = False
+
+    def workspace_restore_helpers(self, names):
+        return self.helpers
+
+    def psql(self, service, database, sql):
+        if 'FROM pg_database WHERE datname = ' in sql:
+            name = sql.rsplit("'", 2)[1]
+            return self.databases.get(name, '')
+        if sql.startswith('SELECT count(*) FROM pg_stat_activity'):
+            return '0'
+        self.mutations.append(sql)
+        raise AssertionError('retained copy must be refused before any database mutation')
+
+
+class RetainedWorkspaceCopyTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='liwan-drop-copy-proof-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.state = self.root / 'state'
+        self.state.mkdir()
+        (self.root / 'data' / 'filestore').mkdir(parents=True)
+        self.plan = make_plan()
+        self.names = CopyNames(self.plan['database'])
+        self.backend = RetainedCopyBackend(self.root)
+        self.permits = []
+
+    def run_stage(self, stage, permit=None):
+        return effect.execute(make_request(self.root, stage, self.plan), self.backend, permit or self.permits.append)
+
+    def test_absent_workspace_proof_names_each_retained_prepare_artifact_without_removing_it(self):
+        fixtures = {
+            'workspace_restore_database': lambda: self.backend.databases.update({self.names.database: 'false|copy stamp'}),
+            'workspace_restore_filestore': lambda: (self.root / 'data' / 'filestore' / self.names.database).mkdir(),
+            'workspace_restore_state': lambda: self.names.state_path(self.state).write_text('not even valid JSON'),
+            'workspace_restore_state_pending': lambda: replacement_path(self.names.state_path(self.state)).write_text('partial record'),
+            'workspace_restore_work': lambda: (self.state / (self.names.work_prefix + 'killed')).mkdir(),
+            'workspace_restore_helpers': lambda: setattr(self.backend, 'helpers', True),
+        }
+        expected = []
+        for word, create in fixtures.items():
+            with self.subTest(artifact=word):
+                create()
+                expected.append(word)
+                result = self.run_stage('verify')
+                self.assertEqual(result['verdict'], 'absent')
+                self.assertEqual(result['remaining'], expected)
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+                    self.run_stage('drop_database')
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.backend.mutations, [])
+        self.assertTrue(self.names.state_path(self.state).exists())
+
+    def test_retained_state_blocks_irreversible_drop_before_a_permit_even_when_live_database_is_absent(self):
+        self.names.state_path(self.state).write_text('{}')
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+            self.run_stage('drop_database')
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.backend.mutations, [])
+
+    def test_a_direct_filestore_stage_also_refuses_before_its_first_removal(self):
+        store = self.root / 'data' / 'filestore' / self.plan['database']
+        store.mkdir()
+        (store / 'attachment').write_text('retained')
+        self.names.state_path(self.state).write_text('{}')
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+            self.run_stage('remove_filestore')
+        self.assertTrue((store / 'attachment').exists())
+        self.assertEqual(self.permits, [])
+
+    def test_copy_appearing_during_permit_blocks_the_first_irreversible_change(self):
+        request = make_request(self.root, 'drop_database', self.plan)
+        stamp = f"liwan-drop {self.plan['requestId']} {request['planDigest']}"
+        self.backend.databases[self.plan['database']] = 'false|' + stamp
+
+        def permit(stage):
+            self.permits.append(stage)
+            (self.state / (self.names.work_prefix + 'late')).mkdir()
+
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+            effect.execute(request, self.backend, permit)
+        self.assertEqual(self.permits, ['drop-database'])
+        self.assertEqual(self.backend.mutations, [])
+
+    def test_copy_of_a_neighbouring_workspace_does_not_block_this_absence_proof(self):
+        neighbour = CopyNames(self.plan['database'] + '_other')
+        self.backend.databases[neighbour.database] = 'false|copy stamp'
+        (self.root / 'data' / 'filestore' / neighbour.database).mkdir()
+        neighbour.state_path(self.state).write_text('{}')
+        (self.state / (neighbour.work_prefix + 'killed')).mkdir()
+        self.assertEqual(self.run_stage('verify')['remaining'], [])
+
+    def test_a_dangling_state_link_is_retained_evidence_and_not_absence(self):
+        self.names.state_path(self.state).symlink_to(self.root / 'missing')
+        self.assertEqual(self.run_stage('verify')['remaining'], ['workspace_restore_state'])
+
+    def test_an_unreadable_state_directory_cannot_prove_a_copy_absent(self):
+        with mock.patch.object(effect.os, 'listdir', side_effect=PermissionError):
+            with self.assertRaises(EffectError):
+                self.run_stage('verify')
+
+    def test_an_unavailable_helper_probe_cannot_prove_a_copy_absent(self):
+        backend = effect.LocalBackend({}, {'odoo': self.root / 'data'})
+        backend.psql = self.backend.psql
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            effect.execute(make_request(self.root, 'verify', self.plan), backend)
+
+    def test_a_malformed_helper_probe_result_never_reads_as_absence(self):
+        for answer in (None, 0, '', []):
+            with self.subTest(answer=answer):
+                self.backend.helpers = answer
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                    self.run_stage('verify')
+
+    def test_compose_copy_probe_uses_the_owner_filter_and_requires_the_database_service(self):
+        config = make_request(self.root, 'verify', self.plan)['config']
+        project = config['projectName']
+        mine = project + self.names.container_mark + 'abc12345-fetch'
+        other = project + CopyNames(self.plan['database'] + '_other').container_mark + 'abc12345-fetch'
+        backend = effect.ComposeBackend(config)
+        for container_state in ('running', 'exited', 'created'):
+            output = f'{project}-db-1|db|running\n{mine}|odoo|{container_state}\n{other}|odoo|running\n'
+            with self.subTest(state=container_state), mock.patch.object(effect.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')) as run:
+                self.assertTrue(backend.workspace_restore_helpers(self.names))
+                self.assertEqual(run.call_args.args[0][0:3], ['docker', 'ps', '-a'])
+                self.assertIn(f'label=com.docker.compose.project={project}', run.call_args.args[0])
+        output = f'{project}-db-1|db|running\n{other}|odoo|running\n'
+        with mock.patch.object(effect.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
+            self.assertFalse(backend.workspace_restore_helpers(self.names))
+        for output in ('', 'invalid', mine + '|odoo|running\n'):
+            with self.subTest(output=output), mock.patch.object(effect.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                    backend.workspace_restore_helpers(self.names)
 
 
 class PostgresCluster:
@@ -556,7 +704,7 @@ class RealDropTests(unittest.TestCase):
         self.egress.mkdir()
         self.backend = effect.LocalBackend(
             {'db': self.cluster.argv, 'restore-db': self.cluster.argv},
-            {'odoo': self.root / 'data', 'restore-odoo': self.root / 'restore-data'})
+            {'odoo': self.root / 'data', 'restore-odoo': self.root / 'restore-data'}, restore_helpers=lambda names: False)
         self.permits = []
         self.database = 'liwan_drop_test_' + uuid.uuid4().hex[:12]
         self.plan = make_plan(self.database)
@@ -1262,7 +1410,7 @@ class RealDropTests(unittest.TestCase):
                 raise EffectError('database_command_failed')
             return real(service, database, sql)
 
-        flaky = effect.LocalBackend(self.backend.psql_argv, self.backend.data_dirs)
+        flaky = effect.LocalBackend(self.backend.psql_argv, self.backend.data_dirs, restore_helpers=self.backend.restore_helpers)
         flaky.psql = psql
         return flaky
 

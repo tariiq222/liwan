@@ -1669,6 +1669,20 @@ class CommandCase(PrepareCase):
         return mock.patch.object(record_files, 'write_new_file', refuse)
 
 
+class TestStatusReporting(unittest.TestCase):
+    def test_status_names_the_binding_state_without_claiming_a_moved_workspace_is_gone(self):
+        for state in ('retired', 'unbound', 'bound_to_another_database'):
+            with self.subTest(state=state), mock.patch.object(cli, 'load_runtime_config'), \
+                    mock.patch.object(cli, 'workspace_status', return_value={'copies': [
+                        {'orphan': True, 'tenant': 'acme', 'tenant_state': state, 'copy': 'liwan_copy_0123456789abcdef'}
+                    ]}), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+                code = cli.main(['status', '--runtime-config', '/unopened/runtime.json'])
+                self.assertEqual(code, 0)
+                self.assertIn(f'tenant acme is {state};', stderr.getvalue())
+                self.assertNotIn('is gone', stderr.getvalue())
+                self.assertIn('discard --copy', stderr.getvalue())
+
+
 class TestCommands(CommandCase):
     def test_a_copy_is_prepared_shown_and_discarded_and_no_service_is_touched(self):
         code, record, stderr = self.run_prepare()
@@ -1913,7 +1927,7 @@ class TestCommands(CommandCase):
                     copy = answer['copies'][0]
                     self.assertEqual((code, copy['tenant'], copy['tenant_state'], copy['orphan'], copy['state'], copy['source_backup']['captured_at']),
                                      (0, TENANT, state, True, 'ready', STAMP))
-                    self.assertIn(f'orphan copy: tenant {TENANT} is gone ({state})', stderr)
+                    self.assertIn(f'orphan copy: tenant {TENANT} is {state};', stderr)
                 code, record, _stderr = self.run_discard()
                 self.assertEqual((code, record['status'], record['tenant_state'], record['database']), (0, 'discarded', state, LIVE))
                 self.assert_no_copy()
