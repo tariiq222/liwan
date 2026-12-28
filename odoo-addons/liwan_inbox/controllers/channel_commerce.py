@@ -27,13 +27,13 @@ class ChannelCommerceController(http.Controller):
     @http.route('/api/v1/inbox/channels/<int:channel_id>/commerce', type='json2', auth='user', methods=['GET'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', CATALOG_FEATURE, operation='read')
-    @requires_capability(REPLY)
+    @requires_capability(REPLY, CATALOG_MANAGE, match='any')
     def read_commerce(self, channel_id, **_):
         """The channel's catalog and Meta's cart and catalog button settings (refreshed by a catalog manager when stale).
 
         A demo asks Meta nothing and shows the stored mirror.
         """
-        channel = whatsapp_channel(channel_id, REPLY)
+        channel = whatsapp_channel(channel_id, REPLY, CATALOG_MANAGE)
         if (
             channel._liwan_catalog() and holds(CATALOG_MANAGE, channel.owner_company_id)
             and channel.env['liwan.entitlement.service']._liwan_external_comms_allowed()

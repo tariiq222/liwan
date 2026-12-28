@@ -338,6 +338,14 @@ function templateDetail(ctx, id, url) {
 export function reportsRoute(ctx, method, parts, url) {
   if (method !== 'GET') return undefined
   const [, , , , name, id] = parts
+  if (name === 'options') {
+    const by = url.searchParams.get('by')
+    const kind = url.searchParams.get('kind')
+    if (!['channel', 'department', 'agent'].includes(by)) return ctx.fail(422, 'invalid', 'unknown dimension', 'by')
+    if (kind && (by !== 'channel' || !['whatsapp', 'tiktok'].includes(kind))) return ctx.fail(422, 'invalid', 'invalid channel kind', 'kind')
+    const records = by === 'channel' ? ctx.state.channels.filter(channel => !kind || channel.kind === kind) : by === 'department' ? ctx.state.departments : [ctx.ME, ...ctx.AGENTS]
+    return ctx.ok(ctx.page(records.map(({ id, name }) => ({ id, name })), url))
+  }
   if (name === 'overview') return overview(ctx, url)
   if (name === 'breakdown') return breakdown(ctx, url)
   if (name === 'export') return exportCsv(ctx, url)

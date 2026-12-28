@@ -19,7 +19,7 @@ const STORED = {
 } as unknown as InboxCampaign
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
-function mountForm(props: { campaign?: InboxCampaign } = {}, dailyCap = 100) {
+function mountForm(props: { campaign?: InboxCampaign } = {}, dailyCap = 100, channels = [{ id: 1, name: 'ق', state: 'connected' }]) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-campaign-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const save = vi.fn(async (_input: { id?: number; body: unknown }) => ({ ...STORED, id: 9 }))
@@ -32,7 +32,7 @@ function mountForm(props: { campaign?: InboxCampaign } = {}, dailyCap = 100) {
     ...params, InboxTemplatePicker: {}, InboxTemplatePreview: {}, InboxCampaignContactPicker: {}, InboxCampaignParamsMapper: {}, HEADER_MEDIA_ACCEPT: {}, inboxUploadProblem: () => null,
     useSaveInboxCampaign: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     useUploadInboxCampaignHeader: () => ({ mutateAsync: vi.fn() }),
-    useInboxCampaignChannels: () => ({ data: Vue.ref({ items: [{ id: 1, name: 'ق' }], total: 1 }) }),
+    useInboxCampaignChannels: () => ({ data: Vue.ref({ items: channels, total: channels.length }) }),
     useInboxAudienceChoices: () => ({ data: Vue.ref({ items: [{ id: 2, name: 'ج', reachable_count: 5, contact_count: 8 }], total: 1 }) }),
     useInboxCampaignSettings: () => ({ data: Vue.ref({ default_daily_cap: dailyCap }) }),
     useInboxChannelSending: () => ({ data: Vue.ref(null) }),
@@ -124,6 +124,14 @@ describe('InboxCampaignForm', () => {
     expect(state.dirty).toBe(false)
     state.draft.name = 'اسم آخر'
     expect(state.dirty).toBe(true)
+  })
+
+  it('offers connected channels only, and keeps the stored channel of a campaign whose channel was disabled', () => {
+    const channels = [{ id: 1, name: 'ق', state: 'disabled' }, { id: 2, name: 'متصلة', state: 'connected' }, { id: 3, name: 'خطأ', state: 'error' }]
+    expect(mountForm({}, 100, channels).state.channelItems).toEqual([{ value: 2, label: 'متصلة' }])
+    const { state } = mountForm({ campaign: { ...STORED, state: 'paused' } }, 100, channels)
+    expect(state.channelItems).toEqual([{ value: 1, label: 'ق' }, { value: 2, label: 'متصلة' }])
+    expect(state.draft.channelId).toBe(1)
   })
 
   it('lets a paused campaign change only its name, daily cap and working-hours rule', async () => {

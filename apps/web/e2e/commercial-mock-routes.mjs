@@ -20,15 +20,18 @@ const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'a
 const notFound = res => json(res, 404, { code: 'not_found', message: 'Not found' })
 const byId = (collection, id) => collection.items.find(item => item.id === id)
 
-function customer(res, path) {
-  const rest = path.replace('/v1/customer/', '')
+function customer(res, url) {
+  const rest = url.pathname.replace('/v1/customer/', '')
   if (rest === 'subscription') return json(res, 200, withSavedCard(fixtures.subscription))
   if (rest === 'catalog') return json(res, 200, fixtures.catalog)
   if (rest === 'usage') return json(res, 200, fixtures.usage)
   if (rest === 'payment-methods') { const card = withSavedCard(fixtures.subscription).auto_renew.payment_method; return json(res, 200, { items: card ? [card] : [], total: card ? 1 : 0 }) }
   if (rest === 'deletion') return json(res, 200, { deletion: null })
   if (rest === 'branches') return json(res, 200, fixtures.branches)
-  if (rest === 'invoices') return json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
+  if (rest === 'invoices') {
+    const page = Number(url.searchParams.get('page') ?? 1), limit = Number(url.searchParams.get('limit') ?? 50)
+    return json(res, 200, { items: fixtures.invoices.items.slice((page - 1) * limit, page * limit), total: fixtures.invoices.total })
+  }
   const transfer = /^invoices\/([^/]+)\/bank-transfer$/.exec(rest)
   if (transfer) {
     const open = byId(fixtures.invoices, decodeURIComponent(transfer[1]))
@@ -62,6 +65,6 @@ export function handleCommercial(req, res, url) {
     return true
   }
   if (req.method !== 'GET') return json(res, 501, { code: 'not_implemented', message: 'read-only' }), true
-  customer(res, url.pathname)
+  customer(res, url)
   return true
 }

@@ -10,6 +10,9 @@ test('the customer list uses the list template, badges and keyboard record navig
  await expect(page.getByTestId('not-official')).toBeVisible(); const line=page.getByTestId('invoice-line').first()
  await expect(line).toContainText('× 3'); await expect(line.locator('bdi').nth(1)).toContainText('1'); await expect(line.locator('bdi').nth(2)).toContainText('3')
 })
+test('a page past the last one moves to the last page, and its invoices show', async ({ page }) => {
+ await open(page,'/subscription/invoices?page=9'); await expect(page).toHaveURL(/\/subscription\/invoices$/); await expect(rows(page)).toHaveCount(2)
+})
 test('an unknown invoice shows the shared not found state without invoice data', async ({ page }) => {
  await open(page,'/subscription/invoices/nope'); await expect(page.locator('[data-slot="not-found-state"]')).toBeVisible(); await expect(page.getByTestId('invoice-line')).toHaveCount(0)
 })

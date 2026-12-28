@@ -143,8 +143,8 @@ async function selectInvoices(pool: Q, { customer_id, status, limit = 50, offset
 }
 
 /** A customer's own invoices; the customer name is never part of this view. */
-export async function listInvoices(pool: Q, { customer_id }: { customer_id: string }): Promise<{ items: InvoiceView[]; total: number }> {
-  const { rows, total } = await selectInvoices(pool, { customer_id })
+export async function listInvoices(pool: Q, { customer_id, limit, offset }: { customer_id: string; limit?: number; offset?: number }): Promise<{ items: InvoiceView[]; total: number }> {
+  const { rows, total } = await selectInvoices(pool, { customer_id, limit, offset })
   return { items: await hydrate(pool, rows), total }
 }
 

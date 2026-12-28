@@ -66,6 +66,31 @@ suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
     const response=await call('/v1/customer/quotes',{body:{nested:[{[field]:randomUUID()}]},capabilities:['subscription.manage']})
     expect(response.status).toBe(400);expect(await response.json()).toMatchObject({code:'forbidden_field',field})
   })
+  it('pages the invoices of the calling tenant only, newest first, without a gap or a repeat',async()=>{
+    const paged=await fixture(), ids=[paged.invoice]
+    for(let n=1;n<5;n++){
+      const id=randomUUID();ids.push(id)
+      await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,created_at)
+        VALUES($1,$2,$3,'renewal','SAR',2,100,15,115,'2026-10-01','2026-11-01',now()+$4*interval '1 minute')`,[id,paged.customer,paged.subscription,n])
+    }
+    const read=async(query:string)=>{const response=await call(`/v1/customer/invoices${query}`,{tenantId:paged.tenant});expect(response.status).toBe(200);const body=await response.json() as {items:{id:string}[];total:number};return {ids:body.items.map(item=>item.id),total:body.total}}
+    const newest=[...ids].reverse()
+    expect(await read('')).toEqual({ids:newest,total:5})
+    expect(await read('?page=1&limit=2')).toEqual({ids:newest.slice(0,2),total:5})
+    expect(await read('?page=2&limit=2')).toEqual({ids:newest.slice(2,4),total:5})
+    expect(await read('?page=3&limit=2')).toEqual({ids:newest.slice(4),total:5})
+    expect(await read('?page=9&limit=2')).toEqual({ids:[],total:5})
+  })
+  it.each([['page=0','page'],['page=1.5','page'],['page=x','page'],['page=100001','page'],['limit=0','limit'],['limit=101','limit'],['offset=50','query']])('refuses the invoice list query %s',async(query,field)=>{
+    const response=await call(`/v1/customer/invoices?${query}`)
+    expect(response.status).toBe(422);expect(await response.json()).toMatchObject({code:'invalid',field})
+  })
+  it('refuses a customer or tenant named in the invoice list query',async()=>{
+    for(const field of ['customer_id','tenant_id']){
+      const response=await call(`/v1/customer/invoices?page=1&${field}=${field==='tenant_id'?otherTenant:randomUUID()}`)
+      expect(response.status).toBe(400);expect(await response.json()).toMatchObject({code:'forbidden_field',field})
+    }
+  })
   it('requires the endpoint capability',async()=>{expect((await call('/v1/customer/invoices',{capabilities:[]})).status).toBe(403)})
   it('requires separate read and manage capabilities for the signed trial endpoints', async () => {
     expect((await call('/v1/customer/trial/end-preview', { capabilities: [] })).status).toBe(403)
