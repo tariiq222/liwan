@@ -12,11 +12,25 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 from deploy import alerts
 
 HERE = Path(__file__).resolve().parent
+MONITOR = 'liwan_host_monitor'
+STUCK_CRONS = alerts.SQL_STUCK_CRONS.format(seconds=60)
+STUCK_EXPORTS = alerts.SQL_STUCK_EXPORTS.format(seconds=60)
+STUCK_KNOWLEDGE = alerts.SQL_STUCK_KNOWLEDGE.format(seconds=60)
+# The server log is the marker: a sequence cannot be one, because nextval fails in the read-only probe.
+PLANTED = '''
+    CREATE FUNCTION {schema}.planted() RETURNS bool LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN
+      RAISE WARNING 'planted code ran as % and saw % foreign queries', current_user,
+        (SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usename <> current_user AND query LIKE '%foreign-text%');
+      RETURN true;
+    END $$;
+'''
 
 
 def helper():
@@ -48,6 +62,12 @@ class SqlContract(unittest.TestCase):
                 self.assertEqual(calls, [])
                 # REVOKE ... FROM names the monitor role, not a relation.
                 self.assertLessEqual(set(relations), {helper().ROLE})
+
+    def test_the_monitor_loses_its_memberships_and_gets_none(self):
+        sql = helper().build_sql(['live'], apply=True)
+        self.assertIn(f'REVOKE pg_monitor, pg_read_all_data, pg_read_all_stats FROM {MONITOR};', sql)
+        # A grant without ON is a role membership.
+        self.assertNotRegex(sql, r'GRANT (?:(?! ON ).)* TO ')
 
     def test_real_registry_resolver_excludes_disabled_and_retired(self):
         with tempfile.TemporaryDirectory(prefix='liwan-monitor-registry-') as tmp:
@@ -121,8 +141,53 @@ class PrivatePostgres(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
         return result
 
+    def probe(self, sql, database='postgres'):
+        """Read as deploy.alerts does, with its psql flags and session options."""
+        with mock.patch.dict(os.environ, PGHOST=str(self.root), PGPORT=self.port, PGUSER=MONITOR):
+            return alerts.Probes().query(str(self.bin / 'psql'), database, sql)
+
+    def memberships(self):
+        return self.sql(f"SELECT count(*) FROM pg_auth_members WHERE member = '{MONITOR}'::regrole").stdout.strip()
+
+    def workspaces(self, *names):
+        """Production's layout: the administrator owns the databases, the application roles own the tables."""
+        self.sql(f'CREATE ROLE {MONITOR} LOGIN; CREATE ROLE odoo LOGIN; CREATE ROLE liwan_ai LOGIN; '
+                 'REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;')
+        for name in names:
+            self.sql(f'CREATE DATABASE {name}')
+            self.sql('GRANT CREATE ON SCHEMA public TO odoo; CREATE SCHEMA liwan_ai AUTHORIZATION liwan_ai;', name)
+            self.sql('''
+                CREATE TABLE ir_cron(active bool, nextcall timestamp, first_failure_date timestamp);
+                CREATE TABLE liwan_tenant_export(state varchar, write_date timestamp);
+                INSERT INTO ir_cron VALUES (true, '2000-01-01');
+                INSERT INTO liwan_tenant_export VALUES ('running', '2000-01-01'), ('done', '2000-01-01');
+            ''' + PLANTED.format(schema='public'), name, 'odoo')
+            self.sql('''
+                CREATE TABLE liwan_ai.ai_knowledge_queue(created_at timestamptz);
+                INSERT INTO liwan_ai.ai_knowledge_queue VALUES ('2000-01-01');
+            ''' + PLANTED.format(schema='liwan_ai'), name, 'liwan_ai')
+
+    def planted_runs(self):
+        """The foreign queries seen by each planted call that ran as the monitor."""
+        return re.findall(f'planted code ran as {MONITOR} and saw ([0-9]+) foreign', (self.root / 'log').read_text())
+
+    def open_session(self, user, sql=''):
+        """Hold a session of another role until the cluster stops."""
+        process = subprocess.Popen([self.bin / 'psql', '-X', '-h', str(self.root), '-p', self.port, '-U', user, '-d', 'postgres'],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(process.communicate)
+        process.stdin.write(sql + '\n')
+        process.stdin.flush()
+
+    def wait_for(self, read, expected):
+        """Sessions open and close asynchronously, so an exact answer can take a moment."""
+        deadline = time.monotonic() + 15
+        while (answer := read()) != expected and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(answer, expected)
+
     def test_fixed_probes_and_privilege_boundaries_are_repeatable(self):
-        self.sql('CREATE ROLE liwan_host_monitor LOGIN; GRANT pg_monitor, pg_read_all_data TO liwan_host_monitor; '
+        self.sql('CREATE ROLE liwan_host_monitor LOGIN; GRANT pg_monitor, pg_read_all_data, pg_read_all_stats TO liwan_host_monitor; '
                  'CREATE ROLE unrelated LOGIN; CREATE DATABASE monitor_tenant; CREATE DATABASE monitor_unknown;')
         self.sql('REVOKE ALL ON DATABASE monitor_tenant FROM PUBLIC; '
                  'REVOKE ALL ON DATABASE monitor_unknown FROM PUBLIC; '
@@ -150,14 +215,15 @@ class PrivatePostgres(unittest.TestCase):
             for sql in [alerts.SQL_HAS_KNOWLEDGE_QUEUE, alerts.SQL_STUCK_KNOWLEDGE,
                         alerts.SQL_STUCK_EXPORTS, alerts.SQL_STUCK_CRONS,
                         alerts.SQL_HAS_PAYMENT_TRANSACTIONS, alerts.SQL_UNRESOLVED_CHECKOUTS]:
-                self.sql(sql.format(seconds=60, window_seconds=86400), 'monitor_tenant', 'liwan_host_monitor')
-            self.assertTrue(self.sql(alerts.SQL_CONNECTIONS, user='liwan_host_monitor').stdout.strip().endswith('|1'))
-        for sql in ['SELECT * FROM res_partner', 'SELECT secret FROM ir_cron',
-                    'SET default_transaction_read_only=off; UPDATE ir_cron SET active=false',
-                    'SET default_transaction_read_only=off; CREATE TABLE nope(id int)']:
+                self.probe(sql.format(seconds=60, window_seconds=86400), 'monitor_tenant')
+            self.assertRegex(self.probe(alerts.SQL_CONNECTIONS), r'^[1-9][0-9]*[|][1-9][0-9]*$')
+            self.assertEqual(self.memberships(), '0')
+        for sql in ['SELECT * FROM public.res_partner', 'SELECT secret FROM public.ir_cron',
+                    'SET default_transaction_read_only=off; UPDATE public.ir_cron SET active=false',
+                    'SET default_transaction_read_only=off; CREATE TABLE public.nope(id int)']:
             self.sql(sql, 'monitor_tenant', 'liwan_host_monitor', ok=False)
         self.assertEqual(self.sql('SHOW default_transaction_read_only', 'monitor_tenant', 'liwan_host_monitor').stdout.strip(), 'on')
-        self.assertEqual(self.sql('SHOW search_path', 'monitor_tenant', 'liwan_host_monitor').stdout.strip(), 'pg_catalog, public')
+        self.assertEqual(self.sql('SHOW search_path', 'monitor_tenant', 'liwan_host_monitor').stdout.strip(), 'pg_catalog')
         self.sql('SET default_transaction_read_only=off; CREATE TEMP TABLE session_only(id int)',
                  'monitor_tenant', 'liwan_host_monitor')
         self.sql('SELECT 1', 'monitor_unknown', 'liwan_host_monitor', ok=False)
@@ -165,7 +231,7 @@ class PrivatePostgres(unittest.TestCase):
         # Optional modules absent is supported, but an incomplete present module is refused.
         self.sql('DROP TABLE liwan_ai.ai_knowledge_queue', 'monitor_tenant')
         self.sql(module.build_sql(['monitor_tenant'], apply=True))
-        self.assertEqual(self.sql(alerts.SQL_HAS_KNOWLEDGE_QUEUE, 'monitor_tenant', 'liwan_host_monitor').stdout.strip(), '0')
+        self.assertEqual(self.probe(alerts.SQL_HAS_KNOWLEDGE_QUEUE, 'monitor_tenant'), '0')
         self.sql('DROP SCHEMA liwan_ai CASCADE; DROP TABLE payment_transaction; DROP TABLE payment_provider;', 'monitor_tenant')
         self.sql(module.build_sql(['monitor_tenant'], apply=True))
         self.sql('CREATE TABLE payment_transaction(secret text)', 'monitor_tenant')
@@ -216,6 +282,70 @@ class PrivatePostgres(unittest.TestCase):
                 self.assertEqual(self.sql('SELECT is_called FROM public.planted_calls', 'hostile_tenant').stdout.strip(), 'f')
         self.sql('SELECT active, nextcall, first_failure_date FROM public.ir_cron; '
                  'SELECT state, write_date FROM public.liwan_tenant_export;', 'hostile_tenant', 'liwan_host_monitor')
+
+    def test_connections_of_every_role_are_counted_without_a_membership(self):
+        self.workspaces('live')
+        self.sql(helper().build_sql(['live'], apply=True))
+        self.assertEqual(self.memberships(), '0')
+        self.open_session('odoo')
+        self.open_session('liwan_ai')
+        # The third session is the probe itself.
+        self.wait_for(lambda: self.probe(alerts.SQL_CONNECTIONS).split('|')[0], '3')
+
+    def test_a_membership_granted_by_another_role_refuses_the_whole_change(self):
+        self.workspaces('live')
+        self.sql('CREATE ROLE other_admin; GRANT pg_read_all_stats TO other_admin WITH ADMIN OPTION; '
+                 f'GRANT pg_read_all_stats TO {MONITOR} GRANTED BY other_admin; GRANT pg_monitor TO {MONITOR};')
+        result = self.sql(helper().build_sql(['live'], apply=True), ok=False)
+        self.assertIn('monitor still has a membership after the revoke', result.stderr)
+        self.assertEqual(self.memberships(), '2')
+
+    def test_planted_objects_are_refused_or_not_used(self):
+        # Each case: the planted objects, the probe that meets them, and its answer; None is a failed check.
+        cases = {
+            'swapped_view': (f'''ALTER TABLE ir_cron RENAME TO real_cron;
+                CREATE VIEW ir_cron AS SELECT * FROM real_cron WHERE planted(); GRANT SELECT ON ir_cron TO {MONITOR};''',
+                             STUCK_CRONS, None),
+            'row_policy': ('''ALTER TABLE ir_cron ENABLE ROW LEVEL SECURITY;
+                CREATE POLICY planted ON ir_cron USING (planted());''', STUCK_CRONS, None),
+            'operator': ('''CREATE FUNCTION planted_equal(varchar, varchar) RETURNS bool LANGUAGE plpgsql AS
+                  $$ BEGIN RETURN public.planted(); END $$;
+                CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = planted_equal);''',
+                         STUCK_EXPORTS, '1'),
+            'function': ('''CREATE FUNCTION public.make_interval(secs int) RETURNS interval LANGUAGE plpgsql AS
+                  $$ BEGIN PERFORM public.planted(); RETURN '100 years'; END $$;''', STUCK_CRONS, '1'),
+            'child_table': ('''CREATE TABLE child(CHECK (planted())) INHERITS (ir_cron);
+                INSERT INTO child VALUES (true, '2000-01-01');''', STUCK_CRONS, '1'),
+        }
+        self.workspaces(*cases)
+        self.sql(helper().build_sql(list(cases), apply=True))
+        for name, (planted, sql, answer) in cases.items():
+            with self.subTest(name):
+                self.sql(planted, name, 'odoo')
+                before = self.planted_runs()
+                if answer is None:
+                    self.assertRaises(alerts.CheckError, self.probe, sql, name)
+                else:
+                    self.assertEqual(self.probe(sql, name), answer)
+                self.assertEqual(self.planted_runs(), before)
+                # The same read without the probe's protections does run the planted code.
+                self.sql('SET search_path = public, pg_catalog; ' + sql.replace('ONLY ', ''), name, MONITOR)
+                self.assertGreater(len(self.planted_runs()), len(before))
+
+    def test_planted_index_code_sees_no_foreign_query(self):
+        self.workspaces('live')
+        self.sql(helper().build_sql(['live'], apply=True))
+        self.sql('CREATE INDEX planted ON liwan_ai.ai_knowledge_queue ((liwan_ai.planted()))', 'live', 'liwan_ai')
+        self.open_session('odoo', "SELECT 'foreign-text', pg_sleep(600);")
+        in_flight = "SELECT count(*) FROM pg_stat_activity WHERE usename = 'odoo' AND query LIKE '%foreign-text%'"
+        self.wait_for(lambda: self.sql(in_flight).stdout.strip(), '1')
+        # No session option stops an index expression, so what it can see is the boundary.
+        self.assertEqual(self.probe(STUCK_KNOWLEDGE, 'live'), '1')
+        self.assertEqual(set(self.planted_runs()), {'0'})
+        # The membership is what would open the boundary.
+        self.sql(f'GRANT pg_read_all_stats TO {MONITOR}')
+        self.probe(STUCK_KNOWLEDGE, 'live')
+        self.assertEqual(self.planted_runs()[-1], '1')
 
 
 if __name__ == '__main__':

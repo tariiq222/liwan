@@ -51,7 +51,8 @@ def build_sql(databases: list[str], *, apply: bool) -> str:
     """A preflight of every DB precedes all changes; each grant batch is atomic.
 
     This deliberately refuses unexpected grants rather than removing them. Only
-    the two obsolete broad memberships of the dedicated monitoring role are revoked.
+    the three obsolete memberships of the dedicated monitoring role are revoked, and
+    none is given: the owner of a probed table can run its code in the probe session.
     """
     if not databases or any(not re.fullmatch(r'[a-z_][a-z0-9_]{0,62}', name) or
                             name in ('postgres', 'template0', 'template1') for name in databases):
@@ -67,12 +68,8 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid
     WHERE m.member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}') AND
-    (r.rolname NOT IN ('pg_monitor','pg_read_all_data','pg_read_all_stats') OR m.admin_option OR
-     (r.rolname='pg_read_all_stats' AND NOT m.inherit_option))) THEN
+    (r.rolname NOT IN ('pg_monitor','pg_read_all_data','pg_read_all_stats') OR m.admin_option)) THEN
     RAISE EXCEPTION 'unexpected monitor membership';
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='pg_read_all_stats')) THEN
-    RAISE EXCEPTION 'pg_read_all_stats has unexpected inherited privileges';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datallowconn AND datname NOT IN ('template0','template1',{allowed})
     AND pg_catalog.has_database_privilege('{ROLE}',oid,'CONNECT')) THEN
@@ -91,6 +88,16 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE pg_catalog.has_database_privilege('{ROLE}',oid,'CREATE')) THEN
     RAISE EXCEPTION 'monitor can create in a database';
+  END IF;
+END
+$monitor$;
+"""
+    # REVOKE only warns about a membership that another role granted, and leaves it in place.
+    no_membership = f"""
+DO $monitor$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}')) THEN
+    RAISE EXCEPTION 'monitor still has a membership after the revoke; inspect its grantor';
   END IF;
 END
 $monitor$;
@@ -164,10 +171,9 @@ $monitor$;
         script += [*connect(database), 'BEGIN;', tenant_check, trial, 'ROLLBACK;']
     if apply:
         script += [*connect('postgres'), 'BEGIN;', preflight,
-                   f'REVOKE pg_monitor, pg_read_all_data FROM {ROLE};',
-                   f'GRANT pg_read_all_stats TO {ROLE};',
+                   f'REVOKE pg_monitor, pg_read_all_data, pg_read_all_stats FROM {ROLE};', no_membership,
                    f'ALTER ROLE {ROLE} SET default_transaction_read_only=on;',
-                   f'ALTER ROLE {ROLE} SET search_path=pg_catalog,public;', f'GRANT CONNECT ON DATABASE postgres TO {ROLE};', 'COMMIT;']
+                   f'ALTER ROLE {ROLE} SET search_path=pg_catalog;', f'GRANT CONNECT ON DATABASE postgres TO {ROLE};', 'COMMIT;']
         for database in databases:
             script += [*connect(database), 'BEGIN;', tenant_check,
                        f'GRANT CONNECT ON DATABASE {database} TO {ROLE};',
