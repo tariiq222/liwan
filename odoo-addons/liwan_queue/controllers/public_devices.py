@@ -48,6 +48,7 @@ def _mark_seen(device, **reported):
 
 @answered
 def _poll_display(device, payload):
+    reject_unknown(payload, ('token', 'cursor', 'voice_available'))
     reported = {}
     if 'voice_available' in payload:
         reported['voice_available'] = 'yes' if parse_flag(payload['voice_available'], 'voice_available') else 'no'
@@ -60,6 +61,7 @@ def _poll_display(device, payload):
 
 @answered
 def _poll_kiosk(device, payload):
+    reject_unknown(payload, ('token', 'cursor'))
     _mark_seen(device)
     board = device.env['liwan.queue.board']
     cursor = board._liwan_device_cursor(device)
@@ -69,6 +71,7 @@ def _poll_kiosk(device, payload):
 
 @answered
 def _issue_at_kiosk(device, payload):
+    reject_unknown(payload, ('token', 'queue_id', 'priority_id', 'request_key'))
     values = parse_public_issue(payload)
     service, issuer = device.env['liwan.queue.service'], f'device-{device.id}'
     # A repeat is answered first: what was issued stays issued, also when the service closed since.
@@ -107,7 +110,6 @@ class QueuePublicDevicesController(http.Controller):
     @public_refusals
     @requires_feature('queue.enabled', 'queue.display', operation='read')
     def display_board(self, device_id, **payload):
-        reject_unknown(payload, ('token', 'cursor', 'voice_available'))
         return _poll_display(_open_device(device_id, payload, 'display'), payload)
 
     @http.route(KIOSK_PATH + '/config', type='json2', auth='public', methods=['POST'], readonly=False, save_session=False)
@@ -115,7 +117,6 @@ class QueuePublicDevicesController(http.Controller):
     @public_refusals
     @requires_feature('queue.enabled', 'queue.kiosk', operation='read')
     def kiosk_config(self, device_id, **payload):
-        reject_unknown(payload, ('token', 'cursor'))
         return _poll_kiosk(_open_device(device_id, payload, 'kiosk'), payload)
 
     @http.route(KIOSK_PATH + '/tickets', type='json2', auth='public', methods=['POST'], readonly=False, save_session=False)
@@ -123,5 +124,4 @@ class QueuePublicDevicesController(http.Controller):
     @public_refusals
     @requires_feature('queue.enabled', 'queue.kiosk', operation='write')
     def kiosk_issue(self, device_id, **payload):
-        reject_unknown(payload, ('token', 'queue_id', 'priority_id', 'request_key'))
         return _issue_at_kiosk(_open_device(device_id, payload, 'kiosk'), payload)

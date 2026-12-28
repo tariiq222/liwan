@@ -25,7 +25,8 @@ def _new_pairing():
 
 
 @answered
-def _pairing_status(device):
+def _pairing_status(device, payload):
+    reject_unknown(payload, ('device_id', 'secret'))
     if not device.company_id:
         return {'state': 'pending', 'kind': None, 'token': None}
     return {'state': 'paired', 'kind': device.kind, 'token': request.env['liwan.queue.guest']._liwan_claim_token(device)}
@@ -49,7 +50,6 @@ class QueuePairingController(http.Controller):
     @public_refusals
     @requires_feature('queue.kiosk', 'queue.display', match='any')
     def pairing_status(self, **payload):
-        reject_unknown(payload, ('device_id', 'secret'))
         device = request.env['liwan.queue.guest']._liwan_pending(payload.get('device_id'), payload.get('secret'))
         charge(device, DEVICE_COUNTER, DEVICE_LIMIT)
-        return _pairing_status(device)
+        return _pairing_status(device, payload)

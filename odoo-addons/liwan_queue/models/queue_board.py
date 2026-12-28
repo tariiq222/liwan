@@ -178,20 +178,30 @@ class LiwanQueueBoard(models.AbstractModel):
 
     @api.model
     def _liwan_display_board(self, device):
-        """The last calls of today for the services of DEVICE, the newest first."""
+        """The calls of today a display shows for the services of DEVICE, the newest first.
+
+        A ticket still called comes before one that moved on, however old its call: a recall must reach the screen, and
+        it does not change ``called_at``.
+        """
         company = device.company_id
         Settings = self.env['liwan.queue.settings']
         day = Settings._liwan_today(company)
         # Within the steps the cursor covers, so a call is never shown or dropped behind an unchanged cursor.
-        calls = self.env['liwan.queue.ticket.step'].search(
-            [*self._liwan_day_steps(company, device.queue_ids, day), ('called_at', '>=', self._liwan_day_start(company, day))],
-            order='called_at DESC, id DESC', limit=CALLS_LIMIT,
+        of_today = [
+            *self._liwan_day_steps(company, device.queue_ids, day), ('called_at', '>=', self._liwan_day_start(company, day)),
+        ]
+        still_called, moved_on = (
+            self.env['liwan.queue.ticket.step'].search(
+                [*of_today, ('state', operator, 'called')], order='called_at DESC, id DESC', limit=CALLS_LIMIT,
+            )
+            for operator in ('=', '!=')
         )
+        shown = (still_called + moved_on)[:CALLS_LIMIT]
         return {
             'branch_name': company.name,
             'announcement_language': Settings._liwan_value(company, 'announcement_language'),
             'shows_label': self._liwan_shows_label(company),
-            'calls': calls,
+            'calls': shown.sorted(lambda step: (step.called_at, step.id), reverse=True),
         }
 
     @api.model

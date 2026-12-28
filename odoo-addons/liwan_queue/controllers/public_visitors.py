@@ -44,12 +44,14 @@ def _open_ticket(ticket_id, payload):
 
 
 @answered
-def _entry_config(company):
+def _entry_config(company, payload):
+    reject_unknown(payload, ('branch_id', 'token'))
     return dump_entry_config(company.env['liwan.queue.board']._liwan_entry_config(company))
 
 
 @answered
 def _issue_to_phone(company, payload):
+    reject_unknown(payload, ('branch_id', 'token', 'queue_id', 'request_key'))
     values = parse_public_issue(payload)
     service, issuer = company.env['liwan.queue.service'], f'entry-{company.id}'
     # A repeat is answered first: what was issued stays issued, also when the service closed since.
@@ -63,16 +65,15 @@ def _issue_to_phone(company, payload):
 
 
 @answered
-def _view_ticket(ticket):
+def _view_ticket(ticket, payload):
+    reject_unknown(payload, ('token',))
     return _dump_view(ticket)
 
 
 @answered
-def _cancel_waiting(ticket):
-    service = ticket.env['liwan.queue.service']
-    # Staff may also cancel a called ticket, a visitor may not: the lock keeps it waiting until it is cancelled.
-    service._liwan_locked_step(ticket.step_ids[-1:], ('waiting',))
-    return _dump_view(service._liwan_cancel(ticket))
+def _cancel_waiting(ticket, payload):
+    reject_unknown(payload, ('token',))
+    return _dump_view(ticket.env['liwan.queue.service']._liwan_cancel_waiting(ticket))
 
 
 def _dump_view(ticket):
@@ -87,15 +88,13 @@ class QueuePublicVisitorsController(http.Controller):
     @public_refusals
     @requires_feature('queue.enabled', 'queue.mobile', operation='read')
     def entry_config(self, **payload):
-        reject_unknown(payload, ('branch_id', 'token'))
-        return _entry_config(_open_branch(payload, ENTRY_READ_COUNTER, ENTRY_READ_LIMIT).company_id)
+        return _entry_config(_open_branch(payload, ENTRY_READ_COUNTER, ENTRY_READ_LIMIT).company_id, payload)
 
     @http.route(ENTRY_PATH + '/tickets', type='json2', auth='public', methods=['POST'], readonly=False, save_session=False)
     @api_handler
     @public_refusals
     @requires_feature('queue.enabled', 'queue.mobile', operation='write')
     def entry_issue(self, **payload):
-        reject_unknown(payload, ('branch_id', 'token', 'queue_id', 'request_key'))
         return _issue_to_phone(_open_branch(payload, ENTRY_ISSUE_COUNTER, ENTRY_ISSUE_LIMIT).company_id, payload)
 
     @http.route(TICKET_PATH, type='json2', auth='public', methods=['POST'], readonly=False, save_session=False)
@@ -103,13 +102,11 @@ class QueuePublicVisitorsController(http.Controller):
     @public_refusals
     @requires_feature('queue.enabled', 'queue.mobile', operation='read')
     def public_ticket(self, ticket_id, **payload):
-        reject_unknown(payload, ('token',))
-        return _view_ticket(_open_ticket(ticket_id, payload))
+        return _view_ticket(_open_ticket(ticket_id, payload), payload)
 
     @http.route(TICKET_PATH + '/cancel', type='json2', auth='public', methods=['POST'], readonly=False, save_session=False)
     @api_handler
     @public_refusals
     @requires_feature('queue.enabled', 'queue.mobile', operation='write')
     def public_ticket_cancel(self, ticket_id, **payload):
-        reject_unknown(payload, ('token',))
-        return _cancel_waiting(_open_ticket(ticket_id, payload))
+        return _cancel_waiting(_open_ticket(ticket_id, payload), payload)

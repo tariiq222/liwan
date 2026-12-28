@@ -55,10 +55,14 @@ class LiwanQueueDeviceCase(LiwanQueueRouteCase):
         self.assertEqual(sum(counter.mapped('reads')), count)
 
     def assert_refused_alike(self, refused, valid, feature):
-        """The requests of REFUSED, ``{case: (path, body)}``, get one 404, as do those of VALID once FEATURE is closed."""
+        """The requests of REFUSED, ``{case: (path, body)}``, get one 404, as do those of VALID once FEATURE is closed.
+
+        So does an unknown field without a token: a 422 there would tell that the feature is on.
+        """
         for path, body in valid:
             self.answer(path, body)
         answers = {case: self.ask(path, body) for case, (path, body) in refused.items()}
+        answers.update({f'unknown field, no token on {path}': self.ask(path, {'unexpected': 'x'}) for path, _body in valid})
         set_probe_feature(self, feature, enabled=False)
         answers.update({f'closed feature on {path}': self.ask(path, body) for path, body in valid})
         expected = next(iter(answers.values())).json()

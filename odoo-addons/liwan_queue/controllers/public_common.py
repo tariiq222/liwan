@@ -2,7 +2,8 @@
 """What every route under ``/api/v1/public/queue`` shares: no session, a secret in the body, one refusal.
 
 A handler runs in this order: ``api_handler``, ``public_refusals``, ``requires_feature``, the lookup by
-``liwan.queue.guest``, ``charge``, then the work inside ``answered``.
+``liwan.queue.guest``, ``charge``, then the work inside ``answered``. Where a secret is asked for, the body is judged only
+in that work: a refusal of it before the lookup would tell a caller without the secret which features are on.
 """
 import functools
 

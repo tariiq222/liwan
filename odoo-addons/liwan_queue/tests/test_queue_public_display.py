@@ -73,6 +73,21 @@ class TestQueuePublicDisplay(LiwanQueueDeviceCase):
             self.assertFalse(self._board()['calls'])
             self.assertEqual(self._announce(waiting), self._board()['calls'])
 
+    def test_a_recalled_ticket_is_shown_behind_ten_newer_calls_that_were_served(self):
+        with self.at('2026-01-05 07:00:00'):
+            waiting = self._announce(self.issue())
+        served = []
+        for minute in range(10):
+            with self.at(f'2026-01-05 07:{minute + 10}:00'):
+                step = self._announce(self.issue())
+                served.append(self.service._liwan_finish(self.service._liwan_start(step)))
+        with self.at('2026-01-05 07:30:00'):
+            self.service._liwan_recall(waiting)
+            calls = dump_display_board(self._board())['calls']
+        # Newest first, and the oldest served call gave its place.
+        self.assertEqual([call['step_id'] for call in calls], [step.id for step in [*reversed(served[1:]), waiting]])
+        self.assertEqual(calls[-1]['call_count'], 2)
+
     def test_a_served_call_stays_on_the_list(self):
         step = self.call(self.issue())
         self.service._liwan_finish(self.service._liwan_start(step))

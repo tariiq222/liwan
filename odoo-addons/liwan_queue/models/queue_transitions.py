@@ -122,6 +122,12 @@ class LiwanQueueService(models.AbstractModel):
         return self._liwan_leave(step, 'cancelled').ticket_id
 
     @api.model
+    def _liwan_cancel_waiting(self, ticket):
+        """Cancel TICKET for its holder, who may do it only while it waits: a called ticket is the staff's to cancel."""
+        self._liwan_locked_step(ticket.step_ids[-1:], ('waiting',))
+        return self._liwan_cancel(ticket)
+
+    @api.model
     def _liwan_allowed_actions(self, step):
         """The staff actions STEP accepts now, whatever the caller's capabilities are."""
         actions = {action for action, states in ACTION_STATES.items() if step.state in states}
