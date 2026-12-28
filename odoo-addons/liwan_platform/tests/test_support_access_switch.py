@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_platform.models.entitlement_service import (
@@ -96,3 +98,25 @@ class TestSupportAccessSwitch(TransactionCase):
         self.env.cr.cache.pop(PROFILE_CACHE_KEY, None)
         self.service._liwan_clear_branch_cache()
         self.assertEqual(self.service._liwan_capability_keys(self.support), self._allowlist())
+
+    def test_support_cannot_change_the_profile_switch_under_operator_context(self):
+        for enabled in (False, True):
+            self._switch(enabled)
+            profile = self.tenant_profile.with_user(self.support).sudo().with_context(**{OPERATOR_CONTEXT: True})
+            with self.assertRaises(AccessError):
+                profile.write({'support_access_enabled': not enabled})
+            self.assertEqual(self.tenant_profile.support_access_enabled, enabled)
+
+    def test_the_closed_switch_refuses_an_attachment_request_before_streaming(self):
+        self._switch(False)
+        logged_out = []
+        request = SimpleNamespace(
+            httprequest=SimpleNamespace(path='/api/v1/probe/attachments/1/download', method='GET'),
+            session=SimpleNamespace(logout=lambda **kwargs: logged_out.append(kwargs)),
+        )
+        service = self.env['liwan.entitlement.service'].with_user(self.support)
+        with patch('odoo.addons.liwan_platform.models.entitlement_service.request', request):
+            with self.assertRaises(AccessError) as caught:
+                service._liwan_guard_api()
+        self.assertEqual(caught.exception.code, 'tenant_suspended')
+        self.assertEqual(logged_out, [{'keep_db': True}])

@@ -23,9 +23,12 @@ class SupportAccessController(http.Controller):
     @api_handler
     @requires_capability('access.users.assign_roles', 'settings.company.manage')
     def update_support_access(self, **payload):
-        require_exact(payload, {'approval_settings', 'expected_version'}, {'approval_settings', 'expected_version'})
-        result = request.env['liwan.access.service']._liwan_set_support_approval_settings(
-            payload['expected_version'], payload['approval_settings'],
+        service = request.env['liwan.access.service']
+        service._liwan_require_account_administrator()
+        fields = {'support_access_enabled', 'approval_settings', 'expected_version'}
+        require_exact(payload, fields, fields)
+        result = service._liwan_set_support_access(
+            payload['expected_version'], payload['support_access_enabled'], payload['approval_settings'],
         )
         clear_security_caches_after_commit(request.env)
         return result

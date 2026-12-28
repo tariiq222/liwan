@@ -19,7 +19,7 @@ PUBLIC_KEYS = {
     'id', 'number', 'state', 'expired', 'company_name', 'company_contact', 'company_vat', 'company_registry',
     'customer_name', 'date', 'validity_date', 'terms', 'currency',
     'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'lines', 'answer_mode', 'signature_methods',
-    'answer', 'answered_at', 'signed_by', 'can_accept', 'can_decline', 'payment',
+    'answer', 'answered_at', 'signed_by', 'can_accept', 'can_decline', 'payment', 'subscription_terms',
 }
 LINE_KEYS = {
     'kind', 'name', 'quantity', 'unit', 'unit_price', 'discount_percent', 'amount_untaxed', 'amount_tax', 'amount_total',
@@ -63,6 +63,7 @@ class TestPublicQuotation(PublicCase):
         body = self.ok(response)
         self.assertEqual(set(body) - BRIDGE_KEYS, PUBLIC_KEYS)
         self.assertEqual(set(body['lines'][0]), LINE_KEYS)
+        self.assertIsNone(body['subscription_terms'])
         self.assertEqual((body['id'], body['number'], body['state']), (order.id, order.name, 'sent'))
         self.assertEqual((body['company_name'], body['customer_name']), (order.company_id.name, 'Customer'))
         self.assertEqual(body['company_contact'], {'phone': order.company_id.phone or None, 'email': order.company_id.email or None})
