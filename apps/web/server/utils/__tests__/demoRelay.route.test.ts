@@ -20,8 +20,8 @@ const id = '6f0c2a1e-7b3d-4c5a-9e8f-1a2b3c4d5e6f'
 const challenge = { challenge_id: id, resend_after_seconds: 60 }
 const actions = [
   ['start', challenge, 28_000],
-  ['resend', challenge, 15_000],
-  ['verify', { outcome: 'busy' }, 10_000],
+  ['resend', challenge, 28_000],
+  ['verify', { outcome: 'busy' }, 28_000],
   ['status', { status: 'preparing' }, 10_000],
 ] as const
 
@@ -90,6 +90,13 @@ describe('POST /api/commercial/demo/{start,resend,verify,status}', () => {
     expect(call!.headers['x-liwan-tenant']).toBeUndefined()
     expect(call!.headers['x-liwan-client-ip']).toBe(IP)
     expect(verifyServiceRequest({ method: 'POST', path: call!.path, body: demoSignedBody(action, IP, '', call!.body), headers: call!.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
+  })
+  it.each([true, false])('passes the SMS continuation including sent=%s', async (sent) => {
+    const body = { outcome: 'sms_required', challenge_id: id, resend_after_seconds: 60, sent }
+    answer = { status: 200, body }
+    const res = await post('verify')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual(body)
   })
   it.each([['business_email_required', 422], ['invalid_code', 422], ['rate_limited', 429], ['unavailable', 503]])('passes %s through as a flat body with a fixed message', async (code, status) => {
     answer = { status, body: { code, message: 'control text' } }

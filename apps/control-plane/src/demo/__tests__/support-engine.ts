@@ -6,7 +6,7 @@ import { Pool, type PoolClient } from 'pg'
 import type { Config } from '../../config.js'
 import { migrate, transaction } from '../../db.js'
 import type { SharedRuntimeConfig } from '../../shared/runtime-config.js'
-import { codeDigest, demoKeys, emailKey, exactEmailKey } from '../crypto.js'
+import { codeDigest, demoKeys, emailKey, proofKey } from '../crypto.js'
 import { createDemoEngine, DemoEffectFailure, type DemoEffects, type LeadDelivery } from '../scheduler.js'
 import { allocate, type VerifyOutcome } from '../service.js'
 import type { DemoSettings } from '../settings.js'
@@ -49,16 +49,22 @@ export async function acceptedRequest(pool: Pool, email = `${randomUUID()}@visit
     [requestId, emailKey(KEYS, email), VISITOR.name, VISITOR.company, email, VISITOR.mobile, VISITOR.pageUrl, leadId])
   return { requestId, email }
 }
-export async function storeCode(pool: Pool, email: string, code = '123456'): Promise<void> {
-  const key = exactEmailKey(KEYS, email)
-  await pool.query(
-    `INSERT INTO demo_codes(exact_email_key, code_digest, expires_at) VALUES($1, $2, now() + interval '10 minutes')
-     ON CONFLICT (exact_email_key) DO UPDATE SET code_digest=excluded.code_digest, attempts=0, expires_at=excluded.expires_at`, [key, codeDigest(KEYS, key, code)])
+/** Fixture for an independently verified email plus its request-bound SMS code; lifecycle tests begin after the public proof flow. */
+export async function storeCode(pool: Pool, email: string, code = '123456', requestId?: string): Promise<void> {
+  const requests = (await pool.query<{ id: string; mobile: string }>('SELECT id,mobile FROM demo_requests WHERE lower(email)=lower($1) AND purged_at IS NULL AND ($2::uuid IS NULL OR id=$2)', [email, requestId ?? null])).rows
+  for (const request of requests) {
+    const key = proofKey(KEYS, request.id, 'sms', request.mobile)
+    await pool.query('UPDATE demo_requests SET email_verified_at=now(), verified_at=NULL WHERE id=$1', [request.id])
+    await pool.query(`INSERT INTO demo_codes(request_id,channel,recipient_key,code_digest,expires_at) VALUES($1,'sms',$2,$3,now() + interval '10 minutes')
+      ON CONFLICT (request_id,channel) DO UPDATE SET code_digest=excluded.code_digest,attempts=0,expires_at=excluded.expires_at`,
+      [request.id, key, codeDigest(KEYS, key, code)])
+  }
 }
-export function verifyCode(pool: Pool, request: { requestId: string; email: string }, options: { code?: string; settings?: Partial<DemoSettings> } = {}): Promise<VerifyOutcome> {
+export async function verifyCode(pool: Pool, request: { requestId: string; email: string }, options: { code?: string; settings?: Partial<DemoSettings> } = {}): Promise<VerifyOutcome> {
   const { requestId, email } = request
+  const mobile = (await pool.query<{ mobile: string | null }>('SELECT mobile FROM demo_requests WHERE id=$1', [requestId])).rows[0]?.mobile ?? VISITOR.mobile
   return allocate(pool, { ...CONTEXT, settings: { ...SETTINGS, ...options.settings } },
-    { requestId, email, emailKey: emailKey(KEYS, email), codeDigest: codeDigest(KEYS, exactEmailKey(KEYS, email), options.code ?? '123456') })
+    { requestId, email, mobile, emailKey: emailKey(KEYS, email), codeDigest: codeDigest(KEYS, proofKey(KEYS, requestId, 'sms', mobile), options.code ?? '123456') })
 }
 export type StartedDemo = { requestId: string; email: string; sessionId: string; statusSecret: string }
 /** A form, its code and the right answer to it. */

@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { newToken } from '../admin-auth/crypto.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
-import { enterTokenHash, exactEmailKey, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
+import { enterTokenHash, exactEmailKey, proofKey, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
 import { INTAKE_WINDOW_HOURS, MAX_QUOTES_PER_DEMO, SESSION_HOURS, STATUS_TTL_MINUTES, type DemoSettings } from './settings.js'
 import { DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND, endSession, lockAllocation, setReference } from './transitions.js'
 
@@ -14,19 +14,21 @@ const SLUG_ID_BYTES = 6
 export type VerifyOutcome = { outcome: 'preparing'; sessionId: string; statusSecret: string } | { outcome: 'cooldown' } | { outcome: 'busy' } | { outcome: 'invalid_code' }
 type Granted = Exclude<VerifyOutcome, { outcome: 'invalid_code' }>
 type AllocationContext = { keys: DemoKeys; settings: DemoSettings; domainSuffix: string }
-/** `email` is the address the code was mailed to, `emailKey` the person it counts for. */
-type AllocationInput = { requestId: string; email: string; emailKey: Buffer; codeDigest: Buffer }
+/** The exact submitted email and normalized mobile, after email confirmation; `emailKey` is the person the demo counts for. */
+type AllocationInput = { requestId: string; email: string; emailKey: Buffer; mobile: string; codeDigest: Buffer }
 
 /** The request went away between the route's check and the allocation, or has had its demo; thrown so that nothing of the transaction stays. */
 class RequestUnusable extends Error {}
 
-/** Turns a right code into a demo, a re-entry, or the reason there is none. One transaction: a failed one leaves the code usable. */
+/** Turns a right SMS code paired with email proof into a demo, a re-entry, or the reason there is none. One transaction: a failed one leaves the code usable. */
 export async function allocate(pool: Pool, ctx: AllocationContext, input: AllocationInput): Promise<VerifyOutcome> {
   try {
     return await transaction(pool, async (client): Promise<VerifyOutcome> => {
-      const code = await client.query('DELETE FROM demo_codes WHERE exact_email_key=$1 AND code_digest=$2 AND expires_at > now()', [exactEmailKey(ctx.keys, input.email), input.codeDigest])
-      if (!code.rowCount) return { outcome: 'invalid_code' }
       await lockAllocation(client)
+      const code = await client.query(`DELETE FROM demo_codes WHERE request_id=$1 AND channel='sms' AND recipient_key=$2 AND code_digest=$3 AND expires_at > now()
+        AND EXISTS (SELECT 1 FROM demo_requests r WHERE r.id=$1 AND r.email=$4 AND r.mobile=$5 AND r.email_verified_at IS NOT NULL AND r.verified_at IS NULL)`,
+        [input.requestId, proofKey(ctx.keys, input.requestId, 'sms', input.mobile), input.codeDigest, input.email, input.mobile])
+      if (!code.rowCount) return { outcome: 'invalid_code' }
       const granted = await grant(client, ctx, input)
       const request = await client.query(
         `UPDATE demo_requests SET verified_at=now() WHERE id=$1 AND email_key=$2 AND intake_state='received' AND purged_at IS NULL
@@ -43,12 +45,12 @@ export async function allocate(pool: Pool, ctx: AllocationContext, input: Alloca
 
 /** Runs under the allocation lock: a slot is only ever freed outside it, so the count can be too high and never too low. */
 async function grant(client: PoolClient, ctx: AllocationContext, input: AllocationInput): Promise<Granted> {
-  const session = (await client.query<{ id: string; running: boolean; email: string }>(
-    `SELECT s.id, s.expires_at > now() AS running, r.email FROM demo_sessions s JOIN demo_requests r ON r.id = s.request_id
+  const session = (await client.query<{ id: string; running: boolean; email: string; mobile: string }>(
+    `SELECT s.id, s.expires_at > now() AS running, r.email, r.mobile FROM demo_sessions s JOIN demo_requests r ON r.id = s.request_id
       WHERE s.email_key=$1 AND s.state IN ('provisioning', 'active') FOR UPDATE OF s`, [input.emailKey])).rows[0]
   if (session?.running) {
-    // Only the exact address a demo was made with comes back into it: another +tag of it may be another person's mailbox.
-    if (!exactEmailKey(ctx.keys, session.email).equals(exactEmailKey(ctx.keys, input.email))) return { outcome: 'cooldown' }
+    // Reentry proves both original recipients: another mobile or +tag must never receive this demo's access.
+    if (session.mobile !== input.mobile || !exactEmailKey(ctx.keys, session.email).equals(exactEmailKey(ctx.keys, input.email))) return { outcome: 'cooldown' }
     return addHandoff(client, ctx.keys, { sessionId: session.id, requestId: input.requestId, purpose: 'reenter' })
   }
   if (session) await endSession(client, session.id, { reason: 'expired', revokeClaim: false })

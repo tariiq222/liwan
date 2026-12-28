@@ -579,11 +579,11 @@ const DEMO_SITE_PATH = /^\/api\/commercial\/demo\/(start|resend|verify|status)$/
 const DEMO_QUOTE_PATH = '/api/commercial/demo/quote'
 const DEMO_TENANT_TIMEOUT_MS = 10_000
 type DemoSiteAction = Exclude<DemoAction, 'redeem' | 'quote'>
-/** Each site call's answer contract and deadline: `start` waits on the human check, the CRM and the mail, `resend` on the mail. */
+/** Start waits on the human check, CRM and mail; verify and resend allow the bounded primary/balance/backup SMS path. */
 const DEMO_SITE_CALLS: Record<DemoSiteAction, { answer: ZodType; timeoutMs: number }> = {
   start: { answer: demoChallengeAnswerSchema, timeoutMs: 28_000 },
-  resend: { answer: demoChallengeAnswerSchema, timeoutMs: 15_000 },
-  verify: { answer: demoVerifyAnswerSchema, timeoutMs: 10_000 },
+  resend: { answer: demoChallengeAnswerSchema, timeoutMs: 28_000 },
+  verify: { answer: demoVerifyAnswerSchema, timeoutMs: 28_000 },
   status: { answer: demoStatusAnswerSchema, timeoutMs: 10_000 },
 }
 

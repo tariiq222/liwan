@@ -5,12 +5,12 @@ import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { turnstileVerifier } from '../../public-site/human-check.js'
 import { sendCode, spendAttempt, type CodeRequest } from '../codes.js'
 import { CrmError } from '../crm-client.js'
-import { addressKey, emailKey, exactEmailKey } from '../crypto.js'
+import { addressKey, emailKey } from '../crypto.js'
 import { demoHandler, type DemoHandlerOptions } from '../http.js'
 import { createLeadDelivery } from '../lead-delivery.js'
 import { DemoEffectFailure } from '../scheduler.js'
 import {
-  ageSession, engineOf, KEYS, lockWaiters, openDemoDatabase, pretendHost, resetDemo, retryNow, runUntilIdle, sessionRow, SETTINGS, storeCode, url, type PretendHost,
+  acceptedRequest, ageSession, engineOf, KEYS, lockWaiters, openDemoDatabase, pretendHost, resetDemo, retryNow, runUntilIdle, sessionRow, SETTINGS, storeCode, VISITOR, url, type PretendHost,
 } from './support-engine.js'
 import { fakeCrm, fakeMail, service, signed } from './support-surface.js'
 
@@ -21,13 +21,14 @@ const form = { name: 'Needle Person', company: 'Needle Holdings', email: EMAIL, 
 const running = new AbortController().signal
 
 describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { timeout: 120_000 }, () => {
+  let smsCode = ''
   let pool: Pool, host: PretendHost, crm: ReturnType<typeof fakeCrm>, mail: ReturnType<typeof fakeMail>
   beforeAll(async () => { await (await openDemoDatabase()).end(); pool = new Pool({ connectionString: url, max: 40 }) })
   beforeEach(async () => { await resetDemo(pool); host = await pretendHost(); crm = fakeCrm(); mail = fakeMail() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
   const handler = (extra: Partial<DemoHandlerOptions> = {}) => demoHandler(pool, {
-    service, settings: SETTINGS, domainSuffix: () => 'demo.example.test', crm: crm.client, mail: mail.adapter, humanCheck: async () => true,
+    service, settings: SETTINGS, domainSuffix: () => 'demo.example.test', crm: crm.client, mail: mail.adapter, sms: async (_mobile, code) => { smsCode = code; return true }, humanCheck: async () => true,
     overLimit: () => false, bucket: address => address, ...extra })
   const call = (h: ReturnType<typeof handler>, action: DemoAction, body: unknown, options: Parameters<typeof signed>[2] = {}) => {
     const request = signed(action, body, options)
@@ -48,28 +49,29 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
     }
     // Readers pass and inserts wait, however the reservation serializes itself.
     const budgetLock = 'LOCK TABLE demo_deliveries IN SHARE ROW EXCLUSIVE MODE'
-    const request = (to: string, from: string, dailyLimit = 300): CodeRequest =>
-      ({ keys: KEYS, mail: mail.adapter, dailyLimit, emailKey: emailKey(KEYS, to), addressKey: addressKey(KEYS, from), email: to })
+    const request = async (to: string, from: string, dailyLimit = 300): Promise<CodeRequest> =>
+      ({ requestId: (await acceptedRequest(pool, to)).requestId, keys: KEYS, mail: mail.adapter, dailyLimit, emailKey: emailKey(KEYS, to), addressKey: addressKey(KEYS, from), email: to })
     const tally = (outcomes: string[]) => outcomes.reduce<Record<string, number>>((all, one) => ({ ...all, [one]: (all[one] ?? 0) + 1 }), {})
 
     it('compares at most five of the guesses that arrive at once', async () => {
+      const challenge = await acceptedRequest(pool, EMAIL)
       await storeCode(pool, EMAIL)
       const outcomes = await together('SELECT 1 FROM demo_codes FOR UPDATE', 20,
-        () => Array.from({ length: 20 }, () => spendAttempt(pool, KEYS, exactEmailKey(KEYS, EMAIL), '123456')))
+        () => Array.from({ length: 20 }, () => spendAttempt(pool, KEYS, challenge.requestId, 'sms', VISITOR.mobile, '123456')))
       expect(outcomes.filter(Boolean)).toHaveLength(5)
       expect((await pool.query('SELECT attempts FROM demo_codes')).rows).toEqual([{ attempts: 5 }])
     })
 
     it('gives one network ten mails also when sixteen ask at once', async () => {
-      const outcomes = await together(budgetLock, 16, () => Array.from({ length: 16 }, (_, n) => sendCode(pool, request(`v${n}@company.example.com`, '203.0.113.10'))))
+      const outcomes = await together(budgetLock, 16, () => Array.from({ length: 16 }, (_, n) => request(`v${n}@company.example.com`, '203.0.113.10').then(input => sendCode(pool, input))))
       expect(tally(outcomes)).toEqual({ sent: 10, rate_limited: 6 })
       expect(mail.sent).toHaveLength(10)
     })
 
     it('holds the daily limit and the limit of one address of mail when many ask at once', async () => {
-      const daily = await together(budgetLock, 12, () => Array.from({ length: 12 }, (_, n) => sendCode(pool, request(`v${n}@company.example.com`, `203.0.113.${n}`, 3))))
+      const daily = await together(budgetLock, 12, () => Array.from({ length: 12 }, (_, n) => request(`v${n}@company.example.com`, `203.0.113.${n}`, 3).then(input => sendCode(pool, input))))
       expect(tally(daily)).toEqual({ sent: 3, rate_limited: 9 })
-      const one = await together(budgetLock, 12, () => Array.from({ length: 12 }, (_, n) => sendCode(pool, request(EMAIL, `198.51.100.${n}`))))
+      const one = await together(budgetLock, 12, () => Array.from({ length: 12 }, (_, n) => request(EMAIL, `198.51.100.${n}`).then(input => sendCode(pool, input))))
       expect(tally(one)).toEqual({ sent: 1, quiet: 11 })
       expect(mail.sent).toHaveLength(4)
     })
@@ -85,7 +87,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
 
   it('refuses another key, a stale or early time and a tenant changed after signing', async () => {
     const h = handler()
-    const bodies = { start: form, resend: { challenge_id: '00000000-0000-4000-8000-000000000001' }, verify: { challenge_id: '00000000-0000-4000-8000-000000000001', code: '123456' },
+    const bodies = { start: form, resend: { challenge_id: '00000000-0000-4000-8000-000000000001', channel: 'email' }, verify: { challenge_id: '00000000-0000-4000-8000-000000000001', channel: 'email', code: '123456' },
       status: { session_id: '00000000-0000-4000-8000-000000000001', status_secret: 'A'.repeat(43) }, redeem: { token: 'A'.repeat(43) }, quote: {} } as const
     for (const action of Object.keys(bodies) as (keyof typeof bodies)[]) {
       const tenant = action === 'redeem' || action === 'quote' ? 'demo_0123456789ab' : undefined
@@ -114,8 +116,8 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
     const { id } = (await pool.query<{ id: string }>('SELECT id FROM demo_requests')).rows[0]!
     await storeCode(pool, EMAIL)
     const refuses = async () => {
-      expect(await call(h, 'resend', { challenge_id: id })).toMatchObject({ status: 404, data: { code: 'not_found' } })
-      expect(await call(h, 'verify', { challenge_id: id, code: '123456' })).toMatchObject({ status: 422, data: { code: 'invalid_code' } })
+      expect(await call(h, 'resend', { challenge_id: id, channel: 'email' })).toMatchObject({ status: 404, data: { code: 'not_found' } })
+      expect(await call(h, 'verify', { challenge_id: id, channel: 'email', code: '123456' })).toMatchObject({ status: 422, data: { code: 'invalid_code' } })
     }
     await refuses()
     // The retry learns that the address is a free mailbox: the form is closed and cleared.
@@ -131,7 +133,8 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
   /** A running demo made through the routes, with the challenge and what the status route gave. */
   async function routedDemo(h: ReturnType<typeof handler>, body: typeof form = form) {
     const started = (await call(h, 'start', body)).data as { challenge_id: string }
-    const verified = (await call(h, 'verify', { challenge_id: started.challenge_id, code: mail.code() })).data as { outcome: string; session_id: string; status_secret: string }
+    expect(await call(h, 'verify', { challenge_id: started.challenge_id, channel: 'email', code: mail.code() })).toMatchObject({ status: 200, data: { outcome: 'sms_required', sent: true } })
+    const verified = (await call(h, 'verify', { challenge_id: started.challenge_id, channel: 'sms', code: smsCode })).data as { outcome: string; session_id: string; status_secret: string }
     return { ...verified, challengeId: started.challenge_id }
   }
 
@@ -174,7 +177,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
   it('brings every outcome to the lead by retry after a CRM outage', async () => {
     const h = handler({ settings: { ...SETTINGS, maxConcurrent: 1 } })
     const failed = await routedDemo(h)
-    const busy = await routedDemo(h, { ...form, email: 'second@needle-company.example.test' })
+    const busy = await routedDemo(h, { ...form, email: 'second@needle-company.example.test', mobile: '+966511223345' })
     expect(busy.outcome).toBe('busy')
     crm.failure = new CrmError('connect')
     host.before = moment => { if (moment === 'clone') throw new DemoEffectFailure('demo_command_failed', true) }
@@ -192,7 +195,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
     const guard = await import(new URL('../../../../../deploy/shared/guard.mjs', import.meta.url).href) as { readRegistries(paths: { registryPath: string }, host: string): { registry: { targets: { host: string }[] } } }
     const resolver = await import(new URL('../../../../web/server/utils/tenantHostResolver.ts', import.meta.url).href) as { resolveTenantHost(host: string, targets: unknown[]): unknown }
     const h = handler()
-    const demos = [await routedDemo(h), await routedDemo(h, { ...form, email: 'second@needle-company.example.test' })]
+    const demos = [await routedDemo(h), await routedDemo(h, { ...form, email: 'second@needle-company.example.test', mobile: '+966511223345' })]
     await runUntilIdle(pool, host)
     for (const demo of demos) {
       const session = await sessionRow(pool, demo.session_id)

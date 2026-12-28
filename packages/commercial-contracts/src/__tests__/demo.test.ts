@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AUDIT_ACTIONS, auditSubjectKindSchema, demoEmailSchema, demoMobileSchema, demoQuoteSchema, demoSignedBody, demoStartSchema, demoStatusAnswerSchema, demoVerifySchema } from '../index'
+import { AUDIT_ACTIONS, auditSubjectKindSchema, demoEmailSchema, demoMobileSchema, demoQuoteSchema, demoSignedBody, demoStartSchema, demoStatusAnswerSchema, demoVerifySchema, demoResendSchema, demoVerifyAnswerSchema } from '../index'
 
 const id = '00000000-0000-4000-8000-000000000001'
 const start = { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', mobile: '+966500000001', turnstile_token: 'token' }
@@ -22,8 +22,20 @@ describe('demo contracts', () => {
       expect(demoStartSchema.safeParse({ ...start, ...bad }).success, JSON.stringify(bad)).toBe(false)
   })
   it('reads a six-digit code in either digit set', () => {
-    expect(demoVerifySchema.parse({ challenge_id: id, code: ' ١٢٣٤٥٦ ' }).code).toBe('123456')
-    for (const code of ['12345', '1234567', '12345a']) expect(demoVerifySchema.safeParse({ challenge_id: id, code }).success, code).toBe(false)
+    expect(demoVerifySchema.parse({ challenge_id: id, channel: 'email', code: ' ١٢٣٤٥٦ ' }).code).toBe('123456')
+    for (const code of ['12345', '1234567', '12345a']) expect(demoVerifySchema.safeParse({ challenge_id: id, channel: 'email', code }).success, code).toBe(false)
+  })
+  it('requires an explicit verification channel and a bounded SMS continuation', () => {
+    expect(demoVerifySchema.safeParse({ challenge_id: id, code: '123456' }).success).toBe(false)
+    expect(demoResendSchema.safeParse({ challenge_id: id }).success).toBe(false)
+    for (const channel of ['email', 'sms']) {
+      expect(demoResendSchema.safeParse({ challenge_id: id, channel }).success).toBe(true)
+      expect(demoVerifySchema.safeParse({ challenge_id: id, channel, code: '123456' }).success).toBe(true)
+    }
+    const sms = { outcome: 'sms_required', challenge_id: id, resend_after_seconds: 60, sent: false }
+    expect(demoVerifyAnswerSchema.safeParse(sms).success).toBe(true)
+    for (const bad of [{ ...sms, sent: undefined }, { ...sms, phone: '+966500000001' }, { ...sms, resend_after_seconds: 0 }])
+      expect(demoVerifyAnswerSchema.safeParse(bad).success).toBe(false)
   })
   it('answers ready only with its entry link', () => {
     expect(demoStatusAnswerSchema.safeParse({ status: 'ready' }).success).toBe(false)

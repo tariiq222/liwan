@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg'
 import { enqueueOutbox } from '../commercial/outbox.js'
 
 // The shared steps of a demo's life. Every function runs inside a caller's transaction and takes its rows in the engine's one lock order:
-// allocation lock, demo_registry_state, demo_sessions, demo_handoffs, demo_claims, demo_requests, commercial_outbox.
+// allocation lock, demo_registry_state, demo_codes, demo_sessions, demo_handoffs, demo_claims, demo_requests, commercial_outbox.
 
 type Db = Pick<PoolClient, 'query'>
 
@@ -87,6 +87,7 @@ export async function failSession(client: Db, session: { id: string; requestId: 
 
 /** Removes what the visitor typed. The HMAC of the address, the lead id and the times stay. */
 export async function clearVisitor(client: Db, requestIds: readonly string[]): Promise<void> {
+  await client.query('DELETE FROM demo_codes WHERE request_id = ANY($1::uuid[])', [requestIds])
   await client.query(
     `UPDATE demo_requests SET name=NULL, company=NULL, email=NULL, mobile=NULL, lang=NULL, page_url=NULL, purged_at=now()
      WHERE id = ANY($1::uuid[]) AND purged_at IS NULL`, [requestIds])

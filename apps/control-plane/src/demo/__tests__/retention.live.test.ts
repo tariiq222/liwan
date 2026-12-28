@@ -104,12 +104,22 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     expect((await pool.query("SELECT status, payload->>'error' AS error FROM commercial_outbox WHERE aggregate_id=$1", [request.requestId])).rows).toEqual([{ status: 'failed', error: 'window_closed' }])
   })
 
-  it('deletes used-up codes and deliveries, and a demo a month after it was dropped unless its cooldown still runs', async () => {
-    await storeCode(pool, 'one@visitor.example.test')
+  it('expires request-bound SMS codes and clears remaining proofs when visitor data is purged', async () => {
+    const one = await acceptedRequest(pool, 'one@visitor.example.test')
+    await storeCode(pool, one.email)
     await pool.query("UPDATE demo_codes SET expires_at=now() - interval '1 second'")
-    await storeCode(pool, 'two@visitor.example.test')
+    const two = await acceptedRequest(pool, 'two@visitor.example.test')
+    await storeCode(pool, two.email)
+    await engineOf(pool, host).tick()
+    expect(await left('demo_codes')).toBe(1)
+    await pool.query("UPDATE demo_requests SET created_at=now() - interval '25 hours'")
+    await engineOf(pool, host).tick()
+    expect(await left('demo_codes')).toBe(0)
+  })
+
+  it('deletes used-up codes and deliveries, and a demo a month after it was dropped unless its cooldown still runs', async () => {
     const digest = Buffer.alloc(32)
-    await pool.query("INSERT INTO demo_deliveries(id, email_key, address_key, created_at) VALUES($1, $3, $3, now() - interval '49 hours'), ($2, $3, $3, now() - interval '47 hours')", [randomUUID(), randomUUID(), digest])
+    await pool.query("INSERT INTO demo_deliveries(id, recipient_key, address_key, created_at) VALUES($1, $3, $3, now() - interval '49 hours'), ($2, $3, $3, now() - interval '47 hours')", [randomUUID(), randomUUID(), digest])
     const demo = await startDemo(pool)
     await runUntilIdle(pool, host)
     await endDemo(pool, demo.sessionId, 'operator')
@@ -117,7 +127,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     await ageSession(pool, demo.sessionId, '31 days')
     await pool.query("UPDATE demo_requests SET created_at=created_at - interval '32 days'")
     await engineOf(pool, host).tick()
-    expect([await left('demo_codes'), await left('demo_deliveries'), await left('demo_sessions'), await left('demo_requests')]).toEqual([1, 1, 1, 1])
+    expect([await left('demo_codes'), await left('demo_deliveries'), await left('demo_sessions'), await left('demo_requests')]).toEqual([0, 1, 1, 1])
 
     await pool.query('UPDATE demo_claims SET revoked_at=now()')
     await engineOf(pool, host).tick()

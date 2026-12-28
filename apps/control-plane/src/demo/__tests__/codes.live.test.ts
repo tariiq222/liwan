@@ -1,121 +1,123 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { migrate, transaction } from '../../db.js'
-import { sendCode, spendAttempt, type CodeRequest } from '../codes.js'
-import { addressKey, codeDigest, emailKey, exactEmailKey } from '../crypto.js'
-import { demoHandler } from '../http.js'
-import { domainSuffix, fakeCrm, fakeMail, keys, resetDemo, service, settings, signed, url } from './support-surface.js'
+import { confirmEmail, sendCode, sendSmsCode, spendAttempt } from '../codes.js'
+import { addressKey, codeDigest, emailKey, mobileKey, proofKey } from '../crypto.js'
+import { clearVisitor } from '../transitions.js'
+import { lockWaiters } from './support-engine.js'
+import { fakeMail, keys, receivedRequest, resetDemo, url } from './support-surface.js'
 
 const email = 'sara@company.example.com'
-
-describe.skipIf(!url)('demo codes and the mail budget on scratch PostgreSQL', { timeout: 60_000 }, () => {
+describe.skipIf(!url)('demo codes and paired delivery budgets on scratch PostgreSQL', { timeout: 60_000 }, () => {
   const pool = new Pool({ connectionString: url })
-  let mail: ReturnType<typeof fakeMail>
-  beforeAll(async () => { await migrate(pool) })
-  beforeEach(async () => { await resetDemo(pool); mail = fakeMail() })
+  let mail: ReturnType<typeof fakeMail>, requests: Map<string, string>, smsCodes: string[]
+  beforeAll(() => migrate(pool))
+  beforeEach(async () => { await resetDemo(pool); mail = fakeMail(); requests = new Map(); smsCodes = [] })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
-
-  const request = (extra: Partial<CodeRequest> & { from?: string; to?: string } = {}): CodeRequest => ({
-    keys, mail: mail.adapter, dailyLimit: 300, emailKey: emailKey(keys, extra.to ?? email), addressKey: addressKey(keys, extra.from ?? '203.0.113.10'),
-    email: extra.to ?? email, ...extra })
-  const send = (extra?: Parameters<typeof request>[0]) => sendCode(pool, request(extra))
-  const age = (interval: string) => pool.query('UPDATE demo_deliveries SET created_at = created_at - $1::interval', [interval])
+  async function request(to = email): Promise<string> {
+    if (!requests.has(to)) requests.set(to, (await receivedRequest(pool, to)).id)
+    return requests.get(to)!
+  }
+  const send = async (extra: { from?: string; to?: string; dailyLimit?: number } = {}) => sendCode(pool, {
+    requestId: await request(extra.to), keys, mail: mail.adapter, dailyLimit: extra.dailyLimit ?? 300,
+    emailKey: emailKey(keys, extra.to ?? email), addressKey: addressKey(keys, extra.from ?? '203.0.113.10'), email: extra.to ?? email })
+  const sms = async (mobile = '+966500000001', from = '203.0.113.10', dailyLimit = 300, failing = false) => {
+    const id = await request(`${mobile}@company.example.com`)
+    await pool.query('UPDATE demo_requests SET email_verified_at=now(),mobile=$2 WHERE id=$1', [id, mobile])
+    return sendSmsCode(pool, { requestId: id, keys, sms: async (_to, code) => { smsCodes.push(code); return !failing },
+      dailyLimit, recipientKey: mobileKey(keys, mobile), addressKey: addressKey(keys, from), recipient: mobile })
+  }
+  const attempt = async (code: string, to = email) => spendAttempt(pool, keys, await request(to), 'email', to, code)
+  const age = (interval: string) => pool.query('UPDATE demo_deliveries SET created_at=created_at - $1::interval', [interval])
   const budget = async () => (await pool.query('SELECT count(*)::int AS n FROM demo_deliveries')).rows[0].n
 
-  it('gives one address one mail a minute, three an hour and five a day', async () => {
-    expect(await send()).toBe('sent')
-    expect(await send()).toBe('quiet')
-    for (let n = 2; n <= 3; n++) { await age('2 minutes'); expect(await send(), `mail ${n}`).toBe('sent') }
-    await age('2 minutes')
-    expect(await send()).toBe('quiet')
-    for (let n = 4; n <= 5; n++) { await age('61 minutes'); expect(await send(), `mail ${n}`).toBe('sent') }
-    await age('61 minutes')
-    expect(await send()).toBe('quiet')
-    expect(mail.sent).toHaveLength(5)
+  it.each(['email', 'sms'])('gives one %s recipient one code a minute, three an hour and five a day', async channel => {
+    const issue = () => channel === 'email' ? send() : sms()
+    expect(await issue()).toBe('sent'); expect(await issue()).toBe('quiet')
+    for (let n = 2; n <= 3; n++) { await age('2 minutes'); expect(await issue()).toBe('sent') }
+    await age('2 minutes'); expect(await issue()).toBe('quiet')
+    for (let n = 4; n <= 5; n++) { await age('61 minutes'); expect(await issue()).toBe('sent') }
+    await age('61 minutes'); expect(await issue()).toBe('quiet')
     expect(await budget()).toBe(5)
   })
-
-  it('gives one network ten mails an hour and twenty a day, whatever the email', async () => {
-    for (let n = 0; n < 10; n++) expect(await send({ to: `v${n}@company.example.com` })).toBe('sent')
-    expect(await send({ to: 'late@company.example.com' })).toBe('rate_limited')
-    expect(await send({ to: 'late@company.example.com', from: '203.0.113.11' })).toBe('sent')
-    await age('61 minutes')
-    for (let n = 10; n < 20; n++) expect(await send({ to: `v${n}@company.example.com` })).toBe('sent')
-    await age('61 minutes')
-    expect(await send({ to: 'late2@company.example.com' })).toBe('rate_limited')
-    // The limit on the network answers before the one on the email, so the answer never depends on the email.
-    expect(await send({ to: 'v19@company.example.com' })).toBe('rate_limited')
-  })
-
-  it('stops every mail at the daily limit of the whole installation', async () => {
-    for (let n = 0; n < 3; n++) await send({ to: `v${n}@company.example.com`, from: `203.0.113.${n}`, dailyLimit: 3 })
-    expect(await send({ to: 'late@company.example.com', from: '203.0.113.99', dailyLimit: 3 })).toBe('rate_limited')
-    await age('25 hours')
-    expect(await send({ to: 'late@company.example.com', from: '203.0.113.99', dailyLimit: 3 })).toBe('sent')
-  })
-
-  it('gives the budget back after a failed send and keeps the earlier code', async () => {
-    await send()
-    const first = mail.code()
-    await age('2 minutes')
-    mail.failing = true
-    expect(await send()).toBe('unavailable')
-    expect(await budget()).toBe(1)
-    expect(await spendAttempt(pool, keys, exactEmailKey(keys, email), first)).not.toBeNull()
-  })
-
-  it('counts every +tag of an address as one person, and gives each address its own code', async () => {
-    const tagged = 'sara+other@company.example.com'
-    await send()
-    const first = mail.code()
-    expect(await send({ to: tagged })).toBe('quiet')
-    await age('2 minutes')
-    expect(await send({ to: tagged })).toBe('sent')
-    const second = mail.code()
-    expect(await spendAttempt(pool, keys, exactEmailKey(keys, email), first)).not.toBeNull()
-    expect(await spendAttempt(pool, keys, exactEmailKey(keys, tagged), second)).not.toBeNull()
-    expect((await pool.query('SELECT attempts FROM demo_codes')).rows).toEqual([{ attempts: 1 }, { attempts: 1 }])
-  })
-
-  it('lets two sends at once take one place of the budget', async () => {
-    const outcomes = await Promise.all([send(), send()])
-    expect(outcomes.sort()).toEqual(['quiet', 'sent'])
-    expect(mail.sent).toHaveLength(1)
-  })
-
-  it('accepts five attempts and no sixth, also with the right code, and keeps them when a later step rolls back', async () => {
-    await send()
-    const code = mail.code(), key = exactEmailKey(keys, email)
-    const wrong = code === '000000' ? '000001' : '000000'
-    for (let n = 0; n < 4; n++) expect(await spendAttempt(pool, keys, key, wrong)).toBeNull()
-    expect(await spendAttempt(pool, keys, key, code)).toEqual(codeDigest(keys, key, code))
-    await expect(transaction(pool, async client => { await client.query('DELETE FROM demo_codes'); throw new Error('allocation failed') })).rejects.toThrow('allocation failed')
-    expect(await spendAttempt(pool, keys, key, code)).toBeNull()
-    expect((await pool.query('SELECT attempts FROM demo_codes')).rows).toEqual([{ attempts: 5 }])
-    await pool.query("UPDATE demo_codes SET attempts=0, expires_at=now() - interval '1 second'")
-    expect(await spendAttempt(pool, keys, key, code)).toBeNull()
-  })
-
-  it('adds no attempts with a second form, and takes the earlier code on the new challenge', async () => {
-    const crm = fakeCrm()
-    const handle = demoHandler(pool, { service, settings, domainSuffix: () => domainSuffix, crm: crm.client, mail: mail.adapter,
-      humanCheck: async () => true, overLimit: () => false, bucket: address => address })
-    const call = async (action: 'start' | 'verify', body: Record<string, unknown>) => {
-      const sent = signed(action, body)
-      return handle(`/v1/customer/demo/${action}`, 'POST', sent.raw, sent.headers)
+  it('shares the ten-per-hour and twenty-per-day network budget across email and SMS', async () => {
+    for (let n = 0; n < 5; n++) {
+      expect(await send({ to: `v${n}@company.example.com` })).toBe('sent')
+      expect(await sms(`+96650000000${n}`)).toBe('sent')
     }
-    const form = { name: 'Sara', company: 'Example Co', email, mobile: '+966500000001', turnstile_token: 't' }
-    const first = (await call('start', form)).data as { challenge_id: string }
-    const code = mail.code()
-    const wrong = code === '000000' ? '000001' : '000000'
-    for (let n = 0; n < 3; n++) expect(await call('verify', { challenge_id: first.challenge_id, code: wrong })).toMatchObject({ status: 422, data: { code: 'invalid_code' } })
-    const second = (await call('start', form)).data as { challenge_id: string }
-    expect(second.challenge_id).not.toBe(first.challenge_id)
+    expect(await sms('+966500000099')).toBe('rate_limited')
+    expect(await send({ to: 'late@company.example.com' })).toBe('rate_limited')
+    await age('61 minutes')
+    for (let n = 5; n < 10; n++) {
+      expect(await send({ to: `v${n}@company.example.com` })).toBe('sent')
+      expect(await sms(`+96650000000${n}`)).toBe('sent')
+    }
+    await age('61 minutes'); expect(await sms('+966500000099')).toBe('rate_limited')
+    expect(await sms('+966500000099', '203.0.113.11')).toBe('sent')
+  })
+  it('shares the installation daily budget across email and SMS, including resends', async () => {
+    expect(await send({ dailyLimit: 2 })).toBe('sent')
+    expect(await sms('+966500000001', '203.0.113.10', 2)).toBe('sent')
+    expect(await sms('+966500000002', '203.0.113.99', 2)).toBe('rate_limited')
+    await age('25 hours'); expect(await sms('+966500000002', '203.0.113.99', 2)).toBe('sent')
+  })
+  it('keeps SMS failure reservations and preserves the earlier valid code after a failed send', async () => {
+    await send(); const first = mail.code(); await age('2 minutes'); mail.failing = true
+    expect(await send()).toBe('unavailable'); expect(await budget()).toBe(1)
+    expect(await attempt(first)).not.toBeNull()
+    expect(await sms('+966500000001', '203.0.113.10', 300, true)).toBe('unavailable')
+    expect(await sms()).toBe('quiet'); expect(await budget()).toBe(2)
+  })
+  it('counts +tags as one email budget while giving different challenges separate proofs', async () => {
+    const tagged = 'sara+other@company.example.com'
+    await send(); const first = mail.code()
+    expect(await send({ to: tagged })).toBe('quiet'); await age('2 minutes')
+    expect(await send({ to: tagged })).toBe('sent'); const second = mail.code()
+    expect(await attempt(first)).not.toBeNull(); expect(await attempt(second, tagged)).not.toBeNull()
+    expect(await attempt(first, tagged)).toBeNull()
+  })
+  it('serializes concurrent sends into one reservation', async () => {
+    await request()
+    expect((await Promise.all([send(), send()])).sort()).toEqual(['quiet', 'sent'])
     expect(mail.sent).toHaveLength(1)
-    expect((await pool.query('SELECT attempts FROM demo_codes')).rows).toEqual([{ attempts: 3 }])
-    const verified = await call('verify', { challenge_id: second.challenge_id, code })
-    expect(verified).toMatchObject({ status: 200, data: { outcome: 'preparing', session_id: expect.any(String), status_secret: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) } })
-    expect(await call('verify', { challenge_id: second.challenge_id, code })).toMatchObject({ status: 422, data: { code: 'invalid_code' } })
-    expect(await call('verify', { challenge_id: '00000000-0000-4000-8000-000000000009', code })).toMatchObject({ status: 422, data: { code: 'invalid_code' } })
+    expect((await Promise.all([sms(), sms()])).sort()).toEqual(['quiet', 'sent'])
+  })
+  it('keeps the newer SMS proof when an older provider call finishes late', async () => {
+    const requestId = await request()
+    await pool.query('UPDATE demo_requests SET email_verified_at=now() WHERE id=$1', [requestId])
+    let release!: () => void, started!: () => void, oldCode = '', latestCode = ''
+    const waiting = new Promise<void>(resolve => { release = resolve }), called = new Promise<void>(resolve => { started = resolve })
+    const input = { keys, requestId, recipient: '+966500000001', recipientKey: mobileKey(keys, '+966500000001'), addressKey: addressKey(keys, '203.0.113.10'), dailyLimit: 300 }
+    const first = sendSmsCode(pool, { ...input, sms: async (_mobile, code) => { oldCode = code; started(); await waiting; return true } })
+    await called
+    await age('2 minutes')
+    expect(await sendSmsCode(pool, { ...input, sms: async (_mobile, code) => { latestCode = code; return true } })).toBe('sent')
+    release()
+    expect(await first).toBe('quiet')
+    if (oldCode !== latestCode) expect(await spendAttempt(pool, keys, requestId, 'sms', input.recipient, oldCode)).toBeNull()
+    expect(await spendAttempt(pool, keys, requestId, 'sms', input.recipient, latestCode)).not.toBeNull()
+  })
+  it('serializes email proof consumption with purge without taking the request lock first', async () => {
+    await send()
+    const requestId = await request(), key = proofKey(keys, requestId, 'email', email), digest = codeDigest(keys, key, mail.code())
+    const cleaner = await pool.connect()
+    await cleaner.query('BEGIN; SELECT 1 FROM demo_codes FOR UPDATE')
+    const confirming = confirmEmail(pool, keys, requestId, email, digest).catch(error => error.code)
+    try {
+      await lockWaiters(pool, 1)
+      await clearVisitor(cleaner, [requestId])
+      await cleaner.query('COMMIT')
+      expect(await confirming).toBe(false)
+    } finally { await cleaner.query('ROLLBACK'); cleaner.release(); await confirming }
+  })
+  it('commits five guesses independently of later transaction rollback and refuses expiry', async () => {
+    await send(); const code = mail.code(), wrong = code === '000000' ? '000001' : '000000'
+    for (let n = 0; n < 4; n++) expect(await attempt(wrong)).toBeNull()
+    const key = proofKey(keys, await request(), 'email', email)
+    expect(await attempt(code)).toEqual(codeDigest(keys, key, code))
+    await expect(transaction(pool, async client => { await client.query('DELETE FROM demo_codes'); throw new Error('allocation failed') })).rejects.toThrow('allocation failed')
+    expect(await attempt(code)).toBeNull()
+    await pool.query("UPDATE demo_codes SET attempts=0,expires_at=now() - interval '1 second'")
+    expect(await attempt(code)).toBeNull()
   })
 })

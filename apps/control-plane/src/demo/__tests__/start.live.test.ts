@@ -25,7 +25,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     return h('/v1/customer/demo/start', 'POST', request.raw, request.headers)
   }
   const resend = (h: ReturnType<typeof handler>, challenge_id: string, ip?: string) => {
-    const request = signed('resend', { challenge_id }, { ip })
+    const request = signed('resend', { challenge_id, channel: 'email' }, { ip })
     return h('/v1/customer/demo/resend', 'POST', request.raw, request.headers)
   }
   const requests = async () => (await pool.query('SELECT * FROM demo_requests ORDER BY created_at')).rows
@@ -96,7 +96,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
       await resetDemo(pool)
       const h = handler({ settings: extra.settings, bucket: () => 'one-network' })
       await start(h, { ...form, email: 'first@company.example.com' })
-      if (extra.spent) await pool.query(`INSERT INTO demo_deliveries(id,email_key,address_key) SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), address_key
+      if (extra.spent) await pool.query(`INSERT INTO demo_deliveries(id,recipient_key,address_key) SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), address_key
         FROM demo_deliveries CROSS JOIN generate_series(2, $1)`, [extra.spent])
       const sent = mail.sent.length
       expect(await start(h)).toMatchObject({ status: 429, data: { code: 'rate_limited' } })

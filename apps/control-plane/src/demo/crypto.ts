@@ -35,6 +35,10 @@ export function emailKey(keys: DemoKeys, email: string): Buffer {
 }
 /** `bucket` is the clientAddressBucket() of the visitor's address. */
 export const addressKey = (keys: DemoKeys, bucket: string): Buffer => hmac(keys.address, bucket)
+export const mobileKey = (keys: DemoKeys, mobile: string): Buffer => hmac(keys.email, 'mobile:', mobile)
+/** Codes are bound to the request, channel and its exact normalized recipient. */
+export const proofKey = (keys: DemoKeys, requestId: string, channel: 'email' | 'sms', recipient: string): Buffer =>
+  hmac(keys.code, requestId, ':', channel, ':', recipient.toLowerCase())
 export const newCode = (): string => String(randomInt(10 ** CODE_DIGITS)).padStart(CODE_DIGITS, '0')
 export const codeDigest = (keys: DemoKeys, exactKey: Buffer, code: string): Buffer => hmac(keys.code, exactKey, code)
 export const statusDigest = (keys: DemoKeys, statusSecret: string): Buffer => hmac(keys.status, statusSecret)

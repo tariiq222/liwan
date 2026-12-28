@@ -30,7 +30,7 @@ const uuid = '00000000-0000-4000-8000-000000000001'
 const tenant = 'demo_0123456789ab'
 const bodies: Record<DemoAction, object> = {
   start: { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', mobile: '+966500000001', turnstile_token: 'good' },
-  resend: { challenge_id: uuid }, verify: { challenge_id: uuid, code: '123456' }, status: { session_id: uuid, status_secret: secret },
+  resend: { challenge_id: uuid, channel: 'email' }, verify: { challenge_id: uuid, channel: 'email', code: '123456' }, status: { session_id: uuid, status_secret: secret },
   redeem: { token: secret }, quote: {},
 }
 const tenantOf = (action: DemoAction) => action === 'redeem' || action === 'quote' ? tenant : undefined
