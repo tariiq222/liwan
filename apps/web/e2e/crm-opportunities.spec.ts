@@ -196,7 +196,8 @@ for (const [locale, organizationLabel, tagsLabel] of [['ar', 'المنشأة', '
         await expect(tags).toContainText(tagsLabel)
         await expect(tags).toContainText('طلب عرض سعر')
         await expect(tags).toContainText('Website')
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+        // The shell animates its sidebar margin across viewport breakpoints; assert the settled layout.
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       }
     }
     await page.reload()
@@ -210,6 +211,10 @@ for (const [locale, organizationLabel, tagsLabel] of [['ar', 'المنشأة', '
     await page.context().addCookies([{ name: 'liwan-locale', value: locale, url: baseURL! }])
     await page.goto('/crm/opportunities/2')
     await expect(page.locator('main h1')).toHaveText('سارة القحطاني')
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    }
     await expect(page.getByTestId('crm-company-name')).toHaveCount(0)
     await expect(page.getByTestId('crm-tags')).toHaveCount(0)
     const details = page.locator('[data-slot="properties-panel"]')
