@@ -1,0 +1,20 @@
+[
+  {
+    "id": "meetings-confirmed-en",
+    "prompt": "Show my confirmed meetings.",
+    "locale": "en",
+    "context": {
+      "page": "meetings"
+    },
+    "persona": [
+      "meetings"
+    ],
+    "expected_agent": "meetings",
+    "accepted_tools": [
+      "meetings.list_my_meetings"
+    ],
+    "expected_arguments": {
+      "state": "confirmed"
+    }
+  }
+]

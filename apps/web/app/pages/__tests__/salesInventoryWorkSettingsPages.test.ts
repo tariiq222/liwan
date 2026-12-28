@@ -198,6 +198,7 @@ describe('Domain #9 (sales-customers) settings pages', () => {
 
 describe('Domain #12 (inventory-purchase) settings pages', () => {
   it('splits Inventory into Inventory and Settings tabs with v-show draft preservation and hash override', async () => {
+    let readEnabled: boolean | undefined
     const renderInventory = (query: Record<string, string>, hash = '', showsIds = ['negative-stock', 'presets', 'valuation']) => renderShared(pageFile('inventory/index.vue'), {}, {}, {
       stubs: {
         ...baseStubs,
@@ -213,7 +214,7 @@ describe('Domain #12 (inventory-purchase) settings pages', () => {
       },
       modules: {
         '@/composables/inventory/useInventorySettings': {
-          useInventorySettings: () => ({ data: Vue.ref({ can_manage: true, can_manage_valuation: true, valuation: 'periodic' }), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: async () => ({}) }),
+          useInventorySettings: (enabled?: Vue.MaybeRefOrGetter<boolean>) => { readEnabled = enabled === undefined ? undefined : Vue.toValue(enabled); return { data: Vue.ref({ can_manage: true, can_manage_valuation: true, valuation: 'periodic' }), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: async () => ({}) } },
           useInventoryPresets: () => ({ data: Vue.ref({ items: [{ key: 'trading' }] }), refetch: async () => ({}) }),
         },
         '@/composables/inventory/useInventoryValuation': {
@@ -223,6 +224,7 @@ describe('Domain #12 (inventory-purchase) settings pages', () => {
     })
 
     const onMain = await renderInventory({})
+    expect(readEnabled).toBe(true)
     expect(onMain).toContain('data-testid="settings-domain-tab-inventory" data-active="true"')
     expect(onMain).toContain('data-testid="settings-domain-tab-purchase" data-active="false" data-to="/settings/apps/purchase"')
     expect(panelTag(onMain, 'inventory-panel-main')).not.toContain('display:none')
@@ -235,14 +237,17 @@ describe('Domain #12 (inventory-purchase) settings pages', () => {
 
     const reader = await renderInventory({}, '', ['negative-stock'])
     expect(reader).not.toContain('settings-domain-tab-settings')
+    await renderInventory({}, '', [])
+    expect(readEnabled).toBe(false)
   })
 
   it('splits Purchase presets onto the Settings tab only when presets exist and keeps approval/receipt mounted', async () => {
-    const renderPurchase = (presetItems: unknown[], query: Record<string, string> = {}) => renderShared(pageFile('purchase/index.vue'), {}, {}, {
+    let readEnabled: boolean | undefined
+    const renderPurchase = (presetItems: unknown[], query: Record<string, string> = {}, allowed = true) => renderShared(pageFile('purchase/index.vue'), {}, {}, {
       stubs: baseStubs,
       globals: {
         useRoute: () => ({ path: '/settings/apps/purchase', query, hash: '' }),
-        useSettingsPage: () => ({ parts: Vue.ref([{ id: 'approval' }, { id: 'receipt' }]), shows: () => true }),
+        useSettingsPage: () => ({ parts: Vue.ref(allowed ? [{ id: 'approval' }, { id: 'receipt' }] : []), shows: () => allowed }),
         useSettingsDomain: makeDomain('Inventory & Purchase', ['inventory', 'purchase']),
       },
       modules: {
@@ -250,13 +255,14 @@ describe('Domain #12 (inventory-purchase) settings pages', () => {
         '@/components/purchase/settings/PurchasePresetsCard.vue': { __esModule: true, default: card('PurchasePresetsCard') },
         '@/components/purchase/settings/PurchaseReceiptCard.vue': { __esModule: true, default: card('PurchaseReceiptCard') },
         '@/composables/purchase/usePurchaseSettings': {
-          usePurchaseSettings: () => ({ data: Vue.ref({ can_manage: true }), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: async () => ({}) }),
+          usePurchaseSettings: (enabled?: Vue.MaybeRefOrGetter<boolean>) => { readEnabled = enabled === undefined ? undefined : Vue.toValue(enabled); return { data: Vue.ref({ can_manage: true }), error: Vue.ref(null), isLoading: Vue.ref(false), refetch: async () => ({}) } },
           usePurchasePresets: () => ({ data: Vue.ref({ items: presetItems }), refetch: async () => ({}) }),
         },
       },
     })
 
     const noPresets = await renderPurchase([])
+    expect(readEnabled).toBe(true)
     expect(noPresets).toContain('data-testid="settings-domain-tab-inventory" data-active="false"')
     expect(noPresets).toContain('data-testid="settings-domain-tab-purchase" data-active="true"')
     expect(noPresets).not.toContain('settings-domain-tab-settings')
@@ -265,6 +271,8 @@ describe('Domain #12 (inventory-purchase) settings pages', () => {
     expect(onSettings).toContain('data-testid="settings-domain-tab-settings" data-active="true"')
     expect(panelTag(onSettings, 'purchase-panel-main')).toContain('style="display:none;"')
     expect(panelTag(onSettings, 'purchase-panel-settings')).not.toContain('display:none')
+    await renderPurchase([], {}, false)
+    expect(readEnabled).toBe(false)
   })
 })
 

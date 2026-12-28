@@ -52,6 +52,7 @@ describe('salesDeliveryErrorKey', () => {
     expect(salesDeliveryErrorKey({ status: 422, code: 'delivery_off' })).toBe('sales.delivery.errors.off')
     expect(salesDeliveryErrorKey({ status: 422, code: 'order_locked' })).toBe('sales.delivery.errors.locked')
     expect(salesDeliveryErrorKey({ status: 422, code: 'nothing_to_deliver' })).toBe('sales.delivery.errors.nothingToDeliver')
+    expect(salesDeliveryErrorKey({ status: 422, code: 'credit_limit_hold' })).toBe('sales.delivery.errors.creditLimitHold')
     expect(salesDeliveryErrorKey({ status: 403, code: 'forbidden' })).toBe('sales.delivery.errors.forbidden')
   })
 

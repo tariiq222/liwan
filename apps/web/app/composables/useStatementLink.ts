@@ -1,7 +1,7 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { StatementLinkSchema } from '@liwan/contracts'
-import { canReach } from '../utils/accessPolicy'
+import { canView } from '../utils/accessPolicy'
 import { canUse, hasFeature } from '../modules/registry'
 import { errorKeyFor } from './paymentErrors'
 
@@ -35,7 +35,7 @@ export function useStatementLink(customerId: MaybeRefOrGetter<number>) {
   const { $api } = useApi()
   const { me } = useMe()
   const qc = useQueryClient()
-  const reachable = computed(() => canReach(me.value, LINKS_MANAGE) && hasFeature(me.value, PAYMENTS_FEATURE))
+  const reachable = computed(() => canView(me.value, LINKS_MANAGE) && hasFeature(me.value, PAYMENTS_FEATURE))
   const writable = computed(() => canUse(me.value, LINKS_MANAGE, true) && hasFeature(me.value, PAYMENTS_FEATURE, true))
   const key = computed(() => statementLinkKeys.record(me.value?.company?.id, toValue(customerId)))
   const path = () => `/api/v1/payments/statements/${toValue(customerId)}`
