@@ -26,8 +26,8 @@ import { useTelephonyProvisioning } from '../../../../../composables/telephony/u
  * one-time mode `b` provisioning display/dismissal, write-only password handling, cross-mode edit locking,
  * field-level 422 refusals, and hydration gating.
  */
-type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; text: string }
-const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {} })
+type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; style: Record<string, string>; text: string }
+const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {}, style: {} })
 const renderer = Vue.createRenderer<HostNode, HostNode>({
   patchProp: (el, key, _old, value) => { el.props[key] = value },
   insert(child, parent, anchor) {
@@ -389,10 +389,18 @@ function loadLinesCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, hydrate
   return { app, root, errors, hydrated, setQueryData: query.setQueryData }
 }
 
-function loadLineForm($api: ReturnType<typeof vi.fn>, plainProps: { line?: TelephonyLine; backTo?: string; queues?: boolean; ivr?: boolean } = {}, hydrated = Vue.ref(true)) {
+function loadLineForm(
+  $api: ReturnType<typeof vi.fn>,
+  plainProps: { line?: TelephonyLine; backTo?: string; queues?: boolean; ivr?: boolean; activeStep?: 'basics' | 'connection' | 'numbers' | 'outbound' } = {},
+  hydrated = Vue.ref(true),
+) {
   const props = Vue.reactive(plainProps)
   const query = fakeVueQuery()
   const onSaved = vi.fn()
+  const onNext = vi.fn()
+  const onPrev = vi.fn()
+  const onErrorStep = vi.fn()
+  const formRef = Vue.ref<{ validateStep: (step: 'basics' | 'connection' | 'numbers' | 'outbound') => boolean; submit: () => Promise<void>; isPending: Vue.Ref<boolean> } | null>(null)
   const baseGlobals = {
     ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch, onBeforeUnmount: Vue.onBeforeUnmount,
     useI18n: () => ({ t: (key: string) => key }),
@@ -416,14 +424,23 @@ function loadLineForm($api: ReturnType<typeof vi.fn>, plainProps: { line?: Telep
   }, baseGlobals)
 
   const app = renderer.createApp({
-    render: () => Vue.h(form, { line: props.line, backTo: props.backTo ?? '/settings/apps/telephony#lines', onSaved }),
+    render: () => Vue.h(form, {
+      ref: formRef,
+      line: props.line,
+      backTo: props.backTo ?? '/settings/apps/telephony#lines',
+      activeStep: props.activeStep,
+      onSaved,
+      onNext,
+      onPrev,
+      onErrorStep,
+    }),
   })
   const errors: unknown[] = []
   app.config.errorHandler = (error: unknown) => { errors.push(error) }
   registerStubs(app)
   const root = node()
   app.mount(root)
-  return { app, root, errors, hydrated, onSaved, props, setQueryData: query.setQueryData }
+  return { app, root, errors, hydrated, onSaved, onNext, onPrev, onErrorStep, formRef, props, setQueryData: query.setQueryData }
 }
 
 const settle = async (screen: { errors: unknown[] }) => {
@@ -819,5 +836,90 @@ describe('the telephony line create and edit form', () => {
     expect(text(byTestId(screen.root, 'error-line-provider-host')!)).toBe('Invalid host')
     expect(text(byTestId(screen.root, 'telephony-line-form-error')!)).toBe('Invalid host')
     screen.app.unmount()
+  })
+
+  it('supports stepped create mode with v-show visibility, step validation, next interception, and server error-step mapping', async () => {
+    const $api = vi.fn(async (path: string, options: { method?: string }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (path === '/api/v1/telephony/lines' && options.method === 'POST') {
+        return { ...TRUNK, id: 12, provisioning: null } satisfies TelephonyLineWrite
+      }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const screen = loadLineForm($api, { activeStep: 'basics' })
+    await settle(screen)
+
+    // Only basics step is visible; step 1 shows Cancel + Next (no Prev, no Submit).
+    expect(byTestId(screen.root, 'telephony-line-step-basics')?.style.display).toBeFalsy()
+    expect(byTestId(screen.root, 'telephony-line-step-connection')?.style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-line-step-numbers')?.style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-line-step-outbound')?.style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-line-cancel')).toBeTruthy()
+    expect(byTestId(screen.root, 'telephony-line-prev')).toBeUndefined()
+    expect(byTestId(screen.root, 'telephony-line-next')).toBeTruthy()
+    expect(byTestId(screen.root, 'telephony-line-submit')).toBeUndefined()
+
+    // validateStep('basics') blocks empty name and sets name error
+    expect(screen.formRef.value!.validateStep('basics')).toBe(false)
+    await Vue.nextTick()
+    expect(text(byTestId(screen.root, 'error-line-name')!)).toBe('telephony.settings.lineNameRequired')
+
+    byTestId(screen.root, 'telephony-line-name')!.props.onInput({ value: 'Branch Trunk' })
+    await Vue.nextTick()
+    expect(screen.formRef.value!.validateStep('basics')).toBe(true)
+
+    // Submitting on non-last step emits next instead of calling POST
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await Vue.nextTick()
+    expect(screen.onNext).toHaveBeenCalledTimes(1)
+    expect($api.mock.calls.some(call => call[1]?.method === 'POST')).toBe(false)
+
+    // Move to numbers step: Prev + Next visible; incomplete destination fails validateStep('numbers')
+    screen.props.activeStep = 'numbers'
+    await Vue.nextTick()
+    expect(byTestId(screen.root, 'telephony-line-step-numbers')?.style.display).toBeFalsy()
+    expect(byTestId(screen.root, 'telephony-line-step-basics')?.style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-line-prev')).toBeTruthy()
+    expect(byTestId(screen.root, 'telephony-line-next')).toBeTruthy()
+    byTestId(screen.root, 'telephony-line-prev')!.props.onClick()
+    expect(screen.onPrev).toHaveBeenCalledTimes(1)
+
+    byTestId(screen.root, 'telephony-line-add-number')!.props.onClick()
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-line-number-destination-0-type')!.props.onPick('extension')
+    await Vue.nextTick()
+    expect(screen.formRef.value!.validateStep('numbers')).toBe(false)
+    byTestId(screen.root, 'telephony-line-number-destination-0-extension')!.props.onPick('10')
+    await Vue.nextTick()
+    expect(screen.formRef.value!.validateStep('numbers')).toBe(true)
+
+    // Final step (outbound): Submit button shown; server 422 on providerHost emits error-step('connection')
+    screen.props.activeStep = 'outbound'
+    await Vue.nextTick()
+    expect(byTestId(screen.root, 'telephony-line-submit')).toBeTruthy()
+    expect(byTestId(screen.root, 'telephony-line-next')).toBeUndefined()
+
+    $api.mockRejectedValueOnce(new ApiError(422, 'invalid', 'Invalid host', 'providerHost'))
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    expect(screen.onErrorStep).toHaveBeenCalledWith('connection')
+    expect(text(byTestId(screen.root, 'telephony-line-form-error')!)).toBe('Invalid host')
+
+    // Retrying succeeds and emits saved
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    expect(screen.onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }))
+    screen.app.unmount()
+
+    // Non-stepped mode (no activeStep): all four sections are visible
+    const full = loadLineForm($api, { line: TRUNK })
+    await settle(full)
+    for (const step of ['basics', 'connection', 'numbers', 'outbound']) {
+      expect(byTestId(full.root, `telephony-line-step-${step}`)?.style.display).toBeFalsy()
+    }
+    expect(byTestId(full.root, 'telephony-line-next')).toBeUndefined()
+    expect(byTestId(full.root, 'telephony-line-submit')).toBeTruthy()
+    full.app.unmount()
   })
 })
