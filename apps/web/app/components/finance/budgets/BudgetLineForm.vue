@@ -15,6 +15,15 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const create = useCreateFinanceBudgetLine()
 const patch = usePatchFinanceBudgetLine()
+const sections = useTenantSections()
+const centers = useRecordPicker('cost-center', { enabled: () => sections.value['finance.analytic'] !== false })
+const showCenters = computed(() => centers.available.value && sections.value['finance.analytic'] !== false)
+const centerItems = computed(() => {
+  const options = (centers.query.data.value ?? []).map(center => ({ value: String(center.id), label: center.name }))
+  const known = props.line?.analytic_account
+  if (known && !options.some(option => option.value === String(known.id))) options.push({ value: String(known.id), label: known.name })
+  return [{ value: 'none', label: t('financeBudgets.lines.noCostCenter') }, ...options]
+})
 
 const draft = reactive<BudgetLineDraft>(props.line ? budgetLineDraftFrom(props.line) : emptyBudgetLine())
 const attempted = ref(false)
@@ -30,7 +39,7 @@ async function submit() {
   if (hasBudgetLineErrors(errors.value)) return
   try {
     if (props.line) {
-      await patch.mutateAsync({ budgetId: props.budget.id, lineId: props.line.id, body: buildBudgetLinePatch(draft, props.budget) })
+      await patch.mutateAsync({ budgetId: props.budget.id, lineId: props.line.id, body: buildBudgetLinePatch(draft, props.budget, props.line) })
       emit('done')
       return
     }
@@ -50,6 +59,9 @@ async function submit() {
     <div class="liwan-auto-grid gap-4">
       <UFormField :label="t('financeBudgets.lines.account')" name="finance-budget-line-account" required :error="shown?.account ? t('financeBudgets.lines.accountRequired') : undefined">
         <AccountPicker v-model="draft.accountId" :disabled="pending" :invalid="!!shown?.account" :aria-label="t('financeBudgets.lines.account')" />
+      </UFormField>
+      <UFormField v-if="showCenters" :label="t('financeBudgets.distribute.costCenter')" name="finance-budget-line-center" :error="centers.query.error.value ? t('financeBudgets.lines.costCenterLoadError') : undefined">
+        <USelectMenu :model-value="draft.analyticAccountId === null ? 'none' : String(draft.analyticAccountId)" :items="centerItems" value-key="value" :search-input="{ placeholder: t('app.search') }" :disabled="!hydrated || pending || centers.query.isPending.value" :loading="centers.query.isFetching.value" class="w-full" data-testid="finance-budget-line-center" @update:model-value="value => { draft.analyticAccountId = !value || value === 'none' ? null : Number(value) }" />
       </UFormField>
       <UFormField :label="t('financeBudgets.lines.amount')" name="finance-budget-line-amount" required :error="shown?.amount ? t('financeBudgets.lines.amountInvalid') : undefined">
         <UInput id="finance-budget-line-amount" v-model="draft.amount" inputmode="decimal" class="w-full tabular-nums" :color="shown?.amount ? 'error' : undefined" :disabled="!hydrated || pending" />

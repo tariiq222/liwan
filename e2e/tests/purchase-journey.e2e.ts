@@ -5,7 +5,7 @@ import { api, ODOO_ONLY, signInAs, type Json, type PageContext } from '../scratc
 
 /**
  * The Purchasing journey on the scratch Odoo stack (`npm run e2e:odoo`), through the real `/api/v1/purchase` routes:
- * the system administrator creates a vendor and a storable product, the purchasing lead, who manages the settings in
+ * the system administrator creates a storable product, a purchase manager creates a vendor, the purchasing lead, who manages the settings in
  * every company, creates the default two-stage process where one is missing and switches approval to «always» (a
  * manager of the root alone may not), the buyer creates an order, the creator cannot review his own order, a rejection
  * returns it to draft and a withdrawal too, two other approvers decide the two stages (the first cannot decide the
@@ -13,9 +13,9 @@ import { api, ODOO_ONLY, signInAs, type Json, type PageContext } from '../scratc
  * over-receipt is refused, a received order cannot be cancelled, and a stale revision is a conflict.
  *
  * The seeded personas hold no Purchasing or Inventory capability, so the system administrator grants them built-in
- * roles first (an administrator may not grant itself), keeping their assignments, and creates the vendor and the
- * product (`customers.manage` and `products.manage` belong to the system administrator role): staff1 buys (and holds
- * the inventory manager role for the stock read), cfo and ceo approve, staff2 receives; purchase_lead joins every
+ * roles first (an administrator may not grant itself), keeping their assignments, and creates the product
+ * (`products.manage` belongs to the system administrator role). staff1 creates the vendor (the purchase manager role
+ * holds `customers.manage`) and buys (and holds the inventory manager role for the stock read), cfo and ceo approve, staff2 receives; purchase_lead joins every
  * branch with the purchase manager role. Names carry a timestamp because the database is reused. The approval setting
  * is put back to what it was.
  */
@@ -103,13 +103,16 @@ test('[J-18] approval by two approvers, a part receipt and the rest, stock follo
   await signInAs('it_admin', stage);
   for (const [login, roleKeys] of GRANTS) for (const roleKey of roleKeys) await grantRole(browser, login, roleKey);
   await joinBranches(browser);
-  // The system administrator creates the vendor and the storable product (customers.manage, products.manage).
-  const vendor = await call(browser, 'POST', '/api/v1/customers', 201, { name: `مورد ${stamp}`, create_new: true });
+  // The system administrator creates the storable product (products.manage).
   const productName = `ورق ${stamp}`;
   const product = await call(browser, 'POST', '/api/v1/products', 201, {
     name: productName, type: 'goods', list_price: 30, track_inventory: true,
   });
   const productId = product.id as number;
+
+  // The buyer, a purchase manager, creates the vendor (customers.manage).
+  await signInAs('staff1', stage);
+  const vendor = await call(browser, 'POST', '/api/v1/customers', 201, { name: `مورد ${stamp}`, create_new: true });
 
   // The lead reads the settings and the sector presets, and gives each company without an approval process the default one.
   await signInAs('purchase_lead', stage);

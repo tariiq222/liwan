@@ -148,7 +148,7 @@ export function refundRequestBlock(invoice: Pick<VendorInvoice, 'refund'> & { ad
  * `first_payment` is false here by definition, so this and a refundable invoice (always a first payment) never both hold.
  */
 export function aiTopupRefundable(invoice: Pick<VendorInvoice, 'status' | 'order_id' | 'lines' | 'refund'> & { adjustments: Adjustment[] }, now: Date = new Date()): boolean {
-  if (invoice.status !== 'paid' || !invoice.order_id || invoice.refund.first_payment || !invoice.refund.until) return false
+  if (invoice.status !== 'paid' || !invoice.order_id || invoice.refund.first_payment || invoice.refund.window_days <= 0 || !invoice.refund.until) return false
   if (!invoiceHasAiTopup(invoice) || invoice.lines.some(line => line.kind !== 'ai_topup' && line.kind !== 'tax' && line.amount.minor > 0)) return false
   if (invoice.adjustments.some(note => note.kind === 'credit_note' && note.status !== 'void')) return false
   return now.getTime() <= Date.parse(invoice.refund.until)

@@ -25,9 +25,13 @@ def parse_iso_date(value, field):
     """A ``YYYY-MM-DD`` calendar day as a date; None stays None, anything else is a 422 ``invalid`` on ``field``."""
     if value is None:
         return None
-    if isinstance(value, str) and len(value) == len('YYYY-MM-DD'):
+    if isinstance(value, str):
         try:
-            return date.fromisoformat(value)
+            day = date.fromisoformat(value)
         except ValueError:
             pass
+        else:
+            # ``fromisoformat`` also reads ISO week dates and the basic form.
+            if day.isoformat() == value:
+                return day
     raise ApiError(422, 'invalid', f'{field} must be YYYY-MM-DD or null', field=field)

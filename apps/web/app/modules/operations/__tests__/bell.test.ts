@@ -31,6 +31,14 @@ describe('operations bell rows', () => {
     expect(operationBellTitle({ ...row('operations.approved'), request_id: null }, translator(enOperations))).toBe('Laptop')
   })
 
+  it.each(['/purchase/17', '/hr/expenses/23', '/hr/leave/5', '/projects/2', '/projects/2/tasks/9'])('opens the approved target route %s', (href) => {
+    expect(operationBellHref({ ...row('operations.review_requested'), href })).toBe(href)
+  })
+
+  it.each(['https://evil.test/purchase/17', '//evil.test/17', '/purchase/0', '/purchase/-1', '/purchase/17/tasks/9', '/hr/expenses/23/tasks/9', '/hr/leave/5/tasks/9', '/purchase/17?next=//evil.test', '/hr/expenses/23#x', '/purchase/17/../18', '/purchase%2f17'])('falls back for an unapproved target route %s', (href) => {
+    expect(operationBellHref({ ...row('operations.review_requested'), href })).toBe('/operations/5')
+  })
+
   it('opens the request page and is declared by the manifest', () => {
     expect(operationBellHref(row('operations.approved'))).toBe('/operations/5')
     expect(operationBellHref({ kind: 'operations.approved' })).toBeNull()

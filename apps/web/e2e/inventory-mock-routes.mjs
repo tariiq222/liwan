@@ -15,7 +15,7 @@
 //    when stock moved) and a posted closing leaves no gap. Days up to 2026-10-31 are locked.
 import { createHash } from 'node:crypto'
 import { capabilitiesForRequest, featuresOffForRequest } from './mock-capabilities.mjs'
-import { findMockProduct } from './products-mock-routes.mjs'
+import { activeMockProducts, findMockProduct } from './products-mock-routes.mjs'
 
 export const INVENTORY_CAPABILITIES = ['inventory.stock.read', 'inventory.stock.manage', 'inventory.settings.manage']
 // The finance rights the valuation routes ask for on top of the inventory ones (the shared mock already grants them).
@@ -206,7 +206,10 @@ export async function handleInventory(req, res, path, url, { json, readBody }) {
   if (!need('inventory.stock.read')) return true
   const record = sub.match(/^\/(pickings|locations)\/(\d+)(?:\/(\w+))?$/)
 
-  if (sub === '/stock' && req.method === 'GET') {
+  if (sub === '/products/pick' && req.method === 'GET') {
+    if (!need('inventory.stock.manage')) return true
+    json(res, 200, page(url, activeMockProducts().filter(product => product.type === 'goods').map(product => ref(product.id, product.name))))
+  } else if (sub === '/stock' && req.method === 'GET') {
     const locationId = Number(url.searchParams.get('location_id') ?? 0)
     const negative = url.searchParams.get('negative') === 'true'
     const rows = stockRows().filter(row => (!locationId || row.location.id === locationId) && (!negative || row.negative))

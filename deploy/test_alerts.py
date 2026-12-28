@@ -94,6 +94,7 @@ def without_channel(env: dict[str, str], names: tuple[str, ...]) -> dict[str, st
 
 
 def fake_probes(*, days_left: float = 90, inodes: tuple[int, int] = (1000, 900),
+                disk: tuple[int, int] = (1000, 900),
                 answers: dict[str, str] | None = None, error: str | None = None) -> Probes:
     """Healthy by default; ``answers`` maps a fragment of the SQL to what psql prints."""
     replies = {'pg_stat_activity': '10|100|1', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
@@ -107,6 +108,7 @@ def fake_probes(*, days_left: float = 90, inodes: tuple[int, int] = (1000, 900),
     return Probes(
         tls_expiry=lambda *args: probe(NOW + timedelta(days=days_left)),
         inodes=lambda path: probe(inodes),
+        disk=lambda path: probe(disk),
         query=lambda psql, database, sql: probe(next(reply for key, reply in replies.items() if key in sql)),
     )
 
@@ -609,6 +611,18 @@ class TestSelfMeasuringChecks(unittest.TestCase):
             with self.subTest(free=free):
                 self.assert_alerts(CHECK_COMMANDS[1], fake_probes(inodes=(100, free)), expected)
 
+    def test_the_measured_disk_alerts_at_eighty_five_percent_and_not_below(self):
+        argv = ['disk_high', '--host', 'app-1', '--path', '/']
+        for free, expected in ((151, False), (150, True), (0, True)):
+            with self.subTest(free=free):
+                self.assert_alerts(argv, fake_probes(disk=(1000, free)), expected)
+
+    def test_a_disk_that_cannot_be_measured_is_a_failed_check(self):
+        argv = ['disk_high', '--host', 'app-1', '--path', '/']
+        for probes in (fake_probes(error='probe broke'), fake_probes(disk=(0, 0))):
+            code, stdout, _, _ = self.run_check(argv, probes)
+            self.assertEqual((code, json.loads(stdout)['event']), (alerts.EXIT_CHECK_FAILED, 'check_failed'))
+
     def test_connections_alert_at_eighty_percent_of_the_available_ones(self):
         for used, expected in (('79', False), ('80', True), ('100', True)):
             with self.subTest(used=used):
@@ -714,6 +728,8 @@ class TestRealProbesFailLoudly(unittest.TestCase):
     def test_a_missing_path_raises(self):
         with self.assertRaises(alerts.CheckError):
             Probes().inodes('/no/such/liwan/path')
+        with self.assertRaises(alerts.CheckError):
+            Probes().disk('/no/such/liwan/path')
 
 
 class TestNoSecretIsEverRendered(unittest.TestCase):
@@ -1012,6 +1028,13 @@ class TestCommandLine(unittest.TestCase):
         self.assertEqual(stdout, '')
         self.assertIn('percentage', stderr)
         self.assertEqual(email.calls, [])
+        for measurement in (['--path', '/var/lib/docker', '--used-percent', '90'], []):
+            with self.subTest(measurement=measurement):
+                with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+                    self.run_main(['disk_high', '--host', 'app-1', *measurement], env=full_environment(),
+                                  transports=Transports(email=email, telegram=FakeTransport()))
+                self.assertEqual(raised.exception.code, alerts.EXIT_REFUSED)
+                self.assertEqual(email.calls, [])
 
     def test_a_disabled_channel_is_reported_in_the_payload_with_its_reason(self):
         code, stdout, _ = self.run_main(
@@ -1070,6 +1093,8 @@ class TestRepeatedChecks(unittest.TestCase):
         self.assertEqual(outcome.check, ('check_failed.https_probe', 'prod'))
         outcome, _ = self.dispatch(['disk_high', '--host', 'h', '--used-percent', '99'], fake_probes())
         self.assertIsNone(outcome.check)
+        outcome, _ = self.dispatch(['disk_high', '--host', 'h', '--path', '/'], fake_probes())
+        self.assertEqual(outcome.check, ('disk_high', 'h'))
 
     def test_unbound_databases_are_named_in_the_alert_and_keyed_by_the_host(self):
         seen = []

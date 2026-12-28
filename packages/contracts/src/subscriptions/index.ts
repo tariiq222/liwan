@@ -202,6 +202,7 @@ export const SubscriptionNoticeEventSchema = z.enum([
   'founding_ending', 'payment_overdue', 'suspended', 'suspension_ending', 'ended', 'activated', 'payment_on_ended',
   'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment', 'refund_ignored',
   'refund_old_period', 'delivery_failed', 'refund_due', 'delivery_unpaid', 'charge_failed', 'charge_unknown', 'owed_invoice_paid',
+  'invoice_not_mailed',
 ])
 
 export const SubscriptionLogKindSchema = z.enum([

@@ -89,7 +89,7 @@ export interface AppSettingsPart {
   navTo?: string
   /** The part belongs to the root company: a branch session does not see it listed (a direct link still opens its page, which says why). */
   rootOnly?: boolean
-  /** Hidden in non-SaaS deployments (when `customerCommercialEnabled` is off), such as tenant mail domain. */
+  /** Shown to a SaaS tenant of a commercial deployment only (`showsSaasOnlyParts`), such as tenant mail domain. */
   saasOnly?: boolean
   /** The tenant's switch (`AppSection.key`) the part needs on top of its capability: a card with no page of its own, which no route rule can gate. */
   section?: string
@@ -156,6 +156,8 @@ export type AppSearchApi = <T>(
 export interface AppSearchRow { id: number | string; label: string; to: string; caption?: string }
 export interface AppSearchPage {
   rows: AppSearchRow[]
+  /** Next offset proven by an extra result when the endpoint does not return a total. */
+  nextOffset?: number
   /** Server total for paged providers; omitted when the response is not paged. */
   total?: number
   /** True when the server capped the response, so `truncatedKey` is shown. */
@@ -195,17 +197,13 @@ export interface AppLandingEntry {
  * The badge one application shows beside its name, from its own count loader: the sidebar's core-app row and the
  * phone tab bar read the same numbers.
  */
-export interface AppCoreCount {
+export interface AppCoreCount extends AppCountQuery {
   /** Unique across manifests: the core application whose badge it is (`chat`, `tasks`, `meetings`). */
   id: string
   /** Capability that shows the number (with the application's feature). */
   capability: string
   /** The page the number belongs to. */
   to: string
-  /** Vue-query key of the count; the surfaces append the viewer's company and user. */
-  queryKey: readonly unknown[]
-  /** The number; runs through useApi() with the caller's session. */
-  count: (api: AppSearchApi) => Promise<number>
 }
 
 /**
@@ -234,6 +232,8 @@ export interface AppCallChipHostContext {
   me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[] } | null>
   can: (capability: string) => boolean
   currentPath: () => string
+  /** Tells the user that an action they took did not happen. */
+  notifyError: (title: string) => void
 }
 
 /** Live handle returned by the application's call-chip factory so the shell can provide its seam and tear it down. */
@@ -353,16 +353,20 @@ export interface AppRouteScope {
   /** Id of the record `path` lives inside, or null for a path outside every such record. */
   idFromPath: (path: string) => number | null
 }
+/** One whole endpoint response, shared by every count derived from the same scoped query. */
+export interface AppCountQuery {
+  /** Describes the response and its filters; consumers append company and user. */
+  queryKey: readonly unknown[]
+  load: (api: AppSearchApi) => Promise<unknown>
+  /** A view-only projection; never stored as the query's response. */
+  select: (response: unknown) => number | null
+}
 /** One live number on an application's card on the home page; a failed or pending figure is simply not drawn. */
-export interface AppCardFigure {
+export interface AppCardFigure extends AppCountQuery {
   /** Locale key of the caption under the number. */
   labelKey: string
   /** Capability the number needs, when the application's own pages are open to someone who may not read it. */
   capability?: string
-  /** Vue-query key; the card appends the owner. */
-  queryKey: readonly unknown[]
-  /** Runs through useApi(); null when the endpoint has nothing to say. */
-  load: (api: AppSearchApi) => Promise<number | null>
 }
 /** The gradient of an application's card (owner design); the colours live in `components/home/appCardSurface.ts`. */
 export type AppCardSurface = 'navy' | 'mint' | 'lav' | 'sand' | 'indigo' | 'coral' | 'forest' | 'lime'

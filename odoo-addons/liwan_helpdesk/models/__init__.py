@@ -15,6 +15,7 @@ from . import (
     helpdesk_sla,
     helpdesk_team,
     helpdesk_ticket,
+    ir_rule,
     key_scopes,
     mail_message,
     message_templates,

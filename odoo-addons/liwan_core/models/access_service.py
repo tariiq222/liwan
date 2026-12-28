@@ -378,6 +378,19 @@ class LiwanAccessService(models.AbstractModel):
         return self.env['res.users'].with_context(active_test=False).search([('all_group_ids', 'in', group.ids)])
 
     @api.model
+    def _liwan_people_domain(self, vendor_support=False):
+        """The ``res.users`` domain of the people who work in the working company: its active internal users.
+
+        Vendor support is left out, because it is not one of the customer's own people; ``vendor_support`` keeps it, to
+        check an id that a record may already name. Searched as the caller, it finds only the users the caller sees: a
+        holder of ``access.users.read`` sees those homed in the working company (``rule_access_users_company``).
+        """
+        domain = [('active', '=', True), ('share', '=', False), ('company_ids', 'in', self.env.company.ids)]
+        if not vendor_support:
+            domain.append(('id', 'not in', self._liwan_vendor_support_users().ids))
+        return domain
+
+    @api.model
     def _liwan_may_decide(self):
         """Whether the caller is one of the customer's own people, who alone decide its approvals; for the decision flags."""
         return not self._liwan_is_vendor_support(self.env.user)
@@ -1034,7 +1047,8 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_account_email_follows_login(self, user):
         """Whether editing the login of USER also edits the email of its contact.
 
-        An application that shares the contact with its own records (an HR work contact) returns False.
+        An application that shares the contact with its own records (an HR work contact) returns False. The account's own
+        mail follows the login either way (``res.users._liwan_account_address``).
         """
         return True
 

@@ -1,9 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from collections import Counter
+
 from odoo.exceptions import AccessError, MissingError, ValidationError
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.liwan_api.tests.common import PROBE_FEATURE, set_probe_feature
+from odoo.addons.liwan_notify.models import notify_service
 from odoo.addons.liwan_notify.tests.common import PROBE_TYPES, NotifyProbe
 
 
@@ -185,7 +188,7 @@ class TestNotifyService(NotifyProbe, TransactionCase):
         # A domain handed in without the recipient restriction must not widen the scan.
         domain = [('id', 'in', (mine | theirs).ids)]
         self.assertEqual([row.id for row, _extra in service._liwan_visible_rows(domain)], mine.ids)
-        self.assertEqual(service._liwan_visible_count(domain), 1)
+        self.assertEqual(service._liwan_visible_counts(domain), (1, 1))
 
     def test_live_rows_are_rechecked_one_by_one(self):
         dead, alive = self.sources[0], self.sources[1]
@@ -202,6 +205,87 @@ class TestNotifyService(NotifyProbe, TransactionCase):
         self.assertEqual((body['total'], body['unread_count']), (2, 2))
         with self.assertRaises(MissingError):
             service._liwan_mark_read(dead_row.id)
+
+    def test_list_counts_live_history_once_for_total_and_unread(self):
+        """A page may recheck rows, but its two counters share one historical scan."""
+        unread_live = self._deliver(self.sources[0], self.reader.partner_id, kind='probe_live').notification_ids
+        read_live = self._deliver(self.sources[1], self.reader.partner_id, kind='probe_live').notification_ids
+        read_live.write({'is_read': True})
+        dead_live = self._deliver(self.sources[2], self.reader.partner_id, kind='probe_live').notification_ids
+        self.dead_sources.add(self.sources[2].id)
+        unread_static = self._deliver(self.sources[0], self.reader.partner_id).notification_ids
+        read_static = self._deliver(self.sources[1], self.reader.partner_id).notification_ids
+        read_static.write({'is_read': True})
+        hidden = self.env['res.partner'].create({'name': 'Notify hidden source'})
+        self._deliver(hidden, self.reader.partner_id, kind='probe_live')
+        self.hidden_sources.add(hidden.id)
+        self._deliver(self.sources[0], self.other.partner_id, kind='probe_live')
+        checks = Counter()
+
+        def counted_visibility(model, row):
+            self.assertFalse(model.env.su)
+            self.assertEqual(model.env.uid, self.reader.id)
+            self.assertEqual(row.res_partner_id, self.reader.partner_id)
+            checks[row.id] += 1
+            return self._probe_row_visible(row)
+
+        self.patch(self.registry_model, '_liwan_notify_row_visible', counted_visibility)
+        self.patch(notify_service, 'SCAN_BATCH', 2)
+        cases = (
+            (None, unread_static, 4, {
+                read_static.id: 1, unread_static.id: 1,
+                unread_live.id: 1, read_live.id: 1, dead_live.id: 1,
+            }),
+            (True, unread_live, 2, {unread_static.id: 1, unread_live.id: 2, dead_live.id: 2}),
+            (False, read_live, 2, {
+                read_static.id: 1, read_live.id: 2, unread_live.id: 1, dead_live.id: 1,
+            }),
+        )
+        for unread, expected_row, total, expected_checks in cases:
+            with self.subTest(unread=unread):
+                checks.clear()
+                body = self._list(self.reader, limit=1, offset=1, unread=unread)
+                self.assertEqual([item['id'] for item in body['items']], expected_row.ids)
+                self.assertEqual((body['total'], body['unread_count']), (total, 2))
+                self.assertEqual(dict(checks), expected_checks)
+        last_page = self._list(self.reader, limit=1, offset=3)
+        self.assertEqual([item['id'] for item in last_page['items']], unread_live.ids)
+        self.assertEqual((last_page['total'], last_page['unread_count']), (4, 2))
+        self.assertEqual(self._list(self.reader, limit=1, offset=4), {
+            'items': [], 'total': 4, 'unread_count': 2,
+        })
+
+    def test_readable_kinds_reads_shared_feature_once_per_call_without_stale_policy(self):
+        entitlement_model = type(self.env['liwan.entitlement.service'])
+        feature_read = entitlement_model._liwan_feature_read
+        reads = []
+
+        def counted_feature_read(model, key):
+            reads.append(key)
+            return feature_read(model, key)
+
+        self.patch(entitlement_model, '_liwan_feature_read', counted_feature_read)
+        service = self.service.with_user(self.reader)
+        for enabled, retained, expected in (
+            (True, False, ['probe_ping', 'probe_live']),
+            (False, False, []),
+            (False, True, ['probe_ping', 'probe_live']),
+        ):
+            with self.subTest(enabled=enabled, retained=retained):
+                set_probe_feature(self, enabled=enabled, retained=retained)
+                reads.clear()
+                self.assertEqual(service._liwan_readable_kinds(), expected)
+                self.assertEqual(reads, [PROBE_FEATURE])
+
+    def test_list_ignores_a_kind_no_longer_registered(self):
+        self._deliver(self.sources[0], self.reader.partner_id)
+        live = self._deliver(self.sources[1], self.reader.partner_id, kind='probe_live').notification_ids
+        self.patch(self.registry_model, '_liwan_notification_types', lambda model: (PROBE_TYPES[1],))
+        for unread, ids, total in ((None, live.ids, 1), (True, live.ids, 1), (False, [], 0)):
+            with self.subTest(unread=unread):
+                body = self._list(self.reader, unread=unread)
+                self.assertEqual([item['id'] for item in body['items']], ids)
+                self.assertEqual((body['total'], body['unread_count']), (total, 1))
 
     def test_marking_read_runs_in_the_callers_own_acl_and_rule(self):
         mine = self._deliver(self.sources[0], self.reader.partner_id).notification_ids

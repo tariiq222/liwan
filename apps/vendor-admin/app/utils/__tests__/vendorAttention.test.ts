@@ -15,6 +15,7 @@ describe('attentionTab', () => {
     expect(attentionTab(item({ kind: 'operation_failed', operation_id: 'o1' }))).toBe('operations')
     expect(attentionTab(item({ kind: 'shared_operation_failed', operation_id: 'o1' }))).toBe('operations')
     expect(attentionTab(item({ kind: 'operation_failed', operation_id: null }))).toBeNull()
+    expect(attentionTab(item({ kind: 'form_payment_review', customer_id: null }))).toBeNull()
   })
 })
 

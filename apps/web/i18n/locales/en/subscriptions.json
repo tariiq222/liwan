@@ -337,9 +337,9 @@
       },
       "notices": {
         "title": "Customer notices",
-        "hint": "Emails sent to the customer before the founding period ends and before a suspension ends, each at two moments counted in days before. The seller's own alerts do not follow this switch.",
-        "enabled": "Send notices to the customer",
-        "enabledHint": "When off, the customer gets none of these emails.",
+        "hint": "Emails sent to the customer: every subscription invoice once it is paid, and notices before the founding period ends and before a suspension ends, each at two moments counted in days before. The seller's own alerts do not follow this switch.",
+        "enabled": "Send notices and paid invoices to the customer",
+        "enabledHint": "When off, the customer gets none of these emails. Once it is on again, unsent invoices paid in the last 30 days are sent.",
         "foundingFirst": "Founding end notice: first",
         "foundingSecond": "Founding end notice: second",
         "foundingHint": "In days before the founding period ends. A second of 0 means no second notice.",
@@ -369,6 +369,7 @@
       "delivery_unpaid": "Delivery has failed for 72 hours, no payment is left to refund",
       "charge_failed": "The automatic renewal charge failed, the invoice is still open",
       "owed_invoice_paid": "The invoice the ended subscription still owed was paid",
+      "invoice_not_mailed": "A paid invoice did not reach the customer by email, check their address",
       "charge_unknown": "The result of the automatic renewal charge is not confirmed and is being checked"
     }
   }

@@ -168,6 +168,21 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(res.status_code, 401)
         self.assertEqual(res.json()['code'], 'no_pending_login')
 
+    def test_has_email_says_whether_the_account_has_an_address(self):
+        for login, email, expected in (
+            ('api.emp@example.test', False, True),
+            ('api_emp', 'api_emp@example.test', True),
+            ('api_emp', False, False),
+            ('api_emp', 'one@example.test, two@example.test', False),
+        ):
+            with self.subTest(login=login, email=email):
+                self.employee.write({'login': login, 'email': email})
+                self.password_step(login=login)
+                self.assertIs(self.api('GET', '/api/v1/auth/channels').json()['has_email'], expected)
+                self.env['liwan.login.code'].search([]).unlink()
+                sent = self.api('POST', '/api/v1/auth/code', {'channel': 'email'})
+                self.assertEqual(sent.status_code, 200 if expected else 503, sent.text)
+
     def test_a_number_nobody_verified_is_not_a_sign_in_channel(self):
         # Saving a number is half the step: until its own code is consumed the SMS carries no sign-in.
         self.employee.write({'liwan_mobile': '+966590000099'})
@@ -306,9 +321,19 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(len(notices), 1)
         recipient, name, purpose, facts = notices[0]
-        self.assertEqual((recipient, name, purpose), (self.employee.login, self.employee.name, 'new_connection'))
+        self.assertEqual((recipient, name, purpose), ('api_emp@example.test', self.employee.name, 'new_connection'))
         self.assertIsNotNone(facts['when'].tzinfo)
         self.assertEqual(set(facts), {'when', 'device'})
+
+    def test_the_new_device_notice_of_an_email_login_goes_to_the_login(self):
+        self.employee.login = 'api.emp@example.test'
+        self.password_step(login='api.emp@example.test')
+        self.assertEqual(self.api('POST', '/api/v1/auth/code', {'channel': 'email'}).status_code, 200)
+        self.assertEqual(self.sent[-1][1], 'api.emp@example.test')
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual([notice[0] for notice in notices], ['api.emp@example.test'])
 
     def test_a_code_sign_in_parses_browser_and_os_into_the_notice_device(self):
         self._issue()

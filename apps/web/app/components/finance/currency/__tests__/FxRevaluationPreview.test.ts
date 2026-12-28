@@ -180,7 +180,7 @@ describe('FxRevaluationPreview', () => {
     expect(state.blocked.value).toBe(true)
     expect(state.blockerRows.value.map(row => row.link?.to)).toEqual([
       '/settings/apps/finance/currencies/USD',
-      '/settings/apps/finance?tab=setup#setup-fiscal',
+      '/settings/apps/finance?tab=accounts#setup-fiscal',
     ])
     await state.submit()
     expect(mocks.post).not.toHaveBeenCalled()

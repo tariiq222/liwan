@@ -31,6 +31,7 @@ KEY_SCOPE = {
     'key': 'test_demo.echo', 'owner': 'liwan_integrations_sa', 'feature': 'integrations.enabled',
     'browser_safe': False, 'binding_model': None, 'needs_customer': False,
 }
+CUSTOMER_SCOPE = {**KEY_SCOPE, 'key': 'test_demo.ticket', 'needs_customer': True}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -59,7 +60,7 @@ class TestDemoReadOnly(LiwanIntegrationsCase):
         original = registry._liwan_key_scope_definitions
         extend_registry(self, method_overrides={
             '_liwan_event_type_definitions': lambda model: (EVENT_TYPE,),
-            '_liwan_key_scope_definitions': lambda model: (*original(model), KEY_SCOPE),
+            '_liwan_key_scope_definitions': lambda model: (*original(model), KEY_SCOPE, CUSTOMER_SCOPE),
         })
         # A fake DNS: the sample endpoint's host is public without asking the network.
         self.patch(
@@ -179,6 +180,8 @@ class TestDemoReadOnly(LiwanIntegrationsCase):
             same(f'{INTEGRATIONS}/key-scopes'),
             (f'{INTEGRATIONS}/key-scopes/<string:scope>/binding-options',
              (f'{INTEGRATIONS}/key-scopes/{KEY_SCOPE["key"]}/binding-options', None)),
+            (f'{INTEGRATIONS}/key-scopes/<string:scope>/customer-options',
+             (f'{INTEGRATIONS}/key-scopes/{CUSTOMER_SCOPE["key"]}/customer-options', None)),
             same(f'{INTEGRATIONS}/messaging/templates', query=f'connection_id={twilio.id}'),
             (f'{INTEGRATIONS}/messaging/test/<int:message_id>', (f'{INTEGRATIONS}/messaging/test/{message.id}', None)),
             same(f'{INTEGRATIONS}/messaging/messages', message.id),

@@ -126,8 +126,8 @@ describe('VendorAppPricingEditor: inline pricing and capability gating', () => {
 const mounted: { stop: () => void }[] = []
 afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
-async function appPage(options: { hydrated?: boolean, reducedMotion?: boolean } = {}) {
-  const params = Vue.reactive({ app: 'pmo' })
+async function appPage(options: { hydrated?: boolean, reducedMotion?: boolean, app?: string, can?: (capability: string) => boolean } = {}) {
+  const params = Vue.reactive({ app: options.app ?? 'pmo' })
   const api = {
     releases: vi.fn(async () => fixtures.releases),
     listBundles: vi.fn(async () => ({ items: fixtures.bundles.items, total: fixtures.bundles.total })),
@@ -141,6 +141,7 @@ async function appPage(options: { hydrated?: boolean, reducedMotion?: boolean } 
     useRoute: () => ({ params, fullPath: `/catalog/apps/${params.app}`, query: {} }),
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useVendorCommercial: () => api,
+    useVendorContext: () => ({ can: options.can ?? (() => true) }),
     useVendorCatalogVersions: () => ({ load: async () => ({ data: Vue.ref(fixtures.catalogVersions.items), error: Vue.ref(null), pending: Vue.ref(false), refresh: vi.fn() }) }),
     refreshNuxtData,
     createError: (error: unknown) => error,
@@ -263,5 +264,16 @@ describe('/catalog/apps/[app]: the inline pricing editor, mounted', () => {
     expect(editorOf(await paint(page))).toBeDefined()
     expect(refreshNuxtData).toHaveBeenCalledTimes(1)
     expect(page.state.refreshUsage).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('creating an add-on needs vendor.catalog.manage', () => {
+  const withoutCatalog = (capability: string) => capability !== 'vendor.catalog.manage'
+
+  it('offers the settings link of an application with no add-on only to who may manage the catalog', async () => {
+    const settings = async (can?: (capability: string) => boolean) =>
+      (await paint((await appPage({ app: 'meetings', can })).page)).filter(node => node.props['data-testid'] === 'catalog-app-settings')
+    expect(await settings()).toHaveLength(1)
+    expect(await settings(withoutCatalog)).toHaveLength(0)
   })
 })

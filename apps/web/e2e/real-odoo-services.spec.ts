@@ -100,8 +100,8 @@ test('real direct chat selects a user ID, sends and reloads the stored message f
   const recipient = recipients.items.find((person: { id: number }) => person.id === fixture.reader)
   expect(recipient, 'seeded reader must be an eligible internal current-company user').toBeTruthy()
   await open(page, '/chat/new')
-  await page.getByTestId('person-picker').click()
-  await page.getByRole('combobox', { name: 'بحث', exact: true }).fill(recipient.name)
+  await page.locator('#chat-recipient-search').click()
+  await page.getByPlaceholder('بحث عن أشخاص').fill(recipient.name)
   await page.getByRole('option', { name: recipient.name }).click()
   const created = responseFor(page, '/api/v1/chat/conversations', 'POST')
   // The submit button sits outside the form element and is tied to it by the form attribute.

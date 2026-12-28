@@ -359,19 +359,6 @@ async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tena
   })
 }
 
-/** The Nuxt server is the only caller of the public invitation routes, so the socket address is always its own. The real
- * visitor's address is trusted only when the BFF signed it with the customer service key (domain-separated from the other
- * public signatures); anything else, including a forged or stale header, falls back to the socket address. */
-const INVITATION_CLIENT_HEADER = 'x-liwan-client-ip'
-function invitationClientAddress(req: IncomingMessage, pathname: string, service: { issuer?: string; key?: string }): string {
-  const claimed = req.headers[INVITATION_CLIENT_HEADER]
-  if (typeof claimed === 'string' && isIP(claimed) && service.issuer && service.key) {
-    const signed = verifyServiceRequest({ method: 'POST', path: pathname, body: `liwan-invitation-client:${claimed}\n`, headers: req.headers, key: service.key, anonymous: true })
-    if (signed?.issuer === service.issuer) return claimed
-  }
-  return req.socket.remoteAddress ?? 'unknown'
-}
-
 /** The address the vendor BFF observed for the signed-in vendor (it always sets the header, apps/vendor-admin/server/utils/control.ts); not an address when malformed. */
 function vendorClientAddress(headers: IncomingHttpHeaders): string | undefined {
   const claimed = headers['x-liwan-client-ip']
@@ -452,20 +439,19 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       }
       if (pathname === '/v1/invitations/accept' || pathname === '/v1/invitations/check') {
         if (method !== 'POST') return respond(res, 404, { code: 'not_found', message: 'Endpoint not found' })
-        // The workspace an accept is bound to is trusted only as signed by the Nuxt server; the tenant is never read from the body.
+        // The workspace an accept or a check is bound to is trusted only as signed by the Nuxt server; the tenant is never read from the body.
         // The same signature covers the visitor address, so the budget below counts the visitor the edge named.
-        const accept = pathname === '/v1/invitations/accept' ? await verifiedAcceptTenant(pool, req.headers, bffService) : null
-        const tenant = accept?.tenant_id
-        // Unsigned forwarding headers are never trusted for this public limit.
+        const bound = await verifiedAcceptTenant(pool, req.headers, bffService, pathname)
+        // Unsigned forwarding headers are never trusted for this public limit: without the signature it counts the socket address.
         // accept and check count separately so a page-load check never uses up the accept budget.
         const limit = INVITATION_LIMITS[pathname]!
-        const visitor = accept ? accept.client_address : invitationClientAddress(req, pathname, bffService)
+        const visitor = bound?.client_address ?? req.socket.remoteAddress ?? 'unknown'
         const ip = `${pathname}|${clientAddressBucket(visitor)}`
         if (overLimit(ip, limit)) return respond(res, 429, { code: 'rate_limited', message: 'Too many requests' })
         if (invitationsInFlight >= 4) return respond(res, 503, { code: 'unavailable', message: INVITATION_MESSAGES.unavailable })
         invitationsInFlight++
         try {
-          const response = await invitationPublicHttp(pool, { method, pathname, raw: await bodyBytes(req), setPassword, tenant })
+          const response = await invitationPublicHttp(pool, { method, pathname, raw: await bodyBytes(req), setPassword, tenant: bound?.tenant_id })
           return respond(res, response!.status, response!.data)
         } catch (error) {
           // Fixed table only: never error text, which could carry request material.

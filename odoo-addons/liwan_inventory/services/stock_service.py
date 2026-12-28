@@ -25,6 +25,15 @@ class LiwanInventoryStockService(models.AbstractModel):
     _name = 'liwan.inventory.stock.service'
     _description = 'LiwanOS Inventory stock service'
 
+    @api.model
+    def _liwan_product_choices(self, query, limit, offset):
+        """Active stock variants of the working company or shared catalog, without prices or valuation."""
+        domain = [('company_id', 'in', [False, self.env.company.id]), ('is_storable', '=', True)]
+        if query:
+            domain += ['|', ('name', 'ilike', query), ('default_code', 'ilike', query)]
+        Product = self.env['product.product']
+        return Product.search(domain, order='name, default_code, id', limit=limit, offset=offset), Product.search_count(domain)
+
     # ---- stock on hand ----
 
     @api.model

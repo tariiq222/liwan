@@ -44,6 +44,7 @@ const deadline = ref('')
 const deadlineField = computed({ get: () => deadline.value || null, set: value => { deadline.value = value || '' } })
 const executionPeriod = ref('')
 const projectId = ref<number | undefined>(undefined)
+const initialProjectId = ref<number | undefined>(undefined)
 const priority = ref<'0' | '1' | '2' | '3'>('0')
 const result = ref('')
 const loaded = ref(false)
@@ -60,6 +61,7 @@ function seedResolution(item: typeof resolution.value) {
   deadline.value = item.deadline ?? ''
   executionPeriod.value = item.execution_period ?? ''
   projectId.value = item.project?.id
+  initialProjectId.value = projectId.value
   priority.value = item.priority
   result.value = item.result
   baseline.value = snapshot()
@@ -85,7 +87,7 @@ async function save() {
     if (responsibleId.value) body.responsible_id = Number(responsibleId.value)
     body.deadline = deadline.value || null
     body.execution_period = executionPeriod.value.trim()
-    body.project_id = projectId.value ?? null
+    if (projectId.value !== initialProjectId.value) body.project_id = projectId.value ?? null
     body.priority = priority.value
   }
   if (canEditResult.value) body.result = result.value

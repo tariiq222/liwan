@@ -37,6 +37,12 @@ def load_service():
     access = types.ModuleType('odoo.addons.liwan_core.models.access_service')
     access.LiwanAccessRule = PolicyError
     access.SYSTEM_PERMISSIONS = frozenset()
+    window_spec = importlib.util.spec_from_file_location(
+        '_non_saas_usage_window',
+        ROOT / 'odoo-addons/liwan_platform/models/usage_window.py',
+    )
+    window = importlib.util.module_from_spec(window_spec)
+    window_spec.loader.exec_module(window)
     spec = importlib.util.spec_from_file_location(
         '_non_saas_entitlement_under_test',
         ROOT / 'odoo-addons/liwan_platform/models/entitlement_service.py',
@@ -45,6 +51,7 @@ def load_service():
     with patch.dict('sys.modules', {
         'odoo': odoo, 'odoo.exceptions': exceptions, 'odoo.http': http,
         'odoo.addons.liwan_core.models.access_service': access,
+        'odoo.addons.liwan_platform.models.usage_window': window,
     }):
         spec.loader.exec_module(module)
     return module

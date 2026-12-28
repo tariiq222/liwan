@@ -218,7 +218,6 @@
     "sidebar": "Sidebar",
     "coreApps": "Core apps",
     "baseApps": "Platform apps",
-    "helpSoon": "Help center (coming soon)",
     "helpCaption": "Help",
     "allAppsCaption": "All apps",
     "footerShortcuts": "General shortcuts",
@@ -237,7 +236,7 @@
       "security": "Security & password",
       "label": "User menu",
       "accountServices": "My account & services",
-      "feedback": "Feedback or problem",
+      "feedback": "Support request",
       "appearance": "Appearance",
       "light": "Light",
       "dark": "Dark"
@@ -281,11 +280,16 @@
     "codeInvalid": "The verification code is wrong or has expired",
     "noPendingLogin": "The sign-in timed out. Enter your password again.",
     "loginRefused": "This account may not sign in. Contact your company administrator.",
-    "channelTitle": "Where should we send the code?",
+    "channelTitle": "Where should we send your sign-in code?",
     "channelSmsOption": "Text message",
+    "channelSmsHint": "The code goes to your registered mobile",
     "channelEmailOption": "Email",
+    "channelEmailHint": "The code goes to your registered email",
     "smsUnavailable": "Text messages are unavailable right now, so the code goes to your email.",
-    "sendCode": "Send the code",
+    "sendCodeToSms": "Send the code to my mobile",
+    "sendCodeToEmail": "Send the code to my email",
+    "switchChannelSms": "Send it to my mobile instead",
+    "switchChannelEmail": "Send it to my email instead",
     "resendCode": "Resend the code",
     "resendIn": "You can resend in {seconds} second | You can resend in {seconds} seconds",
     "resendReady": "No code yet? Press to resend",
@@ -308,7 +312,7 @@
     "codeSub": {
       "email": "We sent a 6-digit code to your email.",
       "sms": "We sent a 6-digit code to your phone.",
-      "choose": "Choose where to send the code."
+      "choose": "Choose a way, then press send."
     },
     "brandHeadline": "One system to run your company"
   },
@@ -391,7 +395,7 @@
   },
   "account": {
     "feedback": {
-      "title": "Send feedback or report a problem",
+      "title": "Support request",
       "description": "Tell us what you noticed or what went wrong. You get a number to follow the request.",
       "type": "Type",
       "types": { "feedback": "Feedback", "issue": "Problem" },
@@ -627,6 +631,9 @@
       },
       "subscriptions": {
         "description": "Customer subscriptions: lines and prices, the founding period, the cycle, renewal, suspension and ending."
+      },
+      "healthcare": {
+        "description": "Patient files, visits and clinical records."
       }
     }
   }

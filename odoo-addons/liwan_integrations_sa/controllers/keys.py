@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The settings routes of integration keys (spec section 5, "Settings routes"): the only writers of keys.
 
-Reads need `integrations.read`, writes `integrations.manage`, all behind `integrations.enabled`. A session sees and
+Lists need `integrations.read`; writes and binding selection need `integrations.manage`, behind `integrations.enabled`.
+A session sees and
 changes only the keys of its current company; another company's key answers like a missing one.
 """
 from odoo import http
@@ -31,6 +32,7 @@ from odoo.addons.liwan_integrations_sa.models.constants import (
 from odoo.addons.liwan_integrations_sa.serializers.key import (
     dump_key,
     dump_key_with_value,
+    dump_keys,
     dump_scope,
 )
 
@@ -149,14 +151,18 @@ class IntegrationKeyController(http.Controller):
         keys = request.env['liwan.integration.key'].with_context(active_test=False).search(
             [('company_id', '=', request.env.company.id)],
         )
-        return {'items': [dump_key(key) for key in keys], 'total': len(keys)}
+        return {'items': dump_keys(keys), 'total': len(keys)}
 
     @http.route(f'{BASE}/keys', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(FEATURE, operation='write')
     @requires_capability(MANAGE)
     def create_key(self, **payload):
-        key, value = request.env['liwan.integration.key']._liwan_create_key(_parse_create(payload))
+        values = _parse_create(payload)
+        registry = request.env['liwan.integration.registry']
+        if not registry._liwan_key_customer_selected(values['scopes'], values['customer_id']):
+            reject('the selected customer is not available for this key', 'customer_id')
+        key, value = request.env['liwan.integration.key']._liwan_create_key(values)
         return request.make_json_response(dump_key_with_value(key, value), status=201)
 
     @http.route(f'{BASE}/keys/<int:key_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -197,10 +203,25 @@ class IntegrationKeyController(http.Controller):
                 readonly=True)
     @api_handler
     @requires_feature(FEATURE, operation='read')
-    @requires_capability(READ)
+    @requires_capability(MANAGE)
     def list_binding_options(self, scope, **_):
         if scope not in _open_scopes():
             raise not_found()
         options = request.env['liwan.integration.registry']._liwan_key_binding_options(scope)
         items = [{'id': option['id'], 'name': option['name']} for option in options]
         return {'items': items, 'total': len(items)}
+
+    @http.route(f'{BASE}/key-scopes/<string:scope>/customer-options', type='json2', auth='user', methods=['GET'],
+                readonly=True)
+    @api_handler
+    @requires_feature(FEATURE, operation='read')
+    @requires_capability(MANAGE)
+    def list_customer_options(self, scope, **_):
+        definition = _open_scopes().get(scope)
+        if not definition or not definition['needs_customer']:
+            raise not_found()
+        query = request.httprequest.args.get('q', '').strip()
+        if len(query) > TEXT_MAX:
+            reject('search text is too long', 'q')
+        options, total = request.env['liwan.integration.registry']._liwan_key_customer_options(scope, query)
+        return {'items': [{'id': option['id'], 'name': option['name']} for option in options], 'total': total}

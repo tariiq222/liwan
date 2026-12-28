@@ -2,7 +2,7 @@
 """The host's measuring alert checks, and the watcher that probes the other host from outside.
 
 ``python3 -B -m deploy.host_checks`` (``liwan-host-checks.timer``) runs the checks of ``deploy/alerts.py`` that measure for
-themselves: the certificate, the inodes and the PostgreSQL connections once, the databases the runtime role can be served
+themselves: the certificate, the disk space, the inodes and the PostgreSQL connections once, the databases the runtime role can be served
 that the registry does not bind (``database_unbound``) once, and the stuck queues, the stuck crons and the unresolved Paymob
 checkouts for every tenant the published registry still binds.
 
@@ -83,7 +83,7 @@ PROVISIONING_WORST_CASE_SECONDS = (tenant_template.CLONE_TIMEOUT_SECONDS + 2 * t
 # The same alert is repeated after this long even when nothing changed, so a problem nobody answered is not forgotten.
 RENOTIFY_AFTER = timedelta(hours=24)
 STATE_VERSION = 1
-# Events whose text is a count or a closed reason: a change of it is news. The others (certificate days, inode and connection
+# Events whose text is a count or a closed reason: a change of it is news. The others (certificate days, disk, inode and connection
 # percentages, a backup's age) drift every run, so only the interval repeats them.
 VALUE_TRACKED_EVENTS = frozenset({
     alerts.AlertEvent.QUEUE_STUCK.value.name, alerts.AlertEvent.CRON_STUCK.value.name,
@@ -455,9 +455,10 @@ class HostChecksConfig:
         return ['--psql', self.psql] if self.psql else []
 
     def host_commands(self) -> list[list[str]]:
-        """The three checks of the host itself, each run once."""
+        """The four checks of the host itself, each run once."""
         return [
             ['tls_expiring', '--host', self.tls_host, '--port', str(self.tls_port)],
+            ['disk_high', '--host', self.host, '--path', self.inodes_path],
             ['inodes_high', '--host', self.host, '--path', self.inodes_path],
             ['db_connections_high', '--host', self.host, *self.psql_arguments()],
         ]

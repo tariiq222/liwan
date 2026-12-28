@@ -1,5 +1,6 @@
 auth-csrf.spec.ts
 chat-presentation-mocked.spec.ts
+softphone-tabs.spec.ts
 totp.spec.ts
 ai-mocked.spec.ts
 hr-areas-mocked.spec.ts
@@ -153,3 +154,4 @@ sales-subscription-terms.spec.ts
 finance-bank-rules-mocked.spec.ts
 purchase-settings-mocked.spec.ts
 message-templates-mocked.spec.ts
+entry-performance.spec.ts

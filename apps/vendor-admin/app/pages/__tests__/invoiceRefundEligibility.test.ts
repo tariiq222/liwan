@@ -602,3 +602,8 @@ describe('voiding an unpaid renewal invoice', () => {
     expect(p.state.voidFailure.value).toBe('vendor.pricing.errors.step_up_required')
   })
 })
+
+it('does not offer later AI top-up refunds when the configured window is zero', async () => {
+  const p = await page({ overrides: { lines: [{ key: 'ai_topup', kind: 'ai_topup', description: 'AI top-up', quantity: 1, free_quantity: null, unit_amount: money, amount: money }] as never }, refund: { ...refundable, first_payment: false, refundable: false, window_days: 0, until: '2099-01-01T00:00:00Z' } })
+  expect(p.state.topupMode.value).toBe(false)
+})
