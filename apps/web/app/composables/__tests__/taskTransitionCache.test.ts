@@ -27,7 +27,7 @@ function detail(overrides: Partial<TaskDetail> = {}): TaskDetail {
   return {
     ...row, state: 'changes_requested', allowed_transitions: ['in_progress', 'approved', 'waiting', 'done', 'cancelled'],
     description_html: '', allocated_hours: 0, age_days: 1, cycle_days: null, subtasks: [],
-    depends_on: [], attachments: [], planning_enabled: true, can_manage_dependencies: true,
+    depends_on: [], attachments: [], planning_enabled: true, can_read_project: true, can_manage_dependencies: true,
     milestone: null, created_at: '2026-12-01T00:00:00.000000Z', updated_at: '2026-12-27T00:00:00.000001Z',
     planned_start: null, deliverables: [], allowed_actions: ['read', 'write', 'approve'],
     completion_pending: false, completion_revision: 0, completion_return_note: null,

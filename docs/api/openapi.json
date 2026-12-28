@@ -162343,6 +162343,9 @@
             "default": false,
             "type": "boolean"
           },
+          "can_read_project": {
+            "type": "boolean"
+          },
           "can_write": {
             "default": false,
             "type": "boolean"
@@ -162994,6 +162997,7 @@
           "depends_on",
           "attachments",
           "planning_enabled",
+          "can_read_project",
           "can_manage_dependencies",
           "milestone",
           "created_at",

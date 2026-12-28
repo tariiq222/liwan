@@ -143,6 +143,7 @@ function evaluatedRecommendationPage(query: Record<string, string> = {}): Record
     ref, computed, watch, nextTick, useRoute: () => route, useRouter: () => ({ replace }),
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => ref(true),
     useMeeting: () => ({ data: meeting }), useCreateResolution: () => ({ mutateAsync, isPending: ref(false), error: ref(null) }), navigateTo,
+    useRecordPickerAvailable: () => computed(() => true),
   }
   return { ...editorScript('[id]/resolutions/new.vue', scope, '{ save, name, responsibleId, executionPeriod, createdResolutionId }'), route, mutateAsync, navigateTo, replace }
 }
