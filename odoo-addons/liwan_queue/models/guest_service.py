@@ -142,8 +142,8 @@ class LiwanQueueGuest(models.AbstractModel):
 
     @api.model
     def _liwan_pinned(self, record):
-        """RECORD in its own company, which must be one of this tenant."""
-        if not self._liwan_in_tenant(record.company_id):
+        """RECORD in its own company, which must be an active one of this tenant: an archived branch serves nobody."""
+        if not (record.company_id.active and self._liwan_in_tenant(record.company_id)):
             raise self._liwan_missing()
         return record.with_company(record.company_id)
 

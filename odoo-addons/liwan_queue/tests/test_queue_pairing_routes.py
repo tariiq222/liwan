@@ -58,10 +58,11 @@ class TestQueuePairingRoutes(LiwanQueueDeviceCase):
     def test_wrong_secret_expired_code_and_unknown_device_are_the_same_404(self):
         pending, _code, secret = self.guest._liwan_new_pairing()
         expired, _code, expired_secret = self.guest._liwan_new_pairing()
-        expired.write({'pairing_expires_at': fields.Datetime.now() - timedelta(seconds=1)})
         claimed, claimed_secret = self.bound()
         token = self.guest._liwan_claim_token(claimed)
         foreign, foreign_secret = self.bound(queues=self.other_queue, company=self.other_company)
+        # Last: a later pairing would drop the expired row, and the case would then be an unknown device.
+        expired.write({'pairing_expires_at': fields.Datetime.now() - timedelta(seconds=1)})
         bodies = {
             'wrong secret': {'device_id': pending.id, 'secret': 'x' * len(secret)},
             'secret of another device': {'device_id': pending.id, 'secret': expired_secret},
@@ -89,10 +90,18 @@ class TestQueuePairingRoutes(LiwanQueueDeviceCase):
         for case, response in answers.items():
             self.assertEqual((response.status_code, response.json()), expected, case)
         self.assertFalse(foreign.token_hash)
+        self.assertTrue(expired.exists())
 
     def test_an_expired_binding_is_not_claimed(self):
         device, secret = self.bound()
         device.pairing_expires_at = fields.Datetime.now()
+        self.answer(STATUS, {'device_id': device.id, 'secret': secret}, status=404)
+        self.assertFalse(device.token_hash)
+
+    def test_a_binding_of_an_archived_branch_is_not_claimed(self):
+        branch = self.env['res.company'].create({'name': 'Queue archived branch', 'parent_id': self.env.company.id})
+        device, secret = self.bound(queues=self.env['liwan.queue.queue'], company=branch)
+        branch.active = False
         self.answer(STATUS, {'device_id': device.id, 'secret': secret}, status=404)
         self.assertFalse(device.token_hash)
 

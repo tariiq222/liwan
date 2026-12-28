@@ -48,8 +48,9 @@ class TestQueueDevices(LiwanQueueDeviceCase):
 
     def test_unknown_expired_and_used_codes_are_the_same_404(self):
         expired, expired_code = self._pending()
-        expired.pairing_expires_at = fields.Datetime.now()
         _used, used_code = self._pending()
+        # Last: a later pairing would drop the expired row, and its code would then be an unknown one.
+        expired.pairing_expires_at = fields.Datetime.now()
         self.sign_in(self.manager)
         self.send('POST', 'devices/pair', self._body(used_code))
         answers = [self.send('POST', 'devices/pair', self._body(code), status=404) for code in ('I' * 6, expired_code, used_code)]
@@ -106,7 +107,7 @@ class TestQueueDevices(LiwanQueueDeviceCase):
             ('code', ''), ('code', 7), ('code', '\x00'), ('kind', 'printer'), ('kind', None), ('kind', ['kiosk']),
             ('name', ' '), ('name', 'a\x00b'), ('name', '\ud800'), ('queue_ids', 'all'), ('company', 1),
         ):
-            refused = self.send('POST', 'devices/pair', self._body(code, **{field: value}), status=422)
+            refused = self.send('POST', 'devices/pair', {**self._body(code), field: value}, status=422)
             self.assertEqual(refused['field'], field, value)
         for field in ('code', 'kind', 'name', 'queue_ids'):
             body = self._body(code)
