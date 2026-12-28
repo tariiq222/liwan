@@ -74,6 +74,7 @@ const bundleLabel = (b: (typeof bundles.value)[number]) => {
 // A9: the assisted onboarding is an optional one-time item on the customer's FIRST order only, never on a change.
 const onboarding = ref(false)
 const firstOrder = computed(() => !data.value?.sub?.applied)
+const onboardingAvailable = computed(() => firstOrder.value && data.value?.catalog.onboarding_available === true)
 const body = computed(() => {
   const s = data.value?.sub; const p = plan.value
   if (!p || !cadenceKey.value) return null
@@ -81,7 +82,7 @@ const body = computed(() => {
     kind: s?.applied ? 'change' as const : 'new' as const, plan_revision_id: p.id, bundle_revision_ids: bundleIds.value,
     cadence: cadence.value, requested_extra_branches: extra.value, requested_users: users.value,
     requested_storage_mb: storageMb.value, subscription_id: s?.id ?? null, expected_subscription_revision: s?.revision ?? 0,
-    ...(firstOrder.value && onboarding.value ? { onboarding: true } : {}),
+    ...(onboardingAvailable.value && onboarding.value ? { onboarding: true } : {}),
   }
 })
 const baseline = ref('')
@@ -235,7 +236,7 @@ definePageMeta({ middleware: 'customer-commercial' })
             </div>
           </SharedFormSection>
           <!-- A9: offered on the customer's first order only; it never appears on a change or a renewal. -->
-          <SharedFormSection v-if="firstOrder" panel :title="t('subscription.change.onboarding')">
+          <SharedFormSection v-if="onboardingAvailable" panel :title="t('subscription.change.onboarding')">
             <UCheckbox v-model="onboarding" :label="t('subscription.change.onboardingChoice')" :description="t('subscription.change.onboardingHint')" :disabled="!hydrated" data-testid="onboarding-choice" />
           </SharedFormSection>
         </div>

@@ -76,3 +76,11 @@ describe('sellerLegalName', () => {
     expect(sellerLegalName({ ...seller, legal_name_en: '' }, 'en')).toBe('شركة ليوان المحدودة')
   })
 })
+
+it('gives printable tables named, aligned quantity columns for heterogeneous invoice lines', () => {
+  const view = invoiceLinesView(invoice, t, 'ar', 'table')
+  expect(view.lines.map(line => line.cells.map(cell => [cell.key, cell.label, cell.value]))).toEqual([
+    [['quantity', 't:commercial.invoice.quantity', '5'], ['free', 't:commercial.invoice.free', '2']],
+    [['quantity', 't:commercial.invoice.quantity', '1'], ['free', 't:commercial.invoice.free', '—']],
+  ])
+})

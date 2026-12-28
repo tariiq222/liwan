@@ -199,12 +199,12 @@ export async function sendInvitationOutbox(pool: Pool, o: { mail: MailAdapter; r
 
 export type AcceptedInvitation = { tenant_id: string; admin_login: string }
 
-/** Read-only: true only when acceptInvitation's consume condition would match (unconsumed, not revoked, not expired).
- *  Unusable tokens (unknown, malformed, expired, used, revoked) all answer false with no oracle. */
-export async function isInvitationUsable(pool: Pool, token: unknown): Promise<boolean> {
+/** Read-only: true only when acceptInvitation's consume condition would match (unconsumed, not revoked, not expired, of this workspace).
+ *  Unusable tokens (unknown, malformed, expired, used, revoked, of another workspace) all answer false with no oracle. */
+export async function isInvitationUsable(pool: Pool, token: unknown, tenantId: string): Promise<boolean> {
   if (typeof token !== 'string' || token.length < 20 || token.length > MAX_TOKEN_LENGTH) return false
   const r = await pool.query(
-    'SELECT 1 FROM admin_invitations WHERE token_hash=$1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()', [hashToken(token)])
+    'SELECT 1 FROM admin_invitations WHERE token_hash=$1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND tenant_id=$2', [hashToken(token), tenantId])
   return r.rowCount === 1
 }
 

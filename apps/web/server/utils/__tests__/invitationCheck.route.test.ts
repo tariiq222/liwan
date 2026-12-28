@@ -11,10 +11,11 @@ let calls: { path: string; body: string }[] = []
 let seen: http.IncomingHttpHeaders = {}
 const KEY = 'k'.repeat(40)
 const LIVE = 'live-token-'.repeat(3)
+let boundTenant: string | undefined = 'b1f0d3a4-0000-4000-8000-000000000001'
 
 beforeAll(async () => {
   for (const [name, value] of Object.entries({ createError, defineEventHandler, getHeader, readRawBody, setResponseHeader })) vi.stubGlobal(name, value)
-  vi.stubGlobal('useRuntimeConfig', () => ({ customerCommercialPublicOrigin: 'https://app.example.test', customerCommercialControlUrl: controlUrl, customerCommercialIssuer: 'liwan-web', customerCommercialServiceKey: KEY }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ customerCommercialPublicOrigin: 'https://app.example.test', customerCommercialControlUrl: controlUrl, customerCommercialTenantId: boundTenant, customerCommercialIssuer: 'liwan-web', customerCommercialServiceKey: KEY }))
   vi.stubGlobal('$fetch', async (url: string, options: RequestInit) => {
     const res = await fetch(url, options)
     if (!res.ok) throw Object.assign(new Error('upstream'), { statusCode: res.status })
@@ -47,7 +48,7 @@ afterAll(async () => {
 
 const post = (body: unknown, headers: Record<string, string> = {}) => fetch(`${base}/check`, {
   method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
-  headers: { 'content-type': 'application/json', origin: 'https://app.example.test', ...headers },
+  headers: { 'content-type': 'application/json', origin: 'https://app.example.test', 'x-liwan-client-ip': '203.0.113.7', ...headers },
 })
 
 describe('POST /api/invitations/check', () => {
@@ -80,13 +81,21 @@ describe('POST /api/invitations/check', () => {
   it('signs the edge-derived visitor address for the control plane', async () => {
     await post({ token: LIVE }, { 'x-liwan-client-ip': '203.0.113.7' })
     expect(seen['x-liwan-client-ip']).toBe('203.0.113.7')
-    expect(verifyServiceRequest({ method: 'POST', path: '/v1/invitations/check', body: 'liwan-invitation-client:203.0.113.7\n', headers: seen, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
+    expect(verifyServiceRequest({ method: 'POST', path: '/v1/invitations/check', body: 'liwan-invitation-accept:b1f0d3a4-0000-4000-8000-000000000001\n203.0.113.7\n', headers: seen, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
   })
-  it('sends no address or signature when the edge supplied none or a malformed one', async () => {
-    for (const extra of [{}, { 'x-liwan-client-ip': 'not-an-ip' }] as Record<string, string>[]) {
-      await post({ token: LIVE }, extra)
-      expect(seen['x-liwan-client-ip']).toBeUndefined()
-      expect(seen['x-liwan-signature']).toBeUndefined()
+  it('refuses a missing or malformed trusted visitor address before forwarding', async () => {
+    for (const extra of [{ 'x-liwan-client-ip': '' }, { 'x-liwan-client-ip': 'not-an-ip' }] as Record<string, string>[]) {
+      calls = []
+      expect((await post({ token: LIVE }, extra)).status).toBe(503)
+      expect(calls).toEqual([])
     }
   })
+})
+
+it('refuses the check when the BFF has no trusted workspace binding', async () => {
+  calls = []; const previous = boundTenant; boundTenant = undefined
+  try {
+    expect((await post({ token: LIVE })).status).toBe(503)
+    expect(calls).toEqual([])
+  } finally { boundTenant = previous }
 })

@@ -1,5 +1,6 @@
 auth-csrf.spec.ts
 chat-presentation-mocked.spec.ts
+softphone-tabs.spec.ts
 totp.spec.ts
 ai-mocked.spec.ts
 hr-areas-mocked.spec.ts

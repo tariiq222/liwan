@@ -38,7 +38,7 @@ const subId = computed(() => sub.value?.id)
 async function soft<T>(fn: () => Promise<T>): Promise<{ value: T | null; unavailable: boolean; failed: boolean }> {
   try { return { value: await fn(), unavailable: false, failed: false } } catch (e) { return { value: null, unavailable: isNotAvailable(e), failed: !isNotAvailable(e) } }
 }
-const { data: extra, refresh: refreshExtra } = await useAsyncData(() => `vendor:customer-extra:${id.value}`, async () => {
+const extraRequest = useAsyncData(() => `vendor:customer-extra:${id.value}`, async () => {
   if (isChild.value) return null
   const s = subId.value
   const [full, branches, usage, invoices, plans, releases, attention] = await Promise.all([
@@ -52,6 +52,15 @@ const { data: extra, refresh: refreshExtra } = await useAsyncData(() => `vendor:
   ])
   return { full, branches, usage, invoices, plans, releases, attention, loadedAt: new Date() }
 }, { watch: [subId] })
+const tenantId = computed(() => customer.value?.tenant_id ?? '')
+const [extraState, tenantState, recentState, deletionState] = await Promise.all([
+  extraRequest, useVendorTenant(tenantId), useTenantRecentOperations(tenantId),
+  useAsyncData(() => `vendor:customer-deletion:${id.value}`, async () => (isChild.value ? null : (await soft(() => api.tenantDeletionRun(id.value))).value?.run ?? null)),
+])
+const { data: extra, refresh: refreshExtra } = extraState
+const { data: tenant, error: tenantError, pending: tenantPending, refresh: refreshTenant } = tenantState
+const { data: recentOperations, error: recentError, refresh: refreshRecent } = recentState
+const { data: deletionRun, refresh: refreshDeletion } = deletionState
 const view = computed(() => extra.value?.full.value ?? sub.value)
 const planNameOf = (planRevisionId: string | undefined) => extra.value?.plans.value?.items.find(p => p.id === planRevisionId)?.name
 // Before the first activation only the order's target carries the plan: show it with its pending state.
@@ -74,10 +83,7 @@ const changeTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.val
 const tabTo = (key: ClientTab) => ({ path: route.path, query: { ...route.query, tab: key === 'summary' ? undefined : key } })
 
 // The workspace of this customer (none without one): its state heads the page and feeds the summary.
-const tenantId = computed(() => customer.value?.tenant_id ?? '')
 const hasWorkspace = computed(() => Boolean(tenantId.value))
-const { data: tenant, error: tenantError, pending: tenantPending, refresh: refreshTenant } = await useVendorTenant(tenantId)
-const { data: recentOperations, error: recentError, refresh: refreshRecent } = await useTenantRecentOperations(tenantId)
 const workspaceUnreadable = computed(() => hasWorkspace.value && Boolean(tenantError.value || recentError.value || progress.error))
 const UNKNOWN_WORKSPACE_BADGE: StatusBadgeEntry = { tone: 'neutral', labelKey: 'vendor.customers.workspaceUnknown' }
 const workspaceStatus = computed(() => progress.provisioning?.status ?? tenant.value?.status)
@@ -147,7 +153,7 @@ async function changeAdminLogin() {
     await api.changeAdminLogin(id.value, { admin_login: adminLoginValue.value, reason: adminLoginReason.value })
     adminLoginChanged.value = true
     closeAdminLogin()
-    await refresh()
+    await Promise.all([refresh(), progress.refreshNow()])
   } catch (cause) { adminLoginFailure.value = t(adminLoginErrorKey(cause)) } finally { adminLoginBusy.value = false }
 }
 // A hosted-payment link the vendor sends to the customer: reuses the order's live payment attempt (owner decision 2026-10-29).
@@ -227,7 +233,6 @@ async function changeCard() {
   } catch (cause) { cardFailure.value = t(cardActionErrorKey(cause)) } finally { cardBusy.value = false }
 }
 // The customer's own workspace-deletion request: the console shows its dates and what happened to the renewal, and withdraws it on the customer's behalf with a reason and a fresh passkey confirmation. It cannot ask for or confirm one.
-const { data: deletionRun, refresh: refreshDeletion } = await useAsyncData(() => `vendor:customer-deletion:${id.value}`, async () => (isChild.value ? null : (await soft(() => api.tenantDeletionRun(id.value))).value?.run ?? null))
 const deletion = computed(() => (isDeletionShown(deletionRun.value?.request) ? deletionRun.value!.request : null))
 const workspaceDeleted = computed(() => deletion.value?.state === 'deleted' || tenant.value?.status === 'deleted')
 // Once access has stopped the control plane refuses every vendor action on the customer, so the console stops offering them.
