@@ -162022,9 +162022,13 @@
           "expected_version": {
             "minLength": 1,
             "type": "string"
+          },
+          "support_access_enabled": {
+            "type": "boolean"
           }
         },
         "required": [
+          "support_access_enabled",
           "approval_settings",
           "expected_version"
         ],
@@ -162037,12 +162041,16 @@
           "approval_settings": {
             "type": "boolean"
           },
+          "support_access_enabled": {
+            "type": "boolean"
+          },
           "version": {
             "minLength": 1,
             "type": "string"
           }
         },
         "required": [
+          "support_access_enabled",
           "approval_settings",
           "version"
         ],

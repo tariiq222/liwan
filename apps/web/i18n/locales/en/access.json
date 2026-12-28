@@ -497,6 +497,8 @@
     "supportAccess": {
       "title": "Support access",
       "description": "What the vendor support account is allowed to do in your workspace.",
+      "enabled": "Allow the Liwan team to access this workspace",
+      "enabledHint": "Enabled by default for the entire workspace and all branches. Allows the Liwan team to access company data, including payroll and compensation, for permitted support work. Turning it off blocks sign-in, existing sessions, reads, changes, exports and attachments. Only an authorized access administrator of the root company may change it; support still cannot make the customer’s sensitive decisions.",
       "approvalSettings": "Allow changes to approval and permission settings",
       "approvalSettingsHint": "Covers who approves requests, approval limits and what widens other people's permissions. Every change the support account makes appears in the access log.",
       "locked": "Only the customer's system administrator changes this. They can allow the support account in Team settings."
