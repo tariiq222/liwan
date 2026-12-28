@@ -85,16 +85,10 @@ watch(anchorDay, (next) => { selectedDay.value = next })
 const items = computed(() => bookings.data.value?.items ?? [])
 const truncated = computed(() => (bookings.data.value?.total ?? 0) > CALENDAR_LIMIT)
 
-function bookingDay(row: AppointmentBookingRow): string | null {
-  if (!row.start) return null
-  const parsed = new Date(row.start)
-  return Number.isNaN(parsed.getTime()) ? null : localIsoDay(parsed)
-}
-
 const byDate = computed(() => {
   const map = new Map<string, AppointmentBookingRow[]>()
   for (const row of items.value) {
-    const key = bookingDay(row)
+    const key = row.day
     if (!key) continue
     const list = map.get(key) ?? []
     list.push(row)

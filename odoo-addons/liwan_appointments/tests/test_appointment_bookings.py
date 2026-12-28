@@ -11,7 +11,7 @@ from odoo.addons.liwan_appointments.controllers.records import slot_conflicts
 BOOKINGS = '/api/v1/appointments/bookings'
 UTC_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 ROW_KEYS = {
-    'id', 'reference', 'state', 'attendance', 'walk_in', 'type_id', 'type_name', 'combination_id', 'start', 'stop',
+    'id', 'reference', 'state', 'attendance', 'walk_in', 'type_id', 'type_name', 'combination_id', 'day', 'start', 'stop',
     'duration_minutes', 'requester_name',
 }
 DETAIL_KEYS = ROW_KEYS | {'requester', 'national_id', 'notes', 'visit_reason', 'cancel_reason', 'is_modifiable'}

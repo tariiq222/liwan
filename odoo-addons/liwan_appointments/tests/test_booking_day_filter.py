@@ -35,6 +35,12 @@ class TestBookingDayFilter(LiwanAppointmentsCase):
         self.assertIn(self.night_booking.id, self._ids('from=2031-03-10&to=2031-03-10'))
         self.assertNotIn(self.night_booking.id, self._ids('from=2031-03-09&to=2031-03-09'))
 
+    def test_the_row_names_the_day_the_filter_reads(self):
+        self.authenticate('appointments_manager', 'appointments_manager_pass_123')
+        response = self.api('GET', f'{BOOKINGS}?from=2031-03-10&to=2031-03-10&limit=200')
+        rows = {item['id']: item for item in response.json()['items']}
+        self.assertEqual(rows[self.night_booking.id]['day'], '2031-03-10')
+
     def test_the_open_ended_bounds_use_the_same_day(self):
         self.assertIn(self.night_booking.id, self._ids('from=2031-03-10'))
         self.assertNotIn(self.night_booking.id, self._ids('from=2031-03-11'))

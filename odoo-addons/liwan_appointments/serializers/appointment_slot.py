@@ -69,6 +69,11 @@ def type_today(booking_type, now):
     return now.astimezone(_type_timezone(booking_type)).date()
 
 
+def type_day(booking_type, start):
+    """The calendar day of ``start`` (naive UTC) in the type's timezone, as the day filter of the list reads it."""
+    return pytz.UTC.localize(start).astimezone(_type_timezone(booking_type)).date().isoformat()
+
+
 def type_day_bounds(booking_type, first, last):
     """UTC ``(lower, upper)`` of the type's calendar days ``first``..``last`` inclusive, as naive datetimes.
 
