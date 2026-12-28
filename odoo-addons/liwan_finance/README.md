@@ -1724,7 +1724,10 @@ reads the data on its finance route: `finance.invoices.read` for documents, draf
 for payments, `finance.bank.read` for statement lines. The ACL is not the gate, because stock groups that other
 applications imply (`sales.read`, `crm.leads.assign`, `purchase.orders.read`) read accounting documents too. What the caller
 does not reach is on the export's "Not included" sheet and refuses the erase (409 `erase_incomplete`), both with
-`caller_cannot_reach_all_records`. The paid-invoice announcements (below) are opened by the privacy capabilities.
+`caller_cannot_reach_all_records`. The paid-invoice announcements (below) are opened by the privacy capabilities. Journal
+entries (`move_type` `entry`) follow `finance.invoices.read` here and not the `finance.entries.read` of their own route, on
+purpose: these requests are about a customer's documents, which one right opens. An erase clears the copied address on a
+draft, so it is also refused while a draft belongs to a company where the caller lacks `finance.invoices.manage`.
 
 ## Event `finance.invoice.paid`
 

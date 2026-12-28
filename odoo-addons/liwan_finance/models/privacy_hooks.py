@@ -65,8 +65,8 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
     decided over every company (``_liwan_subject_retained_tax_residence``). The caller reaches the documents, payments and
     statement lines of the companies where they hold the finance capability that reads them (``READ_CAPABILITIES``),
     whatever another application's groups let the ORM show. The rest is neither exported nor counted nor erased and the
-    service reports it incomplete, which refuses the erase; so does a caller who may read but not draft. The announcements
-    are opened by the privacy capabilities themselves.
+    service reports it incomplete, which refuses the erase; so does a draft of a company where the caller may read but not
+    change drafts (``MANAGE_DRAFTS``). The announcements are opened by the privacy capabilities themselves.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -87,11 +87,11 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         return [*super()._liwan_subject_not_covered(), 'accounting_name_copies']
 
     @api.model
-    def _liwan_finance_reach(self, model_name, domain):
-        """``domain`` within the companies where the caller holds the capability that reads ``model_name``; unchanged for a
-        model no finance capability gates and for a superuser environment, as with record rules. What the hooks list and
-        what the service counts as visible both go through it, so they never differ."""
-        capability = READ_CAPABILITIES.get(model_name)
+    def _liwan_finance_reach(self, model_name, domain, capability=None):
+        """``domain`` within the companies where the caller holds ``capability``, by default the one that reads
+        ``model_name``; unchanged for a model no finance capability gates and for a superuser environment, as with record
+        rules. What the hooks list and what the service counts as visible both go through it, so they never differ."""
+        capability = capability or READ_CAPABILITIES.get(model_name)
         if not capability or self.env.su:
             return domain
         companies = self.env['liwan.access.service']._liwan_operation_capability_company_ids(capability)
@@ -204,10 +204,11 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
 
     @api.model
     def _liwan_subject_erase(self, partners):
-        drafts = self._liwan_finance_search('account.move', draft_domain(partners))
-        service = self.env['liwan.access.service']
-        if drafts and not service._liwan_has_capability(self.env.user, MANAGE_DRAFTS):
-            # Before the writes of any other hook: a refusal leaves nothing changed.
+        of_partners = draft_domain(partners)
+        drafts = self._liwan_finance_search('account.move', of_partners)
+        if drafts != drafts.filtered_domain(self._liwan_finance_reach('account.move', of_partners, MANAGE_DRAFTS)):
+            # A draft of a company where the caller may not change drafts, whatever the company of the session. Before the
+            # writes of any other hook: a refusal leaves nothing changed.
             refuse_incomplete([{'key': DRAFT_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
         self._liwan_refuse_unseen_announcements(partners)
         counts = super()._liwan_subject_erase(partners)
