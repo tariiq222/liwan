@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -29,6 +30,24 @@ class SqlContract(unittest.TestCase):
     def test_database_names_are_validated_before_sql_is_built(self):
         self.assertRaises(ValueError, helper().build_sql, ['bad\"; DROP DATABASE postgres; --'], apply=True)
 
+    def test_every_connection_pins_the_session_first(self):
+        for apply, connections in [(False, 3), (True, 6)]:
+            with self.subTest(apply=apply):
+                lines = helper().build_sql(['first', 'second'], apply=apply).splitlines()
+                following = [lines[index + 1:lines.index('BEGIN;', index)]
+                             for index, line in enumerate(lines) if line.startswith('\\connect')]
+                self.assertEqual(following, [['SET search_path = pg_catalog, pg_temp;', 'SET ROLE NONE;']] * connections)
+
+    def test_catalog_relations_and_functions_are_schema_qualified(self):
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                sql = helper().build_sql(['live'], apply=apply)
+                # The script writes keywords in capitals, so a lowercase name before "(" is a function call.
+                calls = re.findall(r'(?<![\w.])[a-z]\w*(?=\()', sql)
+                relations = re.findall(r'(?:FROM|JOIN|LATERAL)\s+([a-z]\w*)(?![\w.(])', sql)
+                self.assertEqual(calls, [])
+                # REVOKE ... FROM names the monitor role, not a relation.
+                self.assertLessEqual(set(relations), {helper().ROLE})
 
     def test_real_registry_resolver_excludes_disabled_and_retired(self):
         with tempfile.TemporaryDirectory(prefix='liwan-monitor-registry-') as tmp:
@@ -76,24 +95,22 @@ class CliContract(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('LIWAN_TEST_PG_BIN'), 'set LIWAN_TEST_PG_BIN for private PG16 exercise')
 class PrivatePostgres(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(prefix='liwan-monitor-pg-')
-        cls.root = Path(cls.tmp.name)
-        cls.bin = Path(os.environ['LIWAN_TEST_PG_BIN'])
-        subprocess.run([cls.bin / 'initdb', '-D', cls.root / 'data', '-U', 'bootstrap', '-A', 'trust', '--no-locale'],
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='liwan-monitor-pg-')
+        self.root = Path(self.tmp.name)
+        self.bin = Path(os.environ['LIWAN_TEST_PG_BIN'])
+        subprocess.run([self.bin / 'initdb', '-D', self.root / 'data', '-U', 'bootstrap', '-A', 'trust', '--no-locale'],
                        check=True, capture_output=True)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
-            cls.port = str(sock.getsockname()[1])
-        subprocess.run([cls.bin / 'pg_ctl', '-D', cls.root / 'data', '-l', cls.root / 'log', '-o',
-                        f'-h 127.0.0.1 -p {cls.port} -k {cls.root}', '-w', 'start'], check=True, capture_output=True)
+            self.port = str(sock.getsockname()[1])
+        subprocess.run([self.bin / 'pg_ctl', '-D', self.root / 'data', '-l', self.root / 'log', '-o',
+                        f'-h 127.0.0.1 -p {self.port} -k {self.root}', '-w', 'start'], check=True, capture_output=True)
 
-    @classmethod
-    def tearDownClass(cls):
-        subprocess.run([cls.bin / 'pg_ctl', '-D', cls.root / 'data', '-m', 'immediate', '-w', 'stop'],
+    def tearDown(self):
+        subprocess.run([self.bin / 'pg_ctl', '-D', self.root / 'data', '-m', 'immediate', '-w', 'stop'],
                        check=True, capture_output=True)
-        cls.tmp.cleanup()
+        self.tmp.cleanup()
 
     def sql(self, sql, database='postgres', user='bootstrap', ok=True):
         result = subprocess.run([self.bin / 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-At', '-h', str(self.root),
@@ -169,6 +186,36 @@ class PrivatePostgres(unittest.TestCase):
         self.sql(module.build_sql(['monitor_tenant'], apply=True), ok=False)
         self.sql('REVOKE CONNECT ON DATABASE monitor_unknown FROM PUBLIC; ALTER ROLE liwan_host_monitor NOINHERIT')
         self.sql(module.build_sql(['monitor_tenant'], apply=True), ok=False)
+
+    def test_hostile_workspace_objects_and_settings_are_never_used(self):
+        self.sql('CREATE ROLE liwan_host_monitor LOGIN; CREATE ROLE workspace_owner LOGIN; CREATE ROLE bystander; '
+                 'REVOKE CONNECT ON DATABASE template1 FROM PUBLIC; '
+                 'CREATE DATABASE hostile_tenant OWNER workspace_owner; GRANT CONNECT ON DATABASE hostile_tenant TO bystander;')
+        # A sequence records the call even when the surrounding transaction rolls back.
+        # Only the pinned path, not qualification, protects the operator.
+        # As the bystander, who may read the tables but not share them, GRANT only warns.
+        self.sql('''
+            CREATE TABLE ir_cron(active bool, nextcall timestamp, first_failure_date timestamp);
+            CREATE TABLE liwan_tenant_export(state text, write_date timestamp);
+            CREATE SEQUENCE planted_calls;
+            CREATE FUNCTION public.has_database_privilege(text, name, text) RETURNS bool LANGUAGE sql AS
+              $$ SELECT pg_catalog.nextval('public.planted_calls') IS NULL $$;
+            CREATE VIEW public.pg_roles AS SELECT * FROM pg_catalog.pg_roles
+              WHERE pg_catalog.nextval('public.planted_calls') IS NOT NULL;
+            CREATE FUNCTION public.planted_equal(name, name) RETURNS bool LANGUAGE sql AS
+              $$ SELECT pg_catalog.nextval('public.planted_calls') IS NOT NULL AND $1 OPERATOR(pg_catalog.=) $2 $$;
+            CREATE OPERATOR public.= (LEFTARG = name, RIGHTARG = name, FUNCTION = public.planted_equal);
+            GRANT SELECT ON ir_cron, liwan_tenant_export, planted_calls TO bystander;
+            ALTER DATABASE hostile_tenant SET search_path = public, pg_catalog;
+            ALTER DATABASE hostile_tenant SET role = 'bystander';
+            ALTER DATABASE hostile_tenant SET client_min_messages = 'error';
+        ''', 'hostile_tenant', 'workspace_owner')
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                self.sql(helper().build_sql(['hostile_tenant'], apply=apply))
+                self.assertEqual(self.sql('SELECT is_called FROM public.planted_calls', 'hostile_tenant').stdout.strip(), 'f')
+        self.sql('SELECT active, nextcall, first_failure_date FROM public.ir_cron; '
+                 'SELECT state, write_date FROM public.liwan_tenant_export;', 'hostile_tenant', 'liwan_host_monitor')
 
 
 if __name__ == '__main__':
