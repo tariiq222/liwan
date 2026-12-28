@@ -5,6 +5,131 @@
     "emptyHint": "Patient files will appear here once they are added.",
     "nav": {
       "patients": "Patients"
+    },
+    "settings": {
+      "description": "Patient files, confidentiality, visits, prescriptions and branch access.",
+      "tabs": {
+        "label": "Healthcare settings sections",
+        "file": "Patient file",
+        "care": "Visits and prescriptions",
+        "settings": "Settings"
+      },
+      "sections": {
+        "patient-file": {
+          "title": "Patient file",
+          "hint": "Who finds a file, how it is numbered and what opening it needs."
+        },
+        "confidentiality": {
+          "title": "Confidentiality and access",
+          "hint": "Who reads a patient's clinical record."
+        },
+        "encounters": {
+          "title": "Encounter",
+          "hint": "How a visit starts and when it can be finished."
+        },
+        "practitioners": {
+          "title": "Practitioners",
+          "hint": "Visiting practitioners and expired licences."
+        },
+        "prescriptions": {
+          "title": "Prescriptions and retention",
+          "hint": "How long a prescription is valid and a clinical record is kept."
+        },
+        "branch-access": {
+          "title": "Branch access"
+        }
+      },
+      "fields": {
+        "patient_sharing": {
+          "label": "Patient file sharing",
+          "help": "Whole organisation: every branch finds the same file. Per branch: a file belongs to the branch that opened it."
+        },
+        "file_number_prefix": {
+          "label": "File number prefix",
+          "help": "What every new file number starts with: 1 to 10 of A-Z and 0-9."
+        },
+        "identity_required": {
+          "label": "Identity number on a new file",
+          "help": "Whether opening a patient file needs the identity number."
+        },
+        "record_visibility": {
+          "label": "Who reads the clinical record",
+          "help": "Besides the read permission: the patient's care team, the whole specialty or the whole company."
+        },
+        "break_glass": {
+          "label": "Emergency access to a file",
+          "help": "Lets a permitted user open a file outside their care team after writing the reason."
+        },
+        "confidential_presence": {
+          "label": "Confidential notes",
+          "help": "Whether someone without the confidential permission learns that a confidential note exists."
+        },
+        "walk_in_encounters": {
+          "label": "Visits without an appointment",
+          "help": "Allows starting a visit for a patient who came without an appointment."
+        },
+        "finish_requires_signed_note": {
+          "label": "Signed note before finishing",
+          "help": "A visit cannot be finished until its clinical note is signed."
+        },
+        "finish_requires_diagnosis": {
+          "label": "Diagnosis before finishing",
+          "help": "A visit cannot be finished until a diagnosis is recorded."
+        },
+        "unsigned_note_reminder_hours": {
+          "label": "Unsigned note reminder (hours)",
+          "help": "Hours before the practitioner is reminded of a note not yet signed. 0 turns the reminder off."
+        },
+        "visiting_note_policy": {
+          "label": "Signing a visiting practitioner's note",
+          "help": "The supervisor signs it, or the visitor signs it and needs an account."
+        },
+        "expired_license_policy": {
+          "label": "Expired professional licence",
+          "help": "What happens when a practitioner's licence has expired: a warning, or a block."
+        },
+        "prescription_valid_days": {
+          "label": "Prescription validity (days)",
+          "help": "How many days a prescription stays valid, from 1 to 365."
+        },
+        "clinical_retention_years": {
+          "label": "Clinical record retention (years)",
+          "help": "Counted from the last visit, 1 to 50. Nothing is deleted automatically when it ends."
+        }
+      },
+      "options": {
+        "patient_sharing": {
+          "establishment": "Whole organisation",
+          "branch": "Per branch"
+        },
+        "identity_required": {
+          "required": "Required",
+          "optional": "Optional"
+        },
+        "record_visibility": {
+          "care_team": "Care team",
+          "specialty": "Specialty",
+          "company": "Whole company"
+        },
+        "confidential_presence": {
+          "hidden": "Stays hidden",
+          "shown": "Existence shown"
+        },
+        "visiting_note_policy": {
+          "supervisor_signature": "Supervisor signs",
+          "account_required": "Visitor signs with an account"
+        },
+        "expired_license_policy": {
+          "warn": "Warn only",
+          "blocked": "Block"
+        }
+      },
+      "rootOnly": "This setting is changed from the main company only.",
+      "errors": {
+        "range": "Enter a whole number from {min} to {max}.",
+        "prefix": "Enter 1 to {max} capital letters A-Z or digits 0-9.",
+        "invalid": "The value was not accepted. Reload the page and try again."
+      }
     }
   }
 }

@@ -152,7 +152,7 @@ const BASE_SETTINGS_DOMAINS: readonly SettingsDomain[] = [
   { id: 'integrations', group: 'platform', labelKey: 'settings.domains.integrations.title', descriptionKey: 'settings.domains.integrations.description', icon: 'i-lucide-plug-zap', tint: 'amber', pageIds: ['integrations', 'payments'] },
   { id: 'system', group: 'platform', labelKey: 'settings.domains.system.title', descriptionKey: 'settings.domains.system.description', icon: 'i-lucide-server', tint: 'ink', pageIds: ['system'] },
   { id: 'billing', group: 'platform', labelKey: 'settings.domains.billing.title', descriptionKey: 'settings.domains.billing.description', icon: 'i-lucide-wallet', tint: 'sky', pageIds: ['billing'] },
-  // Apps (8)
+  // Apps (9)
   { id: 'finance', group: 'apps', labelKey: 'settings.domains.finance.title', descriptionKey: 'settings.domains.finance.description', icon: 'i-lucide-landmark', tint: 'emerald', pageIds: ['finance'] },
   { id: 'hr', group: 'apps', labelKey: 'settings.domains.hr.title', descriptionKey: 'settings.domains.hr.description', icon: 'i-lucide-id-card', tint: 'coral', pageIds: ['hr'] },
   { id: 'sales-customers', group: 'apps', labelKey: 'settings.domains.sales-customers.title', descriptionKey: 'settings.domains.sales-customers.description', icon: 'i-lucide-briefcase-business', tint: 'blue', pageIds: ['crm', 'sales', 'customers', 'products', 'subscriptions'] },
@@ -160,6 +160,7 @@ const BASE_SETTINGS_DOMAINS: readonly SettingsDomain[] = [
   { id: 'telephony-appointments', group: 'apps', labelKey: 'settings.domains.telephony-appointments.title', descriptionKey: 'settings.domains.telephony-appointments.description', icon: 'i-lucide-phone-call', tint: 'violet', pageIds: ['telephony', 'appointments'] },
   { id: 'inventory-purchase', group: 'apps', labelKey: 'settings.domains.inventory-purchase.title', descriptionKey: 'settings.domains.inventory-purchase.description', icon: 'i-lucide-package', tint: 'amber', pageIds: ['inventory', 'purchase'] },
   { id: 'work-projects', group: 'apps', labelKey: 'settings.domains.work-projects.title', descriptionKey: 'settings.domains.work-projects.description', icon: 'i-lucide-folder-kanban', tint: 'indigo', pageIds: ['projects', 'operations', 'meetings'] },
+  { id: 'healthcare', group: 'apps', labelKey: 'healthcare.title', descriptionKey: 'healthcare.settings.description', icon: 'i-lucide-stethoscope', tint: 'teal', pageIds: ['healthcare'] },
   { id: 'ai', group: 'apps', labelKey: 'settings.domains.ai.title', descriptionKey: 'settings.domains.ai.description', icon: 'i-lucide-sparkles', tint: 'ink', pageIds: ['ai'] },
 ]
 
@@ -174,8 +175,8 @@ export function settingsPages(): SettingsPage[] {
 }
 
 /**
- * The 14 mental settings domains (6 platform + 8 apps), plus a fallback app domain for any dynamically injected
- * manifest settings page not already assigned to one of the 14 domains.
+ * The 15 mental settings domains (6 platform + 9 apps), plus a fallback app domain for any dynamically injected
+ * manifest settings page not already assigned to one of the 15 domains.
  */
 export function settingsDomains(): SettingsDomain[] {
   const domains: Array<Omit<SettingsDomain, 'pageIds'> & { pageIds: string[] }> = BASE_SETTINGS_DOMAINS.map(domain => ({

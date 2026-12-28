@@ -23,6 +23,7 @@ import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock
 import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
 import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
 import { handleMessageTemplates, MAIL_TEMPLATES_MANAGE } from './message-templates-mock-routes.mjs'
+import { branchSessionOverrides, handleHealthcare } from './healthcare-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
 import crypto from 'node:crypto'
 import { URL } from 'node:url'
@@ -532,6 +533,7 @@ async function handle(req, res) {
   if (method === 'GET' && EXPORT_PATHS.has(path) && /(?:^|;\s*)mock_export=too_large(?:;|$)/.test(req.headers.cookie ?? '')) return json(res, 422, EXPORT_TOO_LARGE)
   if (await handlePayments(req, res, path, { json, readBody })) return
   if (await handleMessageTemplates(req, res, path, url, { json, readBody })) return
+  if (await handleHealthcare(req, res, path, { json, readBody })) return
   if (await handleIntegrations(req, res, path, { json, readBody })) return
   if (await handleCustomers(req, res, path, url, { json, readBody })) return
   if (await handleProducts(req, res, path, url, { json, readBody })) return
@@ -728,7 +730,7 @@ async function handle(req, res) {
           }
         : closedPlatform
       const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
-      return json(res, 200, { ...withGrant, ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      return json(res, 200, { ...withGrant, ...branchSessionOverrides(cookie), ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)

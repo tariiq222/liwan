@@ -27,15 +27,15 @@ describe('settings pages', () => {
     expect(settingsPages().map(candidate => candidate.id)).toEqual([
       'company', 'team', 'messaging', 'integrations', 'system', 'billing',
       'projects', 'meetings', 'chat', 'hr', 'finance', 'ai', 'operations', 'appointments',
-      'crm', 'sales', 'customers', 'products', 'inbox', 'helpdesk', 'telephony', 'inventory', 'purchase', 'subscriptions', 'payments',
+      'crm', 'sales', 'customers', 'products', 'inbox', 'helpdesk', 'telephony', 'inventory', 'purchase', 'subscriptions', 'healthcare', 'payments',
     ])
     expect(settingsPages().map(candidate => candidate.group)).toEqual([
       undefined, undefined, undefined, undefined, undefined, undefined,
-      ...Array(19).fill('settings.sections.apps.title'),
+      ...Array(20).fill('settings.sections.apps.title'),
     ])
   })
 
-  it('defines the 14 mental domains (6 platform + 8 apps) in fixed order and supports ad-hoc manifests', () => {
+  it('defines the 15 mental domains (6 platform + 9 apps) in fixed order and supports ad-hoc manifests', () => {
     const domains = settingsDomains()
     expect(domains.map(d => [d.id, d.group, d.tint])).toEqual([
       ['company', 'platform', 'ink'],
@@ -51,6 +51,7 @@ describe('settings pages', () => {
       ['telephony-appointments', 'apps', 'violet'],
       ['inventory-purchase', 'apps', 'amber'],
       ['work-projects', 'apps', 'indigo'],
+      ['healthcare', 'apps', 'teal'],
       ['ai', 'apps', 'ink'],
     ])
     expect(settingsDomainForPage('chat')?.id).toBe('messaging')
@@ -263,7 +264,7 @@ describe('settings pages', () => {
 
   it('builds one page per application from the registered manifests', () => {
     const apps = () => appSettingsPages().map(candidate => candidate.to)
-    expect(apps()).toEqual(['/settings/apps/projects', '/settings/apps/meetings', '/settings/apps/chat', '/settings/apps/hr', '/settings/apps/finance', '/settings/apps/ai', '/settings/apps/operations/processes', '/settings/apps/appointments', '/settings/apps/crm', '/settings/apps/sales', '/settings/apps/customers', '/settings/apps/products', '/settings/apps/inbox', '/settings/apps/helpdesk', '/settings/apps/telephony', '/settings/apps/inventory', '/settings/apps/purchase', '/settings/apps/subscriptions', '/settings/apps/payments'])
+    expect(apps()).toEqual(['/settings/apps/projects', '/settings/apps/meetings', '/settings/apps/chat', '/settings/apps/hr', '/settings/apps/finance', '/settings/apps/ai', '/settings/apps/operations/processes', '/settings/apps/appointments', '/settings/apps/crm', '/settings/apps/sales', '/settings/apps/customers', '/settings/apps/products', '/settings/apps/inbox', '/settings/apps/helpdesk', '/settings/apps/telephony', '/settings/apps/inventory', '/settings/apps/purchase', '/settings/apps/subscriptions', '/settings/apps/healthcare', '/settings/apps/payments'])
     expect(page('payments').parts.map(p => [p.id, p.capability])).toEqual([['providers', 'payments.providers.manage'], ['orders', 'payments.settings.manage']])
     expect(page('meetings').parts.map(p => [p.id, p.capability])).toEqual([['schedule', 'meetings.settings.manage']])
     expect(page('chat').parts.map(p => [p.id, p.capability])).toEqual([['messages', 'chat.settings.manage']])

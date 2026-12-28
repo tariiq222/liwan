@@ -34,6 +34,14 @@
         "finance": {
           "title": "Branch access to finance",
           "hint": "When on, finance roles are not inherited into branches; each branch needs an explicit delegation."
+        },
+        "healthcare": {
+          "title": "Branch access to healthcare",
+          "hint": "Off by default. When on, healthcare roles are not inherited into branches; each branch needs an explicit delegation. It does not cover clinical record and prescription permissions, which have their own switch."
+        },
+        "healthcare_records": {
+          "title": "Branch access to clinical records",
+          "hint": "On by default. Keeps only the clinical record and prescription permissions from being inherited into branches; each branch needs an explicit delegation."
         }
       },
       "create": {
