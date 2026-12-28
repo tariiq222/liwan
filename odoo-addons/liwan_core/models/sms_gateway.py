@@ -206,12 +206,20 @@ class LiwanSmsGateway(models.AbstractModel):
         return True
 
     @api.model
+    def _liwan_require_delivery(self, channel, destination, body):
+        """Policy extension point before dispatch, including the simulator and email queue.
+
+        The base adds no restriction; owning addons may refuse before a transport or queue is reached.
+        """
+
+    @api.model
     def _liwan_send(self, channel, destination, body):
         """Deliver the code BODY to DESTINATION over CHANNEL; refuse SMS when no provider is configured.
 
         BODY is the bare code: the email layout and the SMS template supply the wording. A provider that refuses
         or times out raises :class:`SmsDeliveryError`; the caller turns it into a channel the user can replace with email.
         """
+        self._liwan_require_delivery(channel, destination, body)
         if channel == 'email':
             self.env['liwan.account.mail']._liwan_send_code(destination, body)
         elif channel == 'sms':

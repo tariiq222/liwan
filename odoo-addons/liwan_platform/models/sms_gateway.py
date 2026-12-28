@@ -36,17 +36,13 @@ class LiwanPlatformSmsGateway(models.AbstractModel):
 
     @api.model
     def _liwan_require_delivery(self, channel, destination, body):
-        if self._liwan_demo() or (self.env['liwan.entitlement.service']._liwan_restore_hold_active()
-                                 and not _signin_delivery_valid(self.env, _SIGNIN_DELIVERY.get(), channel, destination, body)):
+        # Unheld demo email retains its existing no-queue behavior in the mail owner.
+        held = self.env['liwan.entitlement.service']._liwan_restore_hold_active()
+        if (channel == 'sms' or held) and (self._liwan_demo() or (
+                held and not _signin_delivery_valid(self.env, _SIGNIN_DELIVERY.get(), channel, destination, body))):
             msg = 'channel_unavailable'
             raise ValidationError(msg)
-
-    @api.model
-    def _liwan_send(self, channel, destination, body):
-        # Keep email's existing demo behavior (queue nothing); SMS and restore holds refuse before any transport.
-        if channel == 'sms' or self.env['liwan.entitlement.service']._liwan_restore_hold_active():
-            self._liwan_require_delivery(channel, destination, body)
-        return super()._liwan_send(channel, destination, body)
+        return super()._liwan_require_delivery(channel, destination, body)
 
     @api.model
     def _liwan_authentica_exhausted(self):
