@@ -448,6 +448,41 @@ class RetainedWorkspaceCopyTests(unittest.TestCase):
     def run_stage(self, stage, permit=None):
         return effect.execute(make_request(self.root, stage, self.plan), self.backend, permit or self.permits.append)
 
+    def test_real_production_location_probe_adds_only_documented_empty_coordination_file(self):
+        before = {str(path): path.read_bytes() if path.is_file() else None for path in self.root.rglob('*')}
+        request = make_request(self.root, 'verify', self.plan, dry_run=True)
+        self.assertEqual(effect.execute(request, self.backend)['remaining'], [])
+        lock = self.state / 'reservations' / f'.workspace-lifecycle-{self.names.digest}.lock'
+        after = {str(path): path.read_bytes() if path.is_file() else None for path in self.root.rglob('*')}
+        self.assertEqual(after, {**before, str(lock): b''})
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
+
+    def test_existing_writer_guards_keep_priority_while_descendant_holds_lifecycle(self):
+        script = '''
+import subprocess, sys
+from pathlib import Path
+from types import SimpleNamespace
+from deploy.restore.workspace_copy import CopyNames, writing_run
+copy = SimpleNamespace(names=CopyNames(sys.argv[2]), state_dir=Path(sys.argv[1]), stack=SimpleNamespace(passed_on=()))
+with writing_run(copy):
+    child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.readline()'], stdin=subprocess.PIPE,
+                             pass_fds=copy.stack.passed_on)
+    print('held', flush=True)
+    sys.stdin.readline()
+    sys.exit(0)
+'''
+        environment = {**os.environ, 'LIWAN_BACKUP_LOCK_DIR': str(self.root / 'operator-locks')}
+        child = subprocess.Popen([sys.executable, '-B', '-c', script, str(self.state), self.plan['database']],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'held')
+            copy = SimpleNamespace(names=self.names, state_dir=self.state, stack=SimpleNamespace(passed_on=()))
+            with mock.patch.dict(os.environ, environment), self.assertRaisesRegex(workspace_copy.RestoreBusyError, 'another prepare or upgrade is running'):
+                with workspace_copy.writing_run(copy):
+                    self.fail('a second writer must be refused by the existing host guard')
+        finally:
+            child.communicate('\n', timeout=5)
+
     def test_an_independent_preclaim_writer_excludes_proof_but_not_another_tenant(self):
         script = '''
 import sys

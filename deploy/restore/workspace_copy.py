@@ -356,8 +356,8 @@ def unclaimed_digests(state_dir: Path) -> list[str]:
 @contextmanager
 def writing_run(copy: WorkspaceCopy) -> Iterator[None]:
     """Everything a run that builds or upgrades ``copy`` holds; it then asks :meth:`WorkspaceCopy.require_no_other_writer`."""
-    with workspace_lifecycle_lock(copy.state_dir, copy.names) as lifecycle, \
-            prepare_run(copy.names.live), helpers_hold(copy.names.live) as descriptor:
+    with prepare_run(copy.names.live), helpers_hold(copy.names.live) as descriptor, \
+            workspace_lifecycle_lock(copy.state_dir, copy.names) as lifecycle:
         copy.stack.passed_on = (descriptor, lifecycle)
         yield
 
