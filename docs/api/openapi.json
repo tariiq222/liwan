@@ -226796,7 +226796,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The pay-page path of a customer invoice the caller can read.",
+        "summary": "The pay-page path of a customer invoice the caller may name in a link.",
         "tags": [
           "liwan_payments"
         ],
