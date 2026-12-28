@@ -6,6 +6,7 @@ import { billingSourceAdopt } from './billing-source-adopt.js'
 import { billingSourceDeactivate } from './billing-source-deactivate.js'
 import { billingSourceFounding } from './billing-source-founding.js'
 import { deletionWithdraw } from './deletion-withdraw.js'
+import { entitlementReconfigureRetry } from './entitlement-reconfigure-retry.js'
 import { entitlementGrant } from './entitlement-grant.js'
 import { operationCancel } from './operation-cancel.js'
 import { operationRetry } from './operation-retry.js'
@@ -30,6 +31,7 @@ export const commands: Record<string, CliCommand> = {
   'billing-source-deactivate': billingSourceDeactivate,
   'billing-source-founding': billingSourceFounding,
   'entitlement-grant': entitlementGrant,
+  'entitlement-reconfigure-retry': entitlementReconfigureRetry,
   'tenant-export': tenantExport,
   'tenant-adopt': tenantAdopt,
   'tenant-hosting': tenantHosting,
