@@ -17,6 +17,7 @@ import { runSubscriptionReconfigure, type SubscriptionAdapter } from './subscrip
 import { actorLabel } from '../admin-auth/grants.js'
 import { FoundingRetryRefused, readFoundingRetryProof, refuseFoundingRetryClaim, requireFoundingRetryProof, type FoundingRetryProof, type FoundingRetryGeneration } from '../billing-source/founding-retry.js'
 import type { SourceClient } from '../billing-source/client.js'
+import { assertFoundingExecutionCurrent, assertFoundingExecutionRetryAllowed, consumeFoundingExecution, markFoundingExecutionClosing, readFoundingExecution, type FoundingExecutionProof, type FoundingExecutionSource } from '../billing-source/founding-execution.js'
 
 /** The physical adapter must atomically enforce fence validity at each mutation.
  * A caller-provided callback or a preflight lease check alone is NOT sufficient.
@@ -24,9 +25,11 @@ import type { SourceClient } from '../billing-source/client.js'
 export interface SharedFencedAdapter extends SubscriptionAdapter {
   /** The authoritative source read required only by an explicitly retried founding. */
   getFoundingRetryEligibility?: SourceClient['getFoundingRetryEligibility']
+  foundingExecution?: FoundingExecutionSource['foundingExecution']
+  closeFounding?: (proof: FoundingExecutionProof) => Promise<{ closed: true; receipt_id: string; foundingExecution: FoundingExecutionProof }>
   /** An observation that cannot be made is `unknown`; `onFailure` receives why. */
   observe(job: SharedJob, onFailure?: (error: unknown) => void): Promise<unknown>
-  applyFenced(input: { job: SharedJob; attemptId: string; fence: number; assertOwned: () => Promise<void> }): Promise<void>
+  applyFenced(input: { job: SharedJob; jobId?: string; attemptId: string; fence: number; foundingExecution?: FoundingExecutionProof; assertOwned: () => Promise<void> }): Promise<void>
   /** Captures the workspace now and answers when the copy was taken (an ISO instant). Rejects with the code of what stopped it. `stopping`
    * stops it, and its reason is the error that says why. */
   capture?(input: { job: CaptureJob; assertOwned: () => Promise<void>; stopping: AbortSignal }): Promise<{ capturedAt: string }>
@@ -348,6 +351,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       return null
     }
     if (row.payload?.operation === 'provision') {
+      await assertFoundingExecutionRetryAllowed(client, id)
       const generation = await requireFoundingRetryProof(client, row, retryProof, 'claim')
       if (generation) return { retryPreflight: generation }
     }
@@ -371,6 +375,10 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       result = await claimOnce()
     }
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('founding_execution_')) {
+      const attempt = await readFoundingExecution(pool, id)
+      if (attempt) await markFoundingExecutionClosing(pool, { binding: attempt.binding })
+    }
     if (error instanceof FoundingRetryRefused && retryGeneration) return refuseFoundingRetryClaim(pool, id, error, retryGeneration)
     throw error
   }
@@ -381,11 +389,15 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     return startCaptureJob(pool, id, adapter, captures)
   }
   if (!claim) return { state: 'needs_intervention', reason: 'enrollment_authority_invalid' }
-  const owned = async <T>(action: (client: PoolClient, row: Record<string, any>) => Promise<T>) => transaction(pool, async client => {
+  let foundingExecution: FoundingExecutionProof | undefined
+  const owned = async <T>(action: (client: PoolClient, row: Record<string, any>) => Promise<T>, quarantining = false) => transaction(pool, async client => {
     const current = await client.query("SELECT * FROM shared_jobs WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() FOR UPDATE", [id,claim.attemptId,claim.fence])
     if (!current.rowCount) throw new Error('shared_lease_lost')
     await requireWorkerAuthority(client, current.rows[0])
     if (current.rows[0].payload?.operation === 'provision') await requireFoundingRetryProof(client, current.rows[0], retryProof, 'effect')
+    // A closing execution denies every enabling step. Recording quarantine only closes the
+    // still-owned job; requiring an apply permit here would prevent that closure itself.
+    if (foundingExecution && !quarantining) await assertFoundingExecutionCurrent(client, foundingExecution, 'apply')
     const target = await resolveProvisionTarget(client,claim.row.control_tenant_id,claim.job)
     reconcileSharedJob(claim.job,target,current.rows[0].journal,{state:'unknown'})
     return action(client,current.rows[0])
@@ -408,7 +420,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
         await auditQuarantine(client,id,claim.job.operation,code)
       }
       return journal
-    })
+    }, stage === 'needs_intervention')
     if (code) logQuarantine(id,code)
     return appended
   }
@@ -441,7 +453,13 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       }
       journal = await append('started',observation)
       await assertOwned()
-      try { await adapter.applyFenced({job:claim.job,attemptId:claim.attemptId,fence:claim.fence,assertOwned}) }
+      try {
+        if (claim.job.operation === 'provision') {
+          const admission = await consumeFoundingExecution(pool, { foundingExecution: adapter.foundingExecution ?? (async () => { throw Error('founding_execution_unavailable') }) }, { jobId: id, attemptId: claim.attemptId, fence: claim.fence })
+          if (admission) foundingExecution = { binding: admission.binding, grant: admission.grant }
+        }
+        await adapter.applyFenced({job:claim.job,attemptId:claim.attemptId,fence:claim.fence,assertOwned,...(claim.job.operation==='provision'?{jobId:id}:{}),...(foundingExecution?{foundingExecution}:{})})
+      }
       catch (applyError) {
         if (applyError instanceof Error && applyError.message === 'runtime_writer_present') fencedRefusal = { observation }
         throw applyError
@@ -487,6 +505,10 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       return { state:'verified',receipt }
     })
   } catch (error) {
+    if (claim.job.operation === 'provision') {
+      const attempt = await readFoundingExecution(pool, id)
+      if (attempt) await markFoundingExecutionClosing(pool, { binding: attempt.binding })
+    }
     if (retryProof && error instanceof FoundingRetryRefused) {
       return refuseFoundingRetryClaim(pool, id, error, retryGeneration!, { attemptId: claim.attemptId, fence: claim.fence })
     }
@@ -498,12 +520,12 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       return { state: 'needs_intervention', reason: 'enrollment_authority_invalid' }
     }
     // runtime_writer_present from applyFenced is refused before the runtime gate is taken, so no
-    // effect ran. An unmarked job may return to queued with bounded backoff. An approved founding retry
+    // effect ran. A non-source job may return to queued with bounded backoff. An approved founding retry
     // cannot authorize another physical generation: retain its original marker and quarantine under ownership.
     // The same code from any other call (observe, finalize) takes the normal path below.
     if (fencedRefusal && error instanceof Error) {
       try {
-        if (retryProof) {
+        if (retryProof || foundingExecution) {
           await append('needs_intervention',fencedRefusal.observation,'runtime_writer_contended')
           return { state:'needs_intervention', reason:'runtime_writer_contended' }
         }

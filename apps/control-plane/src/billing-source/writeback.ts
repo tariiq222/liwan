@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { DELIVERY_DEADLINE_REACHED, SourceError, type DeliveryBody, type DeliveryDeadlineRefusal, type DeliveryWriteResult, type SourceClient, type UsageLine } from './client.js'
+import { DELIVERY_DEADLINE_REACHED, FOUNDING_EXECUTION_REQUIRED, SourceError, type DeliveryBody, type DeliverySettlementRefusal, type DeliveryWriteResult, type SourceClient, type UsageLine } from './client.js'
 import type { FoundingHold } from './founding-state.js'
 import type { Queryable } from './mapping.js'
 
@@ -19,15 +19,27 @@ const BACKOFF = 'clock_timestamp() + make_interval(mins => LEAST(60, (2 ^ LEAST(
 /** `YYYY-MM-DDTHH:MM:SS.UUUUUUZ` of a row's `reported_at`: exact for matching the row again, cut to milliseconds for the instance. */
 const EXACT_TIMESTAMP = `to_char(w.reported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 const retryExists = (subscription: string) => `EXISTS(SELECT 1 FROM billing_source_founding_retries r WHERE r.subscription_id=${subscription})`
+const settlementHeld = (error: string) => `${error} IN ('${DELIVERY_DEADLINE_REACHED}','${FOUNDING_EXECUTION_REQUIRED}')`
 
-/** Serialize delivery dispatches without a transaction/row lock. A recovery waits for already-sent feedback to finish. */
-async function withDeliveryLock<T>(pool: Pool, subscriptionId: string, action: (client: PoolClient) => Promise<T>): Promise<T> {
+/** Serialize dispatch and final source confirmation. Dispatch uses no row transaction; final database-only settlement may opt into one. */
+export async function withDeliverySettlementLock<T>(pool: Pool, subscriptionId: string, action: (client: PoolClient) => Promise<T>, options: { transaction?: boolean } = {}): Promise<T> {
   const client = await pool.connect(), key = `billing-source-pending-delivery:${subscriptionId}`
   try { await client.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [key]) }
   catch (error) { client.release(true); throw error }
   let failed = false, discard = false
-  try { return await action(client) }
-  catch (error) { failed = true; throw error }
+  try {
+    if (options.transaction) await client.query('BEGIN')
+    const result = await action(client)
+    if (options.transaction) await client.query('COMMIT')
+    return result
+  } catch (error) {
+    failed = true
+    if (options.transaction) {
+      try { await client.query('ROLLBACK') }
+      catch { discard = true }
+    }
+    throw error
+  }
   finally {
     try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]) }
     catch (error) { discard = true; if (!failed) throw error }
@@ -37,9 +49,9 @@ async function withDeliveryLock<T>(pool: Pool, subscriptionId: string, action: (
 
 /** The request marker is already durable; drain older pending sends, then read source eligibility outside every lock. */
 export async function waitForPendingDelivery(pool: Pool, subscriptionId: string): Promise<boolean> {
-  return withDeliveryLock(pool, subscriptionId, async client => {
+  return withDeliverySettlementLock(pool, subscriptionId, async client => {
     const uncertain = await client.query(`SELECT 1 FROM billing_source_writebacks WHERE subscription_id=$1 AND kind='delivery'
-      AND (last_error='${DELIVERY_DEADLINE_REACHED}' OR (
+      AND (${settlementHeld('last_error')} OR (
         body->>'state'='pending' AND acknowledged_at IS DISTINCT FROM reported_at AND last_error IS NOT NULL
       ))`, [subscriptionId])
     return !uncertain.rowCount
@@ -50,7 +62,7 @@ export async function waitForPendingDelivery(pool: Pool, subscriptionId: string)
  * Queues the delivery state for the instance. A body that equals the stored one changes nothing; `delivered` never goes back
  * to another state (the tenant has an applied release for good). A founding recovery holds intermediate pending feedback,
  * including a missing or pending local outbox: the failure episode may already exist at the source, and sending pending
- * would bump its revision and invalidate the request. A terminal deadline hold retains its newest packet for settlement.
+ * would bump its revision and invalidate the request. A typed refusal retains its newest packet for audited settlement.
  */
 export async function reportDelivery(client: Queryable, input: { subscriptionId: string; state: 'pending' | 'delivered' | 'failed'; reason?: WritebackReason; workspaceUrl?: string }): Promise<void> {
   const body: DeliveryBody = { state: input.state, ...(input.reason ? { reason: input.reason } : {}), ...(input.workspaceUrl ? { workspace_url: input.workspaceUrl } : {}) }
@@ -59,7 +71,7 @@ export async function reportDelivery(client: Queryable, input: { subscriptionId:
     WHERE NOT ($2::jsonb->>'state'='pending' AND ${retryExists('$1')})
     ON CONFLICT (subscription_id,kind) DO UPDATE SET body=EXCLUDED.body, reported_at=EXCLUDED.reported_at, next_attempt_at=EXCLUDED.next_attempt_at, attempts=0, last_error=NULL
     WHERE billing_source_writebacks.body IS DISTINCT FROM EXCLUDED.body
-      AND billing_source_writebacks.last_error IS DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}'
+      AND NOT COALESCE(${settlementHeld('billing_source_writebacks.last_error')},false)
       AND NOT (billing_source_writebacks.body->>'state'='delivered' AND EXCLUDED.body->>'state'<>'delivered')
       AND NOT (EXCLUDED.body->>'state'='pending' AND ${retryExists('$1')})`,
   [input.subscriptionId, JSON.stringify(body)])
@@ -80,7 +92,7 @@ export async function restampDivergentDeliveries(client: Queryable): Promise<num
   const result = await client.query(`UPDATE billing_source_writebacks w SET reported_at=clock_timestamp(), next_attempt_at=clock_timestamp(), attempts=0, last_error=NULL
     FROM billing_source_subscriptions s
     WHERE w.kind='delivery' AND s.subscription_id=w.subscription_id AND w.acknowledged_at=w.reported_at
-      AND w.last_error IS DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}'
+      AND NOT COALESCE(${settlementHeld('w.last_error')},false)
       AND w.body->>'state' <> s.snapshot->>'delivery_state'
       AND s.stored_at > w.reported_at + make_interval(mins => ${RESET_GRACE_MINUTES})`)
   return result.rowCount ?? 0
@@ -96,7 +108,7 @@ export async function sendDueWritebacks(pool: Pool, deps: { client: SourceClient
     LEFT JOIN entitlement_state e ON e.control_tenant_id=s.control_tenant_id
     WHERE w.acknowledged_at IS DISTINCT FROM w.reported_at AND w.next_attempt_at <= clock_timestamp()
       AND (s.control_tenant_id IS NULL OR e.source='billing_source')
-      AND NOT (w.kind='delivery' AND w.last_error IS NOT DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}')
+      AND NOT (w.kind='delivery' AND COALESCE(${settlementHeld('w.last_error')},false))
       AND NOT (w.kind='delivery' AND w.body->>'state'='pending' AND ${retryExists('w.subscription_id')})
     ORDER BY w.next_attempt_at, w.subscription_id LIMIT $1`, [deps.limit ?? DEFAULT_SEND_LIMIT])).rows
   let acknowledged = 0
@@ -113,17 +125,17 @@ export async function sendDueWritebacks(pool: Pool, deps: { client: SourceClient
           : await deps.client.putUsage(row.subscription_id, { lines: row.body.lines ?? [] }, sentAt)
         return settle(database, row, applied)
       }
-      const count = (outcome: 'settled' | 'held') => {
+      const count = (outcome: 'settled' | 'held' | 'superseded') => {
         if (outcome === 'held') {
           failed++
-          deps.log?.(`billing source write-back delivery held: ${DELIVERY_DEADLINE_REACHED}`)
-        } else acknowledged++
+          deps.log?.('billing source write-back delivery held for settlement')
+        } else if (outcome === 'settled') acknowledged++
       }
       if (row.kind === 'delivery') {
-        const outcome = await withDeliveryLock(pool, row.subscription_id, async client => {
+        const outcome = await withDeliverySettlementLock(pool, row.subscription_id, async client => {
           const current = await client.query(`SELECT 1 FROM billing_source_writebacks WHERE subscription_id=$1 AND kind='delivery'
             AND reported_at=$2::timestamptz AND body=$3::jsonb AND acknowledged_at IS DISTINCT FROM reported_at
-            AND last_error IS DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}'
+            AND NOT COALESCE(${settlementHeld('last_error')},false)
             AND NOT (body->>'state'='pending' AND ${retryExists('$1')})`, [row.subscription_id, row.reported_at, JSON.stringify(row.body)])
           if (!current.rowCount) return null
           try { return await send(client) }
@@ -150,43 +162,50 @@ async function recordFailure(pool: Queryable, row: DueRow, error: unknown): Prom
   const code = error instanceof SourceError ? error.code : 'internal_error'
   await pool.query(`UPDATE billing_source_writebacks SET attempts=attempts+1,last_error=$4,next_attempt_at=${BACKOFF}
     WHERE subscription_id=$1 AND kind=$2 AND reported_at=$3::timestamptz
-      AND NOT (kind='delivery' AND last_error IS NOT DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}')`, [row.subscription_id, row.kind, row.reported_at, code])
+      AND NOT (kind='delivery' AND COALESCE(${settlementHeld('last_error')},false))`, [row.subscription_id, row.kind, row.reported_at, code])
 }
 
 /** The source refused this exact request. Keep the newest local packet and the refusal's immutable audit fingerprint together. */
-async function holdDelivery(pool: Queryable, row: DueRow, refusal: DeliveryDeadlineRefusal): Promise<void> {
-  if (row.kind !== 'delivery' || row.body.state !== 'delivered' || !/^[a-f0-9]{64}$/.test(refusal.sourceFingerprint)) throw new SourceError('invalid_body')
+async function holdDelivery(pool: Queryable, row: DueRow, refusal: DeliverySettlementRefusal): Promise<boolean> {
+  if (row.kind !== 'delivery' || (refusal.reason === DELIVERY_DEADLINE_REACHED && row.body.state !== 'delivered') || !/^[a-f0-9]{64}$/.test(refusal.sourceFingerprint)) throw new SourceError('invalid_body')
   const requestFingerprint = createHash('sha256').update(JSON.stringify({ subscriptionId: row.subscription_id,
     reportedAt: `${row.reported_at.slice(0, 23)}Z`, body: row.body })).digest('hex')
-  const subject = `subscription:${row.subscription_id}:delivery-deadline:${refusal.sourceFingerprint}:${requestFingerprint}`
-  const detail = { code: DELIVERY_DEADLINE_REACHED, source_sha256: refusal.sourceFingerprint, request_sha256: requestFingerprint, reported_at: row.reported_at }
-  await pool.query(`WITH held AS (
+  const category = refusal.reason === DELIVERY_DEADLINE_REACHED ? 'delivery-deadline' : 'founding-execution'
+  const subject = `subscription:${row.subscription_id}:${category}:${refusal.sourceFingerprint}:${requestFingerprint}`
+  const detail = { code: refusal.reason, source_sha256: refusal.sourceFingerprint, request_sha256: requestFingerprint, reported_at: row.reported_at }
+  const result = await pool.query(`WITH held AS (
     UPDATE billing_source_writebacks SET last_error=$2,next_attempt_at='infinity'::timestamptz,
       attempts=CASE WHEN last_error=$2 THEN attempts ELSE attempts+1 END
     WHERE subscription_id=$1 AND kind='delivery'
-  ) INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($3,'delivery_failed',$4,$5::jsonb)
-    ON CONFLICT (kind,subject) WHERE resolved_at IS NULL DO NOTHING`,
-  [row.subscription_id, DELIVERY_DEADLINE_REACHED, randomUUID(), subject, JSON.stringify(detail)])
+      AND (last_error IS DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}' OR $2='${DELIVERY_DEADLINE_REACHED}')
+      AND ($2<>'${FOUNDING_EXECUTION_REQUIRED}' OR NOT EXISTS (
+        SELECT 1 FROM billing_source_founding_executions e WHERE e.subscription_id=$1 AND e.state='confirmed'
+      )) RETURNING 1
+  ), issue AS (
+    INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($3,'delivery_failed',$4,$5::jsonb)
+    ON CONFLICT (kind,subject) WHERE resolved_at IS NULL DO NOTHING RETURNING id
+  ) SELECT EXISTS(SELECT 1 FROM held) AS held`,
+  [row.subscription_id, refusal.reason, randomUUID(), subject, JSON.stringify(detail)])
+  return result.rows[0].held
 }
 
 /** `applied`: the row is acknowledged. Not applied: the instance holds a newer `reported_at`; a usage row is closed (a fresher report follows),
  * a delivery row is stamped again with backoff. A typed terminal refusal holds delivery for settlement without acknowledging it. */
-async function settle(pool: Queryable, row: DueRow, applied: DeliveryWriteResult): Promise<'settled' | 'held'> {
+async function settle(pool: Queryable, row: DueRow, applied: DeliveryWriteResult): Promise<'settled' | 'held' | 'superseded'> {
   if (typeof applied !== 'boolean') {
-    if (!applied || applied.applied !== false || applied.reason !== DELIVERY_DEADLINE_REACHED) throw new SourceError('invalid_body')
-    await holdDelivery(pool, row, applied)
-    return 'held'
+    if (!applied || applied.applied !== false || ![DELIVERY_DEADLINE_REACHED, FOUNDING_EXECUTION_REQUIRED].includes(applied.reason)) throw new SourceError('invalid_body')
+    return await holdDelivery(pool, row, applied) ? 'held' : 'superseded'
   }
   const at = [row.subscription_id, row.kind, row.reported_at]
   if (applied || row.kind === 'usage') {
     await pool.query(`UPDATE billing_source_writebacks SET acknowledged_at=reported_at, attempts=0, last_error=NULL
       WHERE subscription_id=$1 AND kind=$2 AND reported_at=$3::timestamptz
-        AND NOT (kind='delivery' AND last_error IS NOT DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}')`, at)
+        AND NOT (kind='delivery' AND COALESCE(${settlementHeld('last_error')},false))`, at)
     return 'settled'
   }
   await pool.query(`UPDATE billing_source_writebacks SET reported_at=clock_timestamp(), last_error=NULL,
     next_attempt_at=${BACKOFF}, attempts=attempts+1
     WHERE subscription_id=$1 AND kind=$2 AND reported_at=$3::timestamptz
-      AND last_error IS DISTINCT FROM '${DELIVERY_DEADLINE_REACHED}'`, at)
+      AND NOT COALESCE(${settlementHeld('last_error')},false)`, at)
   return 'settled'
 }

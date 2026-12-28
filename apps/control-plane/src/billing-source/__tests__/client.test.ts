@@ -74,6 +74,14 @@ describe('source client requests', () => {
     expect(JSON.stringify(first)).not.toContain(SOURCE)
   })
 
+  it.each(['pending', 'failed', 'delivered'] as const)('keeps execution settlement refusal distinct for a %s report', async state => {
+    const client = clientWith((async () => json({ applied: false, reason: 'founding_execution_required' })) as typeof fetch)
+    await expect(client.putDelivery('41', { state }, '2026-12-22T09:00:00Z')).resolves.toEqual({
+      applied: false, reason: 'founding_execution_required', sourceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    })
+    expect((await failure(client.putUsage('41', { lines: [] }, 'x'))).code).toBe('invalid_body')
+  })
+
   it.each([
     { applied: true, revision: 4, reason: 'delivery_deadline_reached' },
     { applied: false, reason: 'unknown_refusal' },

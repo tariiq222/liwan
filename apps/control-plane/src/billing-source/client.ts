@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { isLoopbackHost } from '../config.js'
 import { LOGO_MAX_BYTES } from '../shared/founding-payload.js'
+import { foundingExecutionRequestSchema, validateFoundingExecutionReply, type FoundingExecutionRequest, type FoundingExecutionReply } from './founding-execution-wire.js'
 
 // The only reader of the integration key (`LIWAN_BILLING_SOURCE_KEY`): the calls of contract sections 10 and 17 against the Liwan
 // instance. Every failure becomes a fixed class; no response body, header or request option is ever logged, stored or put in an error.
@@ -27,9 +28,11 @@ export type UsageLine = { product_code: string; used: number; limit?: number }
 export type UsageBody = { lines: UsageLine[] }
 export type PullQuery = { updatedSince: string; afterId: number; limit: number }
 export const DELIVERY_DEADLINE_REACHED = 'delivery_deadline_reached' as const
+export const FOUNDING_EXECUTION_REQUIRED = 'founding_execution_required' as const
 /** A terminal delivery refusal, tied to the configured source endpoint without retaining its address. */
 export type DeliveryDeadlineRefusal = { applied: false; reason: typeof DELIVERY_DEADLINE_REACHED; sourceFingerprint: string }
-export type DeliveryWriteResult = boolean | DeliveryDeadlineRefusal
+export type DeliverySettlementRefusal = DeliveryDeadlineRefusal | { applied: false; reason: typeof FOUNDING_EXECUTION_REQUIRED; sourceFingerprint: string }
+export type DeliveryWriteResult = boolean | DeliverySettlementRefusal
 
 const foundingRetryRefusalSchema = z.enum([
   'subscription_not_founding', 'already_delivered', 'refund_due', 'delivery_failure_expired',
@@ -49,11 +52,12 @@ export const FOUNDING_RETRY_READ_MAX_AGE_MS = 30_000
 export const FOUNDING_RETRY_CLOCK_SKEW_MS = 5_000
 
 export type SourceClient = {
+  foundingExecution(request: FoundingExecutionRequest): Promise<FoundingExecutionReply>
   /** One keyset page, the items still unparsed: the pass decides what a bad item means. */
   pullPage(query: PullQuery): Promise<SourcePage>
   /** The same, over the announcements of paid invoices. */
   pullPaidInvoices(query: PullQuery): Promise<SourcePage>
-  /** `true` is applied; `false` is stale ordering. A terminal deadline refusal must be held for settlement. */
+  /** `true` is applied; `false` is stale ordering. A typed refusal must be held for audited settlement. */
   putDelivery(subscriptionId: string, body: DeliveryBody, reportedAt: string): Promise<DeliveryWriteResult>
   putUsage(subscriptionId: string, body: UsageBody, reportedAt: string): Promise<boolean>
   /** The customer's logo as the instance sent it. `address` is the snapshot's `logo_url`: data, so it is only compared with the
@@ -74,6 +78,7 @@ const appliedSchema = z.union([
 const deliveryResponseSchema = z.union([
   appliedSchema,
   z.strictObject({ applied: z.literal(false), reason: z.literal(DELIVERY_DEADLINE_REACHED) }),
+  z.strictObject({ applied: z.literal(false), reason: z.literal(FOUNDING_EXECUTION_REQUIRED) }),
 ])
 
 const DNS_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'EAI_NONAME'])
@@ -123,7 +128,7 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
   const send = options.fetch ?? fetch
   const { key } = options
 
-  async function transfer(method: 'GET' | 'PUT', path: string, { accept, maxBytes, body }: { accept: string; maxBytes: number; body?: unknown }): Promise<{ response: Response; bytes: Buffer }> {
+  async function transfer(method: 'GET' | 'PUT' | 'POST', path: string, { accept, maxBytes, body }: { accept: string; maxBytes: number; body?: unknown }): Promise<{ response: Response; bytes: Buffer }> {
     const signal = options.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), options.signal]) : AbortSignal.timeout(TIMEOUT_MS)
     try {
       const response = await send(`${base}${path}`, {
@@ -145,7 +150,7 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     }
   }
 
-  async function request(method: 'GET' | 'PUT', path: string, body?: unknown): Promise<unknown> {
+  async function request(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<unknown> {
     const { bytes } = await transfer(method, path, { accept: 'application/json', maxBytes: MAX_BODY_BYTES, body })
     try { return JSON.parse(bytes.toString('utf8')) } catch { throw new SourceError('invalid_body') }
   }
@@ -155,7 +160,7 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     if (!parsed.success) throw new SourceError('invalid_body')
     return parsed.data
   }
-  const subscriptionPath = (subscriptionId: string, resource: 'delivery' | 'usage' | 'logo' | 'founding-retry-eligibility'): string => {
+  const subscriptionPath = (subscriptionId: string, resource: 'delivery' | 'usage' | 'logo' | 'founding-retry-eligibility' | 'founding-execution'): string => {
     if (!SUBSCRIPTION_ID.test(subscriptionId)) throw new Error('billing_source_subscription_id_invalid')
     return `${API}/${subscriptionId}/${resource}`
   }
@@ -173,12 +178,17 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
   }
 
   return {
+    async foundingExecution(input) {
+      const requestBody = parse(foundingExecutionRequestSchema, input)
+      const raw = await request('POST', subscriptionPath(String(requestBody.binding.subscription_id), 'founding-execution'), requestBody)
+      try { return validateFoundingExecutionReply(requestBody, raw) } catch { throw new SourceError('invalid_body') }
+    },
     pullPage: query => pull(API, query),
     pullPaidInvoices: query => pull(PAID_INVOICES_API, query),
     async putDelivery(subscriptionId, body, reportedAt) {
       const result = parse(deliveryResponseSchema, await request('PUT', subscriptionPath(subscriptionId, 'delivery'), { ...body, reported_at: reportedAt }))
       if ('reason' in result) {
-        if (body.state !== 'delivered') throw new SourceError('invalid_body')
+        if (result.reason === DELIVERY_DEADLINE_REACHED && body.state !== 'delivered') throw new SourceError('invalid_body')
         return { ...result, sourceFingerprint }
       }
       return result.applied

@@ -205,9 +205,8 @@ suite('the operator retries the same interrupted founding before any effect star
 
   it('quarantines a contended approved retry without advancing its marker, so ordinary jobs keep progressing', async () => {
     const f = await fixture.create()
-    // Reserve the second founding before approving the first: reservation intentionally permits only one in flight.
-    const ordinary = await fixture.create('prepared', { preserveExisting: true })
-    await pool.query("UPDATE shared_jobs SET state='queued',lease_until=NULL WHERE id=$1", [ordinary.jobId])
+    // A source founding consumes a grant even without a retry marker. Use a genuine non-source job to pin ordinary backoff.
+    const ordinary = await fixture.createOrdinary()
     await run(f)
     const marker = (await pool.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rows[0]
     const before = await row(f.jobId)
@@ -227,6 +226,8 @@ suite('the operator retries the same interrupted founding before any effect star
     expect(Number(quarantined.fence)).toBe(Number(before.fence) + 1)
     expect(quarantined.journal.stage).toBe('needs_intervention')
     expect((await pool.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rows[0]).toEqual(marker)
+    expect((await pool.query('SELECT state FROM billing_source_founding_executions WHERE job_id=$1', [f.jobId])).rows[0].state).toBe('closing')
+    expect(f.executionActions).toEqual(['issue', 'consume'])
     expect((await pool.query(`SELECT j.state,o.stage,t.commercial_mode,t.operations_enabled,b.enabled,
       j.payload->'binding'=jsonb_build_object('tenantId',b.tenant_id,'database',b.database_name,'filestore',b.filestore,'registryRevision',b.registry_revision) AS binding_matches
       FROM shared_jobs j JOIN shared_onboardings o ON o.job_id=j.id JOIN tenants t ON t.id=j.control_tenant_id
@@ -245,6 +246,7 @@ suite('the operator retries the same interrupted founding before any effect star
     expect((await pool.query('SELECT count(*)::int AS n FROM shared_effects WHERE tenant_id=$1', [ordinary.payload.binding.tenantId])).rows[0].n).toBe(1)
     expect((await pool.query("SELECT count(*)::int AS n FROM shared_job_events WHERE job_id=$1 AND evidence->>'retry'='runtime_writer_present'", [ordinary.jobId])).rows[0].n).toBe(2)
     expect((await pool.query('SELECT 1 FROM billing_source_founding_retries WHERE job_id=$1', [ordinary.jobId])).rowCount).toBe(0)
+    expect((await pool.query('SELECT 1 FROM billing_source_founding_executions WHERE job_id=$1', [ordinary.jobId])).rowCount).toBe(0)
     expect(await row(f.jobId)).toEqual(quarantined)
     expect((await pool.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1', [f.jobId])).rows[0]).toEqual(marker)
   })

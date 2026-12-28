@@ -4,7 +4,7 @@ import { url } from '../../__tests__/commercial-helpers.js'
 import { migrate } from '../../db.js'
 import { SourceError } from '../client.js'
 import { syncDelayedIssues } from '../delayed-issues.js'
-import { reportDelivery, reportUsage, restampDivergentDeliveries, sendDueWritebacks } from '../writeback.js'
+import { reportDelivery, reportUsage, restampDivergentDeliveries, sendDueWritebacks, waitForPendingDelivery } from '../writeback.js'
 import { seedSubscription, stubClient } from './source-support.js'
 import { seedTenant } from './support.js'
 
@@ -177,6 +177,31 @@ suite('billing source write-back', () => {
   const refused = () => ({ applied: false as const, reason: 'delivery_deadline_reached' as const, sourceFingerprint: 'a'.repeat(64) })
   const deadlineIssues = async () => (await pool.query(`SELECT kind,subject,detail,opened_at,resolved_at FROM billing_source_issues
     WHERE kind='delivery_failed' AND subject LIKE 'subscription:41:delivery-deadline:%' ORDER BY subject`)).rows
+
+  it.each(['pending', 'failed', 'delivered'] as const)('holds execution-required %s feedback for audited settlement without retrying or acknowledging', async state => {
+    await seedSubscription(pool, { id: 41 })
+    await reportDelivery(pool, { subscriptionId: '41', state, workspaceUrl: 'https://private.example.test' })
+    const original = await row(41), client = stubClient()
+    client.putDelivery.mockResolvedValue({ applied: false, reason: 'founding_execution_required', sourceFingerprint: 'a'.repeat(64) })
+    expect(await sendDueWritebacks(pool, { client })).toEqual({ acknowledged: 0, failed: 1 })
+    const held = await row(41)
+    expect(held).toMatchObject({ body: original.body, exact_at: original.exact_at, acknowledged_at: null,
+      attempts: 1, last_error: 'founding_execution_required' })
+    expect(await waitForPendingDelivery(pool, '41')).toBe(false)
+    await forceDue(41)
+    expect(await sendDueWritebacks(pool, { client })).toEqual({ acknowledged: 0, failed: 0 })
+    expect(client.putDelivery).toHaveBeenCalledTimes(1)
+    await reportDelivery(pool, { subscriptionId: '41', state: 'delivered', workspaceUrl: 'https://unproven.example.test' })
+    expect((await row(41)).body).toEqual(original.body)
+    const issues = (await pool.query("SELECT detail FROM billing_source_issues WHERE subject LIKE 'subscription:41:founding-execution:%'")).rows
+    expect(issues).toHaveLength(1)
+    expect(issues[0].detail).toMatchObject({ code: 'founding_execution_required', reported_at: original.exact_at,
+      source_sha256: 'a'.repeat(64), request_sha256: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    expect(JSON.stringify(issues)).not.toContain('private.example.test')
+    await pool.query("UPDATE billing_source_writebacks SET acknowledged_at=reported_at WHERE subscription_id=41")
+    await pool.query("UPDATE billing_source_subscriptions SET stored_at=clock_timestamp()+interval '1 day'")
+    expect(await restampDivergentDeliveries(pool)).toBe(0)
+  })
 
   it('holds a terminal refusal without acknowledging or restamping it, with one durable non-sensitive issue', async () => {
     await seedSubscription(pool, { id: 41 })

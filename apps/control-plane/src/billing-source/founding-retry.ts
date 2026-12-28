@@ -16,6 +16,7 @@ import type { RegistryActor } from '../shared/registry-store.js'
 import { FOUNDING_RETRY_CLOCK_SKEW_MS, FOUNDING_RETRY_READ_MAX_AGE_MS, SourceError, type FoundingRetryEligibility, type SourceClient } from './client.js'
 import { foundingDrift, foundingEnabled, isFoundingPaused } from './founding-state.js'
 import { waitForPendingDelivery } from './writeback.js'
+import { assertFoundingExecutionRetryAllowed, markFoundingExecutionClosing, readFoundingExecution } from './founding-execution.js'
 
 type Reader = Pick<SourceClient, 'getFoundingRetryEligibility'>
 type JobRow = Record<string, any>
@@ -94,6 +95,7 @@ export async function requestFoundingRetry(pool: Pool, config: Config, input: Re
   z.string().regex(/^cli:[A-Za-z0-9._@-]{1,64}$/).parse(input.operator)
   return transaction(pool, async client => {
     const current = await inspect(client, input.subscriptionId, input.actor, config)
+    await assertFoundingExecutionRetryAllowed(client,current.row.id)
     const old = (await client.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1 FOR UPDATE', [current.row.id])).rows[0]
     if (['pending','checking'].includes(old?.state) || (old?.state === 'approved' && current.row.state === 'queued')) {
       return { state: old.state as 'pending' | 'checking' | 'approved', job_id: current.row.id as string, request_id: old.request_id as string, replay: true }
@@ -111,6 +113,14 @@ export async function requestFoundingRetry(pool: Pool, config: Config, input: Re
         [randomUUID(), input.operator, 'subscription.billing_source_founding_retry_requested', current.row.id, input.reason.trim(), { subscription_id: input.subscriptionId, source_revision: current.subscription.revision, original_fence: fence }])
     }
     return { state: 'pending' as const, job_id: current.row.id as string, request_id: requestId, replay: false }
+  }).catch(async error=>{
+    if(error instanceof Error && error.message.startsWith('founding_execution_')){
+      const subscription=(await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1',[input.subscriptionId])).rows[0]
+      const onboarding=subscription?(await pool.query('SELECT job_id FROM shared_onboardings WHERE control_tenant_id=$1',[subscription.control_tenant_id])).rows[0]:undefined
+      const attempt=onboarding?.job_id?await readFoundingExecution(pool,onboarding.job_id):undefined
+      if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding})
+    }
+    throw error
   })
 }
 
@@ -142,7 +152,11 @@ export async function retryFounding(pool: Pool, config: Config, input: Request &
   z.string().trim().min(3).max(1000).parse(input.reason)
   z.string().min(1).max(100).parse(input.operator)
   if (!await waitForPendingDelivery(pool, input.subscriptionId)) return refuse('feedback_unconfirmed')
-  const before = await transaction(pool, client => inspect(client, input.subscriptionId, input.actor, config))
+  const before = await transaction(pool, async client => {
+    const current=await inspect(client, input.subscriptionId, input.actor, config)
+    await assertFoundingExecutionRetryAllowed(client,current.row.id)
+    return current
+  })
   if (!['needs_intervention', 'queued'].includes(before.row.state)) return refuse('job_not_retryable')
   const observation = sharedObservationSchema.parse(await deps.adapter.observe(before.job))
   if (observation.state !== 'absent' && observation.state !== 'present') return refuse('effect_unproven')
@@ -155,6 +169,7 @@ export async function retryFounding(pool: Pool, config: Config, input: Request &
   const eligibility = await deps.source.getFoundingRetryEligibility(input.subscriptionId)
   const result = await transaction(pool, async client => {
     const current = await inspect(client, input.subscriptionId, input.actor, config)
+    await assertFoundingExecutionRetryAllowed(client,current.row.id)
     if (!unchanged(before.row, current.row)) return refuse('job_changed')
     const old = (await client.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1 FOR UPDATE', [current.row.id])).rows[0] as RetryRow | undefined
     if (!old || old.request_id !== input.requestId || !['checking', 'approved'].includes(old.state)) return refuse('request_changed')
@@ -197,6 +212,7 @@ export async function processFoundingRetryRequests(pool: Pool, config: Config, a
     try {
       const claimed = await pool.query("UPDATE billing_source_founding_retries SET state='checking' WHERE job_id=$1 AND request_id=$2 AND state IN ('pending','checking') RETURNING job_id", [marker.job_id, marker.request_id])
       if (!claimed.rowCount) continue
+      await transaction(pool,client=>assertFoundingExecutionRetryAllowed(client,marker.job_id))
       // A worker may stop after requesting ordinary observation recovery but before recording its outcome here.
       const completed = await pool.query(`SELECT j.payload,j.business_key,j.payload_digest,j.receipt,o.job_digest FROM shared_jobs j
         JOIN shared_onboardings o ON o.job_id=j.id WHERE j.id=$1 AND j.state='verified'`, [marker.job_id])
@@ -214,8 +230,13 @@ export async function processFoundingRetryRequests(pool: Pool, config: Config, a
       { source: { getFoundingRetryEligibility: adapter.getFoundingRetryEligibility }, adapter })
     } catch (error) {
       if (isTransientDatabaseError(error) || (error instanceof Error && error.message === 'shared_worker_stopping')) throw error
+      const executionRefused=error instanceof Error && error.message.startsWith('founding_execution_')
+      if(executionRefused){
+        const attempt=await readFoundingExecution(pool,marker.job_id)
+        if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding})
+      }
       const known = error instanceof Error && ['shared_job_identity_corrupt', 'tenant_binding_mismatch', 'commercial_enrollment_forbidden', 'shared_job_forbidden', 'tenant_operations_unavailable', 'tenant_unavailable', 'idempotency_conflict', 'effect_identity_mismatch'].includes(error.message)
-      if (!(error instanceof FoundingRetryRefused) && !(error instanceof SourceError) && !known) throw error
+      if (!(error instanceof FoundingRetryRefused) && !(error instanceof SourceError) && !known && !executionRefused) throw error
       const code = error instanceof SourceError ? 'founding_retry_source_unavailable' : (error as Error).message
       await transaction(pool, async client => {
         const changed = await client.query("UPDATE billing_source_founding_retries SET state='refused',error=$3,completed_at=clock_timestamp() WHERE job_id=$1 AND request_id=$2 AND state IN ('pending','checking') RETURNING job_id", [marker.job_id, marker.request_id, code])

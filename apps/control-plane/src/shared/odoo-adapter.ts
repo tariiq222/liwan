@@ -8,7 +8,7 @@ import type { SharedJob,SharedReconfigureJob } from '@liwan/commercial-contracts
 import { sharedObservationSchema } from '@liwan/commercial-contracts/shared'
 import type { Config } from '../config.js'
 import { isTransientDatabaseError,transaction } from '../db.js'
-import { businessKey,payloadDigest } from './provisioning.js'
+import { bindJob,businessKey,payloadDigest } from './provisioning.js'
 import { foundingDigest,type FoundingPayload } from './founding-payload.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
 import { CAPTURE_LEASE_MS, type SharedFencedAdapter } from './job-worker.js'
@@ -16,13 +16,15 @@ import { createSourceClient } from '../billing-source/client.js'
 import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 import { provisionAdmin, requireOnboardingAuthority } from './onboarding.js'
 import { requireJobAuthority } from './job-store.js'
-import { publishRegistryMutation, recoverRegistry } from './registry-store.js'
+import { publishRegistryMutation, readCompletedRegistry, recoverRegistry, withFoundingPublicationLock } from './registry-store.js'
 import { lstat } from 'node:fs/promises'
 import { createAdminPasswordRunner } from './admin-password-runner.js'
 import { createTenantStatusRunner } from './tenant-status-runner.js'
 import { forgetPushedStatus } from '../entitlements/lifecycle.js'
 import { openEffectChannel } from './effect-channel.js'
 import { resolveOdooBackupAuthority,recordOdooBackup,resolveCommercialOdooRestore,findVerifiedRestoreCommercialEffect } from './odoo-backup.js'
+import { assertFoundingExecutionCurrent, completeFoundingExecution, confirmFoundingExecution, markFoundingExecutionClosing, publishFoundingExecution, readFoundingExecution, requireFoundingExecutionConfirmation, requireFoundingExecutionPublication, type FoundingExecutionPermit, type FoundingExecutionProof } from '../billing-source/founding-execution.js'
+import { foundingExecutionBindingSchema, foundingExecutionGrantSchema, sameExecutionBinding, sameExecutionGrant, validateFoundingExecutionReply } from '../billing-source/founding-execution-wire.js'
 
 /** The request the subscription effect receives; `admin_login` is sent only when the control plane stored one. */
 export function subscriptionRequest(input:{job:SharedReconfigureJob;action:'observe'|'reconfigure';attemptId:string;fence:number},adminLogin?:string|null){
@@ -74,24 +76,47 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
   if(!config.sharedRuntimeConfigPath || !config.tenantRegistryPath)throw Error('shared_adapter_unavailable')
   const runtime=loadSharedRuntimeConfig(config.sharedRuntimeConfigPath)
   const retrySource=config.billingSource?.key?createSourceClient({sourceUrl:config.billingSource.sourceUrl,key:config.billingSource.key,signal}):undefined
+  const foundingExecution:SharedFencedAdapter['foundingExecution']=retrySource?async request=>{
+    if(!config.founding && ['issue','consume','publish','deliver'].includes(request.action))throw Error('founding_execution_paused')
+    return retrySource.foundingExecution(request)
+  }:undefined
   const adminPasswordRunner=createAdminPasswordRunner(pool,config)
   const tenantStatusRunner=createTenantStatusRunner(pool,config,signal)
-  const execute=async(job:SharedJob,action:'observe'|'apply'|'reconcile',claim?:{attemptId:string;fence:number;assertOwned:()=>Promise<void>},attemptId?:string)=>{
+  const execute=async(job:SharedJob,action:'observe'|'apply'|'reconcile',claim?:{jobId?:string;attemptId:string;fence:number;foundingExecution?:FoundingExecutionProof;assertOwned:()=>Promise<void>},attemptId?:string)=>{
     const authority=job.operation==='provision'?null:await resolveOdooBackupAuthority(pool,runtime,job,{starting:action==='apply'})
     const commercial = job.operation==='restore' && action==='observe' && authority && 'targetDatabase' in authority && typeof authority.targetDatabase==='string'
       ? await findVerifiedRestoreCommercialEffect(pool,authority.controlTenantId,job.approvalId,authority.targetDatabase)
       : undefined
-    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,o.founding,t.name FROM shared_onboardings o
+    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,o.founding,t.name,j.id AS job_id,
+      (EXISTS(SELECT 1 FROM billing_source_subscriptions s WHERE s.control_tenant_id=o.control_tenant_id) OR EXISTS(SELECT 1 FROM entitlement_state e WHERE e.control_tenant_id=o.control_tenant_id AND e.source='billing_source')) AS source_owned FROM shared_onboardings o
       JOIN tenants t ON t.id=o.control_tenant_id JOIN shared_jobs j ON j.id=o.job_id
       WHERE o.request_id=$1 AND o.job_digest=$2 AND j.payload_digest=o.job_digest AND o.tenant_slug=$3 AND o.database_name=$4`,[job.requestId,payloadDigest(job),job.binding.tenantId,job.binding.database]):null
     if(job.operation==='provision' && !onboarding?.rowCount)throw Error('shared_onboarding_missing')
     const row=onboarding?.rows[0]
     const founding=job.operation==='provision'?foundingPart(job,row.founding):{}
+    const proof=claim?.foundingExecution
+    if(action==='apply' && job.operation==='provision'){
+      if((row.source_owned || job.foundingSha256) && !proof){
+        const existing=row.job_id?await readFoundingExecution(pool,row.job_id):undefined
+        if(existing)await markFoundingExecutionClosing(pool,{binding:existing.binding})
+        throw Error('founding_execution_unconfirmed')
+      }
+      if(proof && (!retrySource || !config.founding || !job.foundingSha256 || claim?.jobId!==row.job_id
+        || proof.binding.job_id!==row.job_id || proof.binding.request_id!==job.requestId || proof.binding.control_tenant_id!==row.control_tenant_id
+        || proof.binding.attempt_id!==claim.attemptId || proof.binding.fence!==claim.fence || proof.binding.payload_digest!==payloadDigest(job)
+        || proof.binding.founding_digest!==job.foundingSha256 || proof.binding.database!==job.binding.database || proof.binding.filestore!==job.binding.filestore || proof.binding.host!==row.host))throw Error('founding_execution_identity')
+    }else if(proof)throw Error('founding_execution_identity')
     const assertCurrent = async () => {
       if(!claim)throw Error('shared_claim_missing')
       await claim.assertOwned()
       if(job.operation==='provision'){
         await transaction(pool,client=>requireOnboardingAuthority(client,provisioningActor(config,row)))
+        if(proof){
+          const request={action:'status' as const,binding:proof.binding,grant:proof.grant}
+          const status=validateFoundingExecutionReply(request,await retrySource!.foundingExecution(request))
+          if(!status.ok || status.state!=='consumed')throw Error('founding_execution_refused')
+          await transaction(pool,client=>assertFoundingExecutionCurrent(client,proof,'apply'))
+        }
       }
       else {
         const current=await resolveOdooBackupAuthority(pool,runtime,job)
@@ -99,12 +124,13 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
         await transaction(pool,client=>requireJobAuthority(client,current.controlTenantId,current.actor))
       }
     }
+    if(action==='apply' && proof)await assertCurrent()
     if(signal.aborted)throw Error('shared_worker_stopping')
     return new Promise<unknown>((resolve,reject)=>{
       let result:unknown,failed=false,checking=false,chain=Promise.resolve(),errorCode:string|undefined
       const fail=()=>{if(!failed){failed=true;channel.stop()}}
       const channel=openEffectChannel({config,effect:job.operation==='provision'?'odoo_effect':'odoo_backup',
-        request:{action,job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),...(job.operation==='provision'?{admin:provisionAdmin(row),companyName:row.name,host:row.host,controlTenantId:row.control_tenant_id,...founding}:{authority,...(commercial?{commercial}:{})}),...(claim?{attemptId:claim.attemptId,fence:claim.fence}:attemptId?{attemptId,fence:0}:{})},
+        request:{action,job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),...(job.operation==='provision'?{admin:provisionAdmin(row),companyName:row.name,host:row.host,controlTenantId:row.control_tenant_id,...founding}:{authority,...(commercial?{commercial}:{})}),...(claim?{attemptId:claim.attemptId,fence:claim.fence}:attemptId?{attemptId,fence:0}:{}),...(proof?{foundingExecution:{binding:proof.binding,grant:proof.grant}}:{})},
         onFault:fail,
         onLine:line=>{
           clearTimeout(silence);silence=setTimeout(stalled,EFFECT_SILENCE_MS)
@@ -119,8 +145,9 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
               await assertCurrent()
               if(job.operation==='restore' && ['runtime','reserve','restore-database'].includes(message.permit))await resolveOdooBackupAuthority(pool,runtime,job,{starting:true})
               if(job.operation==='provision' && ['policy','password','admin','complete'].includes(message.permit)) await pool.query("UPDATE shared_onboardings SET stage='verifying' WHERE request_id=$1 AND stage IN ('queued','verifying')",[job.requestId])
+              if(proof)await transaction(pool,client=>assertFoundingExecutionCurrent(client,proof,'apply'))
               if(failed || signal.aborted)throw Error('shared_lease_lost')
-              channel.send({proceed:true})
+              channel.send({proceed:true,...(proof?{foundingExecution:{binding:proof.binding,grant:proof.grant}}:{})})
             }else if(Object.hasOwn(message,'result')){if(result!==undefined)throw Error('shared_protocol_invalid');result=message.result}
             else if(Object.keys(message).length===1 && typeof message.error_code==='string'){
               // Only allowlisted non-secret refusal codes surface; anything else stays opaque.
@@ -270,8 +297,40 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
       stopping.addEventListener('abort',stop,{once:true})
     })
   }
+  const closeFounding:NonNullable<SharedFencedAdapter['closeFounding']>=async raw=>{
+    const proof={binding:foundingExecutionBindingSchema.parse(raw.binding),grant:foundingExecutionGrantSchema.parse(raw.grant)}
+    const execution=await readFoundingExecution(pool,proof.binding.job_id)
+    if(!execution?.grant || !sameExecutionBinding(execution.binding,proof.binding) || !sameExecutionGrant(execution.grant,proof.grant))throw Error('founding_execution_identity')
+    const stored=await pool.query(`SELECT j.*,o.host FROM shared_jobs j JOIN shared_onboardings o ON o.job_id=j.id WHERE j.id=$1`,[proof.binding.job_id])
+    const row=stored.rows[0],job=row?bindJob(row.payload):undefined,b=proof.binding
+    if(!row || job?.operation!=='provision' || row.control_tenant_id!==b.control_tenant_id || job.requestId!==b.request_id
+      || row.payload_digest!==b.payload_digest || payloadDigest(job)!==b.payload_digest || row.business_key!==businessKey(job)
+      || job.foundingSha256!==b.founding_digest || row.attempt_id!==b.attempt_id || !Number.isSafeInteger(Number(row.fence)) || Number(row.fence)<b.fence
+      || job.binding.database!==b.database || job.binding.filestore!==b.filestore || row.host!==b.host)throw Error('founding_execution_identity')
+    if(signal.aborted)throw Error('shared_worker_stopping')
+    const schema=z.strictObject({closed:z.literal(true),receipt_id:z.uuid().refine(value=>value===value.toLowerCase()),foundingExecution:z.strictObject({binding:foundingExecutionBindingSchema,grant:foundingExecutionGrantSchema})})
+    return new Promise((resolve,reject)=>{
+      let result:z.infer<typeof schema>|undefined,failed=false
+      const fail=()=>{if(!failed){failed=true;channel.stop()}}
+      const channel=openEffectChannel({config,effect:'odoo_effect',request:{action:'close_founding',job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),controlTenantId:b.control_tenant_id,host:b.host,attemptId:b.attempt_id,fence:b.fence,foundingExecution:proof},
+        onFault:fail,
+        onLine:line=>{
+          try{
+            if(failed || result)throw Error('duplicate_receipt')
+            const message=z.strictObject({result:schema}).parse(JSON.parse(line))
+            if(!sameExecutionBinding(message.result.foundingExecution.binding,b) || !sameExecutionGrant(message.result.foundingExecution.grant,proof.grant))throw Error('receipt_mismatch')
+            result=message.result
+          }catch{fail()}
+        },
+        onClose:code=>{clearTimeout(timer);signal.removeEventListener('abort',fail);if(failed || code!==0 || !result)reject(Error('founding_execution_close_unverified'));else resolve(result)},
+      })
+      const timer=setTimeout(fail,EFFECT_SILENCE_MS)
+      signal.addEventListener('abort',fail,{once:true})
+    })
+  }
   return {
     getFoundingRetryEligibility:config.founding?retrySource?.getFoundingRetryEligibility:undefined,
+    foundingExecution,closeFounding,
     subscriptionRunner,observeSubscription,observeUsage,
     observeRestoreSubscription,reconcileBackup,capture,
     async observe(job,onFailure){
@@ -285,6 +344,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
         await input.assertOwned()
         if(input.job.operation==='backup')await recordOdooBackup(pool,runtime,input.job,input)
       }catch(error){
+        if(input.foundingExecution)await markFoundingExecutionClosing(pool,input.foundingExecution)
         // A failed or killed attempt may have left its plaintext directory behind: a reconcile sweeps it. Best
         // effort; the job reports the original failure. A refusal that ran no effect is left alone (see `reconcileAfterFailure`).
         if(reconcileAfterFailure(input.job.operation,error))await reconcileBackup(input.job,input.attemptId).catch(()=>undefined)
@@ -306,9 +366,15 @@ export type ReconcileLog=(message:string,error?:unknown)=>void
 class OnboardingIntegrityError extends Error {
   constructor(readonly code:'tenant_binding_mismatch'|'shared_verification_lost'|'shared_activation_state_changed'){super(code)}
 }
-type QuarantineCode='readiness_recheck_failed'|'readiness_recheck_unreadable'|'readiness_recheck_errored'|OnboardingIntegrityError['code']
+type QuarantineCode='readiness_recheck_failed'|'readiness_recheck_unreadable'|'readiness_recheck_errored'|OnboardingIntegrityError['code']|`founding_execution_${string}`
 /** The columns of `shared_onboardings` and its verified job that one reconcile pass reads. */
-type OnboardingCandidate={request_id:string;control_tenant_id:string;job_id:string;job_digest:string;issuer:string;actor_uid:number|string;host:string;recheck_failures:number;payload:SharedJob}
+type OnboardingCandidate={request_id:string;control_tenant_id:string;job_id:string;job_digest:string;issuer:string;actor_uid:number|string;host:string;recheck_failures:number;payload:SharedJob;source_owned?:boolean;founding_sha256?:string|null;stage?:string}
+const requiresFoundingExecution=(row:OnboardingCandidate)=>Boolean(row.source_owned || row.founding_sha256 || (row.payload.operation==='provision' && row.payload.foundingSha256))
+
+async function requirePublishedOnboarding(path:string,row:Pick<OnboardingCandidate,'host'>,job:SharedJob){
+  const published=await readCompletedRegistry(path)
+  if(!published?.targets.some(target=>target.enabled && target.host===row.host && target.tenantId===job.binding.tenantId && target.database===job.binding.database && target.filestore===job.binding.filestore && target.registryRevision===job.binding.registryRevision+1))throw Error('founding_execution_route_unverified')
+}
 
 /** Quarantine this candidate once; it cannot occupy every future LIMIT batch.
  * No catch here: an unexpected DB/programming error reaches `reconcileOdooOnboardings`, which logs it with its stack. */
@@ -339,8 +405,9 @@ async function countRecheckFailure(pool:Pool,row:OnboardingCandidate,errorCode:Q
  * failed recheck (backoff, then quarantine as `readiness_recheck_errored`), a known integrity mismatch quarantines at once,
  * and a transient database error only backs the candidate off without counting. */
 export async function reconcileOdooOnboardings(pool:Pool,config:Config,adapter:SharedFencedAdapter,log:ReconcileLog){
-  const candidates=await pool.query(`SELECT o.request_id,o.control_tenant_id,o.job_id,o.job_digest,o.issuer,o.actor_uid,o.host,o.recheck_failures,j.payload FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
-    WHERE j.state='verified' AND o.stage IN ('queued','verifying','activating') AND (o.recheck_after IS NULL OR o.recheck_after<=clock_timestamp())
+  const candidates=await pool.query(`SELECT o.request_id,o.control_tenant_id,o.job_id,o.job_digest,o.issuer,o.actor_uid,o.host,o.recheck_failures,o.founding_sha256,o.stage,j.payload,
+    (EXISTS(SELECT 1 FROM billing_source_subscriptions s WHERE s.control_tenant_id=o.control_tenant_id) OR EXISTS(SELECT 1 FROM entitlement_state e WHERE e.control_tenant_id=o.control_tenant_id AND e.source='billing_source')) AS source_owned FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
+    WHERE j.state='verified' AND (o.stage IN ('queued','verifying','activating') OR (o.stage='active' AND EXISTS(SELECT 1 FROM billing_source_founding_executions execution WHERE execution.job_id=j.id AND execution.state='delivered'))) AND (o.recheck_after IS NULL OR o.recheck_after<=clock_timestamp())
     ORDER BY o.created_at LIMIT 10`)
   for(const row of candidates.rows){
     try{await reconcileCandidate(pool,config,adapter,row)}
@@ -348,7 +415,12 @@ export async function reconcileOdooOnboardings(pool:Pool,config:Config,adapter:S
       // One candidate's unexpected failure (stack included) must not stop the rest of the batch or the worker pass.
       log(`onboarding reconcile failed for ${row.request_id}`,error)
       try{
-        if(error instanceof OnboardingIntegrityError)await quarantineOnboarding(pool,row,error.code)
+        if(requiresFoundingExecution(row)){
+          const attempt=await readFoundingExecution(pool,row.job_id)
+          if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding})
+          await quarantineOnboarding(pool,row,error instanceof Error && error.message.startsWith('founding_execution_')?error.message as `founding_execution_${string}`:'founding_execution_activation_refused')
+        }
+        else if(error instanceof OnboardingIntegrityError)await quarantineOnboarding(pool,row,error.code)
         else if(isTransientDatabaseError(error))await holdBack(pool,row,row.recheck_failures)
         else await countRecheckFailure(pool,row,'readiness_recheck_errored')
       }catch(recordError){log(`onboarding reconcile could not record the failure for ${row.request_id}`,recordError)}
@@ -359,16 +431,36 @@ export async function reconcileOdooOnboardings(pool:Pool,config:Config,adapter:S
 async function reconcileCandidate(pool:Pool,config:Config,adapter:SharedFencedAdapter,row:OnboardingCandidate){
   const job=row.payload as SharedJob
   const actor=provisioningActor(config,row)
+  const sourceRequired=requiresFoundingExecution(row)
+  const source=adapter.foundingExecution?{foundingExecution:adapter.foundingExecution}:undefined
+  if(sourceRequired && !source)throw Error('founding_execution_unavailable')
+  const execution=sourceRequired?await readFoundingExecution(pool,row.job_id):undefined
+  const proof=execution?.grant?{binding:execution.binding,grant:execution.grant}:undefined
+  if(sourceRequired && (!proof || !execution || !['consumed','publishing','delivered'].includes(execution.state)
+    || proof.binding.job_id!==row.job_id || proof.binding.request_id!==row.request_id || proof.binding.control_tenant_id!==row.control_tenant_id
+    || proof.binding.payload_digest!==row.job_digest || proof.binding.host!==row.host || job.operation!=='provision' || proof.binding.founding_digest!==job.foundingSha256))throw Error('founding_execution_unconfirmed')
   const observed=sharedObservationSchema.parse(await adapter.observe(job))
   if(observed.state==='unknown'){
+    if(sourceRequired)throw Error('founding_execution_unverified')
     await countRecheckFailure(pool,row,'readiness_recheck_unreadable')
     return
   }
   if(observed.state!=='present' || !observed.verified || observed.payloadDigest!==row.job_digest || observed.businessKey!==businessKey(job) || (['tenantId','database','filestore','registryRevision'] as const).some(field=>observed.binding[field]!==job.binding[field])) {
+    if(sourceRequired)throw Error('founding_execution_unverified')
     await quarantineOnboarding(pool,row,'readiness_recheck_failed')
     return
   }
+  if(proof && row.stage==='active'){
+    if(execution!.state!=='delivered')throw Error('founding_execution_unconfirmed')
+    await withFoundingPublicationLock(pool,config.tenantRegistryPath!,async()=>{
+      await requirePublishedOnboarding(config.tenantRegistryPath!,row,job)
+      const acknowledged=await confirmFoundingExecution(pool,source!,proof)
+      await transaction(pool,client=>requireFoundingExecutionConfirmation(client,acknowledged))
+    })
+    return
+  }
   await transaction(pool,async client=>{
+    if(proof)await assertFoundingExecutionCurrent(client,proof,execution!.state==='delivered'?'deliver':'publish')
     await requireOnboardingAuthority(client,actor)
     await requireJobAuthority(client,row.control_tenant_id,actor)
     const verified=await client.query("SELECT 1 FROM shared_jobs WHERE id=$1 AND state='verified' AND payload_digest=$2 AND receipt->>'payloadDigest'=$2 FOR SHARE",[row.job_id,row.job_digest])
@@ -377,31 +469,60 @@ async function reconcileCandidate(pool:Pool,config:Config,adapter:SharedFencedAd
   })
   if(await lstat(`${config.tenantRegistryPath}.pending`).catch(()=>null))await recoverRegistry(pool,config.tenantRegistryPath!,actor,'Resume verified route publication')
   const binding=await pool.query('SELECT enabled,registry_revision::float8 AS revision FROM shared_registry_bindings WHERE control_tenant_id=$1',[row.control_tenant_id])
-  if(!binding.rows[0].enabled){
-    if(binding.rows[0].revision!==job.binding.registryRevision)throw new OnboardingIntegrityError('tenant_binding_mismatch')
-    const state=await pool.query('SELECT revision::float8 AS revision FROM shared_registry_state WHERE singleton=true')
-    await publishRegistryMutation(pool,config.tenantRegistryPath!,actor,{controlTenantId:row.control_tenant_id,expectedSnapshotRevision:state.rows[0].revision,target:{...job.binding,host:row.host,enabled:true,registryRevision:job.binding.registryRevision+1},reason:'Activate independently verified Odoo tenant'})
-  }else if(binding.rows[0].revision!==job.binding.registryRevision+1)throw new OnboardingIntegrityError('tenant_binding_mismatch')
+  let confirmation:FoundingExecutionPermit|undefined
   // Lock the current onboarding before deciding: a concurrent reconciler's
   // quarantine must never be overwritten by this candidate's stale readback.
   // External Odoo observation stays outside control-plane transactions.
-  await transaction(pool,async client=>{
-    const current=await client.query('SELECT stage,job_id,job_digest FROM shared_onboardings WHERE request_id=$1 FOR UPDATE',[row.request_id])
-    if(!current.rowCount || current.rows[0].stage!=='activating')return
-    if(current.rows[0].job_id!==row.job_id || current.rows[0].job_digest!==row.job_digest)throw new OnboardingIntegrityError('shared_activation_state_changed')
-    await requireOnboardingAuthority(client,actor)
-    await requireJobAuthority(client,row.control_tenant_id,actor)
-    const verified=await client.query(`SELECT j.id FROM shared_jobs j JOIN shared_registry_bindings b ON b.control_tenant_id=j.control_tenant_id
-      WHERE j.id=$1 AND j.control_tenant_id=$2 AND j.state='verified' AND j.payload_digest=$3
-      AND j.receipt->>'payloadDigest'=$3 AND j.receipt->>'status'='verified'
-      AND b.enabled=true AND b.tenant_id=$4 AND b.database_name=$5 AND b.filestore=$6 AND b.registry_revision=$7
-      FOR SHARE OF j,b`,[row.job_id,row.control_tenant_id,row.job_digest,job.binding.tenantId,job.binding.database,job.binding.filestore,job.binding.registryRevision+1])
-    if(!verified.rowCount)throw new OnboardingIntegrityError('shared_verification_lost')
-    // The last observation is behind this: the founding payload goes in the update that activates.
-    const activated=await client.query("UPDATE shared_onboardings SET stage='active',error_code=NULL,founding=NULL WHERE request_id=$1 AND stage='activating' AND job_id=$2 AND job_digest=$3 RETURNING request_id",[row.request_id,row.job_id,row.job_digest])
-    if(activated.rowCount!==1)throw new OnboardingIntegrityError('shared_activation_state_changed')
-    // A provisioned database starts active: the worker asserts the tenant's status again.
-    await forgetPushedStatus(client,row.control_tenant_id)
-    await client.query("UPDATE tenants SET status='active',policy_revision=1,desired_policy=$2,observed_policy=$2,health_checked_at=clock_timestamp() WHERE id=$1",[row.control_tenant_id,job.operation==='provision'?job.policy.features:null])
-  })
+  const finalize=async()=>{
+    const finalized=await transaction(pool,async client=>{
+      if(proof){
+        if(!confirmation)throw Error('founding_execution_unconfirmed')
+        await requireFoundingExecutionPublication(client,confirmation,true)
+      }
+      const current=await client.query('SELECT stage,job_id,job_digest FROM shared_onboardings WHERE request_id=$1 FOR UPDATE',[row.request_id])
+      if(!current.rowCount || current.rows[0].stage!=='activating')return false
+      if(current.rows[0].job_id!==row.job_id || current.rows[0].job_digest!==row.job_digest)throw new OnboardingIntegrityError('shared_activation_state_changed')
+      await requireOnboardingAuthority(client,actor)
+      await requireJobAuthority(client,row.control_tenant_id,actor)
+      if(proof){
+        await requirePublishedOnboarding(config.tenantRegistryPath!,row,job)
+      }
+      const verified=await client.query(`SELECT j.id FROM shared_jobs j JOIN shared_registry_bindings b ON b.control_tenant_id=j.control_tenant_id
+        WHERE j.id=$1 AND j.control_tenant_id=$2 AND j.state='verified' AND j.payload_digest=$3
+        AND j.receipt->>'payloadDigest'=$3 AND j.receipt->>'status'='verified'
+        AND b.enabled=true AND b.tenant_id=$4 AND b.database_name=$5 AND b.filestore=$6 AND b.registry_revision=$7
+        FOR SHARE OF j,b`,[row.job_id,row.control_tenant_id,row.job_digest,job.binding.tenantId,job.binding.database,job.binding.filestore,job.binding.registryRevision+1])
+      if(!verified.rowCount)throw new OnboardingIntegrityError('shared_verification_lost')
+      // The last observation is behind this: the founding payload goes in the update that activates.
+      const activated=await client.query("UPDATE shared_onboardings SET stage='active',error_code=NULL,founding=NULL WHERE request_id=$1 AND stage='activating' AND job_id=$2 AND job_digest=$3 RETURNING request_id",[row.request_id,row.job_id,row.job_digest])
+      if(activated.rowCount!==1)throw new OnboardingIntegrityError('shared_activation_state_changed')
+      // A provisioned database starts active: the worker asserts the tenant's status again.
+      await forgetPushedStatus(client,row.control_tenant_id)
+      await client.query("UPDATE tenants SET status='active',policy_revision=1,desired_policy=$2,observed_policy=$2,health_checked_at=clock_timestamp() WHERE id=$1",[row.control_tenant_id,job.operation==='provision'?job.policy.features:null])
+      return true
+    })
+    if(proof){
+      if(!finalized)throw Error('founding_execution_unconfirmed')
+      await requirePublishedOnboarding(config.tenantRegistryPath!,row,job)
+      const acknowledged=await confirmFoundingExecution(pool,source!,proof)
+      await transaction(pool,client=>requireFoundingExecutionConfirmation(client,acknowledged))
+    }
+  }
+  if(!binding.rows[0].enabled){
+    if(binding.rows[0].revision!==job.binding.registryRevision)throw new OnboardingIntegrityError('tenant_binding_mismatch')
+    const state=await pool.query('SELECT revision::float8 AS revision FROM shared_registry_state WHERE singleton=true')
+    const permit=proof?(execution!.state==='delivered'?await completeFoundingExecution(pool,source!,proof,`https://${row.host}`):await publishFoundingExecution(pool,source!,proof)):undefined
+    await publishRegistryMutation(pool,config.tenantRegistryPath!,actor,{controlTenantId:row.control_tenant_id,expectedSnapshotRevision:state.rows[0].revision,target:{...job.binding,host:row.host,enabled:true,registryRevision:job.binding.registryRevision+1},reason:'Activate independently verified Odoo tenant'},permit?{founding:{permit,confirm:async()=>{confirmation=await completeFoundingExecution(pool,source!,proof!,`https://${row.host}`);return confirmation},onPublished:finalize}}:{})
+    if(proof)return
+  }else if(binding.rows[0].revision!==job.binding.registryRevision+1)throw new OnboardingIntegrityError('tenant_binding_mismatch')
+  else if(proof){
+    if(execution!.state!=='delivered')throw Error('founding_execution_unconfirmed')
+    await withFoundingPublicationLock(pool,config.tenantRegistryPath!,async()=>{
+      await requirePublishedOnboarding(config.tenantRegistryPath!,row,job)
+      confirmation=await completeFoundingExecution(pool,source!,proof,`https://${row.host}`)
+      await finalize()
+    })
+    return
+  }
+  await finalize()
 }
