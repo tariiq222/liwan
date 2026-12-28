@@ -27,7 +27,8 @@ def _money_readable(project):
 
 
 def dump_baseline(baseline):
-    change = baseline.change_id
+    project = baseline.project_id
+    change = baseline.change_id if project._liwan_tool_enabled('governance') and baseline.env['liwan.entitlement.service']._liwan_feature_read('pmo.change_control') else None
     return {
         'id': baseline.id,
         'project_id': baseline.project_id.id,
@@ -35,7 +36,7 @@ def dump_baseline(baseline):
         'taken_by': ref(baseline.taken_by_id),
         'taken_at': iso(baseline.taken_at),
         'note': baseline.note or '',
-        'change': {'id': change.id, 'number': change.number, 'title': change.title} if change and baseline.project_id._liwan_tool_enabled('governance') else None,
+        'change': {'id': change.id, 'number': change.number, 'title': change.title} if change else None,
         'budget_total': baseline.budget_total if _money_readable(baseline.project_id) else None,
         'currency': dump_currency(baseline.currency_id) if baseline.project_id._liwan_tool_enabled('finance') else None,
         'planned_start': _date(baseline.planned_start),

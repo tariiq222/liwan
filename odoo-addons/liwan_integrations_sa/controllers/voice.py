@@ -107,7 +107,8 @@ class IntegrationVoiceController(http.Controller):
         if q:
             if len(q) > Q_MAX:
                 reject(f'q must be at most {Q_MAX} characters', 'q')
-            domain.append(('to', 'ilike', q))
+            # A bridge call stores the agent in `to` and the customer in `bridge_to`: a number finds either leg.
+            domain += ['|', ('to', 'ilike', q), ('bridge_to', 'ilike', q)]
         Call = request.env['liwan.integration.call']
         calls = Call.search(domain, order='id desc', limit=limit, offset=offset)
         return {'items': [dump_call(call) for call in calls], 'total': Call.search_count(domain)}

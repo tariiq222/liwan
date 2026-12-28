@@ -36,6 +36,7 @@ const UInput = Vue.defineComponent({
   emits: ['update:modelValue'],
   setup: (props, { attrs, slots, emit }) => () => Vue.h('div', { 'data-input-wrap': String(attrs['data-testid'] ?? '') }, [
     Vue.h('input', { ...attrs, type: props.type, value: props.modelValue, disabled: props.disabled, 'data-size': props.size, onInput: (event: { target: { value: string } }) => emit('update:modelValue', event.target.value) }),
+    slots.leading ? Vue.h('span', { 'data-slot': 'leading' }, slots.leading()) : null,
     slots.trailing ? Vue.h('span', { 'data-slot': 'trailing' }, slots.trailing()) : null,
   ]),
 })

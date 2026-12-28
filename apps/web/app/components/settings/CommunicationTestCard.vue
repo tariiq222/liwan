@@ -3,7 +3,7 @@ import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import CommunicationMessageStatus from '@/components/settings/CommunicationMessageStatus.vue'
 import { ApiError } from '@/composables/useApi'
 import { useIntegrationProviders } from '@/composables/useIntegrationProviders'
-import { useIntegrationSenders, useRetryMessage, useSendTestMessage, useTestMessage } from '@/composables/useIntegrationCommunications'
+import { useIntegrationMessageTemplates, useIntegrationSenderOptions, useRetryMessage, useSendTestMessage, useTestMessage } from '@/composables/useIntegrationCommunications'
 import { integrationErrorText, integrationServerMessage } from '@/utils/integrationLabels'
 import type { IntegrationMessageStateView, IntegrationMessagingTest } from '@liwan/contracts'
 import { messageIsFinal, parseTemplateVariables } from '@/utils/integrationMessaging'
@@ -19,7 +19,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const idBase = useId()
 
-const senders = useIntegrationSenders({ active: true, page: 1 }, () => props.canManage)
+const senders = useIntegrationSenderOptions({ active: true }, () => props.canManage)
 const providers = useIntegrationProviders(() => props.canManage)
 const loadError = computed(() => (senders.data.value === undefined ? senders.error.value : null) ?? (providers.data.value === undefined ? providers.error.value : null))
 const messagingSenders = computed(() => (senders.data.value?.items ?? []).filter(sender => sender.channel === 'sms' || sender.channel === 'whatsapp'))
@@ -37,6 +37,13 @@ const to = ref('')
 const mode = ref('text')
 const contentSid = ref('')
 const variables = ref('')
+const templates = useIntegrationMessageTemplates(() => selectedSender.value?.connection_id ?? null, () => props.canManage && canSendTemplates.value && mode.value === 'template')
+const templateItems = computed(() => (templates.data.value?.items ?? []).map(template => ({ value: template.sid, label: `${template.name} · ${template.language}` })))
+watch(() => selectedSender.value?.connection_id, (next, previous) => {
+  if (next === previous || previous === undefined) return
+  contentSid.value = ''
+  variables.value = ''
+})
 const fieldErrors = ref<Record<string, string>>({})
 const failure = ref('')
 watch(canSendTemplates, allowed => {
@@ -122,6 +129,10 @@ async function retryMessage() {
           <p v-if="!canSendTemplates || mode === 'text'" class="text-sm text-muted" data-testid="communication-test-text-hint">{{ t('integrations.communications.test.textHint') }}</p>
           <template v-else>
             <UFormField :label="t('integrations.communications.test.template')" :description="t('integrations.communications.test.templateHint')" name="content_sid" required :error="fieldErrors.content_sid">
+              <USelect v-if="templateItems.length" v-model="contentSid" :items="templateItems" class="w-full" :disabled="busy || templates.isFetching.value" data-testid="communication-test-template-choice" />
+              <UAlert v-if="templates.error.value" color="error" variant="subtle" :title="integrationErrorText(templates.error.value, t)">
+                <template #actions><UButton type="button" color="neutral" variant="outline" :label="t('app.retry')" :disabled="busy" @click="templates.refetch()" /></template>
+              </UAlert>
               <UInput :id="`${idBase}-content_sid`" v-model="contentSid" dir="ltr" autocomplete="off" class="w-full" :disabled="busy" data-testid="communication-test-template" />
             </UFormField>
             <UFormField :label="t('integrations.communications.test.variables')" :description="t('integrations.communications.test.variablesHint')" name="content_variables" :error="fieldErrors.content_variables">

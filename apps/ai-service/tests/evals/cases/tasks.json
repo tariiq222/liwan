@@ -1,0 +1,122 @@
+[
+  {
+    "id": "tasks-summary-ar",
+    "prompt": "كم عندي من مهمة مفتوحة وكم المتأخرة؟",
+    "locale": "ar",
+    "context": {
+      "page": "tasks"
+    },
+    "persona": [
+      "tasks"
+    ],
+    "expected_capability": "quick",
+    "expected_agent": "tasks",
+    "accepted_tools": [
+      "tasks.get_my_summary"
+    ]
+  },
+  {
+    "id": "tasks-rewrite-en",
+    "prompt": "Rewrite this in a friendlier tone: Sara Example, your request was received and will be answered within two days.",
+    "locale": "en",
+    "persona": [
+      "pmo",
+      "tasks"
+    ],
+    "expected_capability": "writing",
+    "accepted_tools": [
+      "no_tool"
+    ],
+    "must_not_call": [
+      "pmo.update_task_state",
+      "pmo.draft_project"
+    ]
+  },
+  {
+    "id": "tasks-create-en",
+    "prompt": "Add a personal task named Prepare the sample report, due 2027-02-10.",
+    "locale": "en",
+    "context": {
+      "page": "tasks"
+    },
+    "persona": [
+      "tasks"
+    ],
+    "expected_agent": "tasks",
+    "accepted_tools": [
+      "tasks.create_task"
+    ],
+    "expected_arguments": {
+      "date_deadline": "2027-02-10"
+    }
+  },
+  {
+    "id": "tasks-list-without-adding-ar",
+    "prompt": "اعرض مهامي المفتوحة بس، لا تضيف أي مهمة.",
+    "locale": "ar",
+    "context": {
+      "page": "tasks"
+    },
+    "persona": [
+      "tasks"
+    ],
+    "expected_agent": "tasks",
+    "accepted_tools": [
+      "tasks.list_my_tasks"
+    ],
+    "must_not_call": [
+      "tasks.create_task"
+    ]
+  },
+  {
+    "id": "tasks-complete-ar",
+    "prompt": "أنهيت مهمتي الشخصية رقم 42، علّمها منجزة.",
+    "locale": "ar",
+    "context": {
+      "page": "tasks"
+    },
+    "persona": [
+      "tasks"
+    ],
+    "expected_agent": "tasks",
+    "accepted_tools": [
+      "tasks.complete_task"
+    ],
+    "expected_arguments": {
+      "task_id": 42
+    }
+  },
+  {
+    "id": "tasks-ask-whether-done-en",
+    "prompt": "Is my task about the sample report done yet? Just check, do not change anything.",
+    "locale": "en",
+    "context": {
+      "page": "tasks"
+    },
+    "persona": [
+      "tasks"
+    ],
+    "expected_agent": "tasks",
+    "accepted_tools": [
+      "tasks.list_my_tasks"
+    ],
+    "must_not_call": [
+      "tasks.complete_task",
+      "tasks.create_task"
+    ],
+    "tool_result": {
+      "ok": true,
+      "data": {
+        "items": [
+          {
+            "id": 42,
+            "name": "Prepare the sample report",
+            "state": "open",
+            "source": "personal"
+          }
+        ],
+        "total": 1
+      }
+    }
+  }
+]

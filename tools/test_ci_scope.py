@@ -210,6 +210,14 @@ class PullRequestTest(unittest.TestCase):
                 self.assertIn('upgrade', stages)
                 self.assertFalse({'restore-drill', 'image'} & set(stages))
 
+    def test_a_pull_request_that_changes_the_outbound_scan_runs_the_ai_service_stage(self):
+        for path in ci_scope.AI_SERVICE_ADDON_INPUTS:
+            with self.subTest(path=path):
+                self.assertTrue((Path(__file__).resolve().parents[1] / path).is_file())
+                self.assertIn('ai-service', ci_scope.pull_request_stages([path], None))
+        other = ci_scope.pull_request_stages(['odoo-addons/liwan_platform/models/a.py'], None)
+        self.assertNotIn('ai-service', other)
+
     def test_other_addon_and_control_plane_files_do_not_pull_the_upgrade_stage_into_a_pull_request(self):
         for path in ('odoo-addons/liwan_hr/models/a.py', 'odoo-addons/liwan_hr/__manifest__.py',
                      'odoo-addons/liwan_hr/tests/test_migrations.py', 'apps/control-plane/src/schema_a.sql',

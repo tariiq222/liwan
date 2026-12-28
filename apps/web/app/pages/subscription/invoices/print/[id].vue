@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
+import { safeListReturnTo } from '@/composables/useRouteListFilters'
+import { INVOICES_LIST_PATH } from '@/utils/subscription'
 // A print-ready page: the browser saves it as a PDF (Arabic shaping and RTL come from the browser), and all data
 // comes through the same commercial proxy as the invoice page.
 const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities()
 const hydrated = useHydrated()
 const allowed = computed(() => can('billing.read'))
 const id = computed(() => String(route.params.id ?? ''))
-const backTo = computed(() => `/subscription/invoices/${encodeURIComponent(id.value)}`)
+const backTo = computed(() => ({ path: `/subscription/invoices/${encodeURIComponent(id.value)}`, query: { returnTo: safeListReturnTo(INVOICES_LIST_PATH, route.query.returnTo) } }))
 const { data, error, pending, refresh } = await useAsyncData(() => `subscription:invoice:${id.value}`, () => api.invoice(id.value), { immediate: allowed.value, watch: [id] })
 usePageHeader(() => data.value?.number ?? t('commercial.invoice.document.title'))
 useEscapeBack(() => backTo.value)

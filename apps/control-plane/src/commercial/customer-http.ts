@@ -4,7 +4,7 @@ import { claimServiceNonce, type SignedNonce } from '../service-nonces.js'
 import { isIP } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import { branchQuoteRequestSchema, quoteRequestSchema, acceptQuoteRequestSchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
+import { branchQuoteRequestSchema, customerInvoiceListQuerySchema, quoteRequestSchema, acceptQuoteRequestSchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
@@ -202,7 +202,13 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     const body=parseBody(input.raw,cancelOrderBodySchema)
     return {status:200,data:await cancelOrder(pool,{order_id:cancel[1]!,principal,reason:body.reason,adapter:runtime?.adapter ?? undefined})}
   }
-  if(m==='GET'&&path==='/invoices'){requireCapability(principal,'billing.read');return {status:200,data:await listInvoices(pool,{customer_id:customerId})}}
+  if(m==='GET'&&path==='/invoices'){
+    requireCapability(principal,'billing.read')
+    const query=customerInvoiceListQuerySchema.safeParse(Object.fromEntries(url.searchParams))
+    if(!query.success)throw new CommercialHttpError('invalid',422,String(query.error.issues[0]?.path[0]??'query'))
+    const {page,limit}=query.data
+    return {status:200,data:await listInvoices(pool,{customer_id:customerId,limit,offset:(page-1)*limit})}
+  }
   const invoice=/^\/invoices\/([^/]+)$/.exec(path)
   if(m==='GET'&&invoice){requireCapability(principal,'billing.read');if(!z.uuid().safeParse(invoice[1]).success)throw new CommercialHttpError('not_found',404);const data=await getCustomerInvoice(pool,invoice[1]!,{customer_id:customerId});if(!data)throw new CommercialHttpError('not_found',404);return {status:200,data}}
   // A customer's own bank-transfer instructions for one of its invoices; 409 while the vendor has no account set.

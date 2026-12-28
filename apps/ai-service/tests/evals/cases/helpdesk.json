@@ -1,0 +1,18 @@
+[
+  {
+    "id": "helpdesk-counts-ar",
+    "prompt": "كم تذكرة دعم مفتوحة ومتأخرة الآن؟",
+    "locale": "ar",
+    "context": {
+      "page": "helpdesk"
+    },
+    "persona": [
+      "helpdesk"
+    ],
+    "expected_capability": "quick",
+    "expected_agent": "helpdesk",
+    "accepted_tools": [
+      "helpdesk.get_ticket_counts"
+    ]
+  }
+]

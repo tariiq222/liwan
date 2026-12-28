@@ -4,6 +4,7 @@
 // adapter and cannot see API-side attempts/settlement. Local acceptance settles
 // synchronously through the API's shared adapter and normal webhook handler.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { SIMULATOR_PUBLISHABLE_KEY } from '@liwan/commercial-contracts'
 import {
   MIN_REFUND_MINOR, PAYMENT_SEARCH_MAX_CANDIDATES, PaymentError, toBytes,
   type AdapterHeaders, type ChargeTokenInput, type ChargeTokenOutcome, type CreateAttemptInput, type CreateAttemptResult, type CreateIntentInput,
@@ -51,7 +52,7 @@ export class SimulatorAdapter implements PaymentAdapter {
   readonly mode = 'simulator' as const
   readonly merchantAccount: string
   readonly webhookSecret: string
-  readonly publishableKey = 'pk_test_simulator'
+  readonly publishableKey = SIMULATOR_PUBLISHABLE_KEY
   private readonly registrationOpen: boolean
   private readonly outcomes = new Map<string, SimOutcome>()
   private readonly attempts = new Map<string, SimAttempt>()

@@ -324,39 +324,59 @@ class SaleOrder(models.Model):
             waiting = order._liwan_receipts().filtered(lambda tx, kept=kept: tx.liwan_invoice_cause and tx.liwan_invoice_cause not in kept)
             (waiting - order._liwan_due_receipts()).liwan_invoice_cause = False
 
-    def _liwan_credit_notes(self, amount):
-        """Draft credit notes for ``amount`` of what this cancelled order invoiced, newest invoice first.
+    def _liwan_asked(self, invoice, left):
+        """What ``invoice``, of which ``left`` is not credited, still asks of the customer: nothing if it also bills an order that is none of
+        these, or is in another currency than theirs, which a person credits. A payment of the invoice's own pay link names no order, and the ledger does not show one that is not
+        recorded yet or has no journal entry: it is taken off here."""
+        if invoice.invoice_line_ids.sale_line_ids.order_id - self or invoice.currency_id != self.currency_id:
+            return 0.0
+        unseen = invoice.transaction_ids.filtered(
+            lambda tx: not tx.sale_order_ids and tx._liwan_is_receipt() and (not tx.payment_id or tx._liwan_lacks_entry()),
+        )
+        return max(min(invoice.amount_residual, left) - sum(tx._liwan_net_amount() for tx in unseen), 0.0)
 
-        An invoice is reversed in full when the refund covers all of it, else by proportional lines.
+    def _liwan_credit_notes(self, amount, unpaid=None, refund=None):
+        """Draft credit notes of what this cancelled order invoiced, in the order they may be posted: the newest invoice first.
 
-        :raise OtherCurrency: when ``amount`` reaches an invoice in another currency than the order: a person credits that one.
+        ``unpaid`` is what nobody paid, ``{invoice: amount}``. ``amount`` is what is given back: it is credited of what that leaves, by notes
+        of its own, which are linked to ``refund``. The others give no money back and are linked to none.
+
+        :raise OtherCurrency: when either reaches an invoice in another currency than the order: a person credits that one.
         """
         self.ensure_one()
         drafts = self.env['account.move']
-        left = amount
         for invoice, credited, uncredited in self._liwan_uncredited():
             if invoice.currency_id.compare_amounts(uncredited, 0.0) <= 0:
+                continue
+            asked = (unpaid or {}).get(invoice, 0.0)
+            given_back = min(amount, self._liwan_converted(invoice, uncredited, self.currency_id) - asked)
+            if self.currency_id.compare_amounts(asked + given_back, 0.0) <= 0:
                 continue
             if invoice.currency_id != self.currency_id:
                 message = 'an invoice to credit is in another currency than its order'
                 raise OtherCurrency(message)
-            part = min(left, uncredited)
-            drafts |= invoice._liwan_reversal(part, credited)
-            left -= part
-            if self.currency_id.compare_amounts(left, 0.0) <= 0:
-                break
+            if self.currency_id.compare_amounts(asked, 0.0) > 0:
+                note = invoice._liwan_reversal(asked, credited)
+                note.ref = self.env._("Unpaid part of %s", invoice.name)
+                credited |= note
+                drafts |= note
+            if self.currency_id.compare_amounts(given_back, 0.0) > 0:
+                note = invoice._liwan_reversal(given_back, credited)
+                if refund:
+                    note.transaction_ids = refund
+                drafts |= note
+                amount -= given_back
         return drafts
 
     def _liwan_payment_recordable(self):
         """Whether stock can record a payment of this order: it cannot invoice it when invoicing on payment is on
-        and the company has no sales journal (finance not set up). No pay link is offered then, so the customer's
-        money never lands on an order whose payment fails to be recorded.
+        and the company has no sales journal of its own (finance not set up; a parent's journal never serves a branch). No pay
+        link is offered then, so the customer's money never lands on an order whose payment fails to be recorded.
         """
         self.ensure_one()
         if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return True
-        Journal = self.env['account.journal']
-        return bool(Journal.search_count([*Journal._check_company_domain(self.company_id), ('type', '=', 'sale')], limit=1))
+        return bool(self.env['account.journal'].search_count([('company_id', '=', self.company_id.id), ('type', '=', 'sale')], limit=1))
 
     @api.model
     def _liwan_cron_expire_unpaid(self):

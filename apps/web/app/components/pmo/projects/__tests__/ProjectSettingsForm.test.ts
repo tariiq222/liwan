@@ -16,12 +16,19 @@ function load() {
  let failure:unknown=null
  const mutate=vi.fn(async(input:any)=>{if(failure)throw failure;return {...props.project,...input.patch,name:input.patch.name ?? props.project.name,updated_at:'v3'}})
  const refetch=vi.fn(async()=>({data:props.project,isError:false}))
- const stage=()=>({mutate:vi.fn(),isPending:Vue.ref(false)})
+ const stages:any[]=[]
+ const stage=()=>{const mutation=vi.fn();stages.push(mutation);return{mutate:mutation,isPending:Vue.ref(false)}}
  const bindings={_defineComponent:Vue.defineComponent,ref:Vue.ref,computed:Vue.computed,watch:Vue.watch,useSettingsForm,ApiError,useI18n:()=>({t:(k:string)=>k}),useHydrated:()=>Vue.ref(true),useRoute:()=>({query:{},fullPath:'/projects/1/settings'}),useToast:()=>({add:vi.fn()}),useProject:()=>({refetch}),useUpdateProject:()=>({mutateAsync:mutate,isPending:Vue.ref(false)}),useAddStage:stage,useDeleteStage:stage,useReorderStages:stage,useUpdateStage:stage,...Object.fromEntries(['FollowerList','ProjectArchiveAction','ProjectToolsSettings','ProjectBasicsFields','ProjectGeneralForm','ProjectStatusSelect','StageListEditor'].map(name=>[name,{}]))}
  const component=new Function(...Object.keys(bindings),ts.transpileModule(script,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText)(...Object.values(bindings))
- const scope=Vue.effectScope();const state=scope.run(()=>component.setup(props,{expose:()=>{}}));return {state,props,mutate,refetch,setFailure:(value:unknown)=>{failure=value},stop:()=>scope.stop()}
+ const scope=Vue.effectScope();const state=scope.run(()=>component.setup(props,{expose:()=>{}}));return {state,props,mutate,refetch,stages,setFailure:(value:unknown)=>{failure=value},stop:()=>scope.stop()}
 }
 describe('core settings draft recovery',()=>{
+ it('blocks every stage mutation on an archived project',()=>{
+  const v=load();v.props.project.active=false
+  expect(v.state.stagesBusy.value).toBe(true)
+  v.state.onAddStage('Stage');v.state.onRenameStage(1,'Rename');v.state.onFoldStage(1,true);v.state.onReorderStages([1]);v.state.onDeleteStage(1)
+  expect(v.stages.every((mutation:any)=>mutation.mock.calls.length===0)).toBe(true);v.stop()
+ })
  it('preserves edits across a concurrent session and saves after explicit reload',async()=>{
   const v=load();v.state.basics.value.name='Local draft'
   v.props.project={...v.props.project,name:'Other session',updated_at:'v2'};await Vue.nextTick()

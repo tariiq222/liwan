@@ -85,6 +85,11 @@ file the tool does not scan).
 5. **Independence.** An application importing another application (R3), a condition on a
    customer name (R6), a feature that
    breaks `non_saas` (R8).
+6. **Design checks.** A feature change whose diff breaks one of the four
+   [design checks](AGENTS.md#design-checks-before-a-plan--owner-decision-2026-12-28), reported as
+   an architecture finding: a hardcoded tenant choice that should be a setting, a cross-application
+   link outside the bridge rules, a separable part added without its sub-feature gate, or
+   misplaced ownership.
 
 ## Jev review signal: suspended
 

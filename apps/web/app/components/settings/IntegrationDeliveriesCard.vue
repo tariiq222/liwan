@@ -14,6 +14,8 @@ import { integrationErrorText } from '@/utils/integrationLabels'
 const props = defineProps<{ canRedeliver: boolean; endpointId?: number }>()
 const { t, te } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canReadEndpoints = computed(() => can('integrations.read'))
 const idBase = useId()
 const toast = useToast()
 
@@ -40,7 +42,7 @@ const deliveries = useIntegrationDeliveries(filters)
 const rows = computed(() => deliveries.data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((deliveries.data.value?.total ?? 0) / DELIVERY_PAGE_SIZE)))
 // The endpoints name the rows and say which are active; a caller without integrations.read gets no names and the server decides a redeliver.
-const endpoints = useIntegrationEndpoints()
+const endpoints = useIntegrationEndpoints(canReadEndpoints)
 const endpointOf = (id: number) => endpoints.data.value?.items.find(item => item.id === id)
 const endpointItems = computed(() => [{ value: '', label: t('integrations.endpoints.deliveries.filters.all') }, ...(endpoints.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name }))])
 const statusItems = computed(() => [{ value: '', label: t('integrations.endpoints.deliveries.filters.all') }, ...(['delivered', 'failed'] as const).map(value => ({ value, label: t(`integrations.endpoints.deliveries.status.${value}`) }))])
@@ -82,7 +84,7 @@ const columns = computed<TableColumn<IntegrationDelivery>[]>(() => [
           <UInput v-model="eventText" type="search" dir="ltr" icon="i-lucide-search" :placeholder="t('integrations.endpoints.deliveries.search')" :aria-label="t('integrations.endpoints.deliveries.search')" :aria-describedby="eventTextPartial ? `${idBase}-partial` : undefined" data-testid="integration-deliveries-search" />
         </template>
         <SharedFilterChoice v-model="status" :label="t('integrations.endpoints.deliveries.filters.status')" :items="statusItems" />
-        <SharedFilterChoice v-if="endpointId === undefined" v-model="endpointFilter" :label="t('integrations.endpoints.deliveries.filters.endpoint')" :items="endpointItems" />
+        <SharedFilterChoice v-if="endpointId === undefined && canReadEndpoints" v-model="endpointFilter" :label="t('integrations.endpoints.deliveries.filters.endpoint')" :items="endpointItems" />
         <template #actions>
           <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="!hydrated || deliveries.isFetching.value" :loading="deliveries.isFetching.value" :label="t('integrations.endpoints.deliveries.refresh')" data-testid="integration-deliveries-refresh" @click="deliveries.refetch()" />
         </template>

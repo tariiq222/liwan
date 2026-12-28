@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
-import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as commercial from '../../../../utils/commercial'
 import * as invoiceDocument from '../../../../utils/invoiceDocument'
 
@@ -110,5 +110,20 @@ describe('InvoiceDocument', () => {
       expect(html.match(/data-testid="total"/g)).toHaveLength(1)
       expect(html).not.toMatch(/tax|vat|zatca|qr|ضريب|زكاة/i)
     }
+  })
+
+  it('keeps every printed cell under its heading when a users line with free seats follows a plan line', async () => {
+    const lines = [line, { ...line, key: 'users', kind: 'users', quantity: 3, free_quantity: 5 }]
+    const table = loadShared(resolve(import.meta.dirname, '../InvoiceLines.vue'), { messages: messages('ar') })
+    const html = await renderShared(component, { invoice: full({ lines }) }, {}, {
+      messages: messages('ar'),
+      stubs: { SharedInvoiceLines: table },
+      modules: { '../../../utils/commercial': commercial, '../../../utils/invoiceDocument': invoiceDocument },
+    })
+    const headings = html.match(/<th[\s>]/g)!.length
+    // Description, quantity, free, amount: no paid column, which would only repeat the quantity.
+    expect(headings).toBe(4)
+    const rows = html.match(/<tbody[\s\S]*<\/tbody>/)![0].split('</tr>').slice(0, -1)
+    expect(rows.map(row => row.match(/<td[\s>]/g)!.length)).toEqual([headings, headings])
   })
 })

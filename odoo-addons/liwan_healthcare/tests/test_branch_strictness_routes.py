@@ -1,7 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import new_test_user, tagged
 
-from .common import ROLES, STRICTNESS_PATHS, HealthcareBranchFixture
+from .common import (
+    ROLES,
+    STRICTNESS_DEFAULTS,
+    STRICTNESS_PATHS,
+    HealthcareBranchFixture,
+)
 from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
 
 MANAGER_ROLE = 'liwan_healthcare.role_healthcare_manager'
@@ -10,12 +15,6 @@ MANAGER_ROLE = 'liwan_healthcare.role_healthcare_manager'
 @tagged('post_install', '-at_install', 'liwan')
 class TestHealthcareBranchStrictnessRoutes(HealthcareBranchFixture, LiwanApiCase):
     """«Stricter than the general policy» over HTTP, one switch for the application and one for its clinical content."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        # No member of the branch, so switching a scope off gives this account nothing.
-        cls.manager = cls._member('hc_root_manager', cls.env.ref(MANAGER_ROLE), companies=cls.parent)
 
     def setUp(self):
         super().setUp()
@@ -34,17 +33,26 @@ class TestHealthcareBranchStrictnessRoutes(HealthcareBranchFixture, LiwanApiCase
                 self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), f'{method} {path}')
                 self.assertNotIn('enabled', response.json())
 
+    def test_a_company_that_never_chose_reads_the_defaults(self):
+        self._sign_in(self.manager)
+        for path, scope in STRICTNESS_PATHS.items():
+            with self.subTest(scope):
+                response = self.api('GET', path)
+                self.assertEqual((response.status_code, response.json()),
+                                 (200, {'scope': scope, 'enabled': STRICTNESS_DEFAULTS[scope]}))
+        self.assertFalse(self.env['liwan.access.branch.strict'].search([('scope', 'in', list(STRICTNESS_DEFAULTS))]))
+
     def test_the_manager_reads_and_switches_each_scope_alone(self):
         self._sign_in(self.manager)
         for path, scope in STRICTNESS_PATHS.items():
             with self.subTest(scope):
-                for enabled in (True, False):
+                for enabled in (True, False, STRICTNESS_DEFAULTS[scope]):
                     expected = {'scope': scope, 'enabled': enabled}
                     response = self.api('PATCH', path, json={'enabled': enabled})
                     self.assertEqual((response.status_code, response.json()), (200, expected))
                     response = self.api('GET', path)
                     self.assertEqual((response.status_code, response.json()), (200, expected))
-                    self.assertEqual(self._states(), {name: enabled and name == scope for name in STRICTNESS_PATHS.values()})
+                    self.assertEqual(self._states(), {**STRICTNESS_DEFAULTS, scope: enabled})
 
     def test_nobody_without_the_settings_capability_reads_or_switches(self):
         users = {key: self._member(f'{key}_route', self.env.ref(f'liwan_healthcare.role_{key}'))
@@ -59,7 +67,7 @@ class TestHealthcareBranchStrictnessRoutes(HealthcareBranchFixture, LiwanApiCase
             with self.subTest(label):
                 self._sign_in(user)
                 self._assert_all_refused()
-        self.assertEqual(self._states(), {'healthcare': False, 'healthcare_records': False})
+        self.assertEqual(self._states(), STRICTNESS_DEFAULTS)
 
     def test_a_branch_only_manager_reaches_neither_switch_of_the_parent(self):
         self._sign_in(self._member('hc_branch_manager', self.env.ref(MANAGER_ROLE), granted_in=self.branch))
@@ -72,7 +80,7 @@ class TestHealthcareBranchStrictnessRoutes(HealthcareBranchFixture, LiwanApiCase
                 with self.subTest(path=path, payload=payload):
                     response = self.api('PATCH', path, json=payload)
                     self.assertEqual((response.status_code, response.json().get('code')), (422, 'invalid'), response.text)
-        self.assertEqual(self._states(), {'healthcare': False, 'healthcare_records': False})
+        self.assertEqual(self._states(), STRICTNESS_DEFAULTS)
 
     def test_switching_off_never_gives_the_caller_a_capability_in_the_branch(self):
         """The clinician would inherit both roles in the branch again, so the self-grant policy refuses, as for HR."""
