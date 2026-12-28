@@ -25,9 +25,12 @@ const sourcePaths = useRecordListPaths(['/subscriptions'])
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
+const isRecord = computed(() => route.path.replace(/\/+$/, '') === `/subscriptions/${route.params.id}`)
+const editTo = computed(() => ({ path: `/subscriptions/${id.value}/edit`, query: { returnTo: route.fullPath } }))
+const canEditFounding = computed(() => can('subscriptions.manage') && subscription.value && subscription.value.status !== 'ended' && subscription.value.delivery_state !== 'delivered')
 const id = computed(() => Number(route.params.id))
 const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
-const query = useSubscription(computed(() => validId.value ? id.value : null))
+const query = useSubscription(computed(() => validId.value && isRecord.value ? id.value : null))
 const subscription = computed(() => query.data.value)
 // Invalid ids have no record to load and use the same not-found state as an unknown positive id.
 const pageError = computed(() => query.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
@@ -65,7 +68,9 @@ const headerTags = computed<PageHeaderTag[]>(() => {
 </script>
 
 <template>
+  <NuxtPage v-if="!isRecord" />
   <SharedRecordPage
+    v-else
     :keep-content="!!subscription"
     :title="subscription?.reference || t('subscriptions.recordTitle')"
     :tags="headerTags"
@@ -75,6 +80,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     @retry="query.refetch"
   >
     <template v-if="subscription" #actions>
+      <UButton v-if="canEditFounding" :to="editTo" color="neutral" variant="outline" icon="i-lucide-pencil" :label="t('subscriptions.foundingEdit.title')" data-testid="subscriptions-edit-founding" />
       <UButton
         v-if="primary"
         color="primary"

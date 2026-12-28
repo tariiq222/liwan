@@ -61,6 +61,7 @@ describe('the platform API and the break-glass CLI cannot start a deletion, rest
     expect(PLATFORM_ROUTES.map(route => route.name).filter(name => !reads.has(name)).sort()).toEqual([
       'workspaces.deletion.withdraw', 'operations.recover', 'operations.abandon', 'workspaces.suspend', 'workspaces.resume', 'workspaces.operations_switch.set', 'workspaces.backup.start',
       'workspaces.admin_login.change', 'workspaces.invitation.resend',
+      'demos.extend', 'demos.drop',
       'ai_provider.save', 'ai_provider.models', 'ai_provider.test', 'ai_provider.redeliver',
     ].sort())
   })

@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { exactEmailKey } from '../crypto.js'
-import { pendingReferenceAllowed } from '../transitions.js'
+import { clearVisitor, lockAllocation, pendingReferenceAllowed } from '../transitions.js'
 import {
-  acceptedRequest, claimOf, endDemo, handoffRows, holdAllocation, KEYS, lockWaiters, openDemoDatabase, queuedReferences, resetDemo, sessionRow, startDemo, storeCode, url, verifyCode,
+  acceptedRequest, claimOf, endDemo, handoffRows, holdAllocation, lockWaiters, openDemoDatabase, queuedReferences, resetDemo, sessionRow, startDemo, storeCode, url, verifyCode,
 } from './support-engine.js'
 
 describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
@@ -13,7 +12,7 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
   const count = async (table: string) => (await pool.query<{ rows: number }>(`SELECT count(*)::int AS rows FROM ${table}`)).rows[0]!.rows
-  const codeLeft = async (email: string) => (await pool.query('SELECT 1 FROM demo_codes WHERE exact_email_key=$1', [exactEmailKey(KEYS, email)])).rowCount === 1
+  const codeLeft = async (email: string) => (await pool.query('SELECT 1 FROM demo_codes c JOIN demo_requests r ON r.id=c.request_id WHERE lower(r.email)=lower($1)', [email])).rowCount === 1
 
   it('gives a right code one demo with a slot, a claim and an entry link', async () => {
     const demo = await startDemo(pool)
@@ -48,7 +47,7 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     await pool.query(change)
     expect(await verifyCode(pool, request)).toEqual({ outcome: 'invalid_code' })
     expect(await count('demo_sessions')).toBe(0)
-    expect(await codeLeft(request.email)).toBe(true)
+    expect((await pool.query('SELECT 1 FROM demo_codes WHERE request_id=$1', [request.requestId])).rowCount).toBe(1)
   })
 
   it('answers busy at the limit, reports it on the lead and makes no claim; a demo that is being dropped still holds its slot', async () => {
@@ -92,7 +91,7 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     const request = await acceptedRequest(pool, 'visitor@mail.example.test')
     await storeCode(pool, 'visitor+other@mail.example.test')
     expect(await verifyCode(pool, request)).toEqual({ outcome: 'invalid_code' })
-    expect(await codeLeft('visitor+other@mail.example.test')).toBe(true)
+    expect(await codeLeft('visitor+other@mail.example.test')).toBe(false)
   })
 
   it('makes no second demo from a form whose demo is still being dropped, and leaves the code for a new form', async () => {
@@ -103,7 +102,10 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     expect(await verifyCode(pool, demo, { settings: { maxConcurrent: 1 } })).toEqual({ outcome: 'invalid_code' })
     expect(await queuedReferences(pool, demo.requestId)).toEqual([])
     expect([await count('demo_sessions'), await codeLeft(demo.email)]).toEqual([1, true])
-    expect(await verifyCode(pool, await acceptedRequest(pool, demo.email))).toMatchObject({ outcome: 'preparing' })
+    const newRequest = await acceptedRequest(pool, demo.email)
+    expect(await verifyCode(pool, newRequest)).toEqual({ outcome: 'invalid_code' })
+    await storeCode(pool, demo.email)
+    expect(await verifyCode(pool, newRequest)).toMatchObject({ outcome: 'preparing' })
   })
 
   it('answers cooldown after the demo ended, until the cooldown is over or was lifted', async () => {
@@ -148,6 +150,22 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     expect([await pendingReferenceAllowed(pool, newest.requestId), await pendingReferenceAllowed(pool, older.requestId)]).toEqual([true, false])
   })
 
+  it('serializes allocation behind visitor purge without taking the proof lock first', async () => {
+    const request = await acceptedRequest(pool)
+    await storeCode(pool, request.email)
+    const cleaner = await pool.connect()
+    await cleaner.query('BEGIN')
+    let verifying: Promise<unknown> | undefined
+    try {
+      await lockAllocation(cleaner)
+      verifying = verifyCode(pool, request).catch(error => ({ outcome: 'error', code: error.code }))
+      await lockWaiters(pool, 1)
+      await clearVisitor(cleaner, [request.requestId])
+      await cleaner.query('COMMIT')
+      expect(await verifying).toEqual({ outcome: 'invalid_code' })
+    } finally { await cleaner.query('ROLLBACK'); cleaner.release(); await verifying }
+  })
+
   describe('races on separate connections', () => {
     const ROUNDS = 8
 
@@ -165,11 +183,11 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     it('a second code verified while the first still waits for the lock re-enters the same demo', async () => {
       const first = await acceptedRequest(pool)
       const second = await acceptedRequest(pool, first.email)
-      await storeCode(pool, first.email, '111111')
+      await storeCode(pool, first.email, '111111', first.requestId)
       const releaseAllocation = await holdAllocation(pool)
       const waiting = verifyCode(pool, first, { code: '111111' })
       await lockWaiters(pool, 1)
-      const following = storeCode(pool, first.email, '222222').then(() => verifyCode(pool, second, { code: '222222' }))
+      const following = storeCode(pool, first.email, '222222', second.requestId).then(() => verifyCode(pool, second, { code: '222222' }))
       await lockWaiters(pool, 2)
       await releaseAllocation()
       const [one, two] = await Promise.all([waiting, following])
