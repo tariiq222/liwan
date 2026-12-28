@@ -81,6 +81,7 @@
       "paid": "Paid",
       "canceled": "Canceled",
       "rejected": "Rejected"
-    }
+    },
+    "documentNewTab": "Open {name} (opens in a new tab)"
   }
 }

@@ -30,13 +30,25 @@ export function chronologicalPage(sources: readonly JourneySource[], page: numbe
   return { items: events.slice(offset, offset + size), total: events.length, complete: !incomplete.length }
 }
 
-/** Bounded reads never claim a complete source when the server stalls or the limit is reached. */
+/** Only stable, disjoint offset pages can prove completeness. An inconsistent page is never admitted. */
 export async function readJourneyPages<T>(read: (offset: number) => Promise<{ items: T[]; total: number }>, maxPages = 100) {
   const items: T[] = []
+  const ids = new Set<unknown>()
+  let expectedTotal: number | undefined
   for (let page = 0; page < maxPages; page++) {
     const result = await read(items.length)
+    if (!Number.isSafeInteger(result.total) || result.total < 0 || (expectedTotal !== undefined && expectedTotal !== result.total)) return { items, complete: false }
+    expectedTotal = result.total
+    const pageIds = new Set<unknown>()
+    for (const item of result.items) {
+      const id = (item as { id?: unknown } | null)?.id
+      if ((typeof id !== 'number' && typeof id !== 'string') || ids.has(id) || pageIds.has(id)) return { items, complete: false }
+      pageIds.add(id)
+    }
+    if (items.length + result.items.length > expectedTotal) return { items, complete: false }
+    for (const id of pageIds) ids.add(id)
     items.push(...result.items)
-    if (items.length >= result.total) return { items, complete: true }
+    if (items.length === expectedTotal) return { items, complete: true }
     if (!result.items.length) break
   }
   return { items, complete: false }

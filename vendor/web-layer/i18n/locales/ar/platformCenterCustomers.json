@@ -81,6 +81,7 @@
       "paid": "مدفوعة",
       "canceled": "ملغاة",
       "rejected": "مرفوضة"
-    }
+    },
+    "documentNewTab": "فتح {name} (يفتح في تبويب جديد)"
   }
 }

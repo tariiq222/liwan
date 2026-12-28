@@ -9,7 +9,6 @@ import { profileReadPages, type ProfileSource } from './profileData'
 const props = defineProps<{ customerId: number }>()
 const emit = defineEmits<{ invoices: [source: ProfileSource<FinanceInvoice> | null] }>()
 const { t, locale } = useI18n()
-const route = useRoute()
 const { can } = useAccess()
 const { $api } = useApi()
 const invoicesAllowed = computed(() => can('finance.invoices.read'))
@@ -32,8 +31,9 @@ const invoicePages = computed(() => Math.max(1, Math.ceil(invoiceRows.value.leng
 const paymentPages = computed(() => Math.max(1, Math.ceil(paymentRows.value.length / size)))
 watch(invoicePages, value => { invoicePage.value = Math.min(invoicePage.value, value) })
 watch(paymentPages, value => { paymentPage.value = Math.min(paymentPage.value, value) })
-const invoiceTo = (row: FinanceInvoice) => ({ path: `/finance/sales/invoices/${row.id}`, query: { returnTo: route.fullPath } })
-const paymentTo = (row: FinancePayment) => ({ path: `/finance/payments/${row.id}`, query: { returnTo: route.fullPath } })
+const invoiceTo = (row: FinanceInvoice) => `/finance/sales/invoices/${row.id}`
+const paymentTo = (row: FinancePayment) => `/finance/payments/${row.id}`
+const documentLabel = (name: string | null) => t('platformCenterCustomers.documentNewTab', { name: name ?? t('platformCenterCustomers.draft') })
 const invoiceColumns = computed<TableColumn<FinanceInvoice>[]>(() => [
   { accessorKey: 'name', header: t('platformCenterCustomers.number'), meta: { title: true } },
   { accessorKey: 'invoice_date', header: t('platformCenterCustomers.date') },
@@ -54,31 +54,27 @@ const money = (amount: number, currency: string) => formatCurrency(amount, curre
   <SharedRecordSection v-if="invoicesAllowed || paymentsAllowed" :title="t('platformCenterCustomers.finance')">
     <div class="space-y-4">
       <SharedRecordSection v-if="invoicesAllowed" variant="list" :title="t('platformCenterCustomers.invoices')">
-        <template v-if="invoicesAllowed">
-          <UAlert v-if="invoices.data.value && !invoices.data.value.complete" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" />
-          <SharedDataTable bare :rows="invoiceRows.slice((invoicePage - 1) * size, invoicePage * size)" :columns="invoiceColumns" row-key="id" :row-to="invoiceTo" :loading="invoices.isPending.value" :error="invoices.error.value" :caption="t('platformCenterCustomers.invoices')" :empty-text="t('platformCenterCustomers.noInvoices')" @retry="invoices.refetch()">
-            <template #name-cell="{ row }"><bdi>{{ row.original.name ?? t('platformCenterCustomers.draft') }}</bdi></template>
-            <template #invoice_date-cell="{ row }">{{ formatLiwanDate(row.original.invoice_date) }}</template>
-            <template #amount_total-cell="{ row }">{{ money(row.original.amount_total, row.original.currency) }}</template>
-            <template #amount_residual-cell="{ row }">{{ money(row.original.amount_residual, row.original.currency) }}</template>
-            <template #payment_state-cell="{ row }">{{ t(`platformCenterCustomers.invoiceStates.${row.original.payment_state}`) }}</template>
-            <template #mobile-row="{ row }"><NuxtLink :to="invoiceTo(row)" class="font-semibold text-highlighted hover:underline">{{ row.name ?? t('platformCenterCustomers.draft') }}</NuxtLink><div class="mt-2 flex flex-wrap justify-between gap-2 text-sm"><span>{{ formatLiwanDate(row.invoice_date) }}</span><span>{{ money(row.amount_total, row.currency) }}</span><span>{{ t(`platformCenterCustomers.invoiceStates.${row.payment_state}`) }}</span></div><div class="mt-1 text-sm text-muted">{{ t('platformCenterCustomers.remaining') }}: {{ money(row.amount_residual, row.currency) }}</div></template>
-            <template v-if="invoiceRows.length" #footer><SharedListFooter :count-label="t('platformCenterCustomers.loaded', { count: invoiceRows.length }, invoiceRows.length)" :page="invoicePage" :pages="invoicePages" @update:page="invoicePage = $event" /></template>
-          </SharedDataTable>
-        </template>
+        <UAlert v-if="invoices.data.value && !invoices.data.value.complete" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" />
+        <SharedDataTable bare :rows="invoiceRows.slice((invoicePage - 1) * size, invoicePage * size)" :columns="invoiceColumns" row-key="id" :loading="invoices.isPending.value" :error="invoices.error.value" :caption="t('platformCenterCustomers.invoices')" :empty-text="t('platformCenterCustomers.noInvoices')" @retry="invoices.refetch()">
+          <template #name-cell="{ row }"><NuxtLink :to="invoiceTo(row.original)" target="_blank" rel="noopener noreferrer" :aria-label="documentLabel(row.original.name)" class="font-semibold text-highlighted hover:underline"><bdi>{{ row.original.name ?? t('platformCenterCustomers.draft') }}</bdi></NuxtLink></template>
+          <template #invoice_date-cell="{ row }">{{ formatLiwanDate(row.original.invoice_date) }}</template>
+          <template #amount_total-cell="{ row }">{{ money(row.original.amount_total, row.original.currency) }}</template>
+          <template #amount_residual-cell="{ row }">{{ money(row.original.amount_residual, row.original.currency) }}</template>
+          <template #payment_state-cell="{ row }">{{ t(`platformCenterCustomers.invoiceStates.${row.original.payment_state}`) }}</template>
+          <template #mobile-row="{ row }"><NuxtLink :to="invoiceTo(row)" target="_blank" rel="noopener noreferrer" :aria-label="documentLabel(row.name)" class="font-semibold text-highlighted hover:underline">{{ row.name ?? t('platformCenterCustomers.draft') }}</NuxtLink><div class="mt-2 flex flex-wrap justify-between gap-2 text-sm"><span>{{ formatLiwanDate(row.invoice_date) }}</span><span>{{ money(row.amount_total, row.currency) }}</span><span>{{ t(`platformCenterCustomers.invoiceStates.${row.payment_state}`) }}</span></div><div class="mt-1 text-sm text-muted">{{ t('platformCenterCustomers.remaining') }}: {{ money(row.amount_residual, row.currency) }}</div></template>
+          <template v-if="invoiceRows.length" #footer><SharedListFooter :count-label="t('platformCenterCustomers.loaded', { count: invoiceRows.length }, invoiceRows.length)" :page="invoicePage" :pages="invoicePages" @update:page="invoicePage = $event" /></template>
+        </SharedDataTable>
       </SharedRecordSection>
       <SharedRecordSection v-if="paymentsAllowed" variant="list" :title="t('platformCenterCustomers.payments')">
-        <template v-if="paymentsAllowed">
-          <UAlert v-if="payments.data.value && !payments.data.value.complete" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" />
-          <SharedDataTable bare :rows="paymentRows.slice((paymentPage - 1) * size, paymentPage * size)" :columns="paymentColumns" row-key="id" :row-to="paymentTo" :loading="payments.isPending.value" :error="payments.error.value" :caption="t('platformCenterCustomers.payments')" :empty-text="t('platformCenterCustomers.noPayments')" @retry="payments.refetch()">
-            <template #name-cell="{ row }"><bdi>{{ row.original.name ?? t('platformCenterCustomers.draft') }}</bdi></template>
-            <template #date-cell="{ row }">{{ formatLiwanDate(row.original.date) }}</template>
-            <template #amount-cell="{ row }">{{ money(row.original.amount, row.original.currency) }}</template>
-            <template #state-cell="{ row }">{{ t(`platformCenterCustomers.paymentStates.${row.original.state}`) }}</template>
-            <template #mobile-row="{ row }"><NuxtLink :to="paymentTo(row)" class="font-semibold text-highlighted hover:underline">{{ row.name ?? t('platformCenterCustomers.draft') }}</NuxtLink><div class="mt-2 flex flex-wrap justify-between gap-2 text-sm"><span>{{ formatLiwanDate(row.date) }}</span><span>{{ money(row.amount, row.currency) }}</span><span>{{ t(`platformCenterCustomers.paymentStates.${row.state}`) }}</span></div></template>
-            <template v-if="paymentRows.length" #footer><SharedListFooter :count-label="t('platformCenterCustomers.loaded', { count: paymentRows.length }, paymentRows.length)" :page="paymentPage" :pages="paymentPages" @update:page="paymentPage = $event" /></template>
-          </SharedDataTable>
-        </template>
+        <UAlert v-if="payments.data.value && !payments.data.value.complete" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" />
+        <SharedDataTable bare :rows="paymentRows.slice((paymentPage - 1) * size, paymentPage * size)" :columns="paymentColumns" row-key="id" :loading="payments.isPending.value" :error="payments.error.value" :caption="t('platformCenterCustomers.payments')" :empty-text="t('platformCenterCustomers.noPayments')" @retry="payments.refetch()">
+          <template #name-cell="{ row }"><NuxtLink :to="paymentTo(row.original)" target="_blank" rel="noopener noreferrer" :aria-label="documentLabel(row.original.name)" class="font-semibold text-highlighted hover:underline"><bdi>{{ row.original.name ?? t('platformCenterCustomers.draft') }}</bdi></NuxtLink></template>
+          <template #date-cell="{ row }">{{ formatLiwanDate(row.original.date) }}</template>
+          <template #amount-cell="{ row }">{{ money(row.original.amount, row.original.currency) }}</template>
+          <template #state-cell="{ row }">{{ t(`platformCenterCustomers.paymentStates.${row.original.state}`) }}</template>
+          <template #mobile-row="{ row }"><NuxtLink :to="paymentTo(row)" target="_blank" rel="noopener noreferrer" :aria-label="documentLabel(row.name)" class="font-semibold text-highlighted hover:underline">{{ row.name ?? t('platformCenterCustomers.draft') }}</NuxtLink><div class="mt-2 flex flex-wrap justify-between gap-2 text-sm"><span>{{ formatLiwanDate(row.date) }}</span><span>{{ money(row.amount, row.currency) }}</span><span>{{ t(`platformCenterCustomers.paymentStates.${row.state}`) }}</span></div></template>
+          <template v-if="paymentRows.length" #footer><SharedListFooter :count-label="t('platformCenterCustomers.loaded', { count: paymentRows.length }, paymentRows.length)" :page="paymentPage" :pages="paymentPages" @update:page="paymentPage = $event" /></template>
+        </SharedDataTable>
       </SharedRecordSection>
     </div>
   </SharedRecordSection>

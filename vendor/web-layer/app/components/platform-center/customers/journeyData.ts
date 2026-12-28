@@ -4,7 +4,7 @@ import * as contracts from '@liwan/contracts'
 import { SubscriptionLogListSchema, CrmOpportunityListSchema, type Customer, type Subscription } from '@liwan/contracts'
 import { customerJourneyOwner } from './customerJourney'
 import type { ZodType } from 'zod'
-import { journeyContractSupport, journeySubscriptionIds } from './journeyAccess'
+import { createJourneyCollector, journeyContractSupport, journeySnapshotCurrent, journeySubscriptionIds } from './journeyAccess'
 import { readJourneyPages, type JourneyEvent, type JourneyPerson, type JourneySource } from './customerTimeline'
 
 const PAGE_SIZE = 100
@@ -55,6 +55,7 @@ export function useJourneyData(customer: MaybeRefOrGetter<Customer>, subscriptio
   const key = computed(() => ['platform-customer-journey', toValue(customer).id, customerJourneyOwner(toValue(customer))?.id, ids.value, access.value, toValue(subscriptions).filter(row => row.customer.id === toValue(customer).id).map(row => [row.id, row.revision])])
   const query = useQuery({
     queryKey: key,
+    retry: false,
     enabled: computed(() => access.value.customer),
     queryFn: async ({ signal }): Promise<JourneySnapshot> => {
       const customerId = toValue(customer).id
@@ -66,12 +67,7 @@ export function useJourneyData(customer: MaybeRefOrGetter<Customer>, subscriptio
         const parsed = record(page)
         return { items: parsed.items as unknown[], total: parsed.total as number }
       }
-      const collect = async (name: string, action: () => Promise<void>) => {
-        try { await action() } catch (error) {
-          if (signal.aborted) throw error
-          snapshot.failures.push(name)
-        }
-      }
+      const collect = createJourneyCollector(snapshot, signal)
       if (!support.customer && allowed.customer) snapshot.unavailable.push('customer')
       if (!support.crm && allowed.crm) snapshot.unavailable.push('crm')
       await Promise.all([
@@ -115,6 +111,6 @@ export function useJourneyData(customer: MaybeRefOrGetter<Customer>, subscriptio
     },
   })
   // Access revocation and navigation immediately remove cached data from the view, including an in-flight old answer.
-  const snapshot = computed(() => access.value.customer && query.data.value?.customerId === toValue(customer).id && query.data.value.accessKey === JSON.stringify(access.value) ? query.data.value : undefined)
+  const snapshot = computed(() => access.value.customer ? journeySnapshotCurrent(query.data.value, toValue(customer).id, JSON.stringify(access.value), query.error.value) : undefined)
   return { ...query, snapshot, access }
 }
