@@ -16,7 +16,7 @@ const RELEASE_FEATURES = {
   'tasks.enabled': true, 'chat.enabled': true, 'meetings.enabled': true, 'ai.enabled': true, 'ai.knowledge': true,
   'ai.messages.monthly': 500, 'ai.tool_calls.per_run': 8, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100,
   'ai.output_tokens.per_run': 2000, 'ai.balance.granted': 0, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0,
-  'payments.enabled': true, 'integrations.enabled': true,
+  'payments.enabled': true, 'payments.buy_links': true, 'integrations.enabled': true,
   'pmo.enabled': true, 'pmo.change_control': true, 'pmo.baselines': true, 'pmo.evm': true, 'projects.max_projects': 1,
   'hr.enabled': true, 'hr.leave': true, 'hr.recruitment': true, 'hr.shifts': true, 'hr.onboarding': true, 'hr.offboarding': true,
   'hr.assets': true, 'hr.warnings': true, 'hr.insurance': true, 'hr.payroll': true, 'hr.expenses': true, 'hr.custody': true,
