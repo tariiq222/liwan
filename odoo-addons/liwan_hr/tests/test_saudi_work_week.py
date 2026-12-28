@@ -39,10 +39,10 @@ class TestSaudiWorkWeek(LiwanHrCase):
         self.authenticate('hr_week_mgr', 'hr_week_mgr_pass_123')
 
     def _settings(self):
-        return self.api('GET', '/api/v1/hr/shifts/settings').json()
+        return self.api('GET', '/api/v1/hr/work-schedule').json()
 
     def _patch(self, **payload):
-        return self.api('PATCH', '/api/v1/hr/shifts/settings', {'day_reference': 'company', **payload})
+        return self.api('PUT', '/api/v1/hr/work-schedule/default', payload)
 
     def _calendar(self, company, days, name='Custom week'):
         return self.env['resource.calendar'].create({
@@ -130,8 +130,9 @@ class TestSaudiWorkWeek(LiwanHrCase):
     def test_settings_expose_the_company_default_schedule(self):
         self._as_manager()
         body = self._settings()
-        self.assertEqual(body['default_schedule'], {'id': self.saudi.resource_calendar_id.id, 'name': 'دوام الأحد إلى الخميس'})
-        self.assertEqual(body['company_timezone'], 'Asia/Riyadh')
+        self.assertEqual(body['default_schedule']['id'], self.saudi.resource_calendar_id.id)
+        self.assertEqual(body['default_schedule']['name'], 'دوام الأحد إلى الخميس')
+        self.assertEqual(body['default_schedule']['tz'], 'Asia/Riyadh')
 
     def test_manager_changes_the_default_and_a_seven_day_week_counts_friday(self):
         self._as_manager()
@@ -139,10 +140,10 @@ class TestSaudiWorkWeek(LiwanHrCase):
         friday = (datetime(2026, 11, 6), datetime(2026, 11, 6, 23, 59, 59))
         self.assertEqual(friday_employee._get_work_days_data_batch(*friday, compute_leaves=False)[friday_employee.id]['days'], 0)
         every_day = self._calendar(self.saudi, '0123456', 'Every day')
-        saved = self._patch(default_schedule_id=every_day.id, revision=0)
+        saved = self._patch(default_schedule_id=every_day.id)
         self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(saved.json()['default_schedule'], {'id': every_day.id, 'name': 'Every day'})
-        self.assertEqual(saved.json()['revision'], 1)
+        self.assertEqual(saved.json()['default_schedule']['id'], every_day.id)
+        self.assertEqual(saved.json()['default_schedule']['name'], 'Every day')
         self.assertEqual(self.saudi.resource_calendar_id, every_day)
         new_employee = self._employee(self.saudi, 'Friday After')
         self.assertEqual(new_employee._get_work_days_data_batch(*friday, compute_leaves=False)[new_employee.id]['days'], 1)
@@ -152,7 +153,7 @@ class TestSaudiWorkWeek(LiwanHrCase):
     def test_patch_without_a_schedule_leaves_the_default_unchanged(self):
         self._as_manager()
         before = self.saudi.resource_calendar_id
-        self.assertEqual(self._patch(revision=0).status_code, 200)
+        self.assertEqual(self.api('PATCH', '/api/v1/hr/shifts/settings', {'day_reference': 'company', 'revision': 0}).status_code, 200)
         self.assertEqual(self.saudi.resource_calendar_id, before)
 
     def test_foreign_archived_and_generated_schedules_are_refused(self):
@@ -163,18 +164,18 @@ class TestSaudiWorkWeek(LiwanHrCase):
         generated = self._calendar(self.saudi, '0123', 'Generated')
         generated.auto_generate = True
         for calendar in (self._calendar(self.abroad, '0123', 'Foreign'), archived, generated):
-            response = self._patch(default_schedule_id=calendar.id, revision=0)
+            response = self._patch(default_schedule_id=calendar.id)
             self.assertEqual((response.status_code, response.json()['field']), (422, 'default_schedule_id'), response.text)
-        self.assertEqual(self._patch(default_schedule_id=0, revision=0).status_code, 422)
+        self.assertEqual(self._patch(default_schedule_id=0).status_code, 422)
         self.assertEqual(self.saudi.resource_calendar_id, before)
         self.assertFalse(self.env['liwan.hr.shift.settings'].search([('company_id', '=', self.saudi.id)]))
 
-    def test_stale_revision_conflicts_and_keeps_the_default(self):
+    def test_editing_the_old_default_conflicts_and_keeps_the_new_default(self):
         self._as_manager()
         before = self.saudi.resource_calendar_id
         other = self._calendar(self.saudi, '0123456', 'Other week')
-        self.assertEqual(self._patch(default_schedule_id=other.id, revision=0).status_code, 200)
-        stale = self._patch(default_schedule_id=before.id, revision=0)
+        self.assertEqual(self._patch(default_schedule_id=other.id).status_code, 200)
+        stale = self.api('PATCH', '/api/v1/hr/work-schedule', {'default_schedule_id': before.id, 'name': 'Stale edit'})
         self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'))
         self.assertEqual(self.saudi.resource_calendar_id, other)
 
@@ -185,7 +186,7 @@ class TestSaudiWorkWeek(LiwanHrCase):
         )
         self.authenticate('hr_week_plain', 'hr_week_plain_pass_123')
         other = self._calendar(self.saudi, '0123456', 'Denied week')
-        self.assertEqual(self._patch(default_schedule_id=other.id, revision=0).status_code, 403)
+        self.assertEqual(self._patch(default_schedule_id=other.id).status_code, 403)
         self.assertNotEqual(self.saudi.resource_calendar_id, other)
 
     def test_direct_orm_write_of_the_default_is_refused_outside_the_operation(self):

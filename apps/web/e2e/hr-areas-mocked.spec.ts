@@ -234,15 +234,20 @@ test.describe('offboarding', () => {
     await expect(page.getByTestId('hr-offboarding-held-assets').getByRole('link')).toHaveCount(0)
     await open(page, '/hr/offboarding/4', 'ليلى الدوسري')
     await expect(page.getByText('إغلاق الحسابات')).toBeVisible()
-    // The record also reads the end-of-service settlement (a 404 before one is saved) and its estimate (a 422 for a
-    // reason without a case); the browser logs those refused requests (only those URLs are dropped) and the section handles them.
+    // Clearance remains on this record; employee departure and settlement are linked from its header.
+    await expect(page.getByRole('link', { name: 'سجل الموظف والمغادرة والتسوية' })).toHaveAttribute('href', /\/hr\/employees\/4/)
     errors = withoutEosRefusals(errors)
   })
 
-  test('the create panel opens over the list and closing it returns with the filters', async ({ page }) => {
-    await createPanelKeepsFilters(page, { list: '/hr/offboarding?cleared=false', create: '/hr/offboarding/new?cleared=false', createTestId: 'hr-offboarding-new', panelTitle: 'تسجيل إنهاء خدمة', listTitle: 'إنهاء الخدمة' })
-    await expect(row(page, /خالد الشمري/)).toBeVisible()
-    await expect(row(page, /ليلى الدوسري/)).toHaveCount(0)
+  test('departure fields are edited from the employee record and return there with the directory origin', async ({ page }) => {
+    const withoutEosRefusals = trackRefusedRequests(page, '/api/v1/hr/payroll/eos/')
+    await open(page, '/hr/employees/2/departure?returnTo=%2Fhr%3Fdepartment_id%3D1', 'مغادرة الموظف')
+    await expect(page.locator('#hr-departure-date')).toBeVisible()
+    await expect(page.locator('#hr-departure-plan')).toHaveCount(0)
+    await page.getByRole('link', { name: 'إلغاء', exact: true }).click()
+    await expect(page).toHaveURL(/\/hr\/employees\/2\?returnTo=/)
+    await expect(heading(page, 'خالد الشمري')).toBeVisible()
+    errors = withoutEosRefusals(errors)
   })
 
   test('the plans list shows the mock plan', async ({ page }) => {

@@ -1,6 +1,6 @@
 # HR and payroll
 
-Pages: `/hr` (employee directory), `/hr/employees`, `/hr/departments`, `/hr/leave`, `/hr/payroll`,
+Pages: `/hr` (employee directory), `/hr/employees`, `/hr/employees/[employeeId]/departure`, `/hr/departments`, `/hr/leave`, `/hr/payroll`,
 `/hr/shifts`, `/hr/onboarding`, `/hr/offboarding`, `/hr/assets`, `/hr/recruitment`, `/hr/reports`,
 self-service pages (files `hr/self/*`, served at `/account/profile`, `/account/leave`, `/account/pay`,
 `/account/assets`, `/account/schedule`), settings `/settings/apps/hr`. Owners: `liwan_hr`,
@@ -119,7 +119,7 @@ cannot be reset from the page). Open owner questions are `decision` rows.
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| HR-305 | Departure date change after confirmation | hr_manager, payroll | `departure_mismatch` is true; the payroll run for the month treats the settlement as unconfirmed (blocker `settlement_missing`) | `page /hr/offboarding/[id]` | manual 2026-12-24 | own user hr_manager+payroll_manager: confirmed settlement, departure moved 09-20>09-25: GET departure_mismatch true, UI warns date changed; run 2027-09 approve 422 settlement_missing [37]; run deleted; #208; r2 confirmed settlement, then departure date moved (2027-04-10 -> 04-20): GET settlement answers 404 «the employee has no final settlement» (departure_mismatch can never be true; the UI shows an empty draft form instead of a mismatch notice); payroll run 2027-04 approve 422 settlement_missing details.employee_ids [39] (ok). findings2/hr.md |
+| HR-305 | Departure date change after confirmation | hr_manager, payroll | `departure_mismatch` is true; the payroll run for the month treats the settlement as unconfirmed (blocker `settlement_missing`) | `page /hr/employees/[employeeId]` | planned | Previous offboarding page, manual 2026-12-24. Recheck from the employee record.  own user hr_manager+payroll_manager: confirmed settlement, departure moved 09-20>09-25: GET departure_mismatch true, UI warns date changed; run 2027-09 approve 422 settlement_missing [37]; run deleted; #208; r2 confirmed settlement, then departure date moved (2027-04-10 -> 04-20): GET settlement answers 404 «the employee has no final settlement» (departure_mismatch can never be true; the UI shows an empty draft form instead of a mismatch notice); payroll run 2027-04 approve 422 settlement_missing details.employee_ids [39] (ok). findings2/hr.md |
 
 ## Payroll audit trail
 
@@ -147,6 +147,8 @@ ones. Run states after approval: `approved` then `posted` then `paid`. Persona f
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
+| HR-341 | Work week with shifts off | hr_manager | Edit the company week from HR settings. A leave follows the new hours. The previous default id is refused with 409 after a switch. | `GET /api/v1/hr/work-schedule` `PATCH /api/v1/hr/work-schedule` `PUT /api/v1/hr/work-schedule/default` | planned | Existing assignments stay on their calendar after a switch. |
+| HR-342 | Default schedule in shifts | hr_manager | The company default is marked and links to HR settings. Shifts cannot edit or archive it. | `page /hr/shifts/schedules` | planned | Check both the direct URL and the list actions. |
 
 ## Onboarding
 
@@ -157,6 +159,8 @@ ones. Run states after approval: `approved` then `posted` then `paid`. Persona f
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
+| HR-401 | Record a departure without offboarding | hr_manager | The employee record offers departure date and reason without an exit plan. Recording a departure for oneself is refused. | `page /hr/employees/[employeeId]/departure` `POST /api/v1/hr/employees/<id>/departure` | planned | Verify a second company cannot see the employee. |
+| HR-402 | Settle a departure with offboarding off | payroll | A payroll reader sees date and reason without the private description. The authorized officer can prepare and confirm settlement on the employee record. | `page /hr/employees/[employeeId]` `GET /api/v1/hr/employees/<id>/departure` | planned | Payroll permissions still apply. |
 
 ## Assets and custody
 

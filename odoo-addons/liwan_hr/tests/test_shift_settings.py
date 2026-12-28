@@ -50,7 +50,6 @@ class TestHrShiftSettings(LiwanHrCase):
         self.assertEqual(response.json(), {
             'day_reference': 'company', 'company_timezone': 'Pacific/Honolulu',
             'effective_timezone': 'Pacific/Honolulu', 'today': '2026-10-22', 'revision': 0,
-            'default_schedule': {'id': self.company.resource_calendar_id.id, 'name': self.company.resource_calendar_id.name},
         })
         self.assertFalse(self.env['liwan.hr.shift.settings'].search([]))
 
@@ -144,6 +143,16 @@ class TestHrShiftSettings(LiwanHrCase):
             self.env['liwan.hr.shift.settings'].with_user(self.manager).create({
                 'company_id': self.other_company.id, 'day_reference': 'company',
             })
+
+    def test_default_schedule_is_not_a_shift_setting(self):
+        self._as_manager()
+        before = self.company.resource_calendar_id
+        response = self.api('PATCH', '/api/v1/hr/shifts/settings', {
+            'day_reference': 'company', 'revision': 0, 'default_schedule_id': before.id,
+        })
+        self.assertEqual((response.status_code, response.json()['field']), (422, 'default_schedule_id'), response.text)
+        self.assertEqual(self.company.resource_calendar_id, before)
+        self.assertNotIn('default_schedule', self.api('GET', '/api/v1/hr/shifts/settings').json())
 
     def test_unknown_fields_and_missing_revision_are_refused(self):
         self._as_manager()

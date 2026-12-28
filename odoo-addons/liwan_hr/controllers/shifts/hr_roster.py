@@ -17,9 +17,9 @@ from odoo.addons.liwan_api.controllers.common import (
     serves_own_data,
 )
 from odoo.addons.liwan_hr.controllers.common import own_employee
+from odoo.addons.liwan_hr.controllers.hr_work_schedule import attendance_lines
 from odoo.addons.liwan_hr.controllers.shifts.hr_shifts import (
     assignable_schedule,
-    attendance_lines,
     current_employee,
     reject_self_assignment,
 )

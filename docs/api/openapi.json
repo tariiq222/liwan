@@ -69580,29 +69580,11 @@
           "description": {
             "type": "string"
           },
-          "employee_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
-          "plan_id": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "set_contract_end": {
             "type": "boolean"
           }
         },
         "required": [
-          "employee_id",
           "departure_date",
           "departure_reason_id"
         ],
@@ -70142,6 +70124,84 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "HrEmployeeDepartureSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "departure_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "employee": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "employee",
+          "active",
+          "departure_date",
+          "reason",
+          "description"
         ],
         "type": "object"
       },
@@ -83936,6 +83996,9 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "is_default": {
+                  "type": "boolean"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -83953,7 +84016,8 @@
                 "two_weeks",
                 "hours_per_week",
                 "active",
-                "attendances"
+                "attendances",
+                "is_default"
               ],
               "type": "object"
             },
@@ -84124,6 +84188,9 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "is_default": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -84141,7 +84208,8 @@
           "two_weeks",
           "hours_per_week",
           "active",
-          "attendances"
+          "attendances",
+          "is_default"
         ],
         "type": "object"
       },
@@ -84155,11 +84223,6 @@
               "user"
             ],
             "type": "string"
-          },
-          "default_schedule_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
           },
           "revision": {
             "maximum": 9007199254740991,
@@ -84188,32 +84251,6 @@
             ],
             "type": "string"
           },
-          "default_schedule": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "effective_timezone": {
             "minLength": 1,
             "type": "string"
@@ -84234,7 +84271,6 @@
           "company_timezone",
           "effective_timezone",
           "today",
-          "default_schedule",
           "revision"
         ],
         "type": "object"
@@ -85291,6 +85327,346 @@
         "required": [
           "revision",
           "reason"
+        ],
+        "type": "object"
+      },
+      "HrWorkCalendarSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "attendances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "day_period": {
+                  "enum": [
+                    "morning",
+                    "lunch",
+                    "afternoon",
+                    "full_day"
+                  ],
+                  "type": "string"
+                },
+                "dayofweek": {
+                  "enum": [
+                    "0",
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6"
+                  ],
+                  "type": "string"
+                },
+                "hour_from": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "hour_to": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "week_type": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "0",
+                        "1"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "dayofweek",
+                "day_period",
+                "hour_from",
+                "hour_to",
+                "week_type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hours_per_week": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "two_weeks": {
+            "type": "boolean"
+          },
+          "tz": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "tz",
+          "two_weeks",
+          "hours_per_week",
+          "active",
+          "attendances"
+        ],
+        "type": "object"
+      },
+      "HrWorkScheduleDefaultSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "default_schedule_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default_schedule_id"
+        ],
+        "type": "object"
+      },
+      "HrWorkSchedulePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "attendances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "day_period": {
+                  "enum": [
+                    "morning",
+                    "lunch",
+                    "afternoon",
+                    "full_day"
+                  ],
+                  "type": "string"
+                },
+                "dayofweek": {
+                  "enum": [
+                    "0",
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6"
+                  ],
+                  "type": "string"
+                },
+                "hour_from": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "hour_to": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "week_type": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "0",
+                        "1"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "dayofweek",
+                "day_period",
+                "hour_from",
+                "hour_to",
+                "week_type"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "default_schedule_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "tz": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_schedule_id"
+        ],
+        "type": "object"
+      },
+      "HrWorkScheduleSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "default_schedule": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "attendances": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "day_period": {
+                          "enum": [
+                            "morning",
+                            "lunch",
+                            "afternoon",
+                            "full_day"
+                          ],
+                          "type": "string"
+                        },
+                        "dayofweek": {
+                          "enum": [
+                            "0",
+                            "1",
+                            "2",
+                            "3",
+                            "4",
+                            "5",
+                            "6"
+                          ],
+                          "type": "string"
+                        },
+                        "hour_from": {
+                          "maximum": 24,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "hour_to": {
+                          "maximum": 24,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "week_type": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "0",
+                                "1"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "dayofweek",
+                        "day_period",
+                        "hour_from",
+                        "hour_to",
+                        "week_type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "hours_per_week": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "two_weeks": {
+                    "type": "boolean"
+                  },
+                  "tz": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "tz",
+                  "two_weeks",
+                  "hours_per_week",
+                  "active",
+                  "attendances"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "other_schedule_employee_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default_schedule",
+          "choices",
+          "other_schedule_employee_count"
         ],
         "type": "object"
       },
@@ -200446,6 +200822,46 @@
         }
       }
     },
+    "/api/v1/hr/departure-reasons": {
+      "get": {
+        "operationId": "liwan_hr.HrDepartureController.list_departure_reasons.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_departure_reasons",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_departure_reasons",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/hr/employees": {
       "get": {
         "operationId": "liwan_hr.HrEmployeeController.list_employees.get",
@@ -200676,6 +201092,161 @@
           ],
           "feature_operation": "write",
           "handler": "archive_employee",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/hr/employees/{employee_id}/departure": {
+      "get": {
+        "operationId": "liwan_hr.HrDepartureController.get_departure.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_departure",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_departure",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_hr.HrDepartureController.patch_departure.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_departure",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_departure",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_hr.HrDepartureController.register_departure.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "register_departure",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "register_departure",
           "readonly": false,
           "route_type": "json2"
         }
@@ -204644,45 +205215,6 @@
           "readonly": true,
           "route_type": "json2"
         }
-      },
-      "post": {
-        "operationId": "liwan_hr.HrLifecycleDepartureController.register_departure.post",
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "register_departure",
-        "tags": [
-          "liwan_hr"
-        ],
-        "x-liwan": {
-          "addon": "liwan_hr",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "hr",
-          "controller": "HrLifecycleDepartureController",
-          "feature_keys": [
-            "hr.enabled",
-            "hr.offboarding"
-          ],
-          "feature_operation": "write",
-          "handler": "register_departure",
-          "readonly": false,
-          "route_type": "json2"
-        }
       }
     },
     "/api/v1/hr/offboarding/departures/{employee_id}": {
@@ -204735,58 +205267,6 @@
           "feature_operation": "read",
           "handler": "get_departure",
           "readonly": true,
-          "route_type": "json2"
-        }
-      },
-      "patch": {
-        "operationId": "liwan_hr.HrLifecycleDepartureController.patch_departure.patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "employee_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "patch_departure",
-        "tags": [
-          "liwan_hr"
-        ],
-        "x-liwan": {
-          "addon": "liwan_hr",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "hr",
-          "controller": "HrLifecycleDepartureController",
-          "feature_keys": [
-            "hr.enabled",
-            "hr.offboarding"
-          ],
-          "feature_operation": "write",
-          "handler": "patch_departure",
-          "readonly": false,
           "route_type": "json2"
         }
       }
@@ -204973,47 +205453,6 @@
           "feature_operation": "write",
           "handler": "patch_offboarding_plan",
           "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/hr/offboarding/reasons": {
-      "get": {
-        "operationId": "liwan_hr.HrLifecycleDepartureController.list_departure_reasons.get",
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "list_departure_reasons",
-        "tags": [
-          "liwan_hr"
-        ],
-        "x-liwan": {
-          "addon": "liwan_hr",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "hr",
-          "controller": "HrLifecycleDepartureController",
-          "feature_keys": [
-            "hr.enabled",
-            "hr.offboarding"
-          ],
-          "feature_operation": "read",
-          "handler": "list_departure_reasons",
-          "readonly": true,
           "route_type": "json2"
         }
       }
@@ -210043,6 +210482,124 @@
           ],
           "feature_operation": "write",
           "handler": "withdraw_warning",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/hr/work-schedule": {
+      "get": {
+        "operationId": "liwan_hr.HrWorkScheduleController.get_work_schedule.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_work_schedule",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrWorkScheduleController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_work_schedule",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_hr.HrWorkScheduleController.patch_work_schedule.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_work_schedule",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrWorkScheduleController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_work_schedule",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/hr/work-schedule/default": {
+      "put": {
+        "operationId": "liwan_hr.HrWorkScheduleController.put_default_work_schedule.put",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "put_default_work_schedule",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrWorkScheduleController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "put_default_work_schedule",
           "readonly": false,
           "route_type": "json2"
         }

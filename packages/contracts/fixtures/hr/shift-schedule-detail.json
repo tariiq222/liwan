@@ -11,7 +11,8 @@
   ],
   "hours_per_week": 4.0,
   "id": 1,
-  "name": "Evening Shift",
+  "is_default": false,
+  "name": "Isolation Shift P2",
   "two_weeks": false,
   "tz": "UTC"
 }

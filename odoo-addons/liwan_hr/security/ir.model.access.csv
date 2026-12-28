@@ -81,7 +81,7 @@ access_liwan_hr_audit_change_approve,liwan.hr.audit.change.approve,model_liwan_h
 access_liwan_hr_audit_event_log,liwan.hr.audit.event.log,model_liwan_hr_audit_event,group_cap_hr_payroll_read,0,0,1,0
 access_liwan_hr_audit_change_log,liwan.hr.audit.change.log,model_liwan_hr_audit_change,group_cap_hr_payroll_read,0,0,1,0
 access_liwan_hr_payroll_file_read,liwan.hr.payroll.file.read,model_liwan_hr_payroll_file,group_cap_hr_payroll_read,1,0,1,0
-access_liwan_hr_company_shifts_manager,liwan.hr.company.shifts.manager,base.model_res_company,group_cap_hr_shifts_manage,1,1,0,0
+access_liwan_hr_company_shifts_manager,liwan.hr.company.hr.manager,base.model_res_company,group_cap_hr_employees_manage,1,1,0,0
 access_liwan_hr_warning_reader,liwan.hr.warning.reader,model_liwan_hr_warning,group_cap_hr_warnings_read,1,0,0,0
 access_liwan_hr_warning_manager,liwan.hr.warning.manager,model_liwan_hr_warning,group_cap_hr_warnings_manage,1,1,1,0
 access_liwan_hr_warning_type_manager,liwan.hr.warning.type.manager,model_liwan_hr_warning_type,group_cap_hr_warnings_manage,1,1,1,0

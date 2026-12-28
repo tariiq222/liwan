@@ -9,10 +9,92 @@
           "hour_from": 8.0,
           "hour_to": 12.0,
           "week_type": null
+        },
+        {
+          "day_period": "afternoon",
+          "dayofweek": "0",
+          "hour_from": 13.0,
+          "hour_to": 17.0,
+          "week_type": null
+        },
+        {
+          "day_period": "morning",
+          "dayofweek": "1",
+          "hour_from": 8.0,
+          "hour_to": 12.0,
+          "week_type": null
+        },
+        {
+          "day_period": "afternoon",
+          "dayofweek": "1",
+          "hour_from": 13.0,
+          "hour_to": 17.0,
+          "week_type": null
+        },
+        {
+          "day_period": "morning",
+          "dayofweek": "2",
+          "hour_from": 8.0,
+          "hour_to": 12.0,
+          "week_type": null
+        },
+        {
+          "day_period": "afternoon",
+          "dayofweek": "2",
+          "hour_from": 13.0,
+          "hour_to": 17.0,
+          "week_type": null
+        },
+        {
+          "day_period": "morning",
+          "dayofweek": "3",
+          "hour_from": 8.0,
+          "hour_to": 12.0,
+          "week_type": null
+        },
+        {
+          "day_period": "afternoon",
+          "dayofweek": "3",
+          "hour_from": 13.0,
+          "hour_to": 17.0,
+          "week_type": null
+        },
+        {
+          "day_period": "morning",
+          "dayofweek": "6",
+          "hour_from": 8.0,
+          "hour_to": 12.0,
+          "week_type": null
+        },
+        {
+          "day_period": "afternoon",
+          "dayofweek": "6",
+          "hour_from": 13.0,
+          "hour_to": 17.0,
+          "week_type": null
+        }
+      ],
+      "hours_per_week": 40.0,
+      "id": 1,
+      "is_default": true,
+      "name": "دوام الأحد إلى الخميس",
+      "two_weeks": false,
+      "tz": "Asia/Riyadh"
+    },
+    {
+      "active": true,
+      "attendances": [
+        {
+          "day_period": "morning",
+          "dayofweek": "0",
+          "hour_from": 8.0,
+          "hour_to": 12.0,
+          "week_type": null
         }
       ],
       "hours_per_week": 4.0,
-      "id": 1,
+      "id": 2,
+      "is_default": false,
       "name": "Day Shift",
       "two_weeks": false,
       "tz": "UTC"
@@ -29,7 +111,8 @@
         }
       ],
       "hours_per_week": 4.0,
-      "id": 2,
+      "id": 3,
+      "is_default": false,
       "name": "Evening Shift B",
       "two_weeks": false,
       "tz": "UTC"
@@ -144,11 +227,12 @@
         }
       ],
       "hours_per_week": 40.0,
-      "id": 3,
+      "id": 4,
+      "is_default": false,
       "name": "Standard 40 hours/week",
       "two_weeks": false,
       "tz": "UTC"
     }
   ],
-  "total": 3
+  "total": 4
 }
