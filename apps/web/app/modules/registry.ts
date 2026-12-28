@@ -1,4 +1,5 @@
 import { activeManifests, appManifests, bellSources, manifestForPath, settingsPartForPath } from './manifests'
+import type { AppManifest } from './types'
 
 const NOTIFICATION_ACCESS = 'liwan.notifications'
 
@@ -25,6 +26,53 @@ export const MODULE_FEATURES: Record<string, string | null | undefined> = {
   settings: null,
 }
 
+interface SubFeatureNode { children: Map<string, SubFeatureNode>; feature?: string }
+interface CapabilityMetadata {
+  aliases: Map<string, string>
+  reads: Set<string>
+  subFeatures: Record<string, string>
+  prefixes: SubFeatureNode
+}
+
+function buildCapabilityMetadata(manifests: readonly AppManifest[]): CapabilityMetadata {
+  const index: CapabilityMetadata = { aliases: new Map(), reads: new Set(), subFeatures: {}, prefixes: { children: new Map() } }
+  for (const manifest of manifests) {
+    for (const [capability, feature] of Object.entries(manifest.capabilityAliases ?? {})) {
+      if (feature && !index.aliases.has(capability)) index.aliases.set(capability, feature)
+    }
+    for (const capability of manifest.readCapabilities ?? []) index.reads.add(capability)
+    Object.assign(index.subFeatures, manifest.subFeatures ?? {})
+  }
+  for (const [prefix, feature] of Object.entries(index.subFeatures)) {
+    let node = index.prefixes
+    for (let offset = 0; offset < prefix.length; offset++) {
+      const character = prefix[offset]!
+      let child = node.children.get(character)
+      if (!child) { child = { children: new Map() }; node.children.set(character, child) }
+      node = child
+    }
+    node.feature = feature
+  }
+  return index
+}
+
+// Production declarations are static for the module lifetime, like route ownership.
+// Override metadata is shared only when both the manifest and its relevant values are
+// frozen. Mutable fixtures keep live scans; neither index stores identities or access answers.
+const discoveredCapabilities = buildCapabilityMetadata(appManifests)
+const overrideCapabilities = new WeakMap<readonly AppManifest[], CapabilityMetadata | null>()
+function capabilityMetadata(): CapabilityMetadata | null {
+  const manifests = activeManifests()
+  if (manifests === appManifests) return discoveredCapabilities
+  const cached = overrideCapabilities.get(manifests)
+  if (cached !== undefined) return cached
+  const immutable = manifests.every(manifest => Object.isFrozen(manifest)
+    && Object.isFrozen(manifest.capabilityAliases) && Object.isFrozen(manifest.readCapabilities) && Object.isFrozen(manifest.subFeatures))
+  const index = immutable ? buildCapabilityMetadata(manifests) : null
+  overrideCapabilities.set(manifests, index)
+  return index
+}
+
 /**
  * A capability's application feature is `<first segment>.enabled` (pmo, meetings, hr and any
  * newer application). An application manifest lists its exceptions in `capabilityAliases`
@@ -32,6 +80,8 @@ export const MODULE_FEATURES: Record<string, string | null | undefined> = {
  * customer subscription prefixes belong to no application feature.
  */
 function aliasedFeature(capability: string): string | undefined {
+  const index = capabilityMetadata()
+  if (index) return index.aliases.get(capability)
   for (const manifest of activeManifests()) {
     const feature = manifest.capabilityAliases?.[capability]
     if (feature) return feature
@@ -60,8 +110,13 @@ const READ_ACTIONS: ReadonlySet<string> = new Set(['read', 'export'])
 export function isWriteCapability(capability: string): boolean {
   // An aliased capability (chat's `liwan.internal`) only opens its application for reading, as does one its application
   // declares in `readCapabilities` (the assistant's `ai.use`).
-  if (aliasedFeature(capability)) return false
-  if (activeManifests().some(manifest => manifest.readCapabilities?.includes(capability))) return false
+  const index = capabilityMetadata()
+  if (index) {
+    if (index.aliases.has(capability) || index.reads.has(capability)) return false
+  } else {
+    if (aliasedFeature(capability)) return false
+    if (activeManifests().some(manifest => manifest.readCapabilities?.includes(capability))) return false
+  }
   return !READ_ACTIONS.has(capability.slice(capability.lastIndexOf('.') + 1))
 }
 
@@ -75,6 +130,8 @@ export function featureForPath(path: string): string | null {
  * none, so the map stays empty for them.
  */
 export function declaredSubFeatures(): Record<string, string> {
+  const index = capabilityMetadata()
+  if (index) return { ...index.subFeatures }
   const declared: Record<string, string> = {}
   for (const manifest of activeManifests()) {
     Object.assign(declared, manifest.subFeatures ?? {})
@@ -88,8 +145,23 @@ export function declaredSubFeatures(): Record<string, string> {
  */
 export function subFeatureForCapability(
   capability: string,
-  subFeatures: Record<string, string> = declaredSubFeatures(),
+  subFeatures?: Record<string, string>,
 ): string | null {
+  if (subFeatures === undefined) {
+    const index = capabilityMetadata()
+    if (index) {
+      let node = index.prefixes
+      let feature = node.feature ?? null
+      for (let offset = 0; offset < capability.length; offset++) {
+        const child = node.children.get(capability[offset]!)
+        if (!child) break
+        node = child
+        if (node.feature !== undefined) feature = node.feature
+      }
+      return feature
+    }
+    subFeatures = declaredSubFeatures()
+  }
   let matched: string | null = null
   for (const prefix of Object.keys(subFeatures)) {
     if (!capability.startsWith(prefix)) continue
@@ -145,7 +217,7 @@ export function capabilityAllowed(
   identity: TenantIdentity,
   capability: string,
   write: boolean,
-  subFeatures: Record<string, string> = declaredSubFeatures(),
+  subFeatures?: Record<string, string>,
 ): boolean {
   if (write && identity?.platform?.read_only && /^(documents|operations)\./.test(capability)) return false
   return hasFeature(identity, featureForCapability(capability), write)
