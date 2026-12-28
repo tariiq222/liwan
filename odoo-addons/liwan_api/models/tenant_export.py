@@ -360,8 +360,8 @@ class LiwanTenantExport(models.Model):
     @api.model
     def _liwan_data_size(self):
         """What the build has to write: every stored file, plus a share of the database for the spreadsheets."""
+        stored = self.env['liwan.entitlement.service']._liwan_storage_used()
         self.env.cr.execute('SELECT pg_database_size(current_database())')
-        stored = self.env['liwan.entitlement.service']._liwan_profile().storage_used_bytes
         return stored + self.env.cr.fetchone()[0] // DATABASE_SHARE
 
     @api.model

@@ -709,10 +709,10 @@ class TestTenantExport(ExportFixture, TransactionCase):
 
     def test_the_archive_is_no_attachment_and_never_counts_as_storage(self):
         attachments = self.env['ir.attachment'].search_count([])
-        used = self.tenant_profile.storage_used_bytes
+        used = self.env['liwan.entitlement.service']._liwan_storage_used()
         self.build()
         self.assertEqual(self.env['ir.attachment'].search_count([]), attachments)
-        self.assertEqual(self.tenant_profile.storage_used_bytes, used)
+        self.assertEqual(self.env['liwan.entitlement.service']._liwan_storage_used(), used)
 
     # ---- the content ----
 

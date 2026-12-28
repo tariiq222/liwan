@@ -42,7 +42,7 @@ class DocumentFiles(models.AbstractModel):
     def _liwan_upload(self, document, upload, expected_revision, *, as_version=False):
         document = document.with_env(self.env)
         parsed = parse_attachment_upload(upload)
-        with document._liwan_mutation(expected_revision, 'write', storage=True):
+        with document._liwan_mutation(expected_revision, 'write'):
             if as_version:
                 # The previous file stays in the document as an archived earlier version. Replacing
                 # a version is part of the upload, so the upload capability also covers the archive.
