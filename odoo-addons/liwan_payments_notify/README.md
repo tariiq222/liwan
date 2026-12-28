@@ -18,8 +18,8 @@ It fills the mail hooks `liwan_payments` declares in `models/account_move.py`, w
   or another address: Finance, when a contact leaves its customer and when the email of a partner changes. A mail that has not left and would go to an address the document no longer
   has is cancelled, and the document counts as not sent again. Letter case, a display name and surrounding spaces do not
   make another address (`same_mail_address` of `liwan_notify`). The cron is woken and mails the invoice of an online
-  payment to the new address, inside the two-day window below; the credit note of a refund goes there with the finishing cron of
-  `liwan_payments`, which is woken too. Another document is sent again by whoever sent it.
+  payment to the new address, inside the two-day window below; the credit note of a refund or unpaid part goes there with the finishing
+  cron of `liwan_payments`, which is woken too. Another document is sent again by whoever sent it.
 
 Every caller shares one kind of mail, `payments.invoice`. A resend is refused while a mail waits, and queues one more row
 otherwise; the sent flag stays. A mail that failed for good keeps the flag too, so nothing mails that address again by itself.

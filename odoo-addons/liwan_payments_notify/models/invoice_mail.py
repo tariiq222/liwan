@@ -132,8 +132,8 @@ class AccountMove(models.Model):
 
     def _liwan_redirect_customer_mail(self):
         """The mail that waits for an address its document no longer has is cancelled, and the crons woken: they mail the invoice
-        of an online payment and the credit note of its refund again, to the new address. Any other document may be sent again
-        by whoever sent it."""
+        of an online payment and the credit notes of its refund and unpaid part again, to the new address. Any other document may
+        be sent again by whoever sent it."""
         super()._liwan_redirect_customer_mail()
         delivery = self._liwan_mail_delivery()
         astray = self.filtered(
