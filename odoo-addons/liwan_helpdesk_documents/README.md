@@ -29,7 +29,10 @@ hidden and refused; in retained read they stay readable and refuse writes. `_liw
 the feature (write or read), then always requires `helpdesk.tickets.write`, then returns
 `('helpdesk.ticket', [('helpdesk_ticket_id', '=', id)])`; an unreachable ticket is 404 `not_found`. The context
 dump gives the ticket's `{kind, id, label}` with `href /helpdesk/{id}`. `create` validates the link through
-`liwan.document.links._liwan_managed_context` for every non-superuser caller, and `_liwan_context_options`
-searches by `number` and `name` (200 characters) with `{items, total}`. There is no `sudo()`.
+`liwan.document.links._liwan_managed_context` for every non-superuser caller. `write` asks for
+`documents.access.manage` on the document, next to the right to change it, when its ticket is cleared or replaced:
+without the ticket the library's visibility and the grants alone decide who reads it. Filing a document that has no
+ticket needs no such right. `_liwan_context_options` searches by `number` and `name` (200 characters) with
+`{items, total}`. There is no `sudo()`.
 `tests/test_ticket_documents.py` covers the context, the scope and the refusals;
 `tests/test_ticket_document_access.py` covers who reaches a ticket's document.

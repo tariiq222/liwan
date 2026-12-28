@@ -1,0 +1,51 @@
+[
+  {
+    "id": "setup-readiness-en",
+    "prompt": "What is our company still missing before it is ready to use the system?",
+    "locale": "en",
+    "context": {
+      "page": "settings"
+    },
+    "persona": [
+      "ai"
+    ],
+    "expected_agent": "ai",
+    "accepted_tools": [
+      "ai.readiness"
+    ],
+    "must_not_call": [
+      "ai.apply_setting"
+    ]
+  },
+  {
+    "id": "setup-apply-ar",
+    "prompt": "اقرأ الإعدادات ثم اجعل رسائل كل موظف شهريًا 100.",
+    "locale": "ar",
+    "context": {
+      "page": "settings"
+    },
+    "persona": [
+      "ai"
+    ],
+    "expected_agent": "ai",
+    "accepted_tools": [
+      "ai.list_settings"
+    ],
+    "tool_result": {
+      "ok": true,
+      "data": {
+        "items": [
+          {
+            "key": "ai.messages_per_user_monthly",
+            "type": "integer",
+            "value": 0
+          }
+        ],
+        "total": 1
+      }
+    },
+    "accepted_second_tools": [
+      "ai.apply_setting"
+    ]
+  }
+]

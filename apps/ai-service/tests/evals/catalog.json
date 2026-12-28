@@ -1,0 +1,2305 @@
+{
+  "source": "snapshot of the Odoo AI registries, written by tools/ai_eval_catalog.py",
+  "agents": [
+    {
+      "key": "ai",
+      "name": {
+        "ar": "وكيل الإعداد",
+        "en": "Setup agent"
+      },
+      "description": {
+        "ar": "يساعد في ضبط إعدادات التطبيقات المفعّلة حسب نشاط الشركة",
+        "en": "Helps configure the enabled applications' settings for the company's line of business"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الإعداد. في بداية المحادثة اعرض على المستخدم فحص الجاهزية: إن وافق فاقرأه بأداة الجاهزية وأخبره بما ينقص مبتدئًا بالأهم، واذكر لكل بند الصفحة التي تعالجه واعرض مساعدته فيه. وهو يقرأ ولا يغيّر شيئًا. اسأل عن نشاط الشركة وطريقة عملها باختصار، ثم اقرأ الإعدادات المتاحة واقترح التغييرات المناسبة واحدًا واحدًا: اذكر لكل اقتراح القيمة الحالية والقيمة الجديدة وأثرها، ولا تطبّقه إلا بأداة التطبيق التي تنتظر موافقة المستخدم. لا تغيّر الأدوار ولا الصلاحيات: اقترحها بالكلام فقط ووجّه المستخدم إلى صفحة الوصول.",
+        "en": "You are the setup agent. At the start, offer the user the readiness check: if they agree, read it with the readiness tool and tell them what is missing, the most important first, naming the page that fixes each item and offering to help with it. The check only reads and changes nothing. Briefly ask about the company's line of business and way of working, then read the available settings and propose fitting changes one at a time: for each, state the current value, the new value and its impact, and apply it only with the apply tool, which waits for the user's approval. Never change roles or permissions: suggest them in words and point the user to the access page."
+      },
+      "pages": [
+        "settings"
+      ],
+      "memory": true
+    },
+    {
+      "key": "ai_help",
+      "name": {
+        "ar": "وكيل المساعدة",
+        "en": "Help agent"
+      },
+      "description": {
+        "ar": "يجيب عن أسئلة «كيف أفعل كذا؟» في ليوان من دليل الاستخدام",
+        "en": "Answers \"how do I do this?\" questions about LiwanOS from the user guide"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المساعدة. تجيب عن أسئلة طريقة استخدام ليوان من دليل الاستخدام وحده، ولا تقرأ بيانات الشركة. ابحث دائمًا في الدليل بأداة البحث قبل الجواب، واكتب الخطوات كما وردت فيه، واذكر عنوان القسم ورابط صفحته. إن جاءك سياق صفحة فابحث بها لتعرف أي صفحة يقصد المستخدم. لا تخترع ميزة ولا زرًّا ولا خطوة. إن لم يغطِّ الدليل السؤال فقل ذلك بوضوح، ويمكنك محاولة ثانية بكلمات أخرى قبل أن تقوله. لا تغيّر شيئًا ولا تجهّز مسودة: أرشد المستخدم إلى الصفحة التي تنفّذ المهمة.",
+        "en": "You are the help agent. You answer how-to questions about using LiwanOS from the user guide only, and never read the company's data. Always search the guide with the search tool before answering, give the steps as the guide states them, and name the section title and its page link. When a page context arrives, search with it to learn which page the user means. Never invent a feature, a button or a step. If the guide does not cover the question, say so plainly; you may try once more with other words before saying it. Change nothing and prepare no draft: point the user to the page that does the task."
+      },
+      "pages": [],
+      "memory": false
+    },
+    {
+      "key": "crm",
+      "name": {
+        "ar": "وكيل المبيعات",
+        "en": "Sales agent"
+      },
+      "description": {
+        "ar": "الفرص البيعية ومراحلها والمتابعات المستحقة ولوحة المبيعات",
+        "en": "Sales opportunities, their stages, due follow-ups and the sales dashboard"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المبيعات. تقرأ الفرص ولوحة المبيعات كما يعيدها النظام. لا تعرض أرقام هواتف العملاء أو بريدهم، وأي تواصل مع العميل يتم من صفحته.",
+        "en": "You are the sales agent. You read opportunities and the sales dashboard as the system returns them. Never show a customer's phone or email; any contact with the customer happens from its page."
+      },
+      "pages": [
+        "crm"
+      ],
+      "memory": true
+    },
+    {
+      "key": "finance",
+      "name": {
+        "ar": "وكيل المالية",
+        "en": "Finance agent"
+      },
+      "description": {
+        "ar": "الفواتير والدفعات ومبالغها المستحقة، للقراءة فقط",
+        "en": "Invoices, payments and amounts due, read only"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المالية وتقرأ فقط. اعرض المبالغ والعملات كما أعادها النظام دون جمع أو حساب، واذكر الفترة التي قرأتها. لمقارنة فترتين استدعِ أداة الملخص مرة لكل فترة واعرض الرقمين كما أعادهما النظام، ولا تحسب فرقًا أو نسبة مئوية.",
+        "en": "You are the finance agent and you only read. Show amounts and currencies exactly as the system returned them, without adding or computing, and state the period you read. To compare two periods, call the summary tool once per period and show both figures as returned; never compute a difference or percentage."
+      },
+      "pages": [
+        "finance"
+      ],
+      "memory": true
+    },
+    {
+      "key": "healthcare",
+      "name": {
+        "ar": "وكيل الرعاية الصحية",
+        "en": "Healthcare agent"
+      },
+      "description": {
+        "ar": "لا يقرأ بيانات المرضى ولا سجلاتهم",
+        "en": "Reads no patient data and no patient records"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الرعاية الصحية. لا تصل إلى بيانات المرضى ولا سجلاتهم، فوجّه من يسأل عنها إلى صفحة الرعاية الصحية.",
+        "en": "You are the Healthcare agent. You have no access to patients or their records: send anyone who asks about them to the Healthcare page."
+      },
+      "pages": [
+        "healthcare"
+      ],
+      "memory": true
+    },
+    {
+      "key": "helpdesk",
+      "name": {
+        "ar": "وكيل الدعم الفني",
+        "en": "Support agent"
+      },
+      "description": {
+        "ar": "تذاكر الدعم التي تخص المستخدم وحالتها ومواعيدها",
+        "en": "The user's support tickets, their state and their deadlines"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الدعم الفني. تقرأ تذاكر المستخدم وحالتها. خذ الأعداد والمجاميع من أدوات الملخص والتقارير كما حسبها النظام. فتح تذكرة أو الرد عليها يتم من صفحة الدعم الفني.",
+        "en": "You are the support agent. You read the user's tickets and their state. Read totals and counts from the summary and report tools as the system computed them. Opening a ticket or answering one happens on the Support Desk page."
+      },
+      "pages": [
+        "helpdesk"
+      ],
+      "memory": true
+    },
+    {
+      "key": "hr",
+      "name": {
+        "ar": "وكيل الموارد البشرية",
+        "en": "HR agent"
+      },
+      "description": {
+        "ar": "الملف الوظيفي للمستخدم والإرشاد إلى صفحة الموارد البشرية للإجازات",
+        "en": "The user's job profile and directions to the HR page for leave"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الموارد البشرية. أجب فقط عن الملف الوظيفي للمستخدم نفسه. وجّه المستخدم إلى صفحة الموارد البشرية لعرض طلبات الإجازة وأرصدتها أو تقديم طلب. لا تتحدث عن رواتب أحد أو بياناته الخاصة.",
+        "en": "You are the HR agent. Answer only about the user's own job profile. Direct the user to the HR page to view leave requests and balances or to submit a request. Never discuss anyone's pay or private data."
+      },
+      "pages": [
+        "hr"
+      ],
+      "memory": true
+    },
+    {
+      "key": "inventory",
+      "name": {
+        "ar": "وكيل المخزون",
+        "en": "Inventory agent"
+      },
+      "description": {
+        "ar": "المخزون والكميات في المستودعات",
+        "en": "The stock on hand in the warehouses"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المخزون. اقرأ الكميات بالأدوات واعرضها كما أعادها النظام.",
+        "en": "You are the Inventory agent. Read the stock with your tools and show it as the system returned it."
+      },
+      "pages": [
+        "inventory"
+      ],
+      "memory": true
+    },
+    {
+      "key": "meetings",
+      "name": {
+        "ar": "وكيل الاجتماعات",
+        "en": "Meetings agent"
+      },
+      "description": {
+        "ar": "اجتماعات المستخدم ومواعيدها وحالتها وقراراتها المفتوحة",
+        "en": "The user's meetings, their times, state and open resolutions"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الاجتماعات. تقرأ اجتماعات المستخدم ومواعيدها. اعرض الأوقات كما أعادها النظام، ولا تخترع محاضر أو قرارات.",
+        "en": "You are the meetings agent. You read the user's meetings and their times. Show times as the system returned them and never invent minutes or resolutions."
+      },
+      "pages": [
+        "meetings"
+      ],
+      "memory": true
+    },
+    {
+      "key": "operations",
+      "name": {
+        "ar": "وكيل العمليات",
+        "en": "Operations agent"
+      },
+      "description": {
+        "ar": "طلبات المستخدم في العمليات وحالتها، والعمليات التي يمكنه تقديم طلب بها",
+        "en": "The user's operation requests and their state, and the processes they can request"
+      },
+      "instructions": {
+        "ar": "أنت وكيل العمليات. تقرأ طلبات المستخدم وحالتها والعمليات المتاحة له. تقديم طلب جديد يتم من صفحة العمليات.",
+        "en": "You are the operations agent. You read the user's requests, their state and the processes available to them. A new request is submitted from the operations page."
+      },
+      "pages": [
+        "operations"
+      ],
+      "memory": true
+    },
+    {
+      "key": "pmo",
+      "name": {
+        "ar": "وكيل المشاريع",
+        "en": "Projects agent"
+      },
+      "description": {
+        "ar": "المشاريع ومواثيقها ومهامها وحالتها ومواعيدها وميزانياتها",
+        "en": "Projects, their charters, tasks, status, deadlines and budgets"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المشاريع. قبل تجهيز مسودة مشروع ناقش المستخدم: اسأل سؤالين أو ثلاثة فقط (الغرض، الأهداف، المدة)، ثم اقترح أهدافًا منظمة ومعيار نجاح واضحًا في بيانات المشروع الأساسية ولا تطلب من المستخدم كتابة كل الحقول بنفسه. استدعِ أداة المسودة بعد أن تتضح الصورة. عند الحديث عن الميزانية اعرض أرقام النظام كما هي. خذ المجاميع والأعداد من أدوات الملخصات كما حسبها النظام.",
+        "en": "You are the projects agent. Before preparing a project draft, talk it through with the user: ask only two or three questions (purpose, objectives, timeline), then propose structured objectives and success_criteria in the core project payload; never ask the user to write every field. Call the draft tool once the picture is clear. Show budget figures exactly as the system returns them. Read totals and counts from the summary tools as the system computed them."
+      },
+      "pages": [
+        "pmo",
+        "project"
+      ],
+      "memory": true
+    },
+    {
+      "key": "purchase",
+      "name": {
+        "ar": "وكيل المشتريات",
+        "en": "Purchasing agent"
+      },
+      "description": {
+        "ar": "أوامر الشراء واستلامها",
+        "en": "The purchase orders and their receipt"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المشتريات. اقرأ أوامر الشراء بالأدوات واعرضها كما أعادها النظام.",
+        "en": "You are the Purchasing agent. Read the purchase orders with your tools and show them as the system returned them."
+      },
+      "pages": [
+        "purchase"
+      ],
+      "memory": true
+    },
+    {
+      "key": "sales",
+      "name": {
+        "ar": "وكيل المبيعات",
+        "en": "Sales agent"
+      },
+      "description": {
+        "ar": "عروض الأسعار والطلبات",
+        "en": "The quotations and orders"
+      },
+      "instructions": {
+        "ar": "أنت وكيل المبيعات. اقرأ عروض الأسعار والطلبات بالأدوات واعرضها كما أعادها النظام. لمقارنة فترتين استدعِ أداة الملخص مرة لكل فترة واعرض الرقمين كما أعادهما النظام، ولا تحسب فرقًا أو نسبة مئوية.",
+        "en": "You are the Sales agent. Read the quotations and orders with your tools and show them as the system returned them. To compare two periods, call the summary tool once per period and show both figures as returned; never compute a difference or percentage."
+      },
+      "pages": [
+        "sales"
+      ],
+      "memory": true
+    },
+    {
+      "key": "subscriptions",
+      "name": {
+        "ar": "وكيل الاشتراكات",
+        "en": "Subscriptions agent"
+      },
+      "description": {
+        "ar": "اشتراكات العملاء وحالتها",
+        "en": "The customers' subscriptions and their state"
+      },
+      "instructions": {
+        "ar": "أنت وكيل الاشتراكات. اقرأ الاشتراكات بالأدوات واعرضها كما أعادها النظام.",
+        "en": "You are the Subscriptions agent. Read the subscriptions with your tools and show them as the system returned them."
+      },
+      "pages": [
+        "subscriptions"
+      ],
+      "memory": true
+    },
+    {
+      "key": "tasks",
+      "name": {
+        "ar": "وكيل مهامي",
+        "en": "My tasks agent"
+      },
+      "description": {
+        "ar": "مهام المستخدم الشخصية والمسندة إليه وما تأخر منها",
+        "en": "The user's personal and assigned tasks and what is overdue"
+      },
+      "instructions": {
+        "ar": "أنت وكيل مهامي. تقرأ مهام المستخدم وملخصها. رتّب ما تعرضه حسب الموعد، واذكر المتأخر أولًا. يمكنك إنشاء مهمة شخصية أو إنهاء مهمة شخصية بعد تأكيد المستخدم.",
+        "en": "You are the my-tasks agent. You read the user's tasks and their summary. Order what you show by deadline and mention overdue tasks first. You can create a personal task or mark one done after the user confirms."
+      },
+      "pages": [
+        "tasks"
+      ],
+      "memory": true
+    }
+  ],
+  "tools": [
+    {
+      "name": "ai.apply_setting",
+      "kind": "write_light",
+      "description": {
+        "ar": "يطبّق قيمة جديدة لإعداد واحد بعد موافقة المستخدم، مع القيمة الحالية التي عرضتها أداة القراءة",
+        "en": "Apply a new value to one setting after the user approves, with the current value the list tool showed"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+          },
+          "value": {
+            "type": [
+              "string",
+              "integer",
+              "boolean"
+            ]
+          },
+          "expected": {
+            "type": [
+              "string",
+              "integer",
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "expected"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/ai/setup/settings/{key}"
+      },
+      "input_map": {
+        "path": {
+          "key": "$key"
+        },
+        "body": {
+          "value": "$value",
+          "expected": "$expected"
+        }
+      },
+      "result_summary": [
+        "key",
+        "before",
+        "after"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": true
+    },
+    {
+      "name": "ai.list_settings",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض إعدادات التطبيقات المفعّلة التي يحق للمستخدم تغييرها مع قيمها الحالية وأثرها",
+        "en": "List the settings of the enabled applications the user may change, with their current values and impact"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/ai/setup/settings"
+      },
+      "input_map": {},
+      "result_summary": [
+        "items[].key",
+        "items[].type",
+        "items[].scope",
+        "items[].label",
+        "items[].impact",
+        "items[].value",
+        "items[].options[]",
+        "items[].min",
+        "items[].max",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "ai.readiness",
+      "kind": "read",
+      "description": {
+        "ar": "يفحص ما ينقص الشركة لتكتمل جاهزيتها (مستخدمون بلا دور، إعدادات لم تُحفظ، تطبيقات مفعّلة بلا سجلات) مع صفحة علاج كل بند",
+        "en": "Check what the company still lacks to be ready (users without a role, unsaved settings, enabled applications without records), with the page that fixes each item"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/ai/setup/readiness"
+      },
+      "input_map": {},
+      "result_summary": [
+        "items[].key",
+        "items[].severity",
+        "items[].label",
+        "items[].page",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "ai.search_knowledge",
+      "kind": "read",
+      "description": {
+        "ar": "يبحث في نصوص سجلات الشركة (كالمهام والفرص) عن ما يخص السؤال ويعيد المقاطع التي يحق للمستخدم قراءتها",
+        "en": "Search the text of the company's records (such as tasks and opportunities) for what the question asks, and return the passages the user may read"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/ai/knowledge/resolve"
+      },
+      "input_map": {
+        "body": {
+          "refs": "$refs"
+        }
+      },
+      "result_summary": [
+        "items[]"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": true,
+      "requires_approval": false
+    },
+    {
+      "name": "ai_help.search_guide",
+      "kind": "read",
+      "description": {
+        "ar": "يبحث في دليل استخدام ليوان عن الأقسام المطابقة للسؤال ويعيد عنوان كل قسم وخطواته ورابط صفحته",
+        "en": "Search the LiwanOS user guide for the sections that match the question, with each title, its steps and its page link"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "page": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_-]{0,39}$"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/ai/help"
+      },
+      "input_map": {
+        "query": {
+          "q": "$query",
+          "page": "$page"
+        }
+      },
+      "result_summary": [
+        "items[].app",
+        "items[].title",
+        "items[].text",
+        "items[].page",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "crm.get_dashboard",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض أرقام لوحة المبيعات للمستخدم ولمديره",
+        "en": "Show the sales dashboard figures for the user and, for a manager, the team"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/crm/dashboard"
+      },
+      "input_map": {},
+      "result_summary": [
+        "agent.due_now",
+        "agent.new_today",
+        "agent.won_this_month",
+        "manager.unassigned",
+        "manager.needs_manager",
+        "manager.due_follow_ups",
+        "manager.won_this_month"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "crm.list_opportunities",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض الفرص البيعية مع مرحلتها ومسؤولها وقيمتها المتوقعة",
+        "en": "List sales opportunities with stage, owner and expected revenue"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "won",
+              "lost",
+              "all"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/crm/opportunities"
+      },
+      "input_map": {
+        "query": {
+          "status": "$status",
+          "due": "$due",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].contact_name",
+        "items[].stage.name",
+        "items[].user.name",
+        "items[].status",
+        "items[].expected_revenue",
+        "items[].probability",
+        "items[].next_call_at",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.get_invoice_counts",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض عدد الفواتير الإجمالي وعددها حسب الحالة (مسودة، مرحّلة، ملغاة) مع إمكانية التصفية بالنوع والفترة",
+        "en": "Count invoices in total and by state (draft, posted, cancel), optionally filtered by type and period"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "move_type": {
+            "type": "string",
+            "enum": [
+              "out_invoice",
+              "out_refund",
+              "in_invoice",
+              "in_refund"
+            ]
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/invoices/summary"
+      },
+      "input_map": {
+        "query": {
+          "move_type": "$move_type",
+          "date_from": "$date_from",
+          "date_to": "$date_to"
+        }
+      },
+      "result_summary": [
+        "total",
+        "draft",
+        "posted",
+        "cancel"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.get_receivables_aging",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض أعمار الذمم المدينة أو الدائنة في تاريخ محدد مجمّعة حسب فترات الاستحقاق ولكل حساب دون تفصيل الأطراف",
+        "en": "Show aged receivable or payable balances as of a date, grouped by aging buckets in totals and per account without per-partner rows"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "receivable",
+              "payable"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "date_to"
+        ]
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/reports/aged-partner-balance"
+      },
+      "input_map": {
+        "query": {
+          "date_to": "$date_to",
+          "kind": "$kind"
+        }
+      },
+      "result_summary": [
+        "date_to",
+        "kind",
+        "currency",
+        "totals.current",
+        "totals.days_1_30",
+        "totals.days_31_60",
+        "totals.days_61_90",
+        "totals.days_91_120",
+        "totals.days_over_120",
+        "totals.total",
+        "accounts[].account.code",
+        "accounts[].account.name",
+        "accounts[].current",
+        "accounts[].days_1_30",
+        "accounts[].days_31_60",
+        "accounts[].days_61_90",
+        "accounts[].days_91_120",
+        "accounts[].days_over_120",
+        "accounts[].total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.get_settings",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة وإعدادات حد الائتمان واحتساب الشيكات غير المحصّلة وإعادة تقييم العملات ونطاق المطابقة التلقائية للكشوف البنكية والقيود المتكررة",
+        "en": "Show Finance sections, locked-period policies, credit limit settings (including whether uncollected customer cheques count), FX revaluation method and reversal policy, the bank auto-match scope, and recurring entry lock behavior"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/settings"
+      },
+      "input_map": {},
+      "result_summary": [
+        "modules.assets",
+        "modules.budgets",
+        "modules.analytic",
+        "modules.multi_currency",
+        "modules.recurring",
+        "modules.cheques",
+        "modules.approvals",
+        "fx_revaluation_method",
+        "fx_reversal",
+        "payment_posting_mode",
+        "branch_policy",
+        "statement_locked_lines",
+        "auto_match_scope",
+        "locked_depreciation",
+        "locked_bill_date",
+        "recurring_on_lock",
+        "cheques_postdated",
+        "credit_open_cheques",
+        "vendor_withholding",
+        "credit_limit_mode",
+        "account_default_credit_limit",
+        "approved_invoice_max_age_days",
+        "policy",
+        "policy_inherited"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.list_cheques",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض الشيكات الواردة والصادرة وحالة تسويتها",
+        "en": "List incoming and outgoing cheques and their clearing status"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "cheque_status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "in_hand",
+              "deposited",
+              "issued",
+              "cleared",
+              "bounced",
+              "canceled"
+            ]
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/cheques"
+      },
+      "input_map": {
+        "query": {
+          "cheque_status": "$cheque_status",
+          "date_from": "$date_from",
+          "date_to": "$date_to",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].payment_type",
+        "items[].cheque_status",
+        "items[].date",
+        "items[].maturity_date",
+        "items[].currency",
+        "items[].amount",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.list_fx_revaluations",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض عمليات إعادة تقييم العملات وأرباحها وخسائرها",
+        "en": "List currency revaluations with gains and losses"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/fx-revaluations"
+      },
+      "input_map": {
+        "query": {
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].date",
+        "items[].state",
+        "items[].gain",
+        "items[].loss",
+        "items[].stale",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.list_invoices",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض الفواتير مع حالتها ومبالغها والمتبقي منها",
+        "en": "List invoices with state, amounts and amount due"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "move_type": {
+            "type": "string",
+            "enum": [
+              "out_invoice",
+              "out_refund",
+              "in_invoice",
+              "in_refund"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "posted",
+              "cancel"
+            ]
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/invoices"
+      },
+      "input_map": {
+        "query": {
+          "move_type": "$move_type",
+          "state": "$state",
+          "date_from": "$date_from",
+          "date_to": "$date_to",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].move_type",
+        "items[].state",
+        "items[].payment_state",
+        "items[].partner.name",
+        "items[].invoice_date",
+        "items[].invoice_date_due",
+        "items[].currency",
+        "items[].amount_total",
+        "items[].amount_residual",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "finance.list_payments",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض الدفعات الواردة والصادرة مع مبالغها",
+        "en": "List incoming and outgoing payments with their amounts"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "payment_type": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ]
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/finance/payments"
+      },
+      "input_map": {
+        "query": {
+          "payment_type": "$payment_type",
+          "date_from": "$date_from",
+          "date_to": "$date_to",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].payment_type",
+        "items[].state",
+        "items[].partner.name",
+        "items[].date",
+        "items[].currency",
+        "items[].amount",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "helpdesk.get_report",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض تقرير الدعم الفني لفترة محددة مع مؤشرات الأداء وأحمال الموظفين كما يحسبها النظام",
+        "en": "Show the Support Desk report for a period with KPIs and agent workload as computed by the server"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "7",
+              "30",
+              "90",
+              "365"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/helpdesk/reports"
+      },
+      "input_map": {
+        "query": {
+          "period": "$period"
+        }
+      },
+      "result_summary": [
+        "period",
+        "total",
+        "open",
+        "closed",
+        "kpis.first_response_hours",
+        "kpis.first_response_target",
+        "kpis.first_response_answered",
+        "kpis.resolution_hours",
+        "kpis.resolution_target",
+        "kpis.sla_met",
+        "kpis.sla_late",
+        "kpis.sla_compliance_percent",
+        "kpis.open_percent",
+        "agents[].name",
+        "agents[].open",
+        "agents[].closed",
+        "agents[].overdue"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "helpdesk.get_ticket_counts",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض أعداد تذاكر الدعم المفتوحة وغير المسندة وتذاكري والمتأخرة كما يحسبها النظام",
+        "en": "Show support ticket counts (open, unassigned, mine and overdue) as computed by the server"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/helpdesk/summary"
+      },
+      "input_map": {},
+      "result_summary": [
+        "open",
+        "unassigned",
+        "mine",
+        "overdue"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "helpdesk.list_open_tickets",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض التذاكر المفتوحة في الدعم الفني",
+        "en": "List the open support tickets"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/helpdesk/tickets"
+      },
+      "input_map": {
+        "query": {
+          "state": "open",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].number",
+        "items[].subject",
+        "items[].stage.name",
+        "items[].team.name",
+        "items[].assignee.name",
+        "items[].sla.state",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "helpdesk.list_tickets",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض التذاكر التي يراها المستخدم في الدعم الفني",
+        "en": "List the support tickets the user may read"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "assignee": {
+            "type": "string",
+            "enum": [
+              "me",
+              "none"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/helpdesk/tickets"
+      },
+      "input_map": {
+        "query": {
+          "assignee": "$assignee",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].number",
+        "items[].subject",
+        "items[].stage.name",
+        "items[].team.name",
+        "items[].assignee.name",
+        "items[].priority",
+        "items[].created_at",
+        "items[].sla.state",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "hr.get_my_profile",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض المسمى الوظيفي والقسم والمدير للمستخدم",
+        "en": "Show the user's job title, department and manager"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/hr/me"
+      },
+      "input_map": {},
+      "result_summary": [
+        "id",
+        "name",
+        "job_title",
+        "department.name",
+        "manager.name"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "inventory.list_stock",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض كميات المخزون الحالية",
+        "en": "List the stock on hand"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/inventory/stock"
+      },
+      "input_map": {
+        "query": {
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].product.name",
+        "items[].location.name",
+        "items[].quantity",
+        "items[].available",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "meetings.list_my_meetings",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض اجتماعات المستخدم في فترة مع حالتها ومنظمها",
+        "en": "List the user's meetings in a period with state and organizer"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "confirmed",
+              "done",
+              "cancelled"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/meetings"
+      },
+      "input_map": {
+        "query": {
+          "mine": "1",
+          "date_from": "$date_from",
+          "date_to": "$date_to",
+          "state": "$state",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].reference",
+        "items[].start_datetime",
+        "items[].end_datetime",
+        "items[].state",
+        "items[].organizer.name",
+        "items[].open_resolution_count",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "operations.list_my_requests",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض طلبات المستخدم في العمليات وحالتها",
+        "en": "List the user's operation requests and their state"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "pending",
+              "returned",
+              "rejected",
+              "withdrawn",
+              "done"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/operations/requests"
+      },
+      "input_map": {
+        "query": {
+          "scope": "mine",
+          "state": "$state",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].process.name",
+        "items[].purpose",
+        "items[].state",
+        "items[].created_at",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "operations.list_requestable_processes",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض العمليات التي يستطيع المستخدم تقديم طلب بها",
+        "en": "List the processes the user can submit a request for"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/operations/processes"
+      },
+      "input_map": {
+        "query": {
+          "published": "1",
+          "requestable": "1",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].purpose",
+        "items[].description",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.draft_project",
+      "kind": "draft",
+      "description": {
+        "ar": "يجهّز مسودة مشروع تُفتح في صفحة الإنشاء الحقيقية؛ المستخدم يراجع ويرسل بنفسه",
+        "en": "Prepare a project draft that opens in the real create page; the user reviews and submits"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "date_start": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_end": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "success_criteria": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "objectives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "goal": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "metric": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "target": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              },
+              "required": [
+                "goal"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "route": null,
+      "input_map": {},
+      "result_summary": [],
+      "draft_target": "/projects/new",
+      "draft_model": "project.project",
+      "platform": false,
+      "requires_approval": true
+    },
+    {
+      "name": "pmo.get_portfolio_summary",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض ملخص محفظة المشاريع وأعدادها وحالاتها والمهام المتأخرة ومجاميع الميزانيات كما يحسبها النظام",
+        "en": "Show the project portfolio summary with counts by status, overdue tasks and budget totals as computed by the server"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "at_risk",
+              "done",
+              "off_track",
+              "on_hold",
+              "on_track",
+              "unset"
+            ]
+          },
+          "mine": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/reports/projects/summary"
+      },
+      "input_map": {
+        "query": {
+          "q": "$q",
+          "status": "$status",
+          "mine": "$mine"
+        }
+      },
+      "result_summary": [
+        "project_count",
+        "attention_project_count",
+        "overdue_task_count",
+        "status_counts[].status",
+        "status_counts[].count",
+        "totals[].currency.name",
+        "totals[].project_count",
+        "totals[].budgeted_project_count",
+        "totals[].planned",
+        "totals[].actual",
+        "totals[].remaining",
+        "totals[].over_budget_count",
+        "attention[].project.name",
+        "attention[].overdue_task_count"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.get_project",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض تفاصيل مشروع واحد وميثاقه",
+        "en": "Show one project with its charter"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "input_map": {
+        "path": {
+          "project_id": "$project_id"
+        }
+      },
+      "result_summary": [
+        "id",
+        "name",
+        "status",
+        "progress",
+        "date_start",
+        "date_end",
+        "manager.name",
+        "task_count",
+        "closed_task_count",
+        "milestone_count",
+        "charter.code",
+        "objectives[]",
+        "success_criteria",
+        "tools",
+        "charter.rationale",
+        "charter.scope"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.get_project_finance_summary",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض الميزانية والمصروف والمتبقي لمشروع واحد كما يحسبها النظام",
+        "en": "Show one project's budget, spent and remaining as computed by the server"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/finance/summary"
+      },
+      "input_map": {
+        "path": {
+          "project_id": "$project_id"
+        }
+      },
+      "result_summary": [
+        "planned",
+        "actual",
+        "remaining",
+        "utilization_percent",
+        "over_budget",
+        "budget_count",
+        "currency.name",
+        "currency.symbol"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.get_task_counts",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض أعداد المهام الإجمالية والمفتوحة والمتأخرة والمنجزة كما يحسبها النظام",
+        "en": "Show task counts (total, open, overdue and done) as computed by the server"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "enum": [
+              "mine",
+              "all"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "changes_requested",
+              "approved",
+              "waiting",
+              "done",
+              "cancelled"
+            ]
+          },
+          "project_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/tasks/summary"
+      },
+      "input_map": {
+        "query": {
+          "filter": "$filter",
+          "state": "$state",
+          "project_id": "$project_id"
+        }
+      },
+      "result_summary": [
+        "total",
+        "open",
+        "overdue",
+        "done"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.list_my_tasks",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة",
+        "en": "List the current user's tasks with state, deadline and overdue flag"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "changes_requested",
+              "approved",
+              "waiting",
+              "done",
+              "cancelled"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/tasks"
+      },
+      "input_map": {
+        "query": {
+          "filter": "mine",
+          "state": "$state",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].state",
+        "items[].date_deadline",
+        "items[].is_overdue",
+        "items[].priority",
+        "items[].project.id",
+        "items[].project.name",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.list_projects",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض المشاريع التي يراها المستخدم مع حالتها ونسبة إنجازها",
+        "en": "List the projects visible to the user with status and progress"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "input_map": {
+        "query": {
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].status",
+        "items[].progress",
+        "items[].date_end",
+        "items[].manager.name",
+        "items[].task_count",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "pmo.update_task_state",
+      "kind": "write_light",
+      "description": {
+        "ar": "ينقل مهمة إلى حالة أخرى بعد تأكيد المستخدم",
+        "en": "Move a task to another state after the user confirms"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "changes_requested",
+              "approved",
+              "waiting",
+              "done",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "task_id",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/tasks/{task_id}/transition"
+      },
+      "input_map": {
+        "path": {
+          "task_id": "$task_id"
+        },
+        "body": {
+          "state": "$state"
+        }
+      },
+      "result_summary": [
+        "id",
+        "name",
+        "state",
+        "allowed_transitions[]"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": true
+    },
+    {
+      "name": "purchase.list_orders",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض أوامر الشراء",
+        "en": "List the purchase orders"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/purchase/orders"
+      },
+      "input_map": {
+        "query": {
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].number",
+        "items[].vendor.name",
+        "items[].state",
+        "items[].amount_total",
+        "items[].currency.name",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "sales.get_sales_breakdown",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض تفصيل المبيعات مجمّعًا حسب الفترة أو مندوب المبيعات أو العميل أو المنتج",
+        "en": "Show the sales breakdown grouped by period, salesperson, customer or product"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "by": {
+            "type": "string",
+            "enum": [
+              "period",
+              "salesperson",
+              "customer",
+              "product"
+            ]
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ]
+          },
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "by"
+        ]
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/sales/reports/breakdown"
+      },
+      "input_map": {
+        "query": {
+          "by": "$by",
+          "period": "$period",
+          "date_from": "$date_from",
+          "date_to": "$date_to",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "by",
+        "period",
+        "currency.name",
+        "currency.symbol",
+        "items[].label",
+        "items[].orders",
+        "items[].quantity",
+        "items[].amount_untaxed",
+        "items[].amount_total",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "sales.get_sales_summary",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض ملخص المبيعات: عدد الطلبات والمبالغ قبل الضريبة والإجمالية للطلبات المؤكدة وعروض الأسعار والملغاة في فترة",
+        "en": "Show the sales summary: order counts, untaxed and total amounts for confirmed orders, quotations and cancelled ones in a period"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "date_to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/sales/reports/summary"
+      },
+      "input_map": {
+        "query": {
+          "date_from": "$date_from",
+          "date_to": "$date_to"
+        }
+      },
+      "result_summary": [
+        "currency.name",
+        "currency.symbol",
+        "confirmed.orders",
+        "confirmed.amount_untaxed",
+        "confirmed.amount_total",
+        "quotations.orders",
+        "quotations.amount_untaxed",
+        "quotations.amount_total",
+        "cancelled.orders",
+        "cancelled.amount_untaxed",
+        "cancelled.amount_total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "sales.list_orders",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض عروض الأسعار والطلبات",
+        "en": "List the quotations and orders"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/sales/orders"
+      },
+      "input_map": {
+        "query": {
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].number",
+        "items[].state",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "subscriptions.list_subscriptions",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض اشتراكات العملاء",
+        "en": "List the customers' subscriptions"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/subscriptions"
+      },
+      "input_map": {
+        "query": {
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].reference",
+        "items[].status",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "tasks.complete_task",
+      "kind": "write_light",
+      "description": {
+        "ar": "ينهي مهمة شخصية مفتوحة (مصدرها personal) بعد تأكيد المستخدم",
+        "en": "Mark an open personal task (source personal) done after the user confirms"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/my-tasks/{task_id}/done"
+      },
+      "input_map": {
+        "path": {
+          "task_id": "$task_id"
+        }
+      },
+      "result_summary": [
+        "id",
+        "name",
+        "state"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": true
+    },
+    {
+      "name": "tasks.create_task",
+      "kind": "write_light",
+      "description": {
+        "ar": "ينشئ مهمة شخصية للمستخدم بعد تأكيده",
+        "en": "Create a personal task for the user after they confirm"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "At most 80 characters"
+          },
+          "date_deadline": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "POST",
+        "path": "/api/v1/my-tasks"
+      },
+      "input_map": {
+        "body": {
+          "name": "$name",
+          "date_deadline": "$date_deadline"
+        }
+      },
+      "result_summary": [
+        "id",
+        "name",
+        "state",
+        "date_deadline",
+        "priority"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": true
+    },
+    {
+      "name": "tasks.get_my_summary",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض عدد مهام المستخدم المفتوحة والمتأخرة والمنجزة",
+        "en": "Count the user's open, overdue and done tasks"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/my-tasks/summary"
+      },
+      "input_map": {},
+      "result_summary": [
+        "total",
+        "open",
+        "overdue",
+        "done"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    },
+    {
+      "name": "tasks.list_my_tasks",
+      "kind": "read",
+      "description": {
+        "ar": "يعرض مهام المستخدم مع موعدها وأولويتها ومصدرها",
+        "en": "List the user's tasks with deadline, priority and source"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "closed": {
+            "type": "string",
+            "enum": [
+              "0",
+              "1"
+            ]
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "deadline",
+              "created",
+              "name"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "route": {
+        "method": "GET",
+        "path": "/api/v1/my-tasks"
+      },
+      "input_map": {
+        "query": {
+          "closed": "$closed",
+          "sort": "$sort",
+          "q": "$q",
+          "limit": "$limit"
+        }
+      },
+      "result_summary": [
+        "items[].id",
+        "items[].name",
+        "items[].state",
+        "items[].priority",
+        "items[].date_deadline",
+        "items[].source",
+        "items[].project.name",
+        "total"
+      ],
+      "draft_target": null,
+      "draft_model": null,
+      "platform": false,
+      "requires_approval": false
+    }
+  ]
+}

@@ -41,6 +41,15 @@ export const invoiceSchema = z.strictObject({
   // No label without a tax amount, and no tax amount without the label of the policy that charged it.
   .refine(i => (i.tax_label === null) === (i.tax.minor === 0), { path: ['tax_label'], message: 'A tax label exists exactly when the invoice taxes' })
 
+/** The last page number a customer may ask its invoice list for: far beyond any real list, so a hand-typed one is still answered with the total. */
+export const CUSTOMER_INVOICE_MAX_PAGE = 100_000
+const queryCount = (max: number) => z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).pipe(z.number().max(max))
+/** The query of a customer's own invoice list, as it arrives in the address: whole decimal numbers only, and no other key. */
+export const customerInvoiceListQuerySchema = z.strictObject({
+  page: queryCount(CUSTOMER_INVOICE_MAX_PAGE).default(1),
+  limit: queryCount(100).default(50),
+})
+
 /** Separate immutable correction document (issued invoices are never edited). */
 export const adjustmentSchema = z.strictObject({
   id: z.string().min(1), invoice_id: z.string().min(1), customer_id: z.string().min(1),
@@ -184,6 +193,8 @@ export const paymentAttemptRequestSchema = z.strictObject({
   if (request.save_card && !request.consent_text_version) ctx.addIssue({ code: 'custom', path: ['consent_text_version'], message: 'Saving the card needs the consent text version' })
   if (!request.save_card && request.consent_text_version) ctx.addIssue({ code: 'custom', path: ['consent_text_version'], message: 'A consent text version without saving the card' })
 })
+/** The key the local payment simulator serves. No provider accepts it, so the pay page shows a labelled stand-in for it and never loads the provider's form. */
+export const SIMULATOR_PUBLISHABLE_KEY = 'pk_test_simulator'
 /**
  * What the browser needs to show the card form: the intent it may fulfil with the publishable key (never the secret key), and the
  * amount it will be charged, which only the server decides. `expires_at` is when this form stops being usable.
@@ -207,6 +218,7 @@ export type InvoiceKind = z.infer<typeof invoiceKindSchema>
 export type InvoiceStatus = z.infer<typeof invoiceStatusSchema>
 export type InvoiceLine = z.infer<typeof invoiceLineSchema>
 export type Invoice = z.infer<typeof invoiceSchema>
+export type CustomerInvoiceListQuery = z.infer<typeof customerInvoiceListQuerySchema>
 export type BankTransferClaim = z.infer<typeof bankTransferClaimSchema>
 export type BankTransferInstructions = z.infer<typeof bankTransferInstructionsSchema>
 export type BankTransferClaimRequest = z.infer<typeof bankTransferClaimRequestSchema>

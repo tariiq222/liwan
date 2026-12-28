@@ -23,7 +23,7 @@ const textError = computed(() => props.twilio && textLength.value > maxText.valu
   : undefined)
 const catalogOn = useInboxCatalogEnabled()
 // A stored commerce message stays editable even if the feature was switched off since.
-const modes = computed<AutoContentMode[]>(() => props.allowed.filter(mode => mode !== 'commerce' || (catalogOn.value && (!props.twilio || props.twilio.hasMeta)) || draft.value.mode === 'commerce'))
+const modes = computed<AutoContentMode[]>(() => props.allowed.filter(mode => mode !== 'commerce' || (props.kind !== 'tiktok' && ((catalogOn.value && (!props.twilio || props.twilio.hasMeta)) || draft.value.mode === 'commerce'))))
 const modeItems = computed(() => modes.value.map(value => ({ value, label: t(`inbox.automation.content.${value}`) })))
 // A mode the channel does not carry (a stored interactive welcome on a TikTok channel) falls back to the first one.
 watch(modes, (allowed) => { if (!allowed.includes(draft.value.mode)) draft.value.mode = allowed[0] ?? 'text' }, { immediate: true })

@@ -5,7 +5,7 @@ import FinanceActualSource from '@/components/pmo/projects/finance/FinanceActual
 import { budgetStatus, financeSummaryMode, formatNullableAmount, formatUtilization, isExternalActual } from '@/utils/projectFinance'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 
-const props = defineProps<{ projectId: number; summary: FinanceSummary }>()
+const props = defineProps<{ projectId: number; summary: FinanceSummary; governanceEnabled?: boolean }>()
 const { t, locale } = useI18n()
 const route = useRoute()
 const unknown = computed(() => t('projects.finance.unknown'))
@@ -30,7 +30,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
 <template>
   <div v-if="show" data-testid="project-finance-summary" class="grid gap-(--liwan-gap-card)">
     <SharedRecordSection v-if="mode === 'need-budget'" variant="panel" :title="t('projects.finance.actual')">
-      <template #actions>
+      <template v-if="governanceEnabled" #actions>
         <UButton color="neutral" variant="outline" :to="charterTo" :label="t('projects.refresh.finance.viewCharter')" />
       </template>
       <div class="space-y-1">
@@ -80,7 +80,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
     <FinanceActualAccountPicker v-if="external && summary.can_choose_actual_account" :project-id="projectId" :summary="summary" />
 
     <SharedRecordSection v-if="showCharter" variant="tinted" data-testid="project-finance-charter" :title="t('projects.finance.charterEstimate')">
-      <template #actions>
+      <template v-if="governanceEnabled" #actions>
         <UButton color="neutral" variant="outline" :to="charterTo" :label="t('projects.refresh.finance.viewCharter')" />
       </template>
       <div class="space-y-1">

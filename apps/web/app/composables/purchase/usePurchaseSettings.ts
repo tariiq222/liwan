@@ -44,8 +44,7 @@ export function usePurchasePresets(enabled: MaybeRefOrGetter<boolean> = true) {
 }
 
 /**
- * Creates the two-stage default approval process of the company. The answer is not read: the settings are fetched again,
- * because the process and its readiness are the server's to report.
+ * Creates the two-stage default approval process of the company and stores the settings the server reports.
  */
 export function useCreateDefaultPurchaseProcess() {
   const { $api } = useApi()
@@ -53,8 +52,11 @@ export function useCreateDefaultPurchaseProcess() {
   const { me } = useMe()
   return useMutation({
     mutationFn: async () => {
-      await $api('/api/v1/purchase/settings/approval/default-process', { method: 'POST' })
-      await qc.invalidateQueries({ queryKey: settingsKey(me.value?.company?.id) })
+      const key = settingsKey(me.value?.company?.id)
+      const saved = await $api('/api/v1/purchase/settings/approval/default-process', { method: 'POST', schema: PurchaseSettingsSchema })
+      qc.setQueryData(key, saved)
+      await qc.invalidateQueries({ queryKey: key })
+      return saved
     },
   })
 }

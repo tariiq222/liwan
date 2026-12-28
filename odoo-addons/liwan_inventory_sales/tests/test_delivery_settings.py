@@ -47,6 +47,9 @@ class TestDeliverySettings(InventorySalesCase):
         self.assertFalse(self.read(self.branch_owner)['can_manage'])
         self.refused(self.branch_owner, 403, 'forbidden', None, delivery_mode='picking')
         self.assertTrue(self.read(self.owner)['can_manage'])
+        self.assertFalse(self.read(self.branch_owner)['can_manage_delivery'])
+        self.assertTrue(self.read(self.owner)['can_manage_delivery'])
+        self.assertFalse(self.read(self.manager)['can_manage_delivery'])
 
     def test_a_stale_revision_is_a_409_and_changes_nothing(self):
         response = self.api_as(self.owner, 'PATCH', '/api/v1/sales/settings', {'revision': 99, 'delivery_mode': 'picking', 'goods_invoice_policy_default': 'delivered'})
@@ -86,7 +89,9 @@ class TestDeliverySettings(InventorySalesCase):
 
     def test_a_retained_feature_keeps_the_keys_readable_and_still_refuses_the_write(self):
         self.feature('inventory.enabled', False, retained=True)
-        self.assertLessEqual(DELIVERY_KEYS, set(self.read(self.owner)))
+        body = self.read(self.owner)
+        self.assertLessEqual(DELIVERY_KEYS, set(body))
+        self.assertFalse(body['can_manage_delivery'])
         self.refused(self.owner, 403, 'feature_not_included', None, delivery_mode='picking')
         self.assertEqual(self.settings()._liwan_effective_delivery_mode(), 'none')
 

@@ -1,0 +1,15 @@
+[
+  {
+    "id": "hr-my-profile-en",
+    "prompt": "Who is my manager and what is my job title?",
+    "locale": "en",
+    "persona": [
+      "hr"
+    ],
+    "expected_capability": "quick",
+    "expected_agent": "hr",
+    "accepted_tools": [
+      "hr.get_my_profile"
+    ]
+  }
+]

@@ -14,7 +14,7 @@ import {
   InboxChannelSendingSchema,
   InboxContactImportResultSchema,
   InboxContactMarketingSchema,
-  InboxRefListSchema,
+  InboxAutomationChannelListSchema,
   type InboxAudienceWrite,
   type InboxCampaignPatch,
   type InboxCampaignPreviewRequest,
@@ -25,6 +25,7 @@ import {
   type InboxContactMarketingPatch,
 } from '@liwan/contracts'
 import { hasFeature } from '@/modules/registry'
+import { fetchAllPages } from '../../utils/pagedList'
 import { fileToBase64 } from '../../utils/attachmentFile'
 import { campaignPollInterval, type CampaignAction } from './inboxCampaignPresentation'
 import {
@@ -62,13 +63,19 @@ export function useInboxCampaignsEnabled() {
 
 // ---------------------------------------------------------------- campaigns
 
-/** The channels a campaign may be sent from (id and name): the automation route lists them without channel administration. */
+/** Every WhatsApp channel, whatever its state (a past campaign's may be disabled since): the automation route lists them without channel administration. */
 export function useInboxCampaignChannels() {
   const { $api } = useApi()
   return useQuery({
     queryKey: inboxCampaignKeys.channels,
     retry: false,
-    queryFn: () => $api('/api/v1/inbox/automation/channels', { schema: InboxRefListSchema }),
+    queryFn: async ({ signal }) => {
+      const result = await fetchAllPages(offset => $api('/api/v1/inbox/automation/channels', {
+        signal, query: { limit: MAX_PICKER, offset }, schema: InboxAutomationChannelListSchema,
+      }), signal)
+      const items = result.items.filter(channel => channel.kind === 'whatsapp')
+      return { items, total: items.length }
+    },
   })
 }
 

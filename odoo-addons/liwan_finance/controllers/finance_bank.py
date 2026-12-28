@@ -255,8 +255,9 @@ def _match_items(line, items, rule=None):
     ``details.move_line_id``. A cent the last item leaves on the wrong side stays visible as the leftover, which needs an
     account to book. 422 ``period_locked`` when a lock date covers the line (the tax lock too when the rule books a tax), and
     the vendor withholding refusal the reconciliation of an item would meet (``check_bank_match``), so a preview answers it
-    as the booking does.
+    as the booking does; 422 ``parent_journal`` for an item of a document in a closed parent journal.
     """
+    items.move_id._liwan_require_open_journal()
     _require_fx_ready(line, items)
     require_open_period(line.date, line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id)
     check_bank_match(line, items)
@@ -845,6 +846,8 @@ class FinanceBankController(http.Controller):
         line = _find_statement_line(line_id)
         if not line.is_reconciled:
             raise ApiError(422, 'invalid_state', 'the statement line is not reconciled')
+        booked = line.move_id.line_ids
+        attempt((booked.matched_debit_ids.debit_move_id | booked.matched_credit_ids.credit_move_id).move_id._liwan_require_open_journal)
         attempt(line.unreconcile_bank_line, day=line.date, journal=line.journal_id, company=line.company_id)
         request.env['liwan.finance.audit.event']._liwan_log('bank_line_unreconciled', line)
         return dump_bank_line(line)
@@ -879,7 +882,7 @@ class FinanceBankController(http.Controller):
         found = _certain_matches(open_lines)
         # the entry and the account type of every candidate are read once here, not once per matched line
         every_candidate = request.env['account.move.line'].concat(*found.values())
-        every_candidate.move_id.fetch(['name'])
+        every_candidate.move_id.fetch(['name', 'company_id', 'journal_id', 'reversed_entry_id'])
         every_candidate.account_id.fetch(['account_type'])
         settled = request.env['account.move.line']
         for line in open_lines:
@@ -909,6 +912,7 @@ class FinanceBankController(http.Controller):
                     continue
             if not apply and len(candidates) == 1:
                 try:
+                    candidates.move_id._liwan_require_open_journal()
                     check_bank_match(line, candidates)
                 except PostingRefused as error:
                     review.append(_failed(line, candidates, error))

@@ -35,6 +35,8 @@ describe('channel tabs', () => {
     expect(visibleChannelTabs('tiktok', { ...open, canAutomation: false })).toEqual(['details', 'shortcuts', 'import'])
     expect(visibleChannelTabs('tiktok', { ...open, automation: false })).toEqual(['details', 'shortcuts', 'import'])
     // A templates manager who is not a channel administrator keeps the templates tab, never the admin-only tabs.
-    expect(visibleChannelTabs('whatsapp', { ...open, canChannels: false })).toEqual(['details', 'templates'])
+    expect(visibleChannelTabs('whatsapp', { ...open, canChannels: false })).toEqual(['templates'])
+    // The details page is administration too: an automation manager alone would open a forbidden page.
+    expect(visibleChannelTabs('tiktok', { ...open, canTemplates: false, canChannels: false })).toEqual(['automation'])
   })
 })

@@ -33,7 +33,7 @@ function form(file: string, routeQuery: Record<string, string> = {}, seriesIniti
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => ref(true),
     useSsrQuerySeed: () => {}, // Client workflow harness; actual SSR is tested separately.
     useMeetingSubmitError: () => ({ fieldErrors: computed(() => ({})), submitError: computed(() => '') }),
-    useAccess: () => ({ can: () => true }), usePeople: () => ({}),
+    useAccess: () => ({ can: () => true }), useRecordPickerAvailable: () => computed(() => true), usePeople: () => ({}),
     useMeeting: () => ({ data: meeting, error: ref(null) }),
     parsePositiveId, ApiError,
     useMeetingSeries: () => ({ data: seriesData, isLoading: seriesLoading, error: ref(null) }),

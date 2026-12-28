@@ -12,7 +12,8 @@ const id = computed(() => {
   return Number.isSafeInteger(value) && value > 0 ? value : null
 })
 const channels = useInboxAutomationChannels()
-const channelName = computed(() => channels.data.value?.items.find(item => item.id === id.value)?.name ?? '')
+const channel = computed(() => channels.data.value?.items.find(item => item.id === id.value))
+const channelName = computed(() => channel.value?.name ?? '')
 const automation = useInboxChannelAutomation(id)
 </script>
 
@@ -26,6 +27,6 @@ const automation = useInboxChannelAutomation(id)
     @retry="hydrated && (channels.refetch(), automation.refetch())"
   >
     <SharedForbiddenState v-if="id && !canView('inbox.automation.manage')" />
-    <InboxChannelAutomationForm v-else-if="id && automation.data.value" :channel-id="id" :readonly="!can('inbox.automation.manage')" :automation="automation.data.value" />
+    <InboxChannelAutomationForm v-else-if="id && channel && automation.data.value" :channel-id="id" :kind="channel.kind" :readonly="!can('inbox.automation.manage')" :automation="automation.data.value" />
   </SharedRecordPage>
 </template>

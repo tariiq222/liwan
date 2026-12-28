@@ -253,7 +253,9 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   templates). Storybook files and `apps/web/e2e-rtl` select `rtl-stories`; web unit tests and `apps/web/*.md`
   select nothing beyond `static`. The push to `main` runs every stage.
 - An addon file selects `static`, the Odoo stages with affected modules, and `e2e-odoo`. The other stages in the
-  addon rule run on the push to `main`.
+  addon rule run on the push to `main`. Three files also select `ai-service`, whose tests load them:
+  `odoo-addons/liwan_platform/outbound_terms.py`, `odoo-addons/liwan_platform/outbound_scan.py` and
+  `odoo-addons/liwan_platform/data/sensitive_terms.json`.
 - A change limited to `apps/web/server/` does not select `rtl-stories`: the Storybook build imports no
   server file.
 - The `odoo` stages reach only the affected release modules: the addons changed under `odoo-addons/<addon>/`

@@ -113,7 +113,10 @@ class TestFinanceInvoicePaidEvent(PaidEventMixin, LiwanFinanceWriteCase):
         self.subscribe(branch)
         self.crm.company_id = self.company
         income = accounts.filtered(lambda account: account.account_type == 'income')[:1]
-        move = self.make_move(company=branch, lines=[self.line(self.crm, 5, account_id=income.id)])
+        # Recorded in the parent's journal by name, as a branch invoice could be before it took its branch's own one.
+        move = self.make_move(
+            company=branch, lines=[self.line(self.crm, 5, account_id=income.id)], journal_id=self._journal(self.company, 'sale').id,
+        )
         self.assertEqual((move.company_id, move.journal_id.company_id), (branch, self.company))
         paid = self.api('POST', PAYMENTS, json={
             'invoice_ids': move.ids, 'amount': move.amount_residual, 'payment_date': '2026-11-01', 'journal_id': bank.id,

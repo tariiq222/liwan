@@ -93,7 +93,7 @@ class LiwanAccessBranchRule(models.Model):
 
 
 class LiwanAccessBranchStrict(models.Model):
-    """One row per application scope the tenant keeps out of branch inheritance."""
+    """The company's explicit choice for one application scope; without a row the scope keeps its declared default."""
     _name = 'liwan.access.branch.strict'
     _description = 'LiwanOS Stricter Branch Scope'
     _liwan_scope = 'company'
@@ -101,6 +101,7 @@ class LiwanAccessBranchStrict(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     scope = fields.Char(required=True)
+    enabled = fields.Boolean(required=True, default=True)
     _scope_unique = models.Constraint('UNIQUE(company_id, scope)', 'strict scope must be unique')
 
     @api.model_create_multi
@@ -282,10 +283,22 @@ class LiwanBranchAccessService(models.AbstractModel):
         return {}
 
     @api.model
+    def _liwan_branch_strict_default_scopes(self):
+        """Scope keys that are strict while the company has made no choice; each application adds its own."""
+        return set()
+
+    @api.model
     def _liwan_branch_strict_enabled(self):
-        self.env['liwan.access.branch.strict'].flush_model(['company_id', 'scope'])
-        self.env.cr.execute('SELECT scope FROM liwan_access_branch_strict WHERE company_id = %s', [self.env.company.id])
-        return {scope for scope, in self.env.cr.fetchall()}
+        """The scopes in effect: the company's explicit choice, else the default the owning application declares."""
+        defaults = self._liwan_branch_strict_default_scopes()
+        if not defaults <= set(self._liwan_branch_strict_definitions()):
+            msg = 'strict_default_scope_invalid'
+            raise ValidationError(msg)
+        self.env['liwan.access.branch.strict'].flush_model(['company_id', 'scope', 'enabled'])
+        self.env.cr.execute(
+            'SELECT scope, enabled FROM liwan_access_branch_strict WHERE company_id = %s', [self.env.company.id])
+        choices = dict(self.env.cr.fetchall())
+        return {scope for scope in defaults | set(choices) if choices.get(scope, True)}
 
     @api.model
     def _liwan_branch_strict_narrow(self, grants, enabled):
@@ -314,7 +327,7 @@ class LiwanBranchAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_branch_strict_switch(self, scope):
-        """The stored switch of ``scope``; the caller has already authorized reading or writing it."""
+        """The switch of ``scope`` in effect; the caller has already authorized reading or writing it."""
         return {'scope': scope, 'enabled': scope in self._liwan_branch_strict_enabled()}
 
     @api.model
@@ -333,24 +346,27 @@ class LiwanBranchAccessService(models.AbstractModel):
         root = self.env.company
         self._liwan_lock_branch_policy()
         before = sorted(self._liwan_branch_strict_enabled())
-        if not enabled and scope in before:
+        if enabled == (scope in before):
+            return self._liwan_branch_strict_switch(scope)
+        if not enabled:
             self._liwan_assert_branch_policy_self_grant(
                 self._liwan_descendant_memberships(), mode=root.liwan_branch_access_mode,
                 strict_scopes=set(before) - {scope},
             )
+        # Before the row: the lock leaves a request that waited for it with its older snapshot, so a first choice made
+        # meanwhile must fail here, where the request is replayed, and not on the unique constraint of the row.
+        self._liwan_bump_policy(root)
         Strict = self.env['liwan.access.branch.strict']
         with marked(self.env, {BRANCH_POLICY_MARKER: {root.id}}):
             row = Strict.search([('company_id', '=', root.id), ('scope', '=', scope)])
-            if enabled and not row:
-                Strict.create({'company_id': root.id, 'scope': scope})
-            elif not enabled and row:
-                row.unlink()
+            if row:
+                row.write({'enabled': enabled})
+            else:
+                Strict.create({'company_id': root.id, 'scope': scope, 'enabled': enabled})
         after = sorted(self._liwan_branch_strict_enabled())
-        if after != before:
-            self._liwan_bump_policy(root)
-            self.env['liwan.access.audit']._liwan_log(
-                'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
-                actor=self.env.user)
+        self.env['liwan.access.audit']._liwan_log(
+            'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
+            actor=self.env.user)
         return self._liwan_branch_strict_switch(scope)
 
     @api.model

@@ -38,6 +38,8 @@ export function inboxEventAffectsQuery(
     // Preview renders template parameters, not consent/eligibility; ordinary conversation changes do not affect it.
     return template && matchesOrUnknown(templateIds, (key[3] as { template_id?: unknown } | undefined)?.template_id)
   }
+  // The report filters name channels, departments and agents: definitions, like the static families above.
+  if (key[1] === 'reports' && key[2] === 'options') return false
   if (key[1] === 'reports' && key[2] === 'template') return conversation || matchesOrUnknown(templateIds, key[3])
   if (key[1] === 'tiktok-shortcuts' || key[1] === 'tiktok-sync') return conversation
   // Flows, campaigns, audiences, contact marketing and channel metadata/health can change together in one webhook.
