@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from io import BytesIO
+from unittest.mock import patch
 
 import psycopg2
 from PIL import Image
@@ -12,7 +13,6 @@ from odoo.tools import SQL
 from odoo.addons.base.models.assetsbundle import AssetsBundle
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
-from odoo.addons.liwan_platform.models.tenant_profile import LOCK_TIMING
 
 MIB = 1048576
 
@@ -33,8 +33,11 @@ class TestStorageCounter(TransactionCase):
 
     def _limit_above_usage(self, headroom_mib=1000):
         used = self.service._liwan_count_storage_bytes()
+        self._set_limit(-(-used // MIB) + headroom_mib)
+
+    def _set_limit(self, limit_mb):
         self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**self.tenant_profile.features, 'storage.limit_mb': -(-used // MIB) + headroom_mib},
+            'features': {**self.tenant_profile.features, 'storage.limit_mb': limit_mb},
         })
 
     def _statements(self, action):
@@ -132,20 +135,43 @@ class TestStorageCounter(TransactionCase):
             self.assertEqual(self._used(), used)
         self.assertEqual(used, self.service._liwan_count_storage_bytes())
 
-    def test_attachment_changes_never_touch_the_tenant_profile_row(self):
-        self._limit_above_usage()
+    @contextmanager
+    def _assert_no_profile_lock(self):
         self.env.flush_all()
         revision = self.tenant_profile.quota_revision
-        with self.assertNoLogs('odoo.addons.liwan_platform.models.tenant_profile', 'DEBUG'):
-            # At DEBUG `_liwan_lock` notes the first lock of a transaction here; forget the one the limit write took.
-            self.cr.postcommit.data.pop(LOCK_TIMING, None)
-            record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
-            record.write({'raw': b'x' * 5000})
-            record.write({'raw': b'x' * 40})
-            record.write({'mimetype': 'text/csv'})
-            record.unlink()
-            self.assertNotIn(LOCK_TIMING, self.cr.postcommit.data)
+        with patch.object(type(self.tenant_profile), '_liwan_lock', autospec=True) as lock:
+            yield
+            self.env.flush_all()
+        lock.assert_not_called()
         self.assertEqual(self.tenant_profile.quota_revision, revision)
+
+    def _change_an_attachment(self):
+        record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
+        record.write({'raw': b'x' * 5000})
+        record.write({'raw': b'x' * 40})
+        record.write({'mimetype': 'text/csv'})
+        record.unlink()
+
+    def test_attachment_changes_under_the_limit_never_lock_the_tenant_profile(self):
+        self._limit_above_usage()
+        with self._assert_no_profile_lock():
+            self._change_an_attachment()
+
+    def test_attachment_changes_without_a_limit_never_lock_the_tenant_profile(self):
+        self._set_limit(None)
+        with self._assert_no_profile_lock():
+            self._change_an_attachment()
+
+    def test_attachment_changes_over_the_limit_never_lock_the_tenant_profile(self):
+        record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
+        self._set_limit(1)
+        with self._assert_no_profile_lock():
+            with self.assertRaises(LiwanAccessRule):
+                self.Attachment.create({'name': 'b.txt', 'raw': b'y', 'mimetype': 'text/plain'})
+            with self.assertRaises(LiwanAccessRule):
+                record.write({'raw': b'x' * (3 * MIB)})
+            record.write({'raw': b'x' * MIB})
+            record.unlink()
 
     def test_a_total_that_is_too_high_flags_no_file_under_a_new_limit(self):
         record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})

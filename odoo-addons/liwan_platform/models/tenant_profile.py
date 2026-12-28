@@ -1,8 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
 import re
-import sys
-import time
 from contextlib import contextmanager
 
 from odoo import api, fields, models
@@ -21,8 +19,6 @@ from odoo.addons.liwan_platform.models.entitlement_service import (
 _logger = logging.getLogger(__name__)
 # Set only by `_liwan_add_ai_paid`: the one writer of `ai_paid_total`.
 AI_PAID_CONTEXT = 'liwan_platform.ai_paid_total'
-# Key in the cursor's postcommit data of the timed profile row lock the transaction holds.
-LOCK_TIMING = 'liwan_platform.profile_lock_timing'
 
 # LiwanOS's accounting baseline. The root company is Saudi before `account` installs, so stock
 # loads the `sa` chart and its VAT taxes (`account/models/ir_module.py`, `IrModuleModule.write`)
@@ -36,28 +32,6 @@ BASELINE_CURRENCY = 'base.SAR'
 PUBLIC_HOST_PATTERN = re.compile(
     r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+',
 )
-
-
-def _time_lock(cr, line, started, acquired):
-    """Log one line for a profile row lock: at once when it was not acquired, else when the transaction ends.
-
-    A rollback to a savepoint releases the row earlier than this reports.
-    """
-    wait_ms = ((acquired or time.monotonic()) - started) * 1000
-
-    def log():
-        hold_ms = None if acquired is None else round((time.monotonic() - acquired) * 1000, 1)
-        _logger.debug(
-            'tenant profile lock: operation=%s mode=%s wait_ms=%.1f hold_ms=%s',
-            line['operation'], line['mode'], wait_ms, hold_ms,
-        )
-
-    if acquired is None:
-        log()
-        return
-    cr.postcommit.data[LOCK_TIMING] = line
-    cr.postcommit.add(log)
-    cr.postrollback.add(log)
 
 
 class LiwanTenantProfile(models.Model):
@@ -329,25 +303,11 @@ class LiwanTenantProfile(models.Model):
 
     def _liwan_lock(self, *, shared=False):
         self.ensure_one()
-        line = None
-        if _logger.isEnabledFor(logging.DEBUG):
-            held = self.env.cr.postcommit.data.get(LOCK_TIMING)
-            mode = 'share' if shared else 'update'
-            # Time the first acquisition and a share-to-update upgrade; taking a held lock again never waits.
-            if held is None or (held['mode'] == 'share' and not shared):
-                line = {'operation': sys._getframe(1).f_code.co_name, 'mode': mode}
-        started = time.monotonic()
-        acquired = None
-        try:
-            self.env.cr.execute(
-                ('SELECT id FROM liwan_tenant_profile WHERE id = %s FOR SHARE'
-                 if shared else 'SELECT id FROM liwan_tenant_profile WHERE id = %s FOR UPDATE'),
-                [self.id],
-            )
-            acquired = time.monotonic()
-        finally:
-            if line:
-                _time_lock(self.env.cr, line, started, acquired)
+        self.env.cr.execute(
+            ('SELECT id FROM liwan_tenant_profile WHERE id = %s FOR SHARE'
+             if shared else 'SELECT id FROM liwan_tenant_profile WHERE id = %s FOR UPDATE'),
+            [self.id],
+        )
         self.invalidate_recordset()
         return self.browse(self.id)
 

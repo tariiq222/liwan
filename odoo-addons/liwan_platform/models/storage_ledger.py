@@ -17,7 +17,6 @@ ever taken while that lock is held.
 """
 import contextlib
 import logging
-import time
 
 from odoo import models
 
@@ -72,14 +71,8 @@ def ledger_writer(env):
         with env.registry.cursor() as cr:
             if cr.connection is not env.cr.connection:
                 cr.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
-                started = time.monotonic()
                 cr.execute("SELECT pg_advisory_xact_lock(hashtext('liwan.storage.entry'))")
-                acquired = time.monotonic()
                 yield cr
-                _logger.debug(
-                    'storage ledger lock: wait_ms=%.1f hold_ms=%.1f',
-                    (acquired - started) * 1000, (time.monotonic() - acquired) * 1000,
-                )
                 return
     yield env.cr
 
