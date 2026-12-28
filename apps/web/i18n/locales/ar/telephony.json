@@ -98,6 +98,9 @@
       "lineKindAnalogGatewayHint": "جهاز بوابة في موقع الشركة يسجّل في ليوان لربط خطوط الهاتف الأرضي.",
       "lineKindMobileGateway": "بوابة شريحة جوال (GSM)",
       "lineKindMobileGatewayHint": "جهاز بوابة في موقع الشركة يسجّل في ليوان لربط شرائح الجوال.",
+      "lineKindExistingPbx": "ربط سنترال قائم (PBX)",
+      "lineKindExistingPbxHint": "ربط سنترال خارجي قائم لدى الشركة مع ليوان.",
+      "lineKindExistingPbxSoon": "قريبًا — غير متاح للاختيار حاليًا.",
       "lineConnectionTitle": "بيانات الاتصال",
       "lineAuthMethod": "طريقة المصادقة مع المزود",
       "lineAuthCredentials": "اسم مستخدم وكلمة مرور",
@@ -244,6 +247,7 @@
       "backspace": "حذف آخر رقم",
       "invalidNumber": "أدخل رقم تمثيلة أو رقم هاتف دولي صالح.",
       "phoneNotReady": "الهاتف غير جاهز بعد لإجراء المكالمة.",
+      "commandNotDelivered": "لم يُنفَّذ الأمر على الهاتف. حاول مرة أخرى.",
       "failure": {
         "connectionClosed": "انقطع الاتصال بخدمة الهاتف.",
         "registrationFailed": "تعذّر تسجيل الهاتف على الشبكة.",

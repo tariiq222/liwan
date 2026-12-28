@@ -7,6 +7,8 @@ import { isKpiTileActive, resolveKpiTileTo, type KpiTile } from '../../../utils/
 const props = withDefaults(defineProps<{
   tiles?: readonly KpiTile[]
   loading?: boolean
+  /** Opt in to the ready compact tile geometry, with an optional caption and progress row. */
+  loadingLayout?: 'figures' | 'progress'
   /** Skeleton count while loading; defaults to the number of tiles, or 4 without any. */
   skeletonCount?: number
   /** The region's accessible name; defaults to "Key figures". */
@@ -41,6 +43,9 @@ const skeletons = computed(() => props.skeletonCount ?? (props.tiles.length || 4
         :active="tile.active"
         value-dir="ltr"
       />
+    </template>
+    <template v-else-if="props.loadingLayout">
+      <SharedMetricTile v-for="n in skeletons" :key="n" density="compact" loading :loading-progress="props.loadingLayout === 'progress'" label="" :value="null" />
     </template>
     <template v-else>
       <USkeleton v-for="n in skeletons" :key="n" class="h-[4.5rem] rounded-card" />

@@ -89,9 +89,12 @@ const menu = computed<MenuItem[][]>(() => [
           color="neutral"
           variant="ghost"
           :disabled="!hydrated"
-          :aria-label="me ? `${t('app.shell.account')}: ${me.display_name}` : t('app.shell.account')"
         >
-          <UAvatar size="sm" :text="initials" :alt="me?.display_name ?? t('app.shell.account')" />
+          <!-- The button is named by its text, so the name holds what is visible. `.account-copy` shows from 1100px
+               (shell.css); below that the name is read from the hidden text. -->
+          <span class="sr-only">{{ t('app.shell.account') }}</span>
+          <span class="sr-only min-[1100px]:hidden">{{ me?.display_name }}</span>
+          <UAvatar aria-hidden="true" size="sm" :text="initials" />
           <span class="account-copy">
             <span class="account-name">{{ me?.display_name }}</span>
             <span class="account-role">{{ roleNames }}</span>

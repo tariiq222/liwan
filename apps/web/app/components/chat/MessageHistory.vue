@@ -25,6 +25,7 @@ const props = defineProps<{
   peerSeenMessageId?: number | null
   direct?: boolean
   q?: string
+  /** Only the reader's starred messages: the list's Starred filter applied to the open thread. */
   starred?: boolean
   /** False for a read-only tenant: no write action is offered and nothing is marked read. */
   writable?: boolean
@@ -390,9 +391,9 @@ watch(() => props.denied, (value) => { if (value) seal() })
     </div>
     <SharedEmptyState
       v-else-if="!items.length && !pendingBody"
-      :icon="q ? 'i-lucide-filter-x' : 'i-lucide-messages-square'"
-      :title="t(q ? 'chat.emptySearchMessages' : 'chat.emptyThread')"
-      :description="q ? undefined : t('chat.emptyThreadHint')"
+      :icon="q || starred ? 'i-lucide-filter-x' : 'i-lucide-messages-square'"
+      :title="t(q ? 'chat.emptySearchMessages' : starred ? 'chat.emptyStarredMessages' : 'chat.emptyThread')"
+      :description="q || starred ? undefined : t('chat.emptyThreadHint')"
       class="m-4"
     />
     <div v-else ref="scroller" class="liwan-chat-scroller min-h-0 flex-1 overflow-y-auto px-4 py-2" data-testid="chat-scroller" @scroll="onScroll">

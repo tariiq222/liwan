@@ -13,7 +13,7 @@ import { resetFeedbackKeysForTests, resetFeedbackRateForTests } from '../feedbac
 
 // Shared mode is the host binding of the request; these two stand in for the registry and the tenant transport.
 const shared = vi.hoisted(() => ({ tenantId: null as string | null, me: null as unknown }))
-vi.mock('../tenantRequest', () => ({ tenantRequest: () => (shared.tenantId ? { tenantId: shared.tenantId } : null) }))
+vi.mock('../tenantRequest', () => ({ tenantRequest: () => (shared.tenantId ? { tenantId: shared.tenantId } : null), tenantUpstreamHeaders: () => ({}) }))
 vi.mock('../tenantTransport', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../tenantTransport')>()),
   tenantTransport: async () => new Response(JSON.stringify(shared.me), { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -30,6 +30,9 @@ const ME = {
 const GOOD = { type: 'feedback', subject: 'Slow list', body: 'The list takes long to open.', page: '/crm/leads' }
 
 let intake: http.Server
+let odoo: http.Server
+/** How often Odoo was asked about a session: by the admission check and by the routes' own read. */
+let odooCalls = 0
 let app: http.Server
 let base: string
 let dir: string
@@ -50,10 +53,18 @@ const writeKeys = (keys: unknown) => writeFileSync(keysFile, typeof keys === 'st
 beforeAll(async () => {
   for (const [name, value] of Object.entries({ createError, defineEventHandler, getHeader, setResponseHeader, setResponseStatus })) vi.stubGlobal(name, value)
   vi.stubGlobal('useRuntimeConfig', () => config)
-  vi.stubGlobal('$fetch', async (_url: string, options: { headers: { cookie: string } }) => {
-    const session = Object.entries(sessions).find(([cookie]) => options.headers.cookie.includes(cookie))?.[1] ?? { status: 401 }
-    if (session.status !== 200) throw Object.assign(new Error('upstream'), { statusCode: session.status, data: { code: session.code } })
-    return session.me
+  odoo = http.createServer((req, res) => {
+    odooCalls++
+    const session = Object.entries(sessions).find(([cookie]) => req.headers.cookie?.includes(cookie))?.[1] ?? { status: 401 }
+    res.writeHead(session.status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(session.status === 200 ? session.me : { code: session.code }))
+  })
+  await new Promise<void>(resolve => odoo.listen(0, '127.0.0.1', resolve))
+  vi.stubGlobal('$fetch', async (url: string, options: RequestInit) => {
+    const response = await realFetch(url, options)
+    const data = await response.json()
+    if (!response.ok) throw Object.assign(new Error('upstream'), { statusCode: response.status, data })
+    return data
   })
   // The intake call is the one fetch the route makes; the test's own client calls pass through.
   vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
@@ -84,7 +95,7 @@ beforeAll(async () => {
   keysFile = join(dir, 'keys.json')
 })
 afterAll(async () => {
-  await Promise.all([intake, app].map(s => new Promise<void>(resolve => s.close(() => resolve()))))
+  await Promise.all([intake, odoo, app].map(s => new Promise<void>(resolve => s.close(() => resolve()))))
   vi.unstubAllGlobals()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -97,21 +108,22 @@ beforeEach(() => {
     feedbackIntakeUrl: `http://127.0.0.1:${(intake.address() as { port: number }).port}`,
     feedbackIntakeKeysFile: keysFile,
     customerCommercialTenantId: 'tenant-a',
-    odooUrl: 'http://odoo.test',
+    odooUrl: `http://127.0.0.1:${(odoo.address() as { port: number }).port}`,
   }
   intakeReply = { status: 201, body: ANSWER }
   intakeCalls = []
+  odooCalls = 0
   intakeFetch = null
   simulateTimeout = false
   held = null
-  sessions = { 'sid=sara': { status: 200, me: ME }, 'sid=other': { status: 200, me: { ...ME, id: 8 } }, 'sid=readonly': { status: 200, me: { ...ME, id: 9, read_only: true } } }
+  sessions = { 'session_id=sara': { status: 200, me: ME }, 'session_id=other': { status: 200, me: { ...ME, id: 8 } }, 'session_id=readonly': { status: 200, me: { ...ME, id: 9, read_only: true } } }
   logs = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')) })
 })
 afterEach(() => { vi.restoreAllMocks() })
 
 type PostOptions = { cookie?: string | null; headers?: Record<string, string>; body?: unknown; raw?: string }
-async function post({ cookie = 'sid=sara', headers = {}, body = GOOD, raw }: PostOptions = {}) {
+async function post({ cookie = 'session_id=sara', headers = {}, body = GOOD, raw }: PostOptions = {}) {
   const res = await fetch(`${base}/send`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', ...(cookie ? { cookie } : {}), ...headers },
@@ -119,20 +131,27 @@ async function post({ cookie = 'sid=sara', headers = {}, body = GOOD, raw }: Pos
   })
   return { status: res.status, body: await res.json().catch(() => null) as { data?: Record<string, unknown> } & Record<string, unknown>, headers: res.headers }
 }
-async function getConfig(cookie: string | null = 'sid=sara') {
+async function getConfig(cookie: string | null = 'session_id=sara') {
   const res = await fetch(`${base}/config`, { headers: cookie ? { cookie } : {} })
   return { status: res.status, body: await res.json() as Record<string, unknown>, headers: res.headers }
 }
+const NO_SESSION = { code: 'session_required', message: 'A valid session is required.' }
 const noLeak = (value: unknown) => {
   const text = JSON.stringify(value) + logs.join('\n')
   for (const secret of [KEY_A, KEY_B, SECRET_REASON, 'Bearer', config.feedbackIntakeKeysFile as string]) expect(text).not.toContain(secret)
 }
 
 describe('feedback config', () => {
-  it('needs a session cookie', async () => {
-    const { status, body } = await getConfig(null)
-    expect(status).toBe(401)
-    expect(body.data).toEqual({ code: 'unauthorized' })
+  it('needs a session, and says nothing of the intake without one', async () => {
+    for (const change of [{}, { feedbackIntakeUrl: '' }, { customerCommercialTenantId: 'tenant-without-key' }]) {
+      config = { ...config, ...change }
+      for (const cookie of [null, 'liwan-locale=ar', 'session_id=not valid']) {
+        const { status, body } = await getConfig(cookie)
+        expect(status).toBe(401)
+        expect(body.data).toEqual(NO_SESSION)
+      }
+    }
+    expect(odooCalls).toBe(0)
   })
 
   it('answers configured, uncached, and never the key or the address', async () => {
@@ -202,14 +221,14 @@ describe('feedback config', () => {
   })
 
   it('answers not configured on a customer-hosted install (non_saas)', async () => {
-    sessions['sid=sara'] = { status: 200, me: { ...ME, commercial: { schema_version: 1, mode: 'non_saas', self_service_available: false } } }
+    sessions['session_id=sara'] = { status: 200, me: { ...ME, commercial: { schema_version: 1, mode: 'non_saas', self_service_available: false } } }
     expect((await getConfig()).body).toEqual({ configured: false })
-    sessions['sid=sara'] = { status: 200, me: { ...ME, commercial: { schema_version: 1, mode: 'saas', self_service_available: false } } }
+    sessions['session_id=sara'] = { status: 200, me: { ...ME, commercial: { schema_version: 1, mode: 'saas', self_service_available: false } } }
     expect((await getConfig()).body).toEqual({ configured: true })
   })
 
   it('answers 401 for a cookie the session no longer honours', async () => {
-    expect((await getConfig('sid=expired')).status).toBe(401)
+    expect((await getConfig('session_id=expired')).status).toBe(401)
   })
 })
 
@@ -253,24 +272,40 @@ describe('feedback send', () => {
   })
 
   it('lets a read-only user send feedback', async () => {
-    expect((await post({ cookie: 'sid=readonly' })).status).toBe(201)
+    expect((await post({ cookie: 'session_id=readonly' })).status).toBe(201)
   })
 
-  it('answers 401 without a cookie or with a session that is not valid, and sends nothing', async () => {
-    for (const cookie of [null, 'sid=expired']) {
-      const { status, body } = await post({ cookie })
-      expect(status).toBe(401)
-      expect(body.data).toEqual({ code: 'unauthorized' })
+  it('answers 401 without a cookie or with a session that is not valid, configured or not, and sends nothing', async () => {
+    for (const change of [{}, { feedbackIntakeUrl: '' }]) {
+      config = { ...config, ...change }
+      for (const cookie of [null, 'session_id=expired']) {
+        const { status, body } = await post({ cookie })
+        expect(status).toBe(401)
+        expect(body.data).toEqual(NO_SESSION)
+      }
     }
     expect(intakeCalls).toHaveLength(0)
   })
 
   it('answers 403 demo_expired for an expired demo session, and sends nothing', async () => {
-    sessions['sid=ended'] = { status: 403, code: 'demo_expired' }
-    const { status, body } = await post({ cookie: 'sid=ended' })
+    sessions['session_id=ended'] = { status: 403, code: 'demo_expired' }
+    const { status, body } = await post({ cookie: 'session_id=ended' })
     expect(status).toBe(403)
-    expect(body.data).toEqual({ code: 'demo_expired' })
+    expect(body.data).toEqual({ code: 'demo_expired', message: 'This demo workspace has expired.' })
     expect(intakeCalls).toHaveLength(0)
+  })
+
+  it.each([
+    [401, 'unauthorized', 401, 'unauthorized'], [403, 'demo_expired', 403, 'demo_expired'], [500, 'server_error', 503, 'unavailable'],
+  ])('reads the user again for a verified session, so an end of it (%s %s) answers %s %s at once', async (upstreamStatus, upstreamCode, expected, code) => {
+    const cookie = `session_id=ending-${upstreamStatus}`
+    sessions[cookie] = { status: 200, me: ME }
+    expect((await post({ cookie })).status).toBe(201)
+    sessions[cookie] = { status: upstreamStatus, code: upstreamCode }
+    const { status, body } = await post({ cookie })
+    expect(status).toBe(expected)
+    expect(body.data).toEqual({ code })
+    expect(intakeCalls).toHaveLength(1)
   })
 
   it('answers 404 not_found, sending nothing, when this tenant is not configured', async () => {
@@ -288,7 +323,7 @@ describe('feedback send', () => {
   })
 
   it('answers 404 on a customer-hosted install (non_saas)', async () => {
-    sessions['sid=sara'] = { status: 200, me: { ...ME, commercial: { schema_version: 1, mode: 'non_saas', self_service_available: false } } }
+    sessions['session_id=sara'] = { status: 200, me: { ...ME, commercial: { schema_version: 1, mode: 'non_saas', self_service_available: false } } }
     expect((await post()).status).toBe(404)
     expect(intakeCalls).toHaveLength(0)
   })
@@ -342,7 +377,7 @@ describe('feedback send', () => {
     ['a read-only administrator', { ...ADMIN, read_only: true }, { feedback: 201, issue: 201, app_trial: 403, subscription_change: 403, subscription_cancel: 403 }],
     ['an administrator of the root company', ADMIN, { feedback: 201, issue: 201, app_trial: 201, subscription_change: 201, subscription_cancel: 201 }],
   ])('allows %s only the request types of that account', async (_who, me, expected) => {
-    sessions['sid=sara'] = { status: 200, me }
+    sessions['session_id=sara'] = { status: 200, me }
     for (const [type, status] of Object.entries(expected)) {
       resetFeedbackRateForTests()
       const answer = await post({ body: { ...GOOD, type } })
@@ -355,7 +390,7 @@ describe('feedback send', () => {
   it.each([
     ['in the root company', {}], ['in a branch', { is_root_company: false }], ['with a read-only account', { read_only: true }],
   ])('refuses vendor support the requests made in the customer name %s, and keeps its feedback', async (_where, change) => {
-    sessions['sid=sara'] = { status: 200, me: { ...ADMIN, role: 'vendor', ...change } }
+    sessions['session_id=sara'] = { status: 200, me: { ...ADMIN, role: 'vendor', ...change } }
     for (const type of ['app_trial', 'subscription_change', 'subscription_cancel']) {
       const { status, body } = await post({ body: { ...GOOD, type } })
       expect([type, status]).toEqual([type, 403])
@@ -372,13 +407,13 @@ describe('feedback send', () => {
     ['a name the contract refuses', { name: 'Sara\u202e' }, { name: 'sara@acme.test', email: 'sara@acme.test', login: 'sara@acme.test' }],
     ['a blank name and a login the contract refuses', { name: ' ', login: 'sa\u0007ra' }, { name: 'sara@acme.test', email: 'sara@acme.test', login: 'sara@acme.test' }],
   ])('sends a whole identity for %s', async (_case, change, user) => {
-    sessions['sid=sara'] = { status: 200, me: { ...ME, ...change } }
+    sessions['session_id=sara'] = { status: 200, me: { ...ME, ...change } }
     expect((await post()).status).toBe(201)
     expect(intakeCalls[0]!.body.user).toEqual(user)
   })
 
   it('asks an account without a usable address to add one, sending nothing and counting nothing', async () => {
-    sessions['sid=sara'] = { status: 200, me: { ...ME, email: '', login: 'sara' } }
+    sessions['session_id=sara'] = { status: 200, me: { ...ME, email: '', login: 'sara' } }
     for (let n = 0; n < 6; n++) {
       const { status, body } = await post()
       expect(status).toBe(422)
@@ -393,15 +428,15 @@ describe('feedback send', () => {
     expect(limited.status).toBe(429)
     expect(limited.body.data).toEqual({ code: 'rate_limited' })
     expect(intakeCalls).toHaveLength(5)
-    expect((await post({ cookie: 'sid=other' })).status).toBe(201)
+    expect((await post({ cookie: 'session_id=other' })).status).toBe(201)
   })
 
   it('holds no session body place while the intake hangs', async () => {
     // One sender more than the session pool has places, through the real admission.
     const senders = POOL_LIMITS.session.active + 1
-    for (let n = 0; n < senders; n++) sessions[`sid=hung${n}`] = { status: 200, me: { ...ME, id: 100 + n } }
+    for (let n = 0; n < senders; n++) sessions[`session_id=hung${n}`] = { status: 200, me: { ...ME, id: 100 + n } }
     held = []
-    const posts = Array.from({ length: senders }, (_, n) => post({ cookie: `sid=hung${n}` }))
+    const posts = Array.from({ length: senders }, (_, n) => post({ cookie: `session_id=hung${n}` }))
     try {
       await vi.waitFor(() => expect(held).toHaveLength(senders))
     } finally {
@@ -475,9 +510,9 @@ describe('feedback send', () => {
   })
 
   it('forwards the UI language from the locale cookie as Accept-Language', async () => {
-    await post({ headers: { cookie: 'sid=sara; liwan-locale=en' }, cookie: null })
-    await post({ headers: { cookie: 'sid=sara' }, cookie: null })
-    await post({ headers: { cookie: 'sid=sara; liwan-locale=fr' }, cookie: null })
+    await post({ headers: { cookie: 'session_id=sara; liwan-locale=en' }, cookie: null })
+    await post({ headers: { cookie: 'session_id=sara' }, cookie: null })
+    await post({ headers: { cookie: 'session_id=sara; liwan-locale=fr' }, cookie: null })
     expect(intakeCalls.map(call => call.headers['accept-language'])).toEqual(['en', 'ar', 'ar'])
   })
 })

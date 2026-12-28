@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import http from 'node:http'
+import { searchFolded } from '../app/utils/searchFold.ts'
 import { projectsPreviewData } from './projects-ui-preview-data.mjs'
 import { pmoPreviewData } from './pmo-ui-preview-data.mjs'
 import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-data.mjs'
@@ -850,7 +851,15 @@ async function handle(req, res) {
   }
   if (method === 'GET' && path === '/api/v1/projects') {
     if (url.searchParams.get('minimal') === '1') {
-      return json(res, 200, PROJECTS.map(p => ({ id: p.id, name: p.name })))
+      const q = (url.searchParams.get('q') ?? '').trim()
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? 200) || 200, 200)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const items = PROJECTS
+        .filter(p => projectMatchesFilters(p, url.searchParams) && searchFolded(p.name, q))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+        .slice(offset, offset + limit)
+        .map(p => ({ id: p.id, name: p.name }))
+      return json(res, 200, items)
     }
     // charter_review=1 is the sponsor's "waiting for me" list: charters submitted and reviewable by the caller.
     const items = url.searchParams.get('charter_review') === '1'

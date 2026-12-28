@@ -14,7 +14,7 @@ import {
   InboxChannelSendingSchema,
   InboxContactImportResultSchema,
   InboxContactMarketingSchema,
-  InboxRefListSchema,
+  InboxAutomationChannelListSchema,
   type InboxAudienceWrite,
   type InboxCampaignPatch,
   type InboxCampaignPreviewRequest,
@@ -25,6 +25,7 @@ import {
   type InboxContactMarketingPatch,
 } from '@liwan/contracts'
 import { hasFeature } from '@/modules/registry'
+import { fetchAllPages } from '../../utils/pagedList'
 import { fileToBase64 } from '../../utils/attachmentFile'
 import { campaignPollInterval, type CampaignAction } from './inboxCampaignPresentation'
 import {
@@ -32,9 +33,11 @@ import {
   type AudienceListRoute, type CampaignListRoute, type MemberRoute, type RecipientRoute,
 } from '../../utils/inboxCampaignRoute'
 
-// Every key starts with 'inbox', so the bus handler's invalidation of ['inbox'] refreshes the campaign screens too.
+// Live inbox events refresh the campaign and audience screens through inboxEventAffectsQuery, except the `sidebar`
+// totals, which no live event changes: the campaign and audience save/delete mutations refresh those themselves.
 export const inboxCampaignKeys = {
   campaigns: ['inbox', 'campaigns'] as const,
+  sidebar: ['inbox', 'campaigns', 'sidebar'] as const,
   list: (route: CampaignListRoute) => ['inbox', 'campaigns', 'list', campaignListQuery(route)] as const,
   detail: (id: number) => ['inbox', 'campaigns', 'detail', id] as const,
   recipients: (id: number, route: RecipientRoute) => ['inbox', 'campaigns', 'recipients', id, recipientQuery(route)] as const,
@@ -60,13 +63,19 @@ export function useInboxCampaignsEnabled() {
 
 // ---------------------------------------------------------------- campaigns
 
-/** The channels a campaign may be sent from (id and name): the automation route lists them without channel administration. */
+/** Every WhatsApp channel, whatever its state (a past campaign's may be disabled since): the automation route lists them without channel administration. */
 export function useInboxCampaignChannels() {
   const { $api } = useApi()
   return useQuery({
     queryKey: inboxCampaignKeys.channels,
     retry: false,
-    queryFn: () => $api('/api/v1/inbox/automation/channels', { schema: InboxRefListSchema }),
+    queryFn: async ({ signal }) => {
+      const result = await fetchAllPages(offset => $api('/api/v1/inbox/automation/channels', {
+        signal, query: { limit: MAX_PICKER, offset }, schema: InboxAutomationChannelListSchema,
+      }), signal)
+      const items = result.items.filter(channel => channel.kind === 'whatsapp')
+      return { items, total: items.length }
+    },
   })
 }
 
@@ -112,9 +121,12 @@ export function useSaveInboxCampaign() {
     mutationFn: ({ id, body }: { id?: number; body: InboxCampaignWrite | InboxCampaignPatch }) => id
       ? $api(`/api/v1/inbox/campaigns/${id}`, { method: 'PATCH', body, schema: InboxCampaignSchema })
       : $api('/api/v1/inbox/campaigns', { method: 'POST', body, schema: InboxCampaignSchema }),
-    onSuccess: (campaign) => {
+    onSuccess: async (campaign) => {
       qc.setQueryData(inboxCampaignKeys.detail(campaign.id), campaign)
-      return qc.invalidateQueries({ queryKey: [...inboxCampaignKeys.campaigns, 'list'] })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: [...inboxCampaignKeys.campaigns, 'list'] }),
+        qc.invalidateQueries({ queryKey: inboxCampaignKeys.sidebar }),
+      ])
     },
   })
 }
@@ -232,9 +244,12 @@ export function useSaveInboxAudience() {
     mutationFn: ({ id, body }: { id?: number; body: InboxAudienceWrite | Partial<InboxAudienceWrite> }) => id
       ? $api(`/api/v1/inbox/audiences/${id}`, { method: 'PATCH', body, schema: InboxAudienceSchema })
       : $api('/api/v1/inbox/audiences', { method: 'POST', body, schema: InboxAudienceSchema }),
-    onSuccess: (audience) => {
+    onSuccess: async (audience) => {
       qc.setQueryData(inboxCampaignKeys.audience(audience.id), audience)
-      return qc.invalidateQueries({ queryKey: inboxCampaignKeys.audiences })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: inboxCampaignKeys.audiences }),
+        qc.invalidateQueries({ queryKey: inboxCampaignKeys.sidebar }),
+      ])
     },
   })
 }
@@ -244,9 +259,12 @@ export function useDeleteInboxAudience() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => $api(`/api/v1/inbox/audiences/${id}`, { method: 'DELETE' }),
-    onSuccess: (_, id) => {
+    onSuccess: async (_, id) => {
       qc.removeQueries({ queryKey: inboxCampaignKeys.audience(id) })
-      return qc.invalidateQueries({ queryKey: inboxCampaignKeys.audiences })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: inboxCampaignKeys.audiences }),
+        qc.invalidateQueries({ queryKey: inboxCampaignKeys.sidebar }),
+      ])
     },
   })
 }

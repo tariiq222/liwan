@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ConcurrencyError, LockError, ValidationError
 from odoo.fields import Command
-from odoo.tools import SQL
+from odoo.tools import SQL, ormcache
 
 from .access_service import LiwanAccessRule
 from .account_fence import ALL_FIELDS
@@ -210,7 +210,7 @@ class LiwanBranchAccessService(models.AbstractModel):
         return self._liwan_capability_keys(user, company=company)
 
     @api.model
-    def _liwan_holds_in_every_branch(self, holds):
+    def _liwan_holds_in_every_branch(self, holds, leave_out=None):
         """Whether the caller holds a right in the root of the working company and in every active branch below it.
 
         For an answer that covers them all. A company the caller is no member of refuses too. Each company is judged by the
@@ -218,12 +218,14 @@ class LiwanBranchAccessService(models.AbstractModel):
         inherited role, which the company's own session does not know).
 
         :param holds: ``holds(access, company)`` answers for one company; ``access`` is this service in the session to ask.
+        :param leave_out: active branches the answer does not cover: neither the right nor the membership is asked there.
         """
         root = self.env.company.root_id
         if root.id not in self._liwan_membership_company_ids():
             return False
-        companies = self.with_company(root)._liwan_descendant_memberships() | root
-        return companies._all_branches_selected() and all(
+        leave_out = self.env['res.company'] if leave_out is None else leave_out
+        companies = (self.with_company(root)._liwan_descendant_memberships() | root) - leave_out
+        return (companies | leave_out)._all_branches_selected() and all(
             any(
                 holds(self.with_context(allowed_company_ids=(session | company).ids), company)
                 for session in company.parent_ids & companies
@@ -434,6 +436,15 @@ class LiwanBranchAccessService(models.AbstractModel):
         return bool(self._liwan_operation_capability_company_ids(key, user=user))
 
     @api.model
+    @ormcache()
+    def _liwan_group_xmlid_generation(self):
+        """Opaque invalidation token sharing the stock XMLID lookup cache's lifetime.
+
+        The registry caches no authorization data here; projections stay in the transaction memo.
+        """
+        return object()
+
+    @api.model
     def _liwan_model_company_ids(self, model_name, operation):
         """Project native ACLs onto fresh per-company capability groups, never the global union.
 
@@ -451,18 +462,32 @@ class LiwanBranchAccessService(models.AbstractModel):
             return []
         access = self.env['ir.model.access']._get_access_groups(model_name, operation)
         definitions = self.env['res.groups']._get_group_definitions()
+        xmlid_generation = self._liwan_group_xmlid_generation()
         cache = self._liwan_branch_cache()
         cache_key = ('model', self.env.uid, self.env.su, self.env.company.id,
-                     tuple(candidates), model_name, operation, access, definitions)
+                     tuple(candidates), model_name, operation, access, definitions, xmlid_generation)
         if cache_key in cache:
             return list(cache[cache_key])
-        # Native ACL/group-definition cache identities change when their definitions change.
-        catalog_key = ('catalog', definitions)
+        # XMLID writes clear the stock lookup cache even when group definitions stay unchanged.
+        catalog_key = ('catalog', definitions, xmlid_generation)
         if catalog_key not in cache:
             # Permission catalog is our security metadata; no elevated ORM or stock SQL.
+            self.env['liwan.access.permission'].flush_model(['key', 'group_xmlid'])
+            metadata = self.env['ir.model.data']
+            metadata.flush_model(['module', 'name', 'model', 'res_id'])
             self.env.cr.execute('SELECT key, group_xmlid FROM liwan_access_permission')
-            cache[catalog_key] = {key: self.env.ref(xmlid, raise_if_not_found=False).id
-                                  for key, xmlid in self.env.cr.fetchall()}
+            group_by_key = {}
+            for key, xmlid in self.env.cr.fetchall():
+                model, group_id = metadata._xmlid_to_res_model_res_id(xmlid, raise_if_not_found=False)
+                if model != 'res.groups' or not group_id:
+                    msg = f'Invalid permission group XMLID: {xmlid}'
+                    raise ValueError(msg)
+                group_by_key[key] = group_id
+            group_ids = set(group_by_key.values())
+            if group_ids != set(self.env['res.groups'].browse(sorted(group_ids)).exists().ids):
+                msg = 'Permission catalog references a missing group'
+                raise ValueError(msg)
+            cache[catalog_key] = group_by_key
         group_by_key = cache[catalog_key]
         internal = self.env.ref('base.group_user').id
         managed, main_company_id = self._liwan_identity_management_state(self.env.user)

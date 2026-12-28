@@ -40,6 +40,7 @@ describe('invitationPublicHttp accept and check responses', () => {
         method: 'POST',
         pathname: '/v1/invitations/check',
         raw: JSON.stringify({ token: 't'.repeat(43) }),
+        tenant: 'tenant-1',
       })
     }
 

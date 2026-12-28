@@ -9,7 +9,6 @@ from odoo.tools import (
 
 from .access_service import DISCOUNTS_APPROVE, QUOTATIONS_MANAGE
 from .sale_order import (
-    ANSWER_RESET,
     DISCOUNT_BOUNDS,
     LINE_KINDS,
     valid_discount,
@@ -181,7 +180,8 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_update(self, order_id, values):
         """Write parsed ``values`` on the caller's draft ``order_id``; ``lines`` replaces the whole list. A draft that holds
-        money keeps its customer; its lines and percentage stay editable and the customer answers the new terms again."""
+        money keeps its customer; its lines and percentage stay editable and the customer answers the new terms again. An
+        unassigned draft stays unassigned, whoever its new customer belongs to, unless ``salesperson_id`` assigns it."""
         if 'customer_id' in values:
             self._liwan_require_payer_kept(order_id, values['customer_id'])
         order = self._liwan_writable(order_id, 'edit')
@@ -192,7 +192,8 @@ class LiwanSalesService(models.AbstractModel):
         if 'customer_id' in values:
             customer = self._liwan_customer(values['customer_id'], order.company_id)
         retax = customer != order.partner_id
-        # Stock derives the addresses, price list and terms again from a written customer, the same one included.
+        # Stock derives the addresses, price list and terms again from a written customer, the same one included. Its
+        # salesperson is not derived again: ``sale.order._compute_user_id`` keeps a saved order's, or leaves it without one.
         if retax:
             header['partner_id'] = customer.id
         # An edit that leaves the stored date as it is saves even after the date has passed; only a changed date is checked.
@@ -230,12 +231,15 @@ class LiwanSalesService(models.AbstractModel):
     @api.model
     def _liwan_move(self, order, action):
         """Move ``order`` by ``action`` once the caller's checks have passed: the one path a staff move and the
-        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer."""
+        customer's confirming acceptance share. Stock sends no confirmation mail from it. A reopen leaves no answer. What the
+        order received before a confirmation is billed after it."""
         if action == 'confirm':
             self._liwan_require_product_line(order)
         getattr(order, TRANSITIONS[action])()
+        if action == 'confirm':
+            order._liwan_bill_receipts()
         if action == 'reopen':
-            order.write(ANSWER_RESET)
+            order._liwan_forget_answer()
         return order
 
     @api.model
@@ -268,7 +272,7 @@ class LiwanSalesService(models.AbstractModel):
             raise LiwanAccessRule(code, 'no sender address is configured, the quotation cannot be mailed', status=503)
         order = order.with_context(**QUIET)
         order._liwan_renew_link()
-        order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+        order._liwan_forget_answer(self._liwan_answer_snapshot())
         if order.state == 'draft':
             order.action_quotation_sent()
         order._portal_ensure_token()
@@ -298,7 +302,7 @@ class LiwanSalesService(models.AbstractModel):
                 _invalid_code('quotation_expired', 'the quotation has expired; extend its validity date before sharing')
             self._liwan_require_product_line(order)
             order._liwan_renew_link()
-            order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+            order._liwan_forget_answer(self._liwan_answer_snapshot())
             order.action_quotation_sent()
         elif not order.liwan_answer_mode:
             order._liwan_renew_link()

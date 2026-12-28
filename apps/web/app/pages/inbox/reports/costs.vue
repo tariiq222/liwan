@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDate, formatDateTime, localIsoDay } from '@liwan/ui/app/utils/formatDate'
+import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import InboxCostCharts from '@/components/inbox/reports/InboxCostCharts.vue'
 import InboxCostCountries from '@/components/inbox/reports/InboxCostCountries.vue'
 import InboxReportFilters from '@/components/inbox/reports/InboxReportFilters.vue'
@@ -21,7 +21,7 @@ function setFilters(next: InboxReportRoute) {
 }
 
 const report = useInboxCostReport(() => costQuery(filters.value), hydrated)
-const channels = useInboxReportChannels(() => localIsoDay(), hydrated)
+const channels = useInboxReportChannels(hydrated, 'whatsapp')
 const data = computed(() => report.data.value)
 const tiles = computed(() => data.value ? costTiles(data.value, t, locale.value) : [])
 const tags = computed(() => [

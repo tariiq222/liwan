@@ -2,6 +2,7 @@
 import { refDebounced, useMediaQuery } from '@vueuse/core'
 import EmptyState from '@liwan/ui/app/components/shared/feedback/EmptyState.vue'
 import { ApiError } from '@/composables/useApi'
+import { useChatWritable } from '@/composables/useChat'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import { chatListTime } from '@/utils/chatTime'
 import { CHAT_PAGE_SIZE, isFatalChatStatus, nextListOffset, serializeChatListRoute, type ChatFilter, type ChatListRoute } from '@/utils/chatState'

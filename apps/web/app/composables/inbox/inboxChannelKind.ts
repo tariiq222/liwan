@@ -45,8 +45,7 @@ export function visibleChannelTabs(kind: InboxChannelKind, access: InboxChannelT
   return channelTabs(kind).filter((tab) => {
     if (tab === 'templates') return access.templates && (access.canTemplates || access.canChannels)
     if (tab === 'automation') return access.automation && access.canAutomation
-    // The remaining sections belong to channel administration itself (the details is the page these tabs live on).
-    if (tab === 'details') return true
+    // The remaining sections, the details page included, belong to channel administration itself.
     return access.canChannels
   })
 }

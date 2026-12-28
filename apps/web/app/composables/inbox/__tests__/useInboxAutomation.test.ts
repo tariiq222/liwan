@@ -11,7 +11,7 @@ vi.mock('@tanstack/vue-query', () => ({
   useMutation: (options: Options) => { seen.push(options); return {} },
   useQueryClient: () => queryClient,
 }))
-const $api = vi.fn(async (_path: string, _options?: unknown) => ({}))
+const $api = vi.fn(async (_path: string, _options?: unknown) => ({ items: [], total: 0 }))
 vi.stubGlobal('useApi', () => ({ $api }))
 vi.stubGlobal('computed', Vue.computed)
 vi.stubGlobal('toValue', Vue.toValue)

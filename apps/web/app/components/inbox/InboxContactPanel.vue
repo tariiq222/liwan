@@ -28,8 +28,9 @@ const { me } = useMe()
 const { can } = useAccess()
 const campaignsOn = useInboxCampaignsEnabled()
 const flowsOn = useInboxFlowsEnabled()
-const canWriteMarketing = computed(() => writable.value && (props.conversation.can_reply || can('inbox.campaigns.manage')))
 const writable = useInboxWritable()
+// The server takes a marketing write from whoever may reply or manages campaigns.
+const canWriteMarketing = computed(() => writable.value && (props.conversation.can_reply || can('inbox.campaigns.manage')))
 const { save, patching } = useInboxConversationSave(() => props.conversation)
 const { mutate: patchContact, isPending: savingContact } = usePatchInboxContact(() => props.conversation.contact.id)
 const contactId = computed(() => props.conversation.contact.id)
@@ -132,7 +133,7 @@ function saveContact() {
           />
           <div v-if="props.conversation.can_assign" class="mt-1.5 flex flex-wrap gap-2">
             <UButton
-              v-if="me && props.conversation.assignee?.id !== me.id"
+              v-if="me && props.conversation.can_reply && props.conversation.assignee?.id !== me.id"
               type="button" size="xs" color="neutral" variant="outline"
               :disabled="lockedAssign" :label="t('inbox.panel.assignToMe')"
               @click="save({ assignee_id: me.id })"

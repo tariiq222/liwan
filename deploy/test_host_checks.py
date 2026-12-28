@@ -103,7 +103,7 @@ class TestWhatRuns(HostRunCase):
         recorder = Recorder()
         code, _, _ = self.run_host(recorder)
         self.assertEqual(code, host_checks.EXIT_OK)
-        self.assertEqual(recorder.commands(), ['tls_expiring', 'inodes_high', 'db_connections_high',
+        self.assertEqual(recorder.commands(), ['tls_expiring', 'disk_high', 'inodes_high', 'db_connections_high',
                                                *TENANT_COMMANDS, *TENANT_COMMANDS])
         databases = [argv[2] for argv in recorder.calls if argv[0] in TENANT_COMMANDS]
         self.assertEqual(databases, ['db_acme'] * 3 + ['db_beta'] * 3)
@@ -114,9 +114,10 @@ class TestWhatRuns(HostRunCase):
         recorder = Recorder()
         self.run_host(recorder, tenants=lambda: ['acme'], config=config)
         self.assertEqual(recorder.calls[0], ['tls_expiring', '--host', 'app.example.test', '--port', '8443'])
-        self.assertEqual(recorder.calls[1], ['inodes_high', '--host', 'app-1', '--path', '/var/lib/docker'])
-        self.assertEqual(recorder.calls[2], ['db_connections_high', '--host', 'app-1', '--psql', '/opt/psql'])
-        self.assertEqual(recorder.calls[3], ['queue_stuck', '--database', 'db_acme', '--psql', '/opt/psql'])
+        self.assertEqual(recorder.calls[1], ['disk_high', '--host', 'app-1', '--path', '/var/lib/docker'])
+        self.assertEqual(recorder.calls[2], ['inodes_high', '--host', 'app-1', '--path', '/var/lib/docker'])
+        self.assertEqual(recorder.calls[3], ['db_connections_high', '--host', 'app-1', '--psql', '/opt/psql'])
+        self.assertEqual(recorder.calls[4], ['queue_stuck', '--database', 'db_acme', '--psql', '/opt/psql'])
 
     def test_every_tenant_check_the_alerts_module_defines_is_run(self):
         self.assertEqual(set(TENANT_COMMANDS), alerts.TENANT_CHECK_COMMANDS)
@@ -130,7 +131,7 @@ class TestOneFailureNeverStopsTheOthers(HostRunCase):
             with self.subTest(failing=failing):
                 recorder = Recorder({failing: code_of_it})
                 code, heartbeats, stderr = self.run_host(recorder)
-                self.assertEqual(len(recorder.calls), 3 + 2 * len(TENANT_COMMANDS))
+                self.assertEqual(len(recorder.calls), 4 + 2 * len(TENANT_COMMANDS))
                 self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
                 self.assertIn('did not end well', stderr)
 
@@ -139,7 +140,7 @@ class TestOneFailureNeverStopsTheOthers(HostRunCase):
             with self.subTest(error=type(error).__name__):
                 recorder = Recorder(raises={'inodes_high': error})
                 code, heartbeats, stderr = self.run_host(recorder)
-                self.assertEqual(len(recorder.calls), 3 + 2 * len(TENANT_COMMANDS))
+                self.assertEqual(len(recorder.calls), 4 + 2 * len(TENANT_COMMANDS))
                 self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
                 self.assertIn(type(error).__name__, stderr)
                 self.assertNotIn('detail-the-owner', stderr)
@@ -151,7 +152,7 @@ class TestOneFailureNeverStopsTheOthers(HostRunCase):
 
         recorder = Recorder()
         code, heartbeats, stderr = self.run_host(recorder, tenants=broken)
-        self.assertEqual(recorder.commands(), ['tls_expiring', 'inodes_high', 'db_connections_high', 'check_failed'])
+        self.assertEqual(recorder.commands(), ['tls_expiring', 'disk_high', 'inodes_high', 'db_connections_high', 'check_failed'])
         self.assertIn('tenant-registry', recorder.calls[-1])
         self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
         self.assertIn('tenant_list', stderr)
@@ -175,8 +176,8 @@ class TestOneFailureNeverStopsTheOthers(HostRunCase):
                 recorder = Recorder()
                 code, _, _ = self.run_host(recorder, binding=binding)
                 self.assertEqual(code, host_checks.EXIT_FAILED)
-                self.assertEqual(recorder.commands()[3:], ['check_failed', *TENANT_COMMANDS])
-                self.assertEqual(recorder.calls[3][recorder.calls[3].index('--target') + 1], 'acme')
+                self.assertEqual(recorder.commands()[4:], ['check_failed', *TENANT_COMMANDS])
+                self.assertEqual(recorder.calls[4][recorder.calls[4].index('--target') + 1], 'acme')
 
 
 class TestADeadDatabaseCostsOneWait(HostRunCase):
@@ -190,7 +191,7 @@ class TestADeadDatabaseCostsOneWait(HostRunCase):
                 self.assertEqual(database_calls, expected)
                 self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
                 self.assertIn('were not run', stderr)
-                self.assertEqual(recorder.commands()[:2], ['tls_expiring', 'inodes_high'])
+                self.assertEqual(recorder.commands()[:3], ['tls_expiring', 'disk_high', 'inodes_high'])
 
 
 class TestHeartbeat(HostRunCase):
@@ -329,7 +330,7 @@ class TestNoChannelFailsLoudly(StateCase):
         self.assertEqual(recorder.calls[0][:3], ['check_failed', '--check', 'state_file'])
 
 
-def healthy_probes(*, cron: str = '0', error: str | None = None) -> alerts.Probes:
+def healthy_probes(*, cron: str = '0', error: str | None = None, disk_free: int = 900) -> alerts.Probes:
     def query(psql, database, sql):
         if error is not None:
             raise alerts.CheckError(error)
@@ -339,7 +340,8 @@ def healthy_probes(*, cron: str = '0', error: str | None = None) -> alerts.Probe
             return '1'
         return cron if 'ir_cron' in sql else '0'
 
-    return alerts.Probes(tls_expiry=lambda *args: NOW + timedelta(days=90), inodes=lambda path: (1000, 900), query=query)
+    return alerts.Probes(tls_expiry=lambda *args: NOW + timedelta(days=90), inodes=lambda path: (1000, 900),
+                         disk=lambda path: (1000, disk_free), query=query)
 
 
 class TestWhatIsRemembered(HostRunCase):
@@ -385,10 +387,17 @@ class TestWhatIsRemembered(HostRunCase):
 
     def test_a_drifting_measurement_does_not_repeat_every_run(self):
         low_inodes = alerts.Probes(tls_expiry=lambda *args: NOW + timedelta(days=3), inodes=lambda path: (1000, 100),
-                                   query=healthy_probes().query)
+                                   disk=healthy_probes().disk, query=healthy_probes().query)
         first = self.real_run(NOW, low_inodes)[1]
         self.assertEqual(len(first), 2)  # the certificate and the inodes
         self.assertEqual(self.real_run(NOW + timedelta(minutes=5), low_inodes)[1], [])
+
+    def test_a_full_disk_is_sent_once_and_again_only_after_it_cleared(self):
+        self.assertEqual(self.real_run(NOW, healthy_probes(disk_free=151))[1], [])
+        self.assertEqual(len(self.real_run(NOW + timedelta(minutes=5), healthy_probes(disk_free=150))[1]), 1)
+        self.assertEqual(self.real_run(NOW + timedelta(minutes=10), healthy_probes(disk_free=50))[1], [])
+        self.real_run(NOW + timedelta(minutes=15), healthy_probes(disk_free=900))
+        self.assertEqual(len(self.real_run(NOW + timedelta(minutes=20), healthy_probes(disk_free=50))[1]), 1)
 
     def test_an_alert_nobody_received_is_tried_again_next_run(self):
         def down(message):
@@ -872,7 +881,7 @@ class TestDemoDatabases(HostRunCase):
                 code, calls, stderr = self.run_registries(AGED, ('liwan_acme', 'cap_tpl'))
                 self.assertEqual(code, host_checks.EXIT_FAILED)
                 self.assertIn('demo_registry demo-registry', stderr)
-                self.assertEqual([call[0] for call in calls], ['tls_expiring', 'inodes_high', 'db_connections_high', *TENANT_COMMANDS,
+                self.assertEqual([call[0] for call in calls], ['tls_expiring', 'disk_high', 'inodes_high', 'db_connections_high', *TENANT_COMMANDS,
                                                                'check_failed', 'database_unbound'])
                 self.assertEqual(calls[-2][:5], ['check_failed', '--check', 'demo_registry', '--target', 'demo-registry'])
                 self.assertEqual(calls[-1][-1], 'cap_tpl')

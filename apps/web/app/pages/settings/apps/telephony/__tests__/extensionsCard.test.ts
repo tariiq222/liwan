@@ -363,7 +363,7 @@ it('reassigns and unassigns an existing extension without changing its active fl
   expect(patches(api)[0]).toEqual(['/api/v1/telephony/extensions/1', { method: 'PATCH', body: { userId: 9 }, schema: TelephonyExtensionSchema }])
   field(screen.root, 'telephony-extension-user-clear-1').props.onClick()
   await settle(screen)
-  expect(patches(api)[1][1].body).toEqual({ userId: null })
+  expect(patches(api)[1]![1].body).toEqual({ userId: null })
   expect(text(field(screen.root, 'telephony-extensions'))).toContain('telephony.settings.extensionNoUser')
   screen.app.unmount()
 })

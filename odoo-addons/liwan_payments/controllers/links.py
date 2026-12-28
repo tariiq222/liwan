@@ -20,6 +20,7 @@ from odoo.addons.liwan_payments.models.order_service import (
     NoGateway,
     NotInvoiceable,
     NotPayable,
+    OrderHeld,
 )
 
 FEATURE = 'payments.enabled'
@@ -31,6 +32,8 @@ def payment_path(document):
         return request.env['liwan.payments.service']._liwan_payment_path(document)
     except NotInvoiceable as error:
         raise ApiError(422, 'not_invoiceable', str(error)) from error
+    except OrderHeld as error:
+        raise ApiError(422, 'order_held', str(error)) from error
     except NotPayable as error:
         raise ApiError(409, 'not_payable', str(error)) from error
     except NoGateway as error:

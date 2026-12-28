@@ -1,0 +1,19 @@
+{
+  "help": {
+    "title": "Help center",
+    "description": "Choose how you want to get help.",
+    "soon": "Coming soon",
+    "knowledgeBase": {
+      "title": "Knowledge base",
+      "summary": "Guides and answers about using the platform."
+    },
+    "assistant": {
+      "title": "Ask the assistant",
+      "summary": "Open the assistant and type your question."
+    },
+    "support": {
+      "title": "Open a support request",
+      "summary": "Send your feedback or problem to the Liwan team."
+    }
+  }
+}

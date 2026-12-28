@@ -170,6 +170,15 @@ describe('CompanyProfileForm: the VAT controls as rendered', () => {
     expect(find(nodes, 'UInput', 'company-vat')).toMatchObject({ disabled: true })
   })
 
+  it('locks the number for a company editor without the VAT right and names the missing permission', async () => {
+    const editor = { ...PROFILE, vat_registered: true, vat_registration_editable: false, vat: '300000000000003' } as CompanyProfile
+    for (const taxOwnsVat of [true, false]) {
+      const nodes = await renderControls(['settings.company.manage'], editor, taxOwnsVat)
+      expect(find(nodes, 'UInput', 'company-vat')).toMatchObject({ disabled: true })
+      expect(nodes.find(node => node.name === 'UFormField' && node.props.name === 'vat')?.props).toMatchObject({ help: 'settings.company.vatManageHint' })
+    }
+  })
+
   it('keeps the switch and the number editable when the server allows it, with no disabled reason', async () => {
     const nodes = await renderControls(
       ['settings.company.manage', 'settings.company.vat.manage'],

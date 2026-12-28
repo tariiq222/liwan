@@ -20,7 +20,7 @@ import { recordPaidInvoice, resolveHeldCredits } from '../credits.js'
 import { billingSourceHandlers } from '../handlers.js'
 import type { BillingSourceContext } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
-import { MAPPING, seedTenant, snapshotOf } from './support.js'
+import { MAPPING, NO_PRODUCTS, seedTenant, snapshotOf } from './support.js'
 
 const suite = url ? describe : describe.skip
 const PACK = 100_000
@@ -33,7 +33,7 @@ suite('AI balance of a workspace without a billing subscription', () => {
 
   beforeAll(async () => {
     const { version } = await setup(pool)
-    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'AI balance by tenant tests' })
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'AI balance by tenant tests' }, NO_PRODUCTS)
   })
   afterAll(async () => { await pool.end() })
 

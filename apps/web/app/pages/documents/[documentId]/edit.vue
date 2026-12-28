@@ -6,7 +6,7 @@ import { useDocument, useShareDocumentWithEmployee, useUpdateDocument } from '@/
 import { createDocumentDraft } from '@/lib/documentEditorDraft'
 import { useSsrQuerySeed } from '@/lib/vueQuerySsr'
 import { documentParentTo } from '@/lib/documentNavigation'
-const route = useRoute(); const { t } = useI18n(); const hydrated = useHydrated(); const toast = useToast()
+const route = useRoute(); const { t } = useI18n(); const { can } = useAccess(); const hydrated = useHydrated(); const toast = useToast()
 const id = computed(() => Number(route.params.documentId)); const validId = computed(() => /^[1-9]\d*$/.test(String(route.params.documentId)) && Number.isSafeInteger(id.value))
 const query = useDocument(computed(() => validId.value ? id.value : null))
 const pageError = computed(() => validId.value ? query.error.value : new ApiError(404, 'not_found', t('errors.generic')))
@@ -15,7 +15,7 @@ const backTo = computed(() => documentParentTo(`/documents/${id.value}`, route.q
 const draft = reactive(createDocumentDraft()); const attempted = ref(false); const error = ref(''); const conflict = ref(false)
 const update = useUpdateDocument(); const share = useShareDocumentWithEmployee(); const shareWithEmployee = ref(false)
 // Sharing with the employee is a change of its own: it is not part of the metadata patch, but it enables saving.
-const changed = computed(() => draft.isDirty() || (shareWithEmployee.value && document.value?.context?.kind === 'hr.employee'))
+const changed = computed(() => draft.isDirty() || (can('documents.access.manage') && shareWithEmployee.value && document.value?.context?.kind === 'hr.employee'))
 const titleError = computed(() => attempted.value && !draft.name.trim() ? t('documents.titleRequired') : undefined)
 function seed(value: typeof document.value) { if (value) draft.receive(value) }
 watch(document, seed, { immediate: true }); useSsrQuerySeed(query, seed)
@@ -25,7 +25,7 @@ async function save() {
   if (!base?.allowed_actions.update || !hydrated.value || update.isPending.value || conflict.value || !changed.value) return
   attempted.value = true; error.value = ''; if (!draft.name.trim()) return
   try { const saved = draft.isDirty() ? await update.mutateAsync({ id: id.value, patch: draft.patch() }) : base; if (draft.isDirty()) draft.reload(saved); toast.add({ title: t('documents.saved'), color: 'success' })
-    if (shareWithEmployee.value && saved.context?.kind === 'hr.employee') {
+    if (can('documents.access.manage') && shareWithEmployee.value && saved.context?.kind === 'hr.employee') {
       try { await share.mutateAsync({ id: id.value, expected_revision: saved.revision }) } catch { toast.add({ title: t('documents.shareWithEmployeeFailed'), color: 'warning' }) }
     }
     await nextTick(); await navigateTo(backTo.value) }

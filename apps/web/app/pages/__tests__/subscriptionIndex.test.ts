@@ -27,8 +27,10 @@ const sub = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-async function mountPage(view: Record<string, unknown> | null, capabilities = ['subscription.read', 'subscription.manage']) {
+async function mountPage(view: Record<string, unknown> | null, capabilities = ['subscription.read', 'subscription.manage'], extra: { cards?: any[]; deletion?: any; removeCard?: () => Promise<unknown>; act?: (state: any) => Promise<void> } = {}) {
   const api = {
+    paymentMethods: vi.fn(async () => ({ items: extra.cards ?? [], total: extra.cards?.length ?? 0 })), deletion: vi.fn(async () => ({ deletion: extra.deletion ?? null })),
+    removeCard: vi.fn(extra.removeCard ?? (async () => null)),
     subscription: vi.fn(async () => view), usage: vi.fn(async () => null), branches: vi.fn(async () => null), invoices: vi.fn(async () => ({ items: [], total: 0 })),
     trialEndPreview: vi.fn(async () => null), catalog: vi.fn(async () => ({ bundles: [] })),
   }
@@ -52,12 +54,13 @@ async function mountPage(view: Record<string, unknown> | null, capabilities = ['
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
   const scope = Vue.effectScope()
   const state = await scope.run(() => component.setup({}, { expose: () => {} }))
+  await extra.act?.(state)
   const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => Object.fromEntries(Object.entries(state).filter(([key]) => !key.startsWith('$'))), render }))
   for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) {
     app.component(name, Vue.defineComponent({
       name, inheritAttrs: false,
       setup(_, { attrs, slots }) {
-        return () => Vue.h('div', { 'data-component': name, 'data-testid': attrs['data-testid'] as string | undefined, 'data-state': attrs['data-state'] as string | undefined, 'data-to': attrs.to as string | undefined, 'data-kinds': attrs.kinds ? String(attrs.kinds) : undefined },
+        return () => Vue.h('div', { 'data-component': name, 'data-testid': attrs['data-testid'] as string | undefined, 'data-state': attrs['data-state'] as string | undefined, 'data-to': attrs.to as string | undefined, 'data-kinds': attrs.kinds ? String(attrs.kinds) : undefined, 'data-card': (attrs.card as { id: string } | null | undefined)?.id, 'data-remove-failure': attrs['remove-failure'] as string | undefined },
           [[attrs.title, attrs.label, attrs.value].filter(Boolean).join(' '), slots.default?.(), slots.actions?.()])
       },
     }))
@@ -120,4 +123,25 @@ describe('the services of the workspace', () => {
     expect(html).toContain('Liwan AI'); expect(html).toContain('مهام المشاريع'); expect(html).toContain('إدارة العملاء')
     expect(html).not.toContain('>Tasks<'); expect(html).not.toContain('>Ai<')
   })
+})
+
+it('shows workspace deletion and saved inactive cards without a billing subscription', async () => {
+  const { html, api } = await mountPage(null, ['subscription.read', 'subscription.manage', 'billing.read', 'tenant.delete'], { cards: [{ id: 'inactive-card', brand: 'visa', last_four: '1234', exp_month: 12, exp_year: 2030, status: 'inactive', is_default: false }] })
+  expect(api.paymentMethods).toHaveBeenCalledOnce(); expect(api.deletion).toHaveBeenCalledOnce()
+  expect(html).toContain('data-testid="payment-method"')
+  expect(html).toContain('data-component="SubscriptionPaymentMethodPanel"')
+  expect(html).toContain('data-testid="delete-workspace"')
+})
+
+it('shows a refused removal under the card it was asked for, not under the others', async () => {
+  const card = (id: string, status: string, is_default: boolean) => ({ id, brand: 'visa', last_four: '1234', exp_month: 12, exp_year: 2030, status, is_default })
+  const { html, api } = await mountPage(sub(), ['subscription.read', 'subscription.manage', 'billing.read'], {
+    cards: [card('new-card', 'active', true), card('old-card', 'inactive', false)],
+    removeCard: async () => { throw Object.assign(new Error('provider'), { statusCode: 503 }) },
+    act: state => state.removeCard('old-card'),
+  })
+  expect(api.removeCard).toHaveBeenCalledWith('old-card')
+  const panel = (id: string) => html.match(new RegExp(`<div[^>]*data-card="${id}"[^>]*>`))![0]
+  expect(panel('old-card')).toContain('data-remove-failure="not_removed"')
+  expect(panel('new-card')).not.toContain('data-remove-failure')
 })

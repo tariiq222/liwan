@@ -27,7 +27,10 @@ class TestHrEmployees(LiwanHrCase):
         cls.dept_a = cls.env['hr.department'].create({'name': 'Engineering'})
         cls.dept_b = cls.env['hr.department'].create({'name': 'Finance'})
         cls.hr_emp = cls.env['hr.employee'].search([('user_id', '=', cls.employee.id)], limit=1)
-        if not cls.hr_emp:
+        # Independent sequences can assign the same id to user and employee; recreate on collision.
+        while not cls.hr_emp or cls.hr_emp.id == cls.employee.id:
+            if cls.hr_emp:
+                cls.hr_emp.unlink()
             cls.hr_emp = cls.env['hr.employee'].create({
                 'name': cls.employee.name,
                 'user_id': cls.employee.id,

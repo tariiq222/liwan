@@ -51,7 +51,11 @@
       "sending": "Sending…",
       "stop": "Stop",
       "retry": "Try again",
-      "notice": "Do not type health data, identity numbers or bank accounts into the conversation."
+      "notice": "Sensitive details we recognise are withheld before anything reaches the AI. Still, do not type health or other sensitive data."
+    },
+    "withheld": {
+      "message": "Part of your message was withheld before it reached the AI because it may contain sensitive data.",
+      "tool": "Part of the data the assistant read was withheld because it may contain sensitive data."
     },
     "thread": {
       "you": "You",

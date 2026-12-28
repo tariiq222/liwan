@@ -31,6 +31,12 @@ export const IntegrationKeyBindingSchema = z.object({
   id: z.number().int().positive(),
 }).strict()
 
+/** The customer whose tickets a key creates; `name` is null unless the reader holds `integrations.manage` and may read that customer. */
+export const IntegrationKeyCustomerSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().min(1).nullable(),
+}).strict()
+
 /** `liwan_sk_` or `liwan_pk_` + 32 random bytes in base64url (43 characters). Shown once. */
 export const IntegrationKeyValueSchema = z.string().regex(/^liwan_(sk|pk)_[A-Za-z0-9_-]{43}$/)
 
@@ -38,7 +44,6 @@ interface KeyRules {
   kind: z.infer<typeof IntegrationKeyKindSchema>
   scopes: z.infer<typeof IntegrationKeyScopeSchema>[]
   bound_record: z.infer<typeof IntegrationKeyBindingSchema> | null
-  customer_id: number | null
   allowed_origins: string[] | null
 }
 
@@ -46,13 +51,13 @@ interface KeyRules {
  * Publishable: browser-safe scopes only, origins and a bound record required, no customer. Secret: no origins.
  * A key holding `helpdesk.tickets.create` carries the customer its tickets belong to; no other key carries one.
  */
-function checkKindRules(key: KeyRules, ctx: z.RefinementCtx) {
+function checkKindRules(key: KeyRules, customer: { field: 'customer' | 'customer_id'; named: boolean }, ctx: z.RefinementCtx) {
   const createsTickets = key.scopes.includes('helpdesk.tickets.create')
-  if (createsTickets && key.customer_id === null) {
-    ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'a ticket key names its customer' })
+  if (createsTickets && !customer.named) {
+    ctx.addIssue({ code: 'custom', path: [customer.field], message: 'a ticket key names its customer' })
   }
-  if (!createsTickets && key.customer_id !== null) {
-    ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'only a ticket key names a customer' })
+  if (!createsTickets && customer.named) {
+    ctx.addIssue({ code: 'custom', path: [customer.field], message: 'only a ticket key names a customer' })
   }
   if (key.kind === 'secret') {
     if (key.allowed_origins !== null) ctx.addIssue({ code: 'custom', path: ['allowed_origins'], message: 'a secret key has no origins' })
@@ -72,8 +77,6 @@ const keyFields = {
   kind: IntegrationKeyKindSchema,
   scopes: z.array(IntegrationKeyScopeSchema).min(1),
   bound_record: IntegrationKeyBindingSchema.nullable(),
-  /** The customer (`res.partner` id, in the key's company) whose tickets the key creates. */
-  customer_id: z.number().int().positive().nullable(),
   rate_limit_per_minute: RATE_LIMIT,
   allowed_origins: z.array(IntegrationKeyOriginSchema).min(1).max(20).nullable(),
 }
@@ -84,6 +87,7 @@ export const IntegrationKeySchema = z.object({
   /** Fixed at create to the creator's current company; every request with the key runs in that company only. */
   company_id: z.number().int().positive(),
   ...keyFields,
+  customer: IntegrationKeyCustomerSchema.nullable(),
   /** The first 12 characters after `liwan_sk_` or `liwan_pk_`. */
   prefix: z.string().regex(/^[A-Za-z0-9_-]{12}$/),
   active: z.boolean(),
@@ -91,7 +95,7 @@ export const IntegrationKeySchema = z.object({
   /** Read from the key's usage row (written at most once a minute by the technical user); never written on the key row. */
   last_used_at: z.iso.datetime().nullable(),
   rotated_at: z.iso.datetime().nullable(),
-}).strict().superRefine(checkKindRules)
+}).strict().superRefine((key, ctx) => checkKindRules(key, { field: 'customer', named: key.customer !== null }, ctx))
 
 export const IntegrationKeyListSchema = z.object({
   items: z.array(IntegrationKeySchema),
@@ -101,10 +105,11 @@ export const IntegrationKeyListSchema = z.object({
 export const IntegrationKeyCreateSchema = z.object({
   ...keyFields,
   bound_record: IntegrationKeyBindingSchema.nullable().default(null),
-  customer_id: keyFields.customer_id.default(null),
+  /** An active customer of the current company or a shared one, as the scope's `customer-options` lists them. */
+  customer_id: z.number().int().positive().nullable().default(null),
   rate_limit_per_minute: RATE_LIMIT.default(INTEGRATION_KEY_RATE_LIMIT_DEFAULT),
   allowed_origins: keyFields.allowed_origins.default(null),
-}).strict().superRefine(checkKindRules)
+}).strict().superRefine((key, ctx) => checkKindRules(key, { field: 'customer_id', named: key.customer_id !== null }, ctx))
 
 /** Name, limit, origins and the active switch change in place; company, kind, scopes, binding and customer are fixed at create. */
 export const IntegrationKeyUpdateSchema = z.object({

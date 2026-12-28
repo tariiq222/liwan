@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
 import type { ZodType } from 'zod'
@@ -10,6 +10,7 @@ import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { CLIENT_ADDRESS_HEADER } from './clientAddress'
 import { tenantRequest } from './tenantRequest'
 import { isDemoTarget } from './tenantHostResolver'
+import { requireRequestSession } from './apiSessionAdmission'
 import { readSessionMe } from './sessionMe'
 import { boundedTenantBody, tenantTransport, withTenantBody } from './tenantTransport'
 import { FIND_WORKSPACE_API, HUMAN_CHECK_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API } from './prospectHost'
@@ -164,11 +165,10 @@ export function issueCsrfCookie(event: H3Event): { token: string } {
 const WINDOW_MS = 60_000
 const MAX_MUTATIONS = 20
 const buckets = new Map<string, number[]>()
-export function rateLimitMutation(sessionKey: string, now = Date.now()): boolean {
-  const key = createHash('sha256').update(sessionKey).digest('hex')
-  const recent = (buckets.get(key) ?? []).filter(t => now - t < WINDOW_MS)
-  if (recent.length >= MAX_MUTATIONS) { buckets.set(key, recent); return false }
-  recent.push(now); buckets.set(key, recent)
+export function rateLimitMutation(actorKey: string, now = Date.now()): boolean {
+  const recent = (buckets.get(actorKey) ?? []).filter(t => now - t < WINDOW_MS)
+  if (recent.length >= MAX_MUTATIONS) { buckets.set(actorKey, recent); return false }
+  recent.push(now); buckets.set(actorKey, recent)
   if (buckets.size > 5000) for (const [k, v] of buckets) if (!v.some(t => now - t < WINDOW_MS)) buckets.delete(k)
   return true
 }
@@ -227,8 +227,8 @@ const ROOT_COMPANY_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new
 
 export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability } = {}): Promise<CustomerPrincipal> {
   const { write = false, needs } = options
-  const cookie = getHeader(event, 'cookie')
-  if (!cookie) fail(401, 'unauthorized', 'A signed-in company session is required')
+  // Before the tenant id is looked up: a request without a session answers 401 whether or not one is configured.
+  await requireRequestSession(event)
   const tenant = tenantRequest(event)
   const tenantId = boundTenantId(tenant, config)
   if (!tenantId) fail(503, 'commercial_unavailable', 'Tenant binding is not configured')
@@ -274,7 +274,7 @@ export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
     try { body = JSON.parse(rawBody) } catch { fail(400, 'invalid_json', 'A valid JSON object body is required') }
     if (body === null || typeof body !== 'object' || Array.isArray(body)) fail(400, 'invalid_json', 'A JSON object body is required')
     assertNoForgedFields(body)
-    if (!rateLimitMutation(`${principal.tenant_id}:${principal.actor_id}:${getCookie(event, 'session_id') ?? getCookie(event, CSRF_COOKIE) ?? ''}`)) fail(429, 'rate_limited', 'Too many requests, try again shortly')
+    if (!rateLimitMutation(`${principal.tenant_id}:${principal.actor_id}`)) fail(429, 'rate_limited', 'Too many requests, try again shortly')
   }
   const target = new URL(route.upstream + incoming.search, customerControlBase(config))
   // The deletion routes record the edge-observed client address as a fact, so it is signed with the request; no other route forwards it.
@@ -484,17 +484,7 @@ export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
 
 const MIN_SERVICE_KEY_LENGTH = 32
 
-/** Signed claim of the visitor's address for one control-plane invitation call. Empty when the edge supplied no valid
- * address or the signing key is not configured, so the control plane falls back to the socket address as before. */
-export function invitationClientHeaders(event: H3Event, config: Pick<CustomerConfig, 'customerCommercialIssuer' | 'customerCommercialServiceKey'>, target: URL): Record<string, string> {
-  const ip = getHeader(event, CLIENT_ADDRESS_HEADER)
-  const { customerCommercialIssuer: issuer, customerCommercialServiceKey: key } = config
-  if (!ip || !isIP(ip) || !issuer || !key || Buffer.byteLength(key) < MIN_SERVICE_KEY_LENGTH) return {}
-  const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: `liwan-invitation-client:${ip}\n`, actor: 'anonymous', anonymous: true, issuer, key })
-  return { ...signed, [CLIENT_ADDRESS_HEADER]: ip }
-}
-
-/** Signed headers for the public accept call: the tenant this host is bound to and the visitor's address under one signature.
+/** Signed headers for the public accept and workspace-bound pre-check calls: the tenant this host is bound to and the visitor's address under one signature.
  *  The tenant comes from the host binding, never from the browser; the address comes from the edge (deploy/shared/Caddyfile,
  *  the dedicated edge). The control plane refuses the accept without both, so a missing one stops here. */
 export function invitationAcceptHeaders(event: H3Event, config: CustomerConfig, target: URL): Record<string, string> {

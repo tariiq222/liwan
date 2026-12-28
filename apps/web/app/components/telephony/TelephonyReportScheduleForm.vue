@@ -51,7 +51,8 @@ const queueItems = computed(() => {
 const frequencies = computed(() => ['daily', 'weekly', 'monthly'].map(value => ({ value, label: t(`telephony.schedules.frequency.${value}`) })))
 function validate() {
   const errors: Record<string, string> = {}
-  if (queueUnavailable.value) errors.queueId = t('telephony.schedules.queueInactive')
+  // The server still lets an active schedule be stopped after its queue was archived.
+  if (queueUnavailable.value && !(props.schedule?.active && !form.active)) errors.queueId = t('telephony.schedules.queueInactive')
   if (!form.name.trim() || form.name.trim().length > 80) errors.name = t('telephony.schedules.nameRequired')
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.time)) errors.time = t('telephony.schedules.timeInvalid')
   try { new Intl.DateTimeFormat('en', { timeZone: form.timezone }).format() } catch { errors.timezone = t('telephony.schedules.timezoneInvalid') }

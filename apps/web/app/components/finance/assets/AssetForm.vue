@@ -17,6 +17,7 @@ const props = defineProps<{
   /** The draft being edited; omitted when a new asset is created. */
   recordId?: number
   initial?: AssetFormDraft
+  initialPartner?: { id: number; name: string } | null
   billLinked?: boolean
 }>()
 const emit = defineEmits<{ saved: [id: number]; cancel: [] }>()
@@ -32,6 +33,8 @@ const profiles = useFinanceAssetProfiles()
 
 const baseline = props.initial ?? emptyAssetDraft(localIsoDay())
 const draft = reactive<AssetFormDraft>(structuredClone(toRaw(baseline)))
+const selectedPartner = ref(props.initialPartner ?? null)
+const knownPartner = computed(() => selectedPartner.value?.id === draft.partnerId ? selectedPartner.value : null)
 const attempted = ref(false)
 const saved = ref(false)
 const error = ref('')
@@ -91,7 +94,8 @@ async function submit() {
           <SharedDateField id="finance-asset-opening-date" v-model="draft.openingDate" :disabled="!hydrated || pending" />
         </UFormField>
         <UFormField :label="t('financeAssets.form.partner')" name="finance-asset-partner">
-          <PartnerPicker id="finance-asset-partner" v-model="draft.partnerId" kind="vendor" :disabled="pending" :placeholder="t('financeAssets.form.partnerPlaceholder')" />
+          <PartnerPicker id="finance-asset-partner" v-model="draft.partnerId" kind="vendor" :known="knownPartner" :disabled="pending" :placeholder="t('financeAssets.form.partnerPlaceholder')" @choose="selectedPartner = $event" />
+          <UButton v-if="draft.partnerId !== null" type="button" color="neutral" variant="ghost" size="sm" :label="t('financeAssets.correct.clearPartner')" :disabled="!hydrated || pending" @click="draft.partnerId = null; selectedPartner = null" />
         </UFormField>
         <UFormField :label="t('financeAssets.form.note')" name="finance-asset-note">
           <UTextarea id="finance-asset-note" v-model="draft.note" class="w-full" maxlength="255" :rows="3" :disabled="!hydrated || pending" />

@@ -229,7 +229,6 @@ export function useIntegrationMessages(filters: MaybeRefOrGetter<MessageFilters>
       return $api('/api/v1/integrations/messaging/messages', {
         query: { channel, state, sender_id, date_from: from, date_to: to_date, q: q || undefined, ...paging(page) },
         schema: IntegrationMessageListSchema,
-  IntegrationMessageTemplateListSchema,
       })
     },
     retry: false,

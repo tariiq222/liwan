@@ -13,10 +13,21 @@ export const PurchaseOrderApprovalModeSchema = z.enum(['off', 'always', 'above_t
 export const PurchaseReceiptModeSchema = z.enum(['manual'])
 export const PurchasePresetKeySchema = z.enum(['services', 'trading', 'contracting', 'import_distribution'])
 
+const CompanyRefSchema = z.object({ id: Id, name: z.string() }).strict()
+
+/** A company whose orders cannot be approved: it has no published process, or nobody may decide one of its stages. */
+export const PurchaseBlockedCompanySchema = CompanyRefSchema.extend({ reason: z.enum(['no_process', 'no_approver']) }).strict()
+
+/** `details` of the 422 `approval_process_missing` a settings write answers: the companies that need a published process first. */
+export const PurchaseProcessMissingDetailsSchema = z.object({ companies: z.array(CompanyRefSchema).min(1) }).strict()
+
 /** The approval process the gate uses: the published `purchase_order` process of the company, and whether it can decide now. */
 export const PurchaseSettingsApprovalSchema = z.object({
   process: z.object({ id: Id, name: z.string() }).strict().nullable(),
   ready: z.boolean(),
+  // The root company and its active branches that are not read-only; null unless this session manages the settings in all of them, which
+  // switching approval on needs.
+  blocked_companies: z.array(PurchaseBlockedCompanySchema).nullable(),
 }).strict()
 
 export const PurchaseSettingsSchema = z.object({
@@ -58,6 +69,7 @@ export const PurchaseSettingsPresetListSchema = z.object({
 export type PurchaseOrderApprovalMode = z.infer<typeof PurchaseOrderApprovalModeSchema>
 export type PurchaseReceiptMode = z.infer<typeof PurchaseReceiptModeSchema>
 export type PurchasePresetKey = z.infer<typeof PurchasePresetKeySchema>
+export type PurchaseBlockedCompany = z.infer<typeof PurchaseBlockedCompanySchema>
 export type PurchaseSettingsApproval = z.infer<typeof PurchaseSettingsApprovalSchema>
 export type PurchaseSettings = z.infer<typeof PurchaseSettingsSchema>
 export type PurchaseSettingsPatch = z.infer<typeof PurchaseSettingsPatchSchema>

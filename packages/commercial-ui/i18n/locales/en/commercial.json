@@ -37,6 +37,7 @@
       "subtotal": "Before tax",
       "tax": "Tax",
       "free": "free",
+      "quantity": "Quantity",
       "paidQty": "paid",
       "notOfficial": "Liwan subscription invoice",
       "users": "Users",

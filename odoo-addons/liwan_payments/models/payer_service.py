@@ -3,8 +3,11 @@ from datetime import timedelta
 
 from lxml import html
 
-from odoo import api, fields, models
+from odoo import SUPERUSER_ID, api, fields, models
 from odoo.exceptions import LockError, UserError
+from odoo.fields import Domain
+
+from odoo.addons.liwan_payments.models.payment_provider import test_checkout_allowed
 
 WAITING_STATES = ('pending', 'authorized')
 # How long a started checkout blocks another one for the same document: two open gateway pages
@@ -31,10 +34,8 @@ RECONCILE_BATCH = 50
 # 50-row batch that is the 40 recent / 10 overdue split, and it holds for any batch size.
 RECONCILE_OVERDUE_EVERY = 5
 RECONCILE_OVERDUE_INTERVAL = timedelta(hours=1)
-# How long stock keeps retrying the post-processing of a received payment (payment_transaction.py,
-# ``_cron_post_process``); after that nothing records it on its document any more.
-POST_PROCESS_RETRIES = timedelta(days=4)
-# A received payment not recorded on its document after this long needs a person (spec 5.2).
+# A received payment not recorded on its document after this long needs a person (spec 5.2), and so does a recorded one whose
+# order still owes it something, and a refund that is not recorded or waits for its credit note.
 STUCK_AFTER = timedelta(hours=1)
 
 
@@ -45,12 +46,11 @@ def _unrecorded(tx):
 def payment_on_its_way(transactions, now):
     """Whether one of ``transactions`` is paid or being paid and may still be recorded on its document.
 
-    A pending or authorized payment counts for ``SETTLE_WINDOW``; a received one that is not
-    recorded yet counts while stock still retries its post-processing.
+    A pending or authorized payment counts for ``SETTLE_WINDOW``; a received one that is not recorded yet counts for as long
+    as it takes, because its recording is retried without a limit.
     """
     return any(
-        (tx.state in WAITING_STATES and tx.last_state_change >= now - SETTLE_WINDOW)
-        or (_unrecorded(tx) and tx.last_state_change >= now - POST_PROCESS_RETRIES)
+        _unrecorded(tx) or (tx.state in WAITING_STATES and tx.last_state_change >= now - SETTLE_WINDOW)
         for tx in transactions
     )
 
@@ -58,6 +58,16 @@ def payment_on_its_way(transactions, now):
 def payment_stuck(transactions, now):
     """Whether money was received but has not been recorded on its document for ``STUCK_AFTER``."""
     return any(_unrecorded(tx) and tx.last_state_change < now - STUCK_AFTER for tx in transactions)
+
+
+def needs_a_person(now):
+    """The payments received more than ``STUCK_AFTER`` ago that are not recorded yet, or that still wait for the confirmation of
+    their order, its invoice or what follows them; and those with a refund made as long ago that is not recorded yet, or that
+    waits for its credit note."""
+    waits = Domain('state', '=', 'done') & Domain('last_state_change', '<', now - STUCK_AFTER) & (
+        Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False)
+    )
+    return waits | Domain('child_transaction_ids', 'any', Domain('operation', '=', 'refund') & waits)
 
 
 def awaiting_gateway(transactions, now):
@@ -117,7 +127,8 @@ class LiwanPaymentsPayer(models.AbstractModel):
 
     @api.model
     def _liwan_status(self, document):
-        """``paid``, ``processing`` (a payment is on its way), ``payable`` or ``not_payable``."""
+        """``paid``, ``processing`` (a payment is on its way), ``payable`` or ``not_payable``; an order also ``under_review``
+        (its payment is recorded and the order is not confirmed yet)."""
         state = document._liwan_pay_state()
         if state != 'paid' and payment_on_its_way(document.transaction_ids, fields.Datetime.now()):
             return 'processing'
@@ -132,16 +143,20 @@ class LiwanPaymentsPayer(models.AbstractModel):
 
     @api.model
     def _liwan_options(self, document, amount=None):
-        """The ``(provider, method)`` pairs the payer may choose, for the tenant's offered live gateways.
+        """The ``(provider, method)`` pairs the payer may choose, for the tenant's gateways that take payments now.
 
         :param amount: what the payment takes, when it is not all the document asks for.
         """
         codes = set(self.env['liwan.payments.provider.registry']._liwan_provider_map())
         # The payer has no session: the provider ACL is system-only and the stock portal reads it elevated too.
-        providers = self.env['payment.provider'].sudo()._get_compatible_providers(
+        Provider = self.env['payment.provider'].sudo()
+        if test_checkout_allowed():
+            # Stock hides an unpublished gateway from everyone but an internal user, and one in test mode is not published.
+            Provider = Provider.with_user(SUPERUSER_ID)
+        providers = Provider._get_compatible_providers(
             document.company_id.id, document.partner_id.id, document._liwan_pay_amount() if amount is None else amount,
             currency_id=document.currency_id.id,
-        ).filtered(lambda provider: provider.code in codes and provider.state == 'enabled')
+        ).filtered(lambda provider: provider.code in codes and provider._liwan_takes_payments())
         if not providers:
             return []
         methods = self.env['payment.method'].sudo()._get_compatible_payment_methods(

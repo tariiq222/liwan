@@ -98,6 +98,9 @@
       "lineKindAnalogGatewayHint": "An on-site gateway registers to Liwan to bridge landline trunks.",
       "lineKindMobileGateway": "Mobile SIM gateway (GSM)",
       "lineKindMobileGatewayHint": "An on-site gateway registers to Liwan to bridge mobile SIM cards.",
+      "lineKindExistingPbx": "Existing PBX",
+      "lineKindExistingPbxHint": "Connect an existing on-premise PBX to Liwan.",
+      "lineKindExistingPbxSoon": "Coming soon — not available for selection yet.",
       "lineConnectionTitle": "Connection details",
       "lineAuthMethod": "Provider authentication",
       "lineAuthCredentials": "Username and password",
@@ -244,6 +247,7 @@
       "backspace": "Delete last digit",
       "invalidNumber": "Enter a valid extension or international phone number.",
       "phoneNotReady": "The phone is not ready to place a call yet.",
+      "commandNotDelivered": "The phone did not carry out the action. Try again.",
       "failure": {
         "connectionClosed": "The phone connection closed.",
         "registrationFailed": "Could not register the phone.",

@@ -29,6 +29,7 @@ from .tenant_export_hooks import (
     REASON_COMPENSATION,
     REASON_NOT_COVERED,
     REASON_TEXTS,
+    REASONS_NEVER_EXPORTED,
 )
 from odoo.addons.liwan_api.serializers.xlsx_export import Sheet, write_xlsx
 
@@ -125,6 +126,15 @@ def validated(datasets):
     return datasets
 
 
+def _refuse_never_exported(env, datasets):
+    technical = env[HOOKS]._liwan_export_technical_models()
+    for key, dataset in datasets.items():
+        for model in dataset['models']:
+            if technical.get(model) in REASONS_NEVER_EXPORTED:
+                msg = f'tenant export dataset {key!r}: {model} is never exported ({technical[model]})'
+                raise ValueError(msg)
+
+
 def new_progress(datasets):
     return {
         'plan': [{'app': item['app'], 'key': item['key']} for item in datasets],
@@ -153,6 +163,7 @@ def _advance(progress):
 
 def run_step(env, root, progress, datasets):
     """Do one chunk of work, update ``progress`` and return True while datasets remain, False once all are written."""
+    _refuse_never_exported(env, datasets)
     if progress['index'] >= len(progress['plan']):
         return False
     key = progress['plan'][progress['index']]['key']

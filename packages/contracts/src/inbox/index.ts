@@ -35,12 +35,16 @@ const InboxChannelRefFields = {
 const completeProviderRef = ({ provider, has_meta }: { provider?: 'twilio'; has_meta?: boolean }) =>
   (provider === 'twilio') === (has_meta !== undefined)
 export const InboxChannelProviderRefSchema = InboxRefSchema.extend(InboxChannelProviderFields).strict().refine(completeProviderRef)
-export const InboxAutomationChannelListSchema = list(InboxChannelProviderRefSchema)
 const validChannelProviderRef = (value: { kind: string; provider?: string; has_meta?: boolean }) => value.provider === 'twilio'
   ? value.kind === 'whatsapp' && value.has_meta !== undefined
   : value.has_meta === undefined
 
 export const InboxChannelStateSchema = z.enum(['draft', 'connected', 'error', 'disabled'])
+export const InboxAutomationChannelSchema = z.object({
+  ...InboxChannelRefFields,
+  state: InboxChannelStateSchema,
+}).strict().refine(validChannelProviderRef)
+export const InboxAutomationChannelListSchema = list(InboxAutomationChannelSchema)
 export const InboxConversationStateSchema = z.enum(['open', 'pending', 'resolved', 'closed'])
 export const InboxPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent'])
 export const InboxDirectionSchema = z.enum(['in', 'out', 'note'])
@@ -101,6 +105,14 @@ export const InboxConversationSchema = z.object({
 }).strict()
 
 export const InboxConversationListSchema = list(InboxConversationSchema)
+
+const Count = z.number().int().nonnegative()
+export const InboxConversationCountsSchema = z.object({
+  open: Count,
+  pending: Count,
+  unassigned: Count,
+  mine: Count,
+}).strict()
 
 export const InboxConversationDetailSchema = InboxConversationSchema.extend({
   can_reply: z.boolean(),
@@ -864,6 +876,7 @@ export type InboxContact = z.infer<typeof InboxContactSchema>
 export type InboxContactDetail = z.infer<typeof InboxContactDetailSchema>
 export type InboxConversation = z.infer<typeof InboxConversationSchema>
 export type InboxConversationList = z.infer<typeof InboxConversationListSchema>
+export type InboxConversationCounts = z.infer<typeof InboxConversationCountsSchema>
 export type InboxConversationDetail = z.infer<typeof InboxConversationDetailSchema>
 export type InboxConversationPatch = z.infer<typeof InboxConversationPatchSchema>
 export type InboxAttachment = z.infer<typeof InboxAttachmentSchema>

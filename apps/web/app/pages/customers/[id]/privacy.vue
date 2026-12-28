@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import type { CustomerErase, CustomerEraseResult } from '@liwan/contracts'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { recordParentTo } from '@/utils/recordListOrigin'
 import { ApiError } from '@/composables/useApi'
 import CustomerEraseConfirm from '@/components/customers/CustomerEraseConfirm.vue'
 import CustomerErasePreview from '@/components/customers/CustomerErasePreview.vue'
 import CustomerPrivacyExport from '@/components/customers/CustomerPrivacyExport.vue'
 import { customerPrivacyRefusal, type CustomerPrivacyRefusal } from '@/composables/customers/customerPrivacyErrors'
-import { canRunErase } from '@/composables/customers/customerPrivacyView'
+import { canRunErase, privacyKeyLabels } from '@/composables/customers/customerPrivacyView'
 import { useCustomer } from '@/composables/customers/useCustomers'
 import { useCustomerErasePreview, useEraseCustomer, useExportCustomerPrivacy } from '@/composables/customers/useCustomerPrivacy'
 
@@ -14,7 +16,7 @@ import { useCustomerErasePreview, useEraseCustomer, useExportCustomerPrivacy } f
 // administrator rights; without them the page is forbidden and sends no request.
 const route = useRoute()
 const sourcePaths = useRecordListPaths(['/customers'])
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
 const id = computed(() => Number(route.params.id))
@@ -47,9 +49,11 @@ const preview = computed(() => previewer.data.value)
 const reviewFailed = ref(false)
 const notice = ref<'token' | 'conflict' | null>(null)
 const eraseRefusal = ref<CustomerPrivacyRefusal | null>(null)
-const erasedNow = ref(false)
-const erased = computed(() => erasedNow.value || preview.value?.customer.erased === true)
-const mayConfirm = computed(() => !!preview.value && !erasedNow.value && canRunErase(preview.value))
+// The answer of the erase run on this visit: the request's dates and what stayed.
+const result = ref<CustomerEraseResult | null>(null)
+const erased = computed(() => result.value !== null || customer.value?.erased === true || preview.value?.customer.erased === true)
+const receipt = useTemplateRef<HTMLElement>('receipt')
+const mayConfirm = computed(() => !!preview.value && !erased.value && canRunErase(preview.value))
 
 async function review(reason: 'token' | 'conflict' | null = null) {
   reviewFailed.value = false
@@ -63,20 +67,28 @@ function closeReview() {
   eraseRefusal.value = null
   notice.value = null
 }
-async function erase(value: { reason: string; confirmation: string }) {
+async function erase(value: Omit<CustomerErase, 'token'>) {
   if (!preview.value) return
   eraseRefusal.value = null
   notice.value = null
   try {
-    await eraser.mutateAsync({ id: id.value, body: { token: preview.value.token, ...value } })
-    erasedNow.value = true
+    result.value = await eraser.mutateAsync({ id: id.value, body: { token: preview.value.token, ...value } })
   } catch (failure) {
     const refusal = customerPrivacyRefusal(failure)
     // A spent or expired token and a changed customer both need a fresh review before anything else.
     if (refusal.kind === 'token' || refusal.kind === 'conflict') await review(refusal.kind)
     else eraseRefusal.value = refusal
+    return
   }
+  // The confirm step leaves the page with the button that held the focus: the receipt takes it.
+  await nextTick()
+  receipt.value?.focus()
 }
+// One line per key the erase left in place, with why it stayed. The fixed key is a sentence of its own.
+const labels = privacyKeyLabels(t, te)
+const kept = computed(() => (result.value?.retained ?? []).map(key => key === 'records_kept_by_law'
+  ? { key, title: labels.notCovered(key), why: null }
+  : { key, title: labels.item(key), why: labels.keptWhy(key) }))
 // The server's own list of what blocks the erase replaces the one the review showed.
 const shownPreview = computed(() => {
   const current = preview.value
@@ -109,7 +121,28 @@ const confirmable = computed(() => mayConfirm.value && eraseRefusal.value?.kind 
 
         <SharedFormSection v-if="canErase" :title="t('customers.privacy.erase.title')" :description="t('customers.privacy.erase.description')" panel>
           <div class="space-y-4" data-testid="customer-erase-section">
-            <UAlert v-if="erasedNow" color="success" variant="subtle" icon="i-lucide-circle-check" role="status" :title="t('customers.privacy.erase.done.title')" :description="t('customers.privacy.erase.done.description')" data-testid="customer-erase-done" />
+            <div v-if="result" ref="receipt" tabindex="-1" role="group" :aria-label="t('customers.privacy.erase.done.title')" class="space-y-4 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-primary" data-testid="customer-erase-receipt">
+              <UAlert color="success" variant="subtle" icon="i-lucide-circle-check" role="status" :title="t('customers.privacy.erase.done.title')" :description="t('customers.privacy.erase.done.description')" data-testid="customer-erase-done" />
+              <dl v-if="result.received_on && result.reply_due" class="grid gap-3 sm:grid-cols-2" data-testid="customer-erase-dates">
+                <div>
+                  <dt class="text-sm text-muted">{{ t('customers.privacy.erase.done.receivedOn') }}</dt>
+                  <dd class="font-medium" data-testid="customer-erase-received-on">{{ formatDate(result.received_on) }}</dd>
+                </div>
+                <div>
+                  <dt class="text-sm text-muted">{{ t('customers.privacy.erase.done.replyDue') }}</dt>
+                  <dd class="font-medium" data-testid="customer-erase-reply-due">{{ formatDate(result.reply_due) }}</dd>
+                </div>
+              </dl>
+              <section v-if="kept.length" :aria-label="t('customers.privacy.erase.done.kept')">
+                <h3 class="font-medium">{{ t('customers.privacy.erase.done.kept') }}</h3>
+                <ul class="mt-2 divide-y divide-default rounded-control border border-default">
+                  <li v-for="entry in kept" :key="entry.key" class="px-3 py-2" :data-testid="`customer-erase-kept-${entry.key}`">
+                    <p>{{ entry.title }}</p>
+                    <p v-if="entry.why" class="text-sm text-muted">{{ entry.why }}</p>
+                  </li>
+                </ul>
+              </section>
+            </div>
             <UAlert v-else-if="erased" color="neutral" variant="subtle" icon="i-lucide-shield-check" role="status" :title="t('customers.privacy.erase.erased.title')" :description="t('customers.privacy.erase.erased.description')" data-testid="customer-erase-already" />
             <template v-else>
               <UAlert v-if="notice" color="warning" variant="subtle" icon="i-lucide-refresh-cw" role="status" :title="t(`customers.privacy.erase.refused.${notice}`)" data-testid="customer-erase-notice" />
@@ -122,6 +155,7 @@ const confirmable = computed(() => mayConfirm.value && eraseRefusal.value?.kind 
                 :pending="eraser.isPending.value"
                 :name-refused="eraseRefusal?.kind === 'confirmation'"
                 :reason-refused="eraseRefusal?.kind === 'reason'"
+                :received-refused="eraseRefusal?.kind === 'received'"
                 @confirm="erase"
                 @cancel="closeReview"
               />

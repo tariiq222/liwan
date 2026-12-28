@@ -8,7 +8,7 @@ const meta = {
   component: InboxOrderCustomerStep,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/inbox/InboxOrderActions.vue:99', 'الخطوة التي يتوقف عندها إنشاء الطلب حين تتطابق عملاء مع جوال جهة الاتصال: يختار الموظف أحدهم أو يطلب عميلًا جديدًا، ثم يُكرَّر الإنشاء بالاختيار.'),
+    ...storyContext('apps/web/app/components/inbox/InboxOrderActions.vue:104', 'الخطوة التي يتوقف عندها إنشاء الطلب حين تتطابق عملاء مع جوال جهة الاتصال: يختار الموظف أحدهم أو يطلب عميلًا جديدًا، ثم يُكرَّر الإنشاء بالاختيار.'),
   },
   args: { candidates: [{ id: 41, name: 'منى العتيبي', phone_last4: '0003' }], onChoose: fn(), onCancel: fn() },
 } satisfies Meta<typeof InboxOrderCustomerStep>

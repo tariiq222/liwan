@@ -8,7 +8,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestSupportSalesperson(SalesWriteCase):
-    """The salesperson stock gives an order by itself: vendor support never becomes one, everybody else does as before."""
+    """The salesperson an order gets by itself: the seller who makes it, never vendor support or the owner of its customer."""
 
     @classmethod
     def setUpClass(cls):
@@ -33,8 +33,22 @@ class TestSupportSalesperson(SalesWriteCase):
         self.assertTrue(self.support.has_group('sales_team.group_sale_salesman'), 'stock would take support as the salesperson')
         self.assertFalse(self.order_of(self.support, self.customer).user_id)
 
-    def test_an_order_support_creates_takes_the_salesperson_of_its_customer(self):
-        self.assertEqual(self.order_of(self.support, self.led_customer).user_id, self.agent2)
+    def test_an_order_never_takes_the_owner_of_its_customer(self):
+        contact = self.env['res.partner'].create({'name': 'Contact', 'parent_id': self.led_customer.id, 'liwan_party': True})
+        contact.user_id = False
+        for customer in (self.led_customer, contact):
+            for maker, salesperson in (
+                (self.support, self.env['res.users']), (self.agent, self.agent), (self.manager, self.manager),
+            ):
+                with self.subTest(customer=customer.name, maker=maker.login):
+                    self.assertEqual(self.order_of(maker, customer).user_id, salesperson)
+
+    def test_a_saved_order_keeps_its_salesperson_or_none_when_its_customer_changes(self):
+        for salesperson in (self.env['res.users'], self.agent):
+            order = self.make_order(salesperson, lines=[])
+            with self.subTest(salesperson=salesperson.login):
+                order.with_user(self.manager).with_company(self.company).write({'partner_id': self.led_customer.id})
+                self.assertEqual(order.user_id, salesperson)
 
     def test_a_quotation_support_writes_has_the_salesperson_it_names_or_none(self):
         body = self.body()
@@ -48,7 +62,6 @@ class TestSupportSalesperson(SalesWriteCase):
 
     def test_an_order_a_seller_creates_is_theirs(self):
         self.assertEqual(self.order_of(self.agent, self.customer).user_id, self.agent)
-        self.assertEqual(self.order_of(self.manager, self.led_customer).user_id, self.agent2)
 
     def test_an_order_support_edits_keeps_no_salesperson(self):
         order = self.make_order(None, lines=[])
@@ -56,6 +69,18 @@ class TestSupportSalesperson(SalesWriteCase):
             edited = self.patch_order(self.support, order.id, {'customer_id': customer.id, 'terms': f'For {customer.name}'})
             self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
             self.assertFalse(order.user_id)
+
+    def test_an_unassigned_quotation_stays_unassigned_until_someone_assigns_it(self):
+        order = self.make_order(None, lines=[])
+        # The owner of the new customer is not even allowed to hold quotations.
+        self.led_customer.user_id = self.outsider
+        for customer in (self.led_customer, self.customer):
+            edited = self.patch_order(self.manager, order.id, {'customer_id': customer.id})
+            self.assertEqual((edited['customer']['id'], edited['salesperson']), (customer.id, None))
+        edited = self.patch_order(self.manager, order.id, {'customer_id': self.led_customer.id, 'salesperson_id': self.agent.id})
+        self.assertEqual((edited['customer']['id'], edited['salesperson']['id']), (self.led_customer.id, self.agent.id))
+        edited = self.patch_order(self.manager, order.id, {'customer_id': self.customer.id})
+        self.assertEqual(edited['salesperson']['id'], self.agent.id)
 
     def test_an_order_support_edits_keeps_the_salesperson_it_has(self):
         order = self.make_order(self.agent, lines=[])

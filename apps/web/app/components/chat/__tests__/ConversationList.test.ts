@@ -17,16 +17,16 @@ const script = compileScript(descriptor, { id: 'conversation-list' }).content
 const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
 const render = new Function('Vue', transpile(compileTemplate({ source: descriptor.template!.content, filename, id: 'conversation-list', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } }).code))(Vue)
 
-function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 }, writable = true) {
+function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 }, writable = true, desktop = true) {
   const props = Vue.reactive({ routeState: { ...initial } })
   const emitted: ChatListRoute[] = []
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
-    refDebounced, useMediaQuery: () => Vue.ref(true),
+    refDebounced, useMediaQuery: () => Vue.ref(desktop), useChatWritable: () => Vue.ref(writable),
     ApiError, avatarProps: () => ({}), chatListTime: () => '', EmptyState: {},
     CHAT_PAGE_SIZE, isFatalChatStatus, nextListOffset, serializeChatListRoute,
     useI18n: () => ({ t: (k: string) => k, locale: Vue.ref('ar') }),
-    useHydrated: () => Vue.ref(true), useChatWritable: () => Vue.ref(writable),
+    useHydrated: () => Vue.ref(true),
     useChatConversations: () => ({ data: Vue.ref({ items: [], total: 0 }), isLoading: Vue.ref(false), isError: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
@@ -42,7 +42,7 @@ function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 },
   }))
   async function html() {
     const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...props, ...state }), render }))
-    const pass = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, [slots.default?.(), slots.trailing?.()]) })
+    const pass = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, [slots.default?.(), slots.trailing?.(), slots.action?.()]) })
     for (const name of ['UInput', 'UDropdownMenu', 'UButton', 'SharedSegmentedControl', 'SharedPageState', 'SharedPagination', 'EmptyState', 'NuxtLink', 'UAvatar', 'UIcon', 'UBadge']) {
       app.component(name, pass)
     }
@@ -52,10 +52,18 @@ function mountList(initial: ChatListRoute = { q: '', filter: 'all', offset: 0 },
 }
 
 describe('ConversationList', () => {
-  it('offers no conversation creation actions in a read-only workspace', async () => {
-    const list = mountList(undefined, false)
-    expect(await list.html()).not.toContain('label="chat.newAction"')
-    list.stop()
+  it.each([true, false])('hides New and Start conversation for a read-only tenant (desktop: %s)', async (desktop) => {
+    const reading = mountList(undefined, false, desktop)
+    const markup = await reading.html()
+    expect(markup).not.toContain('chat.newAction')
+    expect(markup).not.toContain('chat.start')
+    reading.stop()
+
+    const writing = mountList(undefined, true, desktop)
+    const editable = await writing.html()
+    expect(editable).toContain('chat.newAction')
+    if (!desktop) expect(editable).toContain('chat.start')
+    writing.stop()
   })
 
   it('wraps the 5-tab filter bar in a horizontal scroll container so tabs do not clip in narrow panes', async () => {

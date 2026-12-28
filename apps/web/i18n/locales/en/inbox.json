@@ -992,6 +992,7 @@
         },
         "active": "Rule is active",
         "replyAction": "Send a reply",
+        "productReplyDropped": "This rule's saved reply is products, and TikTok does not send products. Write a new reply.",
         "department": "Move to a department",
         "assignee": "Assign to an agent",
         "tags": "Add tags",
@@ -1921,13 +1922,14 @@
       "payment": {
         "payable": "Awaiting payment",
         "processing": "Paying",
+        "under_review": "Under review",
         "paid": "Paid",
         "not_payable": "Not payable",
         "cancelled": "Cancelled"
       },
       "priceChanged": "Prices changed since the cart was sent: it was {cart} and is now {now}.",
       "refundDue": "Money was received that must be given back to the customer.",
-      "needsAttention": "The money was received but not recorded on the order. Check the payment.",
+      "needsAttention": "The money was received but is not recorded on the order, or the order’s confirmation or invoice is still waiting. Check the payment.",
       "expired": "The payment time has run out",
       "expiresIn": "The order expires in {minutes} minutes",
       "linkSentAt": "Pay link sent {time}",

@@ -46,7 +46,7 @@ const generated = computed(() => props.provider?.generated_secrets ?? [])
 const present = (name: string) => props.connection.secrets.some(secret => secret.name === name && secret.present)
 
 const identity = reactive({ label: props.connection.label, app_id: props.connection.app_id ?? '' })
-const identityChanged = computed(() => identity.label.trim() !== props.connection.label || (identity.app_id.trim() !== '' && identity.app_id.trim() !== (props.connection.app_id ?? '')))
+const identityChanged = computed(() => identity.label.trim() !== props.connection.label || identity.app_id.trim() !== (props.connection.app_id ?? ''))
 const typed = reactive<Record<string, string>>({})
 const secretsChanged = computed(() => Object.keys(typedValues(typed)).length > 0)
 // An edited name, app id or typed key is a draft: leaving the page asks first.
@@ -82,7 +82,7 @@ const saveIdentity = () => run(async () => {
   const appId = identity.app_id.trim()
   const saved = await update.mutateAsync({
     id: id.value,
-    body: { label: identity.label.trim(), ...(appId && appId !== (props.connection.app_id ?? '') ? { app_id: appId } : {}) },
+    body: { label: identity.label.trim(), ...(appId !== (props.connection.app_id ?? '') ? { app_id: appId || null } : {}) },
   })
   identity.label = saved.label
   identity.app_id = saved.app_id ?? ''

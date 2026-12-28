@@ -86,6 +86,8 @@ class LiwanInboxConversation(models.Model):
         "(channel_id, identity_id) WHERE state != 'closed'",
         'A customer has one open conversation per channel.',
     )
+    # The list page of a company in `_order`: the page is read off the index instead of sorting every conversation.
+    _liwan_list_idx = models.Index('(company_id, last_message_at DESC NULLS LAST, id DESC)')
 
     def write(self, vals):
         watched = [name for name in REVISION_FIELDS if name in vals] if 'revision' not in vals else []

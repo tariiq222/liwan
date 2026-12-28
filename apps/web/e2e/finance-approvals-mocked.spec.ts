@@ -130,6 +130,7 @@ const makeInvoice = (): FinanceInvoiceDetail => ({
   debit_origin: null,
   credit_origin: null,
   reminder_email_missing: false,
+  delivery: { status: 'not_sent', at: null, to: null, with_document: null },
   zatca: null,
   lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
@@ -203,6 +204,7 @@ const SETUP = {
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },
   ready: true,
   blockers: [],
+  warnings: [],
 }
 
 function jsonFor(pathname: string): unknown {

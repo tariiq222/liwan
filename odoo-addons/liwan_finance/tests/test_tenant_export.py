@@ -2,9 +2,11 @@
 from odoo import Command
 from odoo.tests import TransactionCase, tagged
 
+from .zatca_common import LiwanZatcaCase
 from odoo.addons.liwan_api.tests.tenant_export_support import (
     assert_contribution,
     column,
+    datasets_by_key,
     rows_of,
 )
 
@@ -250,3 +252,18 @@ class TestFinanceTenantExport(TransactionCase):
         self.assertEqual(technical['certificate.certificate'], 'credentials')
         self.assertEqual(technical['liwan.finance.audit.event'], 'log')
         self.assertEqual(technical['liwan.finance.idempotency'], 'runtime_state')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceTenantExportZatca(LiwanZatcaCase):
+
+    def test_the_zatca_xml_of_an_invoice_is_exported_byte_for_byte(self):
+        self.onboarded_journal()
+        sent = self.sale_invoice(self.b2c_buyer)
+        self.assertEqual(self.submit(sent).json()['state'], 'accepted')
+        self.env.invalidate_all()
+        stored = self.env['account.move'].browse(sent['id']).edi_document_ids.attachment_id
+        self.assertTrue(stored.raw.startswith(b'<Invoice'))
+        files = datasets_by_key(self.env)['finance_moves']['files']
+        exported = [attachment for move_id, attachment in files(sent['id'] - 1, 1)[0] if move_id == sent['id']]
+        self.assertIn((stored.name, stored.raw), [(attachment.name, attachment.raw) for attachment in exported])

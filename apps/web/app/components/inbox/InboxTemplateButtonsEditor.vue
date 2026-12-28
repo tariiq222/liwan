@@ -13,7 +13,7 @@ const buttons = defineModel<ButtonDraft[]>({ required: true })
 const props = defineProps<{ disabled?: boolean; channelId?: number | null }>()
 const { t } = useI18n()
 const flowsOn = useInboxFlowsEnabled()
-const KINDS = computed(() => (['quick_reply', 'url', 'phone_number', 'copy_code', 'flow'] as const).filter(kind => kind !== 'flow' || flowsOn.value))
+const kinds = computed(() => (['quick_reply', 'url', 'phone_number', 'copy_code', 'flow'] as const).filter(kind => kind !== 'flow' || flowsOn.value))
 const ICON: Record<ButtonKind, string> = { quick_reply: 'i-lucide-reply', url: 'i-lucide-external-link', phone_number: 'i-lucide-phone', copy_code: 'i-lucide-copy', flow: 'i-lucide-file-pen-line' }
 const problems = computed(() => buttonProblems(buttons.value))
 const hasVariable = (button: ButtonDraft) => button.url.trim().endsWith('{{1}}')
@@ -37,7 +37,7 @@ function addUrlVariable(button: ButtonDraft) {
   <div class="flex flex-col gap-3" data-testid="inbox-template-buttons">
     <div class="flex flex-wrap items-center gap-2">
       <UButton
-        v-for="kind in KINDS"
+        v-for="kind in kinds"
         :key="kind"
         type="button"
         color="neutral"
@@ -72,8 +72,8 @@ function addUrlVariable(button: ButtonDraft) {
             <UInput v-model="button.text" class="w-full" :maxlength="TEMPLATE_LIMITS.buttonText" :disabled="props.disabled" :data-testid="`inbox-template-button-${index}-text`" />
             <template #hint><span class="text-xs text-muted">{{ button.text.length }}/{{ TEMPLATE_LIMITS.buttonText }}</span></template>
           </UFormField>
-          <UFormField :label="t('inbox.templates.button.flow')" required>
-            <InboxFlowPicker v-if="flowsOn" v-model="button.flowId" :channel-id="props.channelId ?? null" :disabled="props.disabled" :data-testid="`inbox-template-button-${index}-flow`" />
+          <UFormField v-if="flowsOn" :label="t('inbox.templates.button.flow')" required>
+            <InboxFlowPicker v-model="button.flowId" :channel-id="props.channelId ?? null" :disabled="props.disabled" :data-testid="`inbox-template-button-${index}-flow`" />
           </UFormField>
         </template>
         <template v-else-if="button.type === 'copy_code'">

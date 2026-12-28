@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { refDebounced } from '@vueuse/core'
+import ChatRecipientPicker from '@/components/chat/ChatRecipientPicker.vue'
 import ConversationList from '@/components/chat/ConversationList.vue'
 import { owningListBack } from '@/utils/recordListOrigin'
 import { ApiError } from '@/composables/useApi'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import { parseChatListRoute, serializeChatListRoute, type ChatListRoute } from '@/utils/chatState'
+import { useChatWritable } from '@/composables/useChat'
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+const writable = useChatWritable()
 const route = useRoute()
 const routeState = computed(() => parseChatListRoute(route.query))
 const listQuery = computed(() => serializeChatListRoute(routeState.value))
@@ -37,25 +39,11 @@ function updateList(next: ChatListRoute) {
   void router.replace({ path: route.path, query: { ...route.query, ...serializeChatListRoute(next) } })
 }
 const selected = ref<{ id: number; name: string }[]>([])
-const recipientSearch = ref('')
-const debouncedRecipientSearch = refDebounced(recipientSearch, 250)
-const recipients = useChatRecipients(debouncedRecipientSearch)
-const recipientItems = computed(() => {
-  const people = new Map(selected.value.map(person => [person.id, person.name]))
-  for (const person of recipients.data.value?.items ?? []) people.set(person.id, person.name)
-  return [...people].map(([value, label]) => ({ value, label }))
-})
-function selectRecipients(value: unknown) {
-  const ids = value === undefined || value === null ? [] : Array.isArray(value) ? value as number[] : [value as number]
-  const names = new Map(recipientItems.value.map(person => [person.value, person.label]))
-  setSelected(ids.flatMap(id => names.has(id) ? [{ id, name: names.get(id)! }] : []))
-}
 const groupName = ref('')
 const submitError = ref('')
 const errorField = ref<'recipient' | 'name' | null>(null)
 let submitting = false
 const { mutateAsync: create, isPending } = useCreateConversation()
-const selectedIds = computed(() => selected.value.map(item => item.id))
 function snapshot() {
   return JSON.stringify([selected.value.map(item => item.id), groupName.value])
 }
@@ -70,6 +58,7 @@ watch(kind, () => {
 })
 
 function setSelected(people: { id: number; name: string }[]) {
+  if (!hydrated.value || !writable.value) return
   selected.value = people
   if (errorField.value === 'recipient') { submitError.value = ''; errorField.value = null }
 }
@@ -83,7 +72,7 @@ watch(groupName, () => {
 })
 
 async function submit() {
-  if (!hydrated.value || submitting || isPending.value) return
+  if (!hydrated.value || !writable.value || submitting || isPending.value) return
   submitError.value = ''
   errorField.value = null
   const type = kind.value
@@ -117,8 +106,9 @@ async function submit() {
 
 <template>
   <SharedPageContainer>
-    <SharedPageHeader :title="t(copy.title)" :back-to="backTo" :back-label="t('chat.title')" compact />
-    <SharedConversationLayout :has-selection="true" data-testid="chat-create-layout">
+    <SharedForbiddenState v-if="!writable" :description="t('chat.readOnlyDescription')" />
+    <SharedPageHeader v-if="writable" :title="t(copy.title)" :back-to="backTo" :back-label="t('chat.title')" compact />
+    <SharedConversationLayout v-if="writable" :has-selection="true" data-testid="chat-create-layout">
       <template #list>
         <ConversationList class="min-h-0 flex-1" :route-state="routeState" @update:route-state="updateList" />
       </template>
@@ -148,22 +138,15 @@ async function submit() {
             <UAlert v-if="submitError" role="alert" color="error" variant="subtle" :title="submitError" />
             <SharedFormSection v-if="kind !== 'channel'" :title="t('chat.recipients')" class="space-y-4">
               <UFormField :label="t('chat.recipientSearch')" name="recipientSearch" required :error="errorField === 'recipient' ? submitError : undefined">
-                <USelectMenu
+                <ChatRecipientPicker
                   id="chat-recipient-search"
-                  v-model:search-term="recipientSearch"
-                  :items="recipientItems"
-                  value-key="value"
-                  ignore-filter
-                  :loading="recipients.isFetching.value"
-                  :disabled="!hydrated"
-                  class="w-full"
-                  :model-value="kind === 'group' ? selectedIds : selectedIds[0] ?? null"
+                  :key="kind"
+                  :selected="selected"
                   :multiple="kind === 'group'"
-                  :placeholder="t('chat.recipientSearch')"
-                  @update:model-value="selectRecipients"
+                  :disabled="isPending"
+                  @update:selected="setSelected"
                 />
               </UFormField>
-              <UAlert v-if="recipients.error.value" role="alert" color="error" variant="subtle" :title="t('errors.generic')" />
               <ul v-if="selected.length" class="flex flex-wrap gap-2" :aria-label="t('chat.selected')">
                 <li v-for="person in selected" :key="person.id">
                   <UBadge color="neutral" variant="subtle" size="lg" class="gap-1">

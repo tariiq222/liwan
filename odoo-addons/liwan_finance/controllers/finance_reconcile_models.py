@@ -7,7 +7,7 @@ from .analytic_support import distribution_values, require_plain_distributions
 from .common import list_page, parse_choice, require_capability
 from .finance_bank import LEFTOVER_EXCLUDED_TYPES, STATEMENT_JOURNAL_TYPES
 from .finance_partners import company_partners_domain
-from .write_support import company_records
+from .write_support import company_records, require_active_accounts
 from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     parse_positive_int,
@@ -179,6 +179,7 @@ class FinanceReconcileModelController(http.Controller):
     def unarchive_reconcile_model(self, rule_id, **_):
         require_capability('finance.bank.manage')
         rule = _find_rule(rule_id)
+        require_active_accounts(rule.line_ids)
         rule.active = True
         request.env['liwan.finance.audit.event']._liwan_log('reconcile_model_unarchived', rule)
         return dump_reconcile_model(rule)

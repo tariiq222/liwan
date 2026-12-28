@@ -16,11 +16,25 @@ places base does not cover:
 - A restored branch takes them again: base skips archived branches (see section 9 of
   [the Odoo update assessment](../../docs/odoo-update-assessment.md)).
 
+Changing the root's number needs `settings.company.vat.manage`, as changing its registration does; `settings.company.manage`
+alone is refused with `403 forbidden`. Both are checked in `_liwan_write_company_profile`, the one writer of the company
+profile. Sending the present number is no change and is not checked
+again, also in another spelling within the formats of the company's own country; a number of another country (an EU prefix
+on a Saudi company) in another spelling counts as a change and needs the right.
+
 The partner of a company takes no parent contact and is never merged into another contact: stock would change its country
 or its number past these checks. A read-only branch still takes the values of its root (`_root_delegated_write` in
 `read_only_guard.py` of `liwan_platform`).
 
 A second legal entity needs a workspace of its own.
+
+## Where account mail goes
+
+The invitation link, the reset link, the sign-in code and the security notices go to one address, which
+`res.users._liwan_account_address` owns and every sender reads: the login when it is an email address, else the single
+address in the account's email, else nowhere. An edit of the contact or of an employee's work email therefore moves no code
+of an account with an email login, and inviting an existing contact leaves its email as it is. The vendor's team account
+has no address at all (`models/support_account.py` of `liwan_platform`).
 
 ## The account fence (R9 exception)
 
