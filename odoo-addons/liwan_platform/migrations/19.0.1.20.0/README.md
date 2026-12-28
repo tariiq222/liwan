@@ -1,0 +1,1 @@
+Adds the private support visit model, unique spent-entry constraint and dedicated tenant support serialization revision (default zero). No existing visit rows or data need conversion. Apply after 19.0.1.19.0 in the owner-approved local identity composition; no production migration is authorized.
