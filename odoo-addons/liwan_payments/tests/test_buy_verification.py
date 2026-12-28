@@ -119,6 +119,50 @@ class TestBuyVerification(TransactionCase):
         token = self.prove(link)
         self.assertEqual(self.service._liwan_proof(link, token).partner_id, self.partner)
 
+    def test_support_contact_receives_no_code_even_when_customer_eligible_or_bound(self):
+        support = new_test_user(
+            self.env, login='buy_verification_support', email=self.partner.email,
+            partner_id=self.partner.id, groups='liwan_core.group_vendor_support',
+        )
+        for active in (True, False):
+            support.active = active
+            for bound in (False, True):
+                with self.subTest(active=active, bound=bound):
+                    response = self.challenge(link=self.make_link(bound=bound))
+                    self.assertEqual(set(response), {'challenge_id', 'resend_after'})
+                    UUID(response['challenge_id'])
+                    self.assertFalse(self.row(response))
+        self.assertEqual(self.messages, [])
+
+    def test_customer_account_does_not_prevent_purchase_verification(self):
+        new_test_user(
+            self.env, login='buy_verification_customer', email=self.partner.email,
+            partner_id=self.partner.id, groups='base.group_user',
+        )
+        token = self.prove()
+        self.assertEqual(self.service._liwan_proof(self.link, token).partner_id, self.partner)
+
+    def test_code_cannot_grant_buyer_proof_to_a_contact_that_becomes_support(self):
+        challenge = self.challenge()
+        code = self.sent_code()
+        new_test_user(
+            self.env, login='buy_verification_later_support', email=self.partner.email,
+            partner_id=self.partner.id, groups='liwan_core.group_vendor_support',
+        )
+        outcome = self.service._liwan_verify(self.link, challenge['challenge_id'], code)
+        self.assertEqual((outcome.status, outcome.code), (422, 'invalid'))
+        self.assertTrue(self.row(challenge).revoked_at)
+        self.assertFalse(self.row(challenge).buyer_token_digest)
+
+    def test_existing_buyer_proof_stops_authorizing_a_contact_that_becomes_support(self):
+        token = self.prove()
+        new_test_user(
+            self.env, login='buy_verification_proven_support', email=self.partner.email,
+            partner_id=self.partner.id, groups='liwan_core.group_vendor_support',
+        )
+        with self.assertRaises(ValidationError):
+            self.service._liwan_proof(self.link, token)
+
     def test_wrong_and_malformed_attempts_persist_and_exhaust_code(self):
         challenge = self.challenge()
         correct = self.sent_code()
@@ -265,6 +309,20 @@ class TestBuyVerification(TransactionCase):
             self.challenge()
         self.assertEqual(uids, [1])
         self.partner.email = 'changed@example.test'
+        with self.assertRaises(ValidationError):
+            builds[0](self.env)
+        self.assertEqual(self.messages, [])
+
+    def test_deferred_delivery_refuses_a_recipient_that_becomes_support(self):
+        builds = []
+        with patch.object(type(self.env['liwan.outbound.mail']), '_liwan_send_after_commit',
+                          lambda _mail, _label, _uid, build: builds.append(build)):
+            challenge = self.challenge()
+        self.assertTrue(self.row(challenge))
+        new_test_user(
+            self.env, login='buy_verification_deferred_support', email=self.partner.email,
+            partner_id=self.partner.id, groups='liwan_core.group_vendor_support',
+        )
         with self.assertRaises(ValidationError):
             builds[0](self.env)
         self.assertEqual(self.messages, [])

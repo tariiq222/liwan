@@ -174,6 +174,8 @@ DECLARED = {
     'liwan_finance/models/zatca_expiry_alerts.py::LiwanFinanceZatcaExpiryAlerts._liwan_alert_company': Declared(AT_CALL),
     'liwan_finance/models/payment_reminder.py::LiwanFinancePaymentReminder._liwan_send_reminder': Declared(
         NOT_SUPPORT, CUSTOMER_ADDRESS),
+    'liwan_payments/models/buy_verification.py::LiwanOSPaymentsBuyVerification._liwan_send_code': Declared(
+        AT_SOURCE, 'rechecks the eligible buyer and its linked accounts again before deferred delivery', guard='_liwan_recipient'),
     'liwan_sales/models/customer_answer.py::LiwanSalesAnswer._liwan_notify_salesperson': Declared(AT_CALL),
     'liwan_sales/models/quotation_document.py::LiwanSalesDocument._liwan_mail': Declared(NOT_SUPPORT, CUSTOMER_ADDRESS),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_team': Declared(

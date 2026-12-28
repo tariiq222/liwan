@@ -94,6 +94,11 @@ class LiwanOSPaymentsBuyVerification(models.Model):
             partner = candidates
         if not partner.active or not link._liwan_buyer_eligible(partner):
             return self.env['res.partner'].browse()
+        # Customer classification never makes a vendor support contact a buyer. Include archived accounts,
+        # and recheck here so the challenge, proof consumption and deferred mail share this exclusion.
+        access = self.env['liwan.access.service']
+        if any(access._liwan_is_vendor_support(user) for user in partner.with_context(active_test=False).user_ids):
+            return self.env['res.partner'].browse()
         if email_normalize(partner.email or '') != email:
             return self.env['res.partner'].browse()
         return partner
