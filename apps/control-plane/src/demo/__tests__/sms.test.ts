@@ -47,10 +47,32 @@ describe('demo SMS operator transport', () => {
 
   it.each([
     [mobile, '12345'], [mobile, '1234567'], [mobile, '١٢٣٤٥٦'], [mobile, '123456\n'],
-    ['0590000001', code], ['+15550000001', code], [`${mobile}\n`, code],
+    ['0590000001', code], ['+015550000001', code], [`${mobile}\n`, code],
+    ['+966490000001', code], ['+96659000001', code], ['+9665900000012', code],
+    ['+1234567', code], ['+1234567890123456', code], ['+1 5550000001', code],
   ])('refuses an invalid destination/code before sending: %s %s', async (destination, otp) => {
     expect(await deliver(undefined, destination, otp)).toBe(false)
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each(['+15550000001', '+447700900123', '+12345678', '+123456789012345'])('sends the same code to a normalized international mobile through Authentica: %s', async destination => {
+    send.mockResolvedValueOnce(reply(200, { success: true }))
+    expect(await deliver(undefined, destination)).toBe(true)
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0]![0]).toBe(authentica)
+    expect(JSON.parse(send.mock.calls[0]![1]!.body as string)).toEqual({ method: 'sms', phone: destination, otp: code, template_id: 42 })
+  })
+
+  it.each([401, 503])('does not query balance or send a Saudi-only backup for an international number on HTTP %s', async status => {
+    send.mockResolvedValueOnce(reply(status)).mockResolvedValueOnce(exhausted()).mockResolvedValueOnce(pending())
+    expect(await deliver(undefined, '+447700900123')).toBe(false)
+    expect(send.mock.calls.map(([url]) => url)).toEqual([authentica])
+  })
+
+  it('does not send the Saudi-only backup for an international number on network failure', async () => {
+    send.mockRejectedValueOnce(transportError('ETIMEDOUT')).mockResolvedValueOnce(pending())
+    expect(await deliver(undefined, '+15550000001')).toBe(false)
+    expect(send.mock.calls.map(([url]) => url)).toEqual([authentica])
   })
 
   it.each([422, 429])('does not bypass a final Authentica %s refusal with a balance read or fallback', async status => {

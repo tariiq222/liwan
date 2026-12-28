@@ -98,11 +98,12 @@ export function demoSmsFromEnv(env: NodeJS.ProcessEnv): DemoSmsSender | undefine
   if (!key || !/^[0-9]+$/.test(template) || !Number.isSafeInteger(templateId)) return undefined
   const backup = backupFromEnv(env)
   return async (mobile, code) => {
-    // Both transports receive precisely the submitted normalized Saudi mobile and the one locally generated code.
-    if (!/^\+9665[0-9]{8}$/.test(mobile) || mobile.length !== 13 || !/^[0-9]{6}$/.test(code) || code.length !== 6) return false
+    // Authentica receives the submitted normalized E.164 number; the dedicated Verify backup is Saudi-mobile only.
+    const saudiMobile = /^\+9665[0-9]{8}$/.test(mobile)
+    if (!/^\+[1-9][0-9]{7,14}$/.test(mobile) || (mobile.startsWith('+966') && !saudiMobile) || !/^[0-9]{6}$/.test(code)) return false
     const failure = await sendPrimary(key, templateId, mobile, code)
     if (!failure) return true
-    if (backup && (failure === 'unavailable' || (failure === 'refused' && await balanceExhausted(key)))) return sendBackup(backup, mobile, code)
+    if (backup && saudiMobile && (failure === 'unavailable' || (failure === 'refused' && await balanceExhausted(key)))) return sendBackup(backup, mobile, code)
     return false
   }
 }
