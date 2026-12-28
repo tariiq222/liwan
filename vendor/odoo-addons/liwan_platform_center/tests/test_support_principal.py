@@ -18,8 +18,8 @@ class TestPlatformCenterSupportPrincipal(PlatformCenterCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        if cls.profile.commercial_mode != 'saas':
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        if cls.tenant_profile.commercial_mode != 'saas':
             message = 'Run the authorized SaaS scratch fixture'
             raise AssertionError(message)
         cls.holder = cls.make_person('pc_principal_holder', extra_keys=[READ, SUPPORT])
@@ -144,7 +144,7 @@ class TestPlatformCenterSupportPrincipal(PlatformCenterCase):
     def test_a_non_saas_source_cannot_issue_a_staff_principal(self):
         # Classification is immutable to application writes. This fixture uses the stock ORM
         # directly to model a separately classified database, without a production bypass.
-        models.Model.write(self.profile, {
+        models.Model.write(self.tenant_profile, {
             'commercial_mode': 'non_saas', 'entitlement_source': 'local_policy',
             'valid_until': False, 'commercial_valid_until': False, 'is_demo': False,
         })

@@ -32,13 +32,13 @@ class TestSupportEntryHttp(LiwanApiCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
-        cls.profile.write({'support_access_enabled': True})
-        cls.worker = cls.profile._liwan_ensure_support_account('Support team', 'support_http@vendor.example')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+        cls.tenant_profile.write({'support_access_enabled': True})
+        cls.worker = cls.tenant_profile._liwan_ensure_support_account('Support team', 'support_http@vendor.example')
 
     def setUp(self):
         super().setUp()
-        self.assertEqual(self.profile.commercial_mode, 'saas', 'authorized SaaS scratch fixture required')
+        self.assertEqual(self.tenant_profile.commercial_mode, 'saas', 'authorized SaaS scratch fixture required')
         self.private = Ed25519PrivateKey.generate()
         key = self.private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         self.settings = {'LIWAN_SUPPORT_WORKSPACES': json.dumps({self.env.cr.dbname: WORKSPACE}),
@@ -141,9 +141,9 @@ class TestSupportEntryHttp(LiwanApiCase):
         response = self.enter(self.token())
         self.assertEqual(response.status_code, 200)
         saved = root.session_store.get(response.cookies['session_id'])
-        self.profile.write({'support_access_enabled': False})
+        self.tenant_profile.write({'support_access_enabled': False})
         self.assertEqual(self.api('GET', '/api/v1/me').status_code, 401)
-        self.profile.write({'support_access_enabled': True})
+        self.tenant_profile.write({'support_access_enabled': True})
         root.session_store.save(saved)
         self.opener.cookies.clear()
         self.opener.cookies.set('session_id', saved.sid, domain=HOST)
@@ -184,11 +184,11 @@ class TestSupportEntryHttp(LiwanApiCase):
             for failure in ('customer_switch', 'provider_down'):
                 with self.subTest(path=path, failure=failure):
                     self.opener.cookies.clear()
-                    self.profile.write({'support_access_enabled': True})
+                    self.tenant_profile.write({'support_access_enabled': True})
                     self.assertEqual(self.enter(self.token()).status_code, 200)
                     entry_id = self.authority['entry_id']
                     if failure == 'customer_switch':
-                        self.profile.write({'support_access_enabled': False})
+                        self.tenant_profile.write({'support_access_enabled': False})
                         response = self.url_open(path, method='GET')
                     else:
                         with patch.object(support_broker_client, 'check_authority', side_effect=TimeoutError):

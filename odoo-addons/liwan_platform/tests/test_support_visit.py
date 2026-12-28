@@ -32,10 +32,10 @@ class TestSupportVisit(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
-        cls.profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
-        cls.profile.write({'support_access_enabled': True})
-        cls.worker = cls.profile._liwan_ensure_support_account('Support team', 'support_visit@vendor.example')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+        cls.tenant_profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
+        cls.tenant_profile.write({'support_access_enabled': True})
+        cls.worker = cls.tenant_profile._liwan_ensure_support_account('Support team', 'support_visit@vendor.example')
         cls.person = new_test_user(cls.env, login='support_visit_person', groups='base.group_user')
 
     def setUp(self):
@@ -52,7 +52,7 @@ class TestSupportVisit(TransactionCase):
         self.patch(type(self.visits), '_liwan_local_workspace_id', lambda _self: WORKSPACE)
         self.patch(type(self.visits), '_liwan_live_authority', lambda _self, _entry, _deadline=None: self.proof)
         # Classification is established by the runner. Do not silently reclassify an independent database.
-        self.assertEqual(self.profile.commercial_mode, 'saas', 'run the authorized SaaS scratch fixture')
+        self.assertEqual(self.tenant_profile.commercial_mode, 'saas', 'run the authorized SaaS scratch fixture')
 
     def redeem(self, claims=None):
         return self.visits._liwan_redeem(self.claims if claims is None else claims)
@@ -133,7 +133,7 @@ class TestSupportVisit(TransactionCase):
             cursor.execute("SELECT set_config('lock_timeout', %s, true)", [original])
 
     def test_switch_off_before_redemption_refuses_without_spending(self):
-        self.profile.write({'support_access_enabled': False})
+        self.tenant_profile.write({'support_access_enabled': False})
         with self.assertRaises(AccessError):
             self.redeem()
         self.assertFalse(self.visits.search([]))
@@ -179,7 +179,7 @@ class TestSupportVisit(TransactionCase):
 
     def test_switch_transaction_closes_visits_permanently(self):
         visit = self.redeem()
-        service = self.env['liwan.access.service'].with_company(self.profile.root_company_id)
+        service = self.env['liwan.access.service'].with_company(self.tenant_profile.root_company_id)
         # Retain real locking/writes; authorization belongs to the existing switch tests.
         self.patch(type(service), '_liwan_require_account_administrator', lambda _self: None)
         self.patch(type(service), '_liwan_has_capability', lambda *_args, **_kwargs: True)
@@ -235,9 +235,9 @@ class TestSupportVisit(TransactionCase):
 
     def test_interleaved_off_then_on_cannot_resurrect_a_previous_visit(self):
         visit = self.redeem()
-        self.profile.write({'support_access_enabled': False})
+        self.tenant_profile.write({'support_access_enabled': False})
         self.assertFalse(visit._liwan_check_request(self.worker.id))
-        self.profile.write({'support_access_enabled': True})
+        self.tenant_profile.write({'support_access_enabled': True})
         self.assertFalse(visit._liwan_check_request(self.worker.id))
         with self.assertRaises(AccessError):
             self.redeem()

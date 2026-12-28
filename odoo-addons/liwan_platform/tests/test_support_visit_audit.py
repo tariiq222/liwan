@@ -30,15 +30,15 @@ class SupportVisitAuditCase(HttpCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
-        cls.profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
-        cls.profile.write({'support_access_enabled': True})
-        cls.worker = cls.profile._liwan_ensure_support_account('Support team', 'support_audit@vendor.example')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
+        cls.tenant_profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
+        cls.tenant_profile.write({'support_access_enabled': True})
+        cls.worker = cls.tenant_profile._liwan_ensure_support_account('Support team', 'support_audit@vendor.example')
         cls.person = new_test_user(cls.env, login='support_audit_person', groups='base.group_user')
 
     def setUp(self):
         super().setUp()
-        self.assertEqual(self.profile.commercial_mode, 'saas', 'run the authorized SaaS scratch fixture')
+        self.assertEqual(self.tenant_profile.commercial_mode, 'saas', 'run the authorized SaaS scratch fixture')
         self.visits = self.env['liwan.support.visit'].with_context(**{OPERATOR_CONTEXT: True})
         self.now = datetime(2026, 12, 28, 20, 0)
         self.proofs = {}
@@ -150,7 +150,7 @@ class TestSupportVisitAudit(SupportVisitAuditCase):
             with self.assertRaises(AccessError):
                 self.env['liwan.access.service'].with_user(self.worker)._liwan_require_account_administrator()
             with self.assertRaises(AccessError):
-                self.profile.with_user(self.worker).write({'support_access_enabled': False})
+                self.tenant_profile.with_user(self.worker).write({'support_access_enabled': False})
         link = self._links(event)
         for user in (self.person, self.worker):
             with self.subTest(user=user.id), self.assertRaises(AccessError):
