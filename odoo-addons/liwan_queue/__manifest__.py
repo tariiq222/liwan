@@ -14,6 +14,7 @@
         'security/queue_rules.xml',
         'security/ir.model.access.csv',
         'data/queue_access_permissions.xml',
+        'data/queue_cron.xml',
     ],
     'installable': True,
     'application': False,
