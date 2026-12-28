@@ -28,15 +28,25 @@ export type CommercialRestoreGate = { ready: boolean; job_id?: string; reason?: 
  * transaction. Never substitute a historical receipt for restored DB readback. */
 export async function commercialRestoreGate(pool: Pool, input: { tenant_id: string; restore_id?: string; target?: { database: string; filestore: string; host: string }; runner?: CommercialRestoreRunner }): Promise<CommercialRestoreGate> {
   z.uuid().parse(input.tenant_id)
-  const subscription = await pool.query('SELECT applied_revision_id FROM subscriptions WHERE tenant_id=$1 AND applied_revision_id IS NOT NULL', [input.tenant_id])
-  if (!subscription.rowCount) return { ready: true }
+  const commercial = await pool.query(`SELECT 1 FROM entitlement_state WHERE control_tenant_id=$1
+    UNION ALL SELECT 1 FROM subscriptions WHERE tenant_id=$1 AND applied_revision_id IS NOT NULL LIMIT 1`, [input.tenant_id])
+  if (!commercial.rowCount) return { ready: true }
   if (!input.runner) return { ready: false, reason: 'commercial_observer_unavailable' }
   if (!input.restore_id || !input.target) return { ready: false, reason: 'commercial_restore_target_required' }
   const { reconcileAfterRestore } = await import('./subscription-reconcile.js')
   return reconcileAfterRestore(pool, { tenant_id: input.tenant_id, restore_id: input.restore_id, target: input.target, runner: input.runner })
 }
 
-export type CommercialRestoreSnapshot = { subscription: { id: string; revision: string } | null }
+type RestoreEntitlementSnapshot = { source: string; applied_release_id: string | null; status: string; suspension_reason: string | null; coverage_revision: number }
+export type CommercialRestoreSnapshot = { subscription: { id: string; revision: string } | null; entitlement: RestoreEntitlementSnapshot | null }
+
+/** Capture every source's publication fence before observing the isolated restore. */
+export async function readCommercialRestoreSnapshot(client: Pick<PoolClient, 'query'>, tenantId: string, lock = false): Promise<CommercialRestoreSnapshot> {
+  const subscription = await client.query<{ id: string; revision: string }>('SELECT id,revision::text FROM subscriptions WHERE tenant_id=$1' + (lock ? ' FOR SHARE' : ''), [tenantId])
+  const entitlement = await client.query<RestoreEntitlementSnapshot>(`SELECT source,applied_release_id,status,suspension_reason,coverage_revision
+    FROM entitlement_state WHERE control_tenant_id=$1` + (lock ? ' FOR SHARE' : ''), [tenantId])
+  return { subscription: subscription.rows[0] ?? null, entitlement: entitlement.rows[0] ?? null }
+}
 
 /** Preflight for operator-driven restore reopening. Runs before BEGIN so an
  * idempotently enqueued reconfigure survives a publication refusal. */
@@ -46,8 +56,7 @@ export async function prepareCommercialRestorePublication(pool: Pool, client: Po
     ORDER BY consumed_at DESC LIMIT 1`, [tenantId, restoreId ?? null, target.database])
   const id = approval.rows[0]?.id
   if (!id) return { ready: !restoreId, snapshot: null }
-  const subscription = await client.query<{ id: string; revision: string }>('SELECT id,revision::text FROM subscriptions WHERE tenant_id=$1', [tenantId])
-  const snapshot = { subscription: subscription.rows[0] ?? null }
+  const snapshot = await readCommercialRestoreSnapshot(client, tenantId)
   const gate = await commercialRestoreGate(pool, { tenant_id: tenantId, restore_id: id, target, runner })
   return { ...gate, snapshot }
 }
@@ -55,14 +64,17 @@ export async function prepareCommercialRestorePublication(pool: Pool, client: Po
 /** Hold lifecycle and applied entitlement authority through publication. */
 export async function revalidateCommercialRestorePublication(client: PoolClient, tenantId: string, expected: CommercialRestoreSnapshot | null): Promise<boolean> {
   if (!expected) return true
-  if (!expected.subscription) {
-    // Serialize against the FK's key-share lock when a subscription is attached
-    // to a tenant that had no subscription during the readback.
+  // Keep the source owner's record through publication, in its normal order before subscription and seam locks.
+  if (expected.entitlement?.source === 'billing_source') {
+    const owner = await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE', [tenantId])
+    if (!owner.rowCount) return false
+  }
+  if (!expected.subscription || !expected.entitlement) {
+    // Missing rows can be inserted after readback: serialize against their tenant FK's key-share lock.
     await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [tenantId])
   }
-  const current = await client.query<{ id: string; revision: string }>('SELECT id,revision::text FROM subscriptions WHERE tenant_id=$1 FOR SHARE', [tenantId])
-  if (!expected.subscription) return current.rowCount === 0
-  return current.rowCount === 1 && current.rows[0].id === expected.subscription.id && current.rows[0].revision === expected.subscription.revision
+  const current = await readCommercialRestoreSnapshot(client, tenantId, true)
+  return JSON.stringify(current) === JSON.stringify(expected)
 }
 
 function digest(value: string): string {

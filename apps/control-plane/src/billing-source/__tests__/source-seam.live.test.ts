@@ -244,13 +244,169 @@ suite('entitlement source guards (schema_100)', () => {
       expect(states.find(j => j.order_id !== own.release.id).state).toBe('failed')
     })
 
-    it('refuses to rebuild a restored workspace from billing\'s records when another source feeds it', async () => {
-      const own = await handedOver('billing_source')
-      let observed = false
-      const runner = Object.assign(fakeObserveRunner({ commercial_revision_id: null, commercial_digest: null, status: 'active', commercial_valid_until: null, branches: [] }), {})
-      const watching: typeof runner = async input => { observed = true; return runner(input) }
-      expect(await reconcileAfterRestore(pool, { tenant_id: own.tenant, runner: watching })).toEqual({ ready: false, reason: 'commercial_reconcile_failed' })
-      expect(observed).toBe(false)
+    it('refuses to rebuild a restored workspace from an applied release of the previous source', async () => {
+      const own = await handedOver('billing')
+      const slug = `r${own.tenant.replaceAll('-', '').slice(0, 20)}`
+      await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$2,$2,true,1)', [own.tenant, slug, `${slug}.example.test`])
+      await markApplied(pool, own.release.id)
+      // The source switch keeps the old applied release as history; it cannot authorize a restore.
+      expect(await reconcileAfterRestore(pool, { tenant_id: own.tenant, runner: fakeObserveRunner({ commercial_revision_id: own.release.revisionId, commercial_digest: entitlement.digest, status: 'active', commercial_valid_until: null, branches: [] }) })).toEqual({ ready: false, reason: 'commercial_reconcile_failed' })
+    })
+
+    describe('restore from the applied entitlement seam', () => {
+      const observation = (revision: string | null, over: object = {}) => fakeObserveRunner({ commercial_revision_id: revision, commercial_digest: entitlement.digest, status: 'active', commercial_valid_until: null, branches: [], ...over })
+      async function appliedTenant(source: TenantSource) {
+        const tenant = await seedTenant(pool, source)
+        const applied = release(tenant, source)
+        await insertRelease(pool, applied)
+        await markApplied(pool, applied.id)
+        if (source === 'billing_source') await seedSubscription(pool, { id: Math.floor(Math.random() * 1e12) + 1, tenantId: tenant })
+        return { tenant, applied }
+      }
+      async function appliedBillingTenant() {
+        const { id: tenant, subscription } = await billingTenant()
+        const applied = release(tenant, 'billing')
+        const customer = (await pool.query('SELECT customer_id FROM subscriptions WHERE id=$1', [subscription])).rows[0].customer_id
+        const slug = `b${tenant.replaceAll('-', '').slice(0, 20)}`
+        await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$2,$2,true,1)', [tenant, slug, `${slug}.example.test`])
+        await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [applied.revisionId, subscription, { customer_id: customer, entitlement }, randomUUID()])
+        await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [subscription, applied.revisionId])
+        await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'restore fixture',0,'SAR',2)", [applied.id, customer, subscription, randomUUID(), applied.revisionId, randomUUID()])
+        return { tenant, applied }
+      }
+      it('preserves billing readiness and repair from its valid applied seam release', async () => {
+        const { tenant, applied } = await appliedBillingTenant()
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: true })
+        const result = await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(randomUUID()) })
+        expect(result.ready).toBe(false)
+        const job = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [result.job_id])).rows[0].payload
+        expect(job.authority.order_id).toBe(applied.id)
+        await authorize(job)
+      })
+      it('refuses billing readiness when its applied seam reference is lost', async () => {
+        const { tenant, applied } = await appliedBillingTenant()
+        await pool.query('UPDATE entitlement_state SET applied_release_id=NULL WHERE control_tenant_id=$1', [tenant])
+        expect((await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).ready).toBe(false)
+      })
+      it.each(['billing_source', 'manual'] as const)('accepts a matching %s workspace without a billing subscription', async source => {
+        const { tenant, applied } = await appliedTenant(source)
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: true })
+      })
+      it.each([['manual', 'billing_source'], ['billing_source', 'manual']] as const)('refuses the applied release after %s hands over to %s', async (from, to) => {
+        const { tenant, applied } = await appliedTenant(from)
+        await switchTo(tenant, to)
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'commercial_reconcile_failed' })
+        await expect(authorize(jobOf(tenant, applied, { restore: true } as Partial<SharedReconfigureJob>))).rejects.toThrow('order_not_released')
+      })
+      it.each(['billing_source', 'manual'] as const)('repairs an older %s backup from the applied release, ignoring a pending release', async source => {
+        const { tenant, applied } = await appliedTenant(source)
+        await insertRelease(pool, release(tenant, source))
+        const previous = randomUUID()
+        const result = await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(previous) })
+        expect(result.ready).toBe(false)
+        expect(result.job_id).toBeDefined()
+        const job = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [result.job_id])).rows[0].payload as SharedReconfigureJob
+        expect(job.authority).toMatchObject({ order_id: applied.id, previous_revision_id: previous, target_revision_id: applied.revisionId, entitlement, excess_settle: true })
+        await authorize(job)
+      })
+      it.each(['billing_source', 'manual'] as const)('keeps an ended %s workspace isolated even if its revision matches', async source => {
+        const { tenant, applied } = await appliedTenant(source)
+        await transaction(pool, client => writeSourceStatus(client, source, tenant, { status: 'ended' }))
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'tenant_ended' })
+      })
+      it('requires the manual suspension to match the restored lifecycle', async () => {
+        const { tenant, applied } = await appliedTenant('manual')
+        await as('manual', "UPDATE entitlement_state SET status='suspended',suspension_reason='vendor' WHERE control_tenant_id=$1", [tenant])
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'commercial_lifecycle_mismatch' })
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId, { status: 'suspended' }) })).toEqual({ ready: true })
+      })
+      it('refuses missing applied truth and a tenant with no explicit source', async () => {
+        for (const source of ['billing_source', 'manual', 'billing'] as const) {
+          const tenant = await seedTenant(pool, source)
+          if (source === 'billing') await pool.query('DELETE FROM entitlement_state WHERE control_tenant_id=$1', [tenant])
+          expect((await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(null) })).ready).toBe(false)
+          expect((await pool.query('SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
+        }
+      })
+      it('refuses an applied reference belonging to another tenant', async () => {
+        const own = await appliedTenant('manual'), other = await appliedTenant('manual')
+        await pool.query('UPDATE entitlement_state SET applied_release_id=$2 WHERE control_tenant_id=$1', [own.tenant, other.applied.id])
+        expect((await reconcileAfterRestore(pool, { tenant_id: own.tenant, runner: observation(other.applied.revisionId) })).ready).toBe(false)
+      })
+      it('uses the applied source lifecycle job and never an older billing invoice', async () => {
+        const { tenant, applied } = await appliedTenant('manual')
+        await pool.query('UPDATE entitlement_state SET coverage_revision=2 WHERE control_tenant_id=$1', [tenant])
+        const addPolicy = (orderId: string, expiry: string | null, coverage: number) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
+          VALUES($1::uuid,$2,$1::text,$3,repeat('a',64),'test',1,'restore lifecycle fixture','verified')`, [randomUUID(), tenant,
+          { operation: 'reconfigure', authority: { order_id: orderId, target_revision_id: applied.revisionId, commercial_valid_until: expiry, commercial_valid_until_revision: coverage, trial_ends_at: null } }])
+        await addPolicy(applied.id, null, 1)
+        await addPolicy(randomUUID(), '2025-01-01', 2)
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'commercial_lifecycle_authority_unavailable' })
+        await addPolicy(applied.id, null, 2)
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId, { trial_ends_at: null }) })).toEqual({ ready: true })
+      })
+      it('replaces a restored trial policy with the source policy even when the revision matches', async () => {
+        const { tenant, applied } = await appliedTenant('manual')
+        const result = await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId, { trial_ends_at: '2099-01-01T00:00:00.000Z', post_trial_digest: '1'.repeat(64) }) })
+        expect(result.ready).toBe(false)
+        const job = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [result.job_id])).rows[0].payload
+        expect(job.authority.trial_ends_at).toBeNull()
+      })
+      it('compares and repairs AI values from the live ledger instead of the backup', async () => {
+        const { tenant, applied } = await appliedTenant('manual')
+        await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Restore ledger',$2)", [randomUUID(), tenant])
+        await pool.query('UPDATE ai_billing_settings SET trial_allowance_minor=500,monthly_allowance_minor=0,usd_rate=3.75 WHERE singleton')
+        const result = await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId, { features: { 'ai.balance.granted': 999999, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0 } }) })
+        expect(result.ready).toBe(false)
+        const job = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [result.job_id])).rows[0].payload
+        expect(job.authority.entitlement.features).toMatchObject({ 'ai.balance.granted': 0, 'ai.allowance.trial': 133333, 'ai.allowance.monthly': 0 })
+      })
+      it.each(['billing_source', 'manual'] as const)('keeps an applied %s restore repair valid after authorization is revoked, but refuses an unapplied release', async source => {
+        const { tenant, applied } = await appliedTenant(source)
+        const pending = release(tenant, source)
+        await insertRelease(pool, pending)
+        await pool.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1', [tenant])
+        const restore = { restore: true } as Partial<SharedReconfigureJob>
+        await authorize(jobOf(tenant, applied, restore))
+        const changedFeatures = structuredClone(jobOf(tenant, applied, restore))
+        changedFeatures.authority.entitlement.features['users.limit'] = 99
+        await expect(authorize(changedFeatures)).rejects.toThrow('order_not_released')
+        const changedModules = structuredClone(jobOf(tenant, applied, restore))
+        changedModules.authority.entitlement.modules = ['liwan_core', 'liwan_crm']
+        await expect(authorize(changedModules)).rejects.toThrow('order_not_released')
+        await expect(authorize(jobOf(tenant, pending, restore))).rejects.toThrow('order_not_released')
+      })
+      it('refuses an applied billing_source restore without its source owner', async () => {
+        const tenant = await seedTenant(pool, 'billing_source')
+        const applied = release(tenant, 'billing_source')
+        await insertRelease(pool, applied)
+        await markApplied(pool, applied.id)
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'commercial_reconcile_failed' })
+        await expect(authorize(jobOf(tenant, applied, { restore: true } as Partial<SharedReconfigureJob>))).rejects.toThrow('order_not_released')
+      })
+      it.each(['source', 'applied release'] as const)('refuses a %s changed during observation', async field => {
+        const { tenant, applied } = await appliedTenant('manual')
+        const runner = async () => {
+          if (field === 'source') await switchTo(tenant, 'billing_source')
+          else { const changed = release(tenant, 'manual'); await insertRelease(pool, changed); await markApplied(pool, changed.id) }
+          return observation(applied.revisionId)({ tenant_id: tenant, database: 'unused' })
+        }
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner })).toEqual({ ready: false, reason: 'commercial_authority_changed' })
+        expect((await pool.query('SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(0)
+      })
+      it('refuses a lifecycle authority missing at the current coverage fence', async () => {
+        const { tenant, applied } = await appliedTenant('manual')
+        await pool.query('UPDATE entitlement_state SET coverage_revision=1 WHERE control_tenant_id=$1', [tenant])
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'commercial_lifecycle_authority_unavailable' })
+      })
+      it('refuses an authority that changed during observation', async () => {
+        const { tenant, applied } = await appliedTenant('manual')
+        const runner = async () => {
+          await as('manual', "UPDATE entitlement_state SET status='suspended',suspension_reason='vendor' WHERE control_tenant_id=$1", [tenant])
+          return observation(applied.revisionId)({ tenant_id: tenant, database: 'unused' })
+        }
+        expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner })).toEqual({ ready: false, reason: 'commercial_authority_changed' })
+      })
     })
   })
 })
