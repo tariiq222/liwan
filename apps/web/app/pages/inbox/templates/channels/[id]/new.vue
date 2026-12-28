@@ -21,12 +21,12 @@ const savedTo = (templateId: number) => templatesRoute(id.value ?? 0, route.quer
 <template>
   <template v-if="id">
     <SharedRecordPage :title="t('inbox.templates.title')" hide-header><InboxTemplateList :channel-id="id" /></SharedRecordPage>
-    <SharedCreatePanel :title="t('inbox.templates.create')" :description="t(twilio ? 'inbox.settings.channels.twilio.templateCreateHint' : 'inbox.templates.createHint')" :back-to="backTo">
+    <SharedActionModal :title="t('inbox.templates.create')" :description="t(twilio ? 'inbox.settings.channels.twilio.templateCreateHint' : 'inbox.templates.createHint')" :back-to="backTo">
       <SharedForbiddenState v-if="!can('inbox.templates.manage')" />
       <SharedLoadingSkeleton v-else-if="channel.isPending.value" />
       <SharedPageState v-else-if="channel.error.value" :error="channel.error.value" @retry="channel.refetch()" />
       <InboxTemplateForm v-else-if="channel.data.value" :channel-id="id" :back-to="backTo" :twilio="twilio" @saved="template => navigateTo(savedTo(template.id), { replace: true })" />
-    </SharedCreatePanel>
+    </SharedActionModal>
   </template>
   <SharedNotFoundState v-else />
 </template>

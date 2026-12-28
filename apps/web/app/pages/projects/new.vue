@@ -54,7 +54,7 @@ function onCopied(id: number) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.new')" :back-to="returnTo">
+  <SharedActionModal :title="t('projects.new')" :back-to="returnTo">
     <div v-if="forbidden" class="flex flex-col items-center gap-(--liwan-gap-card)">
       <SharedForbiddenState class="w-full" :description="t('projects.createForbidden')" />
       <UButton :to="returnTo" color="neutral" variant="outline">{{ t('projects.backToProjects') }}</UButton>
@@ -68,5 +68,5 @@ function onCopied(id: number) {
       <ProjectCreateForm @created="onCreated" @copied="onCopied" @cancel="onCancel" />
     </SharedPageState>
     <p v-if="!hydrated" class="sr-only">{{ t('app.loading') }}</p>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

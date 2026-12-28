@@ -14,8 +14,8 @@ const page = useAssetCreatePage()
     </template>
     <AssetList background />
   </SharedListPage>
-  <SharedCreatePanel :title="page.title" :back-to="page.backTo">
+  <SharedActionModal :title="page.title" :back-to="page.backTo">
     <AssetForm v-if="page.allowed" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeAssets.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

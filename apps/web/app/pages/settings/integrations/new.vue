@@ -22,10 +22,10 @@ function openRecord(connection: IntegrationConnection) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="title" :back-to="BACK_TO">
+  <SharedActionModal :title="title" :back-to="BACK_TO">
     <SharedForbiddenState v-if="forbidden" :description="t('integrations.errors.forbidden')" />
     <SharedPageState empty-icon="i-lucide-plug" v-else :loading="providers.isLoading.value" :error="providers.error.value" :empty="!provider" :empty-text="t('integrations.new.unknownProvider')" @retry="providers.refetch()">
       <IntegrationConnectionForm v-if="provider" :provider="provider" :back-to="BACK_TO" @created="openRecord" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

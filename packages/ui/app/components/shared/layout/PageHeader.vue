@@ -44,10 +44,10 @@ const titleClass = computed(() => props.compact
   ? 'font-display text-(length:--liwan-fs-title)/[1.3] font-bold tracking-[-0.01em] text-highlighted'
   : 'font-display text-(length:--liwan-fs-display)/[1.3] font-bold tracking-[-0.01em] text-highlighted')
 const tagline = computed(() => (props.compact ? undefined : props.description ?? pageApp.value?.tagline))
-// Inside the project workspace the frame is already the page's <h1>, and so is an open create panel.
+// Inside the project workspace the frame is already the page's <h1>, and so is an open route-backed action modal.
 const frameOwnsHeading = useFrameOwnsHeading()
-const createPanelOpen = useCreatePanelOpen()
-const demoted = computed(() => frameOwnsHeading.value || createPanelOpen.value)
+const actionModalOpen = useActionModalOpen()
+const demoted = computed(() => frameOwnsHeading.value || actionModalOpen.value)
 
 // The trail (DESIGN.md §3) sits above the page title: the ancestors the shell published, then the page's
 // own back target as the nearest step. The current page is the title right above, so it is never repeated

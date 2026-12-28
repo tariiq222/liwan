@@ -12,8 +12,8 @@ const purchaseOnly = computed(() => me.value?.commercial?.mode === 'saas')
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('access.branches.create.title')" :description="t('access.branches.create.description')" back-to="/settings/team/branches">
+  <SharedActionModal size="md" :title="t('access.branches.create.title')" :description="t('access.branches.create.description')" back-to="/settings/team/branches">
     <SharedForbiddenState v-if="!canCreate || purchaseOnly" :description="t('access.forbidden')" />
     <BranchCreateForm v-else @done="router.replace('/settings/team/branches')" @cancel="router.push('/settings/team/branches')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -18,8 +18,8 @@ const backTo = computed(() => safeReturnTo(route.query.returnTo, DEFAULT_BACK_TO
   <SharedSettingsPage>
     <CrmIntakesSection v-if="canRead" :can-edit="canManage" />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('crm.settings.intakes.add')" :back-to="backTo">
+  <SharedActionModal :title="t('crm.settings.intakes.add')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.forbidden')" />
     <CrmIntakeForm v-else @done="intake => router.replace({ path: `/settings/apps/crm/intakes/${intake.id}/edit`, query: { returnTo: backTo } })" @cancel="router.push(backTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

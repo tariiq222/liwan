@@ -127,7 +127,7 @@ async function render(file: string, can: (capability: string) => boolean, mayDec
   const app = Vue.createSSRApp({ render: () => Vue.h(loadPage(file, can, mayDecide)) })
   app.config.globalProperties.$t = fakeT() as never
   const real = { SharedForbiddenState: loadShared('ForbiddenState'), SharedEmptyState: loadShared('EmptyState') }
-  for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, ...TAGS, SharedCreatePanel: layout, SharedPageContainer: layout, ...real })) app.component(tag, stub)
+  for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, ...TAGS, SharedActionModal: layout, SharedPageContainer: layout, ...real })) app.component(tag, stub)
   return renderToString(app)
 }
 

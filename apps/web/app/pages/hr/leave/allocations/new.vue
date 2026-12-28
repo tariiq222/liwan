@@ -11,8 +11,8 @@ function saved() { void navigateTo(backTo.value, { replace: true }) }
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hr.leave.allocate')" :back-to="backTo">
+  <SharedActionModal :title="t('hr.leave.allocate')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('hr.leave.manage') || !mayDecide" />
     <LeaveAllocationForm v-else :back-to="backTo" @saved="saved" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

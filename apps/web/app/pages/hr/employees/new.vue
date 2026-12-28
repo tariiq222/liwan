@@ -19,7 +19,7 @@ function retryDependencies() { void departments.refetch(); void employees.refetc
 function created(employee: { id: number }) { void navigateTo({ path: `/hr/employees/${employee.id}`, query: { returnTo: router.resolve(backTo.value).fullPath } }, { replace: true }) }
 </script>
 <template>
-  <SharedCreatePanel :title="t('hr.employee.createTitle')" :back-to="backTo">
+  <SharedActionModal :title="t('hr.employee.createTitle')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" />
     <SharedPageState
       v-else
@@ -30,5 +30,5 @@ function created(employee: { id: number }) { void navigateTo({ path: `/hr/employ
       <EmployeeGeneralForm :departments="departments.data.value?.items ?? []" :employees="employees.data.value?.items ?? []" :back-to="backTo" @saved="created" />
     </SharedPageState>
     <SharedPageState v-if="canManage && initialDataReady && dependencyError" :error="dependencyError" @retry="retryDependencies" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

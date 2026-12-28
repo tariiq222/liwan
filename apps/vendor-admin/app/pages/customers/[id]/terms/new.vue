@@ -36,7 +36,7 @@ async function save(draft: TermsDraft) {
 }
 </script>
 <template>
-  <SharedCreatePanel :title="t('vendor.customers.customizeTerms')" :back-to="detailTo">
+  <SharedActionModal :title="t('vendor.customers.customizeTerms')" :back-to="detailTo" size="lg">
     <SharedPageState :loading="pending" :error="error" @retry="refresh">
       <VendorOwnerOnlyHint v-if="access === 'partial'" action="customTerms" />
       <SharedForbiddenState v-else-if="!allowed" />
@@ -51,5 +51,5 @@ async function save(draft: TermsDraft) {
         </div>
       </div>
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

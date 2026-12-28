@@ -16,8 +16,8 @@ function opened(id: number) { void navigateTo({ path: `${SALES_TEMPLATES_PATH}/$
   <SharedListPage :title="t('sales.templates.title')" hide-header>
     <SalesTemplateDirectory background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('sales.templates.new')" :back-to="backTo">
+  <SharedActionModal :title="t('sales.templates.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('sales.settings.manage')" />
     <SalesTemplateForm v-else :back-to="backTo" @saved="template => opened(template.id)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

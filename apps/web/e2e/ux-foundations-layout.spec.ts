@@ -8,7 +8,7 @@ test('creation uses its actual pixel width at the small font size', async ({ pag
   await enterFoundation(page, '/projects/new')
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
-  await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(576)
+  await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(864)
 })
 
 test('long simple creation keeps Create visible and submits its own form from the footer', async ({ page }) => {
@@ -21,7 +21,7 @@ test('long simple creation keeps Create visible and submits its own form from th
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-objective-2').fill('هدف في نهاية النموذج الطويل')
-  await expect(page.locator('.liwan-create-panel-footer').getByTestId('project-create-submit')).toBeVisible()
+  await expect(page.locator('.liwan-action-modal-footer').getByTestId('project-create-submit')).toBeVisible()
   await expect.poll(async () => {
     const rect = await create.boundingBox()
     return rect ? rect.y + rect.height <= 844 : false

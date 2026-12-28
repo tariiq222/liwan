@@ -1,25 +1,25 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { useI18n } from 'vue-i18n'
-import CreatePanel from '@liwan/ui/app/components/shared/layout/CreatePanel.vue'
+import ActionModal from '@liwan/ui/app/components/shared/layout/ActionModal.vue'
 import FormSection from '@liwan/ui/app/components/shared/layout/FormSection.vue'
 import FormActions from '@liwan/ui/app/components/shared/form/FormActions.vue'
 import DateField from '@liwan/ui/app/components/shared/form/DateField.vue'
 import { storyContext } from '../../support/context'
 
-// The applicant create panel of /hr/recruitment/new: the route-backed SharedCreatePanel
+// The applicant action modal of /hr/recruitment/new: the route-backed SharedActionModal
 // with the applicant fields. Static values, no requests.
 const meta = {
-  title: 'HR/Recruitment/ApplicantCreatePanel',
-  component: CreatePanel,
+  title: 'HR/Recruitment/ApplicantActionModal',
+  component: ActionModal,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/recruitment/new.vue:82', 'لوحة إنشاء المتقدم: `SharedFormSection panel` مع حقول الاسم والوظيفة والتواصل والجاهزية، وتذييل واحد `SharedFormActions`.'),
+    ...storyContext('apps/web/app/pages/hr/recruitment/new.vue:82', 'نافذة إنشاء المتقدم: `SharedFormSection panel` مع حقول الاسم والوظيفة والتواصل والجاهزية، وتذييل واحد `SharedFormActions`.'),
   },
-  args: { title: 'متقدم جديد', backTo: '/hr/recruitment' },
+  args: { title: '', backTo: '/hr/recruitment' },
   render: args => ({
-    components: { CreatePanel, FormSection, FormActions, DateField },
+    components: { ActionModal, FormSection, FormActions, DateField },
     setup: () => ({ args, t: useI18n().t }),
-    template: `<CreatePanel v-bind="args">
+    template: `<ActionModal v-bind="args" :title="args.title || t('hrRecruitment.newApplicant')">
       <FormSection panel :title="t('hrRecruitment.form.details')">
         <div class="grid gap-4">
           <UFormField :label="t('hrRecruitment.form.name')" name="story-applicant-name" required>
@@ -48,11 +48,11 @@ const meta = {
           <UButton type="button" color="primary" :label="t('hrRecruitment.form.submit')" />
         </div>
       </FormActions>
-    </CreatePanel>`,
+    </ActionModal>`,
   }),
-} satisfies Meta<typeof CreatePanel>
+} satisfies Meta<typeof ActionModal>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Default: Story = { name: 'لوحة إنشاء متقدم' }
+export const Default: Story = { name: 'نافذة إنشاء متقدم' }

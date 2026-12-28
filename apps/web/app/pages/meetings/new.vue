@@ -154,7 +154,7 @@ async function save() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('meetingsUi.new')" :back-to="backTo">
+  <SharedActionModal :title="t('meetingsUi.new')" :back-to="backTo">
     <div v-if="!can('meetings.create')" class="flex flex-col items-center gap-(--liwan-gap-card)">
       <SharedForbiddenState class="w-full" :description="t('meetingsUx.createForbidden')" />
       <UButton :to="backTo" color="neutral" variant="outline" :label="t('app.back')" />
@@ -209,5 +209,5 @@ async function save() {
         </div>
       </SharedFormActions>
     </form>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -53,7 +53,7 @@ async function render(file: string, canPick: boolean) {
       ...DEFAULT_STUBS,
       SharedPageState: pageStateStub,
       UFormField: field,
-      ...Object.fromEntries(['SharedCreatePanel', 'SharedPageContainer', 'SharedFormSection', 'SharedRecordSection', 'SharedSubCard'].map(name => [name, box])),
+      ...Object.fromEntries(['SharedActionModal', 'SharedPageContainer', 'SharedFormSection', 'SharedRecordSection', 'SharedSubCard'].map(name => [name, box])),
     },
   })
 }

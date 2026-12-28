@@ -39,7 +39,7 @@ async function create(payload: Parameters<typeof mutateAsync>[0]) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('myTasks.form.createTitle')" :back-to="returnTo">
+  <SharedActionModal size="md" :title="t('myTasks.form.createTitle')" :back-to="returnTo">
     <MyTaskForm ref="form" :pending="isPending" :error="error" @create="create" @cancel="router.push(returnTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

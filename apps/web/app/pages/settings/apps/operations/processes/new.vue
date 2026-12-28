@@ -17,9 +17,9 @@ function save(body: OperationProcessBody) { return mutation.mutateAsync({ action
 </script>
 <template>
   <SharedListPage :title="t('operations.nav.processes')" hide-header><ProcessList background /></SharedListPage>
-  <SharedCreatePanel :title="t('operations.newProcess')" :back-to="backTo">
+  <SharedActionModal :title="t('operations.newProcess')" :back-to="backTo">
     <UAlert v-if="supportReason" color="info" variant="subtle" icon="i-lucide-info" :title="supportReason" />
     <ProcessForm v-if="can('operations.processes.manage')" :disabled="supportLocked" :back-to="backTo" :save="save" @saved="process => navigateTo({ path: `/settings/apps/operations/processes/${process.id}`, query: { returnTo: backTo } }, { replace: true })" />
     <SharedForbiddenState v-else :description="t('operations.errors.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

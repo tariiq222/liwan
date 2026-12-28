@@ -14,8 +14,8 @@ const page = useEntryCreatePage()
     </template>
     <EntryList background />
   </SharedListPage>
-  <SharedCreatePanel size="wide" :title="page.title" :back-to="page.backTo">
+  <SharedActionModal size="xl" :title="page.title" :back-to="page.backTo">
     <EntryForm v-if="page.allowed" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeAccounting.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

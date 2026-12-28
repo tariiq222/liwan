@@ -14,8 +14,8 @@ function saved() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t(`${NAMESPACE}.departures.new`)" :back-to="backTo">
+  <SharedActionModal :title="t(`${NAMESPACE}.departures.new`)" :back-to="backTo">
     <SharedForbiddenState v-if="!can('hr.offboarding.manage')" :description="t(`${NAMESPACE}.errors.forbidden`)" />
     <DepartureForm v-else :namespace="NAMESPACE" :back-to="backTo" @saved="saved" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

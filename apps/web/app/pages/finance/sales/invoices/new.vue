@@ -14,8 +14,8 @@ const page = useInvoiceCreatePage('out_invoice')
     </template>
     <InvoiceList move-type="out_invoice" background />
   </SharedListPage>
-  <SharedCreatePanel size="wide" :title="page.title" :back-to="page.backTo">
+  <SharedActionModal size="xl" :title="page.title" :back-to="page.backTo">
     <InvoiceForm v-if="page.allowed" move-type="out_invoice" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeDocuments.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

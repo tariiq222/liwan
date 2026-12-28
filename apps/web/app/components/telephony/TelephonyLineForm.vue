@@ -36,7 +36,7 @@ import { hasFeature } from '@/modules/registry'
 import TelephonyDestinationField from './TelephonyDestinationField.vue'
 
 /*
- * Create or edit one telephony line (SIP trunk or FXO/GSM gateway). Used inside `SharedCreatePanel` on
+ * Create or edit one telephony line (SIP trunk or FXO/GSM gateway). Used inside `SharedActionModal` on
  * `/settings/apps/telephony/lines/new` and inside the full edit page `/settings/apps/telephony/lines/<id>/edit`.
  * Passwords are write-only and never stored in Liwan; mode `b` provisioning credentials returned on create are handed
  * to the transient in-memory provisioning banner and stripped before updating the vue-query cache.

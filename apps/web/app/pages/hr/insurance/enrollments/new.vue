@@ -21,9 +21,9 @@ function saved(enrollment: HrInsuranceEnrollmentDetail) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrInsurance.newEnrollment')" :back-to="backTo">
+  <SharedActionModal :title="t('hrInsurance.newEnrollment')" :back-to="backTo">
     <SharedPageState :loading="plans.isLoading.value" :error="plans.error.value" @retry="plans.refetch()">
       <EnrollmentForm :plans="plans.data.value?.items ?? []" :back-to="backTo" @saved="saved" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

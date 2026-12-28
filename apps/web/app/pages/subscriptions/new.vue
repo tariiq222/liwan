@@ -15,8 +15,8 @@ function opened(id: number) { void navigateTo({ path: `${SUBSCRIPTIONS_LIST_PATH
   <SharedListPage :title="t('subscriptions.title')" hide-header>
     <SubscriptionsDirectory background />
   </SharedListPage>
-  <SharedCreatePanel size="wide" :title="t('subscriptions.new')" :back-to="backTo">
+  <SharedActionModal size="xl" :title="t('subscriptions.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('subscriptions.manage')" />
     <SubscriptionsForm v-else :back-to="backTo" @saved="subscription => opened(subscription.id)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

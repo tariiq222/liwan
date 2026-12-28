@@ -25,12 +25,12 @@ function saved(warning: HrWarning) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrWarnings.new')" :back-to="backTo">
+  <SharedActionModal :title="t('hrWarnings.new')" :back-to="backTo">
     <SharedPageState :loading="issuer.isLoading.value" :error="issuer.error.value" @retry="issuer.refetch">
       <SharedForbiddenState v-if="!issuer.canIssue.value" />
       <SharedPageState v-else :loading="types.isLoading.value || candidates.isLoading.value" :error="types.error.value ?? candidates.error.value" @retry="types.refetch(); candidates.refetch()">
         <WarningForm :employees="candidates.data.value?.items ?? []" :types="types.data.value?.items ?? []" :back-to="backTo" @saved="saved" />
       </SharedPageState>
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -11,7 +11,7 @@ import TelephonyRecordingSettingsCard from '@/components/telephony/TelephonyReco
 /**
  * The telephony application's settings under the telephony-appointments domain: domain tabs link Telephony,
  * Appointments (when visible) and Settings (hours, recording, queue defaults and break reasons), while hidden tabs
- * stay mounted via v-show so unsaved drafts survive tab switches. Adding a line or a queue opens `SharedCreatePanel`
+ * stay mounted via v-show so unsaved drafts survive tab switches. Adding a line or a queue opens `SharedActionModal`
  * over this page via `<NuxtPage />`, while IVR and editing a line/queue render as full sub-pages.
  */
 const route = useRoute()

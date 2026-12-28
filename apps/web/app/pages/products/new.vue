@@ -15,8 +15,8 @@ function opened(id: number) { void navigateTo({ path: `${PRODUCTS_LIST_PATH}/${i
   <SharedListPage :title="t('products.title')" hide-header>
     <ProductDirectory background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('products.new')" :back-to="backTo">
+  <SharedActionModal :title="t('products.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('products.manage')" />
     <ProductForm v-else :back-to="backTo" @saved="product => opened(product.id)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

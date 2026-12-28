@@ -13,8 +13,8 @@ const backTo = computed(() => ({ path: '/inbox/campaigns', query: route.query })
   <SharedListPage :title="t('inbox.campaigns.title')" hide-header>
     <InboxCampaignList />
   </SharedListPage>
-  <SharedCreatePanel :title="t('inbox.campaigns.new')" :description="t('inbox.campaigns.newHint')" :back-to="backTo">
+  <SharedActionModal :title="t('inbox.campaigns.new')" :description="t('inbox.campaigns.newHint')" :back-to="backTo">
     <InboxCampaignForm v-if="can('inbox.campaigns.manage')" back-to="/inbox/campaigns" @saved="navigateTo(`/inbox/campaigns/${$event.id}`, { replace: true })" />
     <SharedForbiddenState v-else />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

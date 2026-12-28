@@ -25,10 +25,10 @@ function created(entry: JournalEntryDetail) {
 </script>
 
 <template>
-  <SharedCreatePanel size="wide" :title="t('finance.recurring.generate.title')" :description="template?.name" :back-to="backTo">
+  <SharedActionModal size="xl" :title="t('finance.recurring.generate.title')" :description="template?.name" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('financeAccounting.forbidden')" />
     <SharedPageState v-else empty-icon="i-lucide-file-spreadsheet" :loading="query.isLoading.value" :error="query.error.value" :empty="!template" :empty-text="t('errors.notFound')" @retry="query.refetch">
       <FinanceTemplateGenerateForm v-if="template" :key="template.id" :template="template" :back-to="backTo" @created="created" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

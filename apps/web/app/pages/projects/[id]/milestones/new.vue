@@ -19,7 +19,7 @@ function saved(id?: number) { router.replace(id ? { path: `/projects/${projectId
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.milestones.new')" :back-to="backTo">
+  <SharedActionModal :title="t('projects.milestones.new')" :back-to="backTo">
     <template v-if="projectId === null">
       <p class="text-muted">{{ t('projects.invalidId') }}</p>
     </template>
@@ -34,5 +34,5 @@ function saved(id?: number) { router.replace(id ? { path: `/projects/${projectId
       <p v-if="!project?.can_manage" class="text-muted">{{ t('projects.forbidden') }}</p>
       <MilestoneForm v-else :project-id="projectId" :project-start="project?.date_start" :project-end="project?.date_end" @saved="saved" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

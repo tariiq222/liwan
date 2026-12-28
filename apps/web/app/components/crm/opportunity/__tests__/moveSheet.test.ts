@@ -6,10 +6,10 @@ import { loadShared, DEFAULT_STUBS } from '../../../../../../../packages/ui/test
 import * as boardMove from '../../../../utils/crmBoardMove'
 import * as opportunity from '../../../../utils/crmOpportunity'
 
-const Slideover = Vue.defineComponent({
+const ActionModal = Vue.defineComponent({
   inheritAttrs: false,
-  props: { open: Boolean, title: String },
-  setup: (props, { slots }) => () => (props.open ? Vue.h('div', { 'data-side': 'bottom' }, [Vue.h('h2', props.title), slots.body?.(), slots.footer?.()]) : null),
+  props: { open: Boolean, title: String, size: String, testId: String },
+  setup: (props, { slots }) => () => (props.open ? Vue.h('div', { 'data-testid': props.testId, 'data-size': props.size }, [Vue.h('h2', props.title), slots.default?.(), slots.footer?.()]) : null),
 })
 const Sale = Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': 'sale-fields' }) })
 const Field = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-name': attrs.name }, slots.default?.()) })
@@ -33,7 +33,7 @@ async function sheetHtml(to: unknown, conflict = false) {
   const app = Vue.createSSRApp({ render: () => Vue.h(Sheet, { move, stages, packages: [], lostReasons: [{ id: 1, name: 'No budget', active: true, protected: false }], error: 'refused', conflict }) })
   for (const [name, component] of Object.entries(DEFAULT_STUBS)) app.component(name, component)
   app.component('UAlert', Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', { role: attrs.role, 'data-testid': attrs['data-testid'] }, String(attrs.description ?? '')) }))
-  app.component('USlideover', Slideover)
+  app.component('SharedActionModal', ActionModal)
   app.component('UFormField', Field)
   app.component('USelect', Field)
   return renderToString(app)

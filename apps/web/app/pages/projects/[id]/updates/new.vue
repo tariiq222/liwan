@@ -18,7 +18,7 @@ const backTo = computed(() => owningListBack(route.query, sourcePaths.value, rou
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.updates.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('projects.updates.new')" :back-to="backTo">
     <template v-if="projectId === null">
       <p class="text-muted">{{ t('projects.invalidId') }}</p>
     </template>
@@ -33,5 +33,5 @@ const backTo = computed(() => owningListBack(route.query, sourcePaths.value, rou
       <p v-if="!project?.can_manage" class="text-muted">{{ t('projects.forbidden') }}</p>
       <ProjectUpdateForm v-else :project-id="projectId" @saved="router.replace(backTo)" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

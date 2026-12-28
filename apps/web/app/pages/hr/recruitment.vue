@@ -18,8 +18,8 @@ const hydrated = useHydrated()
 const { can } = useAccess()
 
 const LIMIT = HR_RECRUITMENT_PAGE_SIZE
-// The applicants list is this page's own screen; it also stays behind its create panel
-// (`SharedCreatePanel` is a route-backed panel over the list it was opened from). The
+// The applicants list is this page's own screen; it also stays behind its action modal
+// (`SharedActionModal` is a route-backed modal over the list it was opened from). The
 // job-position pages and the applicant record are full pages of their own, so the list
 // is not drawn under them.
 const isListRoute = computed(() => {

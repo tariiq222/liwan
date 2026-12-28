@@ -10,8 +10,8 @@ const initialContext = computed(() => typeof route.query.context_kind === 'strin
 async function saved(id: number) { await navigateTo({ path: `/documents/${id}`, query: returnToQuery(router.resolve(backTo.value).fullPath) }, { replace: true }) }
 </script>
 <template>
-  <SharedCreatePanel :title="t('documents.new')" :back-to="backTo">
+  <SharedActionModal :title="t('documents.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('documents.items.manage')" />
     <SharedPageState v-else :loading="contexts.isLoading.value" :error="contexts.error.value" @retry="contexts.refetch"><DocumentCreateForm :initial-context="initialContext" :back-to="backTo" @saved="saved" /></SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

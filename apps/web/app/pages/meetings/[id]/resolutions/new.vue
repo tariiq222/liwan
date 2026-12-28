@@ -87,7 +87,7 @@ async function save() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('meetingsUi.newResolution')" :back-to="backTo">
+  <SharedActionModal :title="t('meetingsUi.newResolution')" :back-to="backTo">
     <SharedPageState empty-icon="i-lucide-file-question" :loading="query.isLoading.value" :error="query.error.value" :empty="!query.isLoading.value && !query.error.value && !query.data.value" @retry="query.refetch">
     <UAlert v-if="query.data.value && !canCreate" color="neutral" variant="subtle" :title="t('meetingMinutesForm.readOnlyMeeting')" />
     <div v-else-if="hasReceipt" class="grid gap-(--liwan-gap-card)">
@@ -145,5 +145,5 @@ async function save() {
       </SharedFormActions>
     </form>
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

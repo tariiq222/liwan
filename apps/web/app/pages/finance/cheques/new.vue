@@ -9,8 +9,8 @@ const page = useChequeCreatePage()
 
 <template>
   <SharedListPage v-bind="page.list"><ChequeList background /></SharedListPage>
-  <SharedCreatePanel :title="page.title" :back-to="page.backTo">
+  <SharedActionModal :title="page.title" :back-to="page.backTo">
     <ChequeForm v-if="page.allowed" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeCheques.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

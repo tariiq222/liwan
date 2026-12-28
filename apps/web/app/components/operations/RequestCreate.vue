@@ -31,9 +31,9 @@ async function save(body: RequestFormPayload, options?: { submitAfter?: boolean 
 </script>
 <template>
   <SharedListPage :title="t(personal ? 'operations.personal.title' : `operations.nav.${backgroundScope}`)" hide-header><RequestList :scope="backgroundScope" :personal="personal" background /></SharedListPage>
-  <SharedCreatePanel :title="t(personal ? 'operations.personal.new' : 'operations.newRequest')" :back-to="backTo">
+  <SharedActionModal :title="t(personal ? 'operations.personal.new' : 'operations.newRequest')" :back-to="backTo">
     <UAlert v-if="draft" color="info" variant="subtle" :title="t('operations.draftCreated')" :description="t('operations.draftCreatedHelp')" />
     <RequestForm v-if="can('operations.requests.create')" :selection-locked="!!draft" :processes="processes.data.value?.items ?? []" :loading="processes.isPending.value" :process-error="processes.error.value" :back-to="backTo" :save="save" @saved="record => navigateTo({ path: `${basePath}/${record.id}`, query: { returnTo: backTo } }, { replace: true })" />
     <SharedForbiddenState v-else :description="t('operations.errors.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

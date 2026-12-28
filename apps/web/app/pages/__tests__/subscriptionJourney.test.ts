@@ -48,8 +48,8 @@ describe('permission gating', () => {
     expect(deriveCustomerCapabilities({ role: 'employee', capabilities: ['access.users.read'] })).toEqual(['subscription.read'])
     expect(deriveCustomerCapabilities({ role: 'employee', capabilities: ['access.roles.manage'] })).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
   })
-  it('uses shared structure: page state, create panel, unsaved changes, the shared price breakdown', () => {
-    expect(page('index.vue')).toContain('SharedPageState'); expect(page('index.vue')).toContain('isMissing'); expect(page('branches/new.vue')).toContain('SharedCreatePanel')
+  it('uses shared structure: page state, action modal, unsaved changes, the shared price breakdown', () => {
+    expect(page('index.vue')).toContain('SharedPageState'); expect(page('index.vue')).toContain('isMissing'); expect(page('branches/new.vue')).toContain('SharedActionModal')
     expect(page('change.vue')).toContain('SharedUnsavedChanges'); expect(page('change.vue')).toContain('SharedCommercePriceBreakdown')
     expect(page('change.vue')).toContain('isMissing')
     expect(page('change.vue')).toContain('plan.value?.optional_bundle_revision_ids')

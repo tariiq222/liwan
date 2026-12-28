@@ -14,9 +14,9 @@ async function leave() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('team.form.title')" back-to="/team">
+  <SharedActionModal :title="t('team.form.title')" back-to="/team" size="md">
     <SharedUnsavedChanges :dirty="!!invitation" />
     <TeamInvitationLink v-if="invitation" :key="invitation.link" v-bind="invitation" @dismiss="leave" />
     <TeamAccountForm v-else :busy="busy" :error-key="errorKey" @submit="team.invite" @cancel="navigateTo('/team')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

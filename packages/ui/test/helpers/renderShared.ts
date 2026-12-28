@@ -124,7 +124,7 @@ export function loadShared(name: string, options: SharedRenderOptions = {}): Vue
   const t = fakeT(options.messages)
   const autoImports: Record<string, unknown> = {
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, shallowRef: Vue.shallowRef, nextTick: Vue.nextTick, resolveComponent: Vue.resolveComponent,
-    toRef: Vue.toRef, provide: Vue.provide, inject: Vue.inject, useId: Vue.useId, useSlots: Vue.useSlots, onMounted: Vue.onMounted, onUpdated: Vue.onUpdated, onBeforeUnmount: Vue.onBeforeUnmount, useTemplateRef: Vue.useTemplateRef,
+    toRef: Vue.toRef, provide: Vue.provide, inject: Vue.inject, useId: Vue.useId, useSlots: Vue.useSlots, useAttrs: Vue.useAttrs, onMounted: Vue.onMounted, onUpdated: Vue.onUpdated, onBeforeUnmount: Vue.onBeforeUnmount, useTemplateRef: Vue.useTemplateRef,
     useI18n: () => ({ t, te: (key: string) => options.messages !== undefined && key in options.messages, locale: Vue.ref('ar'), localeProperties: Vue.ref({ dir: 'rtl' }) }),
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useSidebarCollapsed: () => Vue.ref(false),
@@ -132,11 +132,13 @@ export function loadShared(name: string, options: SharedRenderOptions = {}): Vue
     // component that joins names with the locale's separator.
     joinList: (items: readonly string[], translate: (key: string) => string) => items.join(translate('app.listSeparator')),
     useRoute: () => ({ path: options.routePath ?? '/current' }),
+    useRouter: () => ({ push: async () => undefined }),
     // Outside a shell there is no published trail; a test that wants one passes it in `globals`.
     usePageTrail: () => Vue.readonly(Vue.ref([])),
     usePageApp: () => Vue.readonly(Vue.ref(null)),
-    // No create panel is open; a test that wants one passes it in `globals`.
-    useCreatePanelOpen: () => Vue.readonly(Vue.ref(false)),
+    // No action modal is open; a test that wants one passes it in `globals`.
+    useActionModalOpen: () => Vue.readonly(Vue.ref(false)),
+    registerActionModal: () => () => undefined,
     ...options.globals,
   }
   new Function('require', 'exports', ...Object.keys(autoImports), code)(require, exports, ...Object.values(autoImports))

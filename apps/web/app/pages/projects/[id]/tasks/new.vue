@@ -30,7 +30,7 @@ function created(id: number) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('tasks.new')" :back-to="backTo">
+  <SharedActionModal :title="t('tasks.new')" :back-to="backTo">
     <template v-if="projectId === null">
       <p class="text-muted">{{ t('tasks.invalidId') }}</p>
     </template>
@@ -45,5 +45,5 @@ function created(id: number) {
       <TaskCreateForm mode="project" :project-id="projectId" :milestone-id="milestoneId" :project-start="project?.date_start" :project-end="project?.date_end" :can-manage="project?.can_manage" :preset="preset" @created="created" @cancel="router.push(backTo)" />
     </SharedPageState>
     <p v-if="!hydrated" class="sr-only">{{ t('tasks.loading') }}</p>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -53,7 +53,7 @@ function saved(entry: { id: number }) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.finance.createTitle')" :back-to="backTo">
+  <SharedActionModal :title="t('projects.finance.createTitle')" :back-to="backTo">
     <ProjectNotFoundState v-if="notFound || projectId === null" embedded />
     <template v-else>
       <SharedForbiddenState v-if="!keepForm && !initialLoading && !pageError && access.data.value && !writeAllowed" :description="t('projects.forbidden')" />
@@ -75,5 +75,5 @@ function saved(entry: { id: number }) {
         />
       </template>
     </template>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

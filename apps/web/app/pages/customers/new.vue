@@ -20,10 +20,10 @@ function opened(id: number) { void navigateTo({ path: `${CUSTOMERS_LIST_PATH}/${
   <SharedListPage :title="t('customers.title')" hide-header>
     <CustomerDirectory background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('customers.new')" :back-to="backTo">
+  <SharedActionModal :title="t('customers.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" />
     <SharedPageState empty-icon="i-lucide-settings" v-else :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch()">
       <CustomerForm v-if="settings.data.value" :settings="settings.data.value" :back-to="backTo" :initial-phone="initialPhone" @saved="customer => opened(customer.id)" @open="opened" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

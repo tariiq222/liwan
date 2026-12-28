@@ -29,10 +29,10 @@ function retry() {
   <SharedSettingsPage>
     <HelpdeskIntakesSection v-if="canRead && intakes.data.value" :rows="intakes.data.value.items" :can-edit="canManage" />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('helpdesk.settings.intakes.add')" :back-to="backTo">
+  <SharedActionModal :title="t('helpdesk.settings.intakes.add')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.forbidden')" />
     <SharedPageState v-else :loading="resources.isPending.value" :error="resources.error.value" @retry="retry">
       <HelpdeskIntakeForm v-if="resources.data.value" :teams="teams" :categories="categories" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

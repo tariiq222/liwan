@@ -69,7 +69,7 @@ function loadPageHeader() {
     _normalizeClass: normalizeClass,
     _normalizeStyle: normalizeStyle,
   }
-  const names = [...Object.keys(runtimeBindings), 'computed', 'usePageHeader', 'useEscapeBack', 'useFrameOwnsHeading', 'useCreatePanelOpen', 'usePageTrail', 'usePageApp', 'useI18n', 'useRoute']
+  const names = [...Object.keys(runtimeBindings), 'computed', 'usePageHeader', 'useEscapeBack', 'useFrameOwnsHeading', 'useActionModalOpen', 'usePageTrail', 'usePageApp', 'useI18n', 'useRoute']
   const values = [
     ...Object.values(runtimeBindings), computed,
     () => undefined,

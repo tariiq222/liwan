@@ -15,7 +15,7 @@ const allowed = computed(() => can('inbox.channels.manage'))
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('inbox.settings.channels.connect')" :description="t('inbox.settings.channels.connectHint')" :back-to="backTo">
+  <SharedActionModal :title="t('inbox.settings.channels.connect')" :description="t('inbox.settings.channels.connectHint')" :back-to="backTo">
     <InboxChannelForm
       v-if="allowed"
       :back-to="backTo"
@@ -23,5 +23,5 @@ const allowed = computed(() => can('inbox.channels.manage'))
       @saved="channel => navigateTo(`/settings/apps/inbox/channels/${channel.id}`, { replace: true })"
     />
     <SharedForbiddenState v-else />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

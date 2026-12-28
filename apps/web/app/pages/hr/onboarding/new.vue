@@ -48,7 +48,7 @@ async function submit() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t(`${NAMESPACE}.runs.new`)" :back-to="backTo">
+  <SharedActionModal :title="t(`${NAMESPACE}.runs.new`)" :back-to="backTo">
     <SharedUnsavedChanges :dirty="dirty" />
     <SharedForbiddenState v-if="!can('hr.onboarding.manage')" :description="t(`${NAMESPACE}.errors.forbidden`)" />
     <UForm v-else :state="{ employeeId, planId, planDate }" class="liwan-form" method="post" :loading-auto="false" novalidate @submit="submit">
@@ -83,5 +83,5 @@ async function submit() {
         <UButton type="submit" color="primary" :disabled="!hydrated || isPending" :loading="isPending" :label="t('app.create')" />
       </SharedFormActions>
     </UForm>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

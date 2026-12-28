@@ -19,8 +19,8 @@ function saved(id: number) {
   <SharedListPage :title="t('financeCurrency.fx.title')" hide-header>
     <FxRevaluationList background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('financeCurrency.fx.new')" :back-to="backTo" size="wide">
+  <SharedActionModal :title="t('financeCurrency.fx.new')" :back-to="backTo" size="xl">
     <FxRevaluationPreview v-if="allowed" :back-to="backTo" @saved="saved" />
     <SharedForbiddenState v-else :description="t('financeCurrency.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

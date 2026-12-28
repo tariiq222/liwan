@@ -119,7 +119,7 @@ function save() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('meetingsUi.newSeries')" :back-to="backTo">
+  <SharedActionModal :title="t('meetingsUi.newSeries')" :back-to="backTo">
     <form ref="formElement" novalidate class="liwan-form" @submit.prevent="save">
       <SharedUnsavedChanges :dirty="dirty" />
       <UAlert v-if="attemptedSubmit && Object.values(formErrors).filter(Boolean).length > 1" color="error" variant="subtle" role="alert" :title="t('meetingsUx.validationSummary', { count: Object.values(formErrors).filter(Boolean).length })" />
@@ -190,5 +190,5 @@ function save() {
         </div>
       </SharedFormActions>
     </form>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

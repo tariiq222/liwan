@@ -19,7 +19,7 @@ function created(item: { id: number }) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.changes.create')" :back-to="backTo">
+  <SharedActionModal :title="t('projects.changes.create')" :back-to="backTo">
     <SharedPageState empty-icon="i-lucide-lock"
       :loading="access.isLoading.value"
       :error="access.error.value"
@@ -28,5 +28,5 @@ function created(item: { id: number }) {
     />
     <SharedForbiddenState v-if="access.data.value && !access.data.value.can_create" :description="t('projects.changes.membersOnly')" />
     <ChangeForm v-if="access.data.value?.can_create && project.data.value" :project-id="projectId" :can-read-finance="project.data.value.can_read_finance" @saved="created" @cancel="router.push(backTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

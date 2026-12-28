@@ -14,8 +14,8 @@ const page = useBudgetCreatePage()
     </template>
     <BudgetList background />
   </SharedListPage>
-  <SharedCreatePanel :title="page.title" :back-to="page.backTo">
+  <SharedActionModal :title="page.title" :back-to="page.backTo">
     <BudgetForm v-if="page.allowed" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeBudgets.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -13,10 +13,10 @@ const options = computed(() => scopes.data.value?.items ?? [])
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('integrations.keys.new')" :back-to="BACK_TO">
+  <SharedActionModal :title="t('integrations.keys.new')" :back-to="BACK_TO">
     <SharedForbiddenState v-if="forbidden" :description="t('integrations.errors.forbidden')" />
     <SharedPageState v-else empty-icon="i-lucide-key-round" :loading="scopes.isLoading.value" :error="scopes.error.value" :empty="options.length === 0" :empty-text="t('integrations.keys.form.noScopes')" :empty-description="t('integrations.keys.form.noScopesHint')" @retry="scopes.refetch()">
       <IntegrationKeyForm :scopes="options" :back-to="BACK_TO" @done="navigateTo(BACK_TO, { replace: true })" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -565,7 +565,6 @@
       },
       "flow": {
         "title": "استيراد ملف",
-        "step": "الخطوة {current} من {total}: {name}",
         "steps": {
           "upload": "رفع الملف",
           "mapping": "ربط الأعمدة",

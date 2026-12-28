@@ -52,7 +52,7 @@ export const VISUAL_STORIES: string[] = [
 export const VISUAL_MOBILE_STORIES: string[] = ['shell-shellframe--application', 'shell-appsidebar--drawer', 'shell-shelltabbar--', 'shared-standalonepage--card', 'shared-dashboardpage--default', 'shared-recordpage--default', 'shared-timelineframe--', 'shared-conversationlayout--', 'shared-datatable--default', 'shared-listpage--default', 'shared-routetabs--workspace']
 
 // Stories whose content is a portal dialog, captured full-page with a page-level axe pass (Tasmim Plan 3).
-export const VISUAL_DIALOG_STORIES: string[] = ['shell-globalsearch--palette-', 'shared-createpanel--']
+export const VISUAL_DIALOG_STORIES: string[] = ['shell-globalsearch--palette-', 'shared-actionmodal--']
 
 // Story-id prefixes that get the page-level axe pass at serious/critical (spec §9: templates at `error`). Plans append.
 export const VISUAL_AXE_STORIES: string[] = [

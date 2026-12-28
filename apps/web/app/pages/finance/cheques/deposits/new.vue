@@ -17,8 +17,8 @@ function saved(created: { id: number }) {
   <SharedListPage :title="t('financeCheques.deposits.title')" hide-header>
     <ChequeDepositList background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('financeCheques.deposits.new')" :back-to="backTo">
+  <SharedActionModal :title="t('financeCheques.deposits.new')" :back-to="backTo">
     <ChequeDepositForm v-if="can('finance.payments.manage')" :back-to="backTo" @saved="saved" />
     <SharedForbiddenState v-else :description="t('financeCheques.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

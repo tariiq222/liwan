@@ -139,7 +139,7 @@ function pageHarness(file: string, setup: {
     SharedPageState: Vue.defineComponent({ inheritAttrs: false, props: ['loading', 'error'], setup: (props, { slots }) => () => Vue.h('div', { 'data-testid': 'page-state', 'data-loading': String(Boolean(props.loading)), 'data-error': props.error ? JSON.stringify(props.error) : '' }, !props.loading && !props.error ? slots.default?.() : []) }),
     SharedPageContainer: passthrough,
     SharedPageHeader: Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description', 'icon'], setup: props => () => Vue.h('header', { 'data-testid': 'page-header', 'data-description': props.description, 'data-icon': props.icon }) }),
-    SharedCreatePanel: passthrough,
+    SharedActionModal: passthrough,
     SharedRouteTabs: Vue.defineComponent({ inheritAttrs: false, props: ['items'], setup: props => () => Vue.h('nav', { 'data-testid': 'route-tabs', 'data-count': String(props.items?.length ?? 0) }) }),
     SharedSettingsNavList: Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description', 'testId'], setup: (props, { attrs, slots }) => () => Vue.h('section', { ...attrs, 'data-testid': props.testId }, slots.default?.()) }),
     SharedSettingsNavRow: Vue.defineComponent({ inheritAttrs: false, props: ['label', 'summary', 'icon', 'tint', 'to', 'testId'], setup: props => () => Vue.h('a', { 'data-testid': props.testId, to: props.to, 'data-tint': props.tint }, props.label) }),

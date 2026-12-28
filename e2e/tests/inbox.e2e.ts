@@ -120,13 +120,15 @@ test('a manager creates a keyword rule and tries it in the dry run', { tags: ['j
   await app.open('/inbox/rules');
   await expect(screen.getByText('حجز موعد')).toBeVisible(slow);
 
-  // Create one: the route-backed panel, a keyword and a text reply.
+  // Create one: the route-backed stepped modal (when → then → after), a keyword and a text reply.
   await screen.getByTestId('inbox-rule-add').tap();
   await expect(browser).toHaveURL(/\/inbox\/rules\/new/, slow);
   await screen.getByTestId('inbox-rule-name').fill(name);
   await screen.getByLabel('الكلمات').fill('أسعار');
   await screen.getByLabel('الكلمات').press('Enter');
+  await screen.getByTestId('inbox-rule-next').tap();
   await screen.getByTestId('inbox-auto-content-body').fill('الأسعار في القائمة المرفقة.');
+  await screen.getByTestId('inbox-rule-next').tap();
   await screen.getByTestId('inbox-rule-submit').tap();
   await expect(browser).toHaveURL(/\/inbox\/rules$/, slow);
   await expect(screen.getByText(name)).toBeVisible(slow);

@@ -51,7 +51,7 @@ async function save(body: CrmOpportunityCreate, stageId?: number) {
   <SharedListPage :title="term('opportunity', 'other')" hide-header>
     <CrmOpportunityList background />
   </SharedListPage>
-  <SharedCreatePanel :title="title" :back-to="backTo">
+  <SharedActionModal :title="title" :back-to="backTo">
     <SharedLoadingSkeleton v-if="pending" />
     <CrmOpportunityForm
       v-else-if="canCreate"
@@ -65,5 +65,5 @@ async function save(body: CrmOpportunityCreate, stageId?: number) {
       @saved="opportunity => navigateTo({ path: `${CRM_LIST_PATH}/${opportunity.id}`, query: { returnTo: backTo } }, { replace: true })"
     />
     <SharedForbiddenState v-else :description="manualOnly ? t('crm.opportunities.createManualOnly') : undefined" data-testid="crm-create-forbidden" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

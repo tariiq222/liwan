@@ -43,10 +43,10 @@ function retry() {
   <SharedSettingsPage>
     <SharedPageHeader :title="t('access.branches.title')" :back-to="backTo" />
   </SharedSettingsPage>
-  <SharedCreatePanel :title="t('access.members.addMember')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('access.members.addMember')" :back-to="backTo">
     <SharedForbiddenState v-if="!canGrant" :description="t('access.forbidden')" />
     <SharedPageState v-else :loading="loading" :error="pageError" @retry="retry">
       <MemberAddForm v-if="companyId !== null" :company-id="companyId" :roles="offerableRoles(roles.data.value?.items ?? [], companyId)" @added="router.replace(backTo)" @cancel="router.push(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

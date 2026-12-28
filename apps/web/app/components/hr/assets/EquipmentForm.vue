@@ -3,7 +3,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { HrEquipment, HrRef } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 
-// The create form of one asset, inside the /hr/assets/new SharedCreatePanel. It posts the
+// The create form of one asset, inside the /hr/assets/new SharedActionModal. It posts the
 // exact request body and reports the created asset; the page owns the navigation.
 const props = defineProps<{
   categories: HrRef[]

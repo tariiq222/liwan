@@ -130,14 +130,14 @@ test.describe('Tasmim form template', () => {
   test.beforeAll(async () => { ({ base, close } = await startStorybookServer()) })
   test.afterAll(async () => { await close() })
 
-  test('the create panel dialog is named by its heading', async ({ page }) => {
-    await open(page, 'shared-createpanel--form')
+  test('the action modal dialog is named by its heading', async ({ page }) => {
+    await open(page, 'shared-actionmodal--form')
     await expect(page.getByRole('dialog', { name: 'مهمة مشروع جديدة' })).toBeVisible()
   })
 
   test('the Form template asks before closing a dirty draft and stays when told to', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await open(page, 'shared-createpanel--form-template')
+    await open(page, 'shared-actionmodal--form-template')
     const panel = page.getByRole('dialog', { name: 'مهمة مشروع جديدة' })
     const name = panel.getByRole('textbox', { name: /عنوان المهمة/ })
     await expect(name).toBeEnabled()
@@ -153,7 +153,7 @@ test.describe('Tasmim form template', () => {
 
   test('a clean Form template closes without asking', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await open(page, 'shared-createpanel--form-template')
+    await open(page, 'shared-actionmodal--form-template')
     const panel = page.getByRole('dialog', { name: 'مهمة مشروع جديدة' })
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'إغلاق' }).click()

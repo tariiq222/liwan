@@ -10,8 +10,8 @@ function onSaved() { void navigateTo(backTo.value, { replace: true }) }
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('telephony.schedules.create')" :description="t('telephony.schedules.description')" :back-to="backTo">
+  <SharedActionModal :title="t('telephony.schedules.create')" :description="t('telephony.schedules.description')" :back-to="backTo">
     <TelephonyReportScheduleForm v-if="allowed" :back-to="backTo" @saved="onSaved" />
     <SharedForbiddenState v-else :description="t('telephony.reports.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

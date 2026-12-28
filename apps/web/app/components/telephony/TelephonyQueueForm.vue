@@ -33,7 +33,7 @@ import { ApiError } from '@/composables/useApi'
 import TelephonyDestinationField from './TelephonyDestinationField.vue'
 
 /*
- * Create or edit one call queue. Used inside `SharedCreatePanel` on `/settings/apps/telephony/queues/new` and on the
+ * Create or edit one call queue. Used inside `SharedActionModal` on `/settings/apps/telephony/queues/new` and on the
  * full edit page `/settings/apps/telephony/queues/<id>/edit`. A new queue starts from the tenant's queue defaults
  * (`GET /settings`) and the declared defaults of `GET /settings/options`; members ring in the order listed.
  */

@@ -27,7 +27,7 @@ import {
   type TemplateLineKind,
 } from './templateModel'
 
-// Create (inside SharedCreatePanel) and edit (full page) form for a recurring entry template.
+// Create (inside SharedActionModal) and edit (full page) form for a recurring entry template.
 // Built on SharedLinesEditor with hide-price and hide-quantity.
 const props = defineProps<{
   template?: FinanceEntryTemplateDetail | null
