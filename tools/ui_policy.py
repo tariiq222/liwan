@@ -1224,8 +1224,8 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     # --- finance settings page: setup checklist, analytic cards, closing, ZATCA, audit and the fiscal cards -----------
     ('pages/settings/apps/finance/index.vue',
      ('<SharedSettingsPage', '<SharedPageHeader', '<SharedRecordSection', '<SharedPropertiesPanel', '<SetupChecklist', '<AnalyticPlansSection',
-      '<AnalyticAccountsSection', 'id="analytic"', "shows('analytic')", '<ClosingView', 'id="closing"', "shows('closing')", '<ZatcaView', 'id="zatca"',
-      "shows('zatca')", '<SettingsPreviewCard', '<AuditPreview', "shows('audit')", 'id="setup"', '<FiscalSetupCard', '<FiscalHardLockCard',
+      '<AnalyticAccountsSection', 'id="analytic"', "readPart('analytic')", '<ClosingView', 'id="closing"', "readPart('closing')", '<ZatcaView', 'id="zatca"',
+      "readPart('zatca')", '<SettingsPreviewCard', '<AuditPreview', "readPart('audit')", 'id="setup"', '<FiscalSetupCard', '<FiscalHardLockCard',
       '<FinanceCreditLimitCard', "shows('credit-limits')", ':can-edit="settings.data.value.can_manage"',
       "const canManage = computed(() => can('finance.setup.manage'))", ':can-edit="canManage"', ':key="financeSetupScopeToken(fiscalScope)"'),
      GOVERNANCE_PARTS + (NO_KPI_STRIP, '<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal', 'id="credit-limits"')),
