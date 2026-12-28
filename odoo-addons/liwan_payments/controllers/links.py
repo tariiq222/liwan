@@ -15,8 +15,7 @@ from odoo.addons.liwan_payments.controllers.payer import reject_unknown_fields
 from odoo.addons.liwan_payments.models.access_service import (
     INVOICES_READ,
     LINKS_MANAGE,
-    SETTINGS_MANAGE,
-    SYSTEM_ADMIN,
+    administers_links,
 )
 from odoo.addons.liwan_payments.models.order_service import (
     NoGateway,
@@ -29,18 +28,12 @@ FEATURE = 'payments.enabled'
 
 
 def holds_link_authority(access, company):
-    """Whether the caller, in the session of ``access``, manages links in ``company`` and reads its invoices, or is a system
-    administrator ``company`` lets create links: that setting is each company's own.
+    """Whether the caller, in the session of ``access``, manages links in ``company`` and reads its invoices or administers
+    its links.
     """
     def holds(key):
         return access._liwan_has_capability(access.env.user, key, company=company)
-    if not holds(LINKS_MANAGE):
-        return False
-    # The capabilities first: only a settings manager may read the settings row.
-    return holds(INVOICES_READ) or (
-        holds(SYSTEM_ADMIN) and holds(SETTINGS_MANAGE)
-        and access.env['liwan.payments.settings']._liwan_system_admin_links(company)
-    )
+    return holds(LINKS_MANAGE) and (holds(INVOICES_READ) or administers_links(access, company))
 
 
 def payment_path(document):
@@ -81,11 +74,7 @@ class PaymentLinkController(http.Controller):
         try:
             invoice = get_record('account.move', invoice_id)
         except AccessError:
-            try:
-                invoice = request.env['liwan.payments.service']._liwan_system_admin_invoice(invoice_id)
-            except AccessError:
-                # A caller who cannot even read the setting is refused like any other without invoice access.
-                invoice = None
+            invoice = request.env['liwan.payments.service']._liwan_system_admin_invoice(invoice_id)
         if invoice is None or (invoice and not holds_link_authority(request.env['liwan.access.service'], invoice.company_id)):
             raise ApiError(
                 403, 'link_access_required',

@@ -2,13 +2,15 @@
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
-from .common import LiwanPayerCase, branch_values
+from .common import LiwanPayerCase, branch_values, company_values
 from odoo.addons.liwan_payments.controllers.links import PaymentLinkController
 
 LINKS = '/api/v1/payments/links'
 LINKS_MANAGE = 'payments.links.manage'
 INVOICES_READ = 'finance.invoices.read'
 SALES_READ = 'sales.read'
+SYSTEM_ADMIN = 'access.roles.manage'
+SETTINGS_MANAGE = 'payments.settings.manage'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -19,6 +21,7 @@ class TestPaymentLinks(LiwanPayerCase):
         super().setUpClass()
         # A link needs the finance capability to read invoices in the invoice's company.
         cls.invoice_access = cls.grant(cls.admin, 'links_invoices', INVOICES_READ)
+        cls.sales_role = cls.role('links_sales_reader', SALES_READ)
 
     def create_link(self, invoice_id, **extra):
         return self.api('POST', LINKS, json={'invoice_id': invoice_id, **extra})
@@ -40,24 +43,48 @@ class TestPaymentLinks(LiwanPayerCase):
     def branch_invoice(self):
         """A new branch and a draft invoice of it, without a salesperson."""
         branch = self.env['res.company'].create(branch_values('Links company B', self.env.company))
+        return branch, self.draft_invoice_of(branch)
+
+    def draft_invoice_of(self, company):
+        """A draft invoice of the new ``company``, without a salesperson."""
         income = self.env['account.account'].create({
-            'name': 'Income B', 'code': '400100', 'account_type': 'income', 'company_ids': [Command.set(branch.ids)],
+            'name': 'Income B', 'code': '400100', 'account_type': 'income', 'company_ids': [Command.set(company.ids)],
         })
         receivable = self.env['account.account'].create({
             'name': 'Receivable B', 'code': '120100', 'account_type': 'asset_receivable', 'reconcile': True,
-            'company_ids': [Command.set(branch.ids)],
+            'company_ids': [Command.set(company.ids)],
         })
-        self.customer.with_company(branch).property_account_receivable_id = receivable
-        self.env['account.journal'].create({'name': 'Sales B', 'code': 'SLB', 'type': 'sale', 'company_id': branch.id})
-        invoice = self.env['account.move'].with_company(branch).create({
+        self.customer.with_company(company).property_account_receivable_id = receivable
+        self.env['account.journal'].create({'name': 'Sales B', 'code': 'SLB', 'type': 'sale', 'company_id': company.id})
+        return self.env['account.move'].with_company(company).create({
             'move_type': 'out_invoice', 'partner_id': self.customer.id, 'invoice_date': '2026-10-28', 'invoice_user_id': False,
             'invoice_line_ids': [Command.create({'name': 'Service', 'quantity': 1, 'price_unit': 10, 'account_id': income.id, 'tax_ids': []})],
         })
-        return branch, invoice
+
+    def allow_administrators(self, company, allow=True):
+        return self.env['liwan.payments.settings'].create({'company_id': company.id, 'system_admin_links': allow})
 
     def assert_refused(self, response):
-        self.assertEqual((response.status_code, response.json()['code']), (403, 'link_access_required'), response.text)
+        self.assertEqual((response.status_code, response.json().get('code')), (403, 'link_access_required'), response.text)
         self.assertEqual(response.json()['details'], {'capability': INVOICES_READ})
+
+    def assert_past_the_gate(self, response):
+        """The caller may name the draft ``response`` answers for: it is refused only because it has nothing to pay yet."""
+        self.assertEqual((response.status_code, response.json().get('code')), (409, 'not_payable'), response.text)
+
+    def link_either_way(self, user, invoice):
+        """The answer to the signed-in ``user`` for ``invoice``: the same when they cannot read it and when Sales opens it to them."""
+        own = invoice.with_user(user).with_company(invoice.company_id)
+        self.assertFalse(own.has_access('read'))
+        unreadable = self.create_link(invoice.id)
+        sales = self.env['liwan.access.assignment'].create({
+            'user_id': user.id, 'role_id': self.sales_role.id, 'company_id': invoice.company_id.id,
+        })
+        self.assertTrue(own.has_access('read'))
+        readable = self.create_link(invoice.id)
+        sales.unlink()
+        self.assertEqual((unreadable.status_code, unreadable.content), (readable.status_code, readable.content))
+        return unreadable
 
     def test_the_link_is_the_pay_page_path_with_the_access_token(self):
         self.login_admin()
@@ -167,6 +194,73 @@ class TestPaymentLinks(LiwanPayerCase):
         self.assertTrue(invoice.with_user(user).has_access('read'))
         self.assert_refused(self.create_link(invoice.id))
         self.assert_refused(self.api('POST', f'/api/v1/payments/statements/{self.customer.id}', json={}))
+
+    def test_an_administrator_of_the_invoice_company_gets_its_links_from_any_session(self):
+        branch, invoice = self.branch_invoice()
+        user = self.sign_in('links_branch_admin', LINKS_MANAGE)
+        user.company_ids |= branch
+        self.grant(user, 'links_branch_admin_there', LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE, company=branch)
+        settings = self.allow_administrators(branch)
+        self.assert_past_the_gate(self.link_either_way(user, invoice))
+        self.assert_refused(self.link_either_way(user, self.unassigned_invoice()))
+        settings.system_admin_links = False
+        self.assert_refused(self.link_either_way(user, invoice))
+
+    def test_the_setting_is_the_one_of_the_invoice_company(self):
+        branch, invoice = self.branch_invoice()
+        user = self.sign_in('links_both_admin', LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE)
+        user.company_ids |= branch
+        self.grant(user, 'links_both_admin_there', LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE, company=branch)
+        self.allow_administrators(self.env.company)
+        self.assertEqual(self.link_either_way(user, self.unassigned_invoice()).status_code, 200)
+        self.assert_refused(self.link_either_way(user, invoice))
+        settings = self.allow_administrators(branch, allow=False)
+        self.assert_refused(self.link_either_way(user, invoice))
+        settings.system_admin_links = True
+        self.assert_past_the_gate(self.link_either_way(user, invoice))
+
+    def test_each_right_of_an_administrator_counts_in_the_invoice_company_only(self):
+        branch, invoice = self.branch_invoice()
+        self.allow_administrators(branch)
+        for name, there in (('settings', SYSTEM_ADMIN), ('roles', SETTINGS_MANAGE)):
+            with self.subTest(missing=name):
+                user = self.sign_in(f'links_no_{name}', LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE)
+                user.company_ids |= branch
+                self.grant(user, f'links_no_{name}_there', LINKS_MANAGE, there, company=branch)
+                self.assert_refused(self.link_either_way(user, invoice))
+
+    def test_an_administrator_gets_no_link_of_a_company_outside_the_session(self):
+        other = self.env['res.company'].create(company_values('Links company C'))
+        invoice = self.draft_invoice_of(other)
+        user = self.sign_in('links_other_root', LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE)
+        user.company_ids |= other
+        self.grant(user, 'links_other_root_there', LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE, company=other)
+        self.allow_administrators(self.env.company)
+        self.allow_administrators(other)
+        response = self.link_either_way(user, invoice)
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.content, self.create_link(invoice.id + 100000).content)
+        # The elevated search of the service keeps to the companies of the session too.
+        service = self.env['liwan.payments.service'].with_user(user).with_context(allowed_company_ids=self.env.company.ids)
+        self.assertEqual(service._liwan_system_admin_invoice(invoice.id), self.env['account.move'])
+
+    def test_a_settings_manager_who_is_no_system_administrator_gets_no_link(self):
+        self.allow_administrators(self.env.company)
+        user = self.sign_in('links_settings', LINKS_MANAGE, SETTINGS_MANAGE)
+        self.assert_refused(self.link_either_way(user, self.unassigned_invoice()))
+
+    def test_an_administrator_not_managed_by_roles_is_refused_alike(self):
+        self.allow_administrators(self.env.company)
+        invoice = self.unassigned_invoice()
+        user = new_test_user(self.env, login='links_legacy', password='links_legacy_pass_123', groups='liwan_core.group_access_admin')
+        access = self.env['liwan.access.service'].with_user(user)
+        self.assertTrue(all(access._liwan_has_capability(user, key) for key in (LINKS_MANAGE, SYSTEM_ADMIN, SETTINGS_MANAGE)))
+        self.assertFalse(access.env['liwan.payments.settings'].has_access('read'))
+        self.authenticate('links_legacy', 'links_legacy_pass_123')
+        self.assert_refused(self.create_link(invoice.id))
+        user.group_ids |= self.env.ref('sales_team.group_sale_salesman')
+        self.assertTrue(invoice.with_user(user).has_access('read'))
+        self.assert_refused(self.create_link(invoice.id))
 
     def test_an_invoice_the_stock_rules_open_gets_no_link_without_the_finance_capability(self):
         invoice = self.unassigned_invoice()

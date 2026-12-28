@@ -2,7 +2,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, UserError
 
-from .access_service import ORDERS_READ, REFUND, SYSTEM_ADMIN
+from .access_service import ORDERS_READ, REFUND, administers_links
 from .payer_service import needs_a_person
 
 OPEN_STATES = ('draft', 'sent')
@@ -446,24 +446,15 @@ class LiwanPaymentsService(models.AbstractModel):
     def _liwan_system_admin_invoice(self, invoice_id):
         """The invoice a system administrator makes a pay link for without invoice access, or None.
 
-        Only when the invoice's company allows it (``system_admin_links``, off by default), only for a
-        system administrator of that company and only for an invoice of the companies the session is in; the record is
-        returned elevated so the caller can read what the link needs. An invoice that does not
-        exist there is an empty record.
+        Only for whoever administers the links of the invoice's company (``administers_links``) and only for an invoice of
+        the companies the session is in; the record is returned elevated so the caller can read what the link needs. An
+        invoice that does not exist there is an empty record.
         """
-        access = self.env['liwan.access.service']
-        # The capability first: the settings row is readable by settings managers only, and any other caller is refused here.
-        if not access._liwan_has_capability(self.env.user, SYSTEM_ADMIN):
-            return None
         invoice = self._liwan_elevated(self.env['account.move']).search([
             ('id', '=', invoice_id), ('company_id', 'in', self.env.companies.ids),
         ], limit=1)
         # The invoice's own company decides, not the company the session happens to be in.
-        company = invoice.company_id
-        if invoice and not (
-            access._liwan_has_capability(self.env.user, SYSTEM_ADMIN, company=company)
-            and self.env['liwan.payments.settings']._liwan_system_admin_links(company)
-        ):
+        if invoice and not administers_links(self.env['liwan.access.service'], invoice.company_id):
             return None
         return invoice
 

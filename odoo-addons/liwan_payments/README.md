@@ -472,8 +472,8 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
 - Staff. Issuing and replacing a link tell its address, which shows the root company and every branch. They need the right in
   the root company and in each active branch. With the right in the root company alone, reading tells when the link was issued
   and no address (`path` is null), and revoking works. The right in a company is
-  `payments.links.manage` with `finance.invoices.read`, or a system administrator there while that company's own
-  `system_admin_links` is on: the root's setting does not cover a branch. A branch counts whether or not it has rows of
+  `payments.links.manage` with `finance.invoices.read`, or with `access.roles.manage` and `payments.settings.manage` (a
+  system administrator there) while that company's own `system_admin_links` is on: the root's setting does not cover a branch. A branch counts whether or not it has rows of
   the customer, and one the person is no member of refuses. The live branch policy decides: a role held in the branch
   counts in every mode, a role of the parent only in `inherited` mode where the branch inherits it. An archived branch does
   not count, since nobody works in it and the link shows none of its rows. The session may work in any company where the person
@@ -757,10 +757,10 @@ Payer routes, under the public namespace (`auth='public'`, no session, the docum
 
 The link of one invoice, behind `payments.enabled` and `payments.links.manage`:
 
-- `POST /api/v1/payments/links` — `{invoice_id}`, answers `{path}`. The caller needs in the invoice's company the right the
-  staff side of a statement link asks for ("Statement portal"). Reading the invoice through the stock record rules is not
-  enough: a salesman reads those without a salesperson. 403 `link_access_required` without that right, whatever the state
-  or the kind of the document; 404 `not_found`; 409 `not_payable`; 422 `invalid` (not a customer invoice),
+- `POST /api/v1/payments/links` — `{invoice_id}`, answers `{path}`. The caller needs in the invoice's company, whatever
+  company the session works in, the right the staff side of a statement link asks for ("Statement portal"). Reading the
+  invoice through the stock record rules is not enough: a salesman reads those without a salesperson. 403
+  `link_access_required` without that right, whatever the state or the kind of the document; 404 `not_found`; 409 `not_payable`; 422 `invalid` (not a customer invoice),
   `not_invoiceable` or `no_gateway`.
 
 Statement portal, under `/api/v1/public/payments/statements/<id>` with the token of the customer's link:

@@ -5,7 +5,7 @@ PROVIDERS_MANAGE = 'payments.providers.manage'
 LINKS_MANAGE = 'payments.links.manage'
 # A pay link needs, besides LINKS_MANAGE, the finance capability to read invoices in the document's company
 # (checked by `holds_link_authority`; the payments addon names the key and does not import Finance), or
-# the capability that marks a system administrator together with SETTINGS_MANAGE and the company's setting.
+# the right of a system administrator there (`administers_links`).
 INVOICES_READ = 'finance.invoices.read'
 SYSTEM_ADMIN = 'access.roles.manage'
 SETTINGS_MANAGE = 'payments.settings.manage'
@@ -17,6 +17,20 @@ ADMIN_PERMISSIONS = frozenset({PROVIDERS_MANAGE, LINKS_MANAGE, SETTINGS_MANAGE, 
 PERMISSIONS = ADMIN_PERMISSIONS | {REFUND}
 # A refund is recorded from the order it refunds.
 PERMISSION_DEPENDENCIES = {REFUND: {ORDERS_READ}}
+
+
+def administers_links(access, company):
+    """Whether the caller, in the session of ``access``, is a system administrator whom ``company`` lets create links without
+    invoice access: both capabilities and the setting (``system_admin_links``) are those of ``company``, whatever company
+    the session works in.
+    """
+    settings = access.env['liwan.payments.settings']
+    return (
+        access._liwan_has_capability(access.env.user, SYSTEM_ADMIN, company=company)
+        and access._liwan_has_capability(access.env.user, SETTINGS_MANAGE, company=company)
+        # An administrator not yet managed by roles holds the capability without the group that opens the settings row.
+        and settings.has_access('read') and settings._liwan_system_admin_links(company)
+    )
 
 
 class LiwanPaymentsAccessService(models.AbstractModel):
