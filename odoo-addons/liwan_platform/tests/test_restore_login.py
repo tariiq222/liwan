@@ -8,7 +8,7 @@ from odoo import SUPERUSER_ID, fields
 from odoo.exceptions import AccessDenied, UserError, ValidationError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
-from odoo.addons.base.models.ir_mail_server import IrMailServer
+from odoo.addons.base.models.ir_mail_server import IrMail_Server as IrMailServer
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_platform.models.restore_handover import RestoreBinding
 

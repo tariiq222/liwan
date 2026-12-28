@@ -24,7 +24,10 @@ class TestRestoreHandover(TransactionCase):
         cls.profile = cls.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
         cls.service = cls.env['liwan.entitlement.service']
         cls.employee = new_test_user(cls.env, login='restore_employee', groups='liwan_core.group_employee')
-        cls.disabled = new_test_user(cls.env, login='restore_disabled', groups='liwan_core.group_employee', active=False)
+        cls.disabled = new_test_user(
+            cls.env, login='restore_disabled', groups='liwan_core.group_employee', active=False,
+            context={'no_reset_password': True},
+        )
         cls.env['ir.config_parameter'].set_param('liwan.control.tenant_id', TENANT)
         cls.env['ir.config_parameter'].set_param('database.uuid', DATABASE)
 

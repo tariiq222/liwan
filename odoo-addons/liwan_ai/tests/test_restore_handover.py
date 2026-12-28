@@ -13,7 +13,7 @@ from odoo.addons.liwan_ai.tests.common import (
     READ_CAP,
     AiProbe,
 )
-from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_api.tests.common import LiwanApiCase, MembershipCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.liwan_platform.models.restore_handover import RestoreBinding
@@ -126,23 +126,31 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
             self.profile._liwan_restore_validate_owner_facts(BINDING, (('ai', before),))
 
     def test_trial_window_and_absent_or_zero_balance_stay_distinct(self):
+        # Reuse the shared classification fixture: production ORM conversion
+        # stays forbidden, even for an offline operator.
+        MembershipCase.set_mode(self, 'saas')
         policy = self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        start = fields.Datetime.now()
+        end = start + timedelta(days=2)
         policy.write({
-            'commercial_mode': 'saas',
             'features': {**(self.profile.features or {}), 'ai.balance.granted': 91, 'ai.allowance.trial': 20},
-            'ai_trial_start': fields.Datetime.now(),
-            'ai_trial_end': fields.Datetime.now() + timedelta(days=2),
+            'ai_trial_start': start,
+            'ai_trial_end': end,
         })
         self.profile._liwan_add_ai_paid(31)
         self._hold()
         facts = self._ai_facts()
         self.assertEqual((facts.granted, facts.paid_total), (91, 31))
+        self.assertEqual(facts.trial, (start, end))
         self.assertEqual(facts.allowance[0], 'ai.allowance.trial')
+        self.assertEqual(facts.allowance[1:3], (start, end))
         self.assertEqual(facts.allowance[3:], (20, 20))
-        policy.write({'commercial_mode': 'non_saas'})
+        self.assertEqual(dict(facts.limits)['ai.allowance.trial'], 20)
+        MembershipCase.set_mode(self, 'non_saas')
         unlimited = self._ai_facts()
         self.assertIsNone(unlimited.granted)
-        policy.write({'commercial_mode': 'saas', 'features': {**(self.profile.features or {}), 'ai.balance.granted': 0}})
+        MembershipCase.set_mode(self, 'saas')
+        policy.write({'features': {**(self.profile.features or {}), 'ai.balance.granted': 0}})
         self.assertEqual(self._ai_facts().granted, 0)
         self.assertEqual(self.profile.ai_paid_total, 31)
         with self.assertRaises(ValidationError):
