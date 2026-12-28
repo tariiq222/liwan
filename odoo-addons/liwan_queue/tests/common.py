@@ -3,6 +3,7 @@ from freezegun import freeze_time
 
 from odoo.tests import new_test_user
 
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 
 
@@ -44,6 +45,18 @@ class LiwanQueueCase(LiwanApiCase):
     def issue(self, queue=None, **kwargs):
         """A ticket of QUEUE (service A by default), from reception unless KWARGS say otherwise."""
         return self.env['liwan.queue.service']._liwan_issue(queue or self.queue_a, **{'source': 'reception', **kwargs})
+
+    def call(self, ticket, point=None):
+        """The current step of TICKET, called to POINT (point 1 by default)."""
+        # What earlier moves freed is stored first, as between two requests: the unique index on the point reads it.
+        self.env.flush_all()
+        return self.env['liwan.queue.service']._liwan_mark_called(ticket.step_ids[-1:], point=point or self.point_1)
+
+    def assert_refused(self, status, code, operation, *args, field=None):
+        """OPERATION(*ARGS) raises an ``ApiError`` with STATUS, CODE and FIELD."""
+        with self.assertRaises(ApiError) as caught:
+            operation(*args)
+        self.assertEqual((caught.exception.status, caught.exception.code, caught.exception.field), (status, code, field))
 
     def at(self, moment):
         """A block in which the clock stands at MOMENT (UTC)."""

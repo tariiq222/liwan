@@ -125,6 +125,7 @@ class LiwanQueueService(models.AbstractModel):
                 'link_ids': self._liwan_link_commands(links),
             })
         self._liwan_emit(ticket.step_ids, 'issued')
+        self._liwan_notify_operators(queue)
         return ticket
 
     @api.model
