@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { InboxCatalogCreateSchema, type InboxCatalog } from '@liwan/contracts'
 import { useCreateInboxCatalog } from '@/composables/inbox/useInboxCatalog'
-import { useInboxChannels } from '@/composables/inbox/useInboxSettings'
+import { useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 
 // Connects the catalog made in Commerce Manager to a WhatsApp business account: the number to use, the catalog's id
 // (pasted from Commerce Manager), whether LiwanOS connects it to the account through the API, and the defaults every
@@ -12,7 +12,7 @@ const emit = defineEmits<{ saved: [catalog: InboxCatalog] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
-const channels = useInboxChannels()
+const channels = useInboxChannelWork()
 const { mutateAsync: create, isPending } = useCreateInboxCatalog()
 const channelId = ref<number | undefined>(undefined)
 const metaCatalogId = ref('')
@@ -22,7 +22,7 @@ const link = ref('')
 const attempted = ref(false)
 const saved = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
-const channelItems = computed(() => (channels.data.value?.items ?? []).map(item => ({ value: item.id, label: item.name })))
+const channelItems = computed(() => (channels.data.value?.items ?? []).filter(item => item.kind === 'whatsapp' && (item.provider !== 'twilio' || item.has_meta === true)).map(item => ({ value: item.id, label: item.name })))
 const body = computed(() => ({
   channel_id: channelId.value, meta_catalog_id: metaCatalogId.value.trim(), connect: connect.value, brand: brand.value.trim(),
   default_link: link.value.trim() || null,

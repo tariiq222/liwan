@@ -149,6 +149,14 @@ class TestProjectDocumentsLibraryRoutes(ProjectDocumentLockFixtures):
         options = self.api('GET', f'/api/v1/documents/contexts/project.project/options?id={self.lock_project.id}')
         self.assertEqual(options.json(), {'items': [], 'total': 0})
 
+    def test_a_save_that_removes_the_project_link_is_refused_whole(self):
+        document = self.env['liwan.document'].browse(self.project_document['id'])
+        refused = self.api('PATCH', f'/api/v1/documents/{document.id}', {
+            'expected_revision': document.revision, 'name': 'Renamed', 'context': None,
+        })
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+        self.assertEqual((document.name, document.project_id), ('Project record', self.lock_project))
+
     def test_central_library_keeps_working_with_pmo_closed(self):
         set_probe_feature(self, key='pmo.enabled', enabled=False)
         self.assertIn(self.library_document['id'], self.listed_ids())

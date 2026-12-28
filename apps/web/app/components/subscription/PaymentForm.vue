@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { type CardFormSession, DEAD_INTENT_FAILURES, moyasarFormConfig, scopedFormCss, sessionMsLeft, STAND_IN_PUBLISHABLE_KEY } from '@/utils/cardPayment'
+import { SIMULATOR_PUBLISHABLE_KEY } from '@liwan/commercial-contracts'
+import { type CardFormSession, DEAD_INTENT_FAILURES, moyasarFormConfig, scopedFormCss, sessionMsLeft } from '@/utils/cardPayment'
 // Card details are typed into the provider's own form: this component never reads, sends, logs or stores a card field. It only
 // mounts the form from the server's session and reports whether the session is still usable.
 const props = defineProps<{ session: CardFormSession; saveCard: boolean }>()
@@ -7,7 +8,7 @@ const emit = defineEmits<{ expired: [] }>()
 const { t, locale } = useI18n()
 const host = ref<HTMLElement | null>(null)
 const loadFailed = ref(false)
-const standIn = computed(() => props.session.publishable_key === STAND_IN_PUBLISHABLE_KEY)
+const standIn = computed(() => props.session.publishable_key === SIMULATOR_PUBLISHABLE_KEY)
 let style: HTMLStyleElement | null = null
 let timer: ReturnType<typeof setTimeout> | undefined
 // A timer longer than 2^31-1 ms fires at once, so a far-off end is watched in steps.

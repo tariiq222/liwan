@@ -23,7 +23,7 @@ the write, so a preset that sets both keys at once is atomic. Presets (`services
 `import_distribution`: `picking`/`delivered`) never carry the keys to a tenant without Inventory.
 
 Writing either key needs `sales.settings.manage` and `inventory.settings.manage`, in the working company and in the tenant's
-root company (403 `forbidden` otherwise).
+root company (403 `forbidden` otherwise). `can_manage_delivery` in the read says whether the caller holds the Inventory half and the plan still lets Inventory be written (false for a retained read-only feature).
 
 | Mode | Confirming an order | Invoicing goods |
 | --- | --- | --- |

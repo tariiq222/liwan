@@ -160,12 +160,13 @@ const financeError = computed(() => {
   const failure = finance.error.value
   return failure instanceof ApiError && (failure.status === 403 || failure.status === 404) ? null : failure
 })
-const canSetup = computed(() => can('finance.setup.manage'))
+// Each accounting mapping follows its own server route: payroll takes either finance grant, expenses `hr.expenses.config`.
+const canMapPayroll = computed(() => can('hr.payroll.finance.manage') || can('finance.setup.manage'))
 const canAnalytic = computed(() => can('finance.analytic.manage'))
 // The expense categories pick their accounts from the same finance lookups, once the expense accounting part answers.
 const lookups = useHrPayrollFinanceLookups({
-  mapping: () => (readPart('payroll') && !!financeSettings.value && canSetup.value) || (readPart('expenses') && !!expenseFinanceSettings.value),
-  analytic: () => (readPart('payroll') && !!financeSettings.value && (canSetup.value || canAnalytic.value)) || (readPart('expenses') && !!expenseFinanceSettings.value),
+  mapping: () => (readPart('payroll') && !!financeSettings.value && canMapPayroll.value) || (readPart('expenses') && !!expenseFinanceSettings.value),
+  analytic: () => (readPart('payroll') && !!financeSettings.value && (canMapPayroll.value || canAnalytic.value)) || (readPart('expenses') && !!expenseFinanceSettings.value),
 })
 const truncated = computed(() => [lookups.accounts, lookups.journals, lookups.analyticAccounts].some(lookup => isTruncated(lookup.data.value)))
 const centers = useHrPayrollCostCenters(() => readPart('payroll') && !!financeSettings.value)
@@ -279,7 +280,7 @@ function retry() {
           <PayrollFinanceSettingsForm
             v-if="financeSettings"
             :settings="financeSettings"
-            :can-edit="canSetup"
+            :can-edit="canMapPayroll"
             :truncated="truncated"
             :journals="lookups.journals.data.value?.items ?? null"
             :accounts="lookups.accounts.data.value?.items ?? null"
@@ -327,7 +328,7 @@ function retry() {
         <ExpenseFinanceSettingsForm
           v-if="expenseFinanceSettings"
           :settings="expenseFinanceSettings"
-          :can-edit="canSetup"
+          :can-edit="canConfigExpenses"
           :journals="lookups.journals.data.value?.items ?? null"
           :accounts="lookups.accounts.data.value?.items ?? null"
           :reload-settings="reloadExpenseFinance"

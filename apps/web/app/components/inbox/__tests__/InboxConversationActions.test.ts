@@ -29,6 +29,13 @@ describe('InboxConversationActions', () => {
     expect(mount({ can_assign: false }).state.canAssignToMe).toBe(false)
   })
 
+  it('does not offer or submit self assignment for an assigner who cannot reply', () => {
+    const { state, save } = mount({ can_reply: false })
+    expect(state.canAssignToMe).toBe(false)
+    state.assignToMe()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('resolves an open conversation and reopens a resolved or closed one', () => {
     const open = mount()
     expect(open.state.stateAction.state).toBe('resolved')

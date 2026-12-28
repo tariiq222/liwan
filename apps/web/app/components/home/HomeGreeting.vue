@@ -9,7 +9,7 @@ import HomeHello from '@/components/home/HomeHello.vue'
 const NOON = 12
 const { t, locale } = useI18n()
 const { me } = useMe()
-const { available, grouped, settled, failed, cappedKinds } = useMyWork()
+const { available, grouped, pending, settled, failed, cappedKinds } = useMyWork()
 const now = ref<Date | null>(null)
 onMounted(() => { now.value = new Date() })
 
@@ -36,6 +36,10 @@ const subtitle = computed(() => [date.value, summary.value].filter(Boolean).join
 
 <template>
   <HomeHello :title="title" data-testid="home-greeting">
-    <template v-if="subtitle" #default>{{ subtitle }}</template>
+    <!-- The line is there from the first frame so nothing below moves when the date arrives; on a phone a second line is
+         held only while work is still loading or there is a count to say. -->
+    <template #default>
+      <span data-slot="greeting-subtitle" class="block min-h-lh" :class="available && (pending || summary) ? 'max-md:min-h-[2lh]' : ''">{{ subtitle }}</span>
+    </template>
   </HomeHello>
 </template>

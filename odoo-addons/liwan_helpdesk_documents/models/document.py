@@ -70,6 +70,16 @@ class Document(models.Model):
                     links._liwan_managed_context('helpdesk', vals['helpdesk_ticket_id'], write=True)
         return super().create(vals_list)
 
+    def write(self, vals):
+        if 'helpdesk_ticket_id' in vals and not self.env.user._is_superuser():
+            for document in self:
+                # The ticket hides the document from the library's readers and grants alike. Whoever takes that
+                # away decides who reads it, so it needs the access right next to the right to write it.
+                ticket = document.helpdesk_ticket_id
+                if ticket and ticket.id != vals['helpdesk_ticket_id']:
+                    document._liwan_require('access')
+        return super().write(vals)
+
 
 class DocumentLinks(models.AbstractModel):
     _inherit = 'liwan.document.links'

@@ -246,6 +246,7 @@
       "backspace": "حذف آخر رقم",
       "invalidNumber": "أدخل رقم تمثيلة أو رقم هاتف دولي صالح.",
       "phoneNotReady": "الهاتف غير جاهز بعد لإجراء المكالمة.",
+      "commandNotDelivered": "لم يُنفَّذ الأمر على الهاتف. حاول مرة أخرى.",
       "failure": {
         "connectionClosed": "انقطع الاتصال بخدمة الهاتف.",
         "registrationFailed": "تعذّر تسجيل الهاتف على الشبكة.",

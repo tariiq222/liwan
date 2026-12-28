@@ -11,6 +11,7 @@ import { acceptQuote } from '../commercial/orders.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
+import { customerCatalog } from '../commercial/customer-http.js'
 import { getQuote } from '../commercial/quotes.js'
 
 const suite = url ? describe : describe.skip
@@ -125,6 +126,7 @@ suite('the one-time onboarding fee (W6)', () => {
     await pool.query("UPDATE billing_settings SET onboarding_fee_minor=0 WHERE singleton")
     const id = await newCustomer()
     await expect(createQuoteForCustomer(pool, { customer_id: id, request: request(true) })).rejects.toMatchObject({ code: 'onboarding_unavailable' })
+    expect((await customerCatalog(pool, id)).onboarding_available).toBe(false)
     const without = await createQuoteForCustomer(pool, { customer_id: id, request: request(false) })
     expect(without.due_now.minor).toBe(9900)
   })

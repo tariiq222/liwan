@@ -1,7 +1,7 @@
 import { FinanceRecurringHeldBellRowSchema, FinanceZatcaCertificateBellRowSchema } from '@liwan/contracts'
 
 /** The ZATCA settings tab, where the journal certificates are read and connected again. */
-export const ZATCA_SETTINGS_HREF = '/settings/apps/finance?tab=zatca#zatca'
+export const ZATCA_SETTINGS_HREF = '/settings/apps/finance?tab=compliance#zatca'
 
 export const FINANCE_RECURRING_HELD_BELL_KIND = 'finance.recurring_held' as const
 

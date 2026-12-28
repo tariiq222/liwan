@@ -92,15 +92,14 @@ describe('SalesOrderDelivery', () => {
 
 const refusal = Vue.ref<unknown>(null)
 const draft = Vue.ref<Record<string, string>>({ delivery_mode: 'none', goods_invoice_policy_default: 'ordered' })
-const renderCard = (props: Record<string, unknown>, can: (capability: string) => boolean = () => true) => renderShared(resolve(import.meta.dirname, '../settings/SalesDeliveryCard.vue'), props, {}, {
+const renderCard = (props: Record<string, unknown>) => renderShared(resolve(import.meta.dirname, '../settings/SalesDeliveryCard.vue'), props, {}, {
   hydrated: true, messages, stubs: { SharedSettingsCard: card, UFormField: field, SharedOptionCards: option, UAlert: alert },
-  globals: { useAccess: () => ({ can }) },
   modules: {
     '@liwan/contracts': { SalesDeliveredProductsDetailsSchema, SalesOpenDeliveriesDetailsSchema },
     '@/composables/sales/useSalesSettingsCard': { useSalesSettingsCard: () => ({ draft, state: Vue.ref({ saving: false, reloading: false }), save: () => {}, revert: () => {}, reload: () => {}, refusedField: Vue.ref(null), refusal }) },
   },
 })
-const settings = { delivery_mode: 'none', goods_invoice_policy_default: 'ordered', revision: 1, can_manage: true }
+const settings = { delivery_mode: 'none', goods_invoice_policy_default: 'ordered', revision: 1, can_manage: true, can_manage_delivery: true }
 
 describe('SalesDeliveryCard', () => {
   it('offers both choices of each setting, and not invoicing on the delivered quantity while nothing is delivered', async () => {
@@ -130,7 +129,7 @@ describe('SalesDeliveryCard', () => {
     const viewOnly = await renderCard({ settings, canEdit: false, reloadSettings: async () => settings })
     expect(viewOnly).toContain('data-testid="sales-delivery-mode" data-disabled="true"')
     expect(viewOnly).not.toContain('sales-delivery-needs-inventory')
-    const salesOnly = await renderCard({ settings, canEdit: true, reloadSettings: async () => settings }, capability => capability !== 'inventory.settings.manage')
+    const salesOnly = await renderCard({ settings: { ...settings, can_manage_delivery: false }, canEdit: true, reloadSettings: async () => settings })
     expect(salesOnly).toContain('data-testid="sales-delivery-mode" data-disabled="true"')
     expect(salesOnly).toContain('data-testid="sales-delivery-policy" data-disabled="true"')
     expect(salesOnly).toContain('data-can-edit="false"')
@@ -170,7 +169,7 @@ describe('the delivery strings', () => {
       ...['openDeliveries', 'deliveredProductsExist', 'more'].map(value => `settings.delivery.errors.${value}`),
       ...['title', 'hint', 'pickings', 'noPickings', 'pickingsHidden', 'open', 'confirmTitle', 'confirmHint', 'confirmAction', 'created', 'cancelBlocked'].map(value => `delivery.${value}`),
       ...['product', 'ordered', 'delivered'].map(value => `delivery.lines.${value}`),
-      ...['notConfirmed', 'off', 'locked', 'nothingToDeliver', 'forbidden'].map(value => `delivery.errors.${value}`),
+      ...['notConfirmed', 'off', 'locked', 'nothingToDeliver', 'creditLimitHold', 'forbidden'].map(value => `delivery.errors.${value}`),
       'settings.presets.import_distribution', 'settings.presets.import_distributionHint',
     ]
     expect([...missing(ar.sales, 'ar', paths), ...missing(en.sales, 'en', paths)]).toEqual([])
