@@ -20,12 +20,13 @@ async function lock(client: PoolClient, job: SharedReconfigureJob): Promise<void
 
 /**
  * The job must deliver the newest authorized release of this source (`assertNewestAuthorized`). A tenant no subscription is
- * bound to has nothing that may release anything (`order_not_released`).
+ * bound to has nothing that may release anything (`order_not_released`). A restore targets the applied release,
+ * checked by assertReleaseAuthority, even when a newer release is pending.
  */
 async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   const bound = await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1', [job.controlTenantId])
   if (!bound.rowCount) throw Error('order_not_released')
-  await assertNewestAuthorized(client, job, 'billing_source')
+  if (!job.restore) await assertNewestAuthorized(client, job, 'billing_source')
 }
 
 /**
