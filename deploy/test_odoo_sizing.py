@@ -909,16 +909,16 @@ class TestLedgerWriterPool(unittest.TestCase):
     """One connection of a tenant's pool always remains for a storage ledger writer."""
 
     def assert_progress(self, sizing):
-        holders = odoo_sizing.connection_holders(sizing.workers, sizing.max_cron_threads)
+        pinned = sizing.workers + 2 * sizing.max_cron_threads
         settings = sizing.pgbouncer_settings()
-        self.assertGreaterEqual(settings['default_pool_size'], holders + 1)
+        self.assertGreaterEqual(settings['default_pool_size'], pinned + 1)
         self.assertLessEqual(settings['default_pool_size'] + settings['reserve_pool_size'], settings['max_db_connections'])
         invariants = {item['name']: item['holds'] for item in sizing.invariants}
         self.assertIs(invariants['ledger_writer_progress'], True)
         self.assertIs(invariants['tenant_pool_within_ceiling'], True)
 
     def test_each_profile_has_its_pool_and_reserve(self):
-        for name, expected in (('jeddah_a1', (6, 2)), ('e5_6ocpu_48g', (12, 3)), ('staging_12g', (4, 2))):
+        for name, expected in (('jeddah_a1', (8, 2)), ('e5_6ocpu_48g', (14, 3)), ('staging_12g', (5, 2))):
             with self.subTest(profile=name):
                 report = odoo_sizing.plan_for_profile(name).as_report()['pgbouncer']
                 self.assertEqual((report['default_pool_size'], report['reserve_pool_size']), expected)
@@ -930,6 +930,17 @@ class TestLedgerWriterPool(unittest.TestCase):
                 settings = sizing.pgbouncer_settings()
                 self.assertEqual((settings['default_pool_size'], settings['reserve_pool_size']), expected)
                 self.assert_progress(sizing)
+
+    def test_the_floor_binds_and_the_reserve_is_cut_to_what_the_ceiling_has_left(self):
+        # No default plan gets here (its largest pool is under its smallest ceiling), so the assumptions are custom: many
+        # cron threads on one-connection processes. The floor is 2 + 8 x 2 + 1 = 19 under a ceiling of 20, and the
+        # reserve's own rule (19 // 4 = 4) is cut to 1.
+        sizing = odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions(
+            tenants=2, fixed_workers=2, max_cron_threads=8, db_maxconn_per_process=1, db_maxconn_gevent=2))
+        settings = sizing.pgbouncer_settings()
+        self.assertEqual((settings['default_pool_size'], settings['reserve_pool_size'], settings['max_db_connections']),
+                         (19, 1, 20))
+        self.assert_progress(sizing)
 
     def test_every_documented_plan_keeps_the_progress_connection(self):
         for label, sizing in scale_plans():
@@ -965,6 +976,14 @@ class TestOperationsRecord(unittest.TestCase):
         self.assertIn(str(sizing.tenants), text)
         self.assertIn('RPO', text)
         self.assertIn('RTO', text)
+
+    def test_the_recorded_page_carries_each_profiles_pool_and_reserve(self):
+        pools = {}
+        for name in ('jeddah_a1', 'e5_6ocpu_48g', 'staging_12g'):
+            sizing = odoo_sizing.plan_for_profile(name)
+            pools[name] = f'{sizing.pgbouncer_pool_size} + {sizing.pgbouncer_reserve_pool_size} على `{name}`'
+        sentence = 'الناتج: ' + '، و'.join(pools.values()) + '.'
+        self.assertIn(sentence, ' '.join(SIZING_DOC.read_text(encoding='utf-8').split()))
 
     def test_the_recorded_memory_table_adds_up_to_the_computed_total(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())

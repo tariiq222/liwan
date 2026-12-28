@@ -63,8 +63,8 @@ limit_memory_hard = 838860800
 | اتصالات عملاء Odoo | 48 | `(3 + 2) × 8 + 8` |
 | `pgbouncer max_client_conn` | `80` | `48 × 1.25 + 20` مرفوعًا إلى مضاعف 10 |
 | `pgbouncer max_db_connections` | `90` | سقف الذاكرة المتبقية بعد الحجوزات الثابتة (المطلوب `40 × 2 + 48` ثم يُقصّ بالذاكرة)؛ يكفي 45 عميلًا |
-| `pgbouncer default_pool_size` | `6` | الأكبر من حصة القاعدة `90 ÷ 40` (بحد أدنى 2) ومن `3 workers + 2 cron + 1` حتى يبقى اتصال لكاتب سجل التخزين |
-| `pgbouncer reserve_pool_size` | `2` | `6 ÷ 4` بحد أدنى 2، ويصغر (حتى الصفر) إذا لم يبقَ له مكان تحت `max_db_connections` |
+| `pgbouncer default_pool_size` | `8` | الأكبر من حصة القاعدة `90 ÷ 40` ومن `3 workers + 2 cron × 2 + 1` حتى يبقى اتصال لكاتب سجل التخزين |
+| `pgbouncer reserve_pool_size` | `2` | `8 ÷ 4` بحد أدنى 2، ويصغر (حتى الصفر) إذا لم يبقَ له مكان تحت `max_db_connections` |
 | `pgbouncer pool_mode` | `transaction` | الوضع الذي يسمح بعملاء أكثر من backends، لقواعد العملاء |
 | `pgbouncer` قاعدة `postgres` | `session`، حوض 3 | `LISTEN imbus` و`cron_trigger` تحتاج جلسة دائمة: اتصال gevent + خيطا cron |
 | اتصالات خدمة AI | 160 | `32 حوضًا × 5` في عملية واحدة (`MAX_STATE_CONNECTIONS`)، مباشرة إلى PostgreSQL |
@@ -206,7 +206,7 @@ limit_memory_hard = 838860800
   توقف العمال عند أول ذروة.
 - `pgbouncer_fits_postgres`: اتصالات pgbouncer الخلفية + المحجوزة + الهامش تساوي
   `max_connections` بالضبط، فلا يُحجز رقم لا يُستخدم ولا يُتجاهل رقم.
-- `ledger_writer_progress`: حوض كل قاعدة (`default_pool_size`) لا يقل عن عمال HTTP + خيوط cron + 1، فيبقى
+- `ledger_writer_progress`: حوض كل قاعدة (`default_pool_size`) لا يقل عن عمال HTTP + 2 × خيوط cron + 1، فيبقى
   اتصال لكاتب سجل التخزين (قسم 7).
 - `tenant_pool_within_ceiling`: حوض القاعدة مع احتياطيه لا يتجاوز `max_db_connections`.
 - `memory_fits_box`: مجموع الحجوزات + الاحتياط ≤ ذاكرة الخادم، إلا خادمًا غير موجّه للعملاء (قسم 5).
@@ -354,9 +354,14 @@ limit_memory_hard = 838860800
 مع ملف `pgbouncer` الاختياري، كل حجز تخزين تحت حد يبقي اتصال الطلب مشغولًا ويحتاج
 اتصالًا ثانيًا بالخادم لكتابة السجل (`ledger_writer` في `storage_ledger.py`). لذلك يحسب
 `deploy/odoo_sizing.py` حوض كل قاعدة هكذا: `default_pool_size` هو الأكبر من حصة القاعدة
-من `max_db_connections` ومن (عمال HTTP + خيوط cron + 1)، و`reserve_pool_size` ربعه بحد
-أدنى 2، ويصغر (حتى الصفر) ليبقى مجموعهما داخل `max_db_connections`. الناتج: 6 + 2 على `jeddah_a1`، و12 + 3 على `e5_6ocpu_48g`، و4 + 2 على
+من `max_db_connections` ومن (عمال HTTP + 2 × خيوط cron + 1)، و`reserve_pool_size` ربعه بحد
+أدنى 2، ويصغر (حتى الصفر) ليبقى مجموعهما داخل `max_db_connections`. الناتج: 8 + 2 على `jeddah_a1`، و14 + 3 على `e5_6ocpu_48g`، و5 + 2 على
 `staging_12g`.
+
+خيط cron يثبّت اتصالين بقاعدة العميل طوال المهمة: `cron_cr` الذي يمسك قفل سطر المهمة،
+و`job_cr` الذي تعمل عليه (`ir_cron.py` في Odoo)، ولهذا يُعدّ باثنين. هذا مقروء من شيفرة
+Odoo ولم يُقَس. ومع فرضيات غير الافتراضية تجعل هذا الحد الأدنى أكبر من سقف القاعدة،
+تُرفض الخطة بالفحص `tenant_pool_within_ceiling`.
 
 ما لم يُثبت بعد، ولهذا يبقى ملف `pgbouncer` اختياريًا ومغلقًا:
 
@@ -366,5 +371,5 @@ limit_memory_hard = 838860800
    على مستوى الخادم الذي تفترضه الخطة. ومع الأحواض الأكبر تكون أسوأ حالة خاملة
    `العملاء × (الحوض + الاحتياط)` من اتصالات الخادم إلى أن يمر `server_idle_timeout`.
    يلزم قبل تفعيل الملف إضافة سقف فعلي على مستوى الخادم وإثباته على pgbouncer تجريبي.
-3. عدّ الحائزين لا يشمل عملية gevent (websocket)، على افتراض أنها لا تصل أبدًا إلى حجز
+3. عدّ الاتصالات المثبّتة لا يشمل عملية gevent (websocket)، على افتراض أنها لا تصل أبدًا إلى حجز
    تخزين. لم يُتتبَّع ذلك في الشيفرة.
