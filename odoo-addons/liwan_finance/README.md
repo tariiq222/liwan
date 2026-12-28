@@ -1370,7 +1370,8 @@ the capability, the company and the document first. Each mail queued writes one 
   holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
 - **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
   the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
-  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit note of its refund leave by themselves.
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit notes of its
+  refund and unpaid part leave by themselves.
 - **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
   route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
   has not left yet).
@@ -1740,6 +1741,18 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
 - **Log.** `liwan.finance.payment.reminder` (read with `finance.setup.read`, written by the cron only) keeps one row per
   step sent, unique on `(move_id, offset_days, due_date)`: two overlapping runs cannot send the same step twice, and a
   changed due date starts its steps again.
+
+## Customer privacy export and erase
+
+`models/privacy_hooks.py` lists, counts and erases as the caller, within the companies where they hold the capability that
+reads the data on its finance route: `finance.invoices.read` for documents, drafts and entry lines, `finance.payments.read`
+for payments, `finance.bank.read` for statement lines. The ACL is not the gate, because stock groups that other
+applications imply (`sales.read`, `crm.leads.assign`, `purchase.orders.read`) read accounting documents too. What the caller
+does not reach is on the export's "Not included" sheet and refuses the erase (409 `erase_incomplete`), both with
+`caller_cannot_reach_all_records`. The paid-invoice announcements (below) are opened by the privacy capabilities. Journal
+entries (`move_type` `entry`) follow `finance.invoices.read` here and not the `finance.entries.read` of their own route, on
+purpose: these requests are about a customer's documents, which one right opens. An erase clears the copied address on a
+draft, so it is also refused while a draft belongs to a company where the caller lacks `finance.invoices.manage`.
 
 ## Event `finance.invoice.paid`
 

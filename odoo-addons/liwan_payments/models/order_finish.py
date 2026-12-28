@@ -56,6 +56,8 @@ MAILED_DOCUMENTS = (
     ('out_invoice', RECORDED & Domain('sale_order_ids', 'any', [('state', '=', 'sale')])),
     ('out_refund', RECORDED & Domain('operation', '=', 'refund') & Domain('source_transaction_id.sale_order_ids', '!=', False)),
 )
+# The credit note of what nobody paid of a cancelled order is mailed too, although no transaction brings it.
+UNPAID_CREDIT = Domain('move_type', '=', 'out_refund') & Domain('liwan_credits_unpaid', '=', True)
 
 
 class LiwanPaymentsService(models.AbstractModel):
@@ -267,8 +269,8 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_mail_late_documents(self, time_left):
-        """Mail the invoices of paid orders and the credit notes of refunds that were not mailed yet, in what the receipts left of
-        the time of the run.
+        """Mail the invoices of paid orders and the credit notes of cancelled ones that were not mailed yet, in what the receipts
+        left of the time of the run.
 
         They are offered in batches, each committed. What may be left of a batch that mailed something is offered again; one
         that mailed nothing is over for this run, so documents that cannot be mailed neither repeat nor hold the others back.
@@ -291,11 +293,13 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_documents_to_mail(self):
-        """The ids of the documents to mail (``MAILED_DOCUMENTS``), in random order; none while the tenant invoices by hand
-        (stock's own run mails nothing then either) or may not act outward.
+        """The ids of the documents to mail (``MAILED_DOCUMENTS``, ``UNPAID_CREDIT``), the orders in random order and the documents
+        of one as they were made, which is how they are posted; none while the tenant invoices by hand (stock's own run mails
+        nothing then either) or may not act outward.
 
         ``MAIL_WINDOW`` counts from the payment or refund (``last_state_change``, as in stock) or from its last try. A try may
-        only match an old payment with an old document, so it counts for no document dated before the window.
+        only match an old payment with an old document, so it counts for no document dated before the window. It counts from the
+        date of a note that no refund is linked to.
         """
         if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return []
@@ -305,13 +309,15 @@ class LiwanPaymentsService(models.AbstractModel):
         made = Domain('last_state_change', '>=', since)
         tried = Domain('liwan_invoice_tried_at', '>=', since)
         recent = Domain('invoice_date', '>=', since.date())
-        documents = self.env['account.move'].search(UNMAILED & Domain.OR(
+        brought = Domain.OR(
             Domain('move_type', '=', move_type) & (
                 Domain('transaction_ids', 'any', source & made) | (recent & Domain('transaction_ids', 'any', source & tried))
             )
             for move_type, source in MAILED_DOCUMENTS
-        ))
-        return random.sample(documents.ids, len(documents))
+        )
+        documents = self.env['account.move'].search(UNMAILED & (brought | (UNPAID_CREDIT & recent)))
+        by_order = list(documents.grouped(lambda move: move.invoice_line_ids.sale_line_ids.order_id or move).values())
+        return [move_id for group in random.sample(by_order, len(by_order)) for move_id in sorted(group.ids)]
 
     @api.model
     def _liwan_offer_documents(self, documents):

@@ -23,9 +23,10 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 3. Resolved by C6 (section 16). Provisioning authority was billing-only; a subscription bound to its tenant is now a second
    ground for it (`shared/commercial-enrollment-authority.ts`). While founding is off, and for a `by_hand` row, the team still
    creates the workspace as in M3 and hands it over (`handOver`).
-4. `shared/subscription-reconcile.ts:22-27,82-91` rebuilds a restored tenant from billing's applied revision. C2 makes
-   it refuse a tenant another source feeds (section 11); re-basing it on the seam stays a D4 prerequisite, so a restore
-   of a handed-over tenant is refused until then.
+4. Resolved by the restore seam reconciliation. Every commercial restore reads the current source and its applied
+   entitlement release. Pending or canceled releases may advance the global coverage fence but cannot replace the
+   applied release's lifecycle policy. Matching readback and locked publication fences are required before reopening;
+   another source's release, missing authority and mismatched lifecycle remain isolated.
 5. Resolved. A lost `finance.invoice.paid` is repaired by the paid-invoices pull (contract section 17): the second feed of
    section 8, which credits what the event missed. It cannot repair an invoice announced before the Finance release that
    stores announcements; Liwan's manual redeliver (30 days) still can.
@@ -444,7 +445,7 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 | Call | Behaviour |
 | --- | --- |
 | `lock` | `SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE`: the source's row before the seam's rows |
-| `verifyTarget` | the job must target the newest authorized release of this source (its release id and revision); else `stale_target`; a tenant no subscription is bound to: `order_not_released`. A restore job is refused earlier (section 11, `reconcileAfterRestore`) |
+| `verifyTarget` | ordinary delivery targets the newest authorized release; an isolated restore targets the exact applied release, checked by `assertReleaseAuthority`, even when another release is pending. A tenant without this source's bound subscription is refused with `order_not_released` |
 | `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, resolve `delivery_failed`, clear the hold |
 | `started`, `failed`, `retryQueued`, `retryAbandoned` | nothing to record: the job row and its journal are the record, and `recoverDeliveries` reads them (the engine calls the two retry hooks for `trial-end` jobs only) |
 | `verifyPredecessors` | not implemented: this source issues none |
@@ -534,7 +535,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 | Event for a tenant another source feeds | the snapshot is stored, `hold='other_source'`, nothing reaches the seam, no write-back, the event is handled |
 | The workspace is being deleted | once its access is stopped nothing is evaluated or written for it: `hold='tenant_unavailable'` while the deletion can still be withdrawn, none past its point of no return. A request that is only made, confirmed or due changes nothing. What the outbox still holds for Liwan is sent |
 | Another writer on a `billing_source` tenant | its release insert, authorization or status write raises `entitlement_source_refused`; `assertReleaseAuthority` refuses a job whose release source is not the tenant's |
-| Restore of such a tenant | refused: `reconcileAfterRestore` answers not ready and the restore job is quarantined (contradiction 4) |
+| Restore of such a tenant | the source's applied release and lifecycle are reconciled before reopening; current source ownership, live AI values and publication fences are checked. Missing or mismatched authority stays isolated |
 | Handler error that is not a refusal | thrown, 503, the sender retries; nothing was committed |
 
 ## 8. Pull and write-back
@@ -683,7 +684,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | `events/store.ts`, `events/receiver.ts` | `EventRecord.sequence` (null for a malformed envelope), stored by `recordEvent`; the receiver passes `event.sequence` in its three calls. The data schemas of `catalogue.ts` are used as they are |
 | `shared/commercial-recovery.ts` | the stale sweep skips a job whose release exists with a source other than `billing` |
 | `shared/subscription-reconfigure.ts` | the claim's superseded check of an AI push reads `appliedRevision(client, tenant)` from the seam |
-| `shared/subscription-reconcile.ts` | `reconcileAfterRestore` returns `{ ready: false, reason: 'commercial_reconcile_failed' }` when `sourceOf(tenant) <> 'billing'`, which quarantines the restore job (`job-worker.ts`) |
+| `shared/subscription-reconcile.ts` | reconciles all three sources from their applied seam release; non-billing lifecycle policy belongs to that release, while current coverage remains an independent observation/publication fence. Restored suspension requires a known matching subtype |
 | `commercial/ai-ledger.ts` | `grantedUnits` adds `packCreditTotal(db, customerId, 'ai')` |
 | `commercial/vendor-alerts.ts` | one `EVENTS` entry `billing_source_issue` and one loop in `factCandidates` over issues opened since the lookback |
 | `commercial/catalog-releases.ts` | `createRelease` takes the mapping and calls `assertReleaseCompatible` before it inserts; `commercial/http.ts`, `http.ts` and `admin.ts` pass the mapping down |
@@ -714,7 +715,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
 | Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |
-| Restore refused | `reconcileAfterRestore` of a handed-over tenant answers not ready; a restore job naming a release of another source is refused |
+| Restore source authority | matching applied state becomes ready; older backups are repaired from the applied release, including while a real writer queues/cancels a replacement. Wrong-source, missing authority, ended state or mismatched/unknown suspension subtype stays isolated; concurrent manual grants do not invert publication locks |
 | Write-back | `applied` queues `delivered` with the workspace URL; `{ applied: false }` re-stamps a delivery row; a failing instance leaves the row due with a class; the reconfigure job verifies with the instance down |
 | Manual activation | overrides `suspended`; the row has actor and reason; it lapses at `valid_until` through the gate |
 | Paid invoice by pull | a pack whose event was never delivered is credited once; event then pull, pull then event and both at once credit once, with one AI push and one release; a differing copy credits nothing and opens `invoice_conflict`; more than a page at one `announced_at`, and one that commits there later, are all read; a failed item leaves the cursor and the next pass repairs it |
@@ -816,8 +817,7 @@ export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: st
   subscription, `handOver` (from `manual` it skips the billing checks).
 - A tenant on `manual` is skipped by everything in this folder; its snapshots are still stored.
 
-Not in C2: re-basing the restore reconcile on the seam (D4 prerequisite); delivering `customer_portal_url` to the tenant
-page (D2). D2 delivers `customer_portal_url`; `null` means "no portal yet" (show no link, never an empty string).
+The restore reconcile now reads the seam and fences source/lifecycle through publication. D2 owns delivering `customer_portal_url` to the tenant page. D2 delivers `customer_portal_url`; `null` means "no portal yet" (show no link, never an empty string).
 
 ## 16. Founding a workspace from a subscription (C6)
 

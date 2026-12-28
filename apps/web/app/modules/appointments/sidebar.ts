@@ -1,7 +1,5 @@
-import { AppointmentBookingListSchema } from '@liwan/contracts'
-import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 const underPath = (route: AppSidebarRoute, prefix: string) => {
@@ -52,14 +50,7 @@ export const appointmentsSidebar: AppSidebarMenu = {
     {
       capability: 'appointments.bookings.read',
       queryKey: ['appointments', 'bookings', 'sidebar', 'counts'],
-      async load(api: AppSearchApi) {
-        const today = localIsoDay()
-        const result = await api('/api/v1/appointments/bookings', {
-          query: { from: today, to: today, limit: 1 },
-          schema: AppointmentBookingListSchema,
-        })
-        return { 'appointments-bookings': result.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadAppointmentCounts(api)),
     },
   ],
   recent: {

@@ -568,6 +568,45 @@ class ObserveTests(Base):
         self.assertEqual(value['usage']['branches.extra_limit'], 0)
         self.assertTrue(all(not mutate for _, mutate, _ in runner.scripts))
 
+    def test_observe_preserves_each_suspension_reason(self):
+        for reason in ('vendor', 'non_payment'):
+            with self.subTest(reason=reason):
+                seen = observation(status='suspended', suspension_reason=reason)
+                value = self.effect(FakeRunner(seen)).observe({'tenant': {'database': DB, 'host': 'a.test'}})
+                self.assertEqual(value['suspension_reason'], reason)
+                request = make_request()
+                receipt = self.effect(FakeRunner(observation(), apply_state=applied_state(request, status='suspended', suspension_reason=reason))).reconfigure(request)
+                self.assertEqual(receipt['observed_entitlement_digest'], DIGEST)
+
+    def test_collector_emits_the_profile_suspension_reason(self):
+        class Env(dict):
+            cr = SimpleNamespace(dbname=DB)
+        env = Env({
+            'liwan.entitlement.service': SimpleNamespace(_liwan_features_payload=lambda profile: {}),
+            'ir.module.module': SimpleNamespace(search=lambda domain: SimpleNamespace(mapped=lambda field: [])),
+            'liwan.tenant.branch': SimpleNamespace(with_context=lambda **kw: SimpleNamespace(search=lambda domain: [])),
+            'liwan.feature.registry': SimpleNamespace(_liwan_feature_map=lambda: {}),
+        })
+        namespace = {'env': env}
+        exec(se._COMMON, namespace)
+        for reason in ('vendor', 'non_payment', None):
+            profile = SimpleNamespace(root_company_id=SimpleNamespace(id=1), status='suspended' if reason else 'active',
+                                      suspension_reason=reason, commercial_revision_id=None, commercial_digest=None,
+                                      commercial_applied_at=None, _fields={})
+            with self.subTest(reason=reason):
+                self.assertEqual(namespace['collect'](profile)['suspension_reason'], reason)
+        del profile.suspension_reason
+        self.assertIsNone(namespace['collect'](profile)['suspension_reason'])
+
+    def test_observation_reason_is_optional_for_legacy_effects_and_typed_when_present(self):
+        for seen in (observation(), observation(suspension_reason=None), observation(status='suspended')):
+            se.validate_observation(seen)
+        for value in ('unknown', 1, {}, True):
+            with self.subTest(value=value), self.assertRaisesRegex(EffectError, 'observation_invalid'):
+                se.validate_observation(observation(status='suspended', suspension_reason=value))
+        with self.assertRaisesRegex(EffectError, 'observation_invalid'):
+            se.validate_observation(observation(suspension_reason='vendor'))
+
     def test_observation_shape_validated(self):
         bad = observation()
         bad['usage'] = {**observation()['usage'], 'users.limit': -1}

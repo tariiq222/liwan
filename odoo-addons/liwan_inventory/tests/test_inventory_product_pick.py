@@ -88,9 +88,11 @@ class TestInventoryProductPick(LiwanInventoryCase):
         self.assertEqual(count.json()['items'][0]['product']['id'], goods.id)
         scrap = self.api_as(self.keeper, 'POST', '/api/v1/inventory/scraps', {
             'location_id': stock.id, 'product_id': picked['id'], 'quantity': 1,
+            'reason': 'Damaged during handling',
         })
         self.assertEqual(scrap.status_code, 200, scrap.text)
         self.assertEqual(scrap.json()['product']['id'], goods.id)
+        self.assertEqual(scrap.json()['reason'], 'Damaged during handling')
         self.assertEqual(on_hand(self.env, goods, stock), 11)
 
     def test_gates_hold_in_both_modes_without_widening_reader_access(self):

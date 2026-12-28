@@ -3,7 +3,7 @@ from collections import defaultdict
 from math import copysign
 from typing import NamedTuple
 
-from odoo import Command, api, models
+from odoo import Command, api, fields, models
 from odoo.tools import float_round
 from odoo.tools.osutil import clean_filename
 
@@ -54,6 +54,9 @@ def overlap(amounts, others):
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
+
+    # Set by the payment flow alone. No refund is linked to such a note, and nothing else tells it from a note staff wrote.
+    liwan_credits_unpaid = fields.Boolean('Credits What Nobody Paid', readonly=True, copy=False)
 
     @api.model_create_multi
     def create(self, vals_list):

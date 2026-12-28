@@ -14,8 +14,8 @@ function saved() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrShifts.newSchedule')" :back-to="backTo">
+  <SharedActionModal :title="t('hrShifts.newSchedule')" :back-to="backTo">
     <SharedForbiddenState v-if="!can('hr.shifts.manage')" />
     <ShiftScheduleForm v-else :back-to="backTo" @saved="saved" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

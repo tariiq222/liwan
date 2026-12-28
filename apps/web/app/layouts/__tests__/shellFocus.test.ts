@@ -31,7 +31,8 @@ function loadLayout(route: { path: string }) {
     // The shell publishes the page trail from the layout (DESIGN.md §3); focus behaviour does not
     // read it, so the harness stands in with an empty rail and no page title.
     useHydrated: () => Vue.ref(true),
-    useShellModel: () => ({ rail: Vue.ref({ all: [] }), activeModule: Vue.ref(null), identity: Vue.ref(null) }),
+    provideShellModel: () => ({ rail: Vue.ref({ all: [] }), activeModule: Vue.ref(null), identity: Vue.ref(null) }),
+    provideApplicationNavigation: () => undefined,
     useCallChipHost: () => undefined,
     // The shell's own components are not under test here.
     AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SettingsMobileNav: {}, SetupWizardModal: {}, SlideOverHost: {}, ShellNoticeBar: {},

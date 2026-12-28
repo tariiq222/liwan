@@ -17,8 +17,8 @@ const backTo = computed(() => safeReturnTo(route.query.returnTo, LIST_PATH, [LIS
   <SharedListPage :title="t('financeRecords.accounts.title')" hide-header>
     <AccountsSection v-if="canRead" background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('financeRecords.accounts.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('financeRecords.accounts.new')" :back-to="backTo">
     <AccountEditor v-if="canManage" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     <SharedForbiddenState v-else :description="t('financeRecords.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>
