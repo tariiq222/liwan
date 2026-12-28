@@ -142,7 +142,8 @@ class TestQueueDay(LiwanQueueCase):
             self._open_points()
             self.issue()
             self.call(self.issue())
-        self.env.flush_all()
+        # Also sends the bus messages the setup left pending, which the tick's savepoint would otherwise send.
+        self.env.cr.flush()
         with patch.object(self.env.cr, 'execute', wraps=self.env.cr.execute) as execute:
             self._tick(BEFORE_CLOSE)
         statements = [call.args[0] for call in execute.call_args_list]
