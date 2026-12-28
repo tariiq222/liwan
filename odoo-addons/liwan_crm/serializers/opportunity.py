@@ -58,16 +58,21 @@ def dump_reference(reference):
 
 def dump_opportunity(lead, visible_customers=None, win=None):
     """``win`` is ``lead._liwan_win_shape()``; a list reads it once for every row."""
+    customer = dump_customer_ref(lead, visible_customers)
     return {
         'id': lead.id,
         'contact_name': lead.contact_name or '',
+        # Stock can copy partner_name from a linked customer: keep that customer
+        # visibility boundary, and never fall back to reading a partner's name.
+        'company_name': (lead.partner_name or '') if not lead.partner_id or customer else '',
+        'tags': [ref(tag) for tag in lead.tag_ids],
         'phone': lead.phone or '',
         'email': lead.email_from or '',
         'notes': html2plaintext(lead.description or '').strip(),
         'stage': ref(lead.stage_id, label='display_name'),
         'user': ref(lead.user_id, label='display_name'),
         'source': ref(lead.source_id, label='display_name'),
-        'customer': dump_customer_ref(lead, visible_customers),
+        'customer': customer,
         'package': ref(lead.liwan_package_id, label='display_name'),
         'lost_reason': ref(lead.lost_reason_id, label='display_name'),
         'status': lead.won_status,

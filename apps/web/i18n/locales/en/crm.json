@@ -349,6 +349,8 @@
         "pool": "No agent"
       },
       "record": {
+        "companyName": "Organization",
+        "tags": "Tags",
         "back": "Back to the list",
         "phone": "Phone",
         "email": "Email",

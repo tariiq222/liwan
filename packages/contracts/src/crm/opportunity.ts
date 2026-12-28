@@ -20,6 +20,9 @@ export const CrmOpportunityStatusSchema = z.enum(['pending', 'won', 'lost'])
 export const CrmOpportunitySchema = z.strictObject({
   id: z.number().int(),
   contact_name: z.string(),
+  // The opportunity's organization; empty when absent or copied from a customer the caller cannot see.
+  company_name: z.string(),
+  tags: z.array(RefSchema),
   phone: z.string(),
   email: z.string(),
   // The plain text of the opportunity's description (the import's Notes column); '' when empty.

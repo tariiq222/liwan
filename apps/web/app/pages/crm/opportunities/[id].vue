@@ -438,6 +438,12 @@ const overflowActions = computed<RowAction[]>(() => {
         <CustomerLinkBlock :customer="record.customer" :can-link="canWork" :can-open="can('customers.read')" :candidates="linkOpen" :pending="actions.linkCustomer.isPending.value" :error="textFor('link')" @link="onCustomerLink" @dismiss="conflict.clear()" />
       </SharedRecordSection>
       <SharedPropertiesPanel :title="t('crm.opportunities.record.details')">
+        <SharedPropertyRow v-if="record.company_name" :label="t('crm.opportunities.record.companyName')" :value="record.company_name" data-testid="crm-company-name" />
+        <SharedPropertyRow v-if="record.tags.length" :label="t('crm.opportunities.record.tags')" data-testid="crm-tags">
+          <div class="flex min-w-0 flex-wrap gap-1.5">
+            <UBadge v-for="tag in record.tags" :key="tag.id" color="neutral" variant="subtle" class="max-w-full whitespace-normal break-words text-start"><bdi>{{ tag.name }}</bdi></UBadge>
+          </div>
+        </SharedPropertyRow>
         <SharedPropertyRow :label="t('crm.opportunities.record.email')" :value="record.email" />
         <SharedPropertyRow :label="t('crm.opportunities.record.source')"><CrmSourceChip v-if="record.source" :source="record.source" variant="inline" /><span v-else class="text-muted" aria-hidden="true">—</span></SharedPropertyRow>
         <SharedPropertyRow v-if="record.package" :label="term('package', 'one')" :value="record.package.name" />

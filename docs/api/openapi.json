@@ -14535,6 +14535,9 @@
               "can_quote": {
                 "type": "boolean"
               },
+              "company_name": {
+                "type": "string"
+              },
               "contact_name": {
                 "type": "string"
               },
@@ -14887,6 +14890,27 @@
                 ],
                 "type": "string"
               },
+              "tags": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "user": {
                 "anyOf": [
                   {
@@ -14919,6 +14943,8 @@
             "required": [
               "id",
               "contact_name",
+              "company_name",
+              "tags",
               "phone",
               "email",
               "notes",
@@ -17293,6 +17319,9 @@
                 "can_quote": {
                   "type": "boolean"
                 },
+                "company_name": {
+                  "type": "string"
+                },
                 "contact_name": {
                   "type": "string"
                 },
@@ -17645,6 +17674,27 @@
                   ],
                   "type": "string"
                 },
+                "tags": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "user": {
                   "anyOf": [
                     {
@@ -17677,6 +17727,8 @@
               "required": [
                 "id",
                 "contact_name",
+                "company_name",
+                "tags",
                 "phone",
                 "email",
                 "notes",
@@ -17943,6 +17995,9 @@
           },
           "can_quote": {
             "type": "boolean"
+          },
+          "company_name": {
+            "type": "string"
           },
           "contact_name": {
             "type": "string"
@@ -18296,6 +18351,27 @@
             ],
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "user": {
             "anyOf": [
               {
@@ -18328,6 +18404,8 @@
         "required": [
           "id",
           "contact_name",
+          "company_name",
+          "tags",
           "phone",
           "email",
           "notes",

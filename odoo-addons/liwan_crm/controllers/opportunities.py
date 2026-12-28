@@ -74,8 +74,12 @@ def filter_domain(filters, default_status='open'):
         domain.append(('liwan_needs_manager', '=', filters['needs_manager']))
     if filters.get('q'):
         text = filters['q']
-        domain += ['|', '|', '|', ('contact_name', 'ilike', text), ('phone', 'ilike', text),
+        matches = [('contact_name', 'ilike', text), ('phone', 'ilike', text),
                    ('phone_sanitized', 'ilike', text), ('email_from', 'ilike', text)]
+        number = request.env['liwan.customers.service']._liwan_phone_or_none(text)
+        if number:
+            matches.append(('phone_sanitized', '=', number))
+        domain += ['|'] * (len(matches) - 1) + matches
     domain += filters.get('properties', [])
     return domain
 

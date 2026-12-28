@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import datetime
+from urllib.parse import urlencode
 
 from psycopg2 import IntegrityError
 
@@ -14,7 +15,7 @@ from odoo.addons.liwan_crm.controllers.opportunities import MAX_AGENTS
 URL = '/api/v1/crm/opportunities'
 AUDIT_URL = '/api/v1/crm/audit/views'
 OPPORTUNITY_KEYS = {
-    'id', 'contact_name', 'phone', 'email', 'notes', 'stage', 'user', 'source', 'customer', 'package', 'lost_reason', 'status',
+    'id', 'contact_name', 'company_name', 'tags', 'phone', 'email', 'notes', 'stage', 'user', 'source', 'customer', 'package', 'lost_reason', 'status',
     'win_by_order', 'can_quote', 'list_price', 'discount_percent', 'final_price', 'expected_revenue', 'probability', 'attempt_count',
     'next_call_at', 'cycle', 'recycle_at', 'needs_manager', 'active', 'created_at', 'properties', 'references',
 }
@@ -197,6 +198,59 @@ class TestCrmOpportunities(LiwanCrmCase):
         self.assertEqual(lead.stage_id, contacted)
 
     # Detail, patch, list
+
+    def test_detail_and_list_show_the_stored_organization_and_tags(self):
+        tags = self.env['crm.tag'].create([{'name': 'Quote requested'}, {'name': 'Website'}])
+        lead = self.make_lead(self.agent, partner_name='Visitor organization', tag_ids=[Command.set(tags.ids)])
+        self.as_agent()
+        detail = self.api('GET', f'{URL}/{lead.id}')
+        self.assertEqual(detail.status_code, 200, detail.text)
+        listed = next(item for item in self.api('GET', URL).json()['items'] if item['id'] == lead.id)
+        expected_tags = [{'id': tag.id, 'name': tag.name} for tag in tags.sorted('id')]
+        for body in (detail.json(), listed):
+            self.assertEqual(body['company_name'], 'Visitor organization')
+            self.assertEqual(body['tags'], expected_tags)
+            self.assertIsNone(body['customer'])
+        empty = self.make_lead(self.agent)
+        body = self.api('GET', f'{URL}/{empty.id}').json()
+        self.assertEqual((body['company_name'], body['tags']), ('', []))
+
+    def test_list_finds_complete_local_and_international_phone_forms(self):
+        lead = self.make_lead(self.agent, phone='+966501234567')
+        self.make_lead(None, company=self.other_company, phone='+966501234567')
+        self.as_agent()
+        for query in ('0501234567', '٠٥٠١٢٣٤٥٦٧', '۰۵۰۱۲۳۴۵۶۷', '+966 50 123 4567',
+                      '00966501234567', '966501234567', '+966501234567', '050-123-4567', '501234'):
+            with self.subTest(query=query):
+                response = self.api('GET', f'{URL}?{urlencode({"q": query})}')
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(([item['id'] for item in response.json()['items']], response.json()['total']), ([lead.id], 1))
+
+    def test_phone_search_keeps_visibility_and_explicit_filters(self):
+        self.set_visibility('own')
+        hidden = self.make_lead(self.agent2, phone='+966501234567')
+        self.as_agent()
+        self.assertEqual(self.api('GET', f'{URL}?q=0501234567').json(), {'items': [], 'total': 0})
+        self.as_manager()
+        response = self.api('GET', f'{URL}?q=0501234567&user_id={self.agent.id}')
+        self.assertEqual(response.json(), {'items': [], 'total': 0})
+        self.assertEqual(self.api('GET', f'{URL}?q=0501234567&user_id={hidden.user_id.id}').json()['total'], 1)
+
+    def test_phone_search_uses_the_tenant_phone_country_setting(self):
+        self.env['liwan.customers.settings']._liwan_current().phone_country_id = self.env.ref('base.ae')
+        lead = self.make_lead(self.agent, phone='+971501234567')
+        response = self.as_agent().api('GET', f'{URL}?q=0501234567')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item['id'] for item in response.json()['items']], [lead.id])
+
+    def test_phone_search_retains_literal_contact_name_and_email_matches(self):
+        named = self.make_lead(self.agent, contact_name='0501234567')
+        emailed = self.make_lead(self.agent, email_from='visitor@example.test')
+        self.as_agent()
+        for query, lead in (('0501234567', named), ('visitor@example.test', emailed), ('0501', named)):
+            response = self.api('GET', f'{URL}?{urlencode({"q": query})}')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([item['id'] for item in response.json()['items']], [lead.id])
 
     def test_patch_changes_whitelisted_fields_and_rechecks_the_phone(self):
         lead = self.env['crm.lead'].browse(self.create(self.agent).json()['id'])
