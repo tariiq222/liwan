@@ -1,6 +1,5 @@
-import { CrmImportBatchListSchema, CrmOpportunityListSchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 const insidePath = (route: AppSidebarRoute, path: string) => onPath(route, path) || normalizedPath(route.path).startsWith(`${path}/`)
@@ -35,19 +34,13 @@ export const crmSidebar: AppSidebarMenu = {
     {
       capability: 'crm.leads.read',
       queryKey: ['crm', 'opportunities', 'list', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const result = await api('/api/v1/crm/opportunities', { query: { limit: 1 }, schema: CrmOpportunityListSchema })
-        return { 'crm-opportunities': result.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadOpportunityCounts(api)),
     },
     {
       capability: 'crm.leads.import',
       feature: IMPORT_FEATURE,
       queryKey: ['crm', 'imports', 'batches', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const result = await api('/api/v1/crm/imports', { query: { limit: 1 }, schema: CrmImportBatchListSchema })
-        return { 'crm-imports': result.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadImportCounts(api)),
     },
   ],
 }

@@ -71,8 +71,7 @@ function conversationLinkScope(scope: InboxConversationKpiScope): Record<string,
  * sidebar rows ask the same server route under the same key, so a page with no scope filter and its menu share one
  * cache entry and one request. The caller appends its owner (or whatever else separates one session from another).
  */
-export const inboxConversationCountsKey = (query: Query) =>
-  ['inbox', 'conversations', 'counts', query] as const
+export { inboxConversationCountsKey } from '../modules/inbox/countsKey'
 
 /** Cached conversation counts keyed by the sidebar's row-id convention. */
 type InboxConversationSidebarCounts = Record<'inbox-open' | 'inbox-pending' | 'inbox-unassigned' | 'inbox-mine', number>

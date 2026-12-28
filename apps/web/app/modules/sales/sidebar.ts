@@ -1,6 +1,5 @@
-import { SalesOrderListSchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const insidePath = (route: AppSidebarRoute, path: string) => {
   const current = normalizedPath(route.path)
@@ -28,10 +27,7 @@ export const salesSidebar: AppSidebarMenu = {
     {
       capability: 'sales.read',
       queryKey: ['sales', 'list', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const result = await api('/api/v1/sales/orders', { query: { limit: 1 }, schema: SalesOrderListSchema })
-        return { sales: result.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadSalesCounts(api)),
     },
   ],
 }

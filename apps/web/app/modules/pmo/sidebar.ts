@@ -1,7 +1,5 @@
-import { ProjectDashboardSummarySchema, TaskSummarySchema } from '@liwan/contracts'
-import { PROJECT_ATTENTION_STATUSES } from '../../composables/projectStatus'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 const insidePath = (route: AppSidebarRoute, path: string) => onPath(route, path) || normalizedPath(route.path).startsWith(`${path}/`)
@@ -36,20 +34,13 @@ export const projectsSidebar: AppSidebarMenu = {
     {
       capability: 'pmo.projects.read',
       queryKey: ['projects', 'summary', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const summary = await api('/api/v1/reports/projects/summary', { schema: ProjectDashboardSummarySchema })
-        const attention = summary.status_counts.filter(item => item.status && (PROJECT_ATTENTION_STATUSES as readonly string[]).includes(item.status))
-        return { projects: summary.project_count, 'projects-attention': attention.reduce((sum, item) => sum + item.count, 0) }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadProjectCounts(api)),
     },
     {
       capability: 'pmo.tasks.read',
       queryKey: ['tasks', 'summary', 'sidebar', 'mine'],
       // The open tasks assigned to me: what the row's own list shows by default.
-      async load(api: AppSearchApi) {
-        const summary = await api('/api/v1/tasks/summary', { query: { assignee: 'me' }, schema: TaskSummarySchema })
-        return { tasks: summary.open }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadTaskCounts(api)),
     },
   ],
   recent: { kind: 'project', titleKey: 'nav.recentProjects', icon: 'i-lucide-folder', capability: 'pmo.projects.read', to: id => `/projects/${id}` },

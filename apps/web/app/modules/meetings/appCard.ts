@@ -1,5 +1,3 @@
-import { MeetingFollowupListSchema, MeetingListSchema } from '@liwan/contracts'
-import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import type { AppCard } from '../types'
 import { appSummary } from '../appSummary'
 
@@ -13,11 +11,11 @@ export const meetingsAppCard: AppCard = {
   figures: [
     {
       labelKey: 'launcher.figures.meetings.upcoming', capability: CAPABILITY,
-      ...appSummary(['meetings', 'app-card', 'upcoming'], api => api('/api/v1/meetings', { query: { mine: 1, state: 'confirmed', date_from: localIsoDay(new Date()), limit: 1 }, schema: MeetingListSchema }))(response => response.total),
+      ...appSummary(['meetings', 'app-card', 'upcoming'], api => import('./appCardLoaders').then(module => module.loadUpcomingMeetings(api)))(response => response.total),
     },
     {
       labelKey: 'launcher.figures.meetings.followup', capability: CAPABILITY,
-      ...appSummary(['meetings', 'app-card', 'followup'], api => api('/api/v1/meetings/resolutions', { query: { mine: true, state: 'active', limit: 1 }, schema: MeetingFollowupListSchema }))(response => response.total),
+      ...appSummary(['meetings', 'app-card', 'followup'], api => import('./appCardLoaders').then(module => module.loadMeetingFollowup(api)))(response => response.total),
     },
   ],
 }

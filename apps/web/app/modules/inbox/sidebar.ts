@@ -1,7 +1,6 @@
-import { InboxAudienceListSchema, InboxCampaignListSchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import { inboxConversationCountsKey, inboxConversationCountsQuery, loadInboxConversationCounts } from '../../utils/inboxKpis'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import { inboxConversationCountsKey } from './countsKey'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 const insidePath = (route: AppSidebarRoute, path: string) => onPath(route, path) || normalizedPath(route.path).startsWith(`${path}/`)
@@ -96,20 +95,14 @@ export const inboxSidebar: AppSidebarMenu = {
   counts: [
     {
       capability: 'inbox.conversations.read',
-      queryKey: inboxConversationCountsKey(inboxConversationCountsQuery({})),
-      load: api => loadInboxConversationCounts(api, inboxConversationCountsQuery({})),
+      queryKey: inboxConversationCountsKey({}),
+      load: api => import('../../utils/inboxKpis').then(module => module.loadInboxConversationCounts(api)),
     },
     {
       capability: 'inbox.campaigns.manage',
       feature: 'inbox.campaigns',
       queryKey: ['inbox', 'campaigns', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const [campaigns, audiences] = await Promise.all([
-          api('/api/v1/inbox/campaigns', { query: { limit: 1 }, schema: InboxCampaignListSchema }),
-          api('/api/v1/inbox/audiences', { query: { limit: 1 }, schema: InboxAudienceListSchema }),
-        ])
-        return { 'inbox-campaigns': campaigns.total, 'inbox-audiences': audiences.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadOutreachCounts(api)),
     },
   ],
 }

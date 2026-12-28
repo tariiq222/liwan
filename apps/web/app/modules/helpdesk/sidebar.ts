@@ -1,6 +1,5 @@
-import { HelpdeskSummarySchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 const insidePath = (route: AppSidebarRoute, path: string) => onPath(route, path) || normalizedPath(route.path).startsWith(`${path}/`)
@@ -51,14 +50,7 @@ export const helpdeskSidebar: AppSidebarMenu = {
     {
       capability: 'helpdesk.tickets.read',
       queryKey: ['helpdesk', 'summary', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const summary = await api('/api/v1/helpdesk/summary', { schema: HelpdeskSummarySchema })
-        return {
-          'helpdesk-tickets': summary.open,
-          'helpdesk-unassigned': summary.unassigned,
-          'helpdesk-mine': summary.mine,
-        }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadHelpdeskCounts(api)),
     },
   ],
 }
