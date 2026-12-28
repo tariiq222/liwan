@@ -18,6 +18,7 @@ import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { declareWriter, switchSource } from '../entitlements/source.js'
 import { insertRelease, markApplied } from '../entitlements/store.js'
 import { writeSourceStatus } from '../entitlements/lifecycle.js'
+import { setVendorSuspension } from '../entitlements/operator-status.js'
 import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 
 // Real scratch control PG; physical restore/reconfigure are fake readback receipts.
@@ -129,7 +130,7 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
       await insertRelease(pool, { id, tenantId: f.tenant, source: 'manual', revisionId: randomUUID(), entitlement: { modules: [], features: {}, digest: 'd'.repeat(64), compiler_version: 1 } })
       await markApplied(pool, id)
     } else if (change === 'coverage') await pool.query('UPDATE entitlement_state SET coverage_revision=coverage_revision+1 WHERE control_tenant_id=$1', [f.tenant])
-    else await transaction(pool, client => writeSourceStatus(client, 'manual', f.tenant, { status: 'suspended', reason: 'vendor' }))
+    else expect(await transaction(pool, client => setVendorSuspension(client, f.tenant, true))).toBe(true)
     expect(await transaction(pool, client => revalidateCommercialRestorePublication(client, f.tenant, snapshot))).toBe(false)
   })
 
