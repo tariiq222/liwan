@@ -232,6 +232,8 @@ export interface AppCallChipHostContext {
   me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[] } | null>
   can: (capability: string) => boolean
   currentPath: () => string
+  /** Tells the user that an action they took did not happen. */
+  notifyError: (title: string) => void
 }
 
 /** Live handle returned by the application's call-chip factory so the shell can provide its seam and tear it down. */

@@ -44,20 +44,21 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 // The patch is built against the snapshot the editor opened from: a background refetch of the record must not
 // turn untouched fields into changes that would overwrite another user's correction.
-const snapshot = ref<CrmContactDraft>({
+const snapshot = {
   contact_name: props.record.contact_name,
   phone: props.record.phone,
   email: props.record.email,
-  source_id: props.record.source?.id ?? null,
-})
-const draft = ref<CrmContactDraft>({ ...snapshot.value })
+  source: props.record.source ? { ...props.record.source } : null,
+}
+const draft = ref<CrmContactDraft>({ contact_name: snapshot.contact_name, phone: snapshot.phone, email: snapshot.email, source_id: snapshot.source?.id ?? null })
 const attempted = ref(false)
 const dirty = defineModel<boolean>('dirty', { default: false })
-const patch = computed(() => contactPatch({ contact_name: snapshot.value.contact_name, phone: snapshot.value.phone, email: snapshot.value.email, source: props.record.source?.id === snapshot.value.source_id ? props.record.source : null }, draft.value))
+const patch = computed(() => contactPatch(snapshot, draft.value))
 watch(patch, value => { dirty.value = Object.keys(value).length > 0 }, { immediate: true })
 onBeforeUnmount(() => { dirty.value = false })
 
 const field = computed(() => (props.error as { field?: string } | undefined)?.field)
+const formError = computed(() => props.error && !['contact_name', 'phone', 'email', 'source_id'].includes(field.value ?? '') ? crmErrorMessage(props.error, t) : undefined)
 const serverError = (name: string) => (field.value === name ? crmErrorMessage(props.error, t) : undefined)
 const localErrors = computed(() => (attempted.value ? contactDraftErrors(draft.value) : {}))
 const LOCAL_KEYS = {
@@ -92,6 +93,7 @@ function submit() {
 <template>
   <SharedRecordSection variant="panel" :title="t('crm.opportunities.contact.title')">
     <UForm novalidate :state="{}" class="liwan-form" data-testid="crm-contact-form" @submit="submit">
+      <UAlert v-if="formError" role="alert" color="error" variant="subtle" :title="formError" data-testid="crm-contact-error" />
       <div class="grid gap-4">
         <UFormField :label="t('crm.opportunities.form.contact')" name="contact-edit-name" required :error="nameError">
           <UInput id="contact-edit-name" v-model="draft.contact_name" class="w-full" :maxlength="200" :disabled="locked" data-testid="crm-contact-name" />

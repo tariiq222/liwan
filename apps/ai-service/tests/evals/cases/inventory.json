@@ -1,0 +1,17 @@
+[
+  {
+    "id": "inventory-stock-ar",
+    "prompt": "اعرض الكميات الموجودة في المستودعات.",
+    "locale": "ar",
+    "context": {
+      "page": "inventory"
+    },
+    "persona": [
+      "inventory"
+    ],
+    "expected_agent": "inventory",
+    "accepted_tools": [
+      "inventory.list_stock"
+    ]
+  }
+]

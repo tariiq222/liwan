@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
-import { bankTransferOutcome, formatSubscriptionMoney, invoiceDueOn, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
+import { safeListReturnTo } from '@/composables/useRouteListFilters'
+import { bankTransferOutcome, formatSubscriptionMoney, INVOICES_LIST_PATH, invoiceDueOn, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
 const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, vendorSupport } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('billing.read'))
 const id = computed(() => String(route.params.id ?? ''))
+const backTo = computed(() => safeListReturnTo(INVOICES_LIST_PATH, route.query.returnTo))
 // Another tenant's invoice id answers 404 from the BFF/control plane; SharedPageState shows "not found", never the data.
 const { data, error, pending, refresh } = await useAsyncData(() => `subscription:invoice:${id.value}`, () => api.invoice(id.value), { immediate: allowed.value, watch: [id] })
 const view = computed(() => data.value ? invoiceLinesView(data.value, t, locale.value) : null)
@@ -56,10 +58,10 @@ async function copy(value: string, key: string) {
 definePageMeta({ middleware: 'customer-commercial' })
 </script>
 <template>
-  <SharedRecordPage :title="data?.number ?? t('subscription.invoices.title')" back-to="/subscription/invoices" :back-label="t('subscription.invoices.back')" :loading="allowed && pending" :error="allowed ? error : undefined" @retry="refresh">
+  <SharedRecordPage :title="data?.number ?? t('subscription.invoices.title')" :back-to="backTo" :back-label="t('subscription.invoices.back')" :loading="allowed && pending" :error="allowed ? error : undefined" @retry="refresh">
     <SharedForbiddenState v-if="!allowed" />
     <template v-if="allowed && view" #actions>
-      <UButton color="neutral" variant="outline" icon="i-lucide-file-down" :to="`/subscription/invoices/print/${encodeURIComponent(id)}`" :label="t('subscription.invoices.print.download')" data-testid="invoice-download" />
+      <UButton color="neutral" variant="outline" icon="i-lucide-file-down" :to="{ path: `/subscription/invoices/print/${encodeURIComponent(id)}`, query: { returnTo: backTo } }" :label="t('subscription.invoices.print.download')" data-testid="invoice-download" />
     </template>
     <template v-if="allowed && view">
       <SharedInvoiceLines layout="list" v-bind="view" />

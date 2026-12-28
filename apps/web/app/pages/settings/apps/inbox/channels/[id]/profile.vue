@@ -16,6 +16,8 @@ const id = computed(() => {
 })
 const channelQuery = useInboxChannel(id)
 const channel = channelQuery.data
+const whatsapp = computed(() => channel.value?.kind === 'whatsapp')
+const pageError = computed(() => id.value === null || (channel.value && !whatsapp.value) ? { status: 404 } : channelQuery.error.value)
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
 const pictureConnection = computed(() => isTwilio.value ? (channel.value?.meta_connection?.state === 'connected' ? channel.value.meta_connection : null) : channel.value?.connection)
 const profile = useInboxBusinessProfile(id, computed(() => hydrated.value && channel.value?.kind === 'whatsapp'))
@@ -28,10 +30,10 @@ const backTo = '/settings/apps/inbox#channels'
     :back-to="backTo"
     :back-label="t('inbox.settings.channels.title')"
     :loading="id !== null && channelQuery.isPending.value"
-    :error="id === null ? { status: 404 } : channelQuery.error.value"
+    :error="pageError"
     @retry="hydrated && channelQuery.refetch()"
   >
-    <template v-if="channel && id">
+    <template v-if="channel && id && whatsapp">
       <InboxChannelTabs :channel-id="id" :kind="channel.kind" />
       <SharedLoadingSkeleton v-if="!hydrated || profile.isPending.value" />
       <SharedErrorState v-else-if="profile.error.value" :error="profile.error.value" :title="profile.error.value instanceof Error && profile.error.value.message ? profile.error.value.message : t('inbox.profile.loadError')" data-testid="inbox-profile-error" @retry="profile.refetch()" />

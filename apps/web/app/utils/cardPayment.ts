@@ -8,9 +8,6 @@ import { refusalCode, type KeyStore } from './subscription'
 export const CARD_CONSENT_TEXT_VERSION = '2026-11-14'
 export const CARD_CONSENT_KEY = 'subscription.cardConsent.text'
 
-/** The publishable key the mock control plane serves: the provider's real form refuses it, so the page shows a labelled stand-in. */
-export const STAND_IN_PUBLISHABLE_KEY = 'pk_stand_in'
-
 export const payPath = (orderId: string): string => `/subscription/pay/${encodeURIComponent(orderId)}`
 
 /**

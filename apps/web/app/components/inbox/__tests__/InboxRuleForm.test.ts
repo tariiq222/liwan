@@ -25,12 +25,14 @@ const SAMPLE_FLOW: Pick<InboxFlow, 'id' | 'name' | 'screens'> = {
   }],
 }
 
+type FormChannel = { id: number; name: string; kind?: 'whatsapp' | 'tiktok'; provider?: 'twilio'; has_meta?: boolean }
+
 // The component script is compiled and run against stubbed composables, as the other component tests do.
 function mountForm(
   props: { rule?: InboxRule } = {},
   saveImpl?: () => Promise<unknown>,
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
-  channels: { id: number; name: string; provider?: 'twilio'; has_meta?: boolean }[] = [],
+  channels: FormChannel[] | Vue.Ref<{ items: FormChannel[]; total: number } | undefined> = [],
 ) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -50,7 +52,7 @@ function mountForm(
         return value ? flowsById[value] ?? null : null
       }),
     }),
-    useInboxAutomationChannels: () => list(channels), useInboxDepartments: () => list(), useInboxTags: () => list(), useInboxAgents: () => list(),
+    useInboxAutomationChannels: () => Array.isArray(channels) ? list(channels) : { data: channels }, useInboxDepartments: () => list(), useInboxTags: () => list(), useInboxAgents: () => list(),
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
@@ -59,6 +61,59 @@ function mountForm(
 }
 
 describe('InboxRuleForm', () => {
+  it('validates TikTok rule replies using TikTok card limits and omits WhatsApp-only matches', async () => {
+    const { state, save } = mountForm({}, undefined, {}, [{ id: 8, name: 'TikTok', kind: 'tiktok' }])
+    state.draft.matchKind = 'order'
+    state.draft.channelId = 8
+    expect(state.draft.matchKind).toBe('contains')
+    state.draft.name = 'TikTok reply'
+    state.draft.keywords = ['hello']
+    state.draft.reply.mode = 'interactive'
+    state.draft.reply.interactive.body = 'a'.repeat(41)
+    state.draft.reply.interactive.buttons = ['OK']
+    expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('flow')
+    expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('order')
+    await state.submit()
+    expect(save).not.toHaveBeenCalled()
+    state.draft.reply.interactive.body = 'hello'
+    await state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ channel_id: 8 }) }))
+  })
+
+  it('fits a stored TikTok rule once its channel kind loads, without marking the untouched form changed', () => {
+    const loaded = Vue.ref<{ items: FormChannel[]; total: number }>()
+    const commerce = { type: 'catalog_message' as const, body: 'منتجاتنا', footer: null, thumbnail_product_retailer_id: null }
+    const rule: InboxRule = { ...STORED, channel: { id: 8, name: 'TikTok' }, match_kind: 'order', keywords: [], reply: { commerce } }
+    const { state } = mountForm({ rule }, undefined, {}, loaded)
+    expect(state.draft.matchKind).toBe('order')
+    loaded.value = { items: [{ id: 8, name: 'TikTok', kind: 'tiktok' }], total: 1 }
+    expect(state.matchItems.map((item: { value: string }) => item.value)).toContain(state.draft.matchKind)
+    expect(state.draft.matchKind).toBe('contains')
+    expect(state.draft.reply.mode).toBe('text')
+    expect(state.productReplyDropped).toBe(true)
+    expect(state.dirty).toBe(false)
+    state.draft.reply.body = 'مرحبًا'
+    expect(state.productReplyDropped).toBe(false)
+    expect(state.dirty).toBe(true)
+  })
+
+  it('keeps an edit made before the channel kind loads marked as a change', () => {
+    const loaded = Vue.ref<{ items: FormChannel[]; total: number }>()
+    const rule: InboxRule = { ...STORED, channel: { id: 8, name: 'TikTok' }, match_kind: 'order', keywords: [] }
+    const { state } = mountForm({ rule }, undefined, {}, loaded)
+    state.draft.name = 'اسم جديد'
+    loaded.value = { items: [{ id: 8, name: 'TikTok', kind: 'tiktok' }], total: 1 }
+    expect(state.draft.matchKind).toBe('contains')
+    expect(state.dirty).toBe(true)
+  })
+
+  it('leaves the cart match and product reply of a stored WhatsApp rule alone', () => {
+    const commerce = { type: 'catalog_message' as const, body: 'منتجاتنا', footer: null, thumbnail_product_retailer_id: null }
+    const rule: InboxRule = { ...STORED, channel: { id: 2, name: 'واتساب' }, match_kind: 'order', keywords: [], reply: { commerce } }
+    const { state } = mountForm({ rule }, undefined, {}, [{ id: 2, name: 'واتساب', kind: 'whatsapp' }])
+    expect([state.draft.matchKind, state.draft.reply.mode, state.productReplyDropped, state.dirty]).toEqual(['order', 'commerce', false, false])
+  })
+
   it('sends nothing and shows what is missing until the rule is complete', async () => {
     const { state, save } = mountForm()
     expect(state.nameError).toBeUndefined()

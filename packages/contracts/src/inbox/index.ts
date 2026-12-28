@@ -35,12 +35,16 @@ const InboxChannelRefFields = {
 const completeProviderRef = ({ provider, has_meta }: { provider?: 'twilio'; has_meta?: boolean }) =>
   (provider === 'twilio') === (has_meta !== undefined)
 export const InboxChannelProviderRefSchema = InboxRefSchema.extend(InboxChannelProviderFields).strict().refine(completeProviderRef)
-export const InboxAutomationChannelListSchema = list(InboxChannelProviderRefSchema)
 const validChannelProviderRef = (value: { kind: string; provider?: string; has_meta?: boolean }) => value.provider === 'twilio'
   ? value.kind === 'whatsapp' && value.has_meta !== undefined
   : value.has_meta === undefined
 
 export const InboxChannelStateSchema = z.enum(['draft', 'connected', 'error', 'disabled'])
+export const InboxAutomationChannelSchema = z.object({
+  ...InboxChannelRefFields,
+  state: InboxChannelStateSchema,
+}).strict().refine(validChannelProviderRef)
+export const InboxAutomationChannelListSchema = list(InboxAutomationChannelSchema)
 export const InboxConversationStateSchema = z.enum(['open', 'pending', 'resolved', 'closed'])
 export const InboxPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent'])
 export const InboxDirectionSchema = z.enum(['in', 'out', 'note'])

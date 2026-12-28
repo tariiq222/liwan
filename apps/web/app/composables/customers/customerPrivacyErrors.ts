@@ -8,6 +8,7 @@ export type CustomerPrivacyRefusal =
   | { kind: 'token' }
   | { kind: 'confirmation' }
   | { kind: 'reason' }
+  | { kind: 'received' }
   | { kind: 'conflict' }
   | { kind: 'forbidden' }
   | { kind: 'missing' }
@@ -24,6 +25,7 @@ export function customerPrivacyRefusal(error: unknown): CustomerPrivacyRefusal {
   if (failure?.status === 422 && failure.code === 'invalid_token') return { kind: 'token' }
   if (failure?.status === 422 && failure.field === 'confirmation') return { kind: 'confirmation' }
   if (failure?.status === 422 && failure.field === 'reason') return { kind: 'reason' }
+  if (failure?.status === 422 && failure.field === 'received_on') return { kind: 'received' }
   if (failure?.status === 403) return { kind: 'forbidden' }
   if (failure?.status === 404) return { kind: 'missing' }
   return { kind: 'other' }

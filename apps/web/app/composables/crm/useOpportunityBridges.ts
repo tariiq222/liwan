@@ -9,6 +9,7 @@ import {
   SalesOrderListSchema,
   SalesOrderSchema,
   type CrmOpportunityMeetingCreate,
+  type CrmOpportunity,
   type FollowUpTaskCreate,
 } from '@liwan/contracts'
 import { crmKeys } from './crmKeys'
@@ -36,11 +37,13 @@ export function useOpportunityMeetingAccess() {
   }
 }
 
-export function useOpportunityOrderAccess() {
+export function useOpportunityOrderAccess(record: MaybeRefOrGetter<Pick<CrmOpportunity, 'user'> | undefined>) {
   const { can } = useAccess()
+  const { me } = useMe()
   return {
     read: computed(() => can('crm.leads.read') && can('sales.read')),
-    write: computed(() => can('crm.leads.read') && can('sales.quotations.manage')),
+    write: computed(() => can('crm.leads.read') && can('sales.quotations.manage') && !!me.value && !!toValue(record)
+      && (can('crm.leads.assign') || toValue(record)?.user?.id === me.value?.id)),
   }
 }
 

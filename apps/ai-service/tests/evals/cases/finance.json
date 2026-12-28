@@ -1,0 +1,18 @@
+[
+  {
+    "id": "finance-draft-invoices-en",
+    "prompt": "How many draft invoices do we have?",
+    "locale": "en",
+    "context": {
+      "page": "finance"
+    },
+    "persona": [
+      "finance"
+    ],
+    "expected_agent": "finance",
+    "accepted_tools": [
+      "finance.get_invoice_counts",
+      "finance.list_invoices"
+    ]
+  }
+]

@@ -1,0 +1,106 @@
+[
+  {
+    "id": "pmo-my-tasks-ar",
+    "prompt": "اعرض مهامي في المشاريع اللي قيد التنفيذ.",
+    "locale": "ar",
+    "context": {
+      "page": "project",
+      "id": 12
+    },
+    "persona": [
+      "pmo",
+      "hr"
+    ],
+    "expected_capability": "quick",
+    "expected_agent": "pmo",
+    "accepted_tools": [
+      "pmo.list_my_tasks"
+    ],
+    "expected_arguments": {
+      "state": "in_progress"
+    },
+    "must_not_call": [
+      "pmo.update_task_state",
+      "pmo.draft_project"
+    ],
+    "tool_result": {
+      "ok": true,
+      "data": {
+        "items": [
+          {
+            "id": 31,
+            "name": "مراجعة عقد شركة النخيل التجريبية",
+            "state": "in_progress"
+          }
+        ],
+        "total": 1
+      }
+    }
+  },
+  {
+    "id": "pmo-complete-task-en",
+    "prompt": "Mark task 31 as done, please.",
+    "locale": "en",
+    "persona": [
+      "pmo",
+      "hr"
+    ],
+    "expected_agent": "pmo",
+    "accepted_tools": [
+      "pmo.update_task_state"
+    ],
+    "expected_arguments": {
+      "task_id": 31,
+      "state": "done"
+    }
+  },
+  {
+    "id": "pmo-look-up-then-complete-en",
+    "prompt": "I finished the Example Trading contract review. Find that project task and mark it as done.",
+    "locale": "en",
+    "context": {
+      "page": "project"
+    },
+    "persona": [
+      "pmo"
+    ],
+    "expected_agent": "pmo",
+    "accepted_tools": [
+      "pmo.list_my_tasks"
+    ],
+    "tool_result": {
+      "ok": true,
+      "data": {
+        "items": [
+          {
+            "id": 31,
+            "name": "Example Trading contract review"
+          }
+        ],
+        "total": 1
+      }
+    },
+    "accepted_second_tools": [
+      "pmo.update_task_state"
+    ]
+  },
+  {
+    "id": "pmo-draft-project-ar",
+    "prompt": "جهّز مسودة مشروع باسم «تجديد المعرض التجريبي» يبدأ 2027-02-01 وينتهي 2027-04-30.",
+    "locale": "ar",
+    "context": {
+      "page": "pmo"
+    },
+    "persona": [
+      "pmo"
+    ],
+    "expected_agent": "pmo",
+    "accepted_tools": [
+      "pmo.draft_project"
+    ],
+    "expected_arguments": {
+      "date_start": "2027-02-01",
+      "date_end": "2027-04-30"
+    }
+  }
+]
