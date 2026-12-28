@@ -20,6 +20,8 @@ PAYMOB_INQUIRY = '/api/ecommerce/orders/transaction_inquiry'
 _PAYMOB_LOG_CONTEXT = 'liwan_paymob_log'
 _PAYMOB_INQUIRY_ERROR_CONTEXT = 'liwan_paymob_inquiry_error'
 _PAYMOB_LOG_TOKEN = object()
+_MOYASAR_WEBHOOK_CONTEXT = 'liwan_moyasar_verified_webhook'
+_MOYASAR_WEBHOOK_TOKEN = object()
 
 # The most saved cards one request removes at the gateway; the tenant repeats the request for the rest.
 CARD_REMOVAL_BATCH = 50
@@ -418,7 +420,17 @@ class PaymentProvider(models.Model):
         second marker, because its error text is reduced to the status too; the body a payer sees
         for any other Paymob call stays what stock gives today.
         """
-        self._liwan_payments_require_outward()
+        entitlement = self.env['liwan.entitlement.service']
+        scope = self.env.context.get(_MOYASAR_WEBHOOK_CONTEXT)
+        if (
+            self.code == 'moyasar' and method == 'GET'
+            and isinstance(scope, tuple) and scope == (_MOYASAR_WEBHOOK_TOKEN, self.id, endpoint)
+            and entitlement._liwan_effective_state() in ('payment_suspended', 'expired')
+        ):
+            # Only the authenticated webhook issues this exact invoice-read scope. Demo never receives an exception.
+            entitlement._liwan_require_external_comms()
+        else:
+            self._liwan_payments_require_outward()
         if self.code != 'paymob':
             return super()._send_api_request(method, endpoint, **kwargs)
         markers = {_PAYMOB_LOG_CONTEXT: _PAYMOB_LOG_TOKEN}

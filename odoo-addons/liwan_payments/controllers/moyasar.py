@@ -72,7 +72,7 @@ class MoyasarController(http.Controller):
             _logger.warning('Refused a Moyasar notification for transaction %s: other account mode.', tx.reference)
             raise Forbidden()
         try:
-            reason = tx._liwan_moyasar_fetch_and_settle(payment['id'])
+            reason = tx._liwan_moyasar_process_webhook(payment['id'])
         except FETCH_FAILURES as error:
             _logger.info('Moyasar gave no usable answer for transaction %s (%s)', tx.reference, type(error).__name__)
             raise ServiceUnavailable() from error
