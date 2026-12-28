@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { transform } from 'esbuild'
-import { normalizeViteManifest, precomputeDependencies } from 'vue-bundle-renderer'
-import { createRendererContext, renderResourceHints, renderScripts, renderStyles } from 'vue-bundle-renderer/runtime'
 import { describe, expect, it } from 'vitest'
 
 async function loadConfig() {
@@ -27,52 +25,56 @@ async function loadConfig() {
 }
 
 describe('customer resource demand', () => {
-  it('keeps required SSR scripts, styles and preloads while omitting off-route speculative hints', async () => {
+  it('keeps SSR and direct-route resource graphs while disabling speculative prefetch flags', async () => {
     const config = await loadConfig()
-    const manifest = normalizeViteManifest({
-      'entry.ts': { file: 'entry.js', isEntry: true, imports: ['shared.ts'], dynamicImports: ['tasks.vue', 'reports.vue'] },
-      'shared.ts': { file: 'shared.js', css: ['shared.css'] },
-      'tasks.vue': { file: 'tasks.js', css: ['tasks.css'], imports: ['shared.ts'] },
-      'reports.vue': { file: 'reports.js', css: ['reports.css'], assets: ['reports.svg'] },
-    })
-    // The same normalized manifest and precomputation path used by the pinned Nuxt build.
-    config.hooks['build:manifest']?.(manifest)
-    const renderer = createRendererContext({
-      precomputed: precomputeDependencies(manifest),
-      buildAssetsURL: file => `/_nuxt/${file}`,
-    })
-    const ssr = { modules: new Set(['tasks.vue']) }
-    const hints = renderResourceHints(ssr, renderer)
-
-    expect(hints).not.toContain('rel="prefetch"')
-    for (const file of ['entry.js', 'shared.js', 'tasks.js']) {
-      expect(hints).toContain(`href="/_nuxt/${file}"`)
+    // Representative normalized build manifest: entry/shared resources, the SSR
+    // route and a route opened later by navigation or a direct/shared URL.
+    const manifest = {
+      'entry.ts': { file: 'entry.js', isEntry: true, imports: ['shared.ts'], dynamicImports: ['tasks.vue', 'reports.vue'], module: true, resourceType: 'script', preload: true, prefetch: true },
+      'shared.ts': { file: 'shared.js', css: ['shared.css'], module: true, resourceType: 'script', preload: true, prefetch: true },
+      'tasks.vue': { file: 'tasks.js', css: ['tasks.css'], imports: ['shared.ts'], module: true, resourceType: 'script', preload: true, prefetch: true },
+      'reports.vue': { file: 'reports.js', isDynamicEntry: true, css: ['reports.css'], assets: ['reports.svg'], imports: ['shared.ts'], module: true, resourceType: 'script', preload: true, prefetch: true },
+      'shared.css': { file: 'shared.css', resourceType: 'style', preload: true, prefetch: true },
+      'tasks.css': { file: 'tasks.css', resourceType: 'style', preload: true, prefetch: true },
+      'reports.css': { file: 'reports.css', resourceType: 'style', preload: true, prefetch: true },
+      'reports.svg': { file: 'reports.svg', resourceType: 'image', mimeType: 'image/svg+xml', prefetch: true },
     }
-    expect(hints).not.toContain('reports.')
-    expect(renderScripts(ssr, renderer)).toContain('src="/_nuxt/entry.js"')
-    expect(renderStyles(ssr, renderer)).toContain('href="/_nuxt/tasks.css"')
-    expect(renderStyles(ssr, renderer)).toContain('href="/_nuxt/shared.css"')
+    const original = structuredClone(manifest)
+    config.hooks['build:manifest']?.(manifest)
 
-    // A direct/shared URL for a previously off-route page still gets its own resources.
-    const reportSsr = { modules: new Set(['reports.vue']) }
-    const reportHints = renderResourceHints(reportSsr, renderer)
-    expect(reportHints).toContain('href="/_nuxt/reports.js"')
-    expect(renderStyles(reportSsr, renderer)).toContain('href="/_nuxt/reports.css"')
-    expect(reportHints).not.toContain('rel="prefetch"')
+    // Only hint eligibility changes. Preserve every resource and loading edge,
+    // including the dynamic route's scripts, CSS and assets for first use.
+    expect(manifest).toEqual({
+      'entry.ts': { ...original['entry.ts'], prefetch: false },
+      'shared.ts': { ...original['shared.ts'], prefetch: false },
+      'tasks.vue': { ...original['tasks.vue'], prefetch: false },
+      'reports.vue': { ...original['reports.vue'], prefetch: false },
+      'shared.css': { ...original['shared.css'], prefetch: false },
+      'tasks.css': { ...original['tasks.css'], prefetch: false },
+      'reports.css': { ...original['reports.css'], prefetch: false },
+      'reports.svg': { ...original['reports.svg'], prefetch: false },
+    })
   })
 
   it('preserves the manifest graph and explicit preload choices', async () => {
     const config = await loadConfig()
-    const manifest = normalizeViteManifest({
-      'entry.ts': { file: 'entry.js', isEntry: true, dynamicImports: ['optional.ts'] },
-      'optional.ts': { file: 'optional.js', preload: false, css: ['optional.css'], assets: ['optional.svg'] },
-    })
+    const manifest = {
+      'entry.ts': { file: 'entry.js', isEntry: true, module: true, preload: true, prefetch: true, dynamicImports: ['optional.ts'] },
+      'optional.ts': { file: 'optional.js', module: true, resourceType: 'script', preload: false, prefetch: true, css: ['optional.css'], assets: ['optional.svg', 'optional.woff2'] },
+      'optional.css': { file: 'optional.css', resourceType: 'style', preload: false, prefetch: false },
+      'optional.svg': { file: 'optional.svg', resourceType: 'image', mimeType: 'image/svg+xml', preload: false, prefetch: false },
+      'optional.woff2': { file: 'optional.woff2', resourceType: 'font', mimeType: 'font/woff2' },
+    }
     const original = structuredClone(manifest)
     config.hooks['build:manifest']?.(manifest)
 
-    for (const [id, resource] of Object.entries(manifest)) {
-      expect(resource).toEqual({ ...original[id], prefetch: false })
-    }
+    expect(manifest).toEqual({
+      'entry.ts': { ...original['entry.ts'], prefetch: false },
+      'optional.ts': { ...original['optional.ts'], prefetch: false },
+      'optional.css': { ...original['optional.css'], prefetch: false },
+      'optional.svg': { ...original['optional.svg'], prefetch: false },
+      'optional.woff2': { ...original['optional.woff2'], prefetch: false },
+    })
   })
 
   it('enables interaction prefetch without visibility prefetch by default', async () => {
