@@ -153,6 +153,8 @@ describe('integrations navigation and locales', () => {
     expect(canReachPath({ capabilities: ['integrations.manage'] }, '/settings/integrations/new')).toBe(true)
     expect(canReachPath({ capabilities: ['integrations.read'] }, '/settings/system')).toBe(false)
     expect(canReachPath({ capabilities: ['integrations.read'] }, '/settings/integrations/communications')).toBe(true)
+    expect(canReachPath({ capabilities: ['integrations.log.read'] }, '/settings/integrations/communications')).toBe(true)
+    expect(canReachPath({ capabilities: ['integrations.log.read'] }, '/settings/integrations/communications/senders/new')).toBe(false)
     expect(canReachPath({ capabilities: ['integrations.read'] }, '/settings/integrations/communications/senders/new')).toBe(false)
     expect(canReachPath({ capabilities: ['integrations.manage'] }, '/settings/integrations/communications/senders/new')).toBe(true)
     expect(useNav({ capabilities: [] }).map(item => item.to)).not.toContain('/settings/integrations#connections')

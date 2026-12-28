@@ -68,7 +68,7 @@
     "odoo-addons/liwan_meetings/models/meeting_minute_form.py": {
       "count": 2,
       "kind": "own_design",
-      "reason": "liwan_meetings server-controlled minutes form: `meeting_sudo = self.sudo()` (read at :69, write at :80 `write({'minutes_form_data': form})`) and `meeting.sudo().minutes_form_data` in `_compute_minutes_form`. The blocker is a field-level group rather than an ACL: odoo-addons/liwan_meetings/models/meeting_minute.py:77 `minutes_form_data = fields.Json(..., groups='base.group_system')`. An ACL cannot scope a field, and dropping `groups=` would expose the raw stored JSON to every reader, so the server-mediated form is read and written elevated after the caller's check."
+      "reason": "liwan_meetings server-controlled minutes form: `self.sudo().minutes_form_data` in the helper `_liwan_stored_minutes_form` (:15), the one read behind `_compute_minutes_form`, the topic check and the restore of redacted topic projects, and `self.sudo()...write({'minutes_form_data': form})` in `_liwan_set_minutes_form` (:85). The blocker is a field-level group rather than an ACL: odoo-addons/liwan_meetings/models/meeting_minute.py:78 `minutes_form_data = fields.Json(..., groups='base.group_system')`. An ACL cannot scope a field, and dropping `groups=` would expose the raw stored JSON to every reader, so the server-mediated form is read and written elevated after the caller's check."
     },
     "odoo-addons/liwan_meetings/models/meeting_minute_snapshot.py": {
       "count": 4,

@@ -12,7 +12,7 @@ const props = withDefaults(defineProps<{
   projectId: number
   active?: boolean
   level?: 'sections' | 'governance' | 'planning' | 'finance'
-}>(), { level: 'sections' })
+}>(), { level: 'sections', active: undefined })
 
 const route = useRoute()
 const { t } = useI18n()
@@ -43,7 +43,7 @@ const planningItems = computed(() => planningSections(props.projectId, { active:
   key: `planning-tab-${section.id}`, label: t(section.labelKey), to: withView(projectSectionLocation(to, route.path, route.query), query), active: activePlanningSection(route.path) === section.id, icon: section.icon,
 })))
 
-const financeItems = computed(() => [{key:'finance-tab-overview',label:t('nav.projectFinance'),to:`/projects/${props.projectId}/finance`,active:route.path === `/projects/${props.projectId}/finance`}, ...(projectData.value?.tools.planning.enabled && hasFeature(me.value,'pmo.evm') ? [{key:'finance-tab-evm',label:t('nav.projectEvm'),to:`/projects/${props.projectId}/evm`,active:route.path.includes('/evm')}] : [])])
+const financeItems = computed(() => [{key:'finance-tab-overview',label:t('nav.projectFinance'),to:`/projects/${props.projectId}/finance`,active:route.path === `/projects/${props.projectId}/finance`}, ...(activeProject.value && projectData.value?.tools.planning.enabled && hasFeature(me.value,'pmo.evm') ? [{key:'finance-tab-evm',label:t('nav.projectEvm'),to:`/projects/${props.projectId}/evm`,active:route.path.includes('/evm')}] : [])])
 const sublevel = computed(() => props.level !== 'sections')
 const governance = computed(() => props.level === 'governance')
 </script>
