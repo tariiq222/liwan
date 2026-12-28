@@ -4,7 +4,7 @@ import AnalyticPlanEditor from '@/components/finance/analytic/AnalyticPlanEditor
 import { canWritePlan } from '@/components/finance/analytic/analyticAccess'
 import { useFinanceAnalyticPlan, useFinanceAnalyticPlans } from '@/composables/finance/useFinanceAnalytic'
 
-const DEFAULT_BACK_TO = '/settings/apps/finance?tab=accounting#analytic'
+const DEFAULT_BACK_TO = '/settings/apps/finance?tab=accounts#analytic'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()

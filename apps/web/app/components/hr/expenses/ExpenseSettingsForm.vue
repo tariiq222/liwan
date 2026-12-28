@@ -47,11 +47,11 @@ const { draft, state, save, revert, reload } = useSettingsForm<HrExpenseSettings
   save: (values, latest) => {
     const patch: HrExpenseSettingsPatch = {
       claim_approval: values.claim_approval,
-      claim_threshold: amountValue(values.claim_threshold),
+      claim_threshold: values.claim_approval !== 'off' ? amountValue(values.claim_threshold) : latest.claim_threshold,
       receipt_required: values.receipt_required,
-      receipt_threshold: amountValue(values.receipt_threshold),
+      receipt_threshold: values.receipt_required === 'above_amount' ? amountValue(values.receipt_threshold) : latest.receipt_threshold,
       custody: values.custody,
-      custody_limit_per_employee: amountValue(values.custody_limit_per_employee),
+      custody_limit_per_employee: values.custody === 'on' ? amountValue(values.custody_limit_per_employee) : latest.custody_limit_per_employee,
       revision: latest.revision,
     }
     if (values.claim_approval === 'process') patch.process_id = values.process === NO_PROCESS ? null : Number(values.process)
@@ -76,7 +76,10 @@ const validAmount = (text: string) => !text.trim() || (() => { const parsed = pa
 const amountError = (text: string) => validAmount(text) ? false : t('hrExpenses.settings.amountInvalid')
 const showThreshold = computed(() => draft.value.claim_approval !== 'off')
 const showReceiptThreshold = computed(() => draft.value.receipt_required === 'above_amount')
-const valid = computed(() => validAmount(draft.value.claim_threshold) && validAmount(draft.value.receipt_threshold) && validAmount(draft.value.custody_limit_per_employee))
+const showCustodyLimit = computed(() => draft.value.custody === 'on')
+const valid = computed(() => (!showThreshold.value || validAmount(draft.value.claim_threshold))
+  && (!showReceiptThreshold.value || validAmount(draft.value.receipt_threshold))
+  && (!showCustodyLimit.value || validAmount(draft.value.custody_limit_per_employee)))
 async function submit() {
   if (!hydrated.value || !props.canEdit || !valid.value) return
   await save()
@@ -100,7 +103,7 @@ async function submit() {
       <UFormField :label="t('hrExpenses.settings.custody')" name="expense-custody" :help="t('hrExpenses.settings.custodyHint')">
         <USelect id="expense-custody" v-model="draft.custody" class="w-full" :items="custodyItems" :disabled="locked" data-testid="hr-expense-custody-mode" />
       </UFormField>
-      <SharedMoneyField v-if="draft.custody === 'on'" v-model="draft.custody_limit_per_employee" name="expense-custody-limit" :label="t('hrExpenses.settings.custodyLimit')" :unit="settings.currency" :help="t('hrExpenses.settings.custodyLimitHint')" :error="amountError(draft.custody_limit_per_employee)" :disabled="approvalLocked" />
+      <SharedMoneyField v-if="showCustodyLimit" v-model="draft.custody_limit_per_employee" name="expense-custody-limit" :label="t('hrExpenses.settings.custodyLimit')" :unit="settings.currency" :help="t('hrExpenses.settings.custodyLimitHint')" :error="amountError(draft.custody_limit_per_employee)" :disabled="approvalLocked" />
     </div>
   </SharedSettingsCard>
 </template>
