@@ -1,10 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
 from psycopg2 import IntegrityError
 
 from odoo.exceptions import AccessError
 from odoo.fields import Command
 from odoo.tests import tagged
-from odoo.tools import mute_logger
+from odoo.tools import convert_file, mute_logger
 
 from .common import ROLES, HealthcareBranchFixture
 from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
@@ -102,6 +104,10 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
         self.assertFalse(self.Settings.search([]))
         self.assertEqual(self.tenant_settings.patient_sharing, 'establishment')
 
+    def _as(self, record, user, *companies):
+        """RECORD in an environment of USER whose working company is the first of COMPANIES."""
+        return record.with_user(user).with_context(allowed_company_ids=[company.id for company in companies])
+
     def _row(self, company):
         return self.Settings.search([('company_id', '=', company.id)])
 
@@ -144,6 +150,17 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
         saved = self._saved({'prescription_valid_days': 60})
         self._assert_refused(self._patch({'patient_sharing': 'branch', 'break_glass': False}), 409, 'conflict')
         self.assertEqual(self.api('GET', SETTINGS).json(), saved)
+
+    def test_two_first_saves_at_once_leave_one_row_and_a_conflict(self):
+        """The other save commits between the read of the row and its creation, so the unique constraint answers."""
+        self._sign_in(self.manager)
+        saved = self._saved({'prescription_valid_days': 60})
+        with patch.object(type(self.Settings), '_liwan_current', lambda model: model.browse()), mute_logger('odoo.sql_db'):
+            response = self._patch({'patient_sharing': 'branch', 'prescription_valid_days': 90})
+        self._assert_refused(response, 409, 'conflict')
+        self.assertEqual(self.api('GET', SETTINGS).json(), saved)
+        self.assertEqual(self.tenant_settings.patient_sharing, 'establishment')
+        self.assertEqual(len(self.Settings.search([])), 1)
 
     def test_an_invalid_value_is_a_422_naming_the_field_and_stores_nothing(self):
         self._sign_in(self.manager)
@@ -240,7 +257,7 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
         self.assertEqual(self.api('GET', SETTINGS).json(), parent)
 
     def test_the_record_rule_keeps_another_company_out(self):
-        as_branch = self.Settings.with_user(self.branch_manager).with_context(allowed_company_ids=[self.branch.id])
+        as_branch = self._as(self.Settings, self.branch_manager, self.branch)
         with self.assertRaises(AccessError):
             as_branch.create({'company_id': self.parent.id})
         self._assert_nothing_stored()
@@ -282,3 +299,48 @@ class TestHealthcareSettings(HealthcareBranchFixture, LiwanApiCase):
         self.assertEqual(self.api('GET', SETTINGS).json(), {
             **DEFAULT_BODY, 'values': {**DEFAULTS, 'patient_sharing': 'branch'},
         })
+
+    def test_the_tenant_record_refuses_a_write_from_outside_the_root_company_on_any_path(self):
+        for companies, field in (((self.branch,), 'patient_sharing'), ((self.parent, self.branch), None)):
+            with self.subTest(company=companies[0].name):
+                record = self._as(self.tenant_settings, self.branch_manager, *companies)
+                with self.assertRaises(AccessError) as caught:
+                    record.write({'patient_sharing': 'branch'})
+                self.assertEqual(getattr(caught.exception, 'code', 'forbidden'), 'forbidden')
+                self.assertEqual(getattr(caught.exception, 'field', None), field)
+                self.assertEqual(self.tenant_settings.patient_sharing, 'establishment')
+        self._as(self.tenant_settings, self.manager, self.parent, self.branch).write({'patient_sharing': 'branch'})
+        self.assertEqual(self.tenant_settings.patient_sharing, 'branch')
+
+    def test_loading_the_data_file_creates_the_tenant_record_once_and_keeps_its_value(self):
+        def load(mode):
+            convert_file(self.env, 'liwan_healthcare', 'data/healthcare_settings.xml', {}, mode)
+            return self.env['liwan.healthcare.tenant.settings'].search([])
+
+        self.tenant_settings.patient_sharing = 'branch'
+        self.assertEqual(load('update'), self.tenant_settings)
+        self.assertEqual(self.tenant_settings.patient_sharing, 'branch')
+        self.tenant_settings.unlink()
+        self.assertEqual(load('init').patient_sharing, 'establishment')
+
+    def test_the_acl_of_both_models(self):
+        company_row = self.Settings.create({'company_id': self.parent.id})
+        employee = self._member('hc_acl_employee', self.env.ref('liwan_core.role_employee'))
+        expected = [(user, {self.parent}, set(), set()) for user in (self.admin, employee)]
+        expected += [
+            (self._member(f'{key}_acl', self.env.ref(f'liwan_healthcare.role_{key}')), {self.parent}, {'read'}, {'read'})
+            for key in ROLES if key != 'healthcare_manager'
+        ]
+        self.assertEqual(len(expected), 7)
+        # The tenant record's own guard, not its ACL, refuses the write of a branch-only manager.
+        expected += [
+            (self.manager, {self.parent}, {'read', 'write', 'create'}, {'read', 'write'}),
+            (self.branch_manager, {self.parent, self.branch}, set(), {'read', 'write'}),
+        ]
+        for user, companies, company_operations, tenant_operations in expected:
+            for company in companies:
+                for record, operations in ((company_row, company_operations), (self.tenant_settings, tenant_operations)):
+                    with self.subTest(user=user.login, company=company.name, model=record._name):
+                        seen = self._as(record, user, company)
+                        allowed = {name for name in ('read', 'write', 'create', 'unlink') if seen.has_access(name)}
+                        self.assertEqual(allowed, operations)

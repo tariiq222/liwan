@@ -205,8 +205,9 @@ Unmerged branches and local lanes are not tracked here; check live state with
   officer, application manager), the only built-in holders of those capabilities. It owns two branch-strict scopes, for
   the application and for clinical records. Its AI agent has no tool and declares every capability of the application
   sensitive, so no tool or knowledge source can be registered behind one, and its tenant export hook keeps every
-  `liwan.healthcare.*` model out of the general export. It depends on the shared services `liwan_customers` and
-  `liwan_directory`. Its settings are `liwan.healthcare.settings`, one row per company, and `liwan.healthcare.tenant.settings`,
+  `liwan.healthcare.*` model out of the general export except the two settings models, which are exported as settings
+  datasets. It depends on the shared services `liwan_customers` and `liwan_directory`. Its settings are
+  `liwan.healthcare.settings`, one row per company, and `liwan.healthcare.tenant.settings`,
   the tenant's one record of `patient_sharing`. Its routes read and change the settings (`GET/PATCH /api/v1/healthcare/settings`)
   and the two branch-strict switches (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`);
   it has no clinical model yet, and `/healthcare` in `apps/web` is an empty page.

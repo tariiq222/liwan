@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HealthcareSettingsPatchSchema, HealthcareSettingsSchema } from '../..'
+import { HEALTHCARE_FILE_NUMBER_PREFIX_PATTERN, HealthcareSettingsPatchSchema, HealthcareSettingsSchema } from '../..'
 
 const DEFAULTS = {
   patient_sharing: 'establishment',
@@ -42,6 +42,9 @@ const INVALID: [string, unknown][] = [
   ['file_number_prefix', ''],
   ['file_number_prefix', 'p'],
   ['file_number_prefix', 'ABCDEFGHIJK'],
+  ['file_number_prefix', 'P 1'],
+  ['file_number_prefix', 'م'],
+  ['file_number_prefix', 'É'],
   ['identity_required', true],
   ['record_visibility', 'clinic'],
   ['break_glass', 'yes'],
@@ -72,6 +75,10 @@ describe('healthcare settings contract', () => {
       } else if ('min' in options) {
         expect([field.safeParse(options.min).success, field.safeParse(options.min - 1).success], name).toEqual([true, false])
         expect([field.safeParse(options.max).success, field.safeParse(options.max + 1).success], name).toEqual([true, false])
+      } else {
+        expect(HEALTHCARE_FILE_NUMBER_PREFIX_PATTERN.source, name).toBe(`^${options.pattern}$`)
+        expect([1, options.max_length, options.max_length + 1].map(length => field.safeParse('A'.repeat(length)).success), name)
+          .toEqual([true, true, false])
       }
     }
   })
@@ -92,7 +99,7 @@ describe('healthcare settings contract', () => {
   })
 
   it('accepts a partial patch with its revision and nothing else', () => {
-    for (const values of [DEFAULTS, { patient_sharing: 'branch' }, { unsigned_note_reminder_hours: 0 }, { clinical_retention_years: 50, break_glass: false }]) {
+    for (const values of [DEFAULTS, { patient_sharing: 'branch' }, { unsigned_note_reminder_hours: 0 }, { file_number_prefix: 'CLINIC2026' }, { clinical_retention_years: 50, break_glass: false }]) {
       expect(HealthcareSettingsPatchSchema.parse({ revision: 1, values })).toEqual({ revision: 1, values })
     }
     for (const patch of [{ revision: 0, values: {} }, { values: DEFAULTS }, { revision: -1, values: DEFAULTS }, { revision: 0, break_glass: false }]) {

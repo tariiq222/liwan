@@ -27,8 +27,8 @@ RANGES = {
     'clinical_retention_years': (1, 50),
 }
 BOOLEANS = ('break_glass', 'walk_in_encounters', 'finish_requires_signed_note', 'finish_requires_diagnosis')
-FILE_NUMBER_PREFIX_PATTERN = r'[A-Z0-9]{1,10}'
 FILE_NUMBER_PREFIX_MAX_LENGTH = 10
+FILE_NUMBER_PREFIX_PATTERN = '[A-Z0-9]{1,%d}' % FILE_NUMBER_PREFIX_MAX_LENGTH
 DEFAULTS = {
     'patient_sharing': 'establishment',
     'file_number_prefix': 'P',
@@ -61,7 +61,8 @@ def _range_check(name):
 
 
 class LiwanHealthcareTenantSettings(models.Model):
-    """The healthcare settings that every branch of the tenant shares: one record, installed with the defaults."""
+    """The healthcare settings that every branch of the tenant shares: one record, installed with the defaults and changed
+    only by a settings manager of the root company, whatever path the write takes."""
     _name = 'liwan.healthcare.tenant.settings'
     _description = 'LiwanOS healthcare tenant settings'
     _liwan_scope = 'tenant'
@@ -72,12 +73,23 @@ class LiwanHealthcareTenantSettings(models.Model):
     def _liwan_current(self):
         return self.env.ref('liwan_healthcare.tenant_settings')
 
+    def write(self, vals):
+        # The capability group behind the ACL is the union of every company's grants, and the record has no company a rule
+        # could compare, so the grant is checked here in the working company.
+        if not self.env.is_superuser():
+            self._liwan_require_root_manager(vals)
+        return super().write(vals)
+
     @api.model
-    def _liwan_require_root_company(self, name):
-        """403 ``forbidden`` naming the setting NAME unless the session works in the tenant's root company."""
+    def _liwan_require_root_manager(self, names):
+        """403 ``forbidden`` unless the caller holds the settings capability in the working company and that company is the
+        tenant's root; the second refusal names the first of the settings NAMES."""
+        self.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
         if self.env.company != self.env['liwan.entitlement.service']._liwan_profile().root_company_id:
             code = 'forbidden'
-            raise LiwanAccessRule(code, 'this setting is changed from the root company', field=name, status=403)
+            raise LiwanAccessRule(
+                code, 'this setting is changed from the root company', field=next(iter(names), None), status=403,
+            )
 
 
 class LiwanHealthcareSettings(models.Model):
@@ -112,7 +124,7 @@ class LiwanHealthcareSettings(models.Model):
     _retention_range = _range_check('clinical_retention_years')
     _prefix_format = models.Constraint(
         "CHECK(file_number_prefix ~ '^%s$')" % FILE_NUMBER_PREFIX_PATTERN,
-        'the file number prefix is 1 to 10 of A-Z and 0-9',
+        'the file number prefix is 1 to %d of A-Z and 0-9' % FILE_NUMBER_PREFIX_MAX_LENGTH,
     )
 
     @api.model
@@ -145,8 +157,9 @@ class LiwanHealthcareSettings(models.Model):
         self.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
         Tenant = self.env['liwan.healthcare.tenant.settings']
         tenant_values = {name: values[name] for name in TENANT_SETTINGS if name in values}
-        for name in tenant_values:
-            Tenant._liwan_require_root_company(name)
+        if tenant_values:
+            # Before the revision is compared: a stale read never hides a missing right.
+            Tenant._liwan_require_root_manager(tenant_values)
         row = self._liwan_current()
         if revision != (row.revision if row else 0):
             raise self._liwan_stale()
