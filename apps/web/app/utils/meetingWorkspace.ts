@@ -241,11 +241,12 @@ export function meetingCalendarDays(
     extraDays = Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) - (endsAtMidnight ? 1 : 0)
   }
   const [firstYear = 0, firstMonth = 1, firstDay = 1] = firstIso.split('-').map(Number)
-  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`
+  // Only the shown month's offsets from the first day are walked: a meeting may span years.
+  const offsetOf = (dayOfMonth: number) => Math.round((Date.UTC(year, month, dayOfMonth) - Date.UTC(firstYear, firstMonth - 1, firstDay)) / 86_400_000)
+  const last = Math.min(extraDays, offsetOf(new Date(year, month + 1, 0).getDate()))
   const days: string[] = []
-  for (let offset = 0; offset <= extraDays; offset++) {
-    const day = localIsoDay(new Date(firstYear, firstMonth - 1, firstDay + offset))
-    if (day.startsWith(monthPrefix)) days.push(day)
+  for (let offset = Math.max(0, offsetOf(1)); offset <= last; offset++) {
+    days.push(localIsoDay(new Date(firstYear, firstMonth - 1, firstDay + offset)))
   }
   return days
 }

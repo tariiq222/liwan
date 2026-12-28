@@ -163,4 +163,12 @@ describe('meetingCalendarDays', () => {
     expect(meetingCalendarDays(meeting, 2026, 10)).toEqual(['2026-11-30'])
     expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-01'])
   })
+
+  it('returns only the shown month of a meeting that spans years', () => {
+    const meeting = { meeting_date: '2020-01-01', start_datetime: '2020-01-01T09:00:00Z', end_datetime: '9999-01-01T10:00:00Z' }
+    const days = meetingCalendarDays(meeting, 2026, 11)
+    expect(days).toHaveLength(31)
+    expect([days[0], days.at(-1)]).toEqual(['2026-12-01', '2026-12-31'])
+    expect(meetingCalendarDays(meeting, 2019, 11)).toEqual([])
+  })
 })
