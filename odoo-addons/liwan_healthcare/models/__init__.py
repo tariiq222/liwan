@@ -4,5 +4,8 @@ from . import (
     ai_agent,
     feature_registry,
     healthcare_settings,
+    practitioner,
+    practitioner_grade,
+    specialty,
     tenant_export,
 )
