@@ -4,10 +4,12 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import sys
+import time
 import unittest
 from unittest.mock import patch
 
-from tools.shared_saas_lifecycle import effect_schema as schema, odoo_effect as effect
+from tools.shared_saas_lifecycle import effect_schema as schema, odoo_effect as effect, odoo_backup
 
 ATTEMPT = '11111111-1111-4111-8111-111111111111'
 REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -184,6 +186,205 @@ class FoundingHostTests(unittest.TestCase):
         conflicting['foundingExecution']['grant']['generation'] = 2
         with self.assertRaisesRegex(effect.EffectError, '^founding_execution_conflict$'):
             effect.Runner(conflicting).close_founding()
+
+    def test_ambiguous_external_write_blocks_closure_before_command_start(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        def interrupted(_args, **_kwargs):
+            # An interruption at Popen/start cannot be distinguished from a launched writer.
+            pending = self.root / 'founding-executions' / (DATABASE + '.pending')
+            self.assertTrue(pending.exists())
+            self.assertEqual(json.loads(pending.read_text())['foundingExecution'], request()['foundingExecution'])
+            raise KeyboardInterrupt()
+        runner.apply = lambda: runner.write_command(['external-writer'])
+        with patch.object(effect.subprocess, 'Popen', side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
+            runner.apply_owned()
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+            self.runner(close=True).close_founding()
+        self.assertFalse((self.root / 'founding-executions' / (DATABASE + '.stopped')).exists())
+
+    def test_nonzero_external_writer_does_not_prove_inactive(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        runner.apply = lambda: runner.write_command([sys.executable, '-c', 'raise SystemExit(7)'])
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_command_failed$'):
+            runner.apply_owned()
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+            self.runner(close=True).close_founding()
+
+    def test_failed_client_leaves_delayed_external_writer_fenced(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        release, written = self.root / 'release-writer', self.root / 'delayed-write'
+        # A local stand-in for an exec/server writer: it outlives the failed client and writes only after close.
+        writer = ("from pathlib import Path; import time; "
+                  f"release=Path({str(release)!r}); written=Path({str(written)!r}); "
+                  "deadline=time.monotonic()+2\n"
+                  "while not release.exists() and time.monotonic()<deadline: time.sleep(.01)\n"
+                  "if release.exists(): written.write_text('completed')\n")
+        client = ("import subprocess, sys; "
+                  f"subprocess.Popen([sys.executable, '-c', {writer!r}], "
+                  "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+                  "raise SystemExit(7)")
+        runner.apply = lambda: runner.write_command([sys.executable, '-c', client])
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_command_failed$'):
+            runner.apply_owned()
+        self.assertFalse(written.exists())
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+            self.runner(close=True).close_founding()
+        release.touch()
+        deadline = time.monotonic() + 2
+        while not written.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertTrue(written.exists())
+        self.assertFalse((self.root / 'founding-executions' / (DATABASE + '.stopped')).exists())
+
+    def test_timed_out_external_write_keeps_pending_even_after_client_is_killed(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        runner.apply = lambda: runner.write_command([sys.executable, '-c', 'import time; time.sleep(30)'], timeout=0.02)
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_timeout$'):
+            runner.apply_owned()
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+            self.runner(close=True).close_founding()
+
+    def test_existing_pending_marker_cannot_be_replaced_or_cleared(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        def apply():
+            pending = self.root / 'founding-executions' / (DATABASE + '.pending')
+            pending.write_text('{"unknown":"writer"}')
+            runner.write_command([sys.executable, '-c', 'print("not launched")'])
+        runner.apply = apply
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+            runner.apply_owned()
+        pending = self.root / 'founding-executions' / (DATABASE + '.pending')
+        self.assertEqual(pending.read_text(), '{"unknown":"writer"}')
+
+    def test_pre_fence_gate_cannot_supply_inactivity_evidence(self):
+        runner = self.runner(close=True)
+        identity = runner.gate_identity()
+        identity.pop('writeFenceVersion', None)
+        gate = effect.RuntimeGate(self.root, identity)
+        gate.acquire()
+        gate.release_lock()
+        with self.assertRaisesRegex(effect.EffectError, '^founding_execution_conflict$'):
+            runner.close_founding()
+
+    def test_every_template_write_form_is_fenced_and_read_queries_remain_unfenced(self):
+        cases = [(['exec', '-T', 'db', 'psql'], {'stdin': 'CREATE DATABASE fixture'}, True),
+                 (['exec', '-T', 'odoo', '/opt/venv/bin/python', '-c', 'copy_filestore'], {}, True),
+                 (['run', '--rm', 'odoo', 'shell'], {}, True),
+                 (['exec', '-T', 'db', 'psql', '-At', '-c', 'SELECT count(*)'], {}, False),
+                 (['config', '--format', 'json'], {}, False)]
+        for tail, kwargs, fenced in cases:
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as raw:
+                self.root = Path(raw).resolve()
+                runner = self.runner()
+                runner.permit = lambda stage: None
+                def external(_args, **_kwargs):
+                    self.assertEqual((self.root / 'founding-executions' / (DATABASE + '.pending')).exists(), fenced)
+                    raise effect.EffectError('connection_lost')
+                runner.command = external
+                runner.apply = lambda: runner.template_command(runner.base + tail, **kwargs)
+                with self.assertRaisesRegex(effect.EffectError, '^connection_lost$'):
+                    runner.apply_owned()
+                if fenced:
+                    with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+                        self.runner(close=True).close_founding()
+                else:
+                    self.assertTrue(self.runner(close=True).close_founding()['closed'])
+
+    def test_ai_sql_and_mutating_shell_calls_are_fenced(self):
+        cases = (lambda runner: runner.psql('CREATE SCHEMA fixture'),
+                 lambda runner: runner.run_ai_initialization('tenant', '--initialize-tenant', DATABASE),
+                 lambda runner: runner.shell('env.cr.commit()', 'policy', mutate=True))
+        for call in cases:
+            with self.subTest(call=call), tempfile.TemporaryDirectory() as raw:
+                self.root = Path(raw).resolve()
+                runner = self.runner()
+                runner.permit = lambda stage: None
+                def failed(_args, **_kwargs):
+                    self.assertTrue((self.root / 'founding-executions' / (DATABASE + '.pending')).exists())
+                    raise effect.EffectError('connection_lost')
+                runner.command = failed
+                runner.cancel = lambda: None  # no real Docker action; the persisted fence must carry uncertainty
+                runner.apply = lambda: call(runner)
+                with self.assertRaisesRegex(effect.EffectError, '^connection_lost$'):
+                    runner.apply_owned()
+                with self.assertRaisesRegex(effect.EffectError, '^runtime_requires_intervention$'):
+                    self.runner(close=True).close_founding()
+
+    def test_completed_write_followed_by_safe_error_allows_closure(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        def completed():
+            runner.write_command([sys.executable, '-c', 'print("completed")'])
+            raise effect.EffectError('readback_invalid')
+        runner.apply = completed
+        with self.assertRaisesRegex(effect.EffectError, '^readback_invalid$'):
+            runner.apply_owned()
+        self.assertTrue(self.runner(close=True).close_founding()['closed'])
+
+    def test_read_only_command_error_has_no_write_marker(self):
+        runner = self.runner()
+        runner.permit = lambda stage: None
+        runner.apply = lambda: runner.command([sys.executable, '-c', 'raise SystemExit(7)'])
+        with self.assertRaisesRegex(effect.EffectError, '^runtime_command_failed$'):
+            runner.apply_owned()
+        self.assertTrue(self.runner(close=True).close_founding()['closed'])
+
+    def test_pending_write_is_bound_to_its_destination(self):
+        directory = self.root / 'founding-executions'
+        directory.mkdir()
+        (directory / ('liwan_scratch_' + 'f' * 32 + '.pending')).write_text('{}')
+        self.assertTrue(self.runner(close=True).close_founding()['closed'])
+
+    def restore_runner(self, target):
+        value = request(self.root)
+        del value['founding'], value['job']['foundingSha256'], value['foundingExecution']
+        value['job']['operation'] = 'restore'
+        if target == DATABASE:
+            value['job']['binding']['database'] = value['job']['binding']['filestore'] = 'liwan_scratch_' + 'f' * 32
+        value['authority'] = {'backupId': REQUEST, 'targetDatabase': target}
+        runner = odoo_backup.BackupRunner(value)
+        runner.permit = lambda stage: None
+        runner.assert_no_effect_containers = lambda **kwargs: None
+        return runner
+
+    def test_restore_from_founded_source_to_fresh_destination_is_allowed(self):
+        self.runner().bind_founding()
+        runner = self.restore_runner('liwan_scratch_' + 'f' * 32)
+        writes = []
+        runner.apply = lambda: writes.append('restored')
+        runner.apply_owned()
+        self.assertEqual(writes, ['restored'])
+
+    def test_restore_cannot_write_a_destination_with_an_orphan_pending_marker(self):
+        directory = self.root / 'founding-executions'
+        directory.mkdir()
+        (directory / (DATABASE + '.pending')).write_text('{}')
+        runner = self.restore_runner(DATABASE)
+        writes = []
+        runner.apply = lambda: writes.append('restored')
+        with self.assertRaisesRegex(effect.EffectError, '^founding_execution_conflict$'):
+            runner.apply_owned()
+        self.assertEqual(writes, [])
+
+    def test_restore_cannot_write_an_admitted_or_stopped_destination(self):
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped), tempfile.TemporaryDirectory() as raw:
+                self.root = Path(raw).resolve()
+                if stopped:
+                    self.runner(close=True).close_founding()
+                else:
+                    self.runner().bind_founding()
+                runner = self.restore_runner(DATABASE)
+                writes = []
+                runner.apply = lambda: writes.append('restored')
+                with self.assertRaisesRegex(effect.EffectError, '^founding_execution_conflict$'):
+                    runner.apply_owned()
+                self.assertEqual(writes, [])
 
     def test_stripping_founding_cannot_downgrade_a_stopped_target(self):
         self.runner(close=True).close_founding()

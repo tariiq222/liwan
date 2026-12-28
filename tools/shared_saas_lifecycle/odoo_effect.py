@@ -376,9 +376,17 @@ class Runner:
     def founding_execution(self):
         return self.request.get('foundingExecution')
 
+    def founding_database(self):
+        return self.database
+
     def founding_paths(self):
+        database = self.founding_database()
         directory = no_symlink(self.root / 'founding-executions')
-        return directory, directory / (self.database + '.json'), directory / (self.database + '.stopped')
+        return directory, directory / (database + '.json'), directory / (database + '.stopped')
+
+    def founding_pending_path(self):
+        directory, _, _ = self.founding_paths()
+        return no_symlink(directory / (self.founding_database() + '.pending'))
 
     def ensure_founding_directory(self, directory):
         if not directory.exists():
@@ -404,7 +412,7 @@ class Runner:
             return
         directory, admission, stopped = self.founding_paths()
         if self.founding_execution is None:
-            if admission.exists() or stopped.exists():
+            if admission.exists() or stopped.exists() or self.founding_pending_path().exists():
                 raise EffectError('founding_execution_conflict')
             return
         self.ensure_founding_directory(directory)
@@ -452,6 +460,8 @@ class Runner:
         identity = {'attemptId': self.request['attemptId'], 'fence': self.request['fence'], 'digest': self.request['payloadDigest']}
         if self.founding_execution is not None:
             identity.update(self.founding_identity())
+            # An older gate did not track delegated writers, so it cannot prove safe inactivity.
+            identity['writeFenceVersion'] = 1
         return identity
 
     def close_founding(self):
@@ -460,6 +470,8 @@ class Runner:
         lock = RuntimeLock(self.root)
         lock.acquire()
         try:
+            if self.founding_pending_path().exists():
+                raise EffectError('runtime_requires_intervention')
             self.assert_no_effect_containers()
             gate = RuntimeGate(self.root, self.gate_identity())
             if gate.path.exists():
@@ -487,6 +499,40 @@ class Runner:
             return receipt
         finally:
             lock.release()
+
+    def write_command(self, args, **kwargs):
+        """A successful synchronous command is the only automatic clearance of a delegated write.
+
+        Killing a Compose client cannot prove an exec/server-side writer ended. Persist before command start,
+        including before Popen, and leave uncertainty for manual reconciliation instead of issuing a stopped receipt.
+        """
+        if self.founding_execution is None:
+            return self.command(args, **kwargs)
+        if not getattr(self, '_owns_runtime', False):
+            raise EffectError('runtime_ownership_lost')
+        self.require_founding_live()
+        directory, _, _ = self.founding_paths()
+        pending = self.founding_pending_path()
+        if pending.exists():
+            raise EffectError('runtime_requires_intervention')
+        reserve(pending, self.gate_identity())
+        result = self.command(args, **kwargs)
+        pending.unlink()
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return result
+
+    def template_command(self, args, **kwargs):
+        # The template API has three write forms: SQL on stdin, a filestore exec, and an Odoo run.
+        # Its config/image lookups and psql -c queries only observe state; cleanup kill/rm only stops writers.
+        tail = args[len(self.base):] if args[:len(self.base)] == self.base else []
+        writes = (tail[:1] == ['run'] or (tail[:1] == ['exec']
+                  and (bool(kwargs.get('stdin')) or tail[2:3] == ['odoo'])))
+        run = self.write_command if writes else self.command
+        return run(args, **kwargs)
 
     def command(self, args, *, stdin='', timeout=90, stdout_only=False):
         # Continuously drain into a bounded tail; installation logs cannot grow
@@ -588,7 +634,7 @@ class Runner:
         # Admin statements run in database `postgres` only (c1b rule 1); the AI schema script reconnects to the
         # tenant database itself, pinned to pg_catalog.
         assignments = [argument for name, value in variables for argument in ('-v', name + '=' + value)]
-        self.command(self.base + ['exec', '-T', 'db', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', *assignments], stdin=sql)
+        self.write_command(self.base + ['exec', '-T', 'db', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', *assignments], stdin=sql)
 
     def template_modules(self):
         # Everything Odoo installs for the policy's modules: the closure the release builds its template from
@@ -600,7 +646,7 @@ class Runner:
         # (deploy/release/tenant_template.py), closed to PUBLIC in the script that creates it; the filestore is
         # copied with it. The release builds the template ahead; one that is missing is built here by the same
         # code, so a tenant is never installed any other way. Any failure raises and the job fails.
-        templates = TenantTemplates(self.base, self.command)
+        templates = TenantTemplates(self.base, self.template_command)
         self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-install'
         try:
             name, _built = templates.ensure(self.template_modules(), self.current_container, self.root / 'classifications')
@@ -622,7 +668,7 @@ class Runner:
     def run_ai_initialization(self, step, *arguments):
         self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-ai-' + step
         try:
-            self.command(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
+            self.write_command(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
                 'ai', 'python', '-m', 'liwan_ai_service.store', *arguments], timeout=AI_SETUP_TIMEOUT_SECONDS)
         finally:
             self.current_container = None
@@ -649,7 +695,8 @@ class Runner:
             '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', 'shell', '-c', '/etc/odoo/odoo.conf',
             '-d', self.database, '--no-http']
         try:
-            return self.command(args, stdin=script, timeout=180)
+            run = self.write_command if mutate else self.command
+            return run(args, stdin=script, timeout=180)
         finally:
             self.current_container = None
 
@@ -672,6 +719,7 @@ class Runner:
         self.assert_no_effect_containers()
         gate = RuntimeGate(self.root, self.gate_identity())
         gate.acquire(self.bind_founding)
+        self._owns_runtime = True
         try:
             self.require_founding_live()
             self.apply()
@@ -681,6 +729,7 @@ class Runner:
             gate.complete(release_lock=False)
         finally:
             self.cancel()
+            self._owns_runtime = False
             gate.release_lock()
 
     def apply(self):

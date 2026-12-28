@@ -539,10 +539,11 @@ class FoundingTests(unittest.TestCase):
                 unittest.mock.patch.object(odoo_effect, 'parse_snapshot', lambda *args, **kwargs: {'policy_revision': 1}), \
                 unittest.mock.patch.object(odoo_effect, 'parse_credentials', lambda *args, **kwargs: None):
             if request['action'] == 'apply':
-                runner.apply()
+                runner.apply_owned()
             else:
                 odoo_effect.emit({'result': runner.observe()})
-        return json.loads(out.getvalue().splitlines()[-1])['result'], commands, out.getvalue()
+        results = [event['result'] for line in out.getvalue().splitlines() if 'result' in (event := json.loads(line))]
+        return results[-1], commands, out.getvalue()
 
     def test_skipped_names_reach_the_result_the_completion_file_and_the_observation(self):
         root = self.state_root()

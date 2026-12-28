@@ -20,7 +20,7 @@ try:
 except ImportError:
     odoo_backup = None
 from deploy.backup import disk_space, snapshot, tenant_restore, watch
-from deploy.backup.errors import BackupError
+from deploy.backup.errors import BackupError, StageCeilingError
 
 class BackupBoundaryTests(unittest.TestCase):
     def test_global_gate_is_not_reclaimed_after_interrupted_owner(self):
@@ -523,7 +523,7 @@ class StreamProgressTests(unittest.TestCase):
                 self.assertIn({'progress': True}, self.lines)
 
     def test_a_ceiling_reached_outside_a_stage_is_reported_under_its_own_code(self):
-        self.assertEqual(odoo_effect.classify_error(odoo_backup.StageCeilingError()), 'stage_ceiling')
+        self.assertEqual(odoo_effect.classify_error(StageCeilingError()), 'stage_ceiling')
         with patch.object(watch, 'CEILING_FLOOR_SECONDS', 0.3), self.assertRaisesRegex(odoo_effect.EffectError, '^stage_ceiling$'), \
                 watch.ceiling():
             self.stream('import os,time\nwhile True: os.write(2,b"."); time.sleep(0.05)')
