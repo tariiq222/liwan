@@ -105,7 +105,7 @@ The day is the calendar date in the branch time zone. Issuing runs one statement
 ### "Next" with two agents
 
 `_liwan_call_next` does, in one transaction:
-1. `point.lock_for_update()` when a point calls, so two presses for one point run one after the other.
+1. `point.lock_for_update()` when a point calls. Odoo 19 does not wait for a lock: when another transaction holds it, the call raises `LockError` (`/Users/tariq/code/odoo/odoo/orm/models.py:5587-5595`). A second press on a service point that is busy or being locked is therefore refused at once with HTTP 409 `conflict`; it does not queue behind the first press.
 2. Refuse (409 `conflict`) if the point has a step in `called` or `serving`. A partial unique index on `point_id` covers exactly those two states.
 3. Compute the ordered ids of the waiting steps by section 6, then `browse(ids).try_lock_for_update(limit=1)`. With a limit, the lock query keeps the order of the recordset (`/Users/tariq/code/odoo/odoo/orm/models.py:5609-5627`, through `set_result_ids` in `odoo/tools/query.py:230-253`) and skips rows another transaction holds. It needs no direct SQL. The two-agent test proves it.
 
@@ -156,9 +156,12 @@ Staff routes are `type='json2'`, `auth='user'`, with `api_handler`, explicit met
 | Routes | Auth |
 | --- | --- |
 | `GET/POST /api/v1/queue/tickets`, `GET .../tickets/<id>`, `POST .../tickets/<id>/{recall,postpone,start,finish,no-show,transfer,cancel}` | session |
-| `GET /api/v1/queue/points`, `POST .../points/<id>/{open,close,next}` | session |
+| `GET /api/v1/queue/points` | session, board.read |
+| `POST .../points/<id>/{open,close,next}` | session, tickets.call (`close` also settings.manage) |
 | `GET /api/v1/queue/board` | session |
-| CRUD `/api/v1/queue/{queues,points,priorities,hours}`, `GET/PATCH /api/v1/queue/settings` | session, manage |
+| `GET /api/v1/queue/{queues,priorities,hours}` | session, board.read |
+| `POST` and `PATCH /api/v1/queue/{queues,points,priorities,hours}`, `DELETE /api/v1/queue/hours/<id>` | session, settings.manage |
+| `GET/PATCH /api/v1/queue/settings` | session, settings.manage |
 | `GET /api/v1/queue/devices`, `POST .../devices/pair`, `PATCH`, `DELETE .../devices/<id>` | session, manage |
 | `GET /api/v1/queue/reports` | session, reports |
 | `POST /api/v1/public/queue/pairing`, `.../pairing/status` | public, short code and pairing secret |
