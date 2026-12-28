@@ -55,6 +55,19 @@ def overlap(amounts, others):
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
+    def _liwan_settled_money(self):
+        """The payments and bank lines settled against this document. A linked payment with no journal entry counts while
+        in process or paid: a bounced cheque keeps its link and state, and contributes no money."""
+        self.ensure_one()
+        linked = self.matched_payment_ids.filtered(lambda payment: not payment.move_id and payment.state in ('in_process', 'paid'))
+        payments = self._get_reconciled_payments() | linked
+        return payments, self._get_reconciled_statement_lines()
+
+    def _liwan_has_outbound_money(self):
+        """Whether a real outbound payment or a debit from the bank statement settled any of this document."""
+        payments, statements = self._liwan_settled_money()
+        return bool(payments.filtered(lambda payment: payment.payment_type == 'outbound')) or any(line.amount < 0 for line in statements)
+
     # Set by the payment flow alone. No refund is linked to such a note, and nothing else tells it from a note staff wrote.
     liwan_credits_unpaid = fields.Boolean('Credits What Nobody Paid', readonly=True, copy=False)
 

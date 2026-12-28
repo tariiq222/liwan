@@ -140,7 +140,7 @@ supplies the https address, and the contract allows null until then.
 
 Registered with the integrations service: the event types `subscription.created`, `subscription.updated` and `subscription.ended`
 (owner `liwan_subscriptions`, feature `subscriptions.enabled`) and the key scopes `subscriptions.read`,
-`subscriptions.delivery.write` and `subscriptions.usage.write` (unbound, not browser-safe).
+`subscriptions.delivery.write`, `subscriptions.usage.write` and `subscriptions.founding.execute` (unbound, not browser-safe).
 
 **Exactly one event per revision**, inside the business transaction (`liwan.integration.event._liwan_emit`: a rolled-back change
 leaves no event and no sequence number). A revision rises in two places only, and both emit through `_liwan_emit_revision`:
@@ -573,3 +573,44 @@ caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cyc
 - `customer_portal_url` (the hook answers `None` until the statement portal supplies it).
 - The 300-second bound on `reported_at` is the route's check, not the model's.
 - Adjustment charges and proration for a mid-cycle change.
+
+
+## Durable founding execution authority (local 19.0.1.7.0)
+
+`POST /api/v1/integration/subscriptions/<subscription_id>/founding-execution` requires the dedicated secret-key scope
+`subscriptions.founding.execute`, an unbound key and the company's ordinary machine identity. It never accepts a browser
+session or a caller timestamp. Requests and responses use the exact snake-case binding/grant contract; diagnostic errors
+never contain submitted values. Every response is `Cache-Control: no-store`. The old retry-eligibility endpoint remains a
+read-only diagnostic and grants no execution authority.
+
+The source owns one immutable `liwan.subscription.founding.execution` per subscription, with a source-issued UUID,
+generation 1, typed job/request/attempt/fence, source revision, payload/founding digests and physical resources. Issue replay
+recovers a lost response; changing any binding member conflicts. No expiry, retry or feature closure releases that row or
+issues another generation. Its monotonic path is `issued -> consumed -> publishing -> delivered -> confirmed`, or
+`issued/consumed/publishing/delivered -> closing -> closed`. `abort` is durable closing intent, never stopped proof. `close` needs
+`{host_closed: true, route_disabled: true, receipt_id: <canonical UUID>}` from the authenticated machine, and the receipt is
+immutable. A closed grant cannot activate; only a confirmed grant retains ordinary service lifecycle.
+
+Consume, publication, provisional delivery and confirmation all check the current trusted source time strictly before the original failure
+plus 72 hours and reject terminal intent/refund due. The grant's original deadline never moves. An initially null grant
+deadline does not bypass a failure clock that begins later. Provisional `deliver` validates the bound URL but changes only the execution state: its failure clock, business delivery and financial hold remain. After exact physical and enabled-route readback, `confirm` takes no URL input and derives it from the immutable host. It atomically commits `confirmed`, the source-owned delivery timestamp, workspace URL and business delivery state strictly before cutoff. Exact confirmed replay/status survives lost acknowledgment, later cutoff or later ordinary termination without another revision or effect; other admission actions refuse. Provisional delivery may abort to closing; confirmed cannot. Generic machine reports and direct ORM
+staff writes cannot deliver a managed execution, clear closing intent or beat the deadline. Ordinary unmanaged workflows
+retain their contracts and gain the same direct-write deadline protection.
+
+`_liwan_founding_financial_permission()` returns `{allowed, reason}` separately from refund entitlement; actual refund/end
+callers must hold the subscription lock, or use `_liwan_require_founding_financial_permission()`, before acting. Issued,
+consumed, publishing, provisional delivered and closing rows remain held without a time limit. Refund entitlement and its existing one-time team
+notices continue while held, including prepaid/unsettled money. Settlement reports record their financial facts while
+terminal/cutoff service activation is held. `_liwan_founding_financial_fact()` handles an already-executed refund: retain the
+fact, move outstanding authority to closing and postpone termination until the closure receipt. Existing financial facts
+are never undone to satisfy an interlock.
+
+The binding fields that can contain a customer-derived hostname/resource are machine-only; ordinary subscription readers
+can read authority state for the financial permission check, not the physical binding. No PII is added to logs or diagnostic
+responses, and no elevation or application bridge is introduced. This is source-side exclusion only: physical stopped-marker,
+route exclusion and control-plane reconciliation must also pass their independent checks before local activation acceptance.
+Native regression selectors: `/liwan_subscriptions:TestFoundingExecution` and
+`/liwan_subscriptions:TestFoundingExecutionRoutes`; the wire policy also runs offline with
+`python3 -B odoo-addons/liwan_subscriptions/tests/test_founding_execution_wire.py`.
+
+Issue explicitly supplies issued state, generation 1 and empty closure receipt, as well as every immutable grant fact; persisted `ir.default` or caller context cannot inject confirmed authority. This extends the same unpublished 19.0.1.7.0 schema, with no additional version or old-data rewrite.

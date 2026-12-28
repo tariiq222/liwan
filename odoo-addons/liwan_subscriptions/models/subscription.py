@@ -241,6 +241,18 @@ class LiwanSubscription(models.Model):
 
     def write(self, vals):
         refuse_machine_write(self, vals, MACHINE_FIELDS)
+        # The action gate protects fields, not business authority: direct staff writes and internal transitions must
+        # share the source interlock and cutoff with the integration report.
+        if 'delivery_state' in vals or vals.get('status') == 'ended':
+            self.check_access('write')
+            self._liwan_lock()
+            for subscription in self:
+                if vals.get('status') == 'ended':
+                    subscription._liwan_require_founding_financial_permission()
+                if 'delivery_state' in vals and not (vals.get('status') == 'ended' and vals['delivery_state'] == 'failed'):
+                    refusal = subscription._liwan_delivery_refusal(vals['delivery_state'])
+                    if refusal:
+                        conflict(refusal, 'delivery requires current founding authority before its deadline')
         if 'revision' in vals or 'revised_at' in vals:
             forbidden('the revision is bumped by the system, never written')
         if not gate.is_open(self):

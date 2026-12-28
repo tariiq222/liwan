@@ -73,13 +73,13 @@ class LiwanSubscriptionTimers(models.Model):
         has nothing to bill), ``start_grace``, ``await_invoice`` (the clock waits for the invoice), ``suspend`` or
         ``period_mismatch`` (the paid-until day ends no period: nothing can be billed, the seller is told)."""
         self.ensure_one()
-        if self.status == 'ended':
+        if self.status == 'ended' or self._liwan_founding_service_held():
             return None
         if self.status == 'suspended':
             over = self.suspension_ends_on and today > self.suspension_ends_on
-            return END_SUSPENSION if over and not self._liwan_clock_held(today) else None
+            return END_SUSPENSION if over and not self._liwan_clock_held(today) and self._liwan_founding_financial_permission()['allowed'] else None
         if self.renewal_stopped:
-            return END_UNRENEWED if today > self._liwan_coverage_end() else None
+            return END_UNRENEWED if today > self._liwan_coverage_end() and self._liwan_founding_financial_permission()['allowed'] else None
         if not self._liwan_is_overdue(today):
             return None
         if self._liwan_expected_period(strict=False) is None:

@@ -62,24 +62,13 @@ class SaleOrder(models.Model):
             line: float_round(line.price_subtotal / line.product_uom_qty, precision_rounding=step, rounding_method='DOWN')
             for line in lines
         }
-        while currency.compare_amounts(self._liwan_cycle_total(prices), self.amount_total) > 0:
+        while currency.compare_amounts(self._liwan_total_at_prices(prices), self.amount_total) > 0:
             priced = lines.filtered(lambda line: currency.compare_amounts(prices[line], 0.0) > 0)
             if not priced:
                 break
             lowered = min(priced, key=lambda line: line.product_uom_qty)
             prices[lowered] = currency.round(prices[lowered] - step)
         return prices
-
-    def _liwan_cycle_total(self, prices):
-        """The total of one cycle's invoice at ``prices``, in the ``total_excluded`` mode a subscription invoice uses."""
-        AccountTax = self.env['account.tax']
-        base_lines = [
-            line._prepare_base_line_for_taxes_computation(price_unit=price, discount=0.0, special_mode='total_excluded')
-            for line, price in prices.items()
-        ]
-        AccountTax._add_tax_details_in_base_lines(base_lines, self.company_id)
-        AccountTax._round_base_lines_tax_details(base_lines, self.company_id)
-        return AccountTax._get_tax_totals_summary(base_lines, self.currency_id, self.company_id)['total_amount_currency']
 
     def _liwan_env_of(self, user):
         """The environment of ``user`` working in the company of this order alone, with no elevation left on."""

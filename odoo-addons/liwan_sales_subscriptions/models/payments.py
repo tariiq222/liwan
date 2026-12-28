@@ -26,6 +26,8 @@ class LiwanPaymentsService(models.AbstractModel):
         """Then drop the refund mark of the subscription of ``orders`` when nothing is left to give back; not while a refund of
         them still waits. It is locked first, so an hourly run never marks a refund as due while it is finished."""
         subscriptions = orders.liwan_subscription_id._liwan_lock()
+        for subscription in subscriptions:
+            subscription._liwan_payment_given_back(refunded=True)
         super()._liwan_finish_one_refund(orders, refund)
         if orders.transaction_ids._liwan_done_refunds().filtered('liwan_invoice_cause'):
             return

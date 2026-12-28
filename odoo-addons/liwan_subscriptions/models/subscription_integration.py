@@ -11,8 +11,8 @@ revision (a False would make the caller restamp and send it again for ever); a u
 is not part of the snapshot and describes real consumption up to the teardown.
 
 The refund clock (owner rule: a paid deal whose setup breaks is kept 72 hours with the team alerted, then refunded):
-``delivery_failed_at`` is set by a ``failed`` report when no clock runs, and ``delivered`` stops it only before its
-72-hour deadline and before a refund mark exists: a ``pending`` retry keeps the original start, and so does ending the
+``delivery_failed_at`` is set by a ``failed`` report or source-owned founding abort when no clock runs, and ``delivered``
+stops it only before its 72-hour deadline and before a refund mark exists: a ``pending`` retry keeps the original start, and so does ending the
 subscription (an ended one with nothing to refund stops after the team heard so). Once 72 hours have passed the hourly timer
 marks ``refund_due_at`` (once) when a charge settled ``paid`` is not refunded or prepaid money is held; a refund that leaves
 nothing clears the mark, and the clock of an ended subscription. Money that arrives after the end is due at once; it stops the
@@ -95,17 +95,16 @@ class LiwanSubscriptionIntegration(models.Model):
         reported = stamp(reported_at)
         self._liwan_lock()
         if self.status == 'ended':
+            execution = self._liwan_founding_execution_record()
+            if execution and execution.state != 'confirmed':
+                return {'applied': False, 'reason': 'founding_execution_required'}
             return {'applied': True, 'revision': self.revision}
         if self.delivery_reported_at and reported <= self.delivery_reported_at:
             return {'applied': False}
-        if state == 'delivered' and (
-            self.refund_due_at or (
-                self.delivery_failed_at
-                and self._liwan_now() >= self.delivery_failed_at + timedelta(hours=DELIVERY_REFUND_HOURS)
-            )
-        ):
+        refusal = self._liwan_delivery_refusal(state)
+        if refusal:
             self._liwan_wake_timers()
-            return {'applied': False, 'reason': 'delivery_deadline_reached'}
+            return {'applied': False, 'reason': refusal}
         values = {'delivery_state': state, 'delivery_reason': reason or False, 'delivery_reported_at': reported}
         if workspace_url:
             values['workspace_url'] = workspace_url
@@ -113,6 +112,35 @@ class LiwanSubscriptionIntegration(models.Model):
         self._liwan_write(values)
         self._liwan_log_delivery(before, reason)
         return {'applied': True, 'revision': self.revision}
+
+    def _liwan_accept_founding_delivery(self, workspace_url):
+        """A source-authorized completion under its lock. Caller timestamps cannot make this completion stale."""
+        self.ensure_one()
+        before = self.delivery_state
+        now = self._liwan_now()
+        self._liwan_write({
+            'delivery_state': 'delivered', 'delivery_reason': False,
+            'delivery_reported_at': max(self.delivery_reported_at or now, now), 'workspace_url': workspace_url,
+        })
+        self._liwan_log_delivery(before)
+
+    def _liwan_abort_founding_delivery(self):
+        """Before closing authority, record the source-owned failure while preserving an earlier episode's clock.
+
+        Closing authority excludes generic reports, including a delayed first failure. Abort must therefore start the
+        failure clock itself, in the same savepoint as the transition, rather than waiting for that report.
+        """
+        self.ensure_one()
+        if self.delivery_state == 'failed' and self.delivery_failed_at:
+            return
+        before = self.delivery_state
+        now = self._liwan_now()
+        reason = 'founding_execution_aborted'
+        self._liwan_write({
+            'delivery_state': 'failed', 'delivery_reason': reason,
+            'delivery_reported_at': max(self.delivery_reported_at or now, now),
+        })
+        self._liwan_log_delivery(before, reason)
 
     def _liwan_follow_delivery_clock(self):
         """After a write of ``delivery_state``: start the clock of a subscription that is ``failed`` with none running, and

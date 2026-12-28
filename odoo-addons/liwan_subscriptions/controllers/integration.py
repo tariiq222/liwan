@@ -33,6 +33,7 @@ FEATURE = 'subscriptions.enabled'
 SCOPE_READ = 'subscriptions.read'
 SCOPE_DELIVERY = 'subscriptions.delivery.write'
 SCOPE_USAGE = 'subscriptions.usage.write'
+SCOPE_FOUNDING = 'subscriptions.founding.execute'
 
 # The limit of the zod schemas (``SUBSCRIPTION_LIMITS``): keep them equal.
 REASON_MAX = 500
@@ -127,6 +128,16 @@ def _subscription(subscription_id):
 
 
 class SubscriptionsIntegrationController(http.Controller):
+
+    @integration_route(f'{ITEM}/founding-execution', scope=SCOPE_FOUNDING, methods=['POST'])
+    @requires_feature(FEATURE, operation='write')
+    def write_founding_execution(self, subscription_id, **payload):
+        refuse_bound_key()
+        try:
+            answer = _subscription(subscription_id)._liwan_founding_execution(payload)
+        except ValueError as error:
+            raise ApiError(422, 'invalid', 'invalid founding execution request') from error
+        return request.make_json_response(answer, headers=[('Cache-Control', 'no-store')])
 
     @integration_route(f'{ITEM}/founding-retry-eligibility', scope=SCOPE_READ, methods=['GET'])
     @requires_feature(FEATURE, operation='read')

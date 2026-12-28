@@ -57,16 +57,20 @@ class SaleOrder(models.Model):
         return result
 
     @api.depends(
-        'liwan_subscription_id.ended_refund_due', 'transaction_ids.payment_id.move_id.line_ids.amount_residual',
+        'liwan_subscription_id.ended_refund_due', 'liwan_subscription_id.refund_due_at',
+        'transaction_ids.payment_id.move_id.line_ids.amount_residual',
         'transaction_ids.payment_id.move_id.line_ids.parent_state',
     )
     def _compute_liwan_refund_due_amount(self):
-        """The money of an order belongs to the subscription it opened: nothing of it goes back before that one ended owing a
-        refund or the order was cancelled, and then only what is still open of it in the books."""
+        """Recognize the open money due back after end/cancellation, or held founding failure. This amount permits recording
+        an already-executed refund; source permission independently holds any new payout until execution is proved stopped."""
         super()._compute_liwan_refund_due_amount()
         for order in self.filtered('liwan_subscription_id'):
             left = -sum(order._liwan_own_payments(('done',)).payment_id._liwan_open_receivables().mapped('amount_residual'))
-            due = order.state == 'cancel' or order.liwan_subscription_id.ended_refund_due
+            subscription = order.liwan_subscription_id
+            execution = subscription._liwan_founding_execution_record()
+            held_due = subscription.refund_due and execution and execution.state != 'confirmed'
+            due = order.state == 'cancel' or subscription.ended_refund_due or held_due
             order.liwan_refund_due_amount = min(order._liwan_net_received(), left) if due else 0.0
 
     def _liwan_attention(self, summary):

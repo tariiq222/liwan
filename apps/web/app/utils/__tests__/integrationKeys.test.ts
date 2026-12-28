@@ -5,6 +5,7 @@ import { chosenBindingModel, createBodyFor, integrationKeyPrefixLabel, integrati
 const options: IntegrationKeyScopeOption[] = [
   { key: 'crm.leads.create', browser_safe: true, binding_model: 'crm.lead.intake', needs_customer: false },
   { key: 'helpdesk.tickets.create', browser_safe: false, binding_model: 'helpdesk.intake', needs_customer: true },
+  { key: 'subscriptions.founding.execute', browser_safe: false, binding_model: null, needs_customer: false },
   { key: 'subscriptions.read', browser_safe: false, binding_model: null, needs_customer: false },
 ]
 const draft = (patch: Partial<IntegrationKeyDraft> = {}): IntegrationKeyDraft => ({ name: 'موقع الشركة', kind: 'secret', scopes: ['subscriptions.read'], boundRecordId: null, customerId: null, rateLimit: '60', originsText: '', ...patch })
@@ -12,6 +13,12 @@ const draft = (patch: Partial<IntegrationKeyDraft> = {}): IntegrationKeyDraft =>
 describe('createBodyFor', () => {
   it('builds a secret key body with no origins and no binding', () => {
     expect(createBodyFor(draft(), options)).toEqual({ body: expect.objectContaining({ kind: 'secret', bound_record: null, customer_id: null, allowed_origins: null, rate_limit_per_minute: 60 }) })
+  })
+
+  it('creates a founding execution secret key and rejects it on a publishable draft', () => {
+    expect(createBodyFor(draft({ scopes: ['subscriptions.founding.execute'] }), options)).toEqual({ body: expect.objectContaining({ kind: 'secret', scopes: ['subscriptions.founding.execute'] }) })
+    expect(createBodyFor(draft({ kind: 'publishable', scopes: ['crm.leads.create', 'subscriptions.founding.execute'], boundRecordId: 4, originsText: 'https://shop.example.com' }), options)).toEqual({ errors: { scopes: 'scopeNotBrowserSafe' } })
+    expect(scopesForKind(options, 'secret').map(option => option.key)).toContain('subscriptions.founding.execute')
   })
 
   it('needs origins and a bound record for a publishable key', () => {

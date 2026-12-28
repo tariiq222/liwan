@@ -263,5 +263,5 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         for name in self.TYPES:
             self.assertEqual((types[name]['owner'], types[name]['feature']), ('liwan_subscriptions', 'subscriptions.enabled'))
         scopes = registry._liwan_key_scope_map()
-        for name in ('subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write'):
+        for name in ('subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write', 'subscriptions.founding.execute'):
             self.assertEqual((scopes[name]['owner'], scopes[name]['binding_model'], scopes[name]['browser_safe']), ('liwan_subscriptions', None, False))

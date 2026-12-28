@@ -92,7 +92,7 @@ class LiwanSubscriptionBilling(models.Model):
         ``period_mismatch`` when the paid-until day does not end a period. A pure read."""
         self.ensure_one()
         today = today or self._liwan_today(self.company_id)
-        if self.status == 'ended' or self.renewal_stopped:
+        if self.status == 'ended' or self.renewal_stopped or self._liwan_founding_service_held():
             return None
         open_charge = self._liwan_unsettled_charge()
         if open_charge.invoice_id:
@@ -151,6 +151,9 @@ class LiwanSubscriptionBilling(models.Model):
         failed delivery marked it due while something paid is not refunded (``delivery_failed``); otherwise, after the first
         billing day, it may not."""
         self.ensure_one()
+        permission = self._liwan_founding_financial_permission()
+        if not permission['allowed']:
+            return permission
         paid_on_ended = self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on)
         if self.status == 'ended' and (paid_on_ended or (self._liwan_late_payment() and self._liwan_holds_unearned_money())):
             return {'allowed': True, 'reason': 'payment_on_ended'}
@@ -215,6 +218,13 @@ class LiwanSubscriptionBilling(models.Model):
         is stamped and announced, and nothing moves. Answers ``applied`` or ``mismatch``."""
         self.ensure_one()
         today = today or self._liwan_today(self.company_id)
+        if self._liwan_founding_service_held():
+            # Financial facts are never rejected because service is fenced. No activation or coverage is awarded.
+            self._liwan_stamp_charge(charge, settlement)
+            self._liwan_log('payment' if settlement == 'paid' else 'manual_cover', trigger, reason, charge=charge)
+            self._liwan_log('alert', 'system', detail='payment recorded while founding service is held', charge=charge)
+            self._liwan_settle_delivery_clock()
+            return APPLIED
         expected = self._liwan_expected_period(strict=False)
         if expected != (charge.period_start, charge.period_end):
             self._liwan_stamp_charge(charge, settlement)
@@ -400,7 +410,7 @@ class LiwanSubscriptionBilling(models.Model):
         if subscription.status != 'ended':
             if charge.sequence != latest:
                 subscription._liwan_notify('refund_old_period', today, step=charge.id)
-            else:
+            elif subscription._liwan_founding_financial_fact():
                 subscription._liwan_transition('ended', 'system', 'refund', charge=charge)
         subscription._liwan_clear_refund_mark()
         return APPLIED
@@ -418,11 +428,14 @@ class LiwanSubscriptionBilling(models.Model):
         elif self._liwan_late_payment() and not self._liwan_holds_settled_money():
             self._liwan_write({'delivery_failed_at': False})
 
-    def _liwan_payment_given_back(self):
+    def _liwan_payment_given_back(self, *, refunded=False):
         """Money no charge counts was refunded or settled a served period, under the lock of the caller: a refund mark with nothing left goes. Without a
         mark nothing changes: clearing would also stop the clock of an ended subscription, and its 72 hours would never end
-        with the notice that nothing is left to refund."""
+        with the notice that nothing is left to refund. ``refunded`` is a trusted report of actual returned money and seals
+        unresolved founding authority even when only part was returned and no refund mark exists yet."""
         self.ensure_one()
+        if refunded:
+            self._liwan_founding_financial_fact()
         if self.refund_due_at:
             self._liwan_clear_refund_mark()
 

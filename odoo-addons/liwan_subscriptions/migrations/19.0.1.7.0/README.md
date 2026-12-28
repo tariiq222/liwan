@@ -1,0 +1,1 @@
+Adds the typed durable founding execution model, its machine scope, ACLs and company rule. No existing data is rewritten: prior subscriptions have no execution authority and retain their original failure clocks. The separately owned 19.0.1.6.0 prerequisite must be applied before this locally approved 19.0.1.7.0 schema.

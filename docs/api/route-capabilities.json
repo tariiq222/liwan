@@ -16815,6 +16815,18 @@
       "handler": "create_ticket",
       "no_capability_reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404."
     },
+    "POST /api/v1/integration/subscriptions/{subscription_id}/founding-execution": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_founding_execution",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): the unbound subscriptions.founding.execute scope, company rules, dedicated machine ACLs and subscriptions.enabled guard one durable activation or verified closure. No session capability or sudo is accepted. Authentication and record access refusals share one 404."
+    },
     "POST /api/v1/integrations/connections": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
