@@ -1,12 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.exceptions import AccessError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanQueueCase
+from .fake_consumer import FakeConsumer
 
 CONFIG_MODELS = (
     'liwan.queue.settings', 'liwan.queue.queue', 'liwan.queue.point', 'liwan.queue.priority', 'liwan.queue.hours',
 )
+TICKET_MODELS = ('liwan.queue.ticket', 'liwan.queue.ticket.step', 'liwan.queue.ticket.link')
+KIND = 'test.kind'
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -68,3 +71,62 @@ class TestQueueOrmAccess(LiwanQueueCase):
             self.assertNotIn(as_manager, as_manager.search([]), other._name)
             with self.assertRaises(AccessError, msg=other._name), self.cr.savepoint():
                 as_manager.read(['company_id'])
+
+    def _capability_user(self, capability):
+        """A user of a custom role that holds CAPABILITY alone."""
+        return new_test_user(
+            self.env, login=f'only_{capability}', groups=f'liwan_core.group_employee,liwan_queue.group_cap_queue_{capability}',
+        )
+
+    def _ticket_records(self, company, queue):
+        """A linked ticket of COMPANY for QUEUE as ``{model: record}``, its counter included."""
+        FakeConsumer(self, KIND)
+        ticket_id = self.env['liwan.queue.service'].with_company(company)._liwan_ensure_ticket(
+            queue, [(KIND, str(queue.id))], 'booked',
+        ).id
+        ticket = self.env['liwan.queue.ticket'].browse(ticket_id)
+        counter = self.env['liwan.queue.counter'].search([('queue_id', '=', queue.id)])
+        return {record._name: record for record in (ticket, ticket.step_ids, ticket.link_ids, counter)}
+
+    def test_each_capability_reads_the_tickets_of_its_company(self):
+        records = self._ticket_records(self.env.company, self.queue_a)
+        # settings.manage alone reads them too: refusing to archive a service with open tickets needs it.
+        for capability in ('board_read', 'reports_read', 'settings_manage'):
+            user = self._capability_user(capability)
+            for model in TICKET_MODELS:
+                self.assertEqual(self.env[model].with_user(user).search([]), records[model], f'{capability} {model}')
+        for model in TICKET_MODELS:
+            with self.assertRaises(AccessError, msg=model):
+                self.env[model].with_user(self.outsider).search([])
+
+    def test_only_issue_and_call_change_tickets_inside_the_service(self):
+        ticket = self._ticket_records(self.env.company, self.queue_a)['liwan.queue.ticket']
+        service = self.env['liwan.queue.service']
+        for capability in ('board_read', 'reports_read', 'settings_manage'):
+            own = ticket.with_user(self._capability_user(capability))
+            for record, values in ((own, {'state': 'closed'}), (own.step_ids, {'sent_back': True}), (own.link_ids, {'ref': '0'})):
+                with self.assertRaises(AccessError, msg=f'{capability} {record._name}'), service._liwan_writing():
+                    record.write(values)
+        for capability in ('tickets_issue', 'tickets_call'):
+            own = ticket.with_user(self._capability_user(capability))
+            with service._liwan_writing():
+                own.step_ids.write({'sent_back': True})
+            with self.assertRaises(AccessError, msg=capability), service._liwan_writing():
+                own.unlink()
+
+    def test_the_counter_is_read_by_settings_manage_alone_and_written_by_nobody(self):
+        counter = self._ticket_records(self.env.company, self.queue_a)['liwan.queue.counter']
+        with self.assertRaises(AccessError):
+            counter.with_user(self.agent).read(['last'])
+        as_manager = counter.with_user(self._capability_user('settings_manage'))
+        self.assertEqual(as_manager.last, 1)
+        with self.assertRaises(AccessError):
+            as_manager.write({'last': 5})
+
+    def test_tickets_of_another_company_are_invisible(self):
+        for model, record in self._ticket_records(self.other_company, self.other_queue).items():
+            self.assertEqual(len(record), 1, model)
+            as_manager = record.with_user(self.manager)
+            self.assertNotIn(as_manager, as_manager.search([]), model)
+            with self.assertRaises(AccessError, msg=model):
+                as_manager.read(['create_date'])

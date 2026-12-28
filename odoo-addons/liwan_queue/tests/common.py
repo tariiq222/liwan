@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from freezegun import freeze_time
+
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
@@ -38,3 +40,11 @@ class LiwanQueueCase(LiwanApiCase):
             'company_id': cls.env.company.id,
         }])
         return user
+
+    def issue(self, queue=None, **kwargs):
+        """A ticket of QUEUE (service A by default), from reception unless KWARGS say otherwise."""
+        return self.env['liwan.queue.service']._liwan_issue(queue or self.queue_a, **{'source': 'reception', **kwargs})
+
+    def at(self, moment):
+        """A block in which the clock stands at MOMENT (UTC)."""
+        return freeze_time(moment)
