@@ -1,15 +1,15 @@
 type Route = { matched: readonly { meta: Record<string, unknown> }[] }
-type Options<R extends Route> = {
+type Options<R extends Route, Language extends string> = {
   currentRoute: () => R
   currentLocale: () => string
   ensure: (route: R, locale: string) => Promise<void>
-  setLocale: (locale: string) => Promise<void>
+  setLocale: (locale: Language) => Promise<void>
 }
 
 /** One mounted Nuxt app owns this state. The finite page/locale table deduplicates
  * imports; revision notifications wake barriers when a route is retired, without
  * polling or waiting for an abandoned network request. */
-export function createLocaleTransitions<R extends Route>(options: Options<R>) {
+export function createLocaleTransitions<R extends Route, Language extends string = string>(options: Options<R, Language>) {
   const targets = new Set<R>()
   const internalLocales = new Set<string>()
   const work = new Map<string, Promise<void>>()
@@ -64,7 +64,7 @@ export function createLocaleTransitions<R extends Route>(options: Options<R>) {
     invalidate()
     await cover(locale)
   }
-  function setLocale(locale: string) {
+  function setLocale(locale: Language) {
     const request = queue.then(async () => {
       switching = locale
       invalidate()

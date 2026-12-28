@@ -23,7 +23,7 @@ describe('request scoped route locale loader', () => {
   })
 
   it('keeps concurrent SSR installations separate even with shared import functions', async () => {
-    const pending = deferred<{ default: object }>()
+    const pending = deferred<{ default: Record<string, unknown> }>()
     const load = vi.fn(() => pending.promise)
     const merges = [vi.fn(), vi.fn()]
     const options = { pages: { 'pages/tasks.vue': ['tasks'] }, loaders: { 'ar/tasks': load }, fallback: () => false as const }
@@ -37,7 +37,7 @@ describe('request scoped route locale loader', () => {
   })
 
   it('awaits navigation and language changes and deduplicates overlapping loads', async () => {
-    const pending = deferred<{ default: object }>()
+    const pending = deferred<{ default: Record<string, unknown> }>()
     const load = vi.fn(() => pending.promise)
     const merge = vi.fn()
     const loader = createRouteLocaleLoader({ pages: { 'pages/hr/[id].vue': ['hr'] }, loaders: { 'en/hr': load }, merge, fallback: () => false })
