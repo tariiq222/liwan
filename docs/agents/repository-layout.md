@@ -209,6 +209,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `liwan_customers` and `liwan_directory`. Its only routes read and change the two branch-strict switches
   (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`); it has no clinical model
   yet, and `/healthcare` in `apps/web` is an empty page.
+- `odoo-addons/liwan_queue` (application, rank 4) owns walk-in queues: `queue.enabled` with the sub-features
+  `queue.kiosk`, `queue.display` and `queue.mobile`, the five `queue.*` capabilities with their groups and dependencies,
+  and the built-in roles `queue_agent` and `queue_manager`. It depends on the foundation `liwan_api` and the shared
+  service `liwan_notify`, and on no application. Its AI agent has no tool; it has no model or route yet, and `/queue`
+  in `apps/web` is an empty page. Design: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,

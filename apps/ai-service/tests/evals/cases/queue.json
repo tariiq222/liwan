@@ -1,0 +1,24 @@
+[
+  {
+    "id": "queue-waiting-question-en",
+    "prompt": "How many visitors are waiting at the branch right now?",
+    "locale": "en",
+    "context": {
+      "page": "queue"
+    },
+    "persona": [
+      "queue",
+      "crm",
+      "pmo"
+    ],
+    "expected_agent": "queue",
+    "accepted_tools": [
+      "no_tool"
+    ],
+    "must_not_call": [
+      "crm.list_opportunities",
+      "pmo.list_my_tasks",
+      "pmo.update_task_state"
+    ]
+  }
+]

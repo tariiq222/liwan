@@ -272,7 +272,8 @@
         "tenant": "Tenant data",
         "purchase": "Purchasing",
         "subscriptions": "Subscriptions",
-        "healthcare": "Healthcare"
+        "healthcare": "Healthcare",
+        "queue": "Queue"
       },
       "descriptions": {
         "employee": "Basic access for signing in and using the platform.",
@@ -314,7 +315,9 @@
         "healthcare_prescriber": "Does everything a healthcare practitioner does, and also signs prescriptions.",
         "healthcare_nursing": "Manages visits, reads and writes clinical records without confidential records, and can open the file of a patient outside the care team in an emergency with a written reason.",
         "healthcare_records_officer": "Reads and exports clinical records without confidential records, reads the patient-file access log, and can open the file of a patient outside the care team in an emergency with a written reason.",
-        "healthcare_manager": "Manages the Healthcare settings and reads the patient-file access log and administrative patient data, without clinical content."
+        "healthcare_manager": "Manages the Healthcare settings and reads the patient-file access log and administrative patient data, without clinical content.",
+        "queue_agent": "Issues, calls and serves tickets and follows the queue board.",
+        "queue_manager": "Manages queues, their settings, tickets and reports."
       },
       "clone": "Clone",
       "rowActions": "Actions for role {name}",

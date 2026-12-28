@@ -334,7 +334,8 @@
         "telephony": "Telephony",
         "inventory": "Inventory",
         "subscriptions": "Subscriptions",
-        "healthcare": "Healthcare"
+        "healthcare": "Healthcare",
+        "queue": "Queue"
       },
       "tabs": "Liwan applications sections",
       "applications": "Applications",
@@ -1470,6 +1471,10 @@
         "pmo_enabled": "Projects and tasks",
         "pmo_evm": "Earned value management",
         "projects_max_projects": "Maximum projects",
+        "queue_display": "Display",
+        "queue_enabled": "Queue",
+        "queue_kiosk": "Kiosk",
+        "queue_mobile": "Mobile ticket",
         "sales_enabled": "Sales",
         "storage_limit_mb": "Counted attachment storage (MB)",
         "tasks_enabled": "Tasks",

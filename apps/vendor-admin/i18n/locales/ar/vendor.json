@@ -334,7 +334,8 @@
         "telephony": "الاتصالات",
         "inventory": "المخزون",
         "subscriptions": "الاشتراكات",
-        "healthcare": "الرعاية الصحية"
+        "healthcare": "الرعاية الصحية",
+        "queue": "صفوف الانتظار"
       },
       "tabs": "أقسام تطبيقات ليوان",
       "applications": "التطبيقات",
@@ -1470,6 +1471,10 @@
         "pmo_enabled": "إدارة المشاريع والمهام",
         "pmo_evm": "إدارة القيمة المكتسبة",
         "projects_max_projects": "أقصى عدد للمشاريع",
+        "queue_display": "شاشة النداء",
+        "queue_enabled": "صفوف الانتظار",
+        "queue_kiosk": "جهاز إصدار التذاكر",
+        "queue_mobile": "التذكرة على الجوال",
         "sales_enabled": "المبيعات",
         "storage_limit_mb": "تخزين المرفقات المحتسبة (م.ب)",
         "tasks_enabled": "المهام",

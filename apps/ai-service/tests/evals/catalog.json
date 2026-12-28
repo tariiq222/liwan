@@ -229,6 +229,25 @@
       "memory": true
     },
     {
+      "key": "queue",
+      "name": {
+        "ar": "وكيل صفوف الانتظار",
+        "en": "Queue agent"
+      },
+      "description": {
+        "ar": "صفوف الانتظار وتذاكرها",
+        "en": "Queues and their tickets"
+      },
+      "instructions": {
+        "ar": "أنت وكيل صفوف الانتظار. ليس لديك أدوات لقراءة بيانات الانتظار بعد، فقل ذلك ولا تخمّن أرقامًا.",
+        "en": "You are the Queue agent. You have no tool that reads queue data yet: say so and never guess numbers."
+      },
+      "pages": [
+        "queue"
+      ],
+      "memory": true
+    },
+    {
       "key": "sales",
       "name": {
         "ar": "وكيل المبيعات",
