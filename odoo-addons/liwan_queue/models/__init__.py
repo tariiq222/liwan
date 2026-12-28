@@ -2,6 +2,7 @@
 from . import (
     access_service,
     ai_agent,
+    entitlement_service,
     feature_registry,
     guest_service,
     mail_message,

@@ -58,8 +58,10 @@ class TestQueueConfigModels(LiwanQueueCase):
             self.Settings.create({'default_point_word': 'custom', 'point_word_custom_en': 'Booth'})
 
     def test_an_unknown_timezone_is_refused(self):
-        with self.assertRaises(ValidationError), self.cr.savepoint():
-            self.Settings.create({'timezone': 'Mars/Olympus'})
+        # The last three are files of the time zone database that name no zone of a place.
+        for zone in ('Mars/Olympus', 'Factory', 'localtime', 'posixrules'):
+            with self.subTest(zone=zone), self.assertRaises(ValidationError), self.cr.savepoint():
+                self.Settings.create({'timezone': zone})
 
     def test_no_hours_rows_means_always_open(self):
         self.assertTrue(self.Hours._liwan_issuing_open(self.queue_a))

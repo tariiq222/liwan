@@ -40,6 +40,8 @@ class LiwanQueueTicket(models.Model):
     _request_key_unique = models.UniqueIndex(
         '(company_id, day, request_key) WHERE request_key IS NOT NULL', 'a request issues one ticket',
     )
+    # The day end looks for the open tickets of earlier days each run; few stay open.
+    _open_day_idx = models.Index("(company_id, day) WHERE state = 'open'")
     _special_has_priority = models.Constraint(
         "CHECK((priority_class = 'special') = (priority_id IS NOT NULL))",
         'a special ticket has a priority category, and no other ticket does',

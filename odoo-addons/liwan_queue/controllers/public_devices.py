@@ -18,6 +18,7 @@ from odoo.addons.liwan_queue.controllers.public_common import (
     open_service,
     public_refusals,
 )
+from odoo.addons.liwan_queue.models.queue_device import SEEN_CONTEXT, SEEN_TOKEN
 from odoo.addons.liwan_queue.serializers.payload import parse_flag, reject_unknown
 from odoo.addons.liwan_queue.serializers.queue_public import (
     dump_display_board,
@@ -43,7 +44,7 @@ def _mark_seen(device, **reported):
     """Store that DEVICE polled, with what it REPORTED about itself, at most once in ``SEEN_INTERVAL``."""
     now = fields.Datetime.now()
     if not device.last_seen_at or now - device.last_seen_at >= SEEN_INTERVAL:
-        device.write({'last_seen_at': now, **reported})
+        device.with_context(**{SEEN_CONTEXT: SEEN_TOKEN}).write({'last_seen_at': now, **reported})
 
 
 @answered

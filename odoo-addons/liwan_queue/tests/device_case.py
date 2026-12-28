@@ -71,6 +71,18 @@ class LiwanQueueDeviceCase(LiwanQueueRouteCase):
         for case, response in answers.items():
             self.assertEqual((response.status_code, response.json()), (404, expected), case)
 
+    def make_branch_read_only(self):
+        """Put the current company over the purchased number of branches."""
+        self.env['liwan.tenant.branch'].create({
+            'branch_uid': 'queue-ro', 'company_id': self.env.company.id, 'operation_id': 'op-queue', 'read_only': True,
+        })
+
+    def suspend_for_payment(self):
+        self.patch(
+            type(self.env['liwan.entitlement.service']), '_liwan_effective_state',
+            lambda model, profile=None: 'payment_suspended',
+        )
+
     def close_issuing(self):
         """Give the branch issuing hours on another weekday only."""
         today = self.env['liwan.queue.settings']._liwan_local_now(self.env.company).weekday()

@@ -1,8 +1,9 @@
 # Walk-in queue application: roadmap and frozen interface
 
-Spec: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md` (approved 2026-12-28). Nothing here is built. This page
-orders the four plans and freezes what they share. Plans B, C and E are written against this page and do not need plan A's
-task bodies. A change to a frozen name or shape is made here first, then in the plan that owns the file.
+Spec: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md` (approved 2026-12-28). Plan A is implemented on branch
+`queue-core`; plans B, C and E are not written. This page orders the four plans and freezes what they share. Plans B, C
+and E are written against this page and do not need plan A's task bodies. A change to a frozen name or shape is made here
+first, then in the plan that owns the file.
 
 ## 1. Plans
 
@@ -154,7 +155,9 @@ repeat is not compared. The key is optional on the staff route and required on t
 All `POST`, `type='json2'`, `auth='public'`, `save_session=False`, under `/api/v1/public/queue`, token in the body. Every
 refusal that concerns identity (unknown id, wrong or expired token, deleted device, another tenant's row, a closed feature,
 a setting that turns the entry off) is the same 404 `not_found`. A valid caller gets 409 `conflict` for a business refusal
-and 429 `rate_limited` over its budget.
+and 429 `rate_limited` over its budget. While the branch is read-only (over the purchased number) or the tenant is
+suspended for non-payment, the reads keep answering; issuing and cancelling are refused with 403 `branch_read_only` in
+the first case and the 404 of a closed feature in the second.
 
 | Path | Features | Request | Response |
 | --- | --- | --- | --- |
@@ -178,7 +181,11 @@ address; send one fresh `request_key` per issuing attempt and reuse it on every 
 from a cryptographic random generator with at least 128 bits, because all phones of a branch share one issuer. Back off
 when a poll fails on the network (the curve is plan C's call) and resume with the last cursor. The answers
 `{cursor, board}` and `{cursor, config}` do not depend on polling, so the transport can later be replaced by push without
-changing them.
+changing them. A display remembers every `(step_id, call_count, called_at)` it has announced, not only the newest one: a
+recall of an older ticket and two calls between polls are then each announced once.
+
+Requirement on plan B: `PATCH /settings` sends only the keys the user changed. `GET /settings` answers the time zone in
+effect, so sending the whole answer back would store a fallback time zone as the branch's own choice.
 
 ## 6. Consumer contract (for plan E)
 

@@ -10,6 +10,9 @@ CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 CODE_LENGTH = 6
 PAIRING_MINUTES = 10
 MAX_PENDING = 50
+# Set only around the write that a device was seen, which a read-only branch or tenant keeps; a request cannot forge it.
+SEEN_CONTEXT = 'liwan_queue.device_seen'
+SEEN_TOKEN = object()
 
 
 class LiwanQueueDevice(models.Model):

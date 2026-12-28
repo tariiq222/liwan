@@ -28,7 +28,7 @@ class QueueSettingsController(http.Controller):
     def get_settings(self, **_):
         # The capability must be held in the working company, whose row is read, not only in a branch of it.
         request.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
-        return dump_settings(request.env.company, request.env.user)
+        return dump_settings(request.env.company)
 
     @http.route('/api/v1/queue/settings', type='json2', auth='user', methods=['PATCH'])
     @api_handler
@@ -51,4 +51,4 @@ class QueueSettingsController(http.Controller):
                     model.create({**parsed['values'], 'company_id': company.id})
         except UniqueViolation as error:
             raise ApiError(409, 'conflict', STALE_MESSAGE) from error
-        return dump_settings(company, request.env.user)
+        return dump_settings(company)

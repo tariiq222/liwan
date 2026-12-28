@@ -71,10 +71,13 @@ class LiwanQueueOrdering(models.AbstractModel):
     @api.model
     def _liwan_by_ratio(self, queue, booked, walk_in, now):
         """``booked_ratio`` booked steps for each walk-in one, going on from what QUEUE called today."""
+        company = queue.company_id
+        today = self.env['liwan.queue.settings']._liwan_today(company, now)
         called = dict(self.env['liwan.queue.ticket.step']._read_group(
             [
-                ('queue_id', '=', queue.id), ('called_at', '!=', False),
-                ('ticket_id.day', '=', self.env['liwan.queue.settings']._liwan_today(queue.company_id, now)),
+                ('queue_id', '=', queue.id), ('called_at', '!=', False), ('ticket_id.day', '=', today),
+                # No step is older than its ticket's day; the bound lets the index on the entry time serve the count.
+                ('entered_at', '>=', self.env['liwan.queue.board']._liwan_day_start(company, today)),
             ],
             ['ticket_id.priority_class'], ['__count'],
         ))

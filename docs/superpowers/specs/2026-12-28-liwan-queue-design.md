@@ -2,7 +2,7 @@
 
 Status: approved by the owner on 2026-12-28.
 
-Date: 2026-12-28. Citations checked in the main checkout at local `main` `aaacf27e1` (Odoo checkout `34eed49d8`). Nothing here is built and no test was run. This file (`docs/superpowers/specs/2026-12-28-liwan-queue-design.md`) owns the queue design. Its base is section 26 of `.scratch/healthcare-design/liwan-healthcare-design-v2.md`, a local working note that is not in the repository.
+Date: 2026-12-28. Citations checked in the main checkout at local `main` `aaacf27e1` (Odoo checkout `34eed49d8`). Plan A of the [roadmap](../plans/2026-12-28-liwan-queue-roadmap.md) (the addon `liwan_queue`) is implemented on branch `queue-core`; the web pages and the bridges are not built. This file (`docs/superpowers/specs/2026-12-28-liwan-queue-design.md`) owns the queue design. Its base is section 26 of `.scratch/healthcare-design/liwan-healthcare-design-v2.md`, a local working note that is not in the repository.
 
 ## 1. Intent
 
@@ -76,7 +76,7 @@ All names are under `liwan.queue.*`. A branch is a `res.company`. A "service" in
 | `ticket.step` | One pass through one service: `ticket_id`, `queue_id`, `entered_at` (never rewritten, for reports), `queued_at` (the ordering time), `sent_back`, `called_at`, `call_count`, `called_by_id`, `point_id` or `destination_label` (exactly one once called), `started_at` (the queue's own service-time stamp, see "States"), `left_at`, `outcome`, `auto_closed`. |
 | `ticket.link` | `ticket_id`, `kind` (registered by a consumer), `ref` (opaque id). Unique per `(kind, ref)` among open tickets. |
 | `counter` | `queue_id`, `day`, `last`. |
-| `device` | `company_id`, `kind`, `queue_ids`, token hash, pairing code and expiry, `revoked`, `last_seen_at`, `voice_available`. |
+| `device` | `company_id`, `kind`, `queue_ids`, token hash, pairing code and expiry, `last_seen_at`, `voice_available`. Revoking a device deletes its row. |
 
 `liwan.queue.service` (abstract) is the only writer of tickets, steps and links. Report times come from the steps; nothing is aggregated or stored twice.
 

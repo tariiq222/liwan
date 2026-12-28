@@ -179,6 +179,19 @@ class TestQueuePublicDisplay(LiwanQueueDeviceCase):
         self.assertGreaterEqual(self.device.last_seen_at, before)
         self.assertEqual(self.device.voice_available, 'no')
 
+    def test_a_read_only_branch_keeps_its_display(self):
+        self.make_branch_read_only()
+        self._assert_board_and_seen()
+
+    def test_an_unpaid_tenant_keeps_its_display(self):
+        self.suspend_for_payment()
+        self._assert_board_and_seen()
+
+    def _assert_board_and_seen(self):
+        self.assertTrue(self._poll(voice_available=True)['board'])
+        self.assertTrue(self.device.last_seen_at)
+        self.assertEqual(self.device.voice_available, 'yes')
+
     def test_a_poll_that_does_not_report_voice_leaves_it_as_it_is(self):
         self._poll()
         self.assertTrue(self.device.last_seen_at)

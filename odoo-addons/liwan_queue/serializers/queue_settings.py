@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_queue.models.access_service import SETTINGS_MANAGE
 from odoo.addons.liwan_queue.models.queue_settings import (
     DEFAULTS,
     INTEGER_RANGES,
@@ -23,23 +22,22 @@ TEXT_FIELDS = (
 BOOLEAN_FIELDS = ('show_estimated_wait', 'mobile_issuing')
 
 
-def dump_settings(company, viewer):
+def dump_settings(company):
     """The saved settings, or the defaults (revision 0) while the company has no row.
 
-    ``mobile_entry`` carries the branch token, so only a ``viewer`` who manages the settings gets it.
+    ``mobile_entry`` carries the branch token, so only a route gated on managing the settings answers this.
     """
     Settings = company.env['liwan.queue.settings']
     row = Settings._liwan_for(company)
     values = {name: row[name] if row else DEFAULTS[name] for name in DEFAULTS}
     values.update({name: values[name] or None for name in TEXT_FIELDS})
     day = values['numbering_reset_from']
-    manages = company.env['liwan.access.service']._liwan_has_capability(viewer, SETTINGS_MANAGE, company=company)
     return {
         **values,
         'revision': row.revision if row else 0,
         'timezone': Settings._liwan_timezone(company),
         'numbering_reset_from': day.isoformat() if day else None,
-        'mobile_entry': {'branch_id': company.id, 'token': row.public_token} if row and manages else None,
+        'mobile_entry': {'branch_id': company.id, 'token': row.public_token} if row else None,
     }
 
 

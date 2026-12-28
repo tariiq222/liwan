@@ -80,6 +80,7 @@ SHARED_ZONE_CASES = (
     ('/api/v1/public/queue/pairing?x=1', {'liwan_queue_pairing'}),
     ('/API/v1/public/queue/Pairing', {'liwan_queue_pairing'}),
     ('//api/v1/public//queue/%70airing', {'liwan_queue_pairing'}),
+    ('/api/v1/public/queue%2Fpairing', {'liwan_queue_pairing'}),
     ('/api/v1/public/queue/pairing/status', {'liwan_api'}),
     ('/api/v1/public/queue/displays/7/board', {'liwan_api'}),
     ('/websocket', {'liwan_websocket'}),

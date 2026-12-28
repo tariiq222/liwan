@@ -59,6 +59,8 @@ class TestQueueSettingsRoutes(LiwanQueueRouteCase):
         for field, value in (
             ('nope', 1), ('numbering_reset_from', None), ('public_token', 'x'), ('recall_limit', 6),
             ('timezone', 'Mars/Olympus'), ('timezone', None), ('closing_policy', 'later'), ('mobile_issuing', 1),
+            # Files of the time zone database that name no zone of a place.
+            ('timezone', 'Factory'), ('timezone', 'localtime'), ('timezone', 'posixrules'),
         ):
             self.assertEqual(self.send('PATCH', 'settings', {'revision': 0, field: value}, status=422)['field'], field)
         self.assertEqual(self.send('PATCH', 'settings', {'recall_limit': 2}, status=422)['field'], 'revision')

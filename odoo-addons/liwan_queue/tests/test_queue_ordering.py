@@ -123,6 +123,20 @@ class TestQueueOrdering(LiwanQueueCase):
         walk_in, booked = self._arrived('07:02'), self._arrived('07:03', 'booked')
         self.assertEqual(self._waiting(), [booked, walk_in])
 
+    def test_ratio_starts_over_with_the_branch_day(self):
+        self.env['liwan.queue.settings'].create({'timezone': 'Asia/Riyadh'})
+        # Riyadh is UTC+3: the branch day of NOW began at 21:00 UTC.
+        for queue, called_at, first in (
+            (self.queue_a, '2026-01-04 20:30:00', 'booked'), (self.queue_b, '2026-01-04 21:30:00', 'walk_in'),
+        ):
+            queue.write({'call_order': 'ratio', 'booked_ratio': 1})
+            with self.at(called_at):
+                self.issue(queue, priority_class='booked')
+                self.service._liwan_call_next(queue, destination_label='Lab')
+            self._arrived('07:00', queue=queue)
+            self._arrived('07:01', 'booked', queue)
+            self.assertEqual(self._waiting(queue)[0].priority_class, first, called_at)
+
     def test_ratio_calls_what_waits_when_one_class_is_empty(self):
         self.queue_a.call_order = 'ratio'
         walk_ins = [self._arrived('07:00'), self._arrived('07:01')]

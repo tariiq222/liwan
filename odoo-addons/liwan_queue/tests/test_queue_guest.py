@@ -108,3 +108,20 @@ class TestQueueGuest(LiwanQueueDeviceCase):
             self._refused(self.guest._liwan_branch, *args)
         settings.mobile_issuing = False
         self._refused(self.guest._liwan_branch, company.id, settings.public_token)
+
+    def test_an_archived_branch_is_closed_to_devices_and_visitors(self):
+        branch = self.env['res.company'].create({'name': 'Queue closed branch', 'parent_id': self.env.company.id})
+        device, token = self.paired(queues=self.env['liwan.queue.queue'], company=branch)
+        settings = self.env['liwan.queue.settings'].create({'company_id': branch.id, 'mobile_issuing': True})
+        queue = self.env['liwan.queue.queue'].create({
+            'company_id': branch.id, 'name_ar': 'ج', 'name_en': 'C', 'public_label': 'ج', 'prefix': 'C',
+        })
+        ticket = self.env['liwan.queue.service'].with_company(branch)._liwan_issue(queue, source='mobile')
+        branch.active = False
+        for name, operation in (
+            ('device', lambda: self.guest._liwan_device(device.id, token, 'kiosk')),
+            ('entry', lambda: self.guest._liwan_branch(branch.id, settings.public_token)),
+            ('ticket', lambda: self.guest._liwan_ticket(ticket.id, ticket.access_token)),
+        ):
+            with self.subTest(name), self.assertRaises(MissingError):
+                operation()

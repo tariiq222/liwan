@@ -156,6 +156,19 @@ class TestQueuePublicKiosk(LiwanQueueDeviceCase):
         self.assertFalse(self._config()['config']['queues'][0]['issuing_open'])
         self._assert_refused(409, 'conflict', 'queue_id')
 
+    def test_a_read_only_branch_shows_the_kiosk_but_issues_nothing(self):
+        self.make_branch_read_only()
+        self.assertTrue(self._config()['config'])
+        self.assertTrue(self.device.last_seen_at)
+        self._assert_refused(403, 'branch_read_only')
+
+    def test_an_unpaid_tenant_shows_the_kiosk_but_issues_nothing(self):
+        self.suspend_for_payment()
+        self.assertTrue(self._config()['config'])
+        self.assertTrue(self.device.last_seen_at)
+        # The route's feature is closed to writes, which answers as a wrong token does.
+        self._assert_refused(404, 'not_found')
+
     def test_a_service_outside_the_device_is_404(self):
         for queue_id in (self.queue_b.id, self.other_queue.id, self.other_queue.id + 1000):
             self._assert_refused(404, 'not_found', 'queue_id', queue_id=queue_id)
