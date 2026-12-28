@@ -53,12 +53,12 @@ test.describe('touch controls', () => {
     const actions=[page.getByTestId('project-create-submit'),page.getByRole('button',{name:'إلغاء',exact:true})]
     for(const action of actions){
       await expect(action).toBeVisible()
-      const box=(await action.boundingBox())!
       const minimum=await action.evaluate(element=>({width:getComputedStyle(element).minWidth,height:getComputedStyle(element).minHeight}))
       expect(minimum).toEqual({width:'44px',height:'44px'})
-      // Tolerate only Chromium's fractional-pixel rounding.
-      expect(box.height+0.001).toBeGreaterThanOrEqual(44)
-      expect(box.width+0.001).toBeGreaterThanOrEqual(44)
+      // UModal animates scale-in over 200ms, so poll until the settled bounding box reaches 44px
+      // (tolerating only Chromium's fractional-pixel rounding).
+      await expect.poll(async () => ((await action.boundingBox())?.height ?? 0) + 0.001).toBeGreaterThanOrEqual(44)
+      await expect.poll(async () => ((await action.boundingBox())?.width ?? 0) + 0.001).toBeGreaterThanOrEqual(44)
     }
   })
 })
