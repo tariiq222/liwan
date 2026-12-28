@@ -491,6 +491,12 @@
     },
     "settingsGroups": {
       "label": "HR settings sections"
+    },
+    "lifecycle": {
+      "stepDetails": "Plan details"
+    },
+    "insurance": {
+      "stepValidity": "Validity & cost"
     }
   }
 }

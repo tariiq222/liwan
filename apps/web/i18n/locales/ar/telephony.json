@@ -379,6 +379,7 @@
       "noAnswerHint": "إلى أين يذهب المتصل إذا انتهى وقت الانتظار أو امتلأت القائمة.",
       "noAnswerDestination": "الوجهة البديلة",
       "recordingTitle": "التسجيل",
+      "stepFallback": "عدم الرد والتسجيل",
       "recordingLabel": "تسجيل مكالمات القائمة",
       "recording": {
         "policy": "حسب سياسة التسجيل",

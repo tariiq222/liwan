@@ -29,7 +29,7 @@ const meta = {
   component: InboxTemplatePicker,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/inbox/campaigns/InboxCampaignForm.vue:180', 'قائمة قوالب القناة المعتمدة مع بحث بالاسم من الخادم: تعرض أول خمسين نتيجة وتنبّه عند وجود المزيد، ويبقى القالب المختار ظاهرًا ولو خرج من الصفحة.'),
+    ...storyContext('apps/web/app/components/inbox/campaigns/InboxCampaignForm.vue:268', 'قائمة قوالب القناة المعتمدة مع بحث بالاسم من الخادم: تعرض أول خمسين نتيجة وتنبّه عند وجود المزيد، ويبقى القالب المختار ظاهرًا ولو خرج من الصفحة.'),
     msw: { handlers: { templates: server(many) } },
   },
   args: { channelId: 1, modelValue: null },
