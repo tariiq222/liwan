@@ -15,6 +15,7 @@ from . import (
     queue_point,
     queue_priority,
     queue_queue,
+    queue_report,
     queue_service,
     queue_settings,
     queue_ticket,

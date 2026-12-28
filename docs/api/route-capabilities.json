@@ -8239,6 +8239,20 @@
       "handler": "list_services",
       "no_capability_reason": null
     },
+    "GET /api/v1/queue/reports": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.reports.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "get_report",
+      "no_capability_reason": null
+    },
     "GET /api/v1/queue/settings": {
       "addon": "liwan_queue",
       "auth": "user",

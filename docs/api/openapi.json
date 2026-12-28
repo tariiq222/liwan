@@ -239295,6 +239295,46 @@
         }
       }
     },
+    "/api/v1/queue/reports": {
+      "get": {
+        "operationId": "liwan_queue.QueueReportsController.get_report.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_report",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueReportsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_report",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/queue/settings": {
       "get": {
         "operationId": "liwan_queue.QueueSettingsController.get_settings.get",
