@@ -65,6 +65,26 @@ class TestAccessTokenLogMask(TransactionCase):
                 self.assertTrue(masked.startswith(line.split(' ')[0] + ' '))
                 self.assertTrue(masked.endswith('HTTP/1.1'))
 
+    def test_buy_landing_path_masks_every_nonempty_token_segment(self):
+        for line, expected in (
+            ('GET /pay/buy/a HTTP/1.1', 'GET /pay/buy/*** HTTP/1.1'),
+            ('GET /pay/buy/opaque_token-123?lang=ar HTTP/1.1', 'GET /pay/buy/***?lang=ar HTTP/1.1'),
+            ('GET /pay/buy/%ZZ!#receipt HTTP/1.1', 'GET /pay/buy/***#receipt HTTP/1.1'),
+            ('GET /PAY/BUY/tiny HTTP/1.1', 'GET /PAY/BUY/*** HTTP/1.1'),
+            ('landing="https://example.test/pay/buy/secret"', 'landing="https://example.test/pay/buy/***"'),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(mask_access_tokens(line), expected)
+
+    def test_buy_path_mask_preserves_other_routes_and_path_boundaries(self):
+        for line in (
+            'GET /pay/buy/ HTTP/1.1', 'GET /pay/order/a HTTP/1.1',
+            'GET /pay/buying/a HTTP/1.1', 'GET /repay/buy/a HTTP/1.1',
+            'GET /nested/pay/buy/a HTTP/1.1', 'GET /pay/buy HTTP/1.1',
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(mask_access_tokens(line), line)
+
     def test_a_line_without_a_token_is_unchanged(self):
         for line in (
             'GET /api/v1/appointments/bookings?state=confirmed HTTP/1.1',

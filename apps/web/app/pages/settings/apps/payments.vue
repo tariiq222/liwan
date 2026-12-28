@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BuyLinksCard from '@/components/payments/BuyLinksCard.vue'
 import OrderSettingsCard from '@/components/payments/OrderSettingsCard.vue'
 import ProviderCard from '@/components/payments/ProviderCard.vue'
 import { usePaymentProviders } from '@/composables/usePaymentProviders'
@@ -80,6 +81,7 @@ async function reloadOrderSettings() {
           </div>
         </SharedPageState>
       </SharedRecordSection>
+      <BuyLinksCard v-if="shows('buy-links')" />
       <template v-if="shows('orders')">
         <OrderSettingsCard v-if="orders.data.value" :settings="orders.data.value" :can-edit="can('payments.settings.manage')" :reload-settings="reloadOrderSettings" />
         <!-- While the settings load or fail, the anchor stays on this wrapper; the card carries the same id once it exists. -->
@@ -89,4 +91,5 @@ async function reloadOrderSettings() {
       </template>
     </template>
   </SharedSettingsPage>
+  <NuxtPage />
 </template>

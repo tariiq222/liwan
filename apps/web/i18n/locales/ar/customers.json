@@ -318,6 +318,10 @@
         "payment_tokens": "بطاقات الدفع المحفوظة",
         "telephony_calls": "مكالمات الهاتف",
         "telephony_shared_calls": "مكالمات من رقم مشترك بين أكثر من عميل",
+        "payment_buy_links": "روابط شراء المنتجات",
+        "payment_buy_verifications": "التحقق من هوية المشتري",
+        "payment_buy_quote_drafts": "عروض الشراء غير المؤكدة",
+        "payment_buy_quotes": "عروض الشراء المرتبطة بطلبات",
         "payment_statements": "روابط كشف الحساب",
         "integration_events": "أحداث التكامل المحفوظة"
       },

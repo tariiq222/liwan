@@ -13,6 +13,11 @@ const NOT_INBOX_HOOKS = new Map([
   ['/api/v1/auth/code', 'second sign-in step, not a provider delivery'],
   ['/api/v1/auth/verify', 'second sign-in step, not a provider delivery'],
   ['/api/v1/auth/device', 'second sign-in step, not a provider delivery'],
+  ['/api/v1/public/payments/buy-links/preview', 'buyer reads a product link, not a provider delivery'],
+  ['/api/v1/public/payments/buy-links/challenge', 'buyer requests email verification, not a provider delivery'],
+  ['/api/v1/public/payments/buy-links/verify', 'buyer verifies a code, not a provider delivery'],
+  ['/api/v1/public/payments/buy-links/quote', 'buyer reviews server pricing, not a provider delivery'],
+  ['/api/v1/public/payments/buy-links/order', 'buyer confirms a purchase, not a provider delivery'],
 ])
 // Hooks a provider posts to the tenant directly, with no shared-SaaS relay in front.
 const DIRECT_PROVIDER_HOOKS = new Map([['/api/v1/inbox/hooks/whatsapp', 'Meta calls the tenant host itself']])

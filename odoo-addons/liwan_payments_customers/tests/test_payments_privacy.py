@@ -30,8 +30,7 @@ SIGNER = 'Hind Alotaibi (CEO)'
 SIGNATURE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestPaymentsPrivacy(LiwanPaymentsCase):
+class PaymentsPrivacyCase(LiwanPaymentsCase):
     """The privacy service is called as the system administrator of the payments fixture."""
 
     @classmethod
@@ -70,6 +69,10 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
 
     def items(self):
         return {item['key']: item for item in self.service._liwan_erase_preview(self.customer.id)['items']}
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestPaymentsPrivacy(PaymentsPrivacyCase):
 
     def test_the_preview_lists_orders_as_retained_and_the_payer_copy_and_tokens_as_erased(self):
         items = self.items()

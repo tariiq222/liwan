@@ -12,11 +12,15 @@ const manifest: AppManifest = {
   routePrefixes: [],
   rail: [],
   nav: [],
+  routeCapabilities: [
+    { pattern: /^\/settings\/apps\/payments\/buy-links(?:\/|$)/, capability: 'payments.links.manage', requiredCapabilities: ['payments.settings.manage'], feature: 'payments.buy_links' },
+  ],
   settings: {
     id: 'payments', labelKey: 'payments.title', icon: 'i-lucide-credit-card', to: '/settings/apps/payments',
     domain: 'integrations', tint: 'amber',
     parts: [
       { id: 'providers', labelKey: 'payments.providers.title', icon: 'i-lucide-plug-zap', capability: 'payments.providers.manage' },
+      { id: 'buy-links', labelKey: 'payments.buyLinks.title', icon: 'i-lucide-link', capability: 'payments.links.manage', feature: 'payments.buy_links', within: '/settings/apps/payments/buy-links', navTo: '/settings/apps/payments#buy-links' },
       { id: 'orders', labelKey: 'payments.orders.title', icon: 'i-lucide-shopping-cart', capability: 'payments.settings.manage' },
     ],
   },

@@ -37,6 +37,7 @@ export const PROVIDER_HOOK_PATHS: ReadonlySet<string> = new Set([WHATSAPP_HOOK_P
 export const BRANDING_PATH = '/api/v1/branding'
 export const PUBLIC_API_METHODS = new Map<string, readonly string[]>([
   [BRANDING_PATH, ['GET', 'HEAD']],
+  ...['preview', 'challenge', 'verify', 'quote', 'order'].map(action => [`/api/v1/public/payments/buy-links/${action}`, ['POST']] as [string, readonly string[]]),
   ['/api/v1/auth/channels', ['GET']],
   ['/api/v1/auth/code', ['POST']],
   ['/api/v1/auth/verify', ['POST']],

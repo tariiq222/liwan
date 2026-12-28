@@ -3,6 +3,8 @@ from . import (
     access_service,
     account_move,
     account_payment,
+    buy_link,
+    buy_verification,
     card_setup_service,
     feature_registry,
     order_finish,

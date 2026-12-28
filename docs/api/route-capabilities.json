@@ -7407,6 +7407,38 @@
       "handler": "download_attachment",
       "no_capability_reason": null
     },
+    "GET /api/v1/payments/buy-links": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "list_links",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/payments/buy-links/options": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "options",
+      "no_capability_reason": null
+    },
     "GET /api/v1/payments/orders": {
       "addon": "liwan_payments",
       "auth": "user",
@@ -17576,6 +17608,38 @@
       "handler": "transition_request",
       "no_capability_reason": null
     },
+    "POST /api/v1/payments/buy-links": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "issue",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/payments/buy-links/{link_id}/revoke": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "revoke",
+      "no_capability_reason": null
+    },
     "POST /api/v1/payments/links": {
       "addon": "liwan_payments",
       "auth": "user",
@@ -18169,6 +18233,71 @@
       "feature_keys": [],
       "handler": "provider_callback",
       "no_capability_reason": "Provider status callback (machine to machine, auth='public', type='http'): Twilio signs every POST with HMAC-SHA1 over the stored callback URL and the sorted form parameters using the account's auth token; there is no user to hold a capability, and the one elevated model method applies the status only after that signature is verified."
+    },
+    "POST /api/v1/public/payments/buy-links/challenge": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "challenge",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/order": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "order",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/preview": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "preview",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/quote": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "quote",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/verify": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "verify",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
     },
     "POST /api/v1/public/payments/hooks/{code}/{kind}": {
       "addon": "liwan_payments",

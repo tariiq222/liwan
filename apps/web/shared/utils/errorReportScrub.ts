@@ -40,6 +40,7 @@ const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi
 const BEARER = /\bBearer\s+\S+/gi
 // The same shapes `odoo-addons/liwan_platform/secret_mask.py` masks in Odoo's logs: a secret query value and the catalog image token.
 const SECRET_QUERY = /(?<=[?&;])([a-z0-9_.-]*(?:token|signature|hmac|secret|password)|api_?key|key)=[^&\s"']+/gi
+const SECRET_BUY_PATH = /(\/pay\/buy\/)[^/?#\s"']+/gi
 const SECRET_CATALOG_PATH = /(\/api\/v1\/public\/inbox\/catalog\/images\/\d+\/)[^/\s"']+/gi
 
 // A path segment that is one long unbroken token (a payment or booking access token) is not part of the route's name.
@@ -53,11 +54,12 @@ export function scrubReportText(text: string): string {
     .replace(BEARER, 'Bearer [redacted]')
     .replace(SECRET_QUERY, '$1=***')
     .replace(SECRET_CATALOG_PATH, '$1***')
+    .replace(SECRET_BUY_PATH, '$1:token')
     .replace(TOKEN_SEGMENT_IN_TEXT, ':token')
   return withholdSensitive(masked).slice(0, MAX_REPORT_TEXT_LENGTH)
 }
 
-const maskTokenSegments = (path: string) => path.split('/').map(segment => (TOKEN_SEGMENT.test(segment) ? ':token' : segment)).join('/')
+const maskTokenSegments = (path: string) => path.replace(SECRET_BUY_PATH, '$1:token').split('/').map(segment => (TOKEN_SEGMENT.test(segment) ? ':token' : segment)).join('/')
 
 /** The route of `url` without host, query or fragment, and without access tokens. */
 function reportedPath(url: string | undefined): string | undefined {

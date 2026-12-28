@@ -318,6 +318,10 @@
         "payment_tokens": "Saved payment cards",
         "telephony_calls": "Phone calls",
         "telephony_shared_calls": "Calls with a number several customers share",
+        "payment_buy_links": "Product purchase links",
+        "payment_buy_verifications": "Buyer verification",
+        "payment_buy_quote_drafts": "Unconfirmed purchase quotes",
+        "payment_buy_quotes": "Purchase quotes linked to orders",
         "payment_statements": "Statement links",
         "integration_events": "Stored integration events"
       },

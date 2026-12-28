@@ -123,3 +123,12 @@ describe('error report scrub', () => {
     expect(scrubEvent(eventWith({ user: { id: '9' } }), context).user).toBeUndefined()
   })
 })
+
+it('redacts buy landing tokens including short, encoded and malformed inputs in reports', () => {
+  for (const token of ['short', 'a%2Fb', 'x.y', 'secret_token_12345678901234567890']) {
+    const path = `/pay/buy/${token}`
+    expect(scrubReportText(`GET ${path}?x=1`)).toBe('GET /pay/buy/:token?x=1')
+    const event = scrubEvent(eventWith({ request: { url: `https://tenant.test${path}` } }), { runtime: 'web-browser' })
+    expect(event.request?.url).toBe('/pay/buy/:token')
+  }
+})

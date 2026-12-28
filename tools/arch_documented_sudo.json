@@ -515,6 +515,16 @@
       "kind": "required",
       "reason": "liwan_inventory_sales product invoicing policy: `self.env['sale.order.line'].sudo().search(domain)` in `product.template._liwan_count_billing_lines`, which reads the confirmed, invoiced order lines of one product (`qty_invoiced != 0`, a draft invoice counts), compares their ordered, delivered and invoiced quantities and the states of their delivery moves, and returns only HOW MANY would bill otherwise under the other policy, never a record or a field, used by `product.template._liwan_store_invoice_policy` to refuse changing a product's invoicing policy while such a line exists (422 `policy_in_use`); the comparison sets two quantities of one line against each other at the Product Unit precision and needs its moves, which a search domain cannot express, so a count alone does not answer it; blocked by the company fence of odoo-addons/liwan_core/models/ir_rule.py, which hides the order lines of branches where the caller holds no Sales group, and by the Sales order-line record rules (odoo-addons/liwan_sales/security/sales_rules.xml), which show a seller only their own lines and a catalog manager none, so an unelevated count would let a shared product change its policy under a branch's or a colleague's half-invoiced order. The domain is fixed inside the helper and the helper takes no model or domain, so the elevation cannot read anything else. The invariant spans every company of the tenant by its nature, so no ACL or rule can express it for the caller."
     },
+    "odoo-addons/liwan_payments/models/buy_link.py": {
+      "count": 2,
+      "kind": "required",
+      "reason": "In liwan_payments buy links, self.sudo().with_company(company) in _liwan_merchant follows both current-company grants and excludes vendor support. The other call, self.sudo().search in _liwan_open, looks up one digest, verifies the bearer token in constant time and confines the subsequent operation to that link and company. Neither anonymous purchasers nor staff have a direct model ACL on liwan.payments.buy.link, because generic create and write would let a caller assign an arbitrary buyer or change a sealed offer independently of the service. The public flow checks the customer proof again before price confirmation and order creation."
+    },
+    "odoo-addons/liwan_payments/models/buy_verification.py": {
+      "count": 1,
+      "kind": "public_entry",
+      "reason": "Purchase verification sends one code via liwan.outbound.mail._liwan_send_after_commit with SUPERUSER_ID. The anonymous payer lacks any ACL on liwan.payments.buy.verification and cannot use the system mail transport. On the fresh post-commit cursor the callback reads only the recorded challenge in its issuing company and verifies expiry, revocation, nonconsumption, the link, the authorized recipient and the outbound policy again before composing the message. No authority or mail recipient is taken from a browser-supplied record id."
+    },
     "odoo-addons/liwan_payments/models/card_setup_service.py": {
       "count": 3,
       "kind": "public_entry",
@@ -524,6 +534,11 @@
       "count": 1,
       "kind": "public_entry",
       "reason": "liwan_payments opens a customer's statement portal from its secret link: `self.env['liwan.payments.statement'].sudo().search([('id', '=', statement_id)])` in `_liwan_statement_open` reads the one row the link names, compares its decrypted token in constant time, and returns that row elevated only when the token matches, the customer is still its own commercial partner and the root company's `statement_portal` setting is on; every other case is the same not-found. The portal then reads that customer's posted invoices, received payments, open receivable items (`account.move.line`, for the customer's credit) and saved cards of the root company and its branches in the row's own environment, through the fixed domains of the same file, and on the customer's own word closes an invoice its credit covers in that environment too (`_liwan_statement_match_parts` matches the customer's own credits with that invoice, never another customer's item). The visitor has no session and the public user is blocked by the `liwan.payments.statement` ACL (held only by `group_cap_payments_links_manage` and the privacy capabilities), the accounting ACLs of `account.move`, `account.move.line` and `account.payment` and the system-only `payment_token_system` and `payment_provider_system` ACL rows."
+    },
+    "odoo-addons/liwan_payments_customers/models/privacy_hooks.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "The purchase link, proof and quote credential models have no generic model ACL. In liwan_payments_customers, _liwan_buy_privacy_search calls self.env[model_name].sudo().search only for this model allowlist and the subject domain intersected with companies where the caller holds customer privacy export or erasure rights. It excludes vendor support. Erasure checks the erase right separately and refuses incomplete coverage. Only whitelisted metadata leaves export, never verification secrets or digests. A model ACL would make the underlying credential rows readable over generic RPC."
     },
     "odoo-addons/liwan_payments_customers/models/res_partner.py": {
       "count": 2,

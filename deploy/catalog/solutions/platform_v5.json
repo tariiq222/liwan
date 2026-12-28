@@ -43,11 +43,15 @@
         "limit:ai.allowance.trial:0",
         "limit:ai.allowance.monthly:0",
         "boolean:payments.enabled",
+        "boolean:payments.buy_links",
         "boolean:integrations.enabled"
       ],
       "feature_modules": {
         "ai.knowledge": {
           "parent": "ai.enabled"
+        },
+        "payments.buy_links": {
+          "parent": "payments.enabled"
         }
       }
     },

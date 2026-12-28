@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="cron_purge_buy_quotes" model="ir.cron">
+        <field name="name">Payments: purge expired unused buy quotes</field>
+        <field name="model_id" ref="model_liwan_payments_buy_quote"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_purge_expired()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+</odoo>

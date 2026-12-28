@@ -9,4 +9,10 @@ class LiwanPaymentsTenantExport(models.AbstractModel):
 
     @api.model
     def _liwan_export_technical_models(self):
-        return {**super()._liwan_export_technical_models(), 'liwan.payments.statement': REASON_CREDENTIALS}
+        return {
+            **super()._liwan_export_technical_models(),
+            'liwan.payments.statement': REASON_CREDENTIALS,
+            'liwan.payments.buy.link': REASON_CREDENTIALS,
+            'liwan.payments.buy.quote': REASON_CREDENTIALS,
+            'liwan.payments.buy.verification': REASON_CREDENTIALS,
+        }
