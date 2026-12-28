@@ -155,9 +155,10 @@ repeat is not compared. The key is optional on the staff route and required on t
 All `POST`, `type='json2'`, `auth='public'`, `save_session=False`, under `/api/v1/public/queue`, token in the body. Every
 refusal that concerns identity (unknown id, wrong or expired token, deleted device, another tenant's row, a closed feature,
 a setting that turns the entry off) is the same 404 `not_found`. A valid caller gets 409 `conflict` for a business refusal
-and 429 `rate_limited` over its budget. While the branch is read-only (over the purchased number) or the tenant is
-suspended for non-payment, the reads keep answering; issuing and cancelling are refused with 403 `branch_read_only` in
-the first case and the 404 of a closed feature in the second.
+and 429 `rate_limited` over its budget. While the tenant is unpaid or expired, or the branch is read-only (over the
+purchased number), the display, kiosk, entry and ticket reads keep answering. In an unpaid or expired tenant `/pairing`,
+`/pairing/status`, issuing and cancelling answer the 404 of a closed feature. In a read-only branch issuing, cancelling
+and the `/pairing/status` poll that would claim the token answer 403 `branch_read_only`.
 
 | Path | Features | Request | Response |
 | --- | --- | --- | --- |

@@ -152,6 +152,19 @@ class TestQueuePublicVisitor(LiwanQueueDeviceCase):
         self.assertEqual((waiting.state, waiting.step_ids.outcome), ('closed', 'cancelled'))
         self.answer(*self._request(waiting, '/cancel'), status=409)
 
+    def test_a_read_only_branch_or_an_unpaid_tenant_is_read_but_takes_no_issue_or_cancel(self):
+        ticket = self.issue()
+        # In an unpaid tenant the route's feature is closed to writes, which answers as a wrong token does.
+        for enter, status, code in (
+            (self.make_branch_read_only, 403, 'branch_read_only'), (self.suspend_for_payment, 404, 'not_found'),
+        ):
+            enter()
+            self.answer('entry', self.entry)
+            self.answer(*self._request(ticket))
+            self.assertEqual(self._take(status)['code'], code)
+            self.assertEqual(self.answer(*self._request(ticket, '/cancel'), status=status)['code'], code)
+            self.assertEqual((self._tickets(), ticket.state, ticket.step_ids.state), (ticket, 'open', 'waiting'))
+
     def test_yesterdays_ticket_is_404(self):
         ticket = self.issue()
         with self.service._liwan_writing():

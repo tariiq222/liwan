@@ -117,7 +117,7 @@ class TestQueueGuest(LiwanQueueDeviceCase):
             'company_id': branch.id, 'name_ar': 'ج', 'name_en': 'C', 'public_label': 'ج', 'prefix': 'C',
         })
         ticket = self.env['liwan.queue.service'].with_company(branch)._liwan_issue(queue, source='mobile')
-        branch.active = False
+        self.archive_branch(branch)
         for name, operation in (
             ('device', lambda: self.guest._liwan_device(device.id, token, 'kiosk')),
             ('entry', lambda: self.guest._liwan_branch(branch.id, settings.public_token)),

@@ -101,7 +101,7 @@ class TestQueuePairingRoutes(LiwanQueueDeviceCase):
     def test_a_binding_of_an_archived_branch_is_not_claimed(self):
         branch = self.env['res.company'].create({'name': 'Queue archived branch', 'parent_id': self.env.company.id})
         device, secret = self.bound(queues=self.env['liwan.queue.queue'], company=branch)
-        branch.active = False
+        self.archive_branch(branch)
         self.answer(STATUS, {'device_id': device.id, 'secret': secret}, status=404)
         self.assertFalse(device.token_hash)
 

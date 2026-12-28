@@ -71,6 +71,14 @@ class LiwanQueueDeviceCase(LiwanQueueRouteCase):
         for case, response in answers.items():
             self.assertEqual((response.status_code, response.json()), (404, expected), case)
 
+    def archive_branch(self, branch):
+        """Archive BRANCH as a request after the one that made it does: what its creation left to compute is stored first.
+
+        Accounting gives a new branch a bank account and checks at the next flush that it has an active company.
+        """
+        self.env.flush_all()
+        branch.active = False
+
     def make_branch_read_only(self):
         """Put the current company over the purchased number of branches."""
         self.env['liwan.tenant.branch'].create({
