@@ -46,6 +46,7 @@ RECORD_ROUTES = {
 
 # The shifts and warning-standing routes read only the current company (never its branches or parent), so they have their own matrix.
 CURRENT_COMPANY_ROUTES = {
+    'base_departure': '/api/v1/hr/employees/{}/departure',
     'schedule': '/api/v1/hr/shifts/schedules/{}',
     'assignment': '/api/v1/hr/shifts/assignments/{}',
     # Keyed by the employee id: the figure counts that employee's warnings in the current company only.
@@ -60,7 +61,7 @@ CURRENT_COMPANY_ROUTES = {
 
 # Every GET /api/v1 record, export or file route of liwan_hr, counted by the discovery test: the pillar's own 27,
 # the own-employee document routes (3), the leave approval route (1) and the expense claim, receipt and custody routes (4).
-EXPECTED_GET_RECORD_ROUTES = 35
+EXPECTED_GET_RECORD_ROUTES = 36
 
 # The lists the pillar serves, with the fixture key whose id must be the only one.
 LISTS = (
@@ -141,6 +142,7 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
             expense_claim.with_context(**{WRITE_CONTEXT: WRITE_TOKEN}).write({'state': 'submitted'})
             cls.recs[tag] = {
                 'employee': employee,
+                'base_departure': employee,
                 'expense_claim': expense_claim,
                 'custody': cls.env['liwan.hr.custody'].create({
                     'employee_id': employee.id, 'amount': 100, 'purpose': 'Isolation',
@@ -565,6 +567,18 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
                         record = self.recs[tag][kind]
                         self.assert_hidden_every_way(template.format(record.id), self.by_tag[tag].id)
 
+    def test_work_schedule_is_current_company_only(self):
+        for current, company in self.by_tag.items():
+            with self.subTest(company=current):
+                self.env_in(company)
+                body = self.assertVisible('/api/v1/hr/work-schedule').json()
+                self.assertEqual(body['default_schedule']['id'], company.resource_calendar_id.id)
+                choices = {schedule['id'] for schedule in body['choices']}
+                self.assertIn(self.recs[current]['schedule'].id, choices)
+                for tag in self.by_tag:
+                    if tag != current:
+                        self.assertNotIn(self.recs[tag]['schedule'].id, choices)
+
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_hr', EXPECTED_GET_RECORD_ROUTES)
 
@@ -593,6 +607,7 @@ exempt_isolation_route(
 )
 cover_isolation_routes((
     '/api/v1/hr/employees/<int:employee_id>',
+    '/api/v1/hr/employees/<int:employee_id>/departure',
     '/api/v1/hr/departments/<int:department_id>',
     '/api/v1/hr/leave/requests/<int:leave_id>',
     '/api/v1/hr/recruitment/jobs/<int:job_id>',

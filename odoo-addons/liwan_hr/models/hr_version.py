@@ -7,9 +7,9 @@ from odoo.tools import SQL
 # Stock gates the contract block behind hr.group_hr_manager, which also bypasses company
 # isolation on hr.version; the manage capability reads and writes it through these groups.
 CONTRACT_GROUPS = 'hr.group_hr_manager,liwan_hr.group_cap_hr_employees_manage'
-# Stock gates the departure block behind hr.group_hr_user. The offboarding read capability
-# joins it, so a departure is readable without the employee management capability;
-# hr.employee takes the groups of these fields through its _inherits link.
+# Stock gates the departure block behind hr.group_hr_user. Offboarding readers join it;
+# payroll readers get only the date and reason below. hr.employee takes the groups
+# of these fields through its _inherits link.
 OFFBOARDING_GROUPS = 'hr.group_hr_user,liwan_hr.group_cap_hr_offboarding_read'
 # The pair that opens hr.version for reading only (writing stays behind
 # hr.employees.manage): the offboarding area reads the departure fields of an employee.
@@ -53,7 +53,7 @@ class LiwanHrVersion(models.Model):
         string='Notice Period (days)',
         help='Days of notice either party must give to end the contract.',
         groups=CONTRACT_GROUPS, tracking=True)
-    # The stock departure block, regrouped for the offboarding capability.
+    # Base departure fields: payroll reads date and reason; management and offboarding also read the description.
     departure_reason_id = fields.Many2one(groups=PAYROLL_OFFBOARDING_GROUPS)
     departure_description = fields.Html(groups=OFFBOARDING_GROUPS)
     departure_date = fields.Date(groups=PAYROLL_OFFBOARDING_GROUPS)

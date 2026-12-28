@@ -39,6 +39,17 @@ const props = withDefaults(defineProps<{
   /** For state-backed mode (without backTo): warns before discarding unsaved edits on dismiss. */
   dirty?: boolean
   dismissible?: boolean
+  /** Visually hides the header bar while keeping title/description in the DOM for dialog accessibility. */
+  hideHeader?: boolean
+  /** External completion percentage override (clamped 0..100). */
+  progress?: number
+  /** Accessible label override for step progress bars. */
+  progressLabel?: string
+  /** Display text override for the rail header progress counter. */
+  progressText?: string
+  railTestId?: string
+  progressTestId?: string
+  closeTestId?: string
   testId?: string
 }>(), {
   open: true,
@@ -51,6 +62,8 @@ const props = withDefaults(defineProps<{
   submitDisabled: false,
   dirty: false,
   dismissible: true,
+  hideHeader: false,
+  closeTestId: 'action-modal-close',
 })
 
 const emit = defineEmits<{
@@ -119,7 +132,7 @@ const {
   reset,
 } = stepsState
 
-watch(() => props.step, (nextId) => {
+watch([() => props.step, stepList], ([nextId]) => {
   if (nextId && nextId !== activeStep.value) {
     stepsState.goTo(nextId, { force: true })
   }
@@ -161,11 +174,20 @@ const discardDialogContent: NonNullable<ModalProps['content']> & { 'data-testid'
 const showManagedFooter = computed(() => props.managedFooter && hasSteps.value && !slots.footer && footerActions.value === 0)
 const showFooter = computed(() => footerActions.value > 0 || Boolean(slots.footer) || (props.managedFooter && hasSteps.value))
 const busy = computed(() => props.pending || validating.value)
+const resolvedProgress = computed(() => (
+  props.progress !== undefined
+    ? Math.min(100, Math.max(0, Math.round(props.progress)))
+    : progressPercent.value
+))
+const resolvedProgressLabel = computed(() => props.progressLabel ?? t('app.stepProgress'))
+const resolvedProgressText = computed(() => props.progressText ?? `${activeIndex.value + 1}/${stepList.value.length}`)
 
 const modalUi = computed(() => ({
   overlay: 'liwan-action-modal-overlay',
   content: `liwan-action-modal liwan-action-modal--${props.size} divide-y-0 p-0`,
-  header: 'shrink-0 border-b border-default px-4 py-3.5 sm:px-6 min-h-0',
+  header: props.hideHeader
+    ? 'sr-only p-0 border-0 min-h-0'
+    : 'shrink-0 border-b border-default px-4 py-3.5 sm:px-6 min-h-0',
   body: 'flex min-h-0 flex-1 flex-col overflow-hidden p-0 sm:p-0',
   footer: showFooter.value
     ? 'liwan-action-modal-footer-surface shrink-0 border-t border-default px-4 py-3 sm:px-6'
@@ -174,7 +196,7 @@ const modalUi = computed(() => ({
 
 const stepperItems = computed(() => stepList.value.map((stepItem, index) => {
   const status = stepStatus(stepItem, index)
-  const skipped = skippedSteps.value.has(stepItem.id) && status !== 'current' && status !== 'error'
+  const skipped = status === 'skipped' || (skippedSteps.value.has(stepItem.id) && status !== 'current' && status !== 'error')
   const triggerClass = status === 'error'
     ? 'bg-status-danger-soft text-status-danger-foreground group-data-[state=active]:bg-status-danger-soft group-data-[state=active]:text-status-danger-foreground group-data-[state=completed]:bg-status-danger-soft group-data-[state=completed]:text-status-danger-foreground ring-1 ring-error'
     : skipped
@@ -199,7 +221,7 @@ function railBadgeState(stepItem: ActionStep, index: number): string {
   const status = stepStatus(stepItem, index)
   if (status === 'error') return 'error'
   if (status === 'current') return 'current'
-  if (skippedSteps.value.has(stepItem.id)) return 'skipped'
+  if (status === 'skipped' || skippedSteps.value.has(stepItem.id)) return 'skipped'
   return status
 }
 
@@ -347,7 +369,7 @@ defineExpose({
     <template #header>
       <div class="flex min-w-0 flex-1 items-start gap-3">
         <span
-          v-if="icon"
+          v-if="!hideHeader && icon"
           data-slot="action-modal-icon"
           aria-hidden="true"
           class="liwan-icon-tile liwan-icon-tile--md mt-0.5"
@@ -360,23 +382,25 @@ defineExpose({
             <component :is="isRouteBacked ? 'h1' : 'h2'" :id="titleId" class="truncate text-lg font-semibold text-highlighted">
               {{ title }}
             </component>
-            <slot name="header-extra" v-bind="slotContext" />
+            <slot v-if="!hideHeader" name="header-extra" v-bind="slotContext" />
           </div>
           <p v-if="description" :id="descriptionId" class="mt-0.5 text-sm text-muted">
             {{ description }}
           </p>
         </div>
         <div
-          v-if="hasSteps && effectiveLayout === 'rail'"
+          v-if="!hideHeader && hasSteps && effectiveLayout === 'rail'"
           data-slot="action-modal-rail-progress"
           class="hidden shrink-0 items-center gap-2.5 self-center md:flex"
         >
-          <SharedProgress class="w-24" :value="progressPercent" size="sm" :label="t('app.stepProgress')" />
-          <span class="text-xs font-semibold tabular-nums text-muted">
-            {{ activeIndex + 1 }}/{{ stepList.length }}
+          <SharedProgress class="w-24" :value="resolvedProgress" size="sm" :label="resolvedProgressLabel" />
+          <span :data-testid="progressTestId" class="text-xs font-semibold tabular-nums text-muted">
+            {{ resolvedProgressText }}
           </span>
         </div>
+        <slot v-if="!hideHeader" name="header-actions" v-bind="slotContext" />
         <UButton
+          v-if="!hideHeader"
           icon="i-lucide-x"
           color="neutral"
           variant="ghost"
@@ -384,7 +408,7 @@ defineExpose({
           class="shrink-0"
           :disabled="busy"
           :aria-label="t('app.close')"
-          data-testid="action-modal-close"
+          :data-testid="closeTestId"
           @click="requestClose"
         />
       </div>
@@ -406,7 +430,7 @@ defineExpose({
             {{ t('app.stepOptional') }}
           </span>
         </div>
-        <SharedProgress :value="progressPercent" size="sm" :label="t('app.stepProgress')" />
+        <SharedProgress :value="resolvedProgress" size="sm" :label="resolvedProgressLabel" />
       </div>
 
       <!-- Desktop top horizontal stepper (2-4 steps or stepLayout="top") -->
@@ -440,6 +464,7 @@ defineExpose({
           v-if="hasSteps && effectiveLayout === 'rail'"
           :aria-label="t('app.stepsNav')"
           data-slot="action-modal-rail"
+          :data-testid="railTestId"
           class="liwan-action-modal-rail hidden shrink-0 flex-col gap-1 overflow-y-auto border-e border-default bg-elevated/40 p-3 md:flex md:w-60"
         >
           <button
@@ -448,6 +473,7 @@ defineExpose({
             type="button"
             :aria-current="activeStep === stepItem.id ? 'step' : undefined"
             :disabled="!canSelect(stepItem.id) || busy"
+            :data-testid="stepItem.testId"
             :data-step-id="stepItem.id"
             :data-step-status="stepStatus(stepItem, index)"
             class="flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
@@ -463,9 +489,9 @@ defineExpose({
               :class="railBadgeClass(stepItem, index)"
               aria-hidden="true"
             >
-              <UIcon v-if="stepStatus(stepItem, index) === 'error'" name="i-lucide-alert-circle" class="size-3.5" />
-              <UIcon v-else-if="skippedSteps.has(stepItem.id) && stepStatus(stepItem, index) !== 'current'" name="i-lucide-minus" class="size-3.5" />
-              <UIcon v-else-if="stepStatus(stepItem, index) === 'complete'" name="i-lucide-check" class="size-3.5" />
+              <UIcon v-if="railBadgeState(stepItem, index) === 'error'" name="i-lucide-alert-circle" class="size-3.5" />
+              <UIcon v-else-if="railBadgeState(stepItem, index) === 'skipped'" name="i-lucide-minus" class="size-3.5" />
+              <UIcon v-else-if="railBadgeState(stepItem, index) === 'complete'" name="i-lucide-check" class="size-3.5" />
               <span v-else>{{ index + 1 }}</span>
             </span>
             <span class="min-w-0 flex-1">

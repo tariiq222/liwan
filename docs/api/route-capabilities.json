@@ -1877,6 +1877,20 @@
       "handler": "list_calls",
       "no_capability_reason": null
     },
+    "GET /api/v1/crm/opportunities/{lead_id}/history": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.leads.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "get_opportunity_history",
+      "no_capability_reason": null
+    },
     "GET /api/v1/crm/opportunities/{lead_id}/orders": {
       "addon": "liwan_sales_crm",
       "auth": "user",
@@ -2123,6 +2137,20 @@
         "registry:liwan.customers.service"
       ],
       "handler": "get_customer",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/customers/{customer_id}/history": {
+      "addon": "liwan_customers",
+      "auth": "user",
+      "capability_keys": [
+        "customers.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "registry:liwan.customers.service"
+      ],
+      "handler": "list_history",
       "no_capability_reason": null
     },
     "GET /api/v1/document-contexts/{kind}/{subject_id}": {
@@ -4142,6 +4170,22 @@
       "handler": "get_department",
       "no_capability_reason": null
     },
+    "GET /api/v1/hr/departure-reasons": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage",
+        "hr.offboarding.read",
+        "hr.payroll.read"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "list_departure_reasons",
+      "no_capability_reason": null
+    },
     "GET /api/v1/hr/employees": {
       "addon": "liwan_hr",
       "auth": "user",
@@ -4168,6 +4212,22 @@
         "hr.enabled"
       ],
       "handler": "get_employee",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/employees/{employee_id}/departure": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage",
+        "hr.offboarding.read",
+        "hr.payroll.read"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "get_departure",
       "no_capability_reason": null
     },
     "GET /api/v1/hr/expenses/categories": {
@@ -4738,21 +4798,6 @@
         "hr.offboarding"
       ],
       "handler": "get_offboarding_plan",
-      "no_capability_reason": null
-    },
-    "GET /api/v1/hr/offboarding/reasons": {
-      "addon": "liwan_hr",
-      "auth": "user",
-      "capability_keys": [
-        "hr.offboarding.read"
-      ],
-      "capability_match": "all",
-      "capability_source": "body",
-      "feature_keys": [
-        "hr.enabled",
-        "hr.offboarding"
-      ],
-      "handler": "list_departure_reasons",
       "no_capability_reason": null
     },
     "GET /api/v1/hr/offboarding/runs/{run_id}": {
@@ -5506,6 +5551,20 @@
         "hr.warnings"
       ],
       "handler": "get_warning",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/work-schedule": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "get_work_schedule",
       "no_capability_reason": null
     },
     "GET /api/v1/inbox/agents": {
@@ -10351,6 +10410,20 @@
       "handler": "patch_employee",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/hr/employees/{employee_id}/departure": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "patch_departure",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/hr/expenses/categories/{category_id}": {
       "addon": "liwan_hr",
       "auth": "user",
@@ -10546,21 +10619,6 @@
         "hr.leave"
       ],
       "handler": "patch_leave_settings",
-      "no_capability_reason": null
-    },
-    "PATCH /api/v1/hr/offboarding/departures/{employee_id}": {
-      "addon": "liwan_hr",
-      "auth": "user",
-      "capability_keys": [
-        "hr.offboarding.manage"
-      ],
-      "capability_match": "all",
-      "capability_source": "body",
-      "feature_keys": [
-        "hr.enabled",
-        "hr.offboarding"
-      ],
-      "handler": "patch_departure",
       "no_capability_reason": null
     },
     "PATCH /api/v1/hr/offboarding/plans/{plan_id}": {
@@ -10788,6 +10846,20 @@
         "hr.warnings"
       ],
       "handler": "patch_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/work-schedule": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "patch_work_schedule",
       "no_capability_reason": null
     },
     "PATCH /api/v1/inbox/agents/{user_id}": {
@@ -15168,6 +15240,20 @@
       "handler": "archive_employee",
       "no_capability_reason": null
     },
+    "POST /api/v1/hr/employees/{employee_id}/departure": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "register_departure",
+      "no_capability_reason": null
+    },
     "POST /api/v1/hr/employees/{employee_id}/unarchive": {
       "addon": "liwan_hr",
       "auth": "user",
@@ -15695,21 +15781,6 @@
         "hr.leave"
       ],
       "handler": "refuse_request",
-      "no_capability_reason": null
-    },
-    "POST /api/v1/hr/offboarding/departures": {
-      "addon": "liwan_hr",
-      "auth": "user",
-      "capability_keys": [
-        "hr.offboarding.manage"
-      ],
-      "capability_match": "all",
-      "capability_source": "body",
-      "feature_keys": [
-        "hr.enabled",
-        "hr.offboarding"
-      ],
-      "handler": "register_departure",
       "no_capability_reason": null
     },
     "POST /api/v1/hr/offboarding/plans": {
@@ -19536,6 +19607,20 @@
         "hr.payroll"
       ],
       "handler": "put_settlement",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/hr/work-schedule/default": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.employees.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled"
+      ],
+      "handler": "put_default_work_schedule",
       "no_capability_reason": null
     },
     "PUT /api/v1/inbox/agents/{user_id}/shifts": {

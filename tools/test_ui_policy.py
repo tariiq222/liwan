@@ -566,9 +566,13 @@ class StaticGateTest(unittest.TestCase):
             policy.UI_COMPONENTS + "shared/form/UnsavedChanges.vue": "<UModal />",
             policy.VENDOR_ADMIN_COMPONENTS + "AdminMobileNav.vue": "<USlideover />",
         }
+        self.assertEqual(policy.OVERLAY_OWNERS, set(owners))
         self.assertEqual(policy.overlay_errors(owners), [])
         self.assertTrue(policy.overlay_errors({
             self.COMPONENTS + "crm/opportunity/CrmOpportunityMoveSheet.vue": "<USlideover />",
+        }))
+        self.assertTrue(policy.overlay_errors({
+            self.COMPONENTS + "setup/SetupWizardModal.vue": "<UModal />",
         }))
 
     def test_command_palette_and_define_shortcuts_have_one_owner(self):

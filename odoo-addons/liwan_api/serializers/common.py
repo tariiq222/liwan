@@ -27,6 +27,12 @@ def person_ref(user):
     return {'id': user.id, 'name': user.name, 'user_id': user.id} if user else None
 
 
+def readable_ref(record):
+    """``ref`` of a related record the caller may not be able to read, None then. The contact of a departed user is one: it
+    follows its company's visibility once no active internal user holds it."""
+    return ref(record) if record.has_access('read') else None
+
+
 def parse_iso_date(value, field):
     """A ``YYYY-MM-DD`` calendar day as a date; None stays None, anything else is a 422 ``invalid`` on ``field``."""
     if value is None:

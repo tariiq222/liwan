@@ -9,6 +9,7 @@ from psycopg2 import IntegrityError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
+from .common import set_hr_feature
 from .payroll_common import PayrollCase
 from odoo.addons.liwan_hr.models.payroll_math import (
     ABSENCE_ALL_DAYS,
@@ -87,6 +88,24 @@ class TestPayrollEos(PayrollCase):
         res = self._confirm(self.approver, self.leaver)
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
+
+    def test_base_departure_can_be_settled_without_offboarding(self):
+        set_hr_feature(self, 'hr.offboarding', False)
+        employee = self.make_employee('Eos Base Departure', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        self._login(self.offboarder)
+        departure = self.api('POST', f'/api/v1/hr/employees/{employee.id}/departure', json={
+            'departure_date': '2026-11-30', 'departure_reason_id': self.resigned.id,
+        })
+        self.assertEqual(departure.status_code, 201, departure.text)
+        draft = self._put_settlement(self.officer, employee, {'case': 'resignation', 'open_deductions': 0})
+        self.assertEqual(draft.status_code, 200, draft.text)
+        self.assertEqual((draft.json()['state'], draft.json()['departure_date']), ('draft', '2026-11-30'))
+        confirmed = self._confirm(self.approver, employee)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()['state'], 'confirmed')
+        with patch('odoo.fields.Date.context_today', return_value=DEPARTURE):
+            self.assertEqual(employee._liwan_exit_blockers(), [])
 
     def test_eos_award_boundaries(self):
         wage = Decimal(10000)

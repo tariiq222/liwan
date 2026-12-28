@@ -38,6 +38,8 @@ async function load(file: string, url: RouteLocationRaw) {
     // Namespace metadata such as Node's `module.exports` is not a Function parameter.
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick,
     ...tabs, ...filters, parseOffset, firstQuery, parsePositiveId, isCalendarDate, ApiError, returnToQuery, useMeetingListQuerySync, _defineComponent: Vue.defineComponent,
+    useHrEmployeeDeparture: emptyQuery, useHrSettlement: emptyQuery, useHrEosEstimate: emptyQuery, useSaveHrSettlement: emptyQuery, useConfirmHrSettlement: emptyQuery,
+    usePayrollConflict: () => ({ failure: Vue.ref(null), conflict: Vue.ref(false), reloading: Vue.ref(false), reloadFailure: Vue.ref(null), reload: () => undefined }),
     onMounted: () => {}, onBeforeUnmount: () => {}, onUnmounted: () => {}, onScopeDispose: Vue.onScopeDispose,
     useNuxtApp: () => ({ hook: hooks.hook }),
     useRoute: () => router.currentRoute.value, useRouter: () => router,
