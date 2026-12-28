@@ -248,21 +248,21 @@ it('loads the real card and badge endpoints once per identical request, preservi
   const features = appManifests.flatMap(manifest => manifest.feature ? [manifest.feature] : [])
   me.value = { ...me.value!, platform: { state: 'active', read_only: false, readable_features: features, writable_features: features } }
   const badges = vue.runWithContext(() => scope.run(() => useCoreAppCounts())!)
-  // Mounting the phone badge after the sidebar has loaded must reuse the same responses too.
-  await settle()
-  const phoneBadges = vue.runWithContext(() => scope.run(() => useCoreAppCounts())!)
-  await settle()
-  expect(Object.fromEntries(result.value.map(entry => [entry.labelKey, entry.value]))).toEqual({
-    'launcher.figures.tasks.open': 5, 'launcher.figures.tasks.overdue': 2,
-    'launcher.figures.crm.due': 6, 'launcher.figures.crm.today': 3,
-    'launcher.figures.inbox.open': 12, 'launcher.figures.inbox.unassigned': 3,
-    'launcher.figures.chat.unread': 4, 'launcher.figures.chat.channels': 2,
-    'launcher.figures.meetings.upcoming': 7, 'launcher.figures.meetings.followup': 8,
-    'launcher.figures.projects.count': 6, 'launcher.figures.projects.attention': 1,
-    'launcher.figures.helpdesk.open': 11, 'launcher.figures.helpdesk.unassigned': 4,
+  await vi.waitFor(() => {
+    expect(Object.fromEntries(result.value.map(entry => [entry.labelKey, entry.value]))).toEqual({
+      'launcher.figures.tasks.open': 5, 'launcher.figures.tasks.overdue': 2,
+      'launcher.figures.crm.due': 6, 'launcher.figures.crm.today': 3,
+      'launcher.figures.inbox.open': 12, 'launcher.figures.inbox.unassigned': 3,
+      'launcher.figures.chat.unread': 4, 'launcher.figures.chat.channels': 2,
+      'launcher.figures.meetings.upcoming': 7, 'launcher.figures.meetings.followup': 8,
+      'launcher.figures.projects.count': 6, 'launcher.figures.projects.attention': 1,
+      'launcher.figures.helpdesk.open': 11, 'launcher.figures.helpdesk.unassigned': 4,
+    })
+    expect(badges.value).toEqual({ tasks: 5, chat: 4 })
   })
-  expect(badges.value).toEqual({ tasks: 5, chat: 4 })
-  expect(phoneBadges.value).toEqual(badges.value)
+  // Mounting the phone badge after the sidebar has loaded must reuse the same responses too.
+  const phoneBadges = vue.runWithContext(() => scope.run(() => useCoreAppCounts())!)
+  await vi.waitFor(() => expect(phoneBadges.value).toEqual(badges.value))
   expect(api).toHaveBeenCalledTimes(10)
   expect(api).toHaveBeenCalledWith('/api/v1/my-tasks/summary', expect.objectContaining({ query: { assigned: 'me' } }))
   expect(api).toHaveBeenCalledWith('/api/v1/inbox/conversations', expect.objectContaining({ query: { state: 'open', limit: 1 } }))
@@ -275,8 +275,7 @@ it('loads the real card and badge endpoints once per identical request, preservi
 it('refreshes the real chat summaries from current bus events without changing the bus', async () => {
   const api = vi.fn(async () => ({ items: [], total: 4 }))
   const { result, client } = mountFigures([...chatAppCard.figures!], { api })
-  await settle()
-  expect(result.value.map(entry => entry.value)).toEqual([4, 4])
+  await vi.waitFor(() => expect(result.value.map(entry => entry.value)).toEqual([4, 4]))
   let socket!: { onopen?: () => void; onmessage?: (event: { data: string }) => void }
   vi.stubGlobal('useRuntimeConfig', () => ({ public: { wsUrl: '' } }))
   vi.stubGlobal('location', { protocol: 'https:', host: 'liwan.test' })

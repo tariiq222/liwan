@@ -12,7 +12,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/components/finance/payments/PaymentForm.vue:160', 'معاينة الخادم لاستقطاع دفعة مورّد في نموذج الدفع: مبلغ الدفعة وما يستلمه المورّد وبنود الاستقطاع، وأسباب الرفض مع طريق المعالجة. لا حساب ضريبي في المتصفح.'),
+    ...storyContext('apps/web/app/components/finance/payments/PaymentForm.vue:162', 'معاينة الخادم لاستقطاع دفعة مورّد في نموذج الدفع: مبلغ الدفعة وما يستلمه المورّد وبنود الاستقطاع، وأسباب الرفض مع طريق المعالجة. لا حساب ضريبي في المتصفح.'),
   },
   render: args => ({
     components: { PaymentWithholdingPreview },

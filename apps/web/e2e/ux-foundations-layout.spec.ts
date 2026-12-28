@@ -14,10 +14,11 @@ test('creation uses its actual pixel width at the small font size', async ({ pag
 test('long simple creation keeps Create visible and submits its own form from the footer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await enterFoundation(page, '/projects/new')
-  const create = page.getByTestId('project-create-submit')
-  await expect(create).toBeEnabled()
   const name=`مشروع رحلة القالب ${Date.now()}`
   await page.getByTestId('project-create-name').fill(name)
+  await page.getByTestId('project-create-next').click()
+  const create = page.getByTestId('project-create-submit')
+  await expect(create).toBeEnabled()
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-objective-2').fill('هدف في نهاية النموذج الطويل')
@@ -50,7 +51,7 @@ test.describe('touch controls', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
   test('creation actions have 44px touch targets after moving outside the shell', async ({ page }) => {
     await enterFoundation(page, '/projects/new')
-    const actions=[page.getByTestId('project-create-submit'),page.getByRole('button',{name:'إلغاء',exact:true})]
+    const actions=[page.getByTestId('project-create-next'),page.getByRole('button',{name:'إلغاء',exact:true})]
     for(const action of actions){
       await expect(action).toBeVisible()
       const minimum=await action.evaluate(element=>({width:getComputedStyle(element).minWidth,height:getComputedStyle(element).minHeight}))

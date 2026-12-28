@@ -89,14 +89,16 @@ test('a manager creates a WhatsApp template and sees it waiting for Meta review'
   await expect(screen.getByText('appointment_reminder')).toBeVisible(slow);
   await expect(screen.getByText('summer_offer')).toBeVisible(slow);
 
-  // Create one: the name is slugged as typed and the preview follows the body and its example.
+  // Create one: the route-backed stepped modal (identity → content → extras), name slugged and preview following.
   await screen.getByTestId('inbox-template-create').tap();
   await expect(browser).toHaveURL(/\/inbox\/templates\/channels\/1\/new/, slow);
   await screen.getByTestId('inbox-template-name').fill(name);
+  await screen.getByTestId('inbox-template-next').tap();
   await screen.getByTestId('inbox-template-body').fill('مرحبًا ');
   await screen.getByTestId('inbox-template-add-variable').tap();
   await screen.getByTestId('inbox-template-example-0').fill('سارة');
   await expect(screen.getByTestId('inbox-template-preview-body')).toContainText('مرحبًا سارة');
+  await screen.getByTestId('inbox-template-next').tap();
   await screen.getByTestId('inbox-template-submit').tap();
 
   // It opens as a page, in review and read-only, and appears in the list as waiting.
@@ -321,7 +323,7 @@ test('a manager builds an audience, creates a campaign, launches it and watches 
   await expect(screen.getByTestId('inbox-audience-counts')).toBeVisible(slow);
   await expect(screen.getByTestId('inbox-audience-members')).toContainText('ليلى القحطاني', slow);
 
-  // A campaign: channel, template, audience and the mapping of the template variables; the preview follows.
+  // A campaign: stepped modal (basics → content & preview → schedule).
   await app.open('/inbox/campaigns/new');
   await screen.getByTestId('inbox-campaign-name').fill(campaign);
   await screen.getByTestId('inbox-campaign-channel').tap();
@@ -330,10 +332,12 @@ test('a manager builds an audience, creates a campaign, launches it and watches 
   await screen.getByRole('option', /appointment_reminder/).tap();
   await screen.getByTestId('inbox-campaign-audience').tap();
   await screen.getByRole('option', new RegExp(audience)).tap();
+  await screen.getByTestId('inbox-campaign-next').tap();
   await expect(screen.getByTestId('inbox-campaign-params')).toBeVisible(slow);
   await screen.getByTestId('inbox-campaign-param-body-1').getByRole('textbox').fill('عميلنا');
   await screen.getByTestId('inbox-campaign-param-body-2').getByRole('textbox').fill('الخميس');
   await screen.getByTestId('inbox-campaign-param-button-1').getByRole('textbox').fill('4521');
+  await screen.getByTestId('inbox-campaign-next').tap();
   await screen.getByTestId('inbox-campaign-submit').tap();
   await expect(browser).toHaveURL(/\/inbox\/campaigns\/\d+$/, slow);
 

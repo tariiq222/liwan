@@ -516,6 +516,12 @@
       "defaultBadge": "الافتراضي",
       "editDefault": "تعديل من إعدادات أسبوع العمل",
       "timeTab": "الوقت والدوام"
+    },
+    "lifecycle": {
+      "stepDetails": "بيانات الخطة"
+    },
+    "insurance": {
+      "stepValidity": "الصلاحية والتكلفة"
     }
   }
 }

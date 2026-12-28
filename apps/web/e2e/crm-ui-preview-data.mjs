@@ -134,13 +134,13 @@ const withWinFlags = row => Object.defineProperties(row, {
   can_quote: { get: () => salesCrmWinByOrder() && salesCrmCanQuote(), enumerable: true },
 })
 const seedOpportunities = () => {
-  const base = { email: '', notes: '', lost_reason: null, customer: null, package: null, list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, status: 'pending', references: [] }
+  const base = { email: '', company_name: '', tags: [], notes: '', lost_reason: null, customer: null, package: null, list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, status: 'pending', references: [] }
   const row = (id, contact_name, phone, stageId, userId, sourceId, extra = {}) => withWinFlags({
     ...base, id, contact_name, phone, stage: ref(seedLists().stages, stageId), user: mockUserRef(userId), source: ref(seedLists().sources, sourceId),
     properties: propertiesOf(SEED_PROPERTIES), created_at: seededCreatedAt(id), ...extra,
   })
   return [
-    row(1, 'أحمد العتيبي', '0501234567', 1, 2, 1, { attempt_count: 1, next_call_at: iso(-3), email: 'ahmad@example.com', probability: 25, notes: 'اتصل بعد الظهر\nيسأل عن التوصيل' }),
+    row(1, 'أحمد العتيبي', '0501234567', 1, 2, 1, { attempt_count: 1, next_call_at: iso(-3), email: 'ahmad@example.com', company_name: 'شركة آفاق', tags: [{ id: 1, name: 'طلب عرض سعر' }, { id: 2, name: 'Website' }], probability: 25, notes: 'اتصل بعد الظهر\nيسأل عن التوصيل' }),
     row(2, 'سارة القحطاني', '0507654321', 2, 2, 2, {
       attempt_count: 1, next_call_at: iso(20), probability: 50,
       properties: propertiesOf(SEED_PROPERTIES, { sector: 'retail', city: 'الرياض', branch_count: 3, decision_maker: true, follow_up_on: '2026-12-01', interests: ['pricing'] }),
@@ -426,7 +426,7 @@ function crmOpportunityWrite(method, path, body) {
     if (!validPhone(phone)) return invalid('phone', 'invalid phone', 'invalid_phone')
     if (opportunities.some(item => phoneDigits(item.phone) === phoneDigits(phone))) return invalid('phone', 'duplicate phone', 'duplicate_phone')
     const created = withWinFlags({
-      id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone, email: body.email ?? '', notes: '',
+      id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone, email: body.email ?? '', company_name: '', tags: [], notes: '',
       stage: ref(lists.stages, firstStage().id), user: mockUserRef('user_id' in body ? body.user_id : 2), source: ref(lists.sources, body.source_id),
       package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0,
       next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), properties: propertiesOf(settings.values.lead_properties), references: [],
@@ -596,7 +596,7 @@ function commitImport(body, checked) {
   for (const item of fresh) {
     nextId += 1
     opportunities.unshift(withWinFlags({
-      id: nextId, contact_name: item.name, phone: item.phone, email: item.email, notes: item.notes, stage: ref(lists.stages, firstStage().id), user: mockUserRef(agentId),
+      id: nextId, contact_name: item.name, phone: item.phone, email: item.email, company_name: '', tags: [], notes: item.notes, stage: ref(lists.stages, firstStage().id), user: mockUserRef(agentId),
       source: ref(lists.sources, body.source_id), package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0,
       expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0),
       properties: propertiesOf(settings.values.lead_properties), references: [],

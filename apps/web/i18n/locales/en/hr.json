@@ -516,6 +516,12 @@
       "defaultBadge": "Default",
       "editDefault": "Edit in work-week settings",
       "timeTab": "Time and work schedules"
+    },
+    "lifecycle": {
+      "stepDetails": "Plan details"
+    },
+    "insurance": {
+      "stepValidity": "Validity & cost"
     }
   }
 }

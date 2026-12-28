@@ -47,7 +47,7 @@ export const Form: Story = {
 // so that closing it navigates and SharedUnsavedChanges answers that navigation, as on /new routes.
 export const FormTemplate: Story = {
   name: 'قالب النموذج',
-  parameters: storyContext('apps/web/app/pages/settings/team/users/new.vue:145', 'قالب النموذج: نافذة الإجراء المرتبطة بالمسار، وأقسام النموذج، وحماية المسودة عند الإغلاق.'),
+  parameters: storyContext('apps/web/app/pages/settings/team/users/new.vue:234', 'قالب النموذج: نافذة الإجراء المرتبطة بالمسار، وأقسام النموذج، وحماية المسودة عند الإغلاق.'),
   render: () => ({
     setup() {
       const router = useRouter()
@@ -140,7 +140,7 @@ export const CompactAction: Story = {
 
 export const MultiStepTop: Story = {
   name: 'متعدد الخطوات — أفقي',
-  parameters: storyContext('apps/web/app/pages/projects/new.vue:57', 'نافذة متعددة الخطوات بشريط أفقي علوي (`UStepper`) لثلاث خطوات مع تذييل مُدار تلقائيًا (`managed-footer`) وتبديل تفاعلي بين الخطوات.'),
+  parameters: storyContext('apps/web/app/pages/projects/new.vue:94', 'نافذة متعددة الخطوات بشريط أفقي علوي (`UStepper`) لثلاث خطوات مع تذييل مُدار تلقائيًا (`managed-footer`) وتبديل تفاعلي بين الخطوات.'),
   render: () => ({
     components: { ActionModal, FormSection },
     setup() {

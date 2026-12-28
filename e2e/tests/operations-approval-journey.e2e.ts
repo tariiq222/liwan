@@ -48,6 +48,7 @@ test('[J-05] a three-stage request is returned, resubmitted and approved in orde
   await app.open('/settings/apps/operations/processes/new');
   const panel = screen.getByRole('dialog', 'إجراء جديد');
   await panel.getByRole('textbox', 'العنوان*').fill(processName);
+  await panel.getByRole('button', 'التالي').tap();
   for (const [index, stage] of STAGES.entries()) {
     if (index > 0) await panel.getByRole('button', 'إضافة مرحلة').tap();
     await panel.getByRole('textbox', 'اسم المرحلة*').nth(index).fill(stage);

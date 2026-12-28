@@ -22,6 +22,8 @@ import {
 const opportunity = {
   id: 7,
   contact_name: 'Customer',
+  company_name: 'Visitor organization',
+  tags: [{ id: 8, name: 'Quotation requested' }],
   phone: '+966501234567',
   email: '',
   notes: '',
@@ -58,6 +60,18 @@ describe('CrmOpportunitySchema', () => {
   it('accepts the serializer shape', () => {
     expect(CrmOpportunitySchema.parse(opportunity)).toEqual(opportunity)
     expect(CrmOpportunityListSchema.parse({ items: [opportunity], total: 1 }).total).toBe(1)
+  })
+
+  it('requires the visitor organization and tags without widening tag references', () => {
+    const { company_name: _company, ...withoutCompany } = opportunity
+    const { tags: _tags, ...withoutTags } = opportunity
+    expect(() => CrmOpportunitySchema.parse(withoutCompany)).toThrow()
+    expect(() => CrmOpportunitySchema.parse(withoutTags)).toThrow()
+    expect(CrmOpportunitySchema.parse({ ...opportunity, company_name: '', tags: [] }).company_name).toBe('')
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, company_name: null })).toThrow()
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, tags: [{ id: 8, name: 'Quote', color: 1 }] })).toThrow()
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, tags: [{ id: '8', name: 'Quote' }] })).toThrow()
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, tags: [{ id: 8 }] })).toThrow()
   })
 
   it('says whether an order, not a package, wins the opportunity', () => {
