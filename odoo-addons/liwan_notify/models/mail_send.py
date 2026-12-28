@@ -84,7 +84,8 @@ class LiwanMailSend(models.AbstractModel):
         domain may not send. Where it is not configured (``non_saas``, or an installation without OCI) it is the
         operator's sender, or ``None`` when none is configured (spec 5.6). A demo has no sender, whatever its domain.
         """
-        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+        if (self.env['liwan.entitlement.service']._liwan_restore_hold_active()
+                or not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
             return None
         domains = self.env['liwan.mail.domain']
         if not domains._liwan_provider_configured():

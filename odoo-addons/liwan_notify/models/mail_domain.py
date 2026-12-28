@@ -140,6 +140,11 @@ class LiwanMailDomain(models.Model):
     # --- the flow ----------------------------------------------------------------------------------------------
 
     @api.model
+    def _liwan_require_restore_open(self):
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            raise LiwanMailRefused(self.env._('Mail domain work is held during workspace restore.'), 'restore_external_disabled')
+
+    @api.model
     def _liwan_normalize(self, domain, local_part):
         """``(domain, local_part)`` lower-cased, or a ``MailDomainInputError`` naming the refused input."""
         domain = (domain or '').strip().lower().rstrip('.') if isinstance(domain, str) else ''
@@ -166,6 +171,7 @@ class LiwanMailDomain(models.Model):
         The pending clock of each domain lives on its ``liwan.mail.domain.attempt``, which switching domains never
         overwrites, so a domain it does not own cannot be held by restarting or alternating it.
         """
+        self._liwan_require_restore_open()
         domain, local_part = self._liwan_normalize(domain, local_part)
         row = self._liwan_current()
         if row:
@@ -204,6 +210,7 @@ class LiwanMailDomain(models.Model):
 
         The ids the provider already returned stay written, so a later call resumes; ``MailDomainTaken`` is raised.
         """
+        self._liwan_require_restore_open()
         self.ensure_one()
         try:
             self._liwan_provider().create_domain(self)
@@ -216,6 +223,7 @@ class LiwanMailDomain(models.Model):
         return True
 
     def _liwan_refresh_records(self):
+        self._liwan_require_restore_open()
         self.write({'records': self._liwan_provider().read_records(self)})
 
     def _liwan_provider_failed(self, error):
@@ -235,6 +243,7 @@ class LiwanMailDomain(models.Model):
 
     def _liwan_check(self):
         """Ask the provider for the state and move the row: verified, back to pending, failed, or a new return path."""
+        self._liwan_require_restore_open()
         self._liwan_lock()
         if self.state == 'pending_dns':
             try:
@@ -272,6 +281,7 @@ class LiwanMailDomain(models.Model):
 
     def _liwan_recreate_return_path(self):
         """Replace the return path at the provider, store its new record and wait for DNS again."""
+        self._liwan_require_restore_open()
         self._liwan_lock()
         try:
             path_id = self._liwan_provider().recreate_return_path(self)
@@ -293,12 +303,14 @@ class LiwanMailDomain(models.Model):
         The row goes back to ``not_started`` with its domain; the domain's attempt keeps its pending clock. A provider
         failure raises and changes nothing.
         """
+        self._liwan_require_restore_open()
         self._liwan_lock()
         self._liwan_refuse_if_paused()
         self._liwan_release({'last_error': False})
 
     def _liwan_delete(self):
         """Offboarding: delete the provider resources, then the row, then rewrite the filter; a provider failure raises."""
+        self._liwan_require_restore_open()
         self._liwan_lock()
         self._liwan_provider().delete_domain(self)
         self.unlink()
@@ -309,6 +321,7 @@ class LiwanMailDomain(models.Model):
 
         A failed provider delete raises and keeps the row as it is, so the next run tries again.
         """
+        self._liwan_require_restore_open()
         self._liwan_lock()
         self.env['liwan.mail.domain.attempt']._liwan_expire(self.domain)
         self._liwan_release({
@@ -321,6 +334,7 @@ class LiwanMailDomain(models.Model):
 
     def _liwan_release(self, values):
         """Delete the provider resources and keep the row as ``not_started`` with ``values``; then rewrite the filter."""
+        self._liwan_require_restore_open()
         self._liwan_provider().delete_domain(self)
         was_verified = self.state == 'verified'
         self.write({
@@ -349,6 +363,7 @@ class LiwanMailDomain(models.Model):
         The tenant lifecycle (deletion) calls this first, as the superuser, and stops the deletion when it raises.
         A demo holds nothing at the provider and calls it for nothing.
         """
+        self._liwan_require_restore_open()
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             return
         for row in self.search([]):
@@ -359,6 +374,7 @@ class LiwanMailDomain(models.Model):
 
         No tenant route clears a pause: the cause (a bad list, a spam complaint) is reviewed first.
         """
+        self._liwan_require_restore_open()
         self.write({'paused': False, 'pause_reason': False, 'paused_at': False, 'resumed_at': fields.Datetime.now()})
 
     @api.model
@@ -377,7 +393,8 @@ class LiwanMailDomain(models.Model):
 
         A demo does none of this.
         """
-        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+        if (self.env['liwan.entitlement.service']._liwan_restore_hold_active()
+                or not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
             return
         try:
             with self.env.cr.savepoint():
