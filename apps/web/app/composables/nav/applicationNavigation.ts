@@ -2,7 +2,7 @@ import type { ShellNavigationItem, ShellNavigationLink, ShellQuickItem } from '@
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
 import type { CreateActionRoute } from './createActions'
 import { contextLinksForModule, moduleContextLinks, sidebarMenuForModule, visibleShellModules, type ShellContextLink } from './shellModules'
-import { contextLinkTestId, groupSections, railModel } from './sidebarModel'
+import { contextLinkTestId, groupSections, railModel, type ShellRailModel } from './sidebarModel'
 import { quickViewsModel } from './quickViewsModel'
 import { flatSidebar } from './flatSidebar'
 import type { RecentRecord } from './recentRecords'
@@ -10,6 +10,8 @@ import { normalizedPath } from '../../utils/routePath'
 
 export interface ApplicationNavigationInput {
   identity: AccessIdentity
+  /** The same identity's current filtered rail, when the caller already owns that projection. */
+  rail?: ShellRailModel
   route: CreateActionRoute
   activeId: string | null
   contextLinks: readonly ShellContextLink[]
@@ -37,7 +39,7 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
   const t = input.translate
   const personal = input.route.path === '/account' || input.route.path.startsWith('/account/')
   const activeId = personal ? 'account' : input.activeId
-  const rail = railModel(visibleShellModules(input.identity))
+  const rail = input.rail ?? railModel(visibleShellModules(input.identity))
   const entries = [...rail.core, ...rail.base, ...rail.applications, ...rail.unpinned,
     ...(personal ? [{ id: 'account', labelKey: 'nav.account', icon: 'i-lucide-user-round', to: '/account' }] : []),
     ...rail.utility]
