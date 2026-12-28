@@ -200,8 +200,8 @@ jobs:
           sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
             install -y -q --no-install-recommends postgresql-16-pgvector
-      # The web type check (policies part) needs more memory than the private repository's runner has; swap makes up
-      # the difference. free prints the runner's real memory into the log.
+      # The web type check (policies part) needs more memory than Node's default heap and the runner's RAM and default swap
+      # give it, so a 12 GB swapfile adds headroom. free prints the memory and swap into the log.
       - name: Swap for the web type check
         if: matrix.part == 'policies' && steps.profile.outputs.mode != 'docs'
         run: |
