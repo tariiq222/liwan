@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref, toValue } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref, toValue } from 'vue'
 import { withManifests } from '../../modules/manifests'
 import { projectsSearch } from '../../modules/pmo/search'
 import type { AppManifest, AppSearchPage } from '../../modules/types'
@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({ queries: [] as Array<{ options: Record<string, 
 vi.mock('@tanstack/vue-query', async () => {
   const vue = await vi.importActual<typeof import('vue')>('vue')
   return {
+    useQueryClient: () => ({}),
     useInfiniteQuery: (options: Record<string, any>) => {
       const pages = vue.ref<AppSearchPage[]>([])
       fake.queries.push({ options, pages })
@@ -41,13 +42,21 @@ const sales = (serverSearch: boolean): AppManifest => ({
 })
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, label: `Order ${i}`, to: `/sales/${i}` }))
 
-async function setup(serverSearch: boolean, can: (capability: string) => boolean = () => true) {
+const dispose: Array<() => void> = []
+afterEach(() => dispose.splice(0).forEach(stop => stop()))
+function inScope<T>(run: () => T): T {
+  const scope = effectScope()
+  dispose.push(() => scope.stop())
+  return scope.run(run)!
+}
+
+async function setup(serverSearch: boolean, can: (capability: string) => boolean = () => true, initialTerm = 'order') {
   const { useAppSearch } = await import('../useAppSearch')
-  const term = ref('')
-  const debounced = ref('')
+  const term = ref(initialTerm)
+  const debounced = ref(initialTerm)
   const gate = ref(true)
   const sections = withManifests([sales(serverSearch)], () =>
-    useAppSearch({ term, debounced, gate, requireTerm: true, can, api: vi.fn() as never }))
+    inScope(() => useAppSearch({ term, debounced, gate, requireTerm: true, can, api: vi.fn() as never })))
   return { sections, term, debounced, gate, query: fake.queries[0]! }
 }
 
@@ -89,27 +98,26 @@ describe('useAppSearch', () => {
     expect(sections[0]!.hasNext.value).toBe(false)
   })
 
-  it('enables nothing when the capability is missing, the gate is closed or no term is typed', async () => {
+  it('creates no observer when capability, surface or term does not permit a search', async () => {
     const denied = await setup(true, () => false)
-    denied.debounced.value = 'x'
-    expect(toValue(denied.query.options.enabled)).toBe(false)
+    expect(fake.queries).toHaveLength(0)
     expect(denied.sections[0]!.visible.value).toBe(false)
-    fake.queries.length = 0
-    const allowed = await setup(true)
-    expect(toValue(allowed.query.options.enabled)).toBe(false)
+    const allowed = await setup(true, () => true, '')
+    expect(fake.queries).toHaveLength(0)
+    allowed.term.value = 'x'
     allowed.debounced.value = 'x'
-    expect(toValue(allowed.query.options.enabled)).toBe(true)
+    expect(fake.queries).toHaveLength(1)
     allowed.gate.value = false
-    expect(toValue(allowed.query.options.enabled)).toBe(false)
+    expect(allowed.sections[0]!.rows.value).toEqual([])
   })
   it('keys project requests by the settled term and hides superseded project rows', async () => {
     const { useAppSearch } = await import('../useAppSearch')
     const term = ref('اداره')
     const debounced = ref('اداره')
     const api = vi.fn(async () => [{ id: 1001, name: 'إدارة 1001' }])
-    const sections = withManifests([{ ...sales(true), search: [projectsSearch] }], () => useAppSearch({
+    const sections = withManifests([{ ...sales(true), search: [projectsSearch] }], () => inScope(() => useAppSearch({
       term, debounced, gate: true, requireTerm: true, can: () => true, api: api as never,
-    }))
+    })))
     const query = fake.queries[0]!
     const controller = new AbortController()
     const page = await query.options.queryFn({ pageParam: 200, signal: controller.signal })
@@ -139,9 +147,9 @@ describe('useAppSearch', () => {
         },
       }],
     }
-    withManifests([calling], () => useAppSearch({
+    withManifests([calling], () => inScope(() => useAppSearch({
       term: ref('a'), debounced: ref('a'), gate: true, requireTerm: true, can: () => true, api: api as never,
-    }))
+    })))
     const controller = new AbortController()
     await fake.queries[0]!.options.queryFn({ pageParam: 0, signal: controller.signal })
     expect(api).toHaveBeenCalledWith('/api/v1/sales', expect.objectContaining({ query: { q: 'a' }, signal: controller.signal }))

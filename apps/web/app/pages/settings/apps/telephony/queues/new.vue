@@ -16,12 +16,13 @@ function onSaved() {
 </script>
 
 <template>
-  <SharedCreatePanel
+  <SharedActionModal
+    size="xl"
     :title="t('telephony.queue.addTitle')"
     :description="t('telephony.queue.addHint')"
     :back-to="BACK_TO"
   >
     <TelephonyQueueForm :callback-available="callbackAvailable" v-if="canManage" :back-to="BACK_TO" @saved="onSaved" />
     <SharedForbiddenState v-else :description="t('errors.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

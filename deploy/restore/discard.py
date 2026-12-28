@@ -44,6 +44,7 @@ from deploy.restore.workspace_copy import (
     WorkspaceCopy,
     require_unbound,
     unclaimed_digests,
+    workspace_lifecycle_lock,
 )
 
 if TYPE_CHECKING:
@@ -106,7 +107,7 @@ def discard_copy(
     require_unbound(names, bound_databases())
     run.facts.update(database=live, copy=names.database, tenant_state=tenant_state(binding, live))
     stack = Stack(request.runtime, runner, container_mark=names.container_mark)
-    with copy_run(live), terminating_on_signal():
+    with workspace_lifecycle_lock(request.runtime.state_dir, names), copy_run(live), terminating_on_signal():
         return run.run(WorkspaceCopy(names, stack, tenant=request.tenant))
 
 

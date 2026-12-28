@@ -6,7 +6,7 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 import { normalizeDigits } from '@/utils/moneyInput'
 import { currentPayrollMonth, formatPayrollMonth } from '@/utils/payrollFormat'
 
-// The create form of one payroll run, inside the /hr/payroll/new SharedCreatePanel. It only asks for the month,
+// The create form of one payroll run, inside the /hr/payroll/new SharedActionModal. It only asks for the month,
 // asks to confirm the month by name, posts it, shows the server's refusal (a month that already has a run) and reports the created run; the page owns
 // the navigation.
 const props = defineProps<{ backTo: RouteLocationRaw }>()

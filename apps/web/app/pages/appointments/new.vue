@@ -135,7 +135,7 @@ async function save(choice: CustomerLink = {}) {
   <SharedListPage :title="t('appointments.title')" hide-header>
     <AppointmentsBookingList background />
   </SharedListPage>
-  <SharedCreatePanel :title="t('appointments.list.new')" :back-to="backTo">
+  <SharedActionModal :title="t('appointments.list.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" :description="t('errors.pageForbidden')" />
     <template v-else>
       <SharedUnsavedChanges :dirty="dirty" />
@@ -198,5 +198,5 @@ async function save(choice: CustomerLink = {}) {
         </SharedFormActions>
       </form>
     </template>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

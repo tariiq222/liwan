@@ -20,9 +20,9 @@ async function save(draft: PlanDraft) {
 }
 </script>
 <template>
-  <SharedCreatePanel :title="t('vendor.plans.create')" :back-to="backTo">
+  <SharedActionModal :title="t('vendor.plans.create')" :back-to="backTo" size="lg">
     <SharedPageState :loading="pending" :error="error" :empty="!pending && !error && !allowed" :empty-text="t('vendor.pricing.errors.pricingRequired')" @retry="refresh">
       <VendorPlanForm v-if="data && allowed" :bundles="data.bundles" :policies="data.policies" :busy="busy" :error="saveError" :reset-key="resetKey" @save="save" @cancel="navigateTo(backTo)" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

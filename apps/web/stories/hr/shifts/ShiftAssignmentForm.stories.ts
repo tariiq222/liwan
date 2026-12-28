@@ -12,7 +12,7 @@ const schedules = [
 const meta = {
   title: 'HR/ShiftAssignmentForm',
   component: ShiftAssignmentForm,
-  parameters: storyContext('apps/web/app/pages/hr/shifts/new.vue:25', 'داخل لوحة الإنشاء `SharedCreatePanel` في `/hr/shifts/new`.'),
+  parameters: storyContext('apps/web/app/pages/hr/shifts/new.vue:25', 'داخل نافذة الإجراء `SharedActionModal` في `/hr/shifts/new`.'),
   args: { backTo: '/hr/shifts', schedules },
   render: args => ({
     components: { ShiftAssignmentForm },

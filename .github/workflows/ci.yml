@@ -69,6 +69,7 @@ jobs:
           FULL: ${{ inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
           EVENT_NAME: ${{ github.event_name }}
           PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
@@ -76,6 +77,15 @@ jobs:
           base="${PULL_REQUEST_BASE:-${MERGE_GROUP_BASE:-$PUSH_BEFORE}}"
           if [ -z "$base" ] || [ -z "${base//0/}" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base=origin/main
+          fi
+          # The event's base can be main's tip from when the pull request was opened, while the checkout is GitHub's
+          # merge of the pull request head into the current main. The first parent of that merge is the main the change
+          # is tested on; the older sha would count everything merged since as part of the change.
+          if [ "$EVENT_NAME" = pull_request ]; then
+            parents="$(git show -s --format=%P HEAD)"
+            if [ "$parents" = "${parents%% *} $PULL_REQUEST_HEAD" ]; then
+              base="${parents%% *}"
+            fi
           fi
           # A manual full run of main is release evidence like a push run, so its policy checks compare with the
           # previous head of main (the first parent of the merge commit); origin/main would be the commit itself.
@@ -155,10 +165,8 @@ jobs:
       - name: Select the static checks
         id: profile
         if: github.event_name == 'pull_request'
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          mode="$(python3 -B tools/ci_static_profile.py --base "$PR_BASE")"
+          mode="$(python3 -B tools/ci_static_profile.py --base "$CI_BASE_REF")"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Static checks: $mode"
       - name: Check documentation

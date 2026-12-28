@@ -13,8 +13,8 @@ const backTo = computed(() => safeReturnTo(route.query.returnTo, DEFAULT_BACK_TO
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('inbox.settings.departments.add')" :description="t('inbox.settings.departments.hint')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('inbox.settings.departments.add')" :description="t('inbox.settings.departments.hint')" :back-to="backTo">
     <InboxDepartmentForm v-if="canManage" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
     <SharedForbiddenState v-else />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

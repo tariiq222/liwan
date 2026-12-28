@@ -9,17 +9,23 @@ import glob
 import io
 import json
 import os
-from pathlib import Path
 import random
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from deploy.release import databases as release_copies, kept_copies
+from deploy.release import databases as release_copies
+from deploy.release import kept_copies
+from deploy.restore import workspace_copy
+from deploy.restore.record import replacement_path
+from deploy.restore.workspace_copy import CopyNames
 from tools.shared_saas_lifecycle import tenant_drop_effect as effect
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
@@ -85,6 +91,8 @@ class GuardTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix='liwan-drop-guard-')).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / 'state').mkdir()
+        (self.root / 'state' / 'reservations').mkdir(mode=0o700)
 
     def refuse(self, code, **override):
         plan = make_plan(**override)
@@ -129,7 +137,7 @@ class GuardTests(unittest.TestCase):
                 self.refuse('backup_id_invalid', backupIds=[value])
 
     def test_the_compose_backend_runs_sql_as_the_admin_role_not_the_runtime_role(self):
-        backend = effect.ComposeBackend({'projectName': 'liwan-shared-droptest', 'envFile': 'runtime.env', 'composeFile': 'compose.yml'})
+        backend = effect.ComposeBackend(make_request(self.root, 'verify', make_plan())['config'])
         with mock.patch.object(effect, '_run', return_value='') as run:
             backend.psql('db', 'postgres', 'SELECT 1')
         args = run.call_args.args[0]
@@ -137,7 +145,7 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn('odoo', args[args.index('psql'):])
 
     def test_the_compose_backend_logs_in_as_the_application_role_inside_a_tenant_database(self):
-        backend = effect.ComposeBackend({'projectName': 'liwan-shared-droptest', 'envFile': 'runtime.env', 'composeFile': 'compose.yml'})
+        backend = effect.ComposeBackend(make_request(self.root, 'verify', make_plan())['config'])
         for service, database, role in (('db', 'liwan_scratch_' + 'a' * 32, 'odoo'), ('restore-db', 'liwan_scratch_' + 'a' * 32, 'odoo'),
                                         ('db', 'postgres', 'postgres')):
             with self.subTest(database=database, service=service), mock.patch.object(effect, '_run', return_value='') as run:
@@ -243,8 +251,10 @@ class GuardTests(unittest.TestCase):
         config = request['config']
         for dry in (True, False):
             request['dryRun'] = dry
-            with mock.patch.object(effect, '_run', side_effect=container):
-                result = effect.execute(request, effect.ComposeBackend(config, data_dir=str(data)), lambda stage: None)
+            backend = effect.ComposeBackend(config, data_dir=str(data))
+            with mock.patch.object(effect, '_run', side_effect=container), \
+                    mock.patch.object(backend, 'workspace_restore_helpers', return_value=False):
+                result = effect.execute(request, backend, lambda stage: None)
             self.assertEqual(result['state'], 'would_remove' if dry else 'removed')
         self.assertTrue(shipped and all(set(payload) == files.PAYLOAD_KEYS for payload in shipped))
         self.assertTrue(all(payload['dataDir'] == str(data) for payload in shipped))
@@ -396,6 +406,355 @@ class FilesModuleTests(unittest.TestCase):
         with self.assertRaises(files.FileRefused):
             files.remove_file(directory, 'link.json', False)
         self.assertTrue((directory / 'other.json').exists())
+
+
+class RetainedCopyBackend(effect.LocalBackend):
+    """In-memory database facts, real temporary filestores; never starts PostgreSQL or Docker."""
+
+    def __init__(self, root):
+        super().__init__({}, {'odoo': root / 'data', 'restore-odoo': root / 'restore-data'})
+        self.databases = {}
+        self.mutations = []
+        self.helpers = False
+
+    def workspace_restore_helpers(self, names):
+        return self.helpers
+
+    def psql(self, service, database, sql):
+        if 'FROM pg_database WHERE datname = ' in sql:
+            name = sql.rsplit("'", 2)[1]
+            return self.databases.get(name, '')
+        if sql.startswith('SELECT count(*) FROM pg_stat_activity'):
+            return '0'
+        self.mutations.append(sql)
+        message = 'retained copy must be refused before any database mutation'
+        raise AssertionError(message)
+
+
+class RetainedWorkspaceCopyTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='liwan-drop-copy-proof-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.state = self.root / 'state'
+        self.state.mkdir()
+        (self.state / 'reservations').mkdir(mode=0o700)
+        (self.root / 'data' / 'filestore').mkdir(parents=True)
+        self.plan = make_plan()
+        self.names = CopyNames(self.plan['database'])
+        self.backend = RetainedCopyBackend(self.root)
+        self.permits = []
+
+    def run_stage(self, stage, permit=None):
+        return effect.execute(make_request(self.root, stage, self.plan), self.backend, permit or self.permits.append)
+
+    def test_real_production_location_probe_adds_only_documented_empty_coordination_file(self):
+        before = {str(path): path.read_bytes() if path.is_file() else None for path in self.root.rglob('*')}
+        request = make_request(self.root, 'verify', self.plan, dry_run=True)
+        self.assertEqual(effect.execute(request, self.backend)['remaining'], [])
+        lock = self.state / 'reservations' / f'.workspace-lifecycle-{self.names.digest}.lock'
+        after = {str(path): path.read_bytes() if path.is_file() else None for path in self.root.rglob('*')}
+        self.assertEqual(after, {**before, str(lock): b''})
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
+
+    def test_existing_writer_guards_keep_priority_while_descendant_holds_lifecycle(self):
+        script = '''
+import subprocess, sys
+from pathlib import Path
+from types import SimpleNamespace
+from deploy.restore.workspace_copy import CopyNames, writing_run
+copy = SimpleNamespace(names=CopyNames(sys.argv[2]), state_dir=Path(sys.argv[1]), stack=SimpleNamespace(passed_on=()))
+with writing_run(copy):
+    child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.readline()'], stdin=subprocess.PIPE,
+                             pass_fds=copy.stack.passed_on)
+    print('held', flush=True)
+    sys.stdin.readline()
+    sys.exit(0)
+'''
+        environment = {**os.environ, 'LIWAN_BACKUP_LOCK_DIR': str(self.root / 'operator-locks')}
+        child = subprocess.Popen([sys.executable, '-B', '-c', script, str(self.state), self.plan['database']],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'held')
+            copy = SimpleNamespace(names=self.names, state_dir=self.state, stack=SimpleNamespace(passed_on=()))
+            with mock.patch.dict(os.environ, environment), self.assertRaisesRegex(workspace_copy.RestoreBusyError, 'another prepare or upgrade is running'):
+                with workspace_copy.writing_run(copy):
+                    self.fail('a second writer must be refused by the existing host guard')
+        finally:
+            child.communicate('\n', timeout=5)
+
+    def test_an_independent_preclaim_writer_excludes_proof_but_not_another_tenant(self):
+        script = '''
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from deploy.restore.workspace_copy import CopyNames, writing_run
+copy = SimpleNamespace(names=CopyNames(sys.argv[2]), state_dir=Path(sys.argv[1]), stack=SimpleNamespace(passed_on=()))
+with writing_run(copy):
+    print('held', flush=True)
+    sys.stdin.readline()
+'''
+        environment = {**os.environ, 'LIWAN_BACKUP_LOCK_DIR': str(self.root / 'operator-locks')}
+        child = subprocess.Popen([sys.executable, '-B', '-c', script, str(self.state), self.plan['database']],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'held')
+            with self.assertRaisesRegex(EffectError, '^workspace_restore_busy$'):
+                self.run_stage('verify')
+            other = make_plan(self.plan['database'] + '_other')
+            self.assertEqual(effect.execute(make_request(self.root, 'verify', other), self.backend)['remaining'], [])
+            child.kill()
+            child.communicate(timeout=5)
+            self.assertEqual(self.run_stage('verify')['remaining'], [])
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+
+    def test_writer_cannot_claim_during_the_final_absence_survey(self):
+        script = '''
+import sys
+from pathlib import Path
+from deploy.backup.errors import BackupError
+from deploy.restore.workspace_copy import CopyNames, workspace_lifecycle_lock
+names, state = CopyNames(sys.argv[2]), Path(sys.argv[1])
+try:
+    with workspace_lifecycle_lock(state, names):
+        names.state_path(state).write_text('{}')
+except BackupError:
+    print('excluded')
+'''
+
+        def probe(names):
+            result = subprocess.run([sys.executable, '-B', '-c', script, str(self.state), names.live],
+                                    capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(result.stdout.strip(), 'excluded')
+            return False
+
+        self.backend.workspace_restore_helpers = probe
+        self.assertEqual(self.run_stage('verify')['remaining'], [])
+        self.assertFalse(self.names.state_path(self.state).exists())
+
+    def test_final_postpermit_probe_excludes_claim_until_drop_has_finished(self):
+        observations = []
+        script = '''
+import sys
+from pathlib import Path
+from deploy.backup.errors import BackupError
+from deploy.restore.workspace_copy import CopyNames, workspace_lifecycle_lock
+try:
+    with workspace_lifecycle_lock(Path(sys.argv[1]), CopyNames(sys.argv[2])):
+        raise AssertionError('writer entered deletion exclusion')
+except BackupError:
+    print('excluded')
+'''
+
+        def probe(names):
+            result = subprocess.run([sys.executable, '-B', '-c', script, str(self.state), names.live],
+                                    capture_output=True, text=True, check=True, timeout=5)
+            observations.append(result.stdout.strip())
+            return False
+
+        request = make_request(self.root, 'drop_database', self.plan)
+        self.backend.databases[self.plan['database']] = f"false|liwan-drop {self.plan['requestId']} {request['planDigest']}"
+        previous = self.backend.psql
+
+        def sql(service, database, query):
+            if query.startswith('DROP DATABASE '):
+                self.assertGreaterEqual(len(observations), 3)
+                self.assertTrue(all(value == 'excluded' for value in observations))
+                self.backend.databases.pop(self.plan['database'])
+                return ''
+            return previous(service, database, query)
+
+        self.backend.psql = sql
+        self.backend.workspace_restore_helpers = probe
+        self.assertEqual(effect.execute(request, self.backend, self.permits.append)['state'], 'dropped')
+
+    def test_unsafe_lifecycle_resource_never_reaches_a_probe_or_mutation(self):
+        path = self.names.lifecycle_path(self.state)
+        for kind in ('symlink', 'fifo', 'writable', 'hardlink'):
+            with self.subTest(kind=kind):
+                if kind == 'symlink':
+                    path.symlink_to(self.root / 'missing')
+                elif kind == 'fifo':
+                    os.mkfifo(path)
+                else:
+                    path.touch(mode=0o644)
+                    if kind == 'writable':
+                        path.chmod(0o666)
+                    else:
+                        os.link(path, self.root / 'extra-link')
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                    self.run_stage('verify')
+                path.unlink()
+        reservations = self.state / 'reservations'
+        reservations.chmod(0o770)
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            self.run_stage('verify')
+        reservations.chmod(0o700)
+        self.state.chmod(0o770)
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            self.run_stage('verify')
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.backend.mutations, [])
+
+    def test_root_operator_and_effect_share_protected_file_ownership_policy(self):
+        # Model only uid metadata at the syscall boundary; no user switching or host permissions change.
+        user = os.geteuid()
+        original_stat, original_fstat = Path.stat, os.fstat
+
+        def as_uid(info, owner):
+            fields = list(info)
+            fields[4] = owner
+            return os.stat_result(fields)
+
+        def root_ancestors(path, *args, **kwargs):
+            return as_uid(original_stat(path, *args, **kwargs), 0)
+
+        def account(name):
+            if name == 'custom-effect':
+                return SimpleNamespace(pw_uid=user)
+            raise KeyError(name)
+
+        with mock.patch.object(workspace_copy.os, 'geteuid', return_value=0), \
+                mock.patch.object(workspace_copy.pwd, 'getpwnam', side_effect=account), \
+                mock.patch.object(Path, 'stat', root_ancestors), \
+                mock.patch.dict(os.environ, {'LIWAN_EFFECT_USER': 'custom-effect'}):
+            self.assertEqual(self.run_stage('verify')['remaining'], [])
+            if user != 0:
+                with mock.patch.dict(os.environ, {'LIWAN_EFFECT_USER': 'wrong-effect'}):
+                    with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                        self.run_stage('verify')
+
+        def file_owner(descriptor, owner):
+            info = original_fstat(descriptor)
+            return as_uid(info, owner) if stat.S_ISREG(info.st_mode) else info
+
+        for owner, allowed in ((0, True), (user + 1000, False)):
+            with self.subTest(owner=owner), mock.patch.object(workspace_copy.os, 'fstat', side_effect=lambda fd: file_owner(fd, owner)):
+                if allowed:
+                    self.assertEqual(self.run_stage('verify')['remaining'], [])
+                else:
+                    with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                        self.run_stage('verify')
+
+    def test_replacement_during_lock_acquisition_is_refused(self):
+        original = workspace_copy.fcntl.flock
+        path = self.names.lifecycle_path(self.state)
+
+        def replace_before_lock(descriptor, operation):
+            path.rename(path.with_suffix('.replaced'))
+            path.touch(mode=0o644)
+            return original(descriptor, operation)
+
+        with mock.patch.object(workspace_copy.fcntl, 'flock', side_effect=replace_before_lock), \
+                self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            self.run_stage('verify')
+
+    def test_absent_workspace_proof_names_each_retained_prepare_artifact_without_removing_it(self):
+        fixtures = {
+            'workspace_restore_database': lambda: self.backend.databases.update({self.names.database: 'false|copy stamp'}),
+            'workspace_restore_filestore': (self.root / 'data' / 'filestore' / self.names.database).mkdir,
+            'workspace_restore_state': lambda: self.names.state_path(self.state).write_text('not even valid JSON'),
+            'workspace_restore_state_pending': lambda: replacement_path(self.names.state_path(self.state)).write_text('partial record'),
+            'workspace_restore_work': (self.state / (self.names.work_prefix + 'killed')).mkdir,
+            'workspace_restore_helpers': lambda: setattr(self.backend, 'helpers', True),
+        }
+        expected = []
+        for word, create in fixtures.items():
+            with self.subTest(artifact=word):
+                create()
+                expected.append(word)
+                result = self.run_stage('verify')
+                self.assertEqual(result['verdict'], 'absent')
+                self.assertEqual(result['remaining'], expected)
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+                    self.run_stage('drop_database')
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.backend.mutations, [])
+        self.assertTrue(self.names.state_path(self.state).exists())
+
+    def test_retained_state_blocks_irreversible_drop_before_a_permit_even_when_live_database_is_absent(self):
+        self.names.state_path(self.state).write_text('{}')
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+            self.run_stage('drop_database')
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.backend.mutations, [])
+
+    def test_a_direct_filestore_stage_also_refuses_before_its_first_removal(self):
+        store = self.root / 'data' / 'filestore' / self.plan['database']
+        store.mkdir()
+        (store / 'attachment').write_text('retained')
+        self.names.state_path(self.state).write_text('{}')
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+            self.run_stage('remove_filestore')
+        self.assertTrue((store / 'attachment').exists())
+        self.assertEqual(self.permits, [])
+
+    def test_copy_appearing_during_permit_blocks_the_first_irreversible_change(self):
+        request = make_request(self.root, 'drop_database', self.plan)
+        stamp = f"liwan-drop {self.plan['requestId']} {request['planDigest']}"
+        self.backend.databases[self.plan['database']] = 'false|' + stamp
+
+        def permit(stage):
+            self.permits.append(stage)
+            (self.state / (self.names.work_prefix + 'late')).mkdir()
+
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_copy_requires_discard$'):
+            effect.execute(request, self.backend, permit)
+        self.assertEqual(self.permits, ['drop-database'])
+        self.assertEqual(self.backend.mutations, [])
+
+    def test_copy_of_a_neighbouring_workspace_does_not_block_this_absence_proof(self):
+        neighbour = CopyNames(self.plan['database'] + '_other')
+        self.backend.databases[neighbour.database] = 'false|copy stamp'
+        (self.root / 'data' / 'filestore' / neighbour.database).mkdir()
+        neighbour.state_path(self.state).write_text('{}')
+        (self.state / (neighbour.work_prefix + 'killed')).mkdir()
+        self.assertEqual(self.run_stage('verify')['remaining'], [])
+
+    def test_a_dangling_state_link_is_retained_evidence_and_not_absence(self):
+        self.names.state_path(self.state).symlink_to(self.root / 'missing')
+        self.assertEqual(self.run_stage('verify')['remaining'], ['workspace_restore_state'])
+
+    def test_an_unreadable_state_directory_cannot_prove_a_copy_absent(self):
+        with mock.patch.object(effect.os, 'listdir', side_effect=PermissionError):
+            with self.assertRaises(EffectError):
+                self.run_stage('verify')
+
+    def test_an_unavailable_helper_probe_cannot_prove_a_copy_absent(self):
+        backend = effect.LocalBackend({}, {'odoo': self.root / 'data'})
+        backend.psql = self.backend.psql
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            effect.execute(make_request(self.root, 'verify', self.plan), backend)
+
+    def test_a_malformed_helper_probe_result_never_reads_as_absence(self):
+        for answer in (None, 0, '', []):
+            with self.subTest(answer=answer):
+                self.backend.helpers = answer
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                    self.run_stage('verify')
+
+    def test_compose_copy_probe_uses_the_owner_filter_and_requires_the_database_service(self):
+        config = make_request(self.root, 'verify', self.plan)['config']
+        project = config['projectName']
+        mine = project + self.names.container_mark + 'abc12345-fetch'
+        other = project + CopyNames(self.plan['database'] + '_other').container_mark + 'abc12345-fetch'
+        backend = effect.ComposeBackend(config)
+        for container_state in ('running', 'exited', 'created'):
+            output = f'{project}-db-1|db|running\n{mine}|odoo|{container_state}\n{other}|odoo|running\n'
+            with self.subTest(state=container_state), mock.patch.object(effect.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')) as run:
+                self.assertTrue(backend.workspace_restore_helpers(self.names))
+                self.assertEqual(run.call_args.args[0][0:3], ['docker', 'ps', '-a'])
+                self.assertIn(f'label=com.docker.compose.project={project}', run.call_args.args[0])
+        output = f'{project}-db-1|db|running\n{other}|odoo|running\n'
+        with mock.patch.object(effect.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
+            self.assertFalse(backend.workspace_restore_helpers(self.names))
+        for output in ('', 'invalid', mine + '|odoo|running\n'):
+            with self.subTest(output=output), mock.patch.object(effect.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                    backend.workspace_restore_helpers(self.names)
 
 
 class PostgresCluster:
@@ -556,7 +915,7 @@ class RealDropTests(unittest.TestCase):
         self.egress.mkdir()
         self.backend = effect.LocalBackend(
             {'db': self.cluster.argv, 'restore-db': self.cluster.argv},
-            {'odoo': self.root / 'data', 'restore-odoo': self.root / 'restore-data'})
+            {'odoo': self.root / 'data', 'restore-odoo': self.root / 'restore-data'}, restore_helpers=lambda names: False)
         self.permits = []
         self.database = 'liwan_drop_test_' + uuid.uuid4().hex[:12]
         self.plan = make_plan(self.database)
@@ -1262,7 +1621,7 @@ class RealDropTests(unittest.TestCase):
                 raise EffectError('database_command_failed')
             return real(service, database, sql)
 
-        flaky = effect.LocalBackend(self.backend.psql_argv, self.backend.data_dirs)
+        flaky = effect.LocalBackend(self.backend.psql_argv, self.backend.data_dirs, restore_helpers=self.backend.restore_helpers)
         flaky.psql = psql
         return flaky
 

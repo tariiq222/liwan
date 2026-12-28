@@ -375,7 +375,7 @@ class Document(models.Model):
         return super().unlink()
 
     @contextmanager
-    def _liwan_mutation(self, expected_revision, operation, *, after_revision=None, storage=False):
+    def _liwan_mutation(self, expected_revision, operation, *, after_revision=None):
         self.ensure_one()
         if (
             isinstance(expected_revision, bool)
@@ -397,7 +397,7 @@ class Document(models.Model):
                 self.id,
             ),
         )
-        self.env['liwan.entitlement.service']._liwan_profile()._liwan_lock(shared=not storage)
+        self.env['liwan.entitlement.service']._liwan_profile()._liwan_lock(shared=True)
         self.env.invalidate_all()
         self._liwan_require(operation)
         if self.revision != expected_revision:

@@ -14,11 +14,11 @@ const { booking } = useMaintenanceActions()
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('settings.maintenance.newBooking')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('settings.maintenance.newBooking')" :back-to="backTo">
     <SharedForbiddenState v-if="!canAccess" :description="t('settings.forbidden')" />
     <template v-else>
       <MaintenanceBookingForm v-if="data" :snapshot="data" :book="value => booking.mutateAsync(value)" @done="router.replace(backTo)" @cancel="router.push(backTo)" />
       <SharedPageState v-else :loading="isLoading" :error="error" @retry="refetch()" />
     </template>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

@@ -95,6 +95,7 @@ export default defineAppConfig({
     progress: { slots: { base: 'bg-(color:--ui-border-muted)', indicator: 'duration-(--liwan-motion-panel) motion-reduce:transition-none' }, compoundVariants: [{ orientation: 'horizontal', size: 'sm', class: { base: 'h-(--liwan-progress-sm) rounded-[2px]', indicator: 'rounded-[2px]' } }, { orientation: 'horizontal', size: 'md', class: { base: 'h-(--liwan-progress-md) rounded-[3px]', indicator: 'rounded-[3px]' } }] },
     avatar: { slots: { root: 'ring-2 ring-bg', fallback: 'text-[0.86em] leading-none font-semibold' } },
     tabs: { slots: { list: 'rounded-control', indicator: 'rounded-inner', trigger: 'rounded-inner', content: 'rounded-control' } },
+    stepper: { slots: { trigger: 'rounded-inner font-semibold tabular-nums transition-colors motion-reduce:transition-none', title: 'text-sm font-semibold', description: 'text-xs text-muted', separator: 'rounded-full' } },
 
     // Floating layers carry the only shadows.
     dropdownMenu: { slots: { content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' } },
