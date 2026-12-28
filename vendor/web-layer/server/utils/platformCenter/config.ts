@@ -1,12 +1,13 @@
-/** The layer's server-only runtime config (`NUXT_PLATFORM_CENTER_CONTROL_URL`, `NUXT_PLATFORM_SERVICE_ISSUER`, `NUXT_PLATFORM_SERVICE_KEY`) and the app's own `odooUrl`. */
+/** The layer's server-only runtime config (`NUXT_PLATFORM_CENTER_CONTROL_URL`, `NUXT_PLATFORM_SERVICE_ISSUER`, `NUXT_PLATFORM_SERVICE_KEY`, `NUXT_PLATFORM_CENTER_PROXY_URL`) and the app's own `odooUrl`. */
 export type PlatformCenterRuntimeConfig = {
   platformCenterControlUrl?: string
   platformServiceIssuer?: string
   platformServiceKey?: string
+  platformCenterProxyUrl?: string
   odooUrl?: string
 }
 
-export type PlatformCenterConfig = { control: URL; issuer: string; key: string; odooUrl: string }
+export type PlatformCenterConfig = { control: URL; issuer: string; key: string; odooUrl: string; proxyUrl?: string }
 
 const ISSUER = /^[a-zA-Z0-9._-]{1,128}$/
 const MIN_KEY_BYTES = 32
@@ -26,5 +27,5 @@ export function platformCenterConfig(runtime: PlatformCenterRuntimeConfig): Plat
   if (control.username || control.password) return null
   const loopback = LOOPBACK.has(control.hostname)
   if (control.protocol !== 'https:' && !(control.protocol === 'http:' && loopback)) return null
-  return { control, issuer, key, odooUrl: runtime.odooUrl }
+  return { control, issuer, key, odooUrl: runtime.odooUrl, proxyUrl: runtime.platformCenterProxyUrl }
 }

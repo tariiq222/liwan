@@ -12,7 +12,8 @@ contract they share. The foundation (this package) owns `nuxt.config.ts`, `serve
 ## Server
 
 Config, server only (env `NUXT_PLATFORM_CENTER_CONTROL_URL`, `NUXT_PLATFORM_SERVICE_ISSUER`, `NUXT_PLATFORM_SERVICE_KEY`): unset or
-unusable (key under 32 bytes, a non-loopback `http` URL) means every route below answers 404.
+unusable (key under 32 bytes, a non-loopback `http` URL) means every route below answers 404. `NUXT_PLATFORM_CENTER_PROXY_URL`
+is the forward proxy the calls to an `https` control plane tunnel through, needed when it is on another host; empty calls it directly.
 
 The browser calls `/api/platform-center/<path>` only. Before calling the control plane, the server checks configuration
 and route availability (404), requires same-site JSON on writes (415/403) and checks for a session cookie (401).

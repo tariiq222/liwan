@@ -17,9 +17,9 @@ interface RouteIndex {
   settings: Map<string, SettingsOwner>
 }
 
-// Discovered route ownership declarations are static for this module lifetime. Access
-// decisions are deliberately absent: callers still read live capabilities and grants.
-const discoveredRoutes = buildRouteIndex(appManifests)
+// Route ownership changes only when a layer registers a manifest, so the index is rebuilt there and never on a
+// lookup. Access decisions are deliberately absent: callers still read live capabilities and grants.
+let routesInForce = buildRouteIndex(appManifests)
 let override: readonly AppManifest[] | null = null
 let overrideRoutes: RouteIndex | null = null
 let registered: readonly AppManifest[] = []
@@ -43,6 +43,7 @@ export function registerAppManifest(manifest: AppManifest): void {
     ?? manifest.routePrefixes.find(prefix => claimed.some(other => owns(prefix, other) || owns(other, prefix)))
   if (clash) throw new Error(`registerAppManifest: ${clash} is already declared by an application`)
   registered = [...registered, manifest]
+  routesInForce = buildRouteIndex(allManifests())
   for (const listener of registrationListeners) listener(manifest)
 }
 
@@ -54,6 +55,7 @@ export function onAppManifestRegistered(listener: (manifest: AppManifest) => voi
 /** Test seam: forget the registered manifests (and nothing else). */
 export function resetRegisteredManifestsForTests(): void {
   registered = []
+  routesInForce = buildRouteIndex(appManifests)
 }
 
 /** Manifests in force: the discovered and registered ones, or the list a test installed with `withManifests`. */
@@ -104,7 +106,7 @@ function claims(manifest: AppManifest, path: string): boolean {
 /** The manifest whose route prefixes claim `path`, or null for foundation paths. */
 export function manifestForPath(path: string): AppManifest | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? path
-  const index = override ? overrideRoutes : discoveredRoutes
+  const index = override ? overrideRoutes : routesInForce
   if (index) {
     let match: { manifest: AppManifest; order: number } | undefined
     walkScopes(pathname, scope => {
@@ -167,7 +169,7 @@ function walkScopes(pathname: string, visit: (scope: string) => void): void {
  */
 export function settingsPartForPath(path: string): SettingsOwner | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? path
-  const index = override ? overrideRoutes : discoveredRoutes
+  const index = override ? overrideRoutes : routesInForce
   if (index) {
     let match: SettingsOwner | undefined
     walkScopes(pathname, scope => { match ??= index.settings.get(scope) })

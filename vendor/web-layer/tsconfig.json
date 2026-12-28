@@ -27,6 +27,9 @@
       "~~/server/utils/apiSessionAdmission": [
         "./types/seam/apiSessionAdmission.d.ts"
       ],
+      "~~/server/utils/egressPost": [
+        "../../apps/web/server/utils/egressPost.ts"
+      ],
       "~~/server/utils/same-site": [
         "./types/seam/same-site.d.ts"
       ]

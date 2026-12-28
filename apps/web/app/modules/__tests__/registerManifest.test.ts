@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { activeManifests, allManifests, appManifests, manifestForPath, registerAppManifest, resetRegisteredManifestsForTests } from '../manifests'
+import { activeManifests, allManifests, appManifests, manifestForPath, registerAppManifest, resetRegisteredManifestsForTests, settingsPartForPath } from '../manifests'
 import { featureForPath, MODULE_FEATURES } from '../registry'
-import type { AppManifest } from '../types'
+import type { AppManifest, AppSettingsPage } from '../types'
 
 const layered: AppManifest = {
   id: 'layered',
@@ -26,6 +26,22 @@ describe('registerAppManifest', () => {
     expect(activeManifests().map(manifest => manifest.id)).toContain('layered')
     expect(manifestForPath('/layered/anything')?.id).toBe('layered')
     expect(featureForPath('/layered')).toBe('layered.enabled')
+  })
+
+  it('owns its settings page once registered, keeps the applications\' own paths, and owns nothing after a reset', () => {
+    const settings: AppSettingsPage = {
+      id: 'layered', labelKey: 'nav.layered', icon: 'i-lucide-handshake', to: '/settings/layered',
+      parts: [{ id: 'main', labelKey: 'nav.layered', icon: 'i-lucide-handshake', capability: 'layered.read' }],
+    }
+    const paths = appManifests.flatMap(manifest => manifest.routePrefixes)
+    const owners = paths.map(path => manifestForPath(path)?.id)
+    expect(settingsPartForPath('/settings/layered')?.manifest.id).not.toBe('layered')
+    registerAppManifest({ ...layered, settings })
+    expect(settingsPartForPath('/settings/layered/inner')?.manifest.id).toBe('layered')
+    expect(paths.map(path => manifestForPath(path)?.id)).toEqual(owners)
+    resetRegisteredManifestsForTests()
+    expect(manifestForPath('/layered')).toBeNull()
+    expect(settingsPartForPath('/settings/layered')?.manifest.id).not.toBe('layered')
   })
 
   it('derives the module feature of its rail entries', () => {

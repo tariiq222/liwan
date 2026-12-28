@@ -1,10 +1,10 @@
 import { readFileSync, statSync } from 'node:fs'
-import { Agent, request as httpsRequest, type AgentOptions } from 'node:https'
 import type { H3Event } from 'h3'
 import { createError } from 'h3'
 import { HelpdeskRequestAnswerSchema, HelpdeskRequestSchema, type HelpdeskRequestAnswer, type Me, type RequestTypeCode } from '@liwan/contracts'
 import { z } from 'zod'
 import { isVendorSupportSession, maySendTeamRequest } from '../../app/utils/customerCapabilities'
+import { egressPost, type EgressReply } from './egressPost'
 import { readSessionMe } from './sessionMe'
 import { tenantRequest } from './tenantRequest'
 import { UI_LOCALE_HEADER, uiLocaleHeaders } from './uiLocale'
@@ -97,9 +97,7 @@ export function feedbackTarget(event: H3Event, config: FeedbackConfig): Feedback
   const tenantId = tenant ? tenant.tenantId : (config.customerCommercialTenantId || DEDICATED_KEY_NAME)
   const key = readKeys(config.feedbackIntakeKeysFile).get(tenantId)
   if (!key) return null
-  // The proxy tunnels TLS only; a plain-http loopback intake is reached directly.
-  const proxyUrl = url.protocol === 'https:' ? config.feedbackIntakeProxyUrl || undefined : undefined
-  return { url, key, tenantId, tenantBound: Boolean(tenant), proxyUrl }
+  return { url, key, tenantId, tenantBound: Boolean(tenant), proxyUrl: config.feedbackIntakeProxyUrl }
 }
 
 /** The signed-in user, or 401 (the session is not valid), 403 (its demo expired) or 503 (it could not be checked). */
@@ -172,49 +170,6 @@ function unavailable(reason: string): never {
   return fail(502, 'feedback_unavailable')
 }
 
-type IntakeReply = { status: number; body: string }
-
-async function boundedText(chunks: AsyncIterable<Uint8Array>): Promise<string> {
-  const held: Uint8Array[] = []
-  let bytes = 0
-  for await (const chunk of chunks) {
-    bytes += chunk.byteLength
-    if (bytes > MAX_ANSWER_BYTES) throw Error('answer_too_large')
-    held.push(chunk)
-  }
-  return Buffer.concat(held).toString('utf8')
-}
-
-async function postDirect(url: URL, headers: Record<string, string>, payload: string): Promise<IntakeReply> {
-  const response = await fetch(url, { method: 'POST', headers, body: payload, redirect: 'error', signal: AbortSignal.timeout(INTAKE_TIMEOUT_MS) })
-  // A Node web stream iterates; the DOM type of `body` does not say so.
-  return { status: response.status, body: response.body ? await boundedText(response.body as unknown as AsyncIterable<Uint8Array>) : '' }
-}
-
-/** A CONNECT tunnel through the allow-listed forward proxy, so TLS stays end to end with the intake. `node:https` follows
- * no redirect. */
-function postThroughProxy(url: URL, proxyUrl: string, headers: Record<string, string>, payload: string): Promise<IntakeReply> {
-  // `proxyEnv` (Node 24.5+, apps/web/Dockerfile) is not in the installed Node type definitions.
-  const options: AgentOptions & { proxyEnv: { HTTPS_PROXY: string } } = { proxyEnv: { HTTPS_PROXY: proxyUrl } }
-  const agent = new Agent(options)
-  let deadline: ReturnType<typeof setTimeout> | undefined
-  return new Promise<IntakeReply>((resolve, reject) => {
-    // `timeout` bounds the CONNECT exchange, which destroying the request does not reach; the timer bounds the whole attempt.
-    const request = httpsRequest(url, { method: 'POST', agent, headers: { ...headers, 'Content-Length': String(Buffer.byteLength(payload)) }, timeout: INTAKE_TIMEOUT_MS }, (response) => {
-      boundedText(response).then(body => resolve({ status: response.statusCode ?? 0, body }), reject)
-    })
-    request.on('error', reject)
-    deadline = setTimeout(() => {
-      reject(Object.assign(new Error('intake deadline'), { name: 'TimeoutError' }))
-      request.destroy()
-    }, INTAKE_TIMEOUT_MS)
-    request.end(payload)
-  }).finally(() => {
-    clearTimeout(deadline)
-    agent.destroy()
-  })
-}
-
 function parsedJson(text: string): unknown {
   try { return JSON.parse(text) } catch { return null }
 }
@@ -226,9 +181,9 @@ export async function sendFeedback(event: H3Event, target: FeedbackTarget, input
   const url = new URL(INTAKE_PATH, target.url)
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${target.key}`, 'Accept-Language': uiLocaleHeaders(event)[UI_LOCALE_HEADER]! }
   const payload = JSON.stringify(request.data)
-  let reply: IntakeReply
+  let reply: EgressReply
   try {
-    reply = target.proxyUrl ? await postThroughProxy(url, target.proxyUrl, headers, payload) : await postDirect(url, headers, payload)
+    reply = await egressPost(url, { headers, payload, timeoutMs: INTAKE_TIMEOUT_MS, maxAnswerBytes: MAX_ANSWER_BYTES, proxyUrl: target.proxyUrl })
   } catch (cause) {
     return unavailable((cause as Error)?.name === 'TimeoutError' ? 'timeout' : 'unreachable')
   }

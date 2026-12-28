@@ -1,15 +1,12 @@
-import { execFileSync } from 'node:child_process'
 import http from 'node:http'
-import https from 'node:https'
-import net from 'node:net'
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import tls from 'node:tls'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, createError, defineEventHandler, getHeader, setResponseHeader, setResponseStatus, toNodeListener } from 'h3'
 import { POOL_LIMITS } from '../bufferAdmission.mjs'
 import { resetFeedbackKeysForTests, resetFeedbackRateForTests } from '../feedback-intake'
+import { startProxiedOrigin } from './egressFixture'
 
 // Shared mode is the host binding of the request; these two stand in for the registry and the tenant transport.
 const shared = vi.hoisted(() => ({ tenantId: null as string | null, me: null as unknown }))
@@ -519,72 +516,47 @@ describe('feedback send', () => {
 
 describe('feedback send through the egress proxy', () => {
   const HOST = 'intake.example.test'
-  let origin: https.Server
-  let proxy: http.Server
-  let tunnels: { target: string; headers: http.IncomingHttpHeaders }[]
+  let egress: Awaited<ReturnType<typeof startProxiedOrigin>>
   let received: { headers: http.IncomingHttpHeaders; body: Record<string, unknown> }[]
   let originReply: { status: number; headers?: Record<string, string>; body: string }
-  let proxyDenies = false
-  const sockets = new Set<net.Socket>()
-  const trusted = tls.getCACertificates('default')
 
   beforeAll(async () => {
-    const key = join(dir, 'intake.key')
-    const cert = join(dir, 'intake.crt')
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', key, '-out', cert, '-subj', `/CN=${HOST}`, '-addext', `subjectAltName=DNS:${HOST}`], { stdio: 'ignore' })
-    // The test's own authority, trusted by this process only; the server code verifies the intake as in production.
-    tls.setDefaultCACertificates([...trusted, readFileSync(cert, 'utf8')])
-    origin = https.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (req, res) => {
+    egress = await startProxiedOrigin(HOST, async (req, res) => {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
       received.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString()) })
       res.writeHead(originReply.status, originReply.headers)
       res.end(originReply.body)
     })
-    proxy = http.createServer()
-    proxy.on('connect', (req, client: net.Socket) => {
-      tunnels.push({ target: req.url!, headers: req.headers })
-      if (proxyDenies) return client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
-      const upstream = net.connect((origin.address() as { port: number }).port, '127.0.0.1', () => {
-        client.write('HTTP/1.1 200 Connection Established\r\n\r\n')
-        upstream.pipe(client).pipe(upstream)
-      })
-      for (const socket of [client, upstream]) sockets.add(socket.on('error', () => { client.destroy(); upstream.destroy() }))
-    })
-    await Promise.all([origin, proxy].map(server => new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))))
   })
-  afterAll(async () => {
-    tls.setDefaultCACertificates(trusted)
-    for (const socket of sockets) socket.destroy()
-    await Promise.all([origin, proxy].map(server => new Promise<void>(resolve => server.close(() => resolve()))))
-  })
+  afterAll(async () => { await egress.stop() })
   beforeEach(() => {
-    tunnels = []
+    egress.tunnels.length = 0
     received = []
-    proxyDenies = false
+    egress.state.denies = false
     originReply = { status: 201, body: JSON.stringify(ANSWER) }
     config.feedbackIntakeUrl = `https://${HOST}`
-    config.feedbackIntakeProxyUrl = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`
+    config.feedbackIntakeProxyUrl = egress.proxyUrl
   })
 
   it('tunnels to the intake host on 443, and the key travels only inside TLS', async () => {
     const { status, body } = await post()
     expect(status).toBe(201)
     expect(body).toEqual(ANSWER)
-    expect(tunnels.map(tunnel => tunnel.target)).toEqual([`${HOST}:443`])
-    expect(tunnels[0]!.headers.authorization).toBeUndefined()
+    expect(egress.tunnels.map(tunnel => tunnel.target)).toEqual([`${HOST}:443`])
+    expect(egress.tunnels[0]!.headers.authorization).toBeUndefined()
     expect(received[0]!.headers.authorization).toBe(`Bearer ${KEY_A}`)
     expect(received[0]!.body.subject).toBe(GOOD.subject)
   })
 
   it('answers the same 502 when the proxy refuses, the intake redirects or the answer is oversized', async () => {
     const failures: (() => void)[] = [
-      () => { proxyDenies = true },
+      () => { egress.state.denies = true },
       () => { originReply = { status: 302, headers: { location: `https://${HOST}/elsewhere` }, body: '' } },
       () => { originReply = { status: 201, body: JSON.stringify({ ...ANSWER, next_step: 'x'.repeat(70 * 1024) }) } },
     ]
     for (const arrange of failures) {
-      proxyDenies = false
+      egress.state.denies = false
       originReply = { status: 201, body: JSON.stringify(ANSWER) }
       arrange()
       const { status, body } = await post()
@@ -592,7 +564,7 @@ describe('feedback send through the egress proxy', () => {
       expect(body.data).toEqual({ code: 'feedback_unavailable' })
     }
     // One attempt each, and the redirect was not followed.
-    expect(tunnels).toHaveLength(3)
+    expect(egress.tunnels).toHaveLength(3)
     expect(received).toHaveLength(2)
     noLeak(null)
   })
