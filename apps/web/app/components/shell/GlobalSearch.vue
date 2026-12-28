@@ -32,7 +32,7 @@ const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
 const { open, view, term, close, reset } = usePalette()
 const trimmed = computed(() => term.value.trim())
 const debounced = refDebounced(trimmed, 200)
-const sections = useAppSearch({ term: trimmed, debounced, gate: open, requireTerm: true, can, api: $api })
+const sections = useAppSearch({ term: trimmed, debounced, gate: () => open.value && view.value === 'main', requireTerm: true, can, api: $api })
 // ⌘ on Apple platforms, Ctrl elsewhere; SSR and the first client render agree on ⌘.
 const metaKey = ref('⌘')
 onMounted(() => { if (!isApplePlatform(navigator)) metaKey.value = 'Ctrl ' })
