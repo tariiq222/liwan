@@ -6,7 +6,7 @@ const backTo = '/settings/apps/payments#buy-links'
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('payments.buyLinks.create')" :back-to="backTo">
+  <SharedActionModal :title="t('payments.buyLinks.create')" :back-to="backTo">
     <BuyLinkForm @done="router.replace(backTo)" @cancel="router.push(backTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

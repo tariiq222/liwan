@@ -1464,6 +1464,7 @@
         "healthcare_enabled": "Healthcare",
         "integrations_enabled": "Saudi integrations",
         "meetings_enabled": "Meetings",
+        "payments_buy_links": "Product purchase links",
         "payments_enabled": "Own payment gateway connection",
         "pmo_baselines": "Project baselines",
         "pmo_change_control": "Project change control",
