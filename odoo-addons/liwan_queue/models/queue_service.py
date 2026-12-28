@@ -91,20 +91,13 @@ class LiwanQueueService(models.AbstractModel):
         ISSUER is ``user-<id>``, ``device-<id>`` or ``entry-<company id>``. LINKS must have no open ticket: a consumer
         issues through ``_liwan_ensure_ticket``.
         """
-        if request_key and not issuer:
-            message = 'a request key needs its issuer'
-            raise ValueError(message)
+        if request_key:
+            issued = self._liwan_issued(issuer, request_key)
+            if issued:
+                return issued
         company = self.env.company
         now = fields.Datetime.now()
         day = self.env['liwan.queue.settings']._liwan_today(company, now)
-        Ticket = self.env['liwan.queue.ticket']
-        stored_key = f'{issuer}:{request_key}' if request_key else False
-        if stored_key:
-            issued = Ticket.search([
-                ('company_id', '=', company.id), ('day', '=', day), ('request_key', '=', stored_key),
-            ])
-            if issued:
-                return issued
         queue = self._liwan_active_record(queue)
         if not queue:
             raise LiwanAccessRule(NOT_FOUND, self.env._('This service does not exist.'), field='queue_id', status=404)
@@ -112,7 +105,7 @@ class LiwanQueueService(models.AbstractModel):
         self._liwan_check_link_kinds(links)
         last = self.env['liwan.queue.counter']._liwan_next(queue, day)
         with self._liwan_writing(), self._liwan_replaying_duplicates():
-            ticket = Ticket.create({
+            ticket = self.env['liwan.queue.ticket'].create({
                 'company_id': company.id,
                 'number': '%s-%03d' % (queue.prefix, last),
                 'day': day,
@@ -120,13 +113,30 @@ class LiwanQueueService(models.AbstractModel):
                 'priority_id': priority.id if priority else False,
                 'display_label': display_label,
                 'source': source,
-                'request_key': stored_key,
+                'request_key': self._liwan_stored_key(issuer, request_key) if request_key else False,
                 'step_ids': [Command.create({'queue_id': queue.id, 'entered_at': now, 'queued_at': now})],
                 'link_ids': self._liwan_link_commands(links),
             })
         self._liwan_emit(ticket.step_ids, 'issued')
         self._liwan_notify_operators(queue)
         return ticket
+
+    @api.model
+    def _liwan_issued(self, issuer, request_key):
+        """The ticket ISSUER already got today with REQUEST_KEY, or an empty recordset."""
+        company = self.env.company
+        return self.env['liwan.queue.ticket'].search([
+            ('company_id', '=', company.id),
+            ('day', '=', self.env['liwan.queue.settings']._liwan_today(company)),
+            ('request_key', '=', self._liwan_stored_key(issuer, request_key)),
+        ])
+
+    @api.model
+    def _liwan_stored_key(self, issuer, request_key):
+        if not issuer:
+            message = 'a request key needs its issuer'
+            raise ValueError(message)
+        return f'{issuer}:{request_key}'
 
     @api.model
     def _liwan_ensure_ticket(self, queue, links, priority_class, display_label=None):

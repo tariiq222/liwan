@@ -10,6 +10,8 @@ from .queue_transitions import OPEN_STATES
 NEXT_LIMIT = 5
 # How many of today's last served tickets give the average service time of a service.
 SERVED_SAMPLE = 20
+# How many of today's last calls a display shows.
+CALLS_LIMIT = 10
 
 
 class LiwanQueueBoard(models.AbstractModel):
@@ -74,15 +76,10 @@ class LiwanQueueBoard(models.AbstractModel):
             of_points = [*in_company, ('queue_ids', 'in', queues.ids)]
             of_hours = [*in_company, ('queue_id', 'in', [False, *queues.ids])]
         Hours = self.env['liwan.queue.hours']
-        # An open step of an earlier day still waits, until the day end closes it.
         # By state and with the calls, because a write that started first may commit last: its older write_date then
         # changes no maximum, but it still moves a step or calls it again.
         steps = self.env['liwan.queue.ticket.step']._read_group(
-            [
-                ('queue_id', 'in', queues.ids),
-                '|', ('entered_at', '>=', self._liwan_day_start(company, day)), ('state', 'in', OPEN_STATES),
-            ],
-            ['state'], ['write_date:max', '__count', 'call_count:sum'],
+            self._liwan_day_steps(company, queues, day), ['state'], ['write_date:max', '__count', 'call_count:sum'],
         )
         configuration = [
             self.env[model].with_context(active_test=False)._read_group(domain, [], ['write_date:max', '__count'])
@@ -97,6 +94,17 @@ class LiwanQueueBoard(models.AbstractModel):
         issuing = [(queue.id, Hours._liwan_issuing_open(queue, now)) for queue in queues]
         parts = (day, issuing, sorted(steps), configuration, tuple(extra))
         return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+    @api.model
+    def _liwan_day_steps(self, company, queues, day):
+        """The domain of the steps in QUEUES of the branch day DAY.
+
+        An open step of an earlier day still waits, until the day end closes it.
+        """
+        return [
+            ('queue_id', 'in', queues.ids),
+            '|', ('entered_at', '>=', self._liwan_day_start(company, day)), ('state', 'in', OPEN_STATES),
+        ]
 
     @api.model
     def _liwan_waiting_ahead(self, step):
@@ -155,3 +163,87 @@ class LiwanQueueBoard(models.AbstractModel):
     def _liwan_day_start(self, company, day):
         """The first moment of the branch day DAY, as naive UTC."""
         return self.env['liwan.queue.service'].with_company(company)._liwan_branch_moment(day, 0)
+
+    # What a device or a visitor sees. The caller passes a record the guest service opened, in its own environment.
+
+    @api.model
+    def _liwan_device_cursor(self, device):
+        """The cursor of the answers to DEVICE.
+
+        The branch name and the consumer's check-in are in the answers too, and no row of the queue tells their change.
+        """
+        company, queues = device.company_id, device.queue_ids
+        check_in = self.env['liwan.queue.links']._liwan_kiosk_check_in(company)
+        return self._liwan_cursor(company, queues=queues, extra=(queues.ids, device.kind, company.name, check_in))
+
+    @api.model
+    def _liwan_display_board(self, device):
+        """The last calls of today for the services of DEVICE, the newest first."""
+        company = device.company_id
+        Settings = self.env['liwan.queue.settings']
+        day = Settings._liwan_today(company)
+        # Within the steps the cursor covers, so a call is never shown or dropped behind an unchanged cursor.
+        calls = self.env['liwan.queue.ticket.step'].search(
+            [*self._liwan_day_steps(company, device.queue_ids, day), ('called_at', '>=', self._liwan_day_start(company, day))],
+            order='called_at DESC, id DESC', limit=CALLS_LIMIT,
+        )
+        return {
+            'branch_name': company.name,
+            'announcement_language': Settings._liwan_value(company, 'announcement_language'),
+            'shows_label': self._liwan_shows_label(company),
+            'calls': calls,
+        }
+
+    @api.model
+    def _liwan_kiosk_config(self, device):
+        company = device.company_id
+        return {
+            'branch_name': company.name,
+            'walk_in': self.env['liwan.queue.settings']._liwan_value(company, 'kiosk_walk_in') == 'allowed',
+            'check_in': self.env['liwan.queue.links']._liwan_kiosk_check_in(company),
+            'queues': self._liwan_public_services(device.queue_ids),
+            'priorities': self._liwan_kiosk_priorities(company),
+        }
+
+    @api.model
+    def _liwan_kiosk_priorities(self, company):
+        """The priority categories a visitor may choose at a kiosk of COMPANY."""
+        return self.env['liwan.queue.priority'].search([('company_id', '=', company.id), ('kiosk_selectable', '=', True)])
+
+    @api.model
+    def _liwan_entry_config(self, company):
+        queues = self.env['liwan.queue.queue'].search([('company_id', '=', company.id)])
+        return {'branch_name': company.name, 'queues': self._liwan_public_services(queues)}
+
+    @api.model
+    def _liwan_public_services(self, queues):
+        """Each of QUEUES as a visitor sees it before taking a ticket; the wait is that of a ticket taken now."""
+        now = fields.Datetime.now()
+        waiting = dict(self.env['liwan.queue.ticket.step']._read_group(
+            [('queue_id', 'in', queues.ids), ('state', '=', 'waiting')], ['queue_id'], ['__count'],
+        ))
+        return [{
+            'queue': queue,
+            'issuing_open': self.env['liwan.queue.hours']._liwan_issuing_open(queue, now),
+            'waiting': waiting.get(queue, 0),
+            'estimated_wait_minutes': self._liwan_estimated_wait_minutes(queue, waiting.get(queue, 0)),
+        } for queue in queues]
+
+    @api.model
+    def _liwan_public_ticket(self, ticket):
+        """What the holder of TICKET sees: its place in the line only while it waits."""
+        company, step = ticket.company_id, ticket.step_ids[-1:]
+        ahead = self._liwan_waiting_ahead(step) if step.state == 'waiting' else None
+        return {
+            'ticket': ticket,
+            'step': step,
+            'branch_name': company.name,
+            'shows_label': self._liwan_shows_label(company),
+            'waiting_ahead': ahead,
+            'estimated_wait_minutes': None if ahead is None else self._liwan_estimated_wait_minutes(step.queue_id, ahead),
+        }
+
+    @api.model
+    def _liwan_shows_label(self, company):
+        """Whether the label of a ticket may leave the server on a public route."""
+        return self.env['liwan.queue.settings']._liwan_value(company, 'display_identity') == 'label'

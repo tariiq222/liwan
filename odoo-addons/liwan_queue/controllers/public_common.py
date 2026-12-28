@@ -62,3 +62,13 @@ def body_token(payload):
     """The token of the request body; anything but text is the empty token, which opens nothing."""
     token = payload.get('token')
     return token if isinstance(token, str) else ''
+
+
+def open_service(queues, queue_id):
+    """The service QUEUE_ID, one of QUEUES, while it issues tickets: 404 when it is none of them, 409 outside its hours."""
+    queue = queues.filtered(lambda service: service.id == queue_id)
+    if not queue:
+        raise ApiError(404, 'not_found', request.env._('This service does not exist.'), field='queue_id')
+    if not queue.env['liwan.queue.hours']._liwan_issuing_open(queue):
+        raise ApiError(409, 'conflict', request.env._('This service is not issuing tickets now.'), field='queue_id')
+    return queue

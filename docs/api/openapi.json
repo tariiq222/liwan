@@ -237627,6 +237627,191 @@
         }
       }
     },
+    "/api/v1/public/queue/displays/{device_id}/board": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicDevicesController.display_board.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "display_board",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicDevicesController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.display"
+          ],
+          "feature_operation": "read",
+          "handler": "display_board",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/entry": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicVisitorsController.entry_config.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "entry_config",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicVisitorsController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.mobile"
+          ],
+          "feature_operation": "read",
+          "handler": "entry_config",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/entry/tickets": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicVisitorsController.entry_issue.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "entry_issue",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicVisitorsController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.mobile"
+          ],
+          "feature_operation": "write",
+          "handler": "entry_issue",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/kiosks/{device_id}/config": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicDevicesController.kiosk_config.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "kiosk_config",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicDevicesController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.kiosk"
+          ],
+          "feature_operation": "read",
+          "handler": "kiosk_config",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/kiosks/{device_id}/tickets": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicDevicesController.kiosk_issue.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "kiosk_issue",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicDevicesController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.kiosk"
+          ],
+          "feature_operation": "write",
+          "handler": "kiosk_issue",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/public/queue/pairing": {
       "post": {
         "operationId": "liwan_queue.QueuePairingController.create_pairing.post",
@@ -237684,6 +237869,88 @@
           ],
           "feature_operation": null,
           "handler": "pairing_status",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/tickets/{ticket_id}": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicVisitorsController.public_ticket.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "public_ticket",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicVisitorsController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.mobile"
+          ],
+          "feature_operation": "read",
+          "handler": "public_ticket",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/tickets/{ticket_id}/cancel": {
+      "post": {
+        "operationId": "liwan_queue.QueuePublicVisitorsController.public_ticket_cancel.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "public_ticket_cancel",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePublicVisitorsController",
+          "feature_keys": [
+            "queue.enabled",
+            "queue.mobile"
+          ],
+          "feature_operation": "write",
+          "handler": "public_ticket_cancel",
           "readonly": false,
           "route_type": "json2"
         }

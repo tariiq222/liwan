@@ -18516,6 +18516,71 @@
       "handler": "start_statement_payment",
       "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
+    "POST /api/v1/public/queue/displays/{device_id}/board": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.display"
+      ],
+      "handler": "display_board",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/entry": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "entry_config",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/entry/tickets": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "entry_issue",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/kiosks/{device_id}/config": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.kiosk"
+      ],
+      "handler": "kiosk_config",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/kiosks/{device_id}/tickets": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.kiosk"
+      ],
+      "handler": "kiosk_issue",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
     "POST /api/v1/public/queue/pairing": {
       "addon": "liwan_queue",
       "auth": "public",
@@ -18541,6 +18606,32 @@
       ],
       "handler": "pairing_status",
       "no_capability_reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/tickets/{ticket_id}": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "public_ticket",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/tickets/{ticket_id}/cancel": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "public_ticket_cancel",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
     },
     "POST /api/v1/public/sales/quotations/{order_id}/accept": {
       "addon": "liwan_sales",

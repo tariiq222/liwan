@@ -36,7 +36,8 @@ class LiwanQueueDevice(models.Model):
     pairing_expires_at = fields.Datetime(copy=False)
     paired_at = fields.Datetime(copy=False)
     last_seen_at = fields.Datetime(copy=False)
-    voice_available = fields.Boolean(copy=False)
+    # Not a boolean, which cannot tell a display that said no from one that has not said.
+    voice_available = fields.Selection([('yes', 'Yes'), ('no', 'No')], copy=False, help='Empty until the display reports it.')
 
     _pairing_code_unique = models.UniqueIndex(
         '(pairing_code) WHERE pairing_code IS NOT NULL', 'a pairing code belongs to one device',

@@ -127,7 +127,7 @@ class TestQueueDevices(LiwanQueueDeviceCase):
         self.sign_in(self.agent)
         self.send('GET', 'devices', status=403)
 
-    def test_voice_is_unknown_until_a_display_polls(self):
+    def test_voice_is_unknown_until_a_display_reports_it(self):
         display, _token = self.paired('display')
         kiosk, _token = self.paired('kiosk')
         self.sign_in(self.manager)
@@ -137,9 +137,10 @@ class TestQueueDevices(LiwanQueueDeviceCase):
 
         self.assertEqual(voices(), {display.id: None, kiosk.id: None})
         (display | kiosk).write({'last_seen_at': fields.Datetime.now()})
-        self.assertEqual(voices(), {display.id: False, kiosk.id: None})
-        display.voice_available = True
-        self.assertIs(voices()[display.id], True)
+        self.assertEqual(voices(), {display.id: None, kiosk.id: None})
+        for stored, shown in (('no', False), ('yes', True)):
+            display.voice_available = stored
+            self.assertEqual(voices(), {display.id: shown, kiosk.id: None})
 
     def test_patch_changes_the_name_and_the_services_alone(self):
         device, token = self.paired()

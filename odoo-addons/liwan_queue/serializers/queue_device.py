@@ -13,8 +13,6 @@ PATCH_FIELDS = ('name', 'queue_ids')
 
 
 def dump_device(device):
-    # Only a display speaks, and its answer is unknown until it first polls.
-    reports_voice = device.kind == 'display' and device.last_seen_at
     return {
         'id': device.id,
         'name': device.name,
@@ -23,7 +21,7 @@ def dump_device(device):
         'queue_ids': device.with_context(active_test=False).queue_ids.ids,
         'paired_at': iso(device.paired_at),
         'last_seen_at': iso(device.last_seen_at),
-        'voice_available': device.voice_available if reports_voice else None,
+        'voice_available': device.voice_available == 'yes' if device.voice_available else None,
     }
 
 

@@ -181,6 +181,18 @@
       ]
     },
     {
+      "reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies.",
+      "routes": [
+        "liwan_queue/controllers/public_devices.py:display_board",
+        "liwan_queue/controllers/public_devices.py:kiosk_config",
+        "liwan_queue/controllers/public_devices.py:kiosk_issue",
+        "liwan_queue/controllers/public_visitors.py:entry_config",
+        "liwan_queue/controllers/public_visitors.py:entry_issue",
+        "liwan_queue/controllers/public_visitors.py:public_ticket",
+        "liwan_queue/controllers/public_visitors.py:public_ticket_cancel"
+      ]
+    },
+    {
       "reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies.",
       "routes": [
         "liwan_payments/controllers/cards.py:begin_statement_card",

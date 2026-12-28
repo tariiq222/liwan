@@ -4,6 +4,7 @@ from . import (
     queue_board,
     queue_config,
     queue_device,
+    queue_public,
     queue_report,
     queue_settings,
     queue_ticket,
