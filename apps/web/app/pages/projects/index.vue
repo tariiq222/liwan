@@ -37,8 +37,9 @@ const listQuery = computed(() => listFilterQuery(route.query, background.value, 
 const filters = reactive<ProjectListRouteState>(parseProjectListRoute(listQuery.value))
 const search = ref(filters.q)
 // An archived address needs the probe's answer before the list query is created: during server rendering a query
-// never follows a later key change, so it would render the active projects under the archived chip.
-if (filters.archived && !activeList.data.value) await activeList.suspense()
+// never follows a later key change, so it would render the active projects under the archived chip. The browser
+// follows the change by itself, and waiting there would finish the setup of a page the person may already have left.
+if (import.meta.server && filters.archived) await activeList.suspense()
 const debouncedSearch = refDebounced(search, 250)
 let applyingRoute = false
 let writeQuery: Promise<void> = Promise.resolve()

@@ -14,8 +14,11 @@ import * as chips from '../../../utils/projectListChips'
 
 afterEach(() => vi.unstubAllGlobals())
 
-async function renderList(query: Record<string, string>) {
-  const $api = vi.fn(async (url: string, options: { query?: { archived?: number } }) => url === '/api/v1/projects'
+async function renderList(query: Record<string, string>, server = true) {
+  // The browser case never gets an answer: a setup that waited for one would never finish.
+  const $api = vi.fn(async (url: string, options: { query?: { archived?: number } }) => !server
+    ? new Promise<never>(() => {})
+    : url === '/api/v1/projects'
     ? { items: options.query?.archived ? [] : [{ id: 1, name: 'Active project' }], total: 0, can_create: false, can_list_archived: true }
     : { project_count: 0, status_counts: [] })
   const route = { path: '/projects', query, hash: '' }
@@ -29,7 +32,7 @@ async function renderList(query: Record<string, string>) {
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value)
   const filename = resolve(import.meta.dirname, '../index.vue')
   const source = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'projects' }).content
-    .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
+    .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return').replaceAll('import.meta.server', String(server))
   const bindings = {
     ...globals, ...projects, ...chips, listFilterQuery, safeReturnTo, returnToQuery,
     _defineComponent: Vue.defineComponent, _withAsyncContext: Vue.withAsyncContext, onScopeDispose: Vue.onScopeDispose,
@@ -40,7 +43,7 @@ async function renderList(query: Record<string, string>) {
   const app = Vue.createSSRApp({ ...page, render: (_: unknown, __: unknown, ___: unknown, state: { selectedChip: string, items: { name: string }[] }) => Vue.h('p', `${state.selectedChip}|${state.items.map(item => item.name).join()}`) })
   const client = new QueryClient()
   app.use(VueQueryPlugin, { queryClient: client })
-  app.mixin({ serverPrefetch: () => settleServerQueries(client) })
+  if (server) app.mixin({ serverPrefetch: () => settleServerQueries(client) })
   const html = await renderToString(app)
   client.clear()
   return html
@@ -50,3 +53,7 @@ it('server-renders the archived list, not the active one, for an archived addres
   expect(await renderList({ archived: '1' })).toBe('<p>archived|</p>')
   expect(await renderList({})).toBe('<p>all|Active project</p>')
 })
+
+it('does not hold the browser setup of an archived address until the probe answers', async () => {
+  expect(await renderList({ archived: '1' }, false)).toBe('<p>all|</p>')
+}, 1000)
