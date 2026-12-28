@@ -25,23 +25,6 @@ const arabic: SampleNode[] = [
   { id: 'd', kind: 'service', label: 'الخدمة د', detail: 'مؤرشفة', archived: true, addLabel: 'إضافة مدة' },
 ]
 
-const english: SampleNode[] = [
-  {
-    id: 'a', kind: 'service', label: 'Service A', detail: 'Two durations', addLabel: 'Add duration', children: [
-      {
-        id: 'a1', kind: 'duration', label: '45 min', addLabel: 'Add price', children: [
-          { id: 'a1x', kind: 'price', label: 'Level 1', detail: '200' },
-          { id: 'a1y', kind: 'price', label: 'Level 2', detail: '250' },
-        ],
-      },
-      { id: 'a2', kind: 'duration', label: '60 min', addLabel: 'Add price', children: [{ id: 'a2x', kind: 'price', label: 'Level 1', detail: '260' }] },
-    ],
-  },
-  { id: 'b', kind: 'service', label: 'A service with a very long name that wraps onto several lines inside its card without widening the column', detail: 'No durations', addLabel: 'Add duration' },
-  { id: 'c', kind: 'service', label: 'Service C', detail: 'Paused', disabled: true, addLabel: 'Add duration' },
-  { id: 'd', kind: 'service', label: 'Service D', detail: 'Archived', archived: true, addLabel: 'Add duration' },
-]
-
 function findNode(nodes: SampleNode[], id: string): SampleNode | undefined {
   for (const node of nodes) {
     const found = node.id === id ? node : node.children && findNode(node.children, id)
@@ -171,5 +154,4 @@ export const AddThenEdit: Story = {
 }
 export const ReadOnly: Story = { name: 'عرض فقط', args: { readonly: true } }
 export const Empty: Story = { name: 'فارغة', args: { nodes: [] } }
-export const English: Story = { name: 'إنجليزية (LTR)', args: { nodes: english, label: 'Services', addLabel: 'Add service' }, globals: { locale: 'en' } }
 export const Phone: Story = { name: 'قائمة على الهاتف', globals: { viewport: { value: 'mobile2' } } }
