@@ -7,8 +7,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {projectDetail} from '../../../../../stories/fixtures/pmo'
 import {useSettingsForm} from '../../../../composables/settings/useSettingsForm'
 import {ApiError} from '../../../../composables/useApi'
-import {plainTextFromHtml} from '../../../../utils/meetingMinutesForm'
-import {plainTextToTaskHtml} from '../../../../utils/taskCreatePolicy'
+import {plainTextFromHtml} from '../../../../utils/htmlText'
 beforeEach(()=>vi.stubGlobal('useI18n',()=>({t:(key:string)=>key})))
 afterEach(()=>vi.unstubAllGlobals())
 function load() {
@@ -20,18 +19,18 @@ function load() {
  const refetch=vi.fn(async()=>({data:props.project,isError:false}))
  const stages:any[]=[]
  const stage=()=>{const mutation=vi.fn();stages.push(mutation);return{mutate:mutation,isPending:Vue.ref(false)}}
- const bindings={_defineComponent:Vue.defineComponent,ref:Vue.ref,computed:Vue.computed,watch:Vue.watch,useSettingsForm,ApiError,plainTextFromHtml,plainTextToTaskHtml,useI18n:()=>({t:(k:string)=>k}),useHydrated:()=>Vue.ref(true),useRoute:()=>({query:{},fullPath:'/projects/1/settings'}),useToast:()=>({add:vi.fn()}),useProject:()=>({refetch}),useUpdateProject:()=>({mutateAsync:mutate,isPending:Vue.ref(false)}),useAddStage:stage,useDeleteStage:stage,useReorderStages:stage,useUpdateStage:stage,...Object.fromEntries(['FollowerList','ProjectArchiveAction','ProjectToolsSettings','ProjectBasicsFields','ProjectGeneralForm','ProjectStatusSelect','StageListEditor'].map(name=>[name,{}]))}
+ const bindings={_defineComponent:Vue.defineComponent,ref:Vue.ref,computed:Vue.computed,watch:Vue.watch,useSettingsForm,ApiError,plainTextFromHtml,useI18n:()=>({t:(k:string)=>k}),useHydrated:()=>Vue.ref(true),useRoute:()=>({query:{},fullPath:'/projects/1/settings'}),useToast:()=>({add:vi.fn()}),useProject:()=>({refetch}),useUpdateProject:()=>({mutateAsync:mutate,isPending:Vue.ref(false)}),useAddStage:stage,useDeleteStage:stage,useReorderStages:stage,useUpdateStage:stage,...Object.fromEntries(['FollowerList','ProjectArchiveAction','ProjectToolsSettings','ProjectBasicsFields','ProjectGeneralForm','ProjectStatusSelect','StageListEditor'].map(name=>[name,{}]))}
  const component=new Function(...Object.keys(bindings),ts.transpileModule(script,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText)(...Object.values(bindings))
  const scope=Vue.effectScope();const state=scope.run(()=>component.setup(props,{expose:()=>{}}));return {state,props,mutate,refetch,stages,setFailure:(value:unknown)=>{failure=value},stop:()=>scope.stop()}
 }
 describe('core settings draft recovery',()=>{
- it('edits the stored HTML description as plain text and sends it back as HTML only when changed',async()=>{
+ it('edits the stored HTML description as plain text and sends it only when changed',async()=>{
   const v=load();v.props.project={...v.props.project,description_html:'<p>اختبار<br>A &amp; B</p>',updated_at:'v2'};await Vue.nextTick()
   expect(v.state.basics.value.description).toBe('اختبار\nA & B')
   v.state.basics.value.name='Renamed';await v.state.basicsForm.save()
   expect(v.mutate.mock.calls[0]![0].patch).not.toHaveProperty('description')
   v.state.basics.value.description='<b>\nsecond';await v.state.basicsForm.save()
-  expect(v.mutate.mock.calls[1]![0].patch.description).toBe('&lt;b&gt;<br>second');v.stop()
+  expect(v.mutate.mock.calls[1]![0].patch.description).toBe('<b>\nsecond');v.stop()
  })
  it('blocks every stage mutation on an archived project',()=>{
   const v=load();v.props.project.active=false

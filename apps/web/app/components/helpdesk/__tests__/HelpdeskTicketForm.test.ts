@@ -16,7 +16,7 @@ function render(editing: boolean, assign: boolean) {
     globals: { useAccess: () => ({ can: (key: string) => key !== 'helpdesk.tickets.assign' || assign }), useRouter: () => ({ replace: vi.fn() }) },
     modules: {
       '@liwan/ui/app/utils/formErrors': { focusFormField: vi.fn() },
-      '@/utils/meetingMinutesForm': { plainTextFromHtml: () => 'Broken' },
+      '@/utils/htmlText': { plainTextFromHtml: () => 'Broken' },
       '@/composables/helpdesk/helpdeskKeys': { initialTicketTeam: () => 1 },
       '@/composables/helpdesk/useHelpdesk': {
         useHelpdeskReference: (ticketId?: Vue.MaybeRefOrGetter<number | null>) => {

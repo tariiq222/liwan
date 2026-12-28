@@ -79,7 +79,6 @@ async function renderFields(fields: readonly CharterFieldKey[] = CHARTER_FIELD_K
       unitsHasMore: false,
       startLabel: 'Not set',
       endLabel: 'Not set',
-      descriptionLooksHtml: false,
       readonlyDescription: '',
       t: (key: string) => key,
       helpLabel: (key: string) => key,

@@ -7,8 +7,7 @@ import ProjectArchiveAction from './ProjectArchiveAction.vue'
 import ProjectToolsSettings from './ProjectToolsSettings.vue'
 import ProjectBasicsFields from './ProjectBasicsFields.vue'
 import type { ProjectBasicsDraft } from '@/utils/projectBasics'
-import { plainTextFromHtml } from '@/utils/meetingMinutesForm'
-import { plainTextToTaskHtml } from '@/utils/taskCreatePolicy'
+import { plainTextFromHtml } from '@/utils/htmlText'
 import { useProject, useUpdateProject } from '@/composables/useProjects'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import ProjectGeneralForm from './ProjectGeneralForm.vue'
@@ -32,7 +31,6 @@ const basicsForm = useSettingsForm<ProjectDetail, ProjectBasicsDraft>({
     if (!draft.name.trim()) throw new ApiError(422, 'invalid', t('projects.charter.errors.required'), 'name')
     const before = readBasics(latest)
     const changed = Object.fromEntries(Object.entries(draft).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof ProjectBasicsDraft])))
-    if (changed.description !== undefined) changed.description = plainTextToTaskHtml(draft.description)
     if (changed.objectives) changed.objectives = draft.objectives.filter(row => row.goal.trim() || row.metric?.trim() || row.target?.trim())
     try {
       return await updateBasics({id:latest.id,patch:{...changed,expected_updated_at:latest.updated_at}})

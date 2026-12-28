@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   createMeetingMinutesForm,
   newMeetingMinutesTopic,
-  plainTextFromHtml,
   selectMeetingMinutesSource,
   validateMeetingMinutesForm,
 } from '../meetingMinutesForm'
@@ -13,10 +12,6 @@ describe('meeting minutes form helpers', () => {
     const form = createMeetingMinutesForm({ topics: [{ ...topic, resolution_ids: [4, 4] }] })
     expect(form.topics[0]?.key).toBe(topic.key)
     expect(form.topics[0]?.resolution_ids).toEqual([4])
-  })
-
-  it('converts legacy agenda markup into plain text', () => {
-    expect(plainTextFromHtml('<p>Opening</p><p>Second&nbsp;&amp; item</p>')).toBe('Opening\nSecond & item')
   })
 
   it('rejects duplicate recommendation assignment across topics', () => {

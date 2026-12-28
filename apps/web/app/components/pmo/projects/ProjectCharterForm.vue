@@ -255,7 +255,7 @@ async function submit(token = writeToken.value, intent: 'draft' | 'submit' = 'su
   try {
     if (!props.project || !token) return
     const wasApproved = baselineApproved.value
-    const patch = charterPatchBody(preserved, token, originalDates.value, budgetVisible.value)
+    const patch = charterPatchBody(preserved, token, originalDates.value, baseline.value.description, budgetVisible.value)
     const detail = await updateProject({
       id: props.project.id,
       patch,
