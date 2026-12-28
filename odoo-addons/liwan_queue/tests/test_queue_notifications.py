@@ -61,6 +61,15 @@ class TestQueueNotifications(LiwanQueueCase):
         for message in self._messages():
             self.assertNotIn(ticket.number, f'{message.subject} {message.body}')
 
+    def test_bell_text_is_in_the_recipients_language(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.manager.lang = 'ar_001'
+        with self.at(ISSUED):
+            self.issue()
+        self._tick(LATE)
+        [message] = self._messages().filtered(lambda message: message.partner_ids == self.manager.partner_id)
+        self.assertEqual(message.subject, f'طال انتظار أحد الزوار في خدمة {self.queue_a.name_ar}.')
+
     def test_bell_row_is_listed_only_for_a_settings_manager(self):
         with self.at(ISSUED):
             self.issue()

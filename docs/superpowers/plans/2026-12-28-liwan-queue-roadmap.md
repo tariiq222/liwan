@@ -174,9 +174,11 @@ pairing codes per tenant with at most 50 pending.
 
 Requirements on plan C: give these routes their own admission pool in the proxy
 (`apps/web/server/utils/publicApi.ts:20-22`) and check the edge's per-address limit with several screens behind one
-address; send one fresh `request_key` per issuing attempt and reuse it on every retry of that attempt; back off when a
-poll fails on the network (the curve is plan C's call) and resume with the last cursor. The answers `{cursor, board}` and
-`{cursor, config}` do not depend on polling, so the transport can later be replaced by push without changing them.
+address; send one fresh `request_key` per issuing attempt and reuse it on every retry of that attempt. The key comes
+from a cryptographic random generator with at least 128 bits, because all phones of a branch share one issuer. Back off
+when a poll fails on the network (the curve is plan C's call) and resume with the last cursor. The answers
+`{cursor, board}` and `{cursor, config}` do not depend on polling, so the transport can later be replaced by push without
+changing them.
 
 ## 6. Consumer contract (for plan E)
 
@@ -222,6 +224,8 @@ Rules a bridge relies on:
 - On an owned step, `_liwan_answer` and `_liwan_close` work only through a link of the owning kind; any other link, and
   the agent's start or finish, get 409 `service_owner_mismatch`. On a step the queue owns, a consumer may only
   `_liwan_close(link, 'cancelled')` while it waits or is called; `_liwan_answer` and a close as served get the same 409.
+- A transfer or a return to the back of the line opens a new step with no event of its own: a consumer first hears of
+  that step at `called`.
 - What a bridge writes when its record is cancelled after service began is the bridge's own rule. The queue only
   receives a close.
 - A link gives no capability: the consumer's users get no `queue.*` key from it and queue users get none of the

@@ -99,6 +99,7 @@ Three facts about a step are kept apart:
 | called | start (answered) | serving, `started_at` = now, `service_started` | agent |
 | waiting, called | answer by the consumer that owns the step | serving, no `started_at`, `service_started` | a bridge |
 | serving | finish, or the owning consumer's close | left, served | agent, or a bridge |
+| serving | owning consumer closes as cancelled | left, cancelled, ticket closed | a bridge |
 | called | no-show | left, no_show; by `no_show_action` the ticket closes or a new waiting step opens with `queued_at` = now and `sent_back` | agent |
 | waiting, called, serving | transfer | left, transferred; new waiting step in another service, same number | agent; reception for waiting |
 | waiting, called | cancel | left, cancelled, ticket closed | reception, agent, visitor (waiting), a bridge |
@@ -140,7 +141,7 @@ Postpone and `back_of_line` set `queued_at` to now, so the ticket re-enters at t
 
 The owner's window mode is folded into `promised_time`, not added beside it. Both position a booked ticket by its appointment time, section 26 gave that value no other behaviour, and two values would be two rules for one fact. Without a consumer that supplies appointment times, `promised_time` behaves as `arrival`, so the default is safe for a standalone tenant.
 
-A point serving several services takes the first candidate of each and picks by special first, then `queued_at`.
+A point serving several services takes the first candidate of each and picks special tickets first by category weight, then by `queued_at`.
 
 Closing: after issuing hours, kiosk and phone issuing stop and staff can still issue. `closing_policy` `serve_remaining` (default) lets agents keep calling until midnight branch time; `cancel_at_close` cancels waiting steps when the hours end.
 
@@ -207,7 +208,7 @@ One proxy change remains: public routes share an admission pool with sign-in, so
 
 ### Realtime
 
-The bus is session based: the client connects only for a signed-in user (`apps/web/app/plugins/bus.client.ts:25`) and subscribes with no channel names (`apps/web/app/composables/useBus.ts:371-373`). The agent screen gets `liwan/queue` notifications sent to operators of open points, with `busFallbackInterval` (`useBus.ts:470`) while the socket is down. The overview polls every 10 seconds, displays and kiosks every 3 seconds with a revision cursor, and the phone page every 10 seconds while visible. The cursor is computed on each request and stored nowhere. It covers what the answer depends on: the newest write and the count of the day's steps, the configuration rows behind the answer (services, points, priorities, hours, settings and the device's own services), and the state that changes by time alone, which is the branch day and whether each service is issuing now. It is scoped to the caller's branch and, for a device, to its services, so the check is one indexed aggregate over the day's steps (index on `(queue_id, entered_at)`) plus a few configuration rows. Device pages back off when the network fails. The answer shapes do not depend on polling, so the transport can later become push without changing them. The display announces each `(step, call_count)` it has not announced. Push to devices would need a token-authorised websocket channel and is not proposed.
+The bus is session based: the client connects only for a signed-in user (`apps/web/app/plugins/bus.client.ts:25`) and subscribes with no channel names (`apps/web/app/composables/useBus.ts:371-373`). The agent screen gets `liwan/queue` notifications sent to operators of open points, with `busFallbackInterval` (`useBus.ts:470`) while the socket is down. The overview polls every 10 seconds, displays and kiosks every 3 seconds with a revision cursor, and the phone page every 10 seconds while visible. The cursor is computed on each request and stored nowhere. It covers what the answer depends on: the newest write and the count of the day's steps, the configuration rows behind the answer (services, points, priorities, hours, settings and the device's own services), and the state that changes by time alone, which is the branch day and whether each service is issuing now. It is scoped to the caller's branch and, for a device, to its services, so the check is one indexed aggregate over the day's steps (index on `(queue_id, entered_at)`) plus a few configuration rows. Device pages back off when the network fails. The answer shapes do not depend on polling, so the transport can later become push without changing them. The display announces each `(step, call_count, called_at)` it has not announced. Push to devices would need a token-authorised websocket channel and is not proposed.
 
 ## 9. Screens and settings
 
@@ -249,7 +250,7 @@ Reception issuing:
 
 Live overview: one card per service (waiting, longest wait) and one row per point (operator, current code).
 
-Reports: date range and branch, then tables by service, point and agent: issued, served, no-show, cancelled, average wait, average service time. Service time counts only steps with a `started_at`.
+Reports: date range and branch, then tables by service, point and agent: issued, served, no-show, cancelled, average wait, average service time. Service time counts only steps with a `started_at`; a step the day end closed counts as served but not in the average service time. Each row carries `name_ar` and `name_en`.
 
 Settings: tabs for general, services, service points, priorities, hours, devices (enter pairing code, last seen, voice available, revoke), and appointments when the bridge is installed.
 
@@ -301,7 +302,7 @@ The destination is the service's point word (or the branch default) followed by 
 | Window before and after | service | 0 to 120 minutes | 15 and 15 | next call onwards |
 | `no_show_action` | service | close, back_of_line | close | later no-shows |
 | `long_wait_minutes` | service | 0 to 240, 0 is off | 0 | at once |
-| `recall_limit` | branch | 1 to 5 | 3 | at once; after it only start or no-show |
+| `recall_limit` | branch | 1 to 5 | 3 | at once; at the limit only recall is removed (postpone, transfer and cancel stay) |
 | `transfer_position` | branch | keep_time, end | keep_time | waiting tickets reorder |
 | `closing_policy` | branch | serve_remaining, cancel_at_close | serve_remaining | today's waiting tickets |
 | `numbering_reset` | branch | daily, never | daily | from the next day |

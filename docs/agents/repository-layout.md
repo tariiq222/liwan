@@ -212,8 +212,13 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `odoo-addons/liwan_queue` (application, rank 4) owns walk-in queues: `queue.enabled` with the sub-features
   `queue.kiosk`, `queue.display` and `queue.mobile`, the five `queue.*` capabilities with their groups and dependencies,
   and the built-in roles `queue_agent` and `queue_manager`. It depends on the foundation `liwan_api` and the shared
-  service `liwan_notify`, and on no application. Its AI agent has no tool; it has no model or route yet, and `/queue`
-  in `apps/web` is an empty page. Design: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md`.
+  service `liwan_notify`, and on no application. Its models hold the branch settings, services, service points,
+  priority categories, issuing hours, tickets, their steps and links, number counters and paired devices;
+  `liwan.queue.service` is the only writer of tickets, and the call order, board and reports are computed on read. Staff
+  routes are under `/api/v1/queue`, and device and visitor routes under `/api/v1/public/queue`, where the guest service
+  `liwan.queue.guest` holds the addon's one `sudo()`. A cron (`data/queue_cron.xml`) does the day end, the closing
+  policy and the long-wait bell. Its AI agent has one read tool over the board, it declares its tenant export datasets,
+  and `/queue` in `apps/web` is an empty page. Design: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
