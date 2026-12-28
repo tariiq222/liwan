@@ -41,6 +41,14 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
         cls.sa_import_base = resolve_template_record(cls.env, cls.company, SA_TAX_IMPORT_BASE)
         cls.sa_import_vat = resolve_template_record(cls.env, cls.company, SA_TAX_IMPORT_VAT)
 
+    def test_the_saudi_positions_are_named_in_arabic(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.env['account.chart.template']._load_translations(langs=['ar_001'], companies=self.company)
+        self.assertEqual(
+            [position.with_context(lang='ar_001').name for position in (self.ksa, self.gcc)],
+            ['المملكة العربية السعودية', 'خارج المملكة العربية السعودية'],
+        )
+
     def _vat_account(self, company=None):
         company = company or self.company
         Account = self.env['account.account'].with_company(company)
