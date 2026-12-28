@@ -535,7 +535,9 @@ content into a branch until a holder of `healthcare.settings.manage` opens it. A
 `strict_default_scope_invalid`. A row of `liwan.access.branch.strict` is the
 company's explicit choice (`enabled`, on or off) and is updated in place, never
 deleted; read the scopes in effect through `_liwan_branch_strict_enabled`, not from
-the rows. The routes keep their own gate, and the raw ORM
+the rows. Changing or removing a declared default needs a migration that first writes
+an explicit row for every existing company without one, because such a company follows
+the default silently. The routes keep their own gate, and the raw ORM
 markers on `liwan.access.branch.rule` and `liwan.access.branch.strict` are
 unchanged, as is the policy's wire shape apart from the refusal's `branch` detail.
 

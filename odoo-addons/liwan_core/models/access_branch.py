@@ -353,6 +353,9 @@ class LiwanBranchAccessService(models.AbstractModel):
                 self._liwan_descendant_memberships(), mode=root.liwan_branch_access_mode,
                 strict_scopes=set(before) - {scope},
             )
+        # Before the row: the lock leaves a request that waited for it with its older snapshot, so a first choice made
+        # meanwhile must fail here, where the request is replayed, and not on the unique constraint of the row.
+        self._liwan_bump_policy(root)
         Strict = self.env['liwan.access.branch.strict']
         with marked(self.env, {BRANCH_POLICY_MARKER: {root.id}}):
             row = Strict.search([('company_id', '=', root.id), ('scope', '=', scope)])
@@ -361,7 +364,6 @@ class LiwanBranchAccessService(models.AbstractModel):
             else:
                 Strict.create({'company_id': root.id, 'scope': scope, 'enabled': enabled})
         after = sorted(self._liwan_branch_strict_enabled())
-        self._liwan_bump_policy(root)
         self.env['liwan.access.audit']._liwan_log(
             'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
             actor=self.env.user)

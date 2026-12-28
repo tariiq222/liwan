@@ -4,6 +4,7 @@ from unittest import mock
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
+from odoo.tools.sql import table_columns
 
 from odoo.addons.liwan_core.models.access_branch import BRANCH_POLICY_MARKER
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -77,10 +78,10 @@ class TestBranchStrict(TransactionCase):
     def test_removing_strict_scope_refuses_restored_self_grant_without_writes(self):
         self.setup_sensitive_inheritance()
         strict = self.env['liwan.access.branch.strict'].search([('scope', '=', SENSITIVE_SCOPE)])
-        self.assertEqual([(row.id, row.company_id.id, row.scope) for row in strict],
-                         [(strict.id, self.parent.id, SENSITIVE_SCOPE)])
+        self.assertEqual([(row.id, row.company_id.id, row.scope, row.enabled) for row in strict],
+                         [(strict.id, self.parent.id, SENSITIVE_SCOPE, True)])
         before = (self.service._liwan_branch_policy_version(),
-                  [(row.id, row.company_id.id, row.scope) for row in strict],
+                  [(row.id, row.company_id.id, row.scope, row.enabled) for row in strict],
                   self.env['liwan.access.audit'].search_count([]))
         self.assertFalse(self.service._liwan_has_capability(self.user, SENSITIVE_KEY, company=self.branch))
         with self.assertRaises(LiwanAccessRule) as caught:
@@ -89,7 +90,7 @@ class TestBranchStrict(TransactionCase):
         self.assertEqual(caught.exception.details['branch'], {'id': self.branch.id, 'name': self.branch.name})
         remaining = self.env['liwan.access.branch.strict'].search([('scope', '=', SENSITIVE_SCOPE)])
         self.assertEqual(before, (self.service._liwan_branch_policy_version(),
-                                  [(row.id, row.company_id.id, row.scope) for row in remaining],
+                                  [(row.id, row.company_id.id, row.scope, row.enabled) for row in remaining],
                                   self.env['liwan.access.audit'].search_count([])))
 
     def test_adding_strict_scope_is_allowed(self):
@@ -189,6 +190,87 @@ class TestBranchStrict(TransactionCase):
         self.assertNotIn(SCOPE, self.env['liwan.access.service']._liwan_branch_strict_enabled())
         self.assertIn(SCOPE, self.env['liwan.access.service'].with_company(other)._liwan_branch_strict_enabled())
 
+    def test_a_branch_with_its_own_branch_follows_its_own_choice_and_not_its_parents(self):
+        self.declare_default(SCOPE)
+        self.service._liwan_set_branch_strict(SCOPE, False)
+        leaf = self.env['res.company'].create({'name': 'Strict sub-branch', 'parent_id': self.branch.id})
+        self.user.write({'company_ids': [Command.link(leaf.id)]})
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.user.id, 'company_id': self.branch.id, 'role_id': self.admin_role.id})
+        middle = self.service.with_context(allowed_company_ids=[self.branch.id, leaf.id])
+        middle._liwan_update_branch_policy(middle._liwan_branch_policy_version(), 'inherited', [
+            {'id': leaf.id, 'inherit': True, 'role_ids': [self.admin_role.id]}])
+        self.assertEqual(self.service._liwan_branch_strict_state(SCOPE), {'scope': SCOPE, 'enabled': False})
+        self.assertEqual(middle._liwan_branch_strict_state(SCOPE), {'scope': SCOPE, 'enabled': True})
+        inherited = middle._liwan_inherited_capability_keys(self.user, leaf)
+        self.assertIn('settings.company.read', inherited, 'the rule reaches the sub-branch')
+        self.assertEqual({key for key in inherited if key.startswith('access.roles.')}, set())
+        self.assertFalse(middle._liwan_has_capability(self.user, KEY, company=leaf))
+        middle._liwan_set_branch_strict(SCOPE, False)
+        self.assertTrue(middle._liwan_has_capability(self.user, KEY, company=leaf))
+
+    def test_the_company_scope_of_lists_and_exports_follows_the_default(self):
+        listing = self.service.with_context(liwan_capability_scope=(((KEY,), 'all'),))
+
+        def scopes():
+            return (sorted(self.service._liwan_capability_company_ids((KEY,))), sorted(listing._liwan_scoped_company_ids()))
+
+        both = sorted([self.parent.id, self.branch.id])
+        self.assertEqual(scopes(), (both, both))
+        self.declare_default(SCOPE)
+        self.env['liwan.access.service']._liwan_clear_branch_cache()
+        self.assertEqual(self.strict_rows(SCOPE), [])
+        self.assertEqual(scopes(), (self.parent.ids, self.parent.ids))
+        self.service._liwan_set_branch_strict(SCOPE, False)
+        self.assertEqual(scopes(), (both, both))
+
+    def inheriting_branch_to_join(self):
+        """A branch the user is no member of, whose rule inherits the sensitive role they hold in the parent."""
+        role = self.setup_sensitive_inheritance()
+        joined = self.env['res.company'].create({'name': 'Strict joined branch', 'parent_id': self.parent.id})
+        second = self.env['res.users'].search([('login', '=', 'strict_probe_second_admin')])
+        second.write({'company_ids': [Command.link(joined.id)]})
+        setup = self.service.with_user(second).with_context(allowed_company_ids=[self.parent.id, joined.id])
+        setup._liwan_update_branch_policy(setup._liwan_branch_policy_version(), 'inherited', [
+            {'id': joined.id, 'inherit': True, 'role_ids': [role.id]}])
+        return joined, setup
+
+    def test_joining_a_branch_under_the_default_gains_nothing_so_it_is_allowed(self):
+        self.declare_default(SENSITIVE_SCOPE)
+        joined, _setup = self.inheriting_branch_to_join()
+        self.assertEqual(self.strict_rows(SENSITIVE_SCOPE), [])
+        self.service._liwan_add_membership(self.user.login, [], joined.id)
+        self.env.invalidate_all()
+        self.assertIn(joined, self.user.company_ids)
+        self.assertNotIn(SENSITIVE_KEY, self.service._liwan_capability_keys(self.user, company=joined))
+
+    def test_joining_a_branch_is_refused_once_the_default_is_opened(self):
+        self.declare_default(SENSITIVE_SCOPE)
+        joined, setup = self.inheriting_branch_to_join()
+        setup._liwan_set_branch_strict(SENSITIVE_SCOPE, False)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service._liwan_add_membership(self.user.login, [], joined.id)
+        self.assertEqual(caught.exception.code, 'self_grant_restricted')
+        self.assertEqual(caught.exception.details, {
+            'roles': ['strict_probe_reader'], 'permissions': [SENSITIVE_KEY], 'branch': {'id': joined.id, 'name': joined.name}})
+        self.env.invalidate_all()
+        self.assertNotIn(joined, self.user.company_ids)
+
+    def test_the_policy_version_is_written_before_the_row_and_once(self):
+        """Two first choices at the same time must meet on the version, which Odoo replays, and not on the unique row."""
+        rows_at_bump = []
+        bump = type(self.service)._liwan_bump_policy
+
+        def record(model, companies):
+            rows_at_bump.append(self.strict_rows(SCOPE))
+            return bump(model, companies)
+
+        with mock.patch.object(type(self.service), '_liwan_bump_policy', record):
+            for enabled in (True, False, False):
+                self.service._liwan_set_branch_strict(SCOPE, enabled)
+        self.assertEqual(rows_at_bump, [[], [(self.parent.id, True)]])
+        self.assertEqual(self.strict_rows(SCOPE), [(self.parent.id, False)])
+
     def test_a_default_that_no_application_defines_fails_loudly(self):
         self.declare_default('missing')
         self.env['liwan.access.service']._liwan_clear_branch_cache()
@@ -222,11 +304,13 @@ class TestBranchStrict(TransactionCase):
         own, foreign = Strict.create([
             {'company_id': company.id, 'scope': SCOPE} for company in (self.parent, self.branch)])
         actor = Strict.with_user(self.user).with_context(allowed_company_ids=self.parent.ids)
+        both = actor.with_context(allowed_company_ids=[self.parent.id, self.branch.id])
         mark = {BRANCH_POLICY_MARKER: {self.parent.id}}
         with marked(self.env, mark):
             own.with_env(actor.env).write({'enabled': False})
         for label, call in (
             ('foreign write', lambda: foreign.with_env(actor.env).write({'enabled': False})),
+            ('foreign write, both companies allowed', lambda: foreign.with_env(both.env).write({'enabled': False})),
             ('unlink', lambda: own.with_env(actor.env).unlink()),
         ):
             # Marked for each call: the savepoint a refusal rolls back clears the marker.
@@ -242,6 +326,8 @@ class TestBranchStrict(TransactionCase):
         self.env.cr.execute('ALTER TABLE liwan_access_branch_strict ALTER COLUMN enabled DROP NOT NULL')
         self.env.cr.execute('INSERT INTO liwan_access_branch_strict (company_id, scope) VALUES (%s, %s)', [self.parent.id, SCOPE])
         Strict._init_column('enabled')
+        self.env.cr.execute('ALTER TABLE liwan_access_branch_strict ALTER COLUMN enabled SET NOT NULL')
+        self.assertEqual(table_columns(self.env.cr, 'liwan_access_branch_strict')['enabled']['is_nullable'], 'NO')
         self.assertEqual(self.strict_rows(SCOPE), [(self.parent.id, True)])
         self.env['liwan.access.service']._liwan_clear_branch_cache()
         self.assertFalse(self.sees_branch())
@@ -278,7 +364,7 @@ class TestBranchStrict(TransactionCase):
         self.service._liwan_set_branch_strict(SCOPE, True)
         self.assertNotEqual(before, self.service._liwan_branch_policy_version())
         self.service._liwan_set_branch_strict(SCOPE, True)
-        self.assertEqual(self.env['liwan.access.branch.strict'].search_count([('scope', '=', SCOPE)]), 1)
+        self.assertEqual(self.strict_rows(SCOPE), [(self.parent.id, True)])
         with self.assertRaises(AccessError):
             self.env['liwan.access.branch.strict'].with_user(self.user).create({
                 'company_id': self.parent.id, 'scope': SCOPE})
