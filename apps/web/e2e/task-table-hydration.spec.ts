@@ -1,8 +1,62 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { login, DESKTOP, PHONE, rows, mobileRows } from './support/tasmim6'
 import { waitForTaskListReady } from './helpers/taskListReady'
 
+async function changeLanguage(page: Page, label: string, dir: 'ltr' | 'rtl') {
+  await page.getByTestId('account-menu').click()
+  await page.getByTestId('user-menu-language').getByText(label, { exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('dir', dir)
+  await page.keyboard.press('Escape')
+}
+
 for (const viewport of [DESKTOP, PHONE]) {
+  test(`offscreen task controls use the active language after switching locale at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await login(page)
+    const warnings: string[] = []
+    page.on('console', message => { if (/hydrat/i.test(message.text())) warnings.push(message.text()) })
+    page.on('pageerror', error => warnings.push(error.message))
+    const list = viewport.width < 768 ? mobileRows(page) : rows(page)
+
+    // Each direction starts with cold SSR controls in the saved locale, so
+    // switching before scrolling must never hydrate the old translated DOM.
+    for (const language of [
+      { label: 'English', dir: 'ltr', priority: /^(Normal|High|Very high|Urgent)$/, state: /^(In progress|Changes requested|Approved|Waiting|Done|Cancelled)$/ },
+      { label: 'العربية', dir: 'rtl', priority: /^(عادية|مرتفعة|مرتفعة جدًا|عاجلة)$/, state: /^(قيد التنفيذ|تعديلات مطلوبة|معتمد|بانتظار|منجز|ملغى)$/ },
+    ] as const) {
+      await page.goto('/tasks')
+      await waitForTaskListReady(page)
+      await expect.poll(() => list.count()).toBeGreaterThanOrEqual(50)
+      const count = await list.count()
+      const firstLink = await list.first().getByRole('link').first().elementHandle()
+      await expect(list.last().getByTestId('priority-badge')).toBeDisabled()
+      await changeLanguage(page, language.label, language.dir)
+      // The locale invalidates only the row controls, preserving the table and links.
+      expect(await firstLink!.evaluate(element => element.isConnected)).toBe(true)
+      await expect(list).toHaveCount(count)
+
+      const priority = list.last().getByTestId('priority-badge')
+      await priority.scrollIntoViewIfNeeded()
+      await expect(priority).toBeEnabled()
+      await expect(priority).toHaveText(language.priority)
+      await expect(priority).toHaveAttribute('dir', language.dir)
+      await priority.click()
+      await expect(page.getByRole('listbox')).toBeVisible()
+      await expect(page.getByRole('listbox')).toHaveAttribute('dir', language.dir)
+      await page.keyboard.press('Escape')
+
+      const state = list.last().locator('button[aria-haspopup="menu"]')
+      await expect(state).toBeEnabled()
+      await expect(state).toHaveText(language.state)
+      await state.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('menu')).toBeVisible()
+      await expect(page.getByRole('menu')).toHaveAttribute('dir', language.dir)
+      await page.keyboard.press('Escape')
+    }
+    expect(warnings).toEqual([])
+  })
+
   test(`task row controls hydrate near the reader and retain first-click navigation at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await login(page)
