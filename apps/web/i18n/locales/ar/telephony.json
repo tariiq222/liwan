@@ -158,6 +158,7 @@
       "extensionNumberPlaceholder": "مثال: 1001",
       "extensionUser": "المستخدم",
       "extensionUserHint": "اختياري: الموظف الذي يستعمل هذه التمثيلة.",
+      "extensionClearUser": "إلغاء تعيين المستخدم",
       "extensionNoUser": "بلا مستخدم",
       "extensionsEmpty": "لا توجد تمثيلات بعد",
       "extensionActive": "مفعّلة",
@@ -246,6 +247,7 @@
       "backspace": "حذف آخر رقم",
       "invalidNumber": "أدخل رقم تمثيلة أو رقم هاتف دولي صالح.",
       "phoneNotReady": "الهاتف غير جاهز بعد لإجراء المكالمة.",
+      "commandNotDelivered": "لم يُنفَّذ الأمر على الهاتف. حاول مرة أخرى.",
       "failure": {
         "connectionClosed": "انقطع الاتصال بخدمة الهاتف.",
         "registrationFailed": "تعذّر تسجيل الهاتف على الشبكة.",
@@ -661,6 +663,7 @@
       "timezoneInvalid": "أدخل اسم منطقة زمنية صحيحًا.",
       "recipientsRequired": "اختر من 1 إلى 20 مستلمًا مصرحًا لهم دون تكرار.",
       "recipientsFailed": "تعذّر تحميل المستلمين المصرح لهم. أعد المحاولة للبحث.",
+      "queueInactive": "اختر قائمة انتظار نشطة أو جميع القوائم.",
       "queuesFailed": "تعذّر تحميل قوائم انتظار المكالمات.",
       "empty": "لا توجد تقارير مجدولة بعد",
       "lastStatus": "آخر إرسال",

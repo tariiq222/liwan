@@ -359,6 +359,7 @@
       "noReason": "No reason given."
     },
     "quote": {
+      "foundingPeriod": "Founding period: free before this day.",
       "title": "Quotation {number}",
       "details": "Quotation details",
       "number": "Number",
@@ -771,6 +772,7 @@
         "off": "Order delivery is turned off in the Sales settings.",
         "locked": "The order is locked, so no delivery is created for it. Unlock it and try again.",
         "nothingToDeliver": "A delivery was already created for all the goods of this order. Refresh the page.",
+        "creditLimitHold": "The delivery cannot be created because the customer is above the credit limit. Contact finance to review the limit.",
         "forbidden": "Creating the delivery needs the rights to confirm orders and to manage inventory, and being the order's salesperson or holding the right to assign orders."
       },
       "pickingStates": {
@@ -796,7 +798,7 @@
       "linesEmpty": "No product lines yet.",
       "perCycleTaxExclusive": "per cycle ({cycle}), before tax",
       "everyLineNote": "Every product line on this quotation is billed each cycle.",
-      "pdfHint": "The customer sees the billing cycle and the first billing day in the quotation PDF.",
+      "pdfHint": "The customer sees the billing cycle and the first billing day on the quotation link and PDF.",
       "returnToDraftHint": "Return this quotation to draft first to edit or remove the subscription terms.",
       "problemTitle": "The subscription cannot open now",
       "cycle": {
@@ -830,6 +832,7 @@
         "removeConfirmAction": "Remove terms"
       },
       "reasons": {
+        "founding_ends_on_missing": "The first billing day is missing. Return the quotation to draft and save the subscription terms again.",
         "subscriptions_closed": "Subscriptions cannot be changed in your current plan.",
         "currency": "The quotation must use the company's currency to open a subscription.",
         "administrator_missing": "The workspace administrator details are missing or invalid. Save the subscription terms again.",

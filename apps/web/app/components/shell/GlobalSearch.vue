@@ -241,7 +241,6 @@ function onAfterLeave() {
     :ui="{ content: 'liwan-search-dialog max-w-2xl max-h-[min(620px,calc(100dvh-2rem))] gap-0 divide-y-0 overflow-hidden rounded-card p-0', overlay: 'liwan-search-overlay' }"
   >
     <UButton
-      :aria-label="t('nav.searchLiwan')"
       aria-keyshortcuts="Meta+K Control+K"
       color="neutral"
       variant="outline"
@@ -253,7 +252,7 @@ function onAfterLeave() {
         <UIcon name="i-lucide-search" class="size-4 shrink-0" aria-hidden="true" />
         <span data-slot="label" class="liwan-search-trigger-label truncate">{{ t('nav.searchLiwan') }}</span>
       </span>
-      <UKbd dir="ltr">{{ metaKey }}K</UKbd>
+      <UKbd dir="ltr" aria-hidden="true">{{ metaKey }}K</UKbd>
     </UButton>
     <template #content>
       <UCommandPalette

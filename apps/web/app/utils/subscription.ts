@@ -11,6 +11,9 @@ const DISPLAY_STATE_TONES: Record<SubscriptionDisplayState, StatusBadgeEntry['to
   awaiting_payment: 'warning', activating: 'info', active: 'success', failed: 'destructive', inactive: 'neutral',
 }
 
+/** The customer's invoice list; an invoice keeps the page it was opened from in `returnTo`. */
+export const INVOICES_LIST_PATH = '/subscription/invoices'
+
 /** A workspace on the free base after an unpaid trial: nothing is billed and nothing renews, so it never reads as a paying one. */
 export const FREE_BASE_BADGE: StatusBadgeEntry = { tone: 'neutral', labelKey: 'subscription.state.freeBase' }
 

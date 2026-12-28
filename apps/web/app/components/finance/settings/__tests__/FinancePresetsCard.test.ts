@@ -88,7 +88,7 @@ async function renderCard(settings: FinanceSettings = baseSettings) {
     .component('SharedSubCard', pass)
     .component('UAlert', defineComponent({ props: ['title'], setup: p => () => h('div', p.title) }))
     .component('UIcon', pass)
-    .component('UButton', defineComponent({ props: ['label'], setup: p => () => h('button', p.label) }))
+    .component('UButton', defineComponent({ props: ['label', 'to'], setup: p => () => h('button', { 'data-to': p.to }, p.label) }))
   return await renderToString(app)
 }
 
@@ -97,6 +97,7 @@ describe('FinancePresetsCard', () => {
     const html = await renderCard(baseSettings)
     expect(html).toContain('finance.sections.presets.approvalsHintOn')
     expect(html).toContain('finance.sections.presets.createDefaultProcess')
+    expect(html).toContain('data-to="/settings/apps/finance?tab=compliance#approvals"')
   })
 
   it('guides the manager to enable approvals first when approvals module is off', async () => {

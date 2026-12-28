@@ -1,3 +1,4 @@
+import { joinList } from '../../../../utils/listFormat'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -68,7 +69,7 @@ const filename = resolve(dirname(fileURLToPath(import.meta.url)), '../ProjectGen
 const initial = {
   tools:{planning:{policy:'optional',enabled:true,can_toggle:true},governance:{policy:'optional',enabled:true,can_toggle:true},finance:{policy:'optional',enabled:true,can_toggle:true}},
   id: 4, name: 'Portal', privacy_visibility: 'employees', allow_task_dependencies: false,
-  can_manage: true, tags: [], completion_approval: 'none', completion_approver: null,
+  active: true, can_manage: true, tags: [], completion_approval: 'none', completion_approver: null,
 } as unknown as ProjectDetail
 interface Request {
   variables: { id: number; patch: ProjectPatch }
@@ -89,10 +90,11 @@ async function mountForm() {
     onMounted: () => {}, onBeforeUnmount: () => {}, navigateTo: (path: string) => router.push(path),
   })
   const Form = loadComponent(filename, {
-    TagPicker: tagPicker, refDebounced: (value: unknown) => value,
+    joinList, TagPicker: tagPicker, refDebounced: (value: unknown) => value,
     useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
     saveErrorMessage,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
+    useAccess: () => ({ can: () => false }),
     useToast: () => ({ add: () => {} }), usePeople: () => ({ data: people }),
     useUpdateProject: () => ({
       isPending, isError, isSuccess,
@@ -108,7 +110,7 @@ async function mountForm() {
   ] })
   await router.push('/projects/4/settings')
   const app = renderer.createApp({ render: () => Vue.h(VueRouter.RouterView) })
-  for (const name of ['USelect', 'USelectMenu', 'USwitch', 'UButton', 'UFormField', 'USeparator', 'UAlert']) app.component(name, stub)
+  for (const name of ['USelect', 'USelectMenu', 'USwitch', 'UButton', 'UFormField', 'USeparator', 'UAlert', 'SharedSaduDivider']) app.component(name, stub)
   app.component('SharedUnsavedChanges', UnsavedChanges)
   app.component('UModal', Vue.defineComponent({
     props: ['open', 'content'], setup: (props, { slots }) => () => props.open ? Vue.h('modal', props.content, slots.footer?.()) : null,
@@ -147,6 +149,18 @@ async function mountForm() {
 }
 
 describe('ProjectGeneralForm autosave and draft behavior', () => {
+  it('blocks operational mutations when the project is archived', async () => {
+    const form = await mountForm()
+    form.project.value = { ...form.project.value, active: false }
+    await Vue.nextTick()
+    await form.change('project-settings-visibility', 'followers')
+    expect(form.requests).toHaveLength(0)
+    expect(form.control('project-settings-visibility').props.disabled).toBe(true)
+  })
+  it('does not grant global tag creation from contextual project management', async () => {
+    const form = await mountForm()
+    expect(form.control('tag-picker').props['can-create']).toBe(false)
+  })
   it('protects an incomplete approver selection on leave and preserves it through a server refresh', async () => {
     const form = await mountForm()
     await form.change('project-approval-mode', 'specific_user')

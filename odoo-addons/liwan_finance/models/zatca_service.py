@@ -14,7 +14,7 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import MissingError, UserError
 
-from .posting_gate import zatca_not_onboarded
+from .posting_gate import attempt, zatca_not_onboarded
 from .res_company import (
     PRODUCTION_API_MODE,
     SAUDI_COUNTRY_CODE,
@@ -329,6 +329,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         self.env['liwan.access.service']._liwan_require_capability('finance.zatca.submit')
         self.env['liwan.entitlement.service']._liwan_require_external_comms()
         move = self._liwan_find('account.move', move_id, [('move_type', 'in', INVOICE_MOVE_TYPES)])
+        attempt(move._liwan_require_open_journal)
         if move.move_type not in SALE_MOVE_TYPES:
             raise ApiError(422, 'zatca_not_applicable', 'the document is not a ZATCA sale document')
         self._liwan_lock_environment(self.env.company)

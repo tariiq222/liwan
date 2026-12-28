@@ -9,7 +9,10 @@ import logging
 import random
 from datetime import timedelta
 
+from psycopg2 import OperationalError
+
 from odoo import api, fields, models
+from odoo.exceptions import ConcurrencyError, LockError
 from odoo.fields import Domain
 
 from .order_service import FINISHED_BY_CALLER, OPEN_STATES
@@ -24,7 +27,7 @@ FINISH_ORDER = 'liwan_invoice_tried_at asc nulls first, id'
 # A captured payment or a refund without its entry, or a recorded one that waits.
 TO_FINISH = Domain('state', '=', 'done') & (Domain('is_post_processed', '=', False) | Domain('liwan_invoice_cause', '!=', False))
 # A finished refund of a cancelled order that may need a run again: its credit note is no longer posted, the ledger holds some of it
-# open, or it stands without a journal entry and without a note although its order has an invoice. ``is_reconciled`` is stored, so
+# open, or it stands without a journal entry although its order has an invoice. ``is_reconciled`` is stored, so
 # no journal item is read.
 LOST_REFUND = (
     Domain('operation', '=', 'refund') & Domain('state', '=', 'done') & Domain('is_post_processed', '=', True)
@@ -34,7 +37,7 @@ LOST_REFUND = (
         Domain('invoice_ids', 'any', [('move_type', '=', 'out_refund'), ('state', '!=', 'posted')])
         | Domain('payment_id', 'any', [('is_reconciled', '=', False), ('move_id', '!=', False)])
         | (
-            Domain('payment_id.move_id', '=', False) & Domain('invoice_ids', '=', False) & Domain(
+            Domain('payment_id.move_id', '=', False) & Domain(
                 'source_transaction_id.sale_order_ids.invoice_ids', 'any', [('move_type', '=', 'out_invoice'), ('state', '=', 'posted')],
             )
         )
@@ -53,6 +56,8 @@ MAILED_DOCUMENTS = (
     ('out_invoice', RECORDED & Domain('sale_order_ids', 'any', [('state', '=', 'sale')])),
     ('out_refund', RECORDED & Domain('operation', '=', 'refund') & Domain('source_transaction_id.sale_order_ids', '!=', False)),
 )
+# The credit note of what nobody paid of a cancelled order is mailed too, although no transaction brings it.
+UNPAID_CREDIT = Domain('move_type', '=', 'out_refund') & Domain('liwan_credits_unpaid', '=', True)
 
 
 class LiwanPaymentsService(models.AbstractModel):
@@ -204,16 +209,29 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_lost_refunds(self):
-        """The refunds that were finished and need a run again (``LOST_REFUND``). The ledger says nothing about one without a journal
-        entry: it is among them only while a credit note is due for it."""
+        """The refunds that were finished and need a run again (``LOST_REFUND``). One that cannot be read is logged and left out: it must
+        not stop the run. A conflict with another transaction is raised."""
         def is_lost(part):
-            if not part._liwan_lacks_entry() or part._liwan_credit_notes_in('draft') or part._liwan_credit_notes_in('cancel'):
-                return True
-            orders = part.source_transaction_id.sale_order_ids
-            orders = orders.with_company(orders.company_id[:1])
-            refund = next(refund for refund in orders._liwan_recorded_refunds() if part in refund)
-            return refund.currency_id.compare_amounts(self._liwan_refund_to_credit(orders, refund), 0.0) > 0
+            try:
+                with self.env.cr.savepoint():
+                    return self._liwan_is_lost(part)
+            except (LockError, ConcurrencyError, OperationalError):
+                raise
+            except Exception as error:  # noqa: BLE001 - one of them must not stop the run, whatever it was
+                _logger.warning('Finished refund %s could not be checked (%s); the next run checks it again', part.reference, type(error).__name__)
+                return False
         return self.env['payment.transaction'].search(LOST_REFUND).filtered(is_lost)
+
+    @api.model
+    def _liwan_is_lost(self, part):
+        """Whether ``part``, which ``LOST_REFUND`` found, needs a run again. The ledger says nothing about one without a journal entry:
+        it does only while a credit note is due for it."""
+        if not part._liwan_lacks_entry() or part._liwan_credit_notes_in('draft') or part._liwan_credit_notes_in('cancel'):
+            return True
+        orders = part.source_transaction_id.sale_order_ids
+        orders = orders.with_company(orders.company_id[:1])
+        refund = next(refund for refund in orders._liwan_recorded_refunds() if part in refund)
+        return refund.currency_id.compare_amounts(self._liwan_refund_to_credit(orders, refund), 0.0) > 0
 
     @api.model
     def _liwan_finish_receipt(self, tx):
@@ -251,8 +269,8 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_mail_late_documents(self, time_left):
-        """Mail the invoices of paid orders and the credit notes of refunds that were not mailed yet, in what the receipts left of
-        the time of the run.
+        """Mail the invoices of paid orders and the credit notes of cancelled ones that were not mailed yet, in what the receipts
+        left of the time of the run.
 
         They are offered in batches, each committed. What may be left of a batch that mailed something is offered again; one
         that mailed nothing is over for this run, so documents that cannot be mailed neither repeat nor hold the others back.
@@ -275,11 +293,13 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_documents_to_mail(self):
-        """The ids of the documents to mail (``MAILED_DOCUMENTS``), in random order; none while the tenant invoices by hand
-        (stock's own run mails nothing then either) or may not act outward.
+        """The ids of the documents to mail (``MAILED_DOCUMENTS``, ``UNPAID_CREDIT``), the orders in random order and the documents
+        of one as they were made, which is how they are posted; none while the tenant invoices by hand (stock's own run mails
+        nothing then either) or may not act outward.
 
         ``MAIL_WINDOW`` counts from the payment or refund (``last_state_change``, as in stock) or from its last try. A try may
-        only match an old payment with an old document, so it counts for no document dated before the window.
+        only match an old payment with an old document, so it counts for no document dated before the window. It counts from the
+        date of a note that no refund is linked to.
         """
         if not self.env['liwan.payments.settings']._liwan_invoices_when_paid():
             return []
@@ -289,13 +309,15 @@ class LiwanPaymentsService(models.AbstractModel):
         made = Domain('last_state_change', '>=', since)
         tried = Domain('liwan_invoice_tried_at', '>=', since)
         recent = Domain('invoice_date', '>=', since.date())
-        documents = self.env['account.move'].search(UNMAILED & Domain.OR(
+        brought = Domain.OR(
             Domain('move_type', '=', move_type) & (
                 Domain('transaction_ids', 'any', source & made) | (recent & Domain('transaction_ids', 'any', source & tried))
             )
             for move_type, source in MAILED_DOCUMENTS
-        ))
-        return random.sample(documents.ids, len(documents))
+        )
+        documents = self.env['account.move'].search(UNMAILED & (brought | (UNPAID_CREDIT & recent)))
+        by_order = list(documents.grouped(lambda move: move.invoice_line_ids.sale_line_ids.order_id or move).values())
+        return [move_id for group in random.sample(by_order, len(by_order)) for move_id in sorted(group.ids)]
 
     @api.model
     def _liwan_offer_documents(self, documents):

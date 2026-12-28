@@ -44,7 +44,7 @@ function selectOption(value: unknown) {
       <SharedPagination class="mt-2" :page="Math.floor(offset / limit) + 1" :pages="pages" :disabled="disabled || options.isFetching.value" @update:page="offset = ($event - 1) * limit" />
     </UFormField>
     <UCheckbox
-      v-if="selectedKind === 'hr.employee' && modelValue" v-model="shareWithEmployee" class="liwan-span-full" :label="t('documents.shareWithEmployee')" :description="t('documents.shareWithEmployeeHelp')"
+      v-if="selectedKind === 'hr.employee' && modelValue && can('documents.access.manage')" v-model="shareWithEmployee" class="liwan-span-full" :label="t('documents.shareWithEmployee')" :description="t('documents.shareWithEmployeeHelp')"
       :disabled="disabled || !hydrated" data-testid="document-share-with-employee"
     />
   </div>

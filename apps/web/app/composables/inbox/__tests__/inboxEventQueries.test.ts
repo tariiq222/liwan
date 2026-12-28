@@ -46,6 +46,13 @@ describe('inboxEventAffectsQuery', () => {
     expect(inboxEventAffectsQuery(listKey, undefined, none, tpl2)).toBe(true)
   })
 
+  it('ignores conversation and template events for the report filter names while keeping the reports themselves affected', () => {
+    for (const by of ['channel', 'department', 'agent']) {
+      expect(inboxEventAffectsQuery(['inbox', 'reports', 'options', by, null], undefined, conv3, tpl2)).toBe(false)
+    }
+    expect(inboxEventAffectsQuery(['inbox', 'reports', 'overview', {}], undefined, conv3, none)).toBe(true)
+  })
+
   it('matches a linked-opportunity query only when the event names its own conversation', () => {
     const key = ['inbox', 'conversation-opportunity', 3]
     expect(inboxEventAffectsQuery(key, undefined, conv3, none)).toBe(true)

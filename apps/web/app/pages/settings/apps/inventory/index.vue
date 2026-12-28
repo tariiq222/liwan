@@ -13,7 +13,7 @@ const { t } = useI18n()
 const { can } = useAccess()
 const domain = useSettingsDomain('inventory-purchase')
 const { parts, shows } = useSettingsPage('inventory')
-const settings = useInventorySettings()
+const settings = useInventorySettings(() => parts.value.length > 0)
 const valuationShown = computed(() => shows('valuation') && settings.data.value?.valuation !== undefined)
 // The state only adds the delivery warning, so a manager without the closing right still gets the card.
 const valuationState = useInventoryValuationState(() => valuationShown.value && can('finance.closing.read'))

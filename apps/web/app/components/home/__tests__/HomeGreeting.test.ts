@@ -38,7 +38,7 @@ async function mount({ name = 'سارة العتيبي', hour = 9, available = t
   })
   const app = hostRenderer.createApp(Greeting)
   const host = createHostNode()
-  const lines = () => ({ title: text(findNodes(host, node => node.type === 'h1')[0]!), subtitle: findNodes(host, node => node.type === 'p').map(text)[0] ?? '' })
+  const lines = () => ({ title: text(findNodes(host, node => node.type === 'h1')[0]!), subtitle: findNodes(host, node => node.type === 'p').map(text)[0] ?? '', line: findNodes(host, node => node.type === 'span' && node.props['data-slot'] === 'greeting-subtitle')[0] })
   app.mount(host)
   const beforeMount = lines()
   await Vue.nextTick()
@@ -97,6 +97,22 @@ describe('HomeGreeting', () => {
     vi.useFakeTimers()
     const view = await mount({ pending: true, settled: true, execute: 4 })
     expect(view.lines().subtitle).toContain('عندك 4 مهام تنتظرك اليوم')
+    view.unmount()
+  })
+
+  it('holds the subtitle line before the browser date and the work counts arrive, two lines on a phone', async () => {
+    vi.useFakeTimers()
+    const view = await mount({ pending: true })
+    expect(view.beforeMount.subtitle).toBe('')
+    expect(view.beforeMount.line?.props.class).toContain('min-h-lh')
+    expect(view.beforeMount.line?.props.class).toContain('max-md:min-h-[2lh]')
+    view.unmount()
+  })
+
+  it('holds no second phone line once the work has arrived with nothing to count', async () => {
+    vi.useFakeTimers()
+    const view = await mount()
+    expect(view.lines().line?.props.class).not.toContain('max-md:min-h-[2lh]')
     view.unmount()
   })
 

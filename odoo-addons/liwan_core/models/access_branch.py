@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ConcurrencyError, LockError, ValidationError
 from odoo.fields import Command
-from odoo.tools import SQL
+from odoo.tools import SQL, ormcache
 
 from .access_service import LiwanAccessRule
 from .account_fence import ALL_FIELDS
@@ -93,7 +93,7 @@ class LiwanAccessBranchRule(models.Model):
 
 
 class LiwanAccessBranchStrict(models.Model):
-    """One row per application scope the tenant keeps out of branch inheritance."""
+    """The company's explicit choice for one application scope; without a row the scope keeps its declared default."""
     _name = 'liwan.access.branch.strict'
     _description = 'LiwanOS Stricter Branch Scope'
     _liwan_scope = 'company'
@@ -101,6 +101,7 @@ class LiwanAccessBranchStrict(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     scope = fields.Char(required=True)
+    enabled = fields.Boolean(required=True, default=True)
     _scope_unique = models.Constraint('UNIQUE(company_id, scope)', 'strict scope must be unique')
 
     @api.model_create_multi
@@ -282,10 +283,22 @@ class LiwanBranchAccessService(models.AbstractModel):
         return {}
 
     @api.model
+    def _liwan_branch_strict_default_scopes(self):
+        """Scope keys that are strict while the company has made no choice; each application adds its own."""
+        return set()
+
+    @api.model
     def _liwan_branch_strict_enabled(self):
-        self.env['liwan.access.branch.strict'].flush_model(['company_id', 'scope'])
-        self.env.cr.execute('SELECT scope FROM liwan_access_branch_strict WHERE company_id = %s', [self.env.company.id])
-        return {scope for scope, in self.env.cr.fetchall()}
+        """The scopes in effect: the company's explicit choice, else the default the owning application declares."""
+        defaults = self._liwan_branch_strict_default_scopes()
+        if not defaults <= set(self._liwan_branch_strict_definitions()):
+            msg = 'strict_default_scope_invalid'
+            raise ValidationError(msg)
+        self.env['liwan.access.branch.strict'].flush_model(['company_id', 'scope', 'enabled'])
+        self.env.cr.execute(
+            'SELECT scope, enabled FROM liwan_access_branch_strict WHERE company_id = %s', [self.env.company.id])
+        choices = dict(self.env.cr.fetchall())
+        return {scope for scope in defaults | set(choices) if choices.get(scope, True)}
 
     @api.model
     def _liwan_branch_strict_narrow(self, grants, enabled):
@@ -314,7 +327,7 @@ class LiwanBranchAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_branch_strict_switch(self, scope):
-        """The stored switch of ``scope``; the caller has already authorized reading or writing it."""
+        """The switch of ``scope`` in effect; the caller has already authorized reading or writing it."""
         return {'scope': scope, 'enabled': scope in self._liwan_branch_strict_enabled()}
 
     @api.model
@@ -333,24 +346,27 @@ class LiwanBranchAccessService(models.AbstractModel):
         root = self.env.company
         self._liwan_lock_branch_policy()
         before = sorted(self._liwan_branch_strict_enabled())
-        if not enabled and scope in before:
+        if enabled == (scope in before):
+            return self._liwan_branch_strict_switch(scope)
+        if not enabled:
             self._liwan_assert_branch_policy_self_grant(
                 self._liwan_descendant_memberships(), mode=root.liwan_branch_access_mode,
                 strict_scopes=set(before) - {scope},
             )
+        # Before the row: the lock leaves a request that waited for it with its older snapshot, so a first choice made
+        # meanwhile must fail here, where the request is replayed, and not on the unique constraint of the row.
+        self._liwan_bump_policy(root)
         Strict = self.env['liwan.access.branch.strict']
         with marked(self.env, {BRANCH_POLICY_MARKER: {root.id}}):
             row = Strict.search([('company_id', '=', root.id), ('scope', '=', scope)])
-            if enabled and not row:
-                Strict.create({'company_id': root.id, 'scope': scope})
-            elif not enabled and row:
-                row.unlink()
+            if row:
+                row.write({'enabled': enabled})
+            else:
+                Strict.create({'company_id': root.id, 'scope': scope, 'enabled': enabled})
         after = sorted(self._liwan_branch_strict_enabled())
-        if after != before:
-            self._liwan_bump_policy(root)
-            self.env['liwan.access.audit']._liwan_log(
-                'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
-                actor=self.env.user)
+        self.env['liwan.access.audit']._liwan_log(
+            'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
+            actor=self.env.user)
         return self._liwan_branch_strict_switch(scope)
 
     @api.model
@@ -436,6 +452,15 @@ class LiwanBranchAccessService(models.AbstractModel):
         return bool(self._liwan_operation_capability_company_ids(key, user=user))
 
     @api.model
+    @ormcache()
+    def _liwan_group_xmlid_generation(self):
+        """Opaque invalidation token sharing the stock XMLID lookup cache's lifetime.
+
+        The registry caches no authorization data here; projections stay in the transaction memo.
+        """
+        return object()
+
+    @api.model
     def _liwan_model_company_ids(self, model_name, operation):
         """Project native ACLs onto fresh per-company capability groups, never the global union.
 
@@ -453,18 +478,32 @@ class LiwanBranchAccessService(models.AbstractModel):
             return []
         access = self.env['ir.model.access']._get_access_groups(model_name, operation)
         definitions = self.env['res.groups']._get_group_definitions()
+        xmlid_generation = self._liwan_group_xmlid_generation()
         cache = self._liwan_branch_cache()
         cache_key = ('model', self.env.uid, self.env.su, self.env.company.id,
-                     tuple(candidates), model_name, operation, access, definitions)
+                     tuple(candidates), model_name, operation, access, definitions, xmlid_generation)
         if cache_key in cache:
             return list(cache[cache_key])
-        # Native ACL/group-definition cache identities change when their definitions change.
-        catalog_key = ('catalog', definitions)
+        # XMLID writes clear the stock lookup cache even when group definitions stay unchanged.
+        catalog_key = ('catalog', definitions, xmlid_generation)
         if catalog_key not in cache:
             # Permission catalog is our security metadata; no elevated ORM or stock SQL.
+            self.env['liwan.access.permission'].flush_model(['key', 'group_xmlid'])
+            metadata = self.env['ir.model.data']
+            metadata.flush_model(['module', 'name', 'model', 'res_id'])
             self.env.cr.execute('SELECT key, group_xmlid FROM liwan_access_permission')
-            cache[catalog_key] = {key: self.env.ref(xmlid, raise_if_not_found=False).id
-                                  for key, xmlid in self.env.cr.fetchall()}
+            group_by_key = {}
+            for key, xmlid in self.env.cr.fetchall():
+                model, group_id = metadata._xmlid_to_res_model_res_id(xmlid, raise_if_not_found=False)
+                if model != 'res.groups' or not group_id:
+                    msg = f'Invalid permission group XMLID: {xmlid}'
+                    raise ValueError(msg)
+                group_by_key[key] = group_id
+            group_ids = set(group_by_key.values())
+            if group_ids != set(self.env['res.groups'].browse(sorted(group_ids)).exists().ids):
+                msg = 'Permission catalog references a missing group'
+                raise ValueError(msg)
+            cache[catalog_key] = group_by_key
         group_by_key = cache[catalog_key]
         internal = self.env.ref('base.group_user').id
         managed, main_company_id = self._liwan_identity_management_state(self.env.user)

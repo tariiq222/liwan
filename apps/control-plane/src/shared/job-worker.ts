@@ -11,7 +11,7 @@ import { observeTenantNext } from '../commercial/ai-ledger.js'
 import { findBlockingJob, lockTenantJobs, requireCaptureAuthority, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
 import { resolveRegistryBinding } from './registry-store.js'
 import { assertSameBinding, bindJob, businessKey, payloadDigest, reconcileSharedJob, verifiedReceipt } from './provisioning.js'
-import { commercialRestoreGate, finalizeVerifiedRestore, revalidateCommercialRestorePublication } from './shared-backup.js'
+import { commercialRestoreGate, finalizeVerifiedRestore, readCommercialRestoreSnapshot, revalidateCommercialRestorePublication } from './shared-backup.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import { runSubscriptionReconfigure, type SubscriptionAdapter } from './subscription-reconfigure.js'
 import { actorLabel } from '../admin-auth/grants.js'
@@ -294,14 +294,14 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       return quarantined ? {state:'needs_intervention',reason:'commercial_reconcile_failed'} : {state:'contended'}
     }
     try {
-      const target = await pool.query(`SELECT a.target_database,s.id AS subscription_id,s.revision::text AS subscription_revision
-        FROM shared_restore_approvals a LEFT JOIN subscriptions s ON s.tenant_id=a.control_tenant_id
+      const target = await pool.query(`SELECT a.target_database FROM shared_restore_approvals a
         WHERE a.id=$1 AND a.control_tenant_id=$2 AND a.consumed_at IS NOT NULL`,[job.approvalId,row.control_tenant_id])
       const authority = target.rows[0]
       if (!authority) return quarantine('shared_restore_approval_unavailable')
       const database = authority.target_database
+      const snapshot = await readCommercialRestoreSnapshot(pool,row.control_tenant_id)
       const gate = await commercialRestoreGate(pool,{tenant_id:row.control_tenant_id,restore_id:job.approvalId,target:{database,filestore:database,host:job.binding.tenantId+'.restore'},runner:adapter.observeRestoreSubscription})
-      if (gate.reason==='commercial_reconcile_failed' || gate.reason==='tenant_binding_mismatch') return quarantine(gate.reason)
+      if (gate.reason && ['commercial_reconcile_failed','tenant_binding_mismatch','applied_order_missing','tenant_ended','commercial_lifecycle_authority_unavailable'].includes(gate.reason)) return quarantine(gate.reason)
       if (!gate.ready) return gate.job_id ? {state:'waiting_commercial_reconcile'} : defer()
       // Revalidate the durable receipt, operator, source binding and lifecycle after readback.
       const completed = await transaction(pool, async client => {
@@ -310,7 +310,6 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
         await requireWorkerAuthority(client,current.rows[0])
         const binding = await resolveProvisionTarget(client,row.control_tenant_id,job)
         reconcileSharedJob(job,binding,{...current.rows[0].journal,stage:'verified'},{state:'unknown'})
-        const snapshot = { subscription: authority.subscription_id ? {id:authority.subscription_id,revision:authority.subscription_revision} : null }
         if (!await revalidateCommercialRestorePublication(client,row.control_tenant_id,snapshot)) return false
         await client.query("UPDATE shared_jobs SET state='verified',journal=jsonb_set(journal,'{stage}','\"verified\"'),lease_until=NULL WHERE id=$1",[id])
         return true

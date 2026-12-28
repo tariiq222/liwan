@@ -137,7 +137,7 @@ async function createVendorBillDefault() {
           variant="ghost"
           size="sm"
           icon="i-lucide-sliders-horizontal"
-          to="/settings/apps/finance?tab=sections#approvals"
+          to="/settings/apps/finance?tab=compliance#approvals"
           :label="t('finance.sections.presets.configureApprovals')"
         />
       </div>

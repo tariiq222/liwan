@@ -31,7 +31,8 @@ export const FinanceInvoiceSchema = z.object({
   state: FinanceMoveStateSchema,
   payment_state: FinancePaymentStateSchema,
   partner: FinanceRefSchema.nullable(),
-  journal: FinanceRefSchema,
+  /** Null for a caller who may not read the journal (a branch user, a journal of the parent company). */
+  journal: FinanceRefSchema.nullable(),
   /** Accounting posting date; may differ from `invoice_date` on a late purchase bill in `first_open_period` mode. */
   date: day,
   invoice_date: day.nullable(),

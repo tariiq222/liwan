@@ -824,6 +824,16 @@ The default `liwan-tenant-backup.timer` starts a run at minutes 15 and 45 of eve
 timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
 the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
 
+On a cold start, the live scheduler waits once per run, under its existing scheduler lock, for an explicitly
+configured loopback PostgreSQL listener (`127.0.0.1` or `::1`). It uses `pg_isready` beside the configured `pg_dump`,
+with a one-second probe and a two-second process limit, for at most 60 seconds; only startup rejection or no response
+is polled again. This precedes every capture and daily attempt marker and counts against the control run's existing
+20-minute budget. A stop, exhausted wait, unavailable tool or unknown probe result fails the run and reports the
+unreached sources without spending a daily attempt. Readiness proves only that the listener accepts connections;
+credentials, schema, attachment storage and copy failures retain their existing capture rules. No capture is retried
+by this wait. Unspecified, non-loopback and libpq-redirected (`PGHOSTADDR` or `PGSERVICE`) connections retain the
+existing immediate capture behavior. Independent freshness checks do not wait for PostgreSQL.
+
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
 temporary storage failure permits one retry on a later tick that day. A disk without room (`storage_insufficient`) leaves the copy owed, with an alert each time. Any other permanent error, unclear interrupted attempt or
 exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory
@@ -1232,8 +1242,9 @@ Run `prepare` and `upgrade` from the served checkout (`/opt/liwan/current`): the
   process that a killed run of the same tenant left keeps both commands out too, because it may still start a container: wait for it to end,
   or run `discard --copy`, which removes the container it works in. The `restore-db` and `restore-odoo` services count as nothing here. `prepare` is
   refused (`storage_insufficient`, also with `--dry-run`) when the finished copy would bring the Docker disk to the default level of
-  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing. No
-  timer measures the disk, so watch it yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
+  the `disk_high` alert (85%), because the copy stays for days beside workspaces that keep writing.
+  `liwan-host-checks.timer` sends that alert for the filesystem of `LIWAN_HOST_CHECKS_INODES_PATH`
+  ([alerts](#alerts-owner-decisions-2026-11-06)); watch any other disk yourself (`df -h`) for as long as a copy is kept. A dry run names a finished copy before it
   asks about the disk; beside the remains of a killed run it reports a full disk in `storage` and exits 0, because the run removes
   them first and asks again. `prepare` is also refused while a release of this host is unfinished or halted (`release.py status`
   shows a `run` or `halted` record): end that first, with `release.py run` or `release.py rollback`. A bucket object the backup names and the bucket
@@ -1388,16 +1399,17 @@ does not stop the other. The bot token, chat id and SMTP credentials are environ
 values the owner provides. A release or the hourly prune sends one `check_failed` (`kept_copies`) when a copy a release kept can neither be dropped nor
 shown to be gone; [A copy that is not settled](release/README.md#a-copy-that-is-not-settled) says who acts.
 
-The measuring checks (`tls_expiring`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
+The measuring checks (`tls_expiring`, `disk_high`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
 `cron_stuck`, `checkout_unresolved` per tenant, and `database_unbound` once) are run together by
 `python3 -B -m deploy.host_checks`, started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
 when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
-shows failed. After a run in which every check ended well it calls the optional
+shows failed. `disk_high` (85% used, reserved blocks counted as used) and `inodes_high` (80%) measure the one filesystem of
+`LIWAN_HOST_CHECKS_INODES_PATH`. After a run in which every check ended well it calls the optional
 `LIWAN_HOST_CHECKS_HEARTBEAT_URL` (https, a secret, never printed). The run remembers what it announced
 (the unit's `StateDirectory`): the same alert for the same check and target is sent again only after 24 hours,
 or earlier when its value changes, and a cleared condition is forgotten, so a standing problem does not repeat every
 five minutes. An early re-send on a changed value applies to the counted events (stuck queues, stuck crons, unresolved
-checkouts), to `database_unbound` (its names) and to `check_failed` and `backup_failed`; the certificate days, inode and connection percentages and a
+checkouts), to `database_unbound` (its names) and to `check_failed` and `backup_failed`; the certificate days, disk, inode and connection percentages and a
 backup's age change on every run, so their changes are not news (inodes going from 81% to 99% stays silent for up to
 24 hours). A damaged or unreadable state file is announced as `check_failed` (`state_file`), the run goes on with
 an empty memory and exits non-zero, and the file is rewritten only after that announcement was delivered (otherwise it

@@ -67,6 +67,20 @@ class LiwanRefundCase(LiwanOrderCase):
     def credit_notes(self, order):
         return self.env['account.move'].search([('reversed_entry_id', 'in', order.invoice_ids.ids)])
 
+    def beside_an_unpaid_invoice(self, capture, **rules):
+        """A cancelled order of 115 whose deposit of 30 ``capture`` took, and whose invoice of the other 85 nobody paid."""
+        self.rules(refund_amounts='any', **rules)
+        order = self.online_order()
+        order.action_confirm()
+        deposit = capture(order, 30.0)
+        order._force_lines_to_invoice_policy_order()
+        final = order._create_invoices(final=True)
+        final.transaction_ids = False
+        final.action_post()
+        self.assertEqual((deposit.invoice_ids.amount_total, final.amount_total, final.amount_residual), (30.0, 85.0, 85.0))
+        self.cancel_by_customer(order, hours_before=30)
+        return order, final
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestRefundRules(LiwanRefundCase):
@@ -340,11 +354,8 @@ class TestRecordedRefunds(LiwanRefundCase):
             with self.subTest(amount=amount):
                 before = self.credit_notes(order)
                 self.record(order, amount, reference)
-                credit_note = self.credit_notes(order) - before
-                gap = abs(credit_note.amount_total - amount)
-                self.assertLessEqual(gap, 0.01)
-                if gap:
-                    self.assertIn('review them with an accountant', order.message_ids[:1].body)
+                self.assertEqual((self.credit_notes(order) - before).amount_total, amount)
+                self.assertNotIn('review them with an accountant', order.message_ids[:1].body)
 
 
 @tagged('post_install', '-at_install', 'liwan')

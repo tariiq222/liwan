@@ -22,26 +22,28 @@ const INVITATION_ERRORS: Record<string, [string, number]> = {
   busy: ['in_progress', 409],
 }
 
-/** Public: POST /v1/invitations/check {token} -> {usable}. Read-only, one constant shape for unknown, malformed, expired, used and revoked tokens, so it reveals nothing accept would not. */
-async function invitationCheck(pool: Pool, raw: string) {
+/** Public: POST /v1/invitations/check {token} -> {usable}. Read-only. It answers only for the signed workspace binding (`tenant`, from
+ *  verifiedAcceptTenant): no binding and an unknown, malformed, expired, used, revoked or wrong-workspace token share one answer. */
+async function invitationCheck(pool: Pool, raw: string, tenant?: string) {
+  if (!tenant) return { status: 200, data: { usable: false } }
   let token: unknown
   try { token = (JSON.parse(raw) as { token?: unknown }).token } catch { token = null }
-  return { status: 200, data: { usable: await isInvitationUsable(pool, token) } }
+  return { status: 200, data: { usable: await isInvitationUsable(pool, token, tenant) } }
 }
 
-/** The tenant a signed accept request is bound to, verified the same way the signed headers of the other public
+/** The tenant a signed accept or check request is bound to, verified the same way the signed headers of the other public
  *  invitation routes are: the Nuxt server vouches for the workspace its host belongs to. The tenant is never taken
- *  from the body, so a visitor cannot aim the accept at another workspace. */
+ *  from the body, so a visitor cannot aim the request at another workspace. */
 export const ACCEPT_PATH = '/v1/invitations/accept'
 export type AcceptTenantContext = { tenant_id: string; client_address: string }
-export async function verifiedAcceptTenant(pool: Pool, headers: Record<string, string | string[] | undefined>, service: { issuer?: string; key?: string }): Promise<AcceptTenantContext | null> {
+export async function verifiedAcceptTenant(pool: Pool, headers: Record<string, string | string[] | undefined>, service: { issuer?: string; key?: string }, path: string): Promise<AcceptTenantContext | null> {
   const tenant = headers['x-liwan-tenant']
   const ip = headers['x-liwan-client-ip']
   if (typeof tenant !== 'string' || !isSignedTenantFormat(tenant) || !service.issuer || !service.key) return null
-  // The visitor address is part of the same signature: the route budgets one accept per visitor, and a
+  // The visitor address is part of the same signature: the route counts attempts per visitor, and a
   // second signature over the same headers would need a second nonce and signature the protocol has no room for.
   if (typeof ip !== 'string' || !isIP(ip)) return null
-  const signed = verifyServiceRequest({ method: 'POST', path: ACCEPT_PATH, body: `liwan-invitation-accept:${tenant}\n${ip}\n`, headers, key: service.key, anonymous: true })
+  const signed = verifyServiceRequest({ method: 'POST', path, body: `liwan-invitation-accept:${tenant}\n${ip}\n`, headers, key: service.key, anonymous: true })
   if (signed?.issuer !== service.issuer) return null
   // Only now, with the signature checked over the value exactly as sent, may it name a control tenant (a registry id goes through its enabled binding).
   const controlTenant = await controlTenantForSigned(pool, tenant)
@@ -52,9 +54,9 @@ export async function verifiedAcceptTenant(pool: Pool, headers: Record<string, s
  *  binding (`tenant`, from verifiedAcceptTenant): without it, or when it names another workspace than the token's,
  *  the answer is one generic 400 like an invalid token (no oracle). Caller should rate-limit by IP. Returns null when route does not match. */
 export async function invitationPublicHttp(pool: Pool, i: { method: string; pathname: string; raw: string; setPassword?: SetPassword; tenant?: string }) {
-  if (i.pathname !== '/v1/invitations/accept' && i.pathname !== '/v1/invitations/check') return null
+  if (i.pathname !== ACCEPT_PATH && i.pathname !== '/v1/invitations/check') return null
   if (i.method !== 'POST') throw new CommercialHttpError('not_found', 404)
-  if (i.pathname === '/v1/invitations/check') return invitationCheck(pool, i.raw)
+  if (i.pathname === '/v1/invitations/check') return invitationCheck(pool, i.raw, i.tenant)
   if (!i.tenant) throw new CommercialHttpError('invalid_invitation', 400)
   let body: { token: string; password: string }
   try { body = parseBody(i.raw, z.strictObject({ token: z.string().min(20).max(MAX_TOKEN_LENGTH), password: z.string().min(MIN_PASSWORD_LENGTH) })) }

@@ -3,6 +3,7 @@ import { PersonRefSchema } from '../common/person'
 import { SalesCrmSettingsShape, SalesOrderOpportunitySchema } from './crm'
 import { SalesFinanceSettingsShape, SalesOrderInvoicingSchema } from './finance'
 import { SalesInventorySettingsShape, SalesOrderDeliverySchema } from './inventory'
+import { SalesPublicSubscriptionTermsSchema } from './subscription'
 import { SalesOrderPaymentSchema, SalesPaymentChoiceShape, SalesPaymentSettingsShape, SalesPublicPaymentSchema } from './payments'
 
 export * from './crm'
@@ -207,6 +208,8 @@ export const SalesSettingsSchema = z.object({
   // both are absent while the tenant has no Inventory.
   delivery_mode: SalesInventorySettingsShape.delivery_mode.optional(),
   goods_invoice_policy_default: SalesInventorySettingsShape.goods_invoice_policy_default.optional(),
+  // Whether this session also manages the Inventory settings, which writing the two keys above needs.
+  can_manage_delivery: z.boolean().optional(),
   revision: z.number().int().positive(),
   // Whether this session may change the settings: the capability, in the root company.
   can_manage: z.boolean(),
@@ -293,6 +296,7 @@ export const SalesPublicQuotationSchema = z.object({
   expired: z.boolean(),
   company_name: z.string(),
   company_contact: SalesPublicCompanyContactSchema,
+  subscription_terms: SalesPublicSubscriptionTermsSchema.nullable(),
   company_vat: z.string().nullable(),
   company_registry: z.string().nullable(),
   customer_name: z.string(),

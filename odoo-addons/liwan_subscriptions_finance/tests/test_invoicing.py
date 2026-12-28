@@ -8,8 +8,11 @@ from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
+from . import test_cheques
 from .common import SubscriptionsFinanceCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+
+INVOICING_LOGGER = 'odoo.addons.liwan_subscriptions_finance.models.subscription_invoicing'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -238,3 +241,36 @@ class TestInvoicingTaxes(SubscriptionsFinanceCase):
         self.assertEqual(amounts('.//cac:InvoiceLine/cbc:LineExtensionAmount'), [99.99])
         self.assertEqual(amounts('./cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount'), [99.99])
         self.assertEqual(amounts('./cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount'), [114.99])
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestInvoicingOfABranch(SubscriptionsFinanceCase):
+    """The invoice of a subscription of a branch is made in the branch's own sales journal: that of its parent never stands in."""
+
+    branch_user = test_cheques.TestWhoCollectsACheque.branch_user
+    branch_billed = test_cheques.TestWhoCollectsACheque.branch_billed
+
+    def sales_journals(self, company):
+        return self.env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'sale')])
+
+    def test_a_branch_is_invoiced_in_its_own_sales_journal(self):
+        branch, _subscription, invoice = self.branch_billed()
+        self.assertTrue(self.sales_journals(self.company))
+        self.assertIn(invoice.journal_id, self.sales_journals(branch))
+
+    def test_a_branch_without_a_sales_journal_is_not_invoiced_until_it_has_one(self):
+        branch, subscription, invoice = self.branch_billed()
+        invoice.button_cancel()  # the next run makes the invoice of the period again
+        own = self.sales_journals(branch)
+        own.active = False
+        self.assertTrue(self.sales_journals(self.company))
+        with self.assertLogs(INVOICING_LOGGER, 'WARNING') as logged:
+            self.run_billing()
+        self.assertIn('no sales journal', logged.output[0])
+        self.assertFalse(self.invoices_of(subscription))
+        self.assertFalse(subscription.charge_ids.invoice_id)
+        own.active = True
+        self.run_billing()
+        again = self.invoices_of(subscription)
+        self.assertEqual((len(again), again.state), (1, 'posted'))
+        self.assertIn(again.journal_id, own)

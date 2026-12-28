@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import type { CrmOpportunity } from '@liwan/contracts'
-import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 // The component's own `@/utils/crmErrors` import, resolved the way the sibling component tests do it.
 vi.mock('@/utils/crmErrors', () => import('../../../../utils/crmErrors'))
 import { crmErrorMessage } from '../../../../utils/crmErrors'
@@ -66,7 +66,10 @@ describe('CrmOpportunityContactForm', () => {
       error,
     }, {}, {
       modules: { '@/utils/crmErrors': { crmErrorMessage } },
-      stubs: { USelect: SourceSelect },
+      stubs: {
+        USelect: SourceSelect,
+        ...Object.fromEntries(['UInput', 'UFormField', 'UForm', 'SharedRecordSection'].map(tag => [tag, Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })])),
+      },
       messages: {
         'crm.opportunities.form.contact': 'الاسم',
         'crm.opportunities.form.phone': 'الهاتف',
@@ -97,5 +100,49 @@ describe('CrmOpportunityContactForm', () => {
   it('shows the server refusal of the phone under its field, in the user words', async () => {
     const html = await render({ status: 422, field: 'phone', details: { reason: 'duplicate_phone' } })
     expect(html).toContain('هذا الهاتف مسجل لدى سجل آخر.')
+  })
+
+  it('shows a refusal that belongs to no contact field', async () => {
+    const html = await render({ status: 409, code: 'conflict' })
+    expect(html).toContain('crm.opportunities.errors.conflict')
+  })
+
+  it('keeps the original source snapshot when a background refetch changes the source', async () => {
+    const current = Vue.ref({ ...record, notes: '' })
+    let dirty = false
+    let submit: (() => void) | undefined
+    let typePhone: ((value: string) => void) | undefined
+    const save = vi.fn()
+    // Only component state is needed: host nodes carry no browser side effects.
+    interface Node { parent: Node | null; children: Node[] }
+    const node = (): Node => ({ parent: null, children: [] })
+    const renderer = Vue.createRenderer<Node, Node>({
+      patchProp() {}, insert(child, parent) { child.parent = parent; parent.children.push(child) },
+      remove() {}, createElement: node, createText: node, createComment: node,
+      setText() {}, setElementText() {}, parentNode: value => value.parent, nextSibling: () => null,
+    })
+    const Form = loadShared(filename, { modules: { '@/utils/crmErrors': { crmErrorMessage } } })
+    const app = renderer.createApp({ setup: () => () => Vue.h(Form, { record: current.value, sources: [], onSave: save, 'onUpdate:dirty': (value: boolean) => { dirty = value } }) })
+    const passthrough = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
+    for (const tag of ['SharedRecordSection', 'UFormField', 'USelect']) app.component(tag, passthrough)
+    for (const [tag, stub] of Object.entries(DEFAULT_STUBS)) app.component(tag, stub)
+    app.component('UForm', Vue.defineComponent({ setup: (_, { slots, emit }) => {
+      submit = () => emit('submit')
+      return () => Vue.h('form', slots.default?.())
+    } }))
+    app.component('UInput', Vue.defineComponent({ props: ['id'], setup: (props, { emit }) => {
+      if (props.id === 'contact-edit-phone') typePhone = value => emit('update:modelValue', value)
+      return () => null
+    } }))
+    app.mount(node())
+    await Vue.nextTick()
+    current.value = { ...current.value, source: { id: 3, name: 'موقع' } }
+    await Vue.nextTick()
+    expect(dirty).toBe(false)
+    typePhone?.('0509999999')
+    await Vue.nextTick()
+    submit?.()
+    expect(save).toHaveBeenCalledWith({ phone: '0509999999' })
+    app.unmount()
   })
 })

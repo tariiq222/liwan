@@ -52,7 +52,7 @@ export const meWith = (capabilities: string[]) => MeSchema.parse({ ...me, capabi
 export const publicQuote: SalesPublicQuotation = {
   id: 5, number: 'S00005', state: 'sent', expired: false, company_name: 'مؤسسة ليوان',
   company_contact: { phone: '+966110000000', email: 'sales@liwan.example' },
-  company_vat: '300000000000003', company_registry: '1010000001',
+  company_vat: '300000000000003', company_registry: '1010000001', subscription_terms: null,
   customer_name: 'مؤسسة النخيل', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14',
   terms: 'الأسعار شاملة التوصيل داخل المدينة.\nالدفع خلال 30 يومًا من تاريخ التأكيد.', currency,
   amount_untaxed: 216, amount_tax: 32.4, amount_total: 248.4, tax_applies: true,
@@ -80,7 +80,7 @@ export const orderInvoicing: SalesOrderInvoicing = {
 export const orderReadyToInvoice: SalesOrderInvoicing = { status: 'to_invoice', amount_invoiced: 0, amount_credited: 0, amount_drafted: 0, amount_to_invoice: 248.4, amount_paid: 0, invoices: [], can_invoice: true, can_down_payment: true }
 
 /** The settings of a tenant that has Inventory but makes no deliveries yet. */
-export const salesSettingsWithDelivery: SalesSettings = { ...salesSettings, delivery_mode: 'none', goods_invoice_policy_default: 'ordered' }
+export const salesSettingsWithDelivery: SalesSettings = { ...salesSettings, delivery_mode: 'none', goods_invoice_policy_default: 'ordered', can_manage_delivery: true }
 /** The deliveries of the confirmed order, asked for and half done: one delivery order ready, 4 of 10 pieces delivered. */
 export const orderDelivery: SalesOrderDelivery = {
   status: 'partial',

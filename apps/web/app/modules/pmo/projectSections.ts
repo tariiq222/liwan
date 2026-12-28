@@ -1,6 +1,7 @@
 import type { ProjectToolsState } from '@liwan/contracts'
 import { projectSectionAvailable } from '../../utils/projectTools'
 import { hasCapability, type AccessIdentity } from '../../utils/accessPolicy'
+import { hasFeature } from '../registry'
 import type { AppIcon } from '../types'
 
 /** The five tabs of the project workspace, in order. Updates live in the summary and planning is the tasks' timeline view. */
@@ -16,7 +17,7 @@ export interface ProjectSection {
 }
 
 /** Sections hidden on an archived project: the ones that mutate work. */
-const ARCHIVED_HIDDEN: readonly ProjectSectionId[] = ['tasks', 'governance']
+const ARCHIVED_HIDDEN: readonly ProjectSectionId[] = ['tasks', 'governance', 'finance']
 
 const DEFINITIONS: Array<Omit<ProjectSection, 'to'> & { segment: string }> = [
   { id: 'summary', labelKey: 'nav.projectSummary', icon: 'i-lucide-layout-dashboard', segment: '', capability: 'pmo.projects.read' },
@@ -36,6 +37,7 @@ export function projectSections(
     .filter(definition => definition.id !== 'finance' || options.canReadFinance !== false)
     .filter(definition => options.active || !ARCHIVED_HIDDEN.includes(definition.id))
     .filter(definition => hasCapability(identity, definition.capability))
+    .filter(definition => definition.id !== 'meetings' || hasFeature(identity, 'meetings.enabled'))
     .sort((a, b) => (PROJECT_SECTION_IDS as readonly string[]).indexOf(a.id) - (PROJECT_SECTION_IDS as readonly string[]).indexOf(b.id))
     .map(({ segment, ...rest }) => ({ ...rest, to: `/projects/${projectId}${segment}` }))
 }

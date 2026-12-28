@@ -100,3 +100,17 @@ describe('a block that disappears takes its draft with it, and leaves its refusa
     expect(page.state.reviewFailure.value).toBeUndefined()
   })
 })
+
+it('sends one review while pending and keeps the rejected draft after a transient refusal', async () => {
+  const { page, api } = await mountInvoice({ ...base, status: 'issued', transfer_review: review({ activated: false }) })
+  let reject!: (error: Error) => void
+  api.reviewTransfer.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail }))
+  page.state.openReview('reject'); page.state.reviewReason.value = 'not_received'
+  const first = page.state.reviewTransfer()
+  await page.state.reviewTransfer()
+  expect(api.reviewTransfer).toHaveBeenCalledTimes(1)
+  reject(new Error('temporarily unavailable')); await first
+  expect(page.state.reviewMode.value).toBe('reject')
+  expect(page.state.reviewReason.value).toBe('not_received')
+  expect(page.state.reviewBusy.value).toBe(false)
+})

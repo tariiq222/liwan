@@ -48,6 +48,7 @@ export function createCallChip(
           ? { userId: context.me.value.id, companyId: context.me.value.company.id }
           : null
       )),
+      onCommandRefused: () => context.notifyError(context.t('telephony.chip.commandNotDelivered')),
     })
 
     const agentStatus = useAgentStatus({
@@ -139,9 +140,9 @@ export function createCallChip(
     }
 
     watch(
-      () => [phone.state.phase, phone.state.remote] as const,
-      ([phase, remote]) => {
-        if (!ACTIVE_PHASES.has(phase) || !remote) {
+      () => [phone.state.phase, phone.state.remote, context.can('customers.read')] as const,
+      ([phase, remote, canReadCustomers]) => {
+        if (!ACTIVE_PHASES.has(phase) || !remote || !canReadCustomers) {
           lookupSeq += 1
           lookupController?.abort()
           lookupController = null

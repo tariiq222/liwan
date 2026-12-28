@@ -235,9 +235,14 @@ class LiwanFeatureRegistry(models.AbstractModel):
         return _frozen(self._liwan_validate_definitions(definitions, 'feature'))
 
     @api.model
+    @ormcache('type(self)._liwan_module_definitions', cache='stable')
     def _liwan_module_map(self):
+        """Immutable descriptors with the feature map's registry and definition-method lifetime.
+
+        Installed modules are deliberately resolved separately by ``_liwan_installed_module_ids``.
+        """
         definitions = self._liwan_module_definitions()
-        return self._liwan_validate_definitions(definitions, 'module')
+        return _frozen(self._liwan_validate_definitions(definitions, 'module'))
 
     @api.model
     def _liwan_installed_module_ids(self):
