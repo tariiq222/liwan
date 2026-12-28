@@ -770,6 +770,7 @@ class PrepareCase(unittest.TestCase):
         for name in ('compose.yml', 'env'):
             (self.root / name).touch()
         self.state = self.root / 'state'
+        (self.state / 'reservations').mkdir(mode=0o700)
         self.runtime = RuntimeConfig(PROJECT, self.root / 'compose.yml', self.root / 'env', self.state)
         self.record_path = self.root / 'records' / 'prepare.json'
         shutil.copytree(self.fixture / 'store', self.root / 'store')
@@ -1670,11 +1671,22 @@ class CommandCase(PrepareCase):
 
 
 class TestStatusReporting(unittest.TestCase):
+    def test_retired_binding_is_rechecked_before_the_first_copy_claim(self):
+        run = object.__new__(prepare._Prepare)
+        run.copy = mock.Mock(names=CopyNames(LIVE))
+        run.state = object()
+        run.request = mock.Mock(tenant=TENANT)
+        run.read_binding = lambda: {'database': LIVE, 'filestore': LIVE, 'retired': True}
+        run.bound_databases = lambda: [LIVE]
+        with self.assertRaises(BackupError):
+            run.claim()
+        run.copy.write_state.assert_not_called()
+
     def test_status_names_the_binding_state_without_claiming_a_moved_workspace_is_gone(self):
         for state in ('retired', 'unbound', 'bound_to_another_database'):
             with self.subTest(state=state), mock.patch.object(cli, 'load_runtime_config'), \
                     mock.patch.object(cli, 'workspace_status', return_value={'copies': [
-                        {'orphan': True, 'tenant': 'acme', 'tenant_state': state, 'copy': 'liwan_copy_0123456789abcdef'}
+                        {'orphan': True, 'tenant': 'acme', 'tenant_state': state, 'copy': 'liwan_copy_0123456789abcdef'},
                     ]}), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
                 code = cli.main(['status', '--runtime-config', '/unopened/runtime.json'])
                 self.assertEqual(code, 0)

@@ -283,6 +283,7 @@ class _Prepare:
 
     def claim(self) -> None:
         """Say whose files are about to be decrypted here: a killed run is found by it, also when the tenant is unbound by then."""
+        self.require_still_bound()  # writing_run holds the lifecycle exclusion before any copy artifact
         try:
             self.copy.write_state(self.state)
         except OSError as error:

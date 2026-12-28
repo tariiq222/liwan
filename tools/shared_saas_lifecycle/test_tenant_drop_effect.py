@@ -9,17 +9,21 @@ import glob
 import io
 import json
 import os
-from pathlib import Path
 import random
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from deploy.release import databases as release_copies, kept_copies
+from deploy.release import databases as release_copies
+from deploy.release import kept_copies
+from deploy.restore import workspace_copy
 from deploy.restore.record import replacement_path
 from deploy.restore.workspace_copy import CopyNames
 from tools.shared_saas_lifecycle import tenant_drop_effect as effect
@@ -88,6 +92,7 @@ class GuardTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix='liwan-drop-guard-')).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
         (self.root / 'state').mkdir()
+        (self.root / 'state' / 'reservations').mkdir(mode=0o700)
 
     def refuse(self, code, **override):
         plan = make_plan(**override)
@@ -422,7 +427,8 @@ class RetainedCopyBackend(effect.LocalBackend):
         if sql.startswith('SELECT count(*) FROM pg_stat_activity'):
             return '0'
         self.mutations.append(sql)
-        raise AssertionError('retained copy must be refused before any database mutation')
+        message = 'retained copy must be refused before any database mutation'
+        raise AssertionError(message)
 
 
 class RetainedWorkspaceCopyTests(unittest.TestCase):
@@ -432,6 +438,7 @@ class RetainedWorkspaceCopyTests(unittest.TestCase):
         self.root = Path(self.temporary.name).resolve()
         self.state = self.root / 'state'
         self.state.mkdir()
+        (self.state / 'reservations').mkdir(mode=0o700)
         (self.root / 'data' / 'filestore').mkdir(parents=True)
         self.plan = make_plan()
         self.names = CopyNames(self.plan['database'])
@@ -441,13 +448,182 @@ class RetainedWorkspaceCopyTests(unittest.TestCase):
     def run_stage(self, stage, permit=None):
         return effect.execute(make_request(self.root, stage, self.plan), self.backend, permit or self.permits.append)
 
+    def test_an_independent_preclaim_writer_excludes_proof_but_not_another_tenant(self):
+        script = '''
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from deploy.restore.workspace_copy import CopyNames, writing_run
+copy = SimpleNamespace(names=CopyNames(sys.argv[2]), state_dir=Path(sys.argv[1]), stack=SimpleNamespace(passed_on=()))
+with writing_run(copy):
+    print('held', flush=True)
+    sys.stdin.readline()
+'''
+        environment = {**os.environ, 'LIWAN_BACKUP_LOCK_DIR': str(self.root / 'operator-locks')}
+        child = subprocess.Popen([sys.executable, '-B', '-c', script, str(self.state), self.plan['database']],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'held')
+            with self.assertRaisesRegex(EffectError, '^workspace_restore_busy$'):
+                self.run_stage('verify')
+            other = make_plan(self.plan['database'] + '_other')
+            self.assertEqual(effect.execute(make_request(self.root, 'verify', other), self.backend)['remaining'], [])
+            child.kill()
+            child.communicate(timeout=5)
+            self.assertEqual(self.run_stage('verify')['remaining'], [])
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+
+    def test_writer_cannot_claim_during_the_final_absence_survey(self):
+        script = '''
+import sys
+from pathlib import Path
+from deploy.backup.errors import BackupError
+from deploy.restore.workspace_copy import CopyNames, workspace_lifecycle_lock
+names, state = CopyNames(sys.argv[2]), Path(sys.argv[1])
+try:
+    with workspace_lifecycle_lock(state, names):
+        names.state_path(state).write_text('{}')
+except BackupError:
+    print('excluded')
+'''
+
+        def probe(names):
+            result = subprocess.run([sys.executable, '-B', '-c', script, str(self.state), names.live],
+                                    capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(result.stdout.strip(), 'excluded')
+            return False
+
+        self.backend.workspace_restore_helpers = probe
+        self.assertEqual(self.run_stage('verify')['remaining'], [])
+        self.assertFalse(self.names.state_path(self.state).exists())
+
+    def test_final_postpermit_probe_excludes_claim_until_drop_has_finished(self):
+        observations = []
+        script = '''
+import sys
+from pathlib import Path
+from deploy.backup.errors import BackupError
+from deploy.restore.workspace_copy import CopyNames, workspace_lifecycle_lock
+try:
+    with workspace_lifecycle_lock(Path(sys.argv[1]), CopyNames(sys.argv[2])):
+        raise AssertionError('writer entered deletion exclusion')
+except BackupError:
+    print('excluded')
+'''
+
+        def probe(names):
+            result = subprocess.run([sys.executable, '-B', '-c', script, str(self.state), names.live],
+                                    capture_output=True, text=True, check=True, timeout=5)
+            observations.append(result.stdout.strip())
+            return False
+
+        request = make_request(self.root, 'drop_database', self.plan)
+        self.backend.databases[self.plan['database']] = f"false|liwan-drop {self.plan['requestId']} {request['planDigest']}"
+        previous = self.backend.psql
+
+        def sql(service, database, query):
+            if query.startswith('DROP DATABASE '):
+                self.assertGreaterEqual(len(observations), 3)
+                self.assertTrue(all(value == 'excluded' for value in observations))
+                self.backend.databases.pop(self.plan['database'])
+                return ''
+            return previous(service, database, query)
+
+        self.backend.psql = sql
+        self.backend.workspace_restore_helpers = probe
+        self.assertEqual(effect.execute(request, self.backend, self.permits.append)['state'], 'dropped')
+
+    def test_unsafe_lifecycle_resource_never_reaches_a_probe_or_mutation(self):
+        path = self.names.lifecycle_path(self.state)
+        for kind in ('symlink', 'fifo', 'writable', 'hardlink'):
+            with self.subTest(kind=kind):
+                if kind == 'symlink':
+                    path.symlink_to(self.root / 'missing')
+                elif kind == 'fifo':
+                    os.mkfifo(path)
+                else:
+                    path.touch(mode=0o644)
+                    if kind == 'writable':
+                        path.chmod(0o666)
+                    else:
+                        os.link(path, self.root / 'extra-link')
+                with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                    self.run_stage('verify')
+                path.unlink()
+        reservations = self.state / 'reservations'
+        reservations.chmod(0o770)
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            self.run_stage('verify')
+        reservations.chmod(0o700)
+        self.state.chmod(0o770)
+        with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            self.run_stage('verify')
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.backend.mutations, [])
+
+    def test_root_operator_and_effect_share_protected_file_ownership_policy(self):
+        # Model only uid metadata at the syscall boundary; no user switching or host permissions change.
+        user = os.geteuid()
+        original_stat, original_fstat = Path.stat, os.fstat
+
+        def as_uid(info, owner):
+            fields = list(info)
+            fields[4] = owner
+            return os.stat_result(fields)
+
+        def root_ancestors(path, *args, **kwargs):
+            return as_uid(original_stat(path, *args, **kwargs), 0)
+
+        def account(name):
+            if name == 'custom-effect':
+                return SimpleNamespace(pw_uid=user)
+            raise KeyError(name)
+
+        with mock.patch.object(workspace_copy.os, 'geteuid', return_value=0), \
+                mock.patch.object(workspace_copy.pwd, 'getpwnam', side_effect=account), \
+                mock.patch.object(Path, 'stat', root_ancestors), \
+                mock.patch.dict(os.environ, {'LIWAN_EFFECT_USER': 'custom-effect'}):
+            self.assertEqual(self.run_stage('verify')['remaining'], [])
+            if user != 0:
+                with mock.patch.dict(os.environ, {'LIWAN_EFFECT_USER': 'wrong-effect'}):
+                    with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                        self.run_stage('verify')
+
+        def file_owner(descriptor, owner):
+            info = original_fstat(descriptor)
+            return as_uid(info, owner) if stat.S_ISREG(info.st_mode) else info
+
+        for owner, allowed in ((0, True), (user + 1000, False)):
+            with self.subTest(owner=owner), mock.patch.object(workspace_copy.os, 'fstat', side_effect=lambda fd: file_owner(fd, owner)):
+                if allowed:
+                    self.assertEqual(self.run_stage('verify')['remaining'], [])
+                else:
+                    with self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+                        self.run_stage('verify')
+
+    def test_replacement_during_lock_acquisition_is_refused(self):
+        original = workspace_copy.fcntl.flock
+        path = self.names.lifecycle_path(self.state)
+
+        def replace_before_lock(descriptor, operation):
+            path.rename(path.with_suffix('.replaced'))
+            path.touch(mode=0o644)
+            return original(descriptor, operation)
+
+        with mock.patch.object(workspace_copy.fcntl, 'flock', side_effect=replace_before_lock), \
+                self.assertRaisesRegex(EffectError, '^workspace_restore_probe_failed$'):
+            self.run_stage('verify')
+
     def test_absent_workspace_proof_names_each_retained_prepare_artifact_without_removing_it(self):
         fixtures = {
             'workspace_restore_database': lambda: self.backend.databases.update({self.names.database: 'false|copy stamp'}),
-            'workspace_restore_filestore': lambda: (self.root / 'data' / 'filestore' / self.names.database).mkdir(),
+            'workspace_restore_filestore': (self.root / 'data' / 'filestore' / self.names.database).mkdir,
             'workspace_restore_state': lambda: self.names.state_path(self.state).write_text('not even valid JSON'),
             'workspace_restore_state_pending': lambda: replacement_path(self.names.state_path(self.state)).write_text('partial record'),
-            'workspace_restore_work': lambda: (self.state / (self.names.work_prefix + 'killed')).mkdir(),
+            'workspace_restore_work': (self.state / (self.names.work_prefix + 'killed')).mkdir,
             'workspace_restore_helpers': lambda: setattr(self.backend, 'helpers', True),
         }
         expected = []

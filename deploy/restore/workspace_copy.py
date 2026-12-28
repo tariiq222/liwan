@@ -14,8 +14,12 @@ Every caller holds :func:`deploy.backup.lock.restore_lock` of the live database.
 """
 from __future__ import annotations
 
+import fcntl
 import json
+import os
+import pwd
 import re
+import stat
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -136,6 +140,70 @@ class CopyNames:
 
     def state_path(self, state_dir: Path) -> Path:
         return state_dir / f'{STATE_FILE_PREFIX}{self.digest}.json'
+
+    def lifecycle_path(self, state_dir: Path) -> Path:
+        return state_dir / 'reservations' / f'.workspace-lifecycle-{self.digest}.lock'
+
+
+@contextmanager
+def workspace_lifecycle_lock(state_dir: Path, names: CopyNames) -> Iterator[int]:
+    """Exclude copy writers and deletion using the same protected state directory, regardless of backup-lock roots.
+
+    The persistent file in effect-owned ``reservations`` is opened read-only (flock needs no write permission), allowing
+    root and the effect account to share it. The sticky shared state root protects that directory from the worker.
+    Neither party unlinks it. Root or the directory owner creates it; writable directories, links,
+    foreign-owned files, hard links and replacement during acquisition refuse instead of locking a different inode.
+    """
+    require(state_dir.is_absolute() and state_dir.resolve() == state_dir, 'unsafe workspace lifecycle directory')
+    for ancestor in state_dir.parents:
+        metadata = ancestor.stat()
+        require(metadata.st_uid in (0, os.geteuid())
+                and (not metadata.st_mode & 0o022 or metadata.st_mode & stat.S_ISVTX),
+                'workspace lifecycle ancestor permits replacement by another user')
+    root = state_dir.stat()
+    require(root.st_uid in (0, os.geteuid()) and not root.st_mode & 0o002
+            and (not root.st_mode & 0o020 or root.st_mode & stat.S_ISVTX),
+            'workspace state directory permits replacement by another user')
+    path = names.lifecycle_path(state_dir)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    descriptor = None
+    try:
+        info = os.fstat(directory)
+        owners = {0, os.geteuid()}
+        if os.geteuid() == 0 and info.st_uid != 0:
+            effect_user = os.environ.get('LIWAN_EFFECT_USER') or 'liwan-effect'
+            try:
+                owners.add(pwd.getpwnam(effect_user).pw_uid)
+            except KeyError as error:
+                message = 'workspace lifecycle directory requires the deployment LIWAN_EFFECT_USER identity'
+                raise BackupError(message) from error
+        require(not info.st_mode & 0o022 and info.st_uid in owners,
+                'workspace lifecycle directory has unsafe ownership or write permissions')
+        name = path.name
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            descriptor = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=directory)
+        except FileExistsError:
+            descriptor = os.open(name, flags, dir_fd=directory)
+        else:
+            os.fchmod(descriptor, 0o644)
+        held = os.fstat(descriptor)
+        require(stat.S_ISREG(held.st_mode) and held.st_nlink == 1 and held.st_uid in (0, info.st_uid)
+                and stat.S_IMODE(held.st_mode) == 0o644, 'unsafe workspace lifecycle lock')
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            message = 'another workspace lifecycle operation holds this database'
+            raise RestoreBusyError(message) from error
+        current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        parent = path.parent.stat()
+        require((held.st_dev, held.st_ino) == (current.st_dev, current.st_ino)
+                and (info.st_dev, info.st_ino) == (parent.st_dev, parent.st_ino), 'workspace lifecycle lock was replaced')
+        yield descriptor
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(directory)
 
 
 def require_unbound(names: CopyNames, bound: Iterable[str]) -> None:
@@ -288,8 +356,9 @@ def unclaimed_digests(state_dir: Path) -> list[str]:
 @contextmanager
 def writing_run(copy: WorkspaceCopy) -> Iterator[None]:
     """Everything a run that builds or upgrades ``copy`` holds; it then asks :meth:`WorkspaceCopy.require_no_other_writer`."""
-    with prepare_run(copy.names.live), helpers_hold(copy.names.live) as descriptor:
-        copy.stack.passed_on = (descriptor,)
+    with workspace_lifecycle_lock(copy.state_dir, copy.names) as lifecycle, \
+            prepare_run(copy.names.live), helpers_hold(copy.names.live) as descriptor:
+        copy.stack.passed_on = (descriptor, lifecycle)
         yield
 
 

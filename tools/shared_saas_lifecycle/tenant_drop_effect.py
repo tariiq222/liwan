@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import stat
@@ -31,17 +30,29 @@ import subprocess
 import sys
 import time
 import unicodedata
+from pathlib import Path
 
-from deploy.backup.errors import BackupError
+from deploy.backup.errors import BackupError, RestoreBusyError
 from deploy.backup.tenant_restore import WORK_DIRECTORY_PREFIX as RESTORE_WORK_PREFIX
 from deploy.release import databases as release_copies
 from deploy.release.tenant_postgres import AI_DATABASE, session_role
 from deploy.restore.record import replacement_path
 from deploy.restore.stack import RuntimeConfig, Stack
-from deploy.restore.workspace_copy import CopyNames, STATUS_CONTAINER_MARK, WorkspaceCopy
+from deploy.restore.workspace_copy import (
+    STATUS_CONTAINER_MARK,
+    CopyNames,
+    WorkspaceCopy,
+    workspace_lifecycle_lock,
+)
 from tools.shared_saas_lifecycle import tenant_drop_files as files
 from tools.shared_saas_lifecycle.odoo_effect import (
-    EffectError, MAX_OUTPUT, TENANT_DB_ROLE, TENANT_MARKER_PARAMETER, no_symlink, permit, validate_host,
+    MAX_OUTPUT,
+    TENANT_DB_ROLE,
+    TENANT_MARKER_PARAMETER,
+    EffectError,
+    no_symlink,
+    permit,
+    validate_host,
 )
 
 STAGES = ('verify', 'stamp_marker', 'drop_database', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'remove_side_files')
@@ -82,6 +93,7 @@ ERROR_CODES = frozenset({
     'restore_target_invalid', 'backup_id_invalid', 'database_missing', 'database_fence_unproven',
     'restore_copy_unreadable', 'restore_copy_marker_missing', 'restore_copy_marker_mismatch', 'restore_copy_unbound',
     'workspace_restore_copy_requires_discard', 'workspace_restore_probe_failed',
+    'workspace_restore_busy',
     'backup_tenant_mismatch',
     'database_command_failed', 'database_fence_failed', 'database_drop_failed', 'database_still_present',
     'files_command_failed', 'files_still_present',
@@ -235,7 +247,8 @@ class Backend:
 
     def workspace_restore_helpers(self, names):
         """Whether any helper of this copy remains; an unsupported probe never proves absence."""
-        raise EffectError('workspace_restore_probe_failed')
+        message = 'workspace_restore_probe_failed'
+        raise EffectError(message)
 
 
 PSQL_FLAGS = ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1']
@@ -293,7 +306,8 @@ class ComposeBackend(Backend):
         try:
             return bool(WorkspaceCopy(names, stack, tenant=None).containers())
         except (BackupError, OSError):
-            raise EffectError('workspace_restore_probe_failed') from None
+            message = 'workspace_restore_probe_failed'
+            raise EffectError(message) from None
 
 
 class LocalBackend(Backend):
@@ -316,7 +330,8 @@ class LocalBackend(Backend):
 
     def workspace_restore_helpers(self, names):
         if self.restore_helpers is None:
-            raise EffectError('workspace_restore_probe_failed')
+            message = 'workspace_restore_probe_failed'
+            raise EffectError(message)
         return self.restore_helpers(names)
 
 
@@ -572,11 +587,13 @@ class TenantDrop:
             try:
                 entries = os.listdir(self.state_dir)
             except OSError:
-                raise EffectError('path_invalid') from None
+                message = 'path_invalid'
+                raise EffectError(message) from None
         state_path = names.state_path(self.state_dir)
         helpers = self.backend.workspace_restore_helpers(names)
         if type(helpers) is not bool:
-            raise EffectError('workspace_restore_probe_failed')
+            message = 'workspace_restore_probe_failed'
+            raise EffectError(message)
         return {
             'workspace_restore_database': self._exists('db', names.database),
             'workspace_restore_filestore': self._files('odoo', names.database, dry_run=True)['state'] != 'absent',
@@ -588,7 +605,8 @@ class TenantDrop:
 
     def _require_no_workspace_restore_copy(self, database):
         if any(self._workspace_restore_parts(database).values()):
-            raise EffectError('workspace_restore_copy_requires_discard')
+            message = 'workspace_restore_copy_requires_discard'
+            raise EffectError(message)
 
     @staticmethod
     def _names(copies, database):
@@ -791,7 +809,16 @@ class TenantDrop:
     def run(self, stage):
         if stage not in STAGES:
             raise EffectError('operation_unavailable')
-        return {'stage': stage, 'dryRun': self.dry_run, **getattr(self, stage)()}
+        database = validate_tenant_database(self.plan)
+        try:
+            with workspace_lifecycle_lock(self.state_dir, CopyNames(database)):
+                return {'stage': stage, 'dryRun': self.dry_run, **getattr(self, stage)()}
+        except RestoreBusyError:
+            code = 'workspace_restore_busy'
+            raise EffectError(code) from None
+        except (BackupError, OSError):
+            code = 'workspace_restore_probe_failed'
+            raise EffectError(code) from None
 
 
 def validate_config(config):
