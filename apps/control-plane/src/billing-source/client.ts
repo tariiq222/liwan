@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { isLoopbackHost } from '../config.js'
 import { LOGO_MAX_BYTES } from '../shared/founding-payload.js'
@@ -25,6 +26,10 @@ export type DeliveryBody = { state: 'pending' | 'delivered' | 'failed'; reason?:
 export type UsageLine = { product_code: string; used: number; limit?: number }
 export type UsageBody = { lines: UsageLine[] }
 export type PullQuery = { updatedSince: string; afterId: number; limit: number }
+export const DELIVERY_DEADLINE_REACHED = 'delivery_deadline_reached' as const
+/** A terminal delivery refusal, tied to the configured source endpoint without retaining its address. */
+export type DeliveryDeadlineRefusal = { applied: false; reason: typeof DELIVERY_DEADLINE_REACHED; sourceFingerprint: string }
+export type DeliveryWriteResult = boolean | DeliveryDeadlineRefusal
 
 const foundingRetryRefusalSchema = z.enum([
   'subscription_not_founding', 'already_delivered', 'refund_due', 'delivery_failure_expired',
@@ -48,8 +53,8 @@ export type SourceClient = {
   pullPage(query: PullQuery): Promise<SourcePage>
   /** The same, over the announcements of paid invoices. */
   pullPaidInvoices(query: PullQuery): Promise<SourcePage>
-  /** `true` when the instance applied the report, `false` when it already holds a newer `reported_at`. */
-  putDelivery(subscriptionId: string, body: DeliveryBody, reportedAt: string): Promise<boolean>
+  /** `true` is applied; `false` is stale ordering. A terminal deadline refusal must be held for settlement. */
+  putDelivery(subscriptionId: string, body: DeliveryBody, reportedAt: string): Promise<DeliveryWriteResult>
   putUsage(subscriptionId: string, body: UsageBody, reportedAt: string): Promise<boolean>
   /** The customer's logo as the instance sent it. `address` is the snapshot's `logo_url`: data, so it is only compared with the
    *  logo route of this subscription, and the key never goes anywhere it names. */
@@ -62,7 +67,14 @@ export type SourceClientOptions = { sourceUrl: string; key: string; signal?: Abo
 
 const pageSchema = z.object({ items: z.array(z.unknown()), total: z.number().int().min(0) })
 type SourcePage = z.infer<typeof pageSchema>
-const appliedSchema = z.object({ applied: z.boolean() })
+const appliedSchema = z.union([
+  z.strictObject({ applied: z.literal(true), revision: z.number().int().positive() }),
+  z.strictObject({ applied: z.literal(false) }),
+])
+const deliveryResponseSchema = z.union([
+  appliedSchema,
+  z.strictObject({ applied: z.literal(false), reason: z.literal(DELIVERY_DEADLINE_REACHED) }),
+])
 
 const DNS_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'EAI_NONAME'])
 const TIMEOUT_CODES = new Set(['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ETIMEDOUT'])
@@ -107,6 +119,7 @@ function baseUrl(sourceUrl: string): string {
 
 export function createSourceClient(options: SourceClientOptions): SourceClient {
   const base = baseUrl(options.sourceUrl)
+  const sourceFingerprint = createHash('sha256').update(base).digest('hex')
   const send = options.fetch ?? fetch
   const { key } = options
 
@@ -146,10 +159,6 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     if (!SUBSCRIPTION_ID.test(subscriptionId)) throw new Error('billing_source_subscription_id_invalid')
     return `${API}/${subscriptionId}/${resource}`
   }
-  const write = async (kind: 'delivery' | 'usage', subscriptionId: string, body: DeliveryBody | UsageBody, reportedAt: string): Promise<boolean> => {
-    return parse(appliedSchema, await request('PUT', subscriptionPath(subscriptionId, kind), { ...body, reported_at: reportedAt })).applied
-  }
-
   const pull = async (path: string, { updatedSince, afterId, limit }: PullQuery): Promise<SourcePage> => {
     const query = new URLSearchParams({ updated_since: updatedSince, after_id: String(afterId), limit: String(limit) })
     return parse(pageSchema, await request('GET', `${path}?${query}`))
@@ -166,8 +175,17 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
   return {
     pullPage: query => pull(API, query),
     pullPaidInvoices: query => pull(PAID_INVOICES_API, query),
-    putDelivery: (subscriptionId, body, reportedAt) => write('delivery', subscriptionId, body, reportedAt),
-    putUsage: (subscriptionId, body, reportedAt) => write('usage', subscriptionId, body, reportedAt),
+    async putDelivery(subscriptionId, body, reportedAt) {
+      const result = parse(deliveryResponseSchema, await request('PUT', subscriptionPath(subscriptionId, 'delivery'), { ...body, reported_at: reportedAt }))
+      if ('reason' in result) {
+        if (body.state !== 'delivered') throw new SourceError('invalid_body')
+        return { ...result, sourceFingerprint }
+      }
+      return result.applied
+    },
+    async putUsage(subscriptionId, body, reportedAt) {
+      return parse(appliedSchema, await request('PUT', subscriptionPath(subscriptionId, 'usage'), { ...body, reported_at: reportedAt })).applied
+    },
     getLogo,
     async getFoundingRetryEligibility(subscriptionId) {
       const decision = parse(foundingRetryEligibilitySchema, await request('GET', subscriptionPath(subscriptionId, 'founding-retry-eligibility')))

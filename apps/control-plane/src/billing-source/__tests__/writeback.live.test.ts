@@ -3,6 +3,7 @@ import { Pool } from 'pg'
 import { url } from '../../__tests__/commercial-helpers.js'
 import { migrate } from '../../db.js'
 import { SourceError } from '../client.js'
+import { syncDelayedIssues } from '../delayed-issues.js'
 import { reportDelivery, reportUsage, restampDivergentDeliveries, sendDueWritebacks } from '../writeback.js'
 import { seedSubscription, stubClient } from './source-support.js'
 import { seedTenant } from './support.js'
@@ -18,7 +19,7 @@ suite('billing source write-back', () => {
   const forceDue = (id: number, kind = 'delivery') => pool.query("UPDATE billing_source_writebacks SET next_attempt_at=clock_timestamp() - interval '1 second' WHERE subscription_id=$1 AND kind=$2", [id, kind])
 
   beforeAll(async () => { await migrate(pool) })
-  beforeEach(async () => { await pool.query('TRUNCATE billing_source_writebacks, billing_source_activations, billing_source_subscriptions CASCADE') })
+  beforeEach(async () => { await pool.query('TRUNCATE billing_source_issues, billing_source_writebacks, billing_source_activations, billing_source_subscriptions CASCADE') })
   afterAll(async () => { await pool.end() })
 
   it('queues a delivery state once: the same body changes nothing, another body is stamped again', async () => {
@@ -171,5 +172,94 @@ suite('billing source write-back', () => {
     expect(stamped.reported_at.getTime()).toBeGreaterThan(acknowledged.reported_at.getTime())
     expect(stamped.acknowledged_at).not.toEqual(stamped.reported_at)
     expect(await restampDivergentDeliveries(pool)).toBe(0)
+  })
+
+  const refused = () => ({ applied: false as const, reason: 'delivery_deadline_reached' as const, sourceFingerprint: 'a'.repeat(64) })
+  const deadlineIssues = async () => (await pool.query(`SELECT kind,subject,detail,opened_at,resolved_at FROM billing_source_issues
+    WHERE kind='delivery_failed' AND subject LIKE 'subscription:41:delivery-deadline:%' ORDER BY subject`)).rows
+
+  it('holds a terminal refusal without acknowledging or restamping it, with one durable non-sensitive issue', async () => {
+    await seedSubscription(pool, { id: 41 })
+    await reportDelivery(pool, { subscriptionId: '41', state: 'delivered', workspaceUrl: 'https://private.example.com' })
+    const before = await row(41)
+    const client = stubClient()
+    client.putDelivery.mockResolvedValue(refused())
+    expect(await sendDueWritebacks(pool, { client })).toEqual({ acknowledged: 0, failed: 1 })
+    const held = await row(41)
+    expect(held).toMatchObject({ body: before.body, exact_at: before.exact_at, acknowledged_at: null, last_error: 'delivery_deadline_reached', attempts: 1 })
+    expect((await pool.query("SELECT next_attempt_at='infinity'::timestamptz AS held FROM billing_source_writebacks WHERE subscription_id=41 AND kind='delivery'")).rows[0].held).toBe(true)
+    const issues = await deadlineIssues()
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({ kind: 'delivery_failed', resolved_at: null, detail: {
+      code: 'delivery_deadline_reached', source_sha256: 'a'.repeat(64), reported_at: before.exact_at, request_sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    } })
+    expect(JSON.stringify(issues)).not.toContain('private.example.com')
+    await forceDue(41)
+    expect(await sendDueWritebacks(pool, { client })).toEqual({ acknowledged: 0, failed: 0 })
+    expect(client.putDelivery).toHaveBeenCalledTimes(1)
+    expect((await row(41)).exact_at).toBe(before.exact_at)
+    expect(await deadlineIssues()).toEqual(issues)
+  })
+
+  it('keeps the newest packet and binds a late refusal to the original request instead of overwriting it', async () => {
+    await seedSubscription(pool, { id: 41 })
+    await reportDelivery(pool, { subscriptionId: '41', state: 'delivered', workspaceUrl: 'https://original.example.com' })
+    const original = await row(41)
+    const client = stubClient()
+    client.putDelivery.mockImplementation(async () => {
+      await reportDelivery(pool, { subscriptionId: '41', state: 'delivered', workspaceUrl: 'https://newest.example.com' })
+      return refused()
+    })
+    expect(await sendDueWritebacks(pool, { client })).toEqual({ acknowledged: 0, failed: 1 })
+    const newest = await row(41)
+    expect(newest.body).toEqual({ state: 'delivered', workspace_url: 'https://newest.example.com' })
+    expect(newest.exact_at > original.exact_at).toBe(true)
+    expect(newest).toMatchObject({ acknowledged_at: null, last_error: 'delivery_deadline_reached' })
+    expect((await deadlineIssues())[0].detail.reported_at).toBe(original.exact_at)
+    for (const state of ['pending', 'failed', 'delivered'] as const) await reportDelivery(pool, {
+      subscriptionId: '41', state, workspaceUrl: 'https://later.example.com',
+    })
+    expect(await row(41)).toEqual(newest)
+    await pool.query("UPDATE billing_source_subscriptions SET stored_at=clock_timestamp()+interval '1 day'")
+    expect(await restampDivergentDeliveries(pool)).toBe(0)
+    await syncDelayedIssues(pool, { alertAfterMs: 0, now: new Date() })
+    expect((await deadlineIssues())[0].resolved_at).toBeNull()
+    expect((await deadlineIssues())[0].detail.reported_at).toBe(original.exact_at)
+  })
+
+  it('blocks a competing resend and failure after the first sender records a terminal hold', async () => {
+    await seedSubscription(pool, { id: 41 })
+    await reportDelivery(pool, { subscriptionId: '41', state: 'delivered' })
+    let started!: () => void, release!: () => void
+    const entered = new Promise<void>(resolve => { started = resolve })
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const first = stubClient(), second = stubClient()
+    first.putDelivery.mockImplementation(async () => { started(); await waiting; return refused() })
+    second.putDelivery.mockRejectedValue(new SourceError('http_503'))
+    const sending = sendDueWritebacks(pool, { client: first })
+    await entered
+    const competing = sendDueWritebacks(pool, { client: second })
+    release()
+    expect(await sending).toEqual({ acknowledged: 0, failed: 1 })
+    expect(await competing).toEqual({ acknowledged: 0, failed: 0 })
+    expect(second.putDelivery).not.toHaveBeenCalled()
+    expect(await row(41)).toMatchObject({ last_error: 'delivery_deadline_reached', acknowledged_at: null, attempts: 1 })
+    expect(await deadlineIssues()).toHaveLength(1)
+  })
+
+  it('keeps ordinary usage and other subscriptions flowing while delivery settlement is held', async () => {
+    await seedSubscription(pool, { id: 41 })
+    await seedSubscription(pool, { id: 42 })
+    await reportDelivery(pool, { subscriptionId: '41', state: 'delivered' })
+    const client = stubClient()
+    client.putDelivery.mockImplementation(async id => id === '41' ? refused() : true)
+    await sendDueWritebacks(pool, { client })
+    await reportUsage(pool, { subscriptionId: '41', lines: USAGE })
+    await reportDelivery(pool, { subscriptionId: '42', state: 'pending' })
+    client.putUsage.mockResolvedValue(false)
+    expect(await sendDueWritebacks(pool, { client })).toEqual({ acknowledged: 2, failed: 0 })
+    expect((await row(41, 'usage')).acknowledged_at).not.toBeNull()
+    expect((await row(42)).acknowledged_at).not.toBeNull()
+    expect((await row(41)).last_error).toBe('delivery_deadline_reached')
   })
 })

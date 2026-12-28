@@ -60,6 +60,38 @@ describe('source client requests', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('keeps a deadline refusal distinct from success and stale ordering, bound to its configured source', async () => {
+    const reply = async () => json({ applied: false, reason: 'delivery_deadline_reached' })
+    const first = await clientWith(reply as typeof fetch).putDelivery('41', { state: 'delivered' }, '2026-12-22T09:00:00Z')
+    expect(first).toMatchObject({ applied: false, reason: 'delivery_deadline_reached', sourceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    expect(first).not.toBe(true)
+    expect(first).not.toBe(false)
+    const same = await clientWith(reply as typeof fetch).putDelivery('41', { state: 'delivered' }, '2026-12-22T09:00:00Z')
+    const other = await clientWith(reply as typeof fetch, 'https://other.example.com').putDelivery('41', { state: 'delivered' }, '2026-12-22T09:00:00Z')
+    expect(same).toEqual(first)
+    expect(other).not.toEqual(first)
+    expect(JSON.stringify(first)).not.toContain(KEY)
+    expect(JSON.stringify(first)).not.toContain(SOURCE)
+  })
+
+  it.each([
+    { applied: true, revision: 4, reason: 'delivery_deadline_reached' },
+    { applied: false, reason: 'unknown_refusal' },
+    { applied: false, reason: 'delivery_deadline_reached', revision: 4 },
+    { applied: false, revision: 4 },
+    { applied: false, reason: null },
+    { applied: 'false' },
+  ])('rejects an unknown or contradictory delivery response: %j', async body => {
+    const client = clientWith((async () => json(body)) as typeof fetch)
+    expect((await failure(client.putDelivery('41', { state: 'delivered' }, '2026-12-22T09:00:00Z'))).code).toBe('invalid_body')
+  })
+
+  it('rejects the delivery-only terminal response for a pending report or usage', async () => {
+    const client = clientWith((async () => json({ applied: false, reason: 'delivery_deadline_reached' })) as typeof fetch)
+    expect((await failure(client.putDelivery('41', { state: 'pending' }, 'x'))).code).toBe('invalid_body')
+    expect((await failure(client.putUsage('41', { lines: [] }, 'x'))).code).toBe('invalid_body')
+  })
+
   it('gets the logo of a subscription from its own route with the bearer key, and answers the bytes and their type as sent', async () => {
     const send = vi.fn(async () => new Response(Buffer.from([0x89, 0x00, 0xff]), { headers: { 'content-type': 'image/png' } }))
     const address = `${SOURCE}/base/api/v1/integration/subscriptions/41/logo`
