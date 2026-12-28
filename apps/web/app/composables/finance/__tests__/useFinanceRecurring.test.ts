@@ -43,6 +43,7 @@ const entryDetail = JournalEntryDetailSchema.parse({
 
 function stubApi(api: ReturnType<typeof vi.fn>) {
   vi.stubGlobal('useApi', () => ({ $api: api }))
+  vi.stubGlobal('useMe', () => ({ me: { value: null } }))
 }
 
 describe('useFinanceRecurring', () => {

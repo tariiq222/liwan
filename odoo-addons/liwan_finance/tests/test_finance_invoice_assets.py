@@ -1,12 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import tagged
 
-from .oca_common import ASSETS, LiwanFinanceOcaCase
+from .oca_common import ASSETS
+from .test_finance_recurring import MONTHLY
+from .test_finance_recurring_cron import RecurringCase
 from .write_common import INVOICES
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestFinanceInvoiceAssets(LiwanFinanceOcaCase):
+class TestFinanceInvoiceAssets(RecurringCase):
     """A vendor-bill line with an asset profile becomes a draft asset when the bill is posted."""
 
     @classmethod
@@ -71,13 +73,18 @@ class TestFinanceInvoiceAssets(LiwanFinanceOcaCase):
 
     def test_capitalised_bill_actions_require_the_same_asset_capability_as_the_editor_and_post(self):
         draft = self.create_invoice(self.capital_bill())
-        self.assertLessEqual({'edit', 'post'}, set(draft['allowed_actions']))
+        self.assertLessEqual({'edit', 'post', 'schedule'}, set(draft['allowed_actions']))
+        scheduled = self.api('PUT', f'{INVOICES}/{draft["id"]}/schedule', json=MONTHLY)
+        self.assertEqual(scheduled.status_code, 200, scheduled.text)
+        self.assertLessEqual({'schedule', 'unschedule'}, set(scheduled.json()['allowed_actions']))
         self.authenticate('bill_no_assets', 'finance_write_pass_123')
         result = self.api('GET', f'{INVOICES}/{draft["id"]}')
         self.assertEqual(result.status_code, 200, result.text)
         body = result.json()
-        self.assertFalse({'edit', 'post'} & set(body['allowed_actions']))
-        self.assertFalse({'edit', 'post'} & {item['action'] for item in body['blocked_actions']})
+        self.assertFalse({'edit', 'post', 'schedule'} & set(body['allowed_actions']))
+        self.assertFalse({'edit', 'post', 'schedule'} & {item['action'] for item in body['blocked_actions']})
+        self.assertIn('unschedule', body['allowed_actions'])
+        self.assertRefused(self.api('PUT', f'{INVOICES}/{draft["id"]}/schedule', json=MONTHLY), 403, 'forbidden')
         # Header-only updates remain authorized even though today's full line editor is not offered.
         result = self.api('PATCH', f'{INVOICES}/{draft["id"]}', json={'ref': 'Header only'})
         self.assertEqual(result.status_code, 200, result.text)

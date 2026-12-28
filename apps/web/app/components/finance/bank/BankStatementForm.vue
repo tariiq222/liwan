@@ -17,7 +17,7 @@ import {
 import { financeErrorMessage } from '../financeErrors'
 import { bankErrorKey } from './bankErrors'
 
-// The create panel of a statement: the header (bank journal, date, name, the balances the bank printed) and its lines,
+// The create panel of a statement: the header (bank or cash journal, date, name, the balances the bank printed) and its lines,
 // where a positive amount is money in and a negative one money out. Numbers stay as typed until validated; the ending
 // balance is computed from the opening balance and the lines, and compared with the one the bank printed.
 defineProps<{ backTo: RouteLocationRaw }>()

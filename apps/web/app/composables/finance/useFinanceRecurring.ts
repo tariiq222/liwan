@@ -1,3 +1,4 @@
+import { useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -57,35 +58,18 @@ export function useFinanceEntryTemplate(id: MaybeRefOrGetter<number | null>, ena
   })
 }
 
-/** A retry of the same idempotent request replays the response; a revised payload or target uses a fresh key. */
-function idempotentKeyStore() {
-  let attempt: { signature: string; key: string } | undefined
-  return {
-    keyFor(path: string, body: unknown): string {
-      const signature = JSON.stringify([path, body])
-      if (attempt?.signature !== signature) attempt = { signature, key: crypto.randomUUID() }
-      return attempt.key
-    },
-    clear() { attempt = undefined },
-  }
-}
-
 export function useCreateFinanceEntryTemplate() {
   const { $api } = useApi()
   const qc = useQueryClient()
-  const keys = idempotentKeyStore()
+  const create = useFinanceCreateRequest((body: FinanceEntryTemplateCreate, key) =>
+    $api('/api/v1/finance/entry-templates', {
+      method: 'POST',
+      body,
+      headers: { 'Idempotency-Key': key },
+      schema: FinanceEntryTemplateDetailSchema,
+    }))
   return useMutation({
-    mutationFn: async (body: FinanceEntryTemplateCreate) => {
-      const path = '/api/v1/finance/entry-templates'
-      const saved = await $api(path, {
-        method: 'POST',
-        body,
-        headers: { 'Idempotency-Key': keys.keyFor(path, body) },
-        schema: FinanceEntryTemplateDetailSchema,
-      })
-      keys.clear()
-      return saved
-    },
+    mutationFn: create,
     onSuccess: (detail) => {
       qc.setQueryData(financeRecurringKeys.record(detail.id), detail)
       return qc.invalidateQueries({ queryKey: financeRecurringKeys.all, predicate: query => query.queryKey[2] !== 'record' })
@@ -121,19 +105,15 @@ export function useDeleteFinanceEntryTemplate() {
 export function useGenerateFinanceTemplateEntry() {
   const { $api } = useApi()
   const qc = useQueryClient()
-  const keys = idempotentKeyStore()
+  const generate = useFinanceCreateRequest(({ templateId, body }: { templateId: number; body: FinanceTemplateEntryCreate }, key) =>
+    $api(`/api/v1/finance/entry-templates/${templateId}/entries`, {
+      method: 'POST',
+      body,
+      headers: { 'Idempotency-Key': key },
+      schema: JournalEntryDetailSchema,
+    }))
   return useMutation({
-    mutationFn: async ({ templateId, body }: { templateId: number; body: FinanceTemplateEntryCreate }) => {
-      const path = `/api/v1/finance/entry-templates/${templateId}/entries`
-      const entry = await $api(path, {
-        method: 'POST',
-        body,
-        headers: { 'Idempotency-Key': keys.keyFor(path, body) },
-        schema: JournalEntryDetailSchema,
-      })
-      keys.clear()
-      return entry
-    },
+    mutationFn: generate,
     onSuccess: (entry, input) => {
       qc.setQueryData(financeEntryKeys.record(entry.id), entry)
       return Promise.all([

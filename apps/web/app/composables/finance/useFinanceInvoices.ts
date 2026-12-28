@@ -1,4 +1,4 @@
-import { useFinanceCreateRequest } from './useFinanceCreateRequest'
+import { identityKey, useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } from '@tanstack/vue-query'
@@ -105,11 +105,6 @@ function withoutWarnings(answer: InvoiceWriteAnswer): FinanceInvoiceDetail {
   if (!('warnings' in answer)) return answer
   const { warnings: _warnings, ...detail } = answer
   return detail
-}
-
-/** The company and user a write, or its retry key, belongs to. */
-function identityKey(me: ReturnType<typeof useMe>['me']['value']): string {
-  return me ? `${me.company.id}:${me.id}` : 'anonymous'
 }
 
 function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDetail>(request: (input: T) => Promise<Answer>, sourceId?: (input: T) => number) {

@@ -1,3 +1,4 @@
+import { useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -100,19 +101,12 @@ function useAssetTransition<T>(request: (input: T) => Promise<FinanceAssetDetail
   })
 }
 
-/** A retry of the same request replays the response; a revised payload or target needs a different key. */
+/** A transition whose retry after a lost answer replays the first response. */
 function useIdempotentAssetTransition<T>(request: (input: T) => { path: string; body: object }, changesEntries = false) {
   const { $api } = useApi()
-  let attempt: { signature: string; key: string } | undefined
-  return useAssetTransition((input: T) => {
-    const { path, body } = request(input)
-    const signature = JSON.stringify([path, body])
-    if (attempt?.signature !== signature) attempt = { signature, key: crypto.randomUUID() }
-    return $api(path, { method: 'POST', body, headers: { 'Idempotency-Key': attempt.key }, schema: FinanceAssetDetailSchema }).then(asset => {
-      attempt = undefined
-      return asset
-    })
-  }, changesEntries)
+  const send = useFinanceCreateRequest(({ path, body }: { path: string; body: object }, key) =>
+    $api(path, { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceAssetDetailSchema }))
+  return useAssetTransition((input: T) => send(request(input)), changesEntries)
 }
 
 export function useCorrectFinanceAsset() {
