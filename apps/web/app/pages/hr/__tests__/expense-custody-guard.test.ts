@@ -99,7 +99,7 @@ function editor(file: 'new' | '[claimId]', options: { feature?: boolean; company
     retry = undefined; submit = undefined; formState = undefined
     const app = Vue.createSSRApp({ render: () => Vue.h(page) })
     const stubs = {
-      ...DEFAULT_STUBS, SharedCreatePanel: layout, SharedRecordPage: layout, SharedPageState: pageState,
+      ...DEFAULT_STUBS, SharedActionModal: layout, SharedRecordPage: layout, SharedPageState: pageState,
       SharedUnsavedChanges: layout, SharedFormSection: layout, SharedFormActions: layout, SharedSubCard: layout,
       UForm: uform, UFormField: layout, USelect: select, UInput: layout, SharedDateField: layout, SharedMoneyField: layout,
       SharedRecordSection: layout, SharedPropertiesPanel: layout, SharedPropertyRow: layout,

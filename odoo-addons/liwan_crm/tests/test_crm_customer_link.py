@@ -182,6 +182,27 @@ class TestCrmCustomerLink(LiwanCrmCase):
             listed = next(item for item in self.api('GET', URL).json()['items'] if item['id'] == lead.id)
             self.assertEqual((one['customer'], listed['customer']), (customer, customer), user.login)
 
+    def test_a_linked_customer_company_name_requires_customer_visibility(self):
+        self.set_visibility('all')
+        known = self.customer('Customer organization', is_company=True)
+        lead = self.lead(partner_id=known.id)
+        self.assertEqual(lead.partner_name, 'Customer organization')
+        reader = self.custom_user('crm_company_reader', ['crm.leads.read'])
+        for user, expected in ((reader, ''), (self.agent, 'Customer organization')):
+            self.as_user(user)
+            detail = self.api('GET', f'{URL}/{lead.id}')
+            self.assertEqual(detail.status_code, 200, detail.text)
+            listed = next(item for item in self.api('GET', URL).json()['items'] if item['id'] == lead.id)
+            self.assertEqual((detail.json()['company_name'], listed['company_name']), (expected, expected))
+        self.hide(known)
+        self.as_agent()
+        for response in (self.api('GET', f'{URL}/{lead.id}'), self.api('GET', URL)):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn('Customer organization', response.text)
+        detail = self.api('GET', f'{URL}/{lead.id}').json()
+        self.assertEqual(detail['company_name'], '')
+        self.assertIsNone(detail['customer'])
+
     def test_a_list_resolves_the_customers_of_its_page_once(self):
         self.set_visibility('all')
         for index in range(3):

@@ -5,7 +5,7 @@ import { ApiError } from '@/composables/useApi'
 import { sortHrWarningTypes } from '@/utils/hrWarnings'
 import WarningStandingNote from './WarningStandingNote.vue'
 
-// The create form of one warning, inside the /hr/warnings/new SharedCreatePanel. It posts the exact
+// The create form of one warning, inside the /hr/warnings/new SharedActionModal. It posts the exact
 // request body, shows the chosen employee's standing, and reports the created draft; the page owns the navigation.
 const props = defineProps<{
   employees: HrRef[]

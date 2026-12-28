@@ -358,21 +358,23 @@ const overflowActions = computed<RowAction[]>(() => {
           <span v-else class="min-w-0 truncate text-muted">{{ t('crm.opportunities.record.nextCallNone') }}</span>
         </template>
         <template v-if="canWork || (canAssign && pending)" #actions>
-          <USelect v-if="canWork" class="w-40" size="sm" :model-value="record.stage?.id" :items="stageItems" :aria-label="t('crm.opportunities.record.stageChange')" :disabled="busy" data-testid="crm-stage-select" @update:model-value="changeStage" />
-          <div v-if="canWork" class="flex items-center gap-1.5">
-            <UInputNumber class="w-24 tabular-nums" size="sm" :model-value="probability" :min="0" :max="100" :step="5" :disabled="busy" :aria-label="t('crm.opportunities.record.probability')" data-testid="crm-probability-input" @update:model-value="value => (probability = value ?? 0)" />
-            <span class="text-xs text-muted" aria-hidden="true">%</span>
-            <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.probabilitySave')" :disabled="busy || probability === record.probability" :loading="actions.patch.isPending.value" data-testid="crm-probability-save" @click="saveProbability" />
+          <div class="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <USelect v-if="canWork" class="w-40" size="sm" :model-value="record.stage?.id" :items="stageItems" :aria-label="t('crm.opportunities.record.stageChange')" :disabled="busy" data-testid="crm-stage-select" @update:model-value="changeStage" />
+            <div v-if="canWork" class="flex items-center gap-1.5">
+              <UInputNumber class="w-24 tabular-nums" size="sm" :model-value="probability" :min="0" :max="100" :step="5" :disabled="busy" :aria-label="t('crm.opportunities.record.probability')" data-testid="crm-probability-input" @update:model-value="value => (probability = value ?? 0)" />
+              <span class="text-xs text-muted" aria-hidden="true">%</span>
+              <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.probabilitySave')" :disabled="busy || probability === record.probability" :loading="actions.patch.isPending.value" data-testid="crm-probability-save" @click="saveProbability" />
+            </div>
+            <UPopover v-if="canAssign && pending">
+              <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.assignAction')" :disabled="busy" data-testid="crm-assign-open" />
+              <template #content>
+                <div class="grid w-64 gap-3 p-3">
+                  <SharedPersonPicker v-model="assignee" value-key="user_id" endpoint="/api/v1/crm/agents" :aria-label="t('crm.opportunities.record.assign')" :disabled="busy" />
+                  <UButton :disabled="busy || !assignee" :loading="actions.assign.isPending.value" :label="t('crm.opportunities.record.assignAction')" data-testid="crm-assign" @click="assign" />
+                </div>
+              </template>
+            </UPopover>
           </div>
-          <UPopover v-if="canAssign && pending">
-            <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.assignAction')" :disabled="busy" data-testid="crm-assign-open" />
-            <template #content>
-              <div class="grid w-64 gap-3 p-3">
-                <SharedPersonPicker v-model="assignee" value-key="user_id" endpoint="/api/v1/crm/agents" :aria-label="t('crm.opportunities.record.assign')" :disabled="busy" />
-                <UButton :disabled="busy || !assignee" :loading="actions.assign.isPending.value" :label="t('crm.opportunities.record.assignAction')" data-testid="crm-assign" @click="assign" />
-              </div>
-            </template>
-          </UPopover>
         </template>
         <template #meta>
           <span v-if="record.stage && !canWork" class="inline-flex items-center gap-1.5"><UIcon name="i-lucide-columns-3" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.stage') }}: </span>{{ record.stage.name }}</span></span>
@@ -438,6 +440,12 @@ const overflowActions = computed<RowAction[]>(() => {
         <CustomerLinkBlock :customer="record.customer" :can-link="canWork" :can-open="can('customers.read')" :candidates="linkOpen" :pending="actions.linkCustomer.isPending.value" :error="textFor('link')" @link="onCustomerLink" @dismiss="conflict.clear()" />
       </SharedRecordSection>
       <SharedPropertiesPanel :title="t('crm.opportunities.record.details')">
+        <SharedPropertyRow v-if="record.company_name" :label="t('crm.opportunities.record.companyName')" :value="record.company_name" data-testid="crm-company-name" />
+        <SharedPropertyRow v-if="record.tags.length" :label="t('crm.opportunities.record.tags')" data-testid="crm-tags">
+          <div class="flex min-w-0 flex-wrap gap-1.5">
+            <UBadge v-for="tag in record.tags" :key="tag.id" color="neutral" variant="subtle" class="max-w-full whitespace-normal break-words text-start"><bdi>{{ tag.name }}</bdi></UBadge>
+          </div>
+        </SharedPropertyRow>
         <SharedPropertyRow :label="t('crm.opportunities.record.email')" :value="record.email" />
         <SharedPropertyRow :label="t('crm.opportunities.record.source')"><CrmSourceChip v-if="record.source" :source="record.source" variant="inline" /><span v-else class="text-muted" aria-hidden="true">—</span></SharedPropertyRow>
         <SharedPropertyRow v-if="record.package" :label="term('package', 'one')" :value="record.package.name" />

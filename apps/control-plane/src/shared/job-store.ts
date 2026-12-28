@@ -1,5 +1,6 @@
 import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority } from './commercial-enrollment-authority.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { sharedPolicySchema, type TenantBinding } from '@liwan/commercial-contracts/shared'
@@ -95,15 +96,20 @@ export async function findBlockingJob(client: Pick<PoolClient, 'query'>, control
     [controlTenantId, candidate.id ?? null, candidate.aiPush])
   return found.rows[0]?.id ?? null
 }
-/** Internal paid-order path: authority comes from locked commercial records, not a vendor/browser actor. */
-export async function enqueueReconfigureJob(client: PoolClient, value: unknown, opts: { unique?: boolean } = {}) {
-  const { sharedReconfigureJobSchema } = await import('@liwan/commercial-contracts/shared')
-  const { createHash } = await import('node:crypto')
-  const job = sharedReconfigureJobSchema.parse(value)
+/** The immutable business key and payload digest used by every reconfigure enqueue and same-job retry. */
+export function reconfigureJobIdentity(job: SharedReconfigureJob, opts: { unique?: boolean } = {}) {
   const expiry = Object.hasOwn(job.authority, 'commercial_valid_until') ? `:commercial:${job.authority.commercial_valid_until ?? 'none'}:order:${job.authority.order_id}` : ''
   // `unique`: a push of live state (not an order's one-time effect) must never be swallowed as a replay of an earlier one.
   const key = `${job.controlTenantId}:${job.authority.target_revision_id}${job.restore ? ':restore:'+job.restoreId : ''}${expiry}${opts.unique ? ':push:'+job.authority.operation_id : ''}`
   const digest = createHash('sha256').update(JSON.stringify(job)).digest('hex')
+  return { key, digest }
+}
+
+/** Internal paid-order path: authority comes from locked commercial records, not a vendor/browser actor. */
+export async function enqueueReconfigureJob(client: PoolClient, value: unknown, opts: { unique?: boolean } = {}) {
+  const { sharedReconfigureJobSchema } = await import('@liwan/commercial-contracts/shared')
+  const job = sharedReconfigureJobSchema.parse(value)
+  const { key, digest } = reconfigureJobIdentity(job, opts)
   await lockTenantJobs(client, job.controlTenantId)
   const existing = await client.query('SELECT id,state,payload FROM shared_jobs WHERE control_tenant_id=$1 AND business_key=$2', [job.controlTenantId,key])
   if (existing.rowCount) {

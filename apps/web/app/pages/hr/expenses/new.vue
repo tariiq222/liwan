@@ -32,7 +32,7 @@ function saved(claim: HrExpenseClaim) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrExpenses.new')" :back-to="backTo">
+  <SharedActionModal :title="t('hrExpenses.new')" :back-to="backTo">
     <SharedPageState
       :loading="settings.isLoading.value || categories.isLoading.value || (custodyOn && custodies.isLoading.value)"
       :error="settings.error.value ?? categories.error.value ?? (custodyOn ? custodies.error.value : null)"
@@ -47,5 +47,5 @@ function saved(claim: HrExpenseClaim) {
         @saved="saved"
       />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

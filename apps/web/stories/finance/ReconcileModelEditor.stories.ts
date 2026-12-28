@@ -36,7 +36,7 @@ const meta = {
       http.get('/api/v1/finance/partners', () => HttpResponse.json(empty)),
       http.get('/api/v1/finance/accounts', () => HttpResponse.json(empty)),
     ] } },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/reconcile-models/new.vue:21', 'نموذج قاعدة المطابقة البنكية في لوحة الإنشاء: شروط الاقتراح والقيود التي تسجّلها القاعدة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/reconcile-models/new.vue:63', 'نموذج قاعدة المطابقة البنكية في لوحة الإنشاء: شروط الاقتراح والقيود التي تسجّلها القاعدة.'),
   },
   render: args => ({
     components: { ReconcileModelEditor },

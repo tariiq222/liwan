@@ -16,7 +16,7 @@ function created(item: { id: number }) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.governance.registerForm.create')" :back-to="backTo">
+  <SharedActionModal :title="t('projects.governance.registerForm.create')" :back-to="backTo">
     <SharedPageState empty-icon="i-lucide-lock"
       :loading="access.isLoading.value"
       :error="access.error.value"
@@ -25,5 +25,5 @@ function created(item: { id: number }) {
     />
     <SharedForbiddenState v-if="access.data.value && !access.data.value.can_manage" :description="t('projects.governance.readOnly')" />
     <RegisterForm v-if="access.data.value?.can_manage" :project-id="projectId" @saved="created" @cancel="router.push(backTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

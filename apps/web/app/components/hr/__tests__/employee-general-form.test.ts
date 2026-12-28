@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
 import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import ts from 'typescript'
@@ -117,5 +118,109 @@ describe('EmployeeGeneralForm production setup', () => {
     expect(valid.value).toBe(true)
     notice.value = ''
     expect(valid.value).toBe(false)
+  })
+})
+
+describe('EmployeeGeneralForm stepped mode', () => {
+  const descriptor = parse(source, { filename }).descriptor
+  async function renderForm(state: Record<string, unknown>, props: Record<string, unknown>) {
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: 'employee-general-form-test',
+      compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] },
+    })
+    const code = ts.transpileModule(compiled.code, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText
+    const render = new Function('Vue', code)(Vue)
+    const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...props, ...state, props }), render }))
+    for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) {
+      app.component(name, Vue.defineComponent({
+        inheritAttrs: false,
+        setup(_, { attrs, slots }) {
+          return () => Vue.h(name, attrs, slots.default?.())
+        },
+      }))
+    }
+    return renderToString(app)
+  }
+
+  const stepTag = (markup: string, step: 'general' | 'assignment') =>
+    markup.match(new RegExp(`<div[^>]*data-testid="hr-employee-step-${step}"[^>]*>`))?.[0] ?? ''
+
+  it('toggles steps with v-show, renders stepped actions, and keeps non-stepped edit mode intact', async () => {
+    const component = loadComponent()
+    for (const activeStep of ['general', 'assignment'] as const) {
+      const props = Vue.reactive({ employee: null, departments: [], employees: [], backTo: '/hr', activeStep })
+      const state = component.setup(props, { emit: () => {}, expose: () => {} })
+      const markup = await renderForm(state, props)
+      for (const step of ['general', 'assignment'] as const) {
+        const tag = stepTag(markup, step)
+        if (step === activeStep) expect(tag).not.toContain('display:none')
+        else expect(tag).toContain('display:none')
+      }
+      if (activeStep === 'general') {
+        expect(markup).toContain('data-testid="hr-employee-next"')
+        expect(markup).not.toContain('data-testid="hr-employee-prev"')
+        expect(markup).not.toContain('data-testid="hr-employee-submit"')
+      } else {
+        expect(markup).toContain('data-testid="hr-employee-prev"')
+        expect(markup).not.toContain('data-testid="hr-employee-next"')
+        expect(markup).toContain('data-testid="hr-employee-submit"')
+      }
+    }
+
+    const fullProps = Vue.reactive({ employee: null, departments: [], employees: [], backTo: '/hr' })
+    const fullState = component.setup(fullProps, { emit: () => {}, expose: () => {} })
+    const fullMarkup = await renderForm(fullState, fullProps)
+    expect(stepTag(fullMarkup, 'general')).not.toContain('display:none')
+    expect(stepTag(fullMarkup, 'assignment')).not.toContain('display:none')
+    expect(fullMarkup).not.toContain('data-testid="hr-employee-next"')
+    expect(fullMarkup).toContain('data-testid="hr-employee-submit"')
+  })
+
+  it('validates general step, advances via next, submits on assignment, and maps server field errors', async () => {
+    const mutate = vi.fn(async (_body: unknown) => ({ id: 15 }))
+    const component = loadComponent({ mutate })
+    const emitted: Array<[string, unknown]> = []
+    const exposed: Record<string, unknown> = {}
+    const props = Vue.reactive({ employee: null, departments: [], employees: [], backTo: '/hr', activeStep: 'general' as 'general' | 'assignment' })
+    const state = component.setup(props, {
+      emit: (name: string, value: unknown) => emitted.push([name, value]),
+      expose: (value?: Record<string, unknown>) => { if (value) Object.assign(exposed, value) },
+    }) as Record<string, any>
+
+    expect(typeof exposed.validateStep).toBe('function')
+    expect(exposed.isPending).toBeDefined()
+    expect(state.validateStep('general')).toBe(false)
+    expect(state.fieldError('name')).toBe('hr.employee.nameRequired')
+
+    state.name.value = 'سارة'
+    expect(state.validateStep('general')).toBe(true)
+    expect(state.validateStep('assignment')).toBe(true)
+
+    await state.onFormSubmit()
+    expect(mutate).not.toHaveBeenCalled()
+    expect(emitted).toEqual([['next', undefined]])
+
+    props.activeStep = 'assignment'
+    await state.onFormSubmit()
+    expect(mutate).toHaveBeenCalledOnce()
+    expect(emitted).toContainEqual(['saved', { id: 15 }])
+
+    const failing = loadComponent({
+      mutate: async () => { throw new ApiError(422, 'invalid', 'البريد مستخدم', 'work_email') },
+    })
+    const failEmitted: Array<[string, unknown]> = []
+    const failProps = Vue.reactive({ employee: null, departments: [], employees: [], backTo: '/hr', activeStep: 'assignment' as const })
+    const failState = failing.setup(failProps, {
+      emit: (name: string, value: unknown) => failEmitted.push([name, value]),
+      expose: () => {},
+    }) as Record<string, any>
+    failState.name.value = 'سارة'
+    await failState.submit()
+    expect(failEmitted).toEqual([['error-step', 'general']])
+    expect(failState.fieldError('work_email')).toBe('البريد مستخدم')
   })
 })

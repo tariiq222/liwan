@@ -441,9 +441,9 @@ test.describe('Finance M1 currencies and FX revaluation (mocked)', () => {
     await expect.poll(() => rateUpdates.length).toBe(1)
     expect(rateUpdates[0]).toEqual({ id: 101, rate: 3.85, expected_rate: 3.75 })
 
-    // Unknown currency on the create-rate slideover renders a not-found state instead of a blank panel.
+    // Unknown currency on the create-rate action modal renders a not-found state instead of a blank modal.
     await page.goto(`${baseUrl}/settings/apps/finance/currencies/ZZZ/rates/new`)
-    const panel = page.locator('.liwan-create-panel')
+    const panel = page.locator('.liwan-action-modal')
     await expect(panel).toBeVisible()
     await expect(panel.locator('[data-slot="not-found-state"]')).toBeVisible()
   })

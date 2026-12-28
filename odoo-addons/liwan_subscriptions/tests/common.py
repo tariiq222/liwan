@@ -13,6 +13,9 @@ from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_subscriptions.models.periods import period_end, period_start
+from odoo.addons.liwan_subscriptions.models.subscription_actions import (
+    LiwanSubscriptionActions,
+)
 
 SUBSCRIPTIONS = '/api/v1/subscriptions'
 MANAGER_ROLE = 'liwan_subscriptions.role_subscriptions_manager'
@@ -22,6 +25,15 @@ MANAGE = 'subscriptions.manage'
 ACTIVATE = 'subscriptions.activate'
 END = 'subscriptions.end'
 SETTINGS = 'subscriptions.settings.manage'
+
+
+# What ``line_options`` answers for a line without the ``options`` key.
+ABSENT = 'absent'
+
+
+def line_options(body):
+    """The ``options`` of each line of a served body or a snapshot, by product code."""
+    return {line['product_code']: line.get('options', ABSENT) for line in body['lines']}
 
 
 def billing_period(anchor, index=0, months=1):
@@ -128,6 +140,13 @@ class LiwanSubscriptionsCase(LiwanApiCase):
             return model.env['mail.mail'].sudo().create({'subject': subject, 'email_to': recipients[0], 'state': 'cancel'})
 
         self.patch(type(self.env['liwan.mail.send']), '_liwan_send', send)
+
+    def refuse_modules(self):
+        """Pin the hook on the modules of a line to the refusal of this addon: an installed extension overrides it."""
+        self.patch(
+            type(self.env['liwan.subscription']), '_liwan_check_line_options',
+            LiwanSubscriptionActions._liwan_check_line_options,
+        )
 
     # ---- fixtures ----
 

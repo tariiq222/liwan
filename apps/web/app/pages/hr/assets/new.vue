@@ -22,10 +22,10 @@ function saved(equipment: HrEquipment) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrAssets.new')" :back-to="backTo">
+  <SharedActionModal :title="t('hrAssets.new')" :back-to="backTo">
     <SharedForbiddenState v-if="!canManage" />
     <SharedPageState v-else :loading="categories.isLoading.value" :error="categories.error.value" @retry="categories.refetch">
       <EquipmentForm :categories="categories.data.value?.items ?? []" :back-to="backTo" @saved="saved" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>
