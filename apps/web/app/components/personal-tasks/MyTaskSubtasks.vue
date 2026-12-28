@@ -17,9 +17,9 @@ let activeOperations = 0
 
 const { t } = useI18n()
 const route = useRoute()
-const { canPersonal } = useAccess()
+const { can } = useAccess()
 // The server refuses a sub-task of an archived task, the state `unarchive` marks.
-const canCreate = computed(() => canPersonal('tasks.tasks.create') && !props.task.allowed_actions.unarchive && !props.disabled)
+const canCreate = computed(() => can('tasks.tasks.create') && !props.task.allowed_actions.unarchive && !props.disabled)
 const { mutateAsync: create } = useCreateMyTask()
 const { mutateAsync: transition } = useMyTaskTransition()
 

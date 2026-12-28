@@ -11,7 +11,7 @@ describe('personal subtask creation rights', () => {
   ])('offers a new subtask as $canAdd for create=$create, write=$write, archived=$unarchive', async ({ create, write, unarchive, canAdd }) => {
     const html = await renderShared(resolve(import.meta.dirname, '../MyTaskSubtasks.vue'), { task: { id: 9, subtasks: [], allowed_actions: { write, unarchive } } }, {}, {
       stubs: { SharedRecordSection: defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) }), SharedChecklist: defineComponent({ props: ['canAdd'], setup: props => () => h('div', { 'can-add': String(props.canAdd) }) }) },
-      globals: { useAccess: () => ({ canPersonal: () => create }), useRoute: () => ({ fullPath: '/my-tasks/9' }), onBeforeUnmount: () => {} },
+      globals: { useAccess: () => ({ can: () => create, canPersonal: () => !create }), useRoute: () => ({ fullPath: '/my-tasks/9' }), onBeforeUnmount: () => {} },
       modules: {
         '@/composables/useApi': { ApiError: Error },
         '@/composables/useMyTasks': { useCreateMyTask: () => ({ mutateAsync: vi.fn() }), useMyTaskTransition: () => ({ mutateAsync: vi.fn() }) },

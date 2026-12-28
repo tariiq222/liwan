@@ -12,7 +12,7 @@ const props = withDefaults(defineProps<{
   projectId: number
   active?: boolean
   level?: 'sections' | 'governance' | 'planning' | 'finance'
-}>(), { level: 'sections' })
+}>(), { level: 'sections', active: undefined })
 
 const route = useRoute()
 const { t } = useI18n()
