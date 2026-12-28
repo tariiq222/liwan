@@ -32,6 +32,19 @@ class TestQueueLinks(LiwanQueueCase):
         self.assertEqual(self.service._liwan_ticket_for((KIND, '7')), first)
         self.assertFalse(self.service._liwan_ticket_for((KIND, '8')))
 
+    def test_an_integer_ref_is_the_same_link_as_its_text(self):
+        ticket = self._ensure((KIND, 7))
+        self.assertEqual(self._links_of(ticket), [(KIND, '7')])
+        self.assertEqual(self._ensure((KIND, 7), (KIND, '7')), ticket)
+        self.assertEqual(self._links_of(ticket), [(KIND, '7')])
+        self.assertEqual(self.service._liwan_ticket_for((KIND, 7)), ticket)
+
+    def test_a_link_is_looked_up_in_the_current_company(self):
+        ticket = self._ensure((KIND, '7'))
+        elsewhere = self.service.with_company(self.other_company)
+        self.assertFalse(elsewhere._liwan_ticket_for((KIND, '7')))
+        self.assertEqual(self.service._liwan_ticket_for((KIND, '7')), ticket)
+
     def test_ensure_ticket_adds_the_links_the_ticket_lacks(self):
         other = FakeConsumer(self, 'test.other')
         ticket = self._ensure((KIND, '7'))

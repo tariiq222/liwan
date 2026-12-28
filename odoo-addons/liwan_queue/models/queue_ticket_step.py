@@ -16,6 +16,7 @@ class LiwanQueueTicketStep(models.Model):
     _order = 'id'
 
     ticket_id = fields.Many2one('liwan.queue.ticket', required=True, index=True, ondelete='cascade')
+    company_id = fields.Many2one(related='ticket_id.company_id')
     queue_id = fields.Many2one('liwan.queue.queue', required=True, ondelete='restrict')
     state = fields.Selection(
         [('waiting', 'Waiting'), ('called', 'Called'), ('serving', 'Serving'), ('left', 'Left')],

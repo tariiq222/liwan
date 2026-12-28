@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.exceptions import AccessError
+from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanQueueCase
@@ -130,3 +131,18 @@ class TestQueueOrmAccess(LiwanQueueCase):
             self.assertNotIn(as_manager, as_manager.search([]), model)
             with self.assertRaises(AccessError, msg=model):
                 as_manager.read(['create_date'])
+
+    def test_a_queue_role_in_one_company_opens_nothing_in_another(self):
+        here = self._ticket_records(self.env.company, self.queue_a)
+        there = self._ticket_records(self.other_company, self.other_queue)
+        # The manager role is given in the main company only; the other company knows the user as an employee.
+        self.manager.write({'company_ids': [Command.link(self.other_company.id)]})
+        for model, record in there.items():
+            Model = self.env[model].with_user(self.manager)
+            self.assertEqual(Model.with_company(self.env.company).search([]), here[model], model)
+            self.assertFalse(Model.with_company(self.other_company).search([]), model)
+            with self.assertRaises(AccessError, msg=model):
+                Model.with_company(self.other_company).browse(record.id).read(['create_date'])
+        step = there['liwan.queue.ticket.step'].with_user(self.manager).with_company(self.other_company)
+        with self.assertRaises(AccessError), self.env['liwan.queue.service']._liwan_writing():
+            step.write({'sent_back': True})

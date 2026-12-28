@@ -131,6 +131,7 @@ class LiwanQueueService(models.AbstractModel):
     @api.model
     def _liwan_ensure_ticket(self, queue, links, priority_class, display_label=None):
         """The open ticket holding any of LINKS (``(kind, ref)`` pairs), given those it lacks, or a new one for QUEUE."""
+        links = self._liwan_normalized_links(links)
         ticket = self._liwan_open_tickets(links)
         if len(ticket) > 1:
             raise LiwanAccessRule(
@@ -153,17 +154,26 @@ class LiwanQueueService(models.AbstractModel):
 
     @api.model
     def _liwan_ticket_for(self, link):
-        """The open ticket of LINK, a ``(kind, ref)`` pair, or an empty recordset."""
+        """The open ticket of LINK, a ``(kind, ref)`` pair, in the current company, or an empty recordset."""
         return self._liwan_open_tickets([link])
 
     @api.model
     def _liwan_open_tickets(self, links):
-        held = Domain.OR(Domain('kind', '=', kind) & Domain('ref', '=', ref) for kind, ref in links)
-        return self.env['liwan.queue.ticket.link'].search(held & Domain('ticket_state', '=', 'open')).ticket_id
+        held = Domain.OR(
+            Domain('kind', '=', kind) & Domain('ref', '=', ref) for kind, ref in self._liwan_normalized_links(links)
+        )
+        return self.env['liwan.queue.ticket.link'].search(
+            held & Domain('ticket_state', '=', 'open') & Domain('company_id', '=', self.env.company.id),
+        ).ticket_id
 
     @api.model
     def _liwan_link_commands(self, links):
-        return [Command.create({'kind': kind, 'ref': ref}) for kind, ref in dict.fromkeys(links)]
+        return [Command.create({'kind': kind, 'ref': ref}) for kind, ref in self._liwan_normalized_links(links)]
+
+    @api.model
+    def _liwan_normalized_links(self, links):
+        """LINKS without repeats and with each ref as the text it is stored as: a consumer may pass a record id."""
+        return list(dict.fromkeys((kind, str(ref)) for kind, ref in links))
 
     @api.model
     def _liwan_check_link_kinds(self, links):

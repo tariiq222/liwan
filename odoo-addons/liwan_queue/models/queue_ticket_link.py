@@ -12,6 +12,7 @@ class LiwanQueueTicketLink(models.Model):
     _order = 'id'
 
     ticket_id = fields.Many2one('liwan.queue.ticket', required=True, index=True, ondelete='cascade')
+    company_id = fields.Many2one(related='ticket_id.company_id')
     kind = fields.Char(required=True)
     ref = fields.Char(required=True)
     # Stored for the partial index below, and precomputed so that the inserted row already meets it.

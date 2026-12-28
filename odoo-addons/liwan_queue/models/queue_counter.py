@@ -15,6 +15,8 @@ class LiwanQueueCounter(models.Model):
     _liwan_scope = 'company'
 
     queue_id = fields.Many2one('liwan.queue.queue', required=True, ondelete='cascade')
+    # Not stored: the row is inserted by SQL, which would leave a stored value empty.
+    company_id = fields.Many2one(related='queue_id.company_id')
     day = fields.Date(required=True)
     last = fields.Integer(required=True)
 

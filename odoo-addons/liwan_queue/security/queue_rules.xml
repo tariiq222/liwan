@@ -40,18 +40,18 @@
         <field name="name">Queue ticket steps: current company</field>
         <field name="model_id" ref="model_liwan_queue_ticket_step"/>
         <field name="global" eval="True"/>
-        <field name="domain_force">[('ticket_id.company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
     <record id="rule_liwan_queue_ticket_link_company" model="ir.rule">
         <field name="name">Queue ticket links: current company</field>
         <field name="model_id" ref="model_liwan_queue_ticket_link"/>
         <field name="global" eval="True"/>
-        <field name="domain_force">[('ticket_id.company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
     <record id="rule_liwan_queue_counter_company" model="ir.rule">
         <field name="name">Queue number counters: current company</field>
         <field name="model_id" ref="model_liwan_queue_counter"/>
         <field name="global" eval="True"/>
-        <field name="domain_force">[('queue_id.company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
 </odoo>
