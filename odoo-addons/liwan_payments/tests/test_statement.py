@@ -911,6 +911,37 @@ class TestStatementLinks(StatementCase):
         self.env['liwan.payments.settings'].create({'company_id': self.branch.id, 'system_admin_links': True})
         self.assert_told(True)
 
+    def test_each_administrator_right_is_needed_in_every_branch_even_when_the_root_grants_both(self):
+        links, roles, settings = 'payments.links.manage', 'access.roles.manage', 'payments.settings.manage'
+        administrator = self.role('statement_all_admin_rights', links, roles, settings)
+        self.set_options(system_admin_links=True)
+        self.env['liwan.payments.settings'].create({'company_id': self.branch.id, 'system_admin_links': True})
+        for missing, held in (('roles', settings), ('settings', roles)):
+            with self.subTest(missing=missing):
+                partial = self.role(f'statement_without_{missing}', links, held)
+                user = self.staff(f'statement_without_{missing}', {self.root: administrator, self.branch: partial})
+                access = self.env['liwan.access.service'].with_user(user)
+                for key in (roles, settings):
+                    self.assertTrue(access._liwan_has_capability(user, key, company=self.root), key)
+                    self.assertEqual(access._liwan_has_capability(user, key, company=self.branch), key == held, key)
+                # GET redacts the existing root link; issue and rotate cannot reveal or replace it.
+                before = (self.statement.token_enc, self.statement.issued_at)
+                self.assert_told(False)
+                self.env.invalidate_all()
+                self.assertEqual((self.statement.token_enc, self.statement.issued_at), before)
+
+    def test_an_administrator_of_only_a_branch_is_refused_from_a_root_session_with_no_link_authority(self):
+        admin = self.env.ref('liwan_core.role_system_admin')
+        user = self.staff('statement_admin_only_there', {self.root: self.env.ref('liwan_core.role_employee'), self.branch: admin})
+        self.set_options(system_admin_links=True)
+        self.env['liwan.payments.settings'].create({'company_id': self.branch.id, 'system_admin_links': True})
+        access = self.env['liwan.access.service'].with_user(user)
+        self.assertEqual(access.env.company, self.root)
+        for key in ('payments.links.manage', 'access.roles.manage', 'payments.settings.manage'):
+            self.assertFalse(access._liwan_has_capability(user, key, company=self.root), key)
+            self.assertTrue(access._liwan_has_capability(user, key, company=self.branch), key)
+        self.assert_told(False, in_root=False)
+
     def test_a_contact_a_missing_customer_and_another_companys_customer_get_no_link(self):
         self.staff('statement_refusals', self.everywhere(self.links_role))
         contact = self.env['res.partner'].create({'name': 'Contact', 'parent_id': self.other_customer.id})
