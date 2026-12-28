@@ -173,6 +173,11 @@ class LiwanQueueService(models.AbstractModel):
     @api.model
     def _liwan_normalized_links(self, links):
         """LINKS without repeats and with each ref as the text it is stored as: a consumer may pass a record id."""
+        links = list(links)
+        without_ref = sorted({kind for kind, ref in links if not ref})
+        if without_ref:
+            message = f'links without a ref: {without_ref}'
+            raise ValueError(message)
         return list(dict.fromkeys((kind, str(ref)) for kind, ref in links))
 
     @api.model

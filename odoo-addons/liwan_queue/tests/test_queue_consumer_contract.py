@@ -19,9 +19,9 @@ class TestQueueConsumerContract(LiwanQueueCase):
     def _ensure(self, *links):
         return self.service._liwan_ensure_ticket(self.queue_a, list(links), 'booked')
 
-    def _by_agent(self, action, step):
-        """ACTION on STEP by the agent, with the agent's own access."""
-        return getattr(self.service.with_user(self.agent), action)(step.with_user(self.agent))
+    def _by_agent(self, action, record):
+        """ACTION on RECORD, a step or a service point, by the agent, with the agent's own access."""
+        return getattr(self.service.with_user(self.agent), action)(record.with_user(self.agent))
 
     def test_a_test_only_consumer_registers_a_kind_and_drives_a_ticket(self):
         visit = FakeConsumer(self, VISIT, owns=True)
@@ -121,7 +121,9 @@ class TestQueueConsumerContract(LiwanQueueCase):
         visit = FakeConsumer(self, VISIT, owns=True)
         visit.enabled = False
         ticket = self.issue()
-        step = self.call(ticket)
+        self._by_agent('_liwan_open_point', self.point_1)
+        step = self.service.with_user(self.agent)._liwan_call_next(self.queue_a, point=self.point_1)
+        self.assertEqual(step.ticket_id, ticket)
         self._by_agent('_liwan_start', step)
         self._by_agent('_liwan_finish', step)
         self.assertEqual((step.state, step.outcome, ticket.state), ('left', 'served', 'closed'))

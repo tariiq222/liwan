@@ -39,6 +39,20 @@ class TestQueueLinks(LiwanQueueCase):
         self.assertEqual(self._links_of(ticket), [(KIND, '7')])
         self.assertEqual(self.service._liwan_ticket_for((KIND, 7)), ticket)
 
+    def test_an_empty_ref_is_a_programming_error(self):
+        ticket = self._ensure((KIND, '7'))
+        for ref in (False, None, ''):
+            for operation in (
+                lambda ref=ref: self._ensure((KIND, ref)),
+                lambda ref=ref: self._ensure((KIND, '7'), (KIND, ref)),
+                lambda ref=ref: self.issue(links=[(KIND, ref)]),
+                lambda ref=ref: self.service._liwan_ticket_for((KIND, ref)),
+            ):
+                with self.subTest(ref=ref), self.assertRaises(ValueError):
+                    operation()
+        self.assertEqual(self._links_of(ticket), [(KIND, '7')])
+        self.assertEqual(self.env['liwan.queue.ticket.link'].search([('kind', '=', KIND)]), ticket.link_ids)
+
     def test_a_link_is_looked_up_in_the_current_company(self):
         ticket = self._ensure((KIND, '7'))
         elsewhere = self.service.with_company(self.other_company)
