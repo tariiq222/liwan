@@ -205,9 +205,11 @@ describe('queue request schemas', () => {
   it('creates and patches points, priorities and hours', () => {
     expect(QueuePointCreateSchema.parse({ label: '3', queue_ids: [1] })).toEqual({ label: '3', queue_ids: [1] })
     expect(QueuePointCreateSchema.safeParse({ label: '3', queue_ids: [1], operator: null }).success).toBe(false)
+    expect(QueuePointCreateSchema.parse({ label: '3' })).toEqual({ label: '3' })
     expect(QueuePointPatchSchema.safeParse({ opened_at: AT }).success).toBe(false)
     const create = { name_ar: 'كبار السن', name_en: 'Elderly', weight: 10 }
     expect(QueuePriorityCreateSchema.parse(create)).toEqual(create)
+    expect(QueuePriorityCreateSchema.parse({ name_ar: 'كبار السن', name_en: 'Elderly' })).not.toHaveProperty('weight')
     expect(QueuePriorityPatchSchema.safeParse({ weight: 101 }).success).toBe(false)
     expect(QueueHoursCreateSchema.parse({ weekday: 6, from_minute: 0, to_minute: 1440 }).weekday).toBe(6)
     expect(QueueHoursPatchSchema.safeParse({ weekday: 7 }).success).toBe(false)

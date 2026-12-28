@@ -65,6 +65,13 @@ class TestQueueDay(LiwanQueueCase):
         for point in (self.point_1, self.point_2):
             self.assertFalse(point.operator_id or point.opened_at)
 
+    def test_day_end_releases_an_archived_point(self):
+        with self.at(YESTERDAY):
+            self._open_points()
+        self.point_1.active = False
+        self._tick(TODAY)
+        self.assertFalse(self.point_1.operator_id or self.point_1.opened_at)
+
     def test_serve_remaining_keeps_waiting_steps_after_hours(self):
         self._monday_hours()
         with self.at(TODAY):

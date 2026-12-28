@@ -150361,6 +150361,5388 @@
         ],
         "type": "object"
       },
+      "QueueBoardSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "day": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "my_point_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "current": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "actions": {
+                          "items": {
+                            "enum": [
+                              "recall",
+                              "postpone",
+                              "start",
+                              "finish",
+                              "no_show",
+                              "transfer",
+                              "cancel"
+                            ],
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "created_at": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                          "type": "string"
+                        },
+                        "day": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        },
+                        "display_label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "links": {
+                          "items": {
+                            "additionalProperties": {},
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "number": {
+                          "type": "string"
+                        },
+                        "priority": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "name_ar": {
+                                  "type": "string"
+                                },
+                                "name_en": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name_ar",
+                                "name_en"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "priority_class": {
+                          "enum": [
+                            "booked",
+                            "walk_in",
+                            "special"
+                          ],
+                          "type": "string"
+                        },
+                        "promised_at": {
+                          "anyOf": [
+                            {
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "source": {
+                          "enum": [
+                            "reception",
+                            "kiosk",
+                            "mobile",
+                            "consumer"
+                          ],
+                          "type": "string"
+                        },
+                        "state": {
+                          "enum": [
+                            "open",
+                            "closed"
+                          ],
+                          "type": "string"
+                        },
+                        "steps": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "auto_closed": {
+                                "type": "boolean"
+                              },
+                              "call_count": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "called_at": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "called_by": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "destination": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "ar": {
+                                        "type": "string"
+                                      },
+                                      "en": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "ar",
+                                      "en"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "entered_at": {
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                "type": "string"
+                              },
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "left_at": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "outcome": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "served",
+                                      "no_show",
+                                      "cancelled",
+                                      "transferred"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "point": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "label": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "label"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "queue": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "name_ar": {
+                                    "type": "string"
+                                  },
+                                  "name_en": {
+                                    "type": "string"
+                                  },
+                                  "prefix": {
+                                    "type": "string"
+                                  },
+                                  "public_label": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name_ar",
+                                  "name_en",
+                                  "public_label",
+                                  "prefix"
+                                ],
+                                "type": "object"
+                              },
+                              "queued_at": {
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                "type": "string"
+                              },
+                              "sent_back": {
+                                "type": "boolean"
+                              },
+                              "service_owned": {
+                                "type": "boolean"
+                              },
+                              "started_at": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "state": {
+                                "enum": [
+                                  "waiting",
+                                  "called",
+                                  "serving",
+                                  "left"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "queue",
+                              "state",
+                              "outcome",
+                              "entered_at",
+                              "queued_at",
+                              "sent_back",
+                              "called_at",
+                              "call_count",
+                              "called_by",
+                              "point",
+                              "destination",
+                              "started_at",
+                              "left_at",
+                              "auto_closed",
+                              "service_owned"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "number",
+                        "day",
+                        "state",
+                        "priority_class",
+                        "priority",
+                        "display_label",
+                        "source",
+                        "links",
+                        "promised_at",
+                        "created_at",
+                        "steps",
+                        "actions"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "opened_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "operator": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "queue_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "queue_ids",
+                "operator",
+                "opened_at",
+                "current"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "queues": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "call_order": {
+                  "enum": [
+                    "promised_time",
+                    "arrival",
+                    "booked_first",
+                    "ratio",
+                    "separate"
+                  ],
+                  "type": "string"
+                },
+                "issuing_open": {
+                  "type": "boolean"
+                },
+                "longest_wait_seconds": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "next": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "actions": {
+                        "items": {
+                          "enum": [
+                            "recall",
+                            "postpone",
+                            "start",
+                            "finish",
+                            "no_show",
+                            "transfer",
+                            "cancel"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "created_at": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                        "type": "string"
+                      },
+                      "day": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                        "type": "string"
+                      },
+                      "display_label": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "links": {
+                        "items": {
+                          "additionalProperties": {},
+                          "properties": {
+                            "kind": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "number": {
+                        "type": "string"
+                      },
+                      "priority": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name_ar": {
+                                "type": "string"
+                              },
+                              "name_en": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name_ar",
+                              "name_en"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "priority_class": {
+                        "enum": [
+                          "booked",
+                          "walk_in",
+                          "special"
+                        ],
+                        "type": "string"
+                      },
+                      "promised_at": {
+                        "anyOf": [
+                          {
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "source": {
+                        "enum": [
+                          "reception",
+                          "kiosk",
+                          "mobile",
+                          "consumer"
+                        ],
+                        "type": "string"
+                      },
+                      "state": {
+                        "enum": [
+                          "open",
+                          "closed"
+                        ],
+                        "type": "string"
+                      },
+                      "steps": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "auto_closed": {
+                              "type": "boolean"
+                            },
+                            "call_count": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "called_at": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "called_by": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "destination": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "ar": {
+                                      "type": "string"
+                                    },
+                                    "en": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "ar",
+                                    "en"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "entered_at": {
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                              "type": "string"
+                            },
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "left_at": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "outcome": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "served",
+                                    "no_show",
+                                    "cancelled",
+                                    "transferred"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "point": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "label"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "queue": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "name_ar": {
+                                  "type": "string"
+                                },
+                                "name_en": {
+                                  "type": "string"
+                                },
+                                "prefix": {
+                                  "type": "string"
+                                },
+                                "public_label": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name_ar",
+                                "name_en",
+                                "public_label",
+                                "prefix"
+                              ],
+                              "type": "object"
+                            },
+                            "queued_at": {
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                              "type": "string"
+                            },
+                            "sent_back": {
+                              "type": "boolean"
+                            },
+                            "service_owned": {
+                              "type": "boolean"
+                            },
+                            "started_at": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "state": {
+                              "enum": [
+                                "waiting",
+                                "called",
+                                "serving",
+                                "left"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "queue",
+                            "state",
+                            "outcome",
+                            "entered_at",
+                            "queued_at",
+                            "sent_back",
+                            "called_at",
+                            "call_count",
+                            "called_by",
+                            "point",
+                            "destination",
+                            "started_at",
+                            "left_at",
+                            "auto_closed",
+                            "service_owned"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "number",
+                      "day",
+                      "state",
+                      "priority_class",
+                      "priority",
+                      "display_label",
+                      "source",
+                      "links",
+                      "promised_at",
+                      "created_at",
+                      "steps",
+                      "actions"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 5,
+                  "type": "array"
+                },
+                "queue": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name_ar": {
+                      "type": "string"
+                    },
+                    "name_en": {
+                      "type": "string"
+                    },
+                    "prefix": {
+                      "type": "string"
+                    },
+                    "public_label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name_ar",
+                    "name_en",
+                    "public_label",
+                    "prefix"
+                  ],
+                  "type": "object"
+                },
+                "waiting": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "queue",
+                "call_order",
+                "issuing_open",
+                "waiting",
+                "longest_wait_seconds",
+                "next"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "server_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "server_time",
+          "cursor",
+          "my_point_id",
+          "queues",
+          "points"
+        ],
+        "type": "object"
+      },
+      "QueueBusEventSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "company_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_id",
+          "queue_ids"
+        ],
+        "type": "object"
+      },
+      "QueueCallOrderSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "promised_time",
+          "arrival",
+          "booked_first",
+          "ratio",
+          "separate"
+        ],
+        "type": "string"
+      },
+      "QueueCountSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "QueueDateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "type": "string"
+      },
+      "QueueDestinationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ar": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ar",
+          "en"
+        ],
+        "type": "object"
+      },
+      "QueueDeviceListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "display",
+                    "kiosk"
+                  ],
+                  "type": "string"
+                },
+                "last_seen_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "paired_at": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "type": "string"
+                },
+                "queue_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "voice_available": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "queue_ids",
+                "paired_at",
+                "last_seen_at",
+                "voice_available"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "QueueDevicePairRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "display",
+              "kiosk"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "name",
+          "queue_ids"
+        ],
+        "type": "object"
+      },
+      "QueueDevicePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "QueueDeviceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "display",
+              "kiosk"
+            ],
+            "type": "string"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "paired_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "voice_available": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "queue_ids",
+          "paired_at",
+          "last_seen_at",
+          "voice_available"
+        ],
+        "type": "object"
+      },
+      "QueueDisplayAnswerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "announcement_language": {
+                    "enum": [
+                      "ar",
+                      "en",
+                      "both"
+                    ],
+                    "type": "string"
+                  },
+                  "branch_name": {
+                    "type": "string"
+                  },
+                  "calls": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "call_count": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "called_at": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                          "type": "string"
+                        },
+                        "destination": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ar": {
+                              "type": "string"
+                            },
+                            "en": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ar",
+                            "en"
+                          ],
+                          "type": "object"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "number": {
+                          "type": "string"
+                        },
+                        "queue_public_label": {
+                          "type": "string"
+                        },
+                        "step_id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "step_id",
+                        "call_count",
+                        "number",
+                        "label",
+                        "queue_public_label",
+                        "destination",
+                        "called_at"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 10,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "branch_name",
+                  "announcement_language",
+                  "calls"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cursor",
+          "board"
+        ],
+        "type": "object"
+      },
+      "QueueDisplayBoardSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "announcement_language": {
+            "enum": [
+              "ar",
+              "en",
+              "both"
+            ],
+            "type": "string"
+          },
+          "branch_name": {
+            "type": "string"
+          },
+          "calls": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "call_count": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "called_at": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "type": "string"
+                },
+                "destination": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ar": {
+                      "type": "string"
+                    },
+                    "en": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ar",
+                    "en"
+                  ],
+                  "type": "object"
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "number": {
+                  "type": "string"
+                },
+                "queue_public_label": {
+                  "type": "string"
+                },
+                "step_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "step_id",
+                "call_count",
+                "number",
+                "label",
+                "queue_public_label",
+                "destination",
+                "called_at"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "branch_name",
+          "announcement_language",
+          "calls"
+        ],
+        "type": "object"
+      },
+      "QueueDisplayCallSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "call_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "called_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "destination": {
+            "additionalProperties": false,
+            "properties": {
+              "ar": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ar",
+              "en"
+            ],
+            "type": "object"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "string"
+          },
+          "queue_public_label": {
+            "type": "string"
+          },
+          "step_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step_id",
+          "call_count",
+          "number",
+          "label",
+          "queue_public_label",
+          "destination",
+          "called_at"
+        ],
+        "type": "object"
+      },
+      "QueueEntryConfigSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "branch_name": {
+            "type": "string"
+          },
+          "queues": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "estimated_wait_minutes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "issuing_open": {
+                  "type": "boolean"
+                },
+                "public_label": {
+                  "type": "string"
+                },
+                "waiting": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "public_label",
+                "issuing_open",
+                "waiting",
+                "estimated_wait_minutes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "branch_name",
+          "queues"
+        ],
+        "type": "object"
+      },
+      "QueueEntryIssueRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "branch_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "queue_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "request_key": {
+            "pattern": "^[A-Za-z0-9_-]{16,64}$",
+            "type": "string"
+          },
+          "token": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "branch_id",
+          "token",
+          "queue_id",
+          "request_key"
+        ],
+        "type": "object"
+      },
+      "QueueHoursCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "from_minute": {
+            "maximum": 1439,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "queue_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_minute": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "weekday": {
+            "maximum": 6,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weekday",
+          "from_minute",
+          "to_minute"
+        ],
+        "type": "object"
+      },
+      "QueueHoursListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from_minute": {
+                  "maximum": 1439,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "queue_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "to_minute": {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "weekday": {
+                  "maximum": 6,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "queue_id",
+                "weekday",
+                "from_minute",
+                "to_minute"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "QueueHoursPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "from_minute": {
+            "maximum": 1439,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "queue_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_minute": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "weekday": {
+            "maximum": 6,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "QueueHoursSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "from_minute": {
+            "maximum": 1439,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "queue_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_minute": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "weekday": {
+            "maximum": 6,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "queue_id",
+          "weekday",
+          "from_minute",
+          "to_minute"
+        ],
+        "type": "object"
+      },
+      "QueueIdSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "QueueIssueRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "priority_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "queue_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "request_key": {
+            "pattern": "^[A-Za-z0-9_-]{16,64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queue_id"
+        ],
+        "type": "object"
+      },
+      "QueueIssuedSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "additionalProperties": false,
+            "properties": {
+              "ticket_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "token": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "ticket_id",
+              "token"
+            ],
+            "type": "object"
+          },
+          "slip": {
+            "additionalProperties": false,
+            "properties": {
+              "branch_name": {
+                "type": "string"
+              },
+              "estimated_wait_minutes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "footer_ar": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "footer_en": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "heading_ar": {
+                "type": "string"
+              },
+              "heading_en": {
+                "type": "string"
+              },
+              "issued_at": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              "number": {
+                "type": "string"
+              },
+              "output": {
+                "enum": [
+                  "print",
+                  "qr",
+                  "both"
+                ],
+                "type": "string"
+              },
+              "paper": {
+                "enum": [
+                  "80mm",
+                  "58mm"
+                ],
+                "type": "string"
+              },
+              "queue_public_label": {
+                "type": "string"
+              },
+              "waiting_ahead": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "number",
+              "branch_name",
+              "queue_public_label",
+              "issued_at",
+              "heading_ar",
+              "heading_en",
+              "footer_ar",
+              "footer_en",
+              "paper",
+              "output",
+              "waiting_ahead",
+              "estimated_wait_minutes"
+            ],
+            "type": "object"
+          },
+          "ticket": {
+            "additionalProperties": false,
+            "properties": {
+              "actions": {
+                "items": {
+                  "enum": [
+                    "recall",
+                    "postpone",
+                    "start",
+                    "finish",
+                    "no_show",
+                    "transfer",
+                    "cancel"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "created_at": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              "day": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "display_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "links": {
+                "items": {
+                  "additionalProperties": {},
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "number": {
+                "type": "string"
+              },
+              "priority": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name_ar": {
+                        "type": "string"
+                      },
+                      "name_en": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name_ar",
+                      "name_en"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "priority_class": {
+                "enum": [
+                  "booked",
+                  "walk_in",
+                  "special"
+                ],
+                "type": "string"
+              },
+              "promised_at": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source": {
+                "enum": [
+                  "reception",
+                  "kiosk",
+                  "mobile",
+                  "consumer"
+                ],
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "auto_closed": {
+                      "type": "boolean"
+                    },
+                    "call_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "called_at": {
+                      "anyOf": [
+                        {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "called_by": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "destination": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ar": {
+                              "type": "string"
+                            },
+                            "en": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ar",
+                            "en"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "entered_at": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "left_at": {
+                      "anyOf": [
+                        {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "served",
+                            "no_show",
+                            "cancelled",
+                            "transferred"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "point": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "queue": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name_ar": {
+                          "type": "string"
+                        },
+                        "name_en": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        },
+                        "public_label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name_ar",
+                        "name_en",
+                        "public_label",
+                        "prefix"
+                      ],
+                      "type": "object"
+                    },
+                    "queued_at": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    "sent_back": {
+                      "type": "boolean"
+                    },
+                    "service_owned": {
+                      "type": "boolean"
+                    },
+                    "started_at": {
+                      "anyOf": [
+                        {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "waiting",
+                        "called",
+                        "serving",
+                        "left"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "queue",
+                    "state",
+                    "outcome",
+                    "entered_at",
+                    "queued_at",
+                    "sent_back",
+                    "called_at",
+                    "call_count",
+                    "called_by",
+                    "point",
+                    "destination",
+                    "started_at",
+                    "left_at",
+                    "auto_closed",
+                    "service_owned"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "number",
+              "day",
+              "state",
+              "priority_class",
+              "priority",
+              "display_label",
+              "source",
+              "links",
+              "promised_at",
+              "created_at",
+              "steps",
+              "actions"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "ticket",
+          "access",
+          "slip"
+        ],
+        "type": "object"
+      },
+      "QueueKioskAnswerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "branch_name": {
+                    "type": "string"
+                  },
+                  "check_in": {
+                    "type": "boolean"
+                  },
+                  "priorities": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name_ar": {
+                          "type": "string"
+                        },
+                        "name_en": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name_ar",
+                        "name_en"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "queues": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "estimated_wait_minutes": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "issuing_open": {
+                          "type": "boolean"
+                        },
+                        "public_label": {
+                          "type": "string"
+                        },
+                        "waiting": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "public_label",
+                        "issuing_open",
+                        "waiting",
+                        "estimated_wait_minutes"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "walk_in": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "branch_name",
+                  "walk_in",
+                  "check_in",
+                  "queues",
+                  "priorities"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cursor",
+          "config"
+        ],
+        "type": "object"
+      },
+      "QueueKioskConfigSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "branch_name": {
+            "type": "string"
+          },
+          "check_in": {
+            "type": "boolean"
+          },
+          "priorities": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name_ar": {
+                  "type": "string"
+                },
+                "name_en": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name_ar",
+                "name_en"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "queues": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "estimated_wait_minutes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "issuing_open": {
+                  "type": "boolean"
+                },
+                "public_label": {
+                  "type": "string"
+                },
+                "waiting": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "public_label",
+                "issuing_open",
+                "waiting",
+                "estimated_wait_minutes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "walk_in": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "branch_name",
+          "walk_in",
+          "check_in",
+          "queues",
+          "priorities"
+        ],
+        "type": "object"
+      },
+      "QueueKioskIssueRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "priority_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "queue_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "request_key": {
+            "pattern": "^[A-Za-z0-9_-]{16,64}$",
+            "type": "string"
+          },
+          "token": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "queue_id",
+          "request_key"
+        ],
+        "type": "object"
+      },
+      "QueueNextRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "pick": {
+            "enum": [
+              "booked",
+              "walk_in"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "QueuePairingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "device_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "expires_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "secret": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "code",
+          "secret",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "QueuePairingStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "display",
+                  "kiosk"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "paired"
+            ],
+            "type": "string"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "kind",
+          "token"
+        ],
+        "type": "object"
+      },
+      "QueuePointCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "label": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "QueuePointListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "opened_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "operator": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "queue_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "queue_ids",
+                "active",
+                "operator",
+                "opened_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "QueuePointPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "label": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "QueuePointSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "opened_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "queue_ids",
+          "active",
+          "operator",
+          "opened_at"
+        ],
+        "type": "object"
+      },
+      "QueuePointWordSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "window",
+          "clinic",
+          "room",
+          "desk",
+          "counter",
+          "custom"
+        ],
+        "type": "string"
+      },
+      "QueuePriorityCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "kiosk_selectable": {
+            "type": "boolean"
+          },
+          "name_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "weight": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name_ar",
+          "name_en"
+        ],
+        "type": "object"
+      },
+      "QueuePriorityListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kiosk_selectable": {
+                  "type": "boolean"
+                },
+                "name_ar": {
+                  "type": "string"
+                },
+                "name_en": {
+                  "type": "string"
+                },
+                "weight": {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name_ar",
+                "name_en",
+                "weight",
+                "kiosk_selectable",
+                "active"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "QueuePriorityPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "kiosk_selectable": {
+            "type": "boolean"
+          },
+          "name_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "weight": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "QueuePrioritySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kiosk_selectable": {
+            "type": "boolean"
+          },
+          "name_ar": {
+            "type": "string"
+          },
+          "name_en": {
+            "type": "string"
+          },
+          "weight": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name_ar",
+          "name_en",
+          "weight",
+          "kiosk_selectable",
+          "active"
+        ],
+        "type": "object"
+      },
+      "QueuePublicIssuedSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "additionalProperties": false,
+            "properties": {
+              "ticket_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "token": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "ticket_id",
+              "token"
+            ],
+            "type": "object"
+          },
+          "slip": {
+            "additionalProperties": false,
+            "properties": {
+              "branch_name": {
+                "type": "string"
+              },
+              "estimated_wait_minutes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "footer_ar": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "footer_en": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "heading_ar": {
+                "type": "string"
+              },
+              "heading_en": {
+                "type": "string"
+              },
+              "issued_at": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              "number": {
+                "type": "string"
+              },
+              "output": {
+                "enum": [
+                  "print",
+                  "qr",
+                  "both"
+                ],
+                "type": "string"
+              },
+              "paper": {
+                "enum": [
+                  "80mm",
+                  "58mm"
+                ],
+                "type": "string"
+              },
+              "queue_public_label": {
+                "type": "string"
+              },
+              "waiting_ahead": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "number",
+              "branch_name",
+              "queue_public_label",
+              "issued_at",
+              "heading_ar",
+              "heading_en",
+              "footer_ar",
+              "footer_en",
+              "paper",
+              "output",
+              "waiting_ahead",
+              "estimated_wait_minutes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "access",
+          "slip"
+        ],
+        "type": "object"
+      },
+      "QueuePublicServiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "estimated_wait_minutes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "issuing_open": {
+            "type": "boolean"
+          },
+          "public_label": {
+            "type": "string"
+          },
+          "waiting": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "public_label",
+          "issuing_open",
+          "waiting",
+          "estimated_wait_minutes"
+        ],
+        "type": "object"
+      },
+      "QueuePublicTicketSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "branch_name": {
+            "type": "string"
+          },
+          "can_cancel": {
+            "type": "boolean"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ar": {
+                    "type": "string"
+                  },
+                  "en": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ar",
+                  "en"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_wait_minutes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "string"
+          },
+          "queue_public_label": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "called",
+              "serving",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "waiting_ahead": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "branch_name",
+          "queue_public_label",
+          "state",
+          "label",
+          "destination",
+          "waiting_ahead",
+          "estimated_wait_minutes",
+          "can_cancel"
+        ],
+        "type": "object"
+      },
+      "QueueReportRowSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "avg_service_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "avg_wait_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "called": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cancelled": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "issued": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_show": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "served": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transferred": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "issued",
+          "called",
+          "served",
+          "no_show",
+          "cancelled",
+          "transferred",
+          "avg_wait_seconds",
+          "avg_service_seconds"
+        ],
+        "type": "object"
+      },
+      "QueueReportSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "by_agent": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "avg_service_seconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "avg_wait_seconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "called": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "issued": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "no_show": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "served": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "transferred": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "issued",
+                "called",
+                "served",
+                "no_show",
+                "cancelled",
+                "transferred",
+                "avg_wait_seconds",
+                "avg_service_seconds"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "by_point": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "avg_service_seconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "avg_wait_seconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "called": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "issued": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "no_show": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "served": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "transferred": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "issued",
+                "called",
+                "served",
+                "no_show",
+                "cancelled",
+                "transferred",
+                "avg_wait_seconds",
+                "avg_service_seconds"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "by_queue": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "avg_service_seconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "avg_wait_seconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "called": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "issued": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "no_show": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "served": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "transferred": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "issued",
+                "called",
+                "served",
+                "no_show",
+                "cancelled",
+                "transferred",
+                "avg_wait_seconds",
+                "avg_service_seconds"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "from": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "to": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "by_queue",
+          "by_point",
+          "by_agent"
+        ],
+        "type": "object"
+      },
+      "QueueRequestKeySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^[A-Za-z0-9_-]{16,64}$",
+        "type": "string"
+      },
+      "QueueServiceCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "booked_ratio": {
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "call_order": {
+            "enum": [
+              "promised_time",
+              "arrival",
+              "booked_first",
+              "ratio",
+              "separate"
+            ],
+            "type": "string"
+          },
+          "long_wait_minutes": {
+            "maximum": 240,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "no_show_action": {
+            "enum": [
+              "close",
+              "back_of_line"
+            ],
+            "type": "string"
+          },
+          "point_word": {
+            "enum": [
+              "inherit",
+              "window",
+              "clinic",
+              "room",
+              "desk",
+              "counter",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "point_word_custom_ar": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "point_word_custom_en": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prefix": {
+            "pattern": "^[A-Z]{1,3}$",
+            "type": "string"
+          },
+          "public_label": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "window_after_minutes": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "window_before_minutes": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name_ar",
+          "name_en",
+          "public_label",
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "QueueServiceListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "booked_ratio": {
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "call_order": {
+                  "enum": [
+                    "promised_time",
+                    "arrival",
+                    "booked_first",
+                    "ratio",
+                    "separate"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "long_wait_minutes": {
+                  "maximum": 240,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name_ar": {
+                  "type": "string"
+                },
+                "name_en": {
+                  "type": "string"
+                },
+                "no_show_action": {
+                  "enum": [
+                    "close",
+                    "back_of_line"
+                  ],
+                  "type": "string"
+                },
+                "point_word": {
+                  "enum": [
+                    "inherit",
+                    "window",
+                    "clinic",
+                    "room",
+                    "desk",
+                    "counter",
+                    "custom"
+                  ],
+                  "type": "string"
+                },
+                "point_word_custom_ar": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "point_word_custom_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "public_label": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "window_after_minutes": {
+                  "maximum": 120,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "window_before_minutes": {
+                  "maximum": 120,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name_ar",
+                "name_en",
+                "public_label",
+                "prefix",
+                "sequence",
+                "active",
+                "point_word",
+                "point_word_custom_ar",
+                "point_word_custom_en",
+                "call_order",
+                "booked_ratio",
+                "window_before_minutes",
+                "window_after_minutes",
+                "no_show_action",
+                "long_wait_minutes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "QueueServicePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "booked_ratio": {
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "call_order": {
+            "enum": [
+              "promised_time",
+              "arrival",
+              "booked_first",
+              "ratio",
+              "separate"
+            ],
+            "type": "string"
+          },
+          "long_wait_minutes": {
+            "maximum": 240,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name_ar": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name_en": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "no_show_action": {
+            "enum": [
+              "close",
+              "back_of_line"
+            ],
+            "type": "string"
+          },
+          "point_word": {
+            "enum": [
+              "inherit",
+              "window",
+              "clinic",
+              "room",
+              "desk",
+              "counter",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "point_word_custom_ar": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "point_word_custom_en": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prefix": {
+            "pattern": "^[A-Z]{1,3}$",
+            "type": "string"
+          },
+          "public_label": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "window_after_minutes": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "window_before_minutes": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "QueueServiceRefSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name_ar": {
+            "type": "string"
+          },
+          "name_en": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "public_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name_ar",
+          "name_en",
+          "public_label",
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "QueueServiceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "booked_ratio": {
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "call_order": {
+            "enum": [
+              "promised_time",
+              "arrival",
+              "booked_first",
+              "ratio",
+              "separate"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "long_wait_minutes": {
+            "maximum": 240,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name_ar": {
+            "type": "string"
+          },
+          "name_en": {
+            "type": "string"
+          },
+          "no_show_action": {
+            "enum": [
+              "close",
+              "back_of_line"
+            ],
+            "type": "string"
+          },
+          "point_word": {
+            "enum": [
+              "inherit",
+              "window",
+              "clinic",
+              "room",
+              "desk",
+              "counter",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "point_word_custom_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "point_word_custom_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "public_label": {
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "window_after_minutes": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "window_before_minutes": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name_ar",
+          "name_en",
+          "public_label",
+          "prefix",
+          "sequence",
+          "active",
+          "point_word",
+          "point_word_custom_ar",
+          "point_word_custom_en",
+          "call_order",
+          "booked_ratio",
+          "window_before_minutes",
+          "window_after_minutes",
+          "no_show_action",
+          "long_wait_minutes"
+        ],
+        "type": "object"
+      },
+      "QueueSettingsPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "announcement_language": {
+            "enum": [
+              "ar",
+              "en",
+              "both"
+            ],
+            "type": "string"
+          },
+          "closing_policy": {
+            "enum": [
+              "serve_remaining",
+              "cancel_at_close"
+            ],
+            "type": "string"
+          },
+          "default_point_word": {
+            "enum": [
+              "window",
+              "clinic",
+              "room",
+              "desk",
+              "counter",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "display_identity": {
+            "enum": [
+              "number",
+              "label"
+            ],
+            "type": "string"
+          },
+          "kiosk_walk_in": {
+            "enum": [
+              "forbidden",
+              "allowed"
+            ],
+            "type": "string"
+          },
+          "mobile_issuing": {
+            "type": "boolean"
+          },
+          "numbering_reset": {
+            "enum": [
+              "daily",
+              "never"
+            ],
+            "type": "string"
+          },
+          "point_word_custom_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "point_word_custom_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recall_limit": {
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "show_estimated_wait": {
+            "type": "boolean"
+          },
+          "ticket_footer_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_footer_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_heading_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_heading_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_output": {
+            "enum": [
+              "print",
+              "qr",
+              "both"
+            ],
+            "type": "string"
+          },
+          "ticket_paper": {
+            "enum": [
+              "80mm",
+              "58mm"
+            ],
+            "type": "string"
+          },
+          "timezone": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "transfer_position": {
+            "enum": [
+              "keep_time",
+              "end"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "QueueSettingsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "announcement_language": {
+            "enum": [
+              "ar",
+              "en",
+              "both"
+            ],
+            "type": "string"
+          },
+          "closing_policy": {
+            "enum": [
+              "serve_remaining",
+              "cancel_at_close"
+            ],
+            "type": "string"
+          },
+          "default_point_word": {
+            "enum": [
+              "window",
+              "clinic",
+              "room",
+              "desk",
+              "counter",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "display_identity": {
+            "enum": [
+              "number",
+              "label"
+            ],
+            "type": "string"
+          },
+          "kiosk_walk_in": {
+            "enum": [
+              "forbidden",
+              "allowed"
+            ],
+            "type": "string"
+          },
+          "mobile_entry": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "branch_id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "token": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "branch_id",
+                  "token"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mobile_issuing": {
+            "type": "boolean"
+          },
+          "numbering_reset": {
+            "enum": [
+              "daily",
+              "never"
+            ],
+            "type": "string"
+          },
+          "numbering_reset_from": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "point_word_custom_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "point_word_custom_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recall_limit": {
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "show_estimated_wait": {
+            "type": "boolean"
+          },
+          "ticket_footer_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_footer_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_heading_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_heading_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_output": {
+            "enum": [
+              "print",
+              "qr",
+              "both"
+            ],
+            "type": "string"
+          },
+          "ticket_paper": {
+            "enum": [
+              "80mm",
+              "58mm"
+            ],
+            "type": "string"
+          },
+          "timezone": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "transfer_position": {
+            "enum": [
+              "keep_time",
+              "end"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "timezone",
+          "default_point_word",
+          "point_word_custom_ar",
+          "point_word_custom_en",
+          "recall_limit",
+          "transfer_position",
+          "closing_policy",
+          "numbering_reset",
+          "numbering_reset_from",
+          "display_identity",
+          "show_estimated_wait",
+          "kiosk_walk_in",
+          "mobile_issuing",
+          "announcement_language",
+          "ticket_heading_ar",
+          "ticket_heading_en",
+          "ticket_footer_ar",
+          "ticket_footer_en",
+          "ticket_paper",
+          "ticket_output",
+          "mobile_entry"
+        ],
+        "type": "object"
+      },
+      "QueueSlipSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "branch_name": {
+            "type": "string"
+          },
+          "estimated_wait_minutes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "footer_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "footer_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heading_ar": {
+            "type": "string"
+          },
+          "heading_en": {
+            "type": "string"
+          },
+          "issued_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "output": {
+            "enum": [
+              "print",
+              "qr",
+              "both"
+            ],
+            "type": "string"
+          },
+          "paper": {
+            "enum": [
+              "80mm",
+              "58mm"
+            ],
+            "type": "string"
+          },
+          "queue_public_label": {
+            "type": "string"
+          },
+          "waiting_ahead": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "branch_name",
+          "queue_public_label",
+          "issued_at",
+          "heading_ar",
+          "heading_en",
+          "footer_ar",
+          "footer_en",
+          "paper",
+          "output",
+          "waiting_ahead",
+          "estimated_wait_minutes"
+        ],
+        "type": "object"
+      },
+      "QueueStepSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "auto_closed": {
+            "type": "boolean"
+          },
+          "call_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "called_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "called_by": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ar": {
+                    "type": "string"
+                  },
+                  "en": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ar",
+                  "en"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entered_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "left_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "served",
+                  "no_show",
+                  "cancelled",
+                  "transferred"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "point": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name_ar": {
+                "type": "string"
+              },
+              "name_en": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "public_label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name_ar",
+              "name_en",
+              "public_label",
+              "prefix"
+            ],
+            "type": "object"
+          },
+          "queued_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "sent_back": {
+            "type": "boolean"
+          },
+          "service_owned": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "called",
+              "serving",
+              "left"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "queue",
+          "state",
+          "outcome",
+          "entered_at",
+          "queued_at",
+          "sent_back",
+          "called_at",
+          "call_count",
+          "called_by",
+          "point",
+          "destination",
+          "started_at",
+          "left_at",
+          "auto_closed",
+          "service_owned"
+        ],
+        "type": "object"
+      },
+      "QueueTicketAccessSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ticket_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "token": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "token"
+        ],
+        "type": "object"
+      },
+      "QueueTicketActionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "recall",
+          "postpone",
+          "start",
+          "finish",
+          "no_show",
+          "transfer",
+          "cancel"
+        ],
+        "type": "string"
+      },
+      "QueueTicketListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actions": {
+                  "items": {
+                    "enum": [
+                      "recall",
+                      "postpone",
+                      "start",
+                      "finish",
+                      "no_show",
+                      "transfer",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "created_at": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "type": "string"
+                },
+                "day": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "display_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "links": {
+                  "items": {
+                    "additionalProperties": {},
+                    "properties": {
+                      "kind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "priority": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name_ar": {
+                          "type": "string"
+                        },
+                        "name_en": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name_ar",
+                        "name_en"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "priority_class": {
+                  "enum": [
+                    "booked",
+                    "walk_in",
+                    "special"
+                  ],
+                  "type": "string"
+                },
+                "promised_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "source": {
+                  "enum": [
+                    "reception",
+                    "kiosk",
+                    "mobile",
+                    "consumer"
+                  ],
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "open",
+                    "closed"
+                  ],
+                  "type": "string"
+                },
+                "steps": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "auto_closed": {
+                        "type": "boolean"
+                      },
+                      "call_count": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "called_at": {
+                        "anyOf": [
+                          {
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "called_by": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "destination": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "ar": {
+                                "type": "string"
+                              },
+                              "en": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ar",
+                              "en"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "entered_at": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                        "type": "string"
+                      },
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "left_at": {
+                        "anyOf": [
+                          {
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "outcome": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "served",
+                              "no_show",
+                              "cancelled",
+                              "transferred"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "point": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "label": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "queue": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name_ar": {
+                            "type": "string"
+                          },
+                          "name_en": {
+                            "type": "string"
+                          },
+                          "prefix": {
+                            "type": "string"
+                          },
+                          "public_label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name_ar",
+                          "name_en",
+                          "public_label",
+                          "prefix"
+                        ],
+                        "type": "object"
+                      },
+                      "queued_at": {
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                        "type": "string"
+                      },
+                      "sent_back": {
+                        "type": "boolean"
+                      },
+                      "service_owned": {
+                        "type": "boolean"
+                      },
+                      "started_at": {
+                        "anyOf": [
+                          {
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "waiting",
+                          "called",
+                          "serving",
+                          "left"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "queue",
+                      "state",
+                      "outcome",
+                      "entered_at",
+                      "queued_at",
+                      "sent_back",
+                      "called_at",
+                      "call_count",
+                      "called_by",
+                      "point",
+                      "destination",
+                      "started_at",
+                      "left_at",
+                      "auto_closed",
+                      "service_owned"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "day",
+                "state",
+                "priority_class",
+                "priority",
+                "display_label",
+                "source",
+                "links",
+                "promised_at",
+                "created_at",
+                "steps",
+                "actions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "QueueTicketSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "enum": [
+                "recall",
+                "postpone",
+                "start",
+                "finish",
+                "no_show",
+                "transfer",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+            "type": "string"
+          },
+          "day": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "display_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "links": {
+            "items": {
+              "additionalProperties": {},
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "number": {
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name_ar": {
+                    "type": "string"
+                  },
+                  "name_en": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name_ar",
+                  "name_en"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority_class": {
+            "enum": [
+              "booked",
+              "walk_in",
+              "special"
+            ],
+            "type": "string"
+          },
+          "promised_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "enum": [
+              "reception",
+              "kiosk",
+              "mobile",
+              "consumer"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "auto_closed": {
+                  "type": "boolean"
+                },
+                "call_count": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "called_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "called_by": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "destination": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ar": {
+                          "type": "string"
+                        },
+                        "en": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ar",
+                        "en"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "entered_at": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "left_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "served",
+                        "no_show",
+                        "cancelled",
+                        "transferred"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "point": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "queue": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name_ar": {
+                      "type": "string"
+                    },
+                    "name_en": {
+                      "type": "string"
+                    },
+                    "prefix": {
+                      "type": "string"
+                    },
+                    "public_label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name_ar",
+                    "name_en",
+                    "public_label",
+                    "prefix"
+                  ],
+                  "type": "object"
+                },
+                "queued_at": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "type": "string"
+                },
+                "sent_back": {
+                  "type": "boolean"
+                },
+                "service_owned": {
+                  "type": "boolean"
+                },
+                "started_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "waiting",
+                    "called",
+                    "serving",
+                    "left"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "queue",
+                "state",
+                "outcome",
+                "entered_at",
+                "queued_at",
+                "sent_back",
+                "called_at",
+                "call_count",
+                "called_by",
+                "point",
+                "destination",
+                "started_at",
+                "left_at",
+                "auto_closed",
+                "service_owned"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "day",
+          "state",
+          "priority_class",
+          "priority",
+          "display_label",
+          "source",
+          "links",
+          "promised_at",
+          "created_at",
+          "steps",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "QueueTimestampSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+        "type": "string"
+      },
+      "QueueTransferRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "queue_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queue_id"
+        ],
+        "type": "object"
+      },
+      "QueueUserRefSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "RefSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -233139,6 +238521,659 @@
         }
       }
     },
+    "/api/v1/queue/hours": {
+      "get": {
+        "operationId": "liwan_queue.QueueConfigController.list_hours.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_hours",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_hours",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_queue.QueueConfigController.create_hours.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_hours",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_hours",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/hours/{hours_id}": {
+      "delete": {
+        "operationId": "liwan_queue.QueueConfigController.delete_hours.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hours_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_hours",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_hours",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_queue.QueueConfigController.patch_hours.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hours_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_hours",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_hours",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/points": {
+      "get": {
+        "operationId": "liwan_queue.QueueConfigController.list_points.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_points",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_points",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_queue.QueueConfigController.create_point.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_point",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_point",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/points/{point_id}": {
+      "patch": {
+        "operationId": "liwan_queue.QueueConfigController.patch_point.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "point_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_point",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_point",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/priorities": {
+      "get": {
+        "operationId": "liwan_queue.QueueConfigController.list_priorities.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_priorities",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_priorities",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_queue.QueueConfigController.create_priority.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_priority",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_priority",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/priorities/{priority_id}": {
+      "patch": {
+        "operationId": "liwan_queue.QueueConfigController.patch_priority.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "priority_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_priority",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_priority",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/queues": {
+      "get": {
+        "operationId": "liwan_queue.QueueConfigController.list_services.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_services",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_services",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_queue.QueueConfigController.create_service.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_service",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_service",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/queues/{service_id}": {
+      "patch": {
+        "operationId": "liwan_queue.QueueConfigController.patch_service.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_service",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueConfigController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_service",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/settings": {
+      "get": {
+        "operationId": "liwan_queue.QueueSettingsController.get_settings.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_settings",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueSettingsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_settings",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_queue.QueueSettingsController.patch_settings.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_settings",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueSettingsController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_settings",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/reports/projects/analytics": {
       "get": {
         "operationId": "liwan_pmo.ProjectReportsController.project_dashboard_analytics.get",
@@ -240144,6 +246179,7 @@
     "liwan_products",
     "liwan_products_account",
     "liwan_purchase",
+    "liwan_queue",
     "liwan_sales",
     "liwan_sales_crm",
     "liwan_sales_finance",

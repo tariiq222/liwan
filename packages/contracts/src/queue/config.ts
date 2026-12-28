@@ -72,7 +72,7 @@ const pointWrite = z.strictObject({
   active: z.boolean(),
 })
 
-export const QueuePointCreateSchema = pointWrite.partial().required({ label: true, queue_ids: true })
+export const QueuePointCreateSchema = pointWrite.partial().required({ label: true })
 export const QueuePointPatchSchema = pointWrite.partial()
 
 export const QueuePrioritySchema = z.strictObject({
@@ -92,7 +92,7 @@ const priorityWrite = z.strictObject({
   active: z.boolean(),
 })
 
-export const QueuePriorityCreateSchema = priorityWrite.partial().required({ name_ar: true, name_en: true, weight: true })
+export const QueuePriorityCreateSchema = priorityWrite.partial().required({ name_ar: true, name_en: true })
 export const QueuePriorityPatchSchema = priorityWrite.partial()
 
 /** `weekday` 0 is Monday; `queue_id` null is the branch's hours. */

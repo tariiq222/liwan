@@ -880,6 +880,20 @@
       "handler": "delete_stakeholder",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/queue/hours/{hours_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "delete_hours",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/sales/orders/{order_id}/subscription": {
       "addon": "liwan_sales_subscriptions",
       "auth": "user",
@@ -8155,6 +8169,76 @@
       "handler": "read_presets",
       "no_capability_reason": null
     },
+    "GET /api/v1/queue/hours": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_hours",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/points": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_points",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/priorities": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_priorities",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/queues": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_services",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/settings": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "get_settings",
+      "no_capability_reason": null
+    },
     "GET /api/v1/reports/projects/analytics": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -11410,6 +11494,76 @@
         "purchase.enabled"
       ],
       "handler": "write_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/hours/{hours_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_hours",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/points/{point_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_point",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/priorities/{priority_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_priority",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/queues/{service_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_service",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/settings": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/sales/orders/{order_id}": {
@@ -18412,6 +18566,62 @@
         "purchase.enabled"
       ],
       "handler": "create_default_process",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/hours": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_hours",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/points": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_point",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/priorities": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_priority",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/queues": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_service",
       "no_capability_reason": null
     },
     "POST /api/v1/sales/orders": {
