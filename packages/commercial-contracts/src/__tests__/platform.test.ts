@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { PLATFORM_CAPABILITIES, platformActorGrantSchema, platformAuditEventSchema, platformDeletionWithdrawInputSchema, platformRequestEnvelopeSchema } from '../platform/index'
 
 describe('platform contract', () => {
-  it('has exactly the eleven capabilities', () => {
-    expect([...PLATFORM_CAPABILITIES]).toEqual(['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage', 'operations.manage', 'releases.read', 'backups.read', 'backups.start', 'health.read', 'ai_provider.manage', 'audit.read'])
+  it('lists the independently grantable platform capabilities', () => {
+    expect([...PLATFORM_CAPABILITIES]).toEqual(['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage', 'workspaces.support.enter', 'operations.manage', 'releases.read', 'backups.read', 'backups.start', 'health.read', 'ai_provider.manage', 'audit.read'])
   })
 
   it('takes an actor id and a JSON object input, and nothing else', () => {
@@ -28,6 +28,17 @@ describe('platform contract', () => {
     expect(platformAuditEventSchema.parse(event).result).toBe('refused')
     expect(platformAuditEventSchema.parse({ ...event, result: 'authorized', status: null, code: null }).status).toBeNull()
     expect(platformAuditEventSchema.safeParse({ ...event, result: 'maybe' }).success).toBe(false)
+  })
+
+  it('accepts an explicit support-entry grant and records its audited use', () => {
+    const grant = { grant_id: randomUUID(), issuer: 'liwan-instance', subject, user_id: 7, capability: 'workspaces.support.enter', granted_at: '2026-12-28T09:00:00.000Z', granted_by: 'cli:owner', grant_reason: 'Assigned support visit', revoked_at: null, revoked_by: null, revoke_reason: null }
+    expect(platformActorGrantSchema.parse(grant).capability).toBe('workspaces.support.enter')
+    const event = { issuer: grant.issuer, actor_subject: subject, grant_id: grant.grant_id, id: randomUUID(), actor_user_id: 7, capability: 'workspaces.support.enter', method: 'POST', route: 'workspaces.support.enter', target: 'workspace-123', result: 'authorized', status: null, code: null, created_at: grant.granted_at }
+    expect(platformAuditEventSchema.parse(event).target).toBe('workspace-123')
+    for (const capability of ['workspaces.support', 'workspaces.support.manage']) {
+      expect(platformActorGrantSchema.safeParse({ ...grant, capability }).success).toBe(false)
+      expect(platformAuditEventSchema.safeParse({ ...event, capability }).success).toBe(false)
+    }
   })
 
   it('keeps the vendor withdrawal reason bounds', () => {

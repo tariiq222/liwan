@@ -45,15 +45,26 @@ class TestPlatformCenterRoute(PlatformCenterCase):
         )
         self.assertEqual(merged, ['hr.enabled'])
 
-    def test_the_holder_of_every_capability_gets_all_eleven_in_the_platform_order(self):
+    def test_the_administrator_gets_its_capabilities_without_support_entry(self):
         switch_center_feature(self, True)
         response = self.read_as(self.center_admin)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
-            'capabilities': list(PLATFORM_API_CAPABILITIES),
+            'capabilities': [name for name in PLATFORM_API_CAPABILITIES if name != 'workspaces.support.enter'],
             'actor_subject': self.center_admin.liwan_platform_actor_subject,
             'actor_user_id': self.center_admin.id,
         })
+
+    def test_an_explicit_support_holder_gets_support_entry_and_its_read_dependency(self):
+        switch_center_feature(self, True)
+        holder = self.make_person('pc_route_support', extra_keys=[
+            'platform_center.workspaces.read', 'platform_center.workspaces.support.enter',
+        ])
+        response = self.read_as(holder)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['capabilities'], ['workspaces.read', 'workspaces.support.enter'])
+        self.service._liwan_replace_assignments(holder, [])
+        self.assert_refused(self.read_as(holder), 'forbidden')
 
     def test_a_partial_holder_gets_exactly_what_it_holds(self):
         switch_center_feature(self, True)

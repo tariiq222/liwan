@@ -58,7 +58,7 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 | `resume` | `<tenant-id> --reason ...` | Lifts a vendor suspension. For a billing tenant by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period); for a `billing_source` or `manual` tenant the entitlement status returns to `active`. A non-payment suspension is not the vendor's to lift (`not suspended by the vendor`); an `ended` tenant and one not hosted on the shared runtime (`tenant_hosted_elsewhere`) are refused. |
 | `operation-retry` | `<operation-id> --reason ...` | Asks for a stuck shared job in `needs_intervention` to be reconciled by observation; the worker never re-executes it. A legacy `operations` id is refused (`legacy operations cannot be retried from the host; retry shared jobs only`). |
 | `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
-| `actor-grant` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `operations.manage`, `releases.read`, `backups.read`, `backups.start`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
+| `actor-grant` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `workspaces.support.enter`, `operations.manage`, `releases.read`, `backups.read`, `backups.start`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
 | `actor-revoke` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Ends the user's active grant of the capability; the row stays as history. A user who never held the capability is an error (usually a typo); one whose grant is already revoked gets `already revoked`. |
 | `actor-revoke-all` | `--confirm revoke-all-platform-grants --reason ...` | Ends every active platform grant across all issuers in one transaction. See [Replacing the Liwan instance](#replacing-the-liwan-instance) before using it. |
 | `deletion-withdraw` | `<customer-id> --reason ...` | Withdraws the customer's open deletion request as the vendor route does. Refused once the deletion has passed its point of no return (`deletion_in_progress`). |
@@ -79,6 +79,17 @@ Founding stops by itself in two cases, and resumes when the shared worker has ru
 
 - The two newest foundings failed one after the other: the issue `founding_failed` with the subject `founding:paused` is open, and new subscriptions wait. Find the cause first (the effect gate, usually), because a failed founding cannot be built again. Recovering one of the two with `operation-retry` also ends the pause.
 - The control-plane database was restored: follow steps 5 to 7 of [Reconcile after a restore](../../docs/operations/control-plane-backup-restore.md#reconcile-after-a-restore-up-to-one-hour-old).
+
+`workspaces.support.enter` requires an explicit grant in each authority: this command grants the control-plane capability only.
+In the Liwan workspace, assign `platform_center.workspaces.support.enter` through a custom role, together with its required
+`platform_center.workspaces.read`; its named capability group is
+`liwan_platform_center.group_cap_platform_center_workspaces_support_enter`. No manager, platform administrator, system administrator,
+legacy support group or root account receives support entry automatically. The Liwan grant must be assigned in the working company;
+branch inheritance does not supply it. Schema migration 112 expands the allowed capability names without creating any grant.
+
+A capability grant alone opens no customer session. Support-ticket issuance and visit authorization must still verify both current
+grants, customer approval and the exact target workspace; they must require a visit reason and resolve the staff name from the trusted
+staff record. The operator's grant reason records why the capability was granted; it is not a visit reason.
 
 None of these commands starts, confirms or runs a tenant deletion or a restore.
 

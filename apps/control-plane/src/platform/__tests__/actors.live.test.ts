@@ -62,6 +62,26 @@ describe.skipIf(!url)('platform actors (live PostgreSQL)', () => {
     expect(await rows(user)).toEqual([])
   })
 
+  it('requires an explicit support-entry grant even when the actor holds every other platform capability', async () => {
+    const user = freshUser()
+    for (const capability of PLATFORM_CAPABILITIES) {
+      if (capability !== 'workspaces.support.enter') await grantPlatformActor(pool, { ...identityOf(user), capability, by: 'cli:owner', reason: 'Platform management assignment' })
+    }
+    expect(await actorHasCapability(pool, identityOf(user), 'workspaces.support.enter')).toBe(false)
+    const support = await grantPlatformActor(pool, { ...identityOf(user), capability: 'workspaces.support.enter', by: 'cli:owner', reason: 'Assigned support visit' })
+    expect(await actorHasCapability(pool, identityOf(user), 'workspaces.support.enter')).toBe(true)
+    if (!support.issuer || !support.subject) throw Error('support grant fixture requires its exact actor identity')
+    await recordPlatformCall(pool, { issuer: support.issuer, actor_subject: support.subject, grant_id: support.grant_id, actor_user_id: user, capability: 'workspaces.support.enter', method: 'POST', route: 'workspaces.support.enter', target: 'workspace-123', result: 'authorized', status: null, code: null })
+    expect((await pool.query('SELECT capability,target,grant_id FROM platform_audit_events WHERE actor_user_id=$1', [user])).rows).toEqual([
+      { capability: 'workspaces.support.enter', target: 'workspace-123', grant_id: support.grant_id },
+    ])
+    await revokePlatformActor(pool, { ...identityOf(user), capability: 'workspaces.support.enter', by: 'cli:owner', reason: 'Visit no longer assigned' })
+    expect(await actorHasCapability(pool, identityOf(user), 'workspaces.support.enter')).toBe(false)
+    expect(await actorHasCapability(pool, identityOf(user), 'workspaces.read')).toBe(true)
+    const next = await grantPlatformActor(pool, { ...identityOf(user), capability: 'workspaces.support.enter', by: 'cli:owner', reason: 'New support assignment' })
+    expect(next.grant_id).not.toBe(support.grant_id)
+  })
+
   it('lets the database allow only the one revoke transition', async () => {
     const user = freshUser()
     await grant(user)
@@ -88,7 +108,7 @@ describe.skipIf(!url)('platform actors (live PostgreSQL)', () => {
       platform_actors: (capability: string) => pool.query("INSERT INTO platform_actors(id,user_id,capability,granted_by,grant_reason,issuer,subject) VALUES($1,$2,$3,'x','Allowed names','liwan-instance-test',$4)", [randomUUID(), user, capability, identityOf(user).subject]),
       platform_audit_events: (capability: string) => pool.query("INSERT INTO platform_audit_events(id,actor_user_id,capability,method,route,result) VALUES($1,$2,$3,'POST','names','authorized')", [randomUUID(), user, capability]),
     }
-    expect(PLATFORM_CAPABILITIES).toEqual(expect.arrayContaining(['workspaces.admin_contact.manage', 'backups.start']))
+    expect(PLATFORM_CAPABILITIES).toEqual(expect.arrayContaining(['workspaces.admin_contact.manage', 'workspaces.support.enter', 'backups.start']))
     for (const [table, insert] of Object.entries(store)) {
       for (const capability of PLATFORM_CAPABILITIES) expect((await insert(capability)).rowCount, `${table} ${capability}`).toBe(1)
       for (const unknown of ['everything', 'workspaces.admin_contact', 'workspaces.admin_contact.read', 'backups.restore']) await expect(insert(unknown), `${table} ${unknown}`).rejects.toMatchObject({ code: '23514', constraint: `${table}_capability_check` })
