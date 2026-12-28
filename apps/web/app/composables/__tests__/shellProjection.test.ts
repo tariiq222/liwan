@@ -50,7 +50,8 @@ function mount(shared = true) {
       const shell = shellModel.provideShellModel()
       applicationModel.provideApplicationNavigation(shell)
     }
-    return () => [h(Consumer), h(Consumer)]
+    // This host has no sibling traversal; a single element also lets unmount dispose both consumers safely.
+    return () => h('div', [h(Consumer), h(Consumer)])
   } }
   const app = renderer.createApp({ setup() {
     provide(identityKey, me)
