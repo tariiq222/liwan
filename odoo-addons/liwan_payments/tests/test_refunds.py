@@ -340,11 +340,8 @@ class TestRecordedRefunds(LiwanRefundCase):
             with self.subTest(amount=amount):
                 before = self.credit_notes(order)
                 self.record(order, amount, reference)
-                credit_note = self.credit_notes(order) - before
-                gap = abs(credit_note.amount_total - amount)
-                self.assertLessEqual(gap, 0.01)
-                if gap:
-                    self.assertIn('review them with an accountant', order.message_ids[:1].body)
+                self.assertEqual((self.credit_notes(order) - before).amount_total, amount)
+                self.assertNotIn('review them with an accountant', order.message_ids[:1].body)
 
 
 @tagged('post_install', '-at_install', 'liwan')

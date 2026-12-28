@@ -1,0 +1,14 @@
+[
+  {
+    "id": "help-new-project-ar",
+    "prompt": "كيف أنشئ مشروعًا جديدًا في ليوان؟",
+    "locale": "ar",
+    "persona": [
+      "ai_help"
+    ],
+    "expected_agent": "ai_help",
+    "accepted_tools": [
+      "ai_help.search_guide"
+    ]
+  }
+]

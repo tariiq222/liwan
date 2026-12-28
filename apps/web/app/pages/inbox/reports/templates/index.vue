@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { INBOX_TEMPLATE_ANALYTICS_MAX_DAYS } from '@liwan/contracts'
-import { formatDate, localIsoDay } from '@liwan/ui/app/utils/formatDate'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import InboxReportFilters from '@/components/inbox/reports/InboxReportFilters.vue'
 import InboxReportTabs from '@/components/inbox/reports/InboxReportTabs.vue'
 import InboxTemplateAnalyticsTable from '@/components/inbox/reports/InboxTemplateAnalyticsTable.vue'
@@ -17,7 +17,7 @@ const hydrated = useHydrated()
 const { can, canView } = useAccess()
 
 const parsed = computed(() => parseInboxReportRoute(route.query, INBOX_TEMPLATE_ANALYTICS_MAX_DAYS))
-const channels = useInboxReportChannels(() => localIsoDay(), hydrated)
+const channels = useInboxReportChannels(hydrated, 'whatsapp')
 const channelId = computed(() => parsed.value.channelId ?? channels.data.value?.[0]?.id ?? null)
 const filters = computed<InboxReportRoute>(() => ({ ...parsed.value, channelId: channelId.value }))
 const range = computed(() => reportRange(filters.value))

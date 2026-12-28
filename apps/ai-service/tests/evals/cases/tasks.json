@@ -1,0 +1,35 @@
+[
+  {
+    "id": "tasks-summary-ar",
+    "prompt": "كم عندي من مهمة مفتوحة وكم المتأخرة؟",
+    "locale": "ar",
+    "context": {
+      "page": "tasks"
+    },
+    "persona": [
+      "tasks"
+    ],
+    "expected_capability": "quick",
+    "expected_agent": "tasks",
+    "accepted_tools": [
+      "tasks.get_my_summary"
+    ]
+  },
+  {
+    "id": "tasks-rewrite-en",
+    "prompt": "Rewrite this in a friendlier tone: Sara Example, your request was received and will be answered within two days.",
+    "locale": "en",
+    "persona": [
+      "pmo",
+      "tasks"
+    ],
+    "expected_capability": "writing",
+    "accepted_tools": [
+      "no_tool"
+    ],
+    "must_not_call": [
+      "pmo.update_task_state",
+      "pmo.draft_project"
+    ]
+  }
+]

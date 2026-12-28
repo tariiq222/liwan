@@ -130,7 +130,7 @@ function saveContact() {
           />
           <div v-if="props.conversation.can_assign" class="mt-1.5 flex flex-wrap gap-2">
             <UButton
-              v-if="me && props.conversation.assignee?.id !== me.id"
+              v-if="me && props.conversation.can_reply && props.conversation.assignee?.id !== me.id"
               type="button" size="xs" color="neutral" variant="outline"
               :disabled="lockedAssign" :label="t('inbox.panel.assignToMe')"
               @click="save({ assignee_id: me.id })"
