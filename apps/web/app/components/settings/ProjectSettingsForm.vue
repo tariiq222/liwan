@@ -297,7 +297,7 @@ function onDeleteStage(id: number | string) {
     </SharedSettingRow>
   </SharedSettingsCard>
 
-  <ChangeCategoriesPanel v-if="featureAvailable('pmo.change_control')" v-show="visible('project-change-categories')" :can-edit="canEdit" />
+  <ChangeCategoriesPanel v-if="featureAvailable('pmo.change_control')" v-show="visible('project-change-categories')" :can-edit="canEdit && featureWritable('pmo.change_control')" />
 
   <SharedSettingsCard id="project-reminders" v-show="visible('project-reminders')" v-bind="reminders.state.value" :title="t('settings.projects.reminders.label')" :description="t('settings.projects.reminders.hint')" :can-edit="canEdit" @save="reminders.save" @revert="reminders.revert" @reload="reminders.reload">
     <!-- The switch gates one field: the days field opens in the next cell. -->

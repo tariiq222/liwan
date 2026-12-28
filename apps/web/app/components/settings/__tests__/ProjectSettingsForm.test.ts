@@ -57,6 +57,7 @@ const settings = (extensions: unknown[] = []) => ({
   deadline_reminders_days_before: 1, overdue_digest_enabled: true, require_charter_approval: false, close_with_open_tasks: 'block', register_status_transitions: 'sequence', change_control_mode: 'optional', baseline_gate: 'warning', evm_progress_method: 'binary', extensions,
 })
 
+const categoriesPanel = Vue.defineComponent({ props: { canEdit: Boolean }, setup: props => () => Vue.h('div', { 'data-categories-can-edit': String(props.canEdit) }) })
 const toastAdd = vi.fn()
 function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async (patch: object) => ({ ...settings(), ...patch })), identity?: object) {
   const hydrated = Vue.ref(true)
@@ -67,7 +68,7 @@ function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async 
       modules: {
         '@/modules/registry': { hasFeature },
         '@/components/pmo/projects/StageListEditor.vue': { __esModule: true, default: passthrough },
-        '@/components/pmo/projects/settings/ChangeCategoriesPanel.vue': { __esModule: true, default: passthrough },
+        '@/components/pmo/projects/settings/ChangeCategoriesPanel.vue': { __esModule: true, default: categoriesPanel },
         '@/composables/settings/useSettingsForm': { useSettingsForm },
         '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
         '@/composables/useApi': { ApiError },
@@ -102,6 +103,15 @@ describe('ProjectSettingsForm production template', () => {
     for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
     const html = await renderToString(app)
     for (const id of hidden) expect(html).not.toContain(`id="${id}"`)
+  })
+  it.each([
+    ['writable', retained, 'data-categories-can-edit="true"'],
+    ['only retained for reading', ['pmo.enabled'], 'data-categories-can-edit="false"'],
+  ])('shows the change categories while change control is %s', async (_, writable, expected) => {
+    const app = Vue.createSSRApp({ render: () => Vue.h(load(undefined, { platform: { readable_features: retained, writable_features: writable } }).component, { settings: settings(), canEdit: true }) })
+    app.config.globalProperties.$t = fakeT() as never
+    for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
+    expect(await renderToString(app)).toContain(expected)
   })
   it('replaces the saved settings and makes create defaults ask the server again', async () => {
     const queryClient = new QueryClient()
