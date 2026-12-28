@@ -84,24 +84,28 @@ async function refreshSubscriptions() { await subscriptionQuery.refetch(); await
 </script>
 
 <template>
-  <SharedRecordPage :title="title" :back-to="backTo" :back-label="t('platformCenterCustomers.title')" :loading="customerQuery.isPending.value" :error="customerQuery.error.value" @retry="customerQuery.refetch()">
+  <SharedRecordPage :title="title" :back-to="backTo" :back-label="t('platformCenterCustomers.title')" :loading="customerQuery.isPending.value" :error="customerQuery.error.value" aside-first @retry="customerQuery.refetch()">
     <template v-if="customer" #tags><SharedStatusBadge :tone="customer.active ? 'success' : 'neutral'" :label="t(`platformCenterCustomers.${customer.active ? 'active' : 'archived'}`)" /></template>
     <template v-if="customer" #summary>
-      <div class="flex flex-wrap items-start justify-between gap-3 text-sm">
-        <div class="flex flex-wrap gap-x-6 gap-y-2"><span><span class="text-muted">{{ t('platformCenterCustomers.since') }}: </span>{{ since }}</span><span><span class="text-muted">{{ t('platformCenterCustomers.subdomain') }}: </span><bdi v-if="workspaceAddresses.length">{{ workspaceAddresses.join(' · ') }}</bdi><span v-else>{{ unknown }}</span></span></div>
-        <CustomerOwner :customer="customer" @saved="customerQuery.refetch()" />
+      <div class="space-y-(--liwan-gap-card)">
+        <div class="flex flex-wrap items-start justify-between gap-3 text-sm">
+          <div class="flex flex-wrap gap-x-6 gap-y-2"><span><span class="text-muted">{{ t('platformCenterCustomers.since') }}: </span>{{ since }}</span><span><span class="text-muted">{{ t('platformCenterCustomers.subdomain') }}: </span><bdi v-if="workspaceAddresses.length">{{ workspaceAddresses.join(' · ') }}</bdi><span v-else>{{ unknown }}</span></span></div>
+          <CustomerOwner :customer="customer" @saved="customerQuery.refetch()" />
+        </div>
+        <section v-if="metricRows.length" class="liwan-kpi-grid" :aria-label="t('states.metrics')"><SharedMetricTile v-for="metric in metricRows" :key="metric.key" density="compact" :icon="metric.icon" :label="t(`platformCenterCustomers.metrics.${metric.key}`)" :value="metric.value" value-dir="ltr" /></section>
       </div>
     </template>
-    <template v-if="customer">
-      <SharedPropertiesPanel :title="t('platformCenterCustomers.identity')">
-        <SharedPropertyRow :label="t('platformCenterCustomers.email')" :value="customer.email" />
-        <SharedPropertyRow :label="t('platformCenterCustomers.phone')"><bdi>{{ customer.phone ?? unknown }}</bdi></SharedPropertyRow>
+    <template v-if="customer" #aside>
+      <SharedPropertiesPanel :title="t('platformCenterCustomers.identity')" class="lg:[&_[data-slot=property-row]]:grid-cols-1! lg:[&_[data-slot=property-row]]:gap-1!">
+        <SharedPropertyRow :label="t('platformCenterCustomers.email')"><bdi v-if="customer.email" dir="ltr">{{ customer.email }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow :label="t('platformCenterCustomers.phone')"><bdi v-if="customer.phone" dir="ltr">{{ customer.phone }}</bdi></SharedPropertyRow>
         <SharedPropertyRow :label="t('platformCenterCustomers.legalName')" :value="customer.legal_name" />
-        <SharedPropertyRow :label="t('platformCenterCustomers.taxNumber')" :value="customer.tax_number" />
-        <SharedPropertyRow :label="t('platformCenterCustomers.registration')" :value="customer.commercial_registration" />
+        <SharedPropertyRow :label="t('platformCenterCustomers.taxNumber')"><bdi v-if="customer.tax_number" dir="ltr">{{ customer.tax_number }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow :label="t('platformCenterCustomers.registration')"><bdi v-if="customer.commercial_registration" dir="ltr">{{ customer.commercial_registration }}</bdi></SharedPropertyRow>
         <SharedPropertyRow :label="t('platformCenterCustomers.address')" :value="[customer.address.street, customer.address.street2, customer.address.city, customer.address.zip, customer.address.country?.name].filter(Boolean).join(' · ') || null" />
       </SharedPropertiesPanel>
-      <section v-if="metricRows.length" class="liwan-kpi-grid" :aria-label="t('states.metrics')"><SharedMetricTile v-for="metric in metricRows" :key="metric.key" density="compact" :icon="metric.icon" :label="t(`platformCenterCustomers.metrics.${metric.key}`)" :value="metric.value" value-dir="ltr" /></section>
+    </template>
+    <template v-if="customer">
       <SharedRecordSection v-if="subscriptionsAllowed" :title="t('platformCenterCustomers.subscriptions')">
         <SharedPageState :loading="subscriptionQuery.isPending.value" :error="subscriptionQuery.error.value" :empty="subscriptionsComplete && !subscriptions.length" :empty-text="t('platformCenterCustomers.noSubscriptions')" @retry="subscriptionQuery.refetch()">
           <div class="space-y-4">
