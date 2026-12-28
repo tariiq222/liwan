@@ -169,8 +169,8 @@ const stageName = (task: Task) => (props.variant === 'project' ? task.stage?.nam
         <StateMenu
           :key="controlKeys.key('state', row.original.id, locale)"
           :task="row.original"
-          @vue:mounted="controlKeys.mounted('state', row.original.id, $event)"
-          @vue:unmounted="controlKeys.unmounted('state', row.original.id, $event)"
+          @vue:mounted="controlKeys.mounted"
+          @vue:unmounted="controlKeys.unmounted"
         />
       </template>
       <template #deadline-cell="{ row }">
@@ -182,8 +182,8 @@ const stageName = (task: Task) => (props.variant === 'project' ? task.stage?.nam
           :key="controlKeys.key('priority', row.original.id, locale)"
           :task="row.original"
           variant="badge"
-          @vue:mounted="controlKeys.mounted('priority', row.original.id, $event)"
-          @vue:unmounted="controlKeys.unmounted('priority', row.original.id, $event)"
+          @vue:mounted="controlKeys.mounted"
+          @vue:unmounted="controlKeys.unmounted"
         />
       </template>
       <template #mobile-row="{ row: task }">
@@ -210,15 +210,15 @@ const stageName = (task: Task) => (props.variant === 'project' ? task.stage?.nam
             <StateMenu
               :key="controlKeys.key('mobile-state', task.id, locale)"
               :task="task"
-              @vue:mounted="controlKeys.mounted('mobile-state', task.id, $event)"
-              @vue:unmounted="controlKeys.unmounted('mobile-state', task.id, $event)"
+              @vue:mounted="controlKeys.mounted"
+              @vue:unmounted="controlKeys.unmounted"
             />
             <PrioritySelect
               :key="controlKeys.key('mobile-priority', task.id, locale)"
               :task="task"
               variant="badge"
-              @vue:mounted="controlKeys.mounted('mobile-priority', task.id, $event)"
-              @vue:unmounted="controlKeys.unmounted('mobile-priority', task.id, $event)"
+              @vue:mounted="controlKeys.mounted"
+              @vue:unmounted="controlKeys.unmounted"
             />
             <SharedPersonAvatar v-if="task.assignees.length" class="ms-auto" :people="task.assignees" />
           </div>
