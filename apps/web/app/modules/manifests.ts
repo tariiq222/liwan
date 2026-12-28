@@ -20,14 +20,15 @@ interface RouteIndex {
 // Route ownership changes only when a layer registers a manifest, so the index is rebuilt there and never on a
 // lookup. Access decisions are deliberately absent: callers still read live capabilities and grants.
 let routesInForce = buildRouteIndex(appManifests)
+// One array until the next registration: destination caches are keyed by its identity.
+let manifestsInForce: readonly AppManifest[] = appManifests
 let override: readonly AppManifest[] | null = null
 let overrideRoutes: RouteIndex | null = null
-let registered: readonly AppManifest[] = []
 const registrationListeners: Array<(manifest: AppManifest) => void> = []
 
 /** The discovered manifests plus the ones a layer registered, in rail order. */
 export function allManifests(): readonly AppManifest[] {
-  return registered.length ? byRail([...appManifests, ...registered]) : appManifests
+  return manifestsInForce
 }
 
 /**
@@ -36,14 +37,14 @@ export function allManifests(): readonly AppManifest[] {
  * prefix that is, contains or sits inside a claimed one, throws, so a layer can never shadow an application.
  */
 export function registerAppManifest(manifest: AppManifest): void {
-  if (registered.some(item => item.id === manifest.id)) return
   const taken = new Set(appManifests.flatMap(item => [item.id, ...item.rail.map(entry => entry.id)]))
-  const claimed = allManifests().flatMap(item => item.routePrefixes)
+  if (!taken.has(manifest.id) && manifestsInForce.some(item => item.id === manifest.id)) return
+  const claimed = manifestsInForce.flatMap(item => item.routePrefixes)
   const clash = [manifest.id, ...manifest.rail.map(entry => entry.id)].find(id => taken.has(id))
     ?? manifest.routePrefixes.find(prefix => claimed.some(other => owns(prefix, other) || owns(other, prefix)))
   if (clash) throw new Error(`registerAppManifest: ${clash} is already declared by an application`)
-  registered = [...registered, manifest]
-  routesInForce = buildRouteIndex(allManifests())
+  manifestsInForce = byRail([...manifestsInForce, manifest])
+  routesInForce = buildRouteIndex(manifestsInForce)
   for (const listener of registrationListeners) listener(manifest)
 }
 
@@ -54,7 +55,7 @@ export function onAppManifestRegistered(listener: (manifest: AppManifest) => voi
 
 /** Test seam: forget the registered manifests (and nothing else). */
 export function resetRegisteredManifestsForTests(): void {
-  registered = []
+  manifestsInForce = appManifests
   routesInForce = buildRouteIndex(appManifests)
 }
 

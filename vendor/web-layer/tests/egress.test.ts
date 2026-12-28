@@ -74,6 +74,14 @@ describe('the way out to the control plane', () => {
     expect(received).toHaveLength(1)
   })
 
+  it('answers 503 for an answer over 8 MiB, valid as it is, and still reads one of exactly that size', async () => {
+    const page = JSON.stringify(EMPTY_PAGE)
+    reply = { status: 200, body: page.padEnd(8 * 1024 * 1024) }
+    expect((await centre.get('/workspaces')).status).toBe(200)
+    reply = { status: 200, body: page.padEnd(8 * 1024 * 1024 + 1) }
+    expect((await centre.get('/workspaces')).status).toBe(503)
+  })
+
   it('declares every key the deployment sets, or Nitro would drop its value', async () => {
     const config = (await import('../nuxt.config')).default as { runtimeConfig: Record<string, unknown> }
     expect(config.runtimeConfig).toEqual({ platformCenterControlUrl: '', platformServiceIssuer: '', platformServiceKey: '', platformCenterProxyUrl: '' })

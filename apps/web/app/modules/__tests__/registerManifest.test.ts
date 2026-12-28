@@ -44,6 +44,20 @@ describe('registerAppManifest', () => {
     expect(settingsPartForPath('/settings/layered')?.manifest.id).not.toBe('layered')
   })
 
+  it('returns one array instance until the next registration, so caches keyed by it hit', () => {
+    registerAppManifest(layered)
+    const first = activeManifests()
+    expect(activeManifests()).toBe(first)
+    registerAppManifest(layered)
+    expect(allManifests()).toBe(first)
+    registerAppManifest({ ...layered, id: 'second', routePrefixes: ['/second'], rail: [] })
+    const second = activeManifests()
+    expect(second).not.toBe(first)
+    expect(activeManifests()).toBe(second)
+    resetRegisteredManifestsForTests()
+    expect(activeManifests()).toBe(appManifests)
+  })
+
   it('derives the module feature of its rail entries', () => {
     expect(MODULE_FEATURES.layered).toBeUndefined()
     registerAppManifest(layered)
