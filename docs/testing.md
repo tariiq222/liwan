@@ -225,9 +225,13 @@ remain separate from a review report.
 
 ### Change-scoped stages
 
-A pull request runs only the stages its changed files can affect. The path-to-stage map is `RULES` in `tools/ci_scope.py`: the first matching rule wins, `static`
-always runs, and **a path with no rule runs all thirteen stages** (that includes any `tools/` file not
-listed in `STATIC_ONLY_TOOLS`). Preview a selection, with the rule behind each changed path:
+A pull request runs only the stages its changed files can affect. The path-to-stage map is `RULES` in `tools/ci_scope.py`: the first matching rule wins and `static`
+always runs. **A changed path with no rule fails the `scope` job**, whose log names the path and asks for a rule in
+`RULES`, so a new top-level folder or tool gets its rule in the change that adds it (a deleted path needs its rule until
+the deletion is merged). `tools/test_ci_scope.py` checks that every tracked file has a rule, that no file relies on the
+last `deploy/*` rule (it selects every stage), and that each file named by a stage's scripts selects that stage.
+`--full` reads no diff and is not affected. A pull request is compared with the first parent of its merge commit.
+Preview a selection, with the rule behind each changed path:
 
 ```sh
 python3 -B tools/ci_scope.py --base main [--commit codex/<area>-<slug>] [--pull-request]
@@ -244,6 +248,19 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   (`feeds_image_build` in `tools/ci_scope.py`; the dev and audit locks are read by no Dockerfile). Otherwise the three
   run on the push to `main` and a full dispatch. The `ci-result` job names the deferred stages a run
   left out in its log and job summary, so a green result is not read as proof that they ran.
+- `packages/contracts/` selects `control-plane`, `e2e-mock`, `e2e-odoo` and `rtl-stories`. Its files that addon tests open
+  also select the Odoo stages for those addons alone (`ODOO_TEST_INPUTS`): `fixtures/events/` for `liwan_finance`,
+  `liwan_integrations_sa` and `liwan_subscriptions`, and the golden files of `liwan_hr`, `liwan_pmo` and `liwan_tasks`.
+- `deploy/` is mapped by the stage that reads each file. `deploy/control-plane/`, `release/`, `backup/`, `restore/`,
+  `environments/`, `stack/`, `shared/` and `catalog/` select `control-plane`. `deploy/ci/<stage>.sh` selects its own stage.
+  The Odoo pins, `deploy/classification.py`, `deploy/oca-addons.json` and `deploy/catalog/solutions/` (the newest solution
+  is the release list) select the Odoo stages with every module and `e2e-odoo`. Documents, examples and
+  operator commands select only `static` (`STATIC_ONLY_DEPLOY`).
+- `tools/` has a rule per tool: `tools/shared_saas_lifecycle/` and `tools/liwan_cli/` select `control-plane`,
+  `tools/shared_isolation_acceptance/` selects `e2e-mock`, and the tools of `STATIC_ONLY_TOOLS` select only `static`.
+  `vendor/odoo-addons/` selects the Odoo stages.
+- `control-plane` runs for the web files its tests load: `apps/web/server/`, `apps/web/nuxt.config.ts`,
+  `apps/web/package.json` and `apps/web/tsconfig.json`. Other web files do not select it.
 - `e2e-odoo` runs before merge for addon changes, for `apps/web/server/`, `apps/web/e2e/` and the web code outside the
   presentation files (composables, utils, middleware, plugins, `nuxt.config.ts`, `package.json`, and TypeScript modules
   inside the UI trees, because composables import them), and when a shared input selects it through
@@ -260,9 +277,9 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   server file.
 - The `odoo` stages reach only the affected release modules: the addons changed under `odoo-addons/<addon>/`
   plus every release addon that depends on them, directly or transitively (`depends` in each manifest). A
-  changed path outside `odoo-addons/` that feeds an Odoo stage (`.github/`, `deploy/`, `tools/catalog_check.py`,
-  `packages/contracts/`, `package.json`, an unmapped file) affects all modules. `ci_scope.py --pull-request
-  --modules` prints the list (empty means all).
+  changed path outside `odoo-addons/` that feeds an Odoo stage (`.github/`, `deploy/classification.py`,
+  `tools/catalog_check.py`, `package.json`) affects all modules, except the files of `ODOO_TEST_INPUTS` above.
+  `ci_scope.py --pull-request --modules` prints the list (empty means all).
 - `odoo` still installs the whole release but runs only the affected modules' tests, split by test weight over
   as few shards as the weight and planning units need: one shard per twelfth of the release's total test weight, up to 12,
   dividing any module heavier than the mean shard by test file
@@ -285,7 +302,7 @@ counted on their own.
 
 | Event | Stages that run | Modules, shards, groups | `contract-fixtures-record` and `contract-fixtures` | `main-alert` |
 | --- | --- | --- | --- | --- |
-| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
+| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work; a path without a rule fails `scope` | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |

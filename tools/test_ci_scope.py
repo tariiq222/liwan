@@ -9,12 +9,21 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import app_isolation
 import ci_scope
+import odoo_shards
 
 ALL = ci_scope.STAGES
 REPO = Path(ci_scope.__file__).resolve().parents[1]
 SHARED = ('static', 'control-plane', 'vendor-admin', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
-WEB = ('static', 'control-plane', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
+WEB = ('static', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
+WEB_CONFIG = ('static', 'control-plane', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
+RELEASE_INSTALL = ('static', 'odoo', 'odoo-app-standalone', 'odoo-bridge', 'upgrade', 'restore-drill', 'image', 'e2e-odoo')
+
+
+def tracked_files():
+    listing = subprocess.check_output(['git', '-C', str(REPO), 'ls-files', '-z'], text=True)
+    return sorted(filter(None, listing.split('\0')))
 
 
 class StagesForTest(unittest.TestCase):
@@ -24,10 +33,10 @@ class StagesForTest(unittest.TestCase):
 
     def test_every_rule_selects_its_stages(self):
         for path in ('.github/workflows/ci.yml', '.github/actions/setup/action.yml', 'tools/ci_scope.py',
+                     'tools/ci_stage_cache.py', 'tools/ci_static_profile.py',
                      'tools/catalog_check.py', 'tools/upgrade_baseline.py', 'tools/upgrade_log_guard.py',
-                     'deploy/ci/odoo.sh',
-                     'deploy/odoo/Dockerfile', 'odoo-addons/liwan_pmo/models/project.py',
-                     'odoo-addons/liwan_pmo/README.md', 'packages/contracts/src/task.ts', 'package.json',
+                     'odoo-addons/liwan_pmo/models/project.py',
+                     'odoo-addons/liwan_pmo/README.md', 'package.json',
                      'package-lock.json', '.npmrc', '.nvmrc', '.dockerignore'):
             self.assert_stages(path, ALL)
         self.assert_stages('tools/odoo_shards.py', ('static', *ci_scope.ODOO_STAGES))
@@ -35,8 +44,9 @@ class StagesForTest(unittest.TestCase):
             self.assert_stages(path, ('static', 'odoo'))
         self.assertEqual(len(ci_scope.ODOO_SIGNATURE_FILES), 3)
         self.assert_stages('tools/arch_policy.py', ('static',))
-        for path in ('tools/app_isolation.py', 'tools/arch_layers.json'):
-            self.assert_stages(path, ('static', 'odoo-app-standalone', 'odoo-bridge'))
+        self.assert_stages('tools/app_isolation.py', ('static', 'odoo-app-standalone', 'odoo-bridge'))
+        self.assert_stages('tools/arch_layers.json', ('static', *ci_scope.ODOO_STAGES))
+        self.assert_stages('tools/test_odoo_shards.py', ('static', 'odoo'))
         for path in ('README.md', 'apps/web/PRODUCT.md', 'docs/testing.md', 'docs/reports/x.png',
                      'e2e/tests/smoke.e2e.ts', 'e2e.config.ts', '.gitignore',
                      '.claude/settings.json', '.claude/agents/odoo-reviewer.md',
@@ -60,7 +70,7 @@ class StagesForTest(unittest.TestCase):
         for path in ('apps/web/app/components/finance/reports/reportConfig.ts', 'apps/web/app/pages/a.ts',
                      'apps/web/i18n/pluralRules.ts'):
             self.assert_stages(path, WEB)
-        self.assert_stages('apps/web/server/api/auth/login.post.ts', tuple(s for s in WEB if s != 'rtl-stories'))
+        self.assert_stages('apps/web/server/api/auth/login.post.ts', tuple(s for s in WEB_CONFIG if s != 'rtl-stories'))
         self.assert_stages('apps/vendor-admin/pages/index.vue', ('static', 'vendor-admin', 'image'))
         self.assert_stages('apps/control-plane/src/http.ts', ('static', 'control-plane'))
         self.assert_stages('apps/ai-service/src/app.py', ('static', 'ai-service', 'image'))
@@ -79,20 +89,92 @@ class StagesForTest(unittest.TestCase):
                      'tools/test_e2e_scenario_coverage.py'):
             self.assert_stages(path, ('static',))
 
-    def test_deploy_alerts_and_top_level_deploy_tests_select_static(self):
-        for path in ('deploy/alerts.py', 'deploy/test_alerts.py', 'deploy/test_ci_stages.py'):
-            self.assert_stages(path, ('static',))
-        # Only these two files are static-only; the rest of deploy/ still feeds the images and the stages.
-        for path in ('deploy/backup/cli.py', 'deploy/alerts_helper.py', 'deploy/ci/odoo.sh', 'deploy/shared/guard.mjs',
-                     'deploy/shared/guard.test.mjs', 'deploy/control-plane/test_resource_guard.py', 'deploy/environments/test_x.py'):
-            self.assert_stages(path, ALL)
+    def test_contracts_select_the_control_plane_and_the_web_stages(self):
+        for path in ('packages/contracts/src/task.ts', 'packages/contracts/package.json', 'packages/contracts/fixtures/manifest.json',
+                     'packages/contracts/fixtures/pmo/project-detail.json'):
+            self.assert_stages(path, WEB_CONFIG)
+        for path in ('packages/contracts/fixtures/events/subscription.created.json',
+                     'packages/contracts/fixtures/events/redacted/finance.invoice.paid.json',
+                     'packages/contracts/src/tasks/__tests__/personal-task.golden.json'):
+            self.assert_stages(path, ('static', 'control-plane', *ci_scope.ODOO_STAGES, 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories'))
 
-    def test_tools_that_steps_or_apps_run_select_all_thirteen(self):
-        for path in ('tools/liwan_cli/module_closure.py', 'tools/liwan_cli/managed_policy.py',
-                     'tools/shared_saas_lifecycle/run.py', 'tools/shared_saas_lifecycle/test_run.py',
-                     'tools/brand_new_tool.py', 'tools/vendor_admin_local_check.mjs'):
-            self.assert_stages(path, ALL)
-            self.assertEqual(ci_scope.matching_rule(path)[0], ci_scope.UNMAPPED)
+    def test_deploy_files_select_the_stages_that_read_them(self):
+        control_plane = ('static', 'control-plane')
+        for paths, expected in (
+            (('deploy/OPERATIONS.md', 'deploy/security/README.md', 'deploy/shared/README.md', 'deploy/release/README.md'), ('static',)),
+            # A control-plane test quotes this runbook.
+            (('deploy/control-plane/OPERATIONS.md',), control_plane),
+            (('deploy/control-plane/compose.yml', 'deploy/control-plane/liwan-effect@.service'), (*control_plane, 'image')),
+            # The release list of every install comes from the newest solution; the vendor admin tests read it too.
+            (('deploy/catalog/solutions/platform_v5.json',),
+             ('static', 'control-plane', 'vendor-admin', *RELEASE_INSTALL[1:])),
+            (('deploy/catalog/fixtures/release_features.json', 'deploy/catalog/schema/x.json'), (*control_plane, 'image')),
+            (('deploy/release/tenant_postgres.py',), ('static', 'ai-service', 'control-plane', 'restore-drill')),
+            (('deploy/release/release.py', 'deploy/backup/cli.py', 'deploy/restore/stack.py', 'deploy/alerts.py', 'deploy/s3_client.py',
+              'deploy/__init__.py'), (*control_plane, 'restore-drill')),
+            (('deploy/environments/local.env.example', 'deploy/stack/compose.yml', 'deploy/stack/render.py', 'deploy/shared/start.mjs'),
+             (*control_plane, 'image')),
+            (('deploy/shared/guard.mjs', 'deploy/shared/securityHeaders.mjs'), (*control_plane, 'image', 'e2e-mock')),
+            (('deploy/shared/backup-binding.mjs',), (*control_plane, 'restore-drill', 'image')),
+            (('deploy/odoo_sizing.py',), control_plane),
+            (('deploy/stack/odoo.conf.template',), ('static', 'control-plane', *ci_scope.ODOO_STAGES, 'image')),
+            (('deploy/ci/odoo.sh', 'deploy/ci/odoo-app-standalone.sh', 'deploy/ci/odoo-bridge.sh', 'deploy/ci/odoo_route_probe.py',
+              'deploy/ci/lib/odoo-isolation.sh', 'deploy/ci/lib/isolation-group.sh', 'deploy/shared/test_dbselect.py'),
+             ('static', *ci_scope.ODOO_STAGES)),
+            (('deploy/security/odoo_secure.py', 'deploy/security/test_odoo_secure.py'), ('static', *ci_scope.ODOO_STAGES, 'image')),
+            (('deploy/classification.py', 'deploy/oca-addons.json', 'deploy/odoo/ODOO_COMMIT',
+              'deploy/odoo/requirements-python312-linux.txt'), RELEASE_INSTALL),
+            (('deploy/odoo/Dockerfile', 'deploy/odoo/upgrade_smoke.py'), ('static', 'upgrade', 'image')),
+            (('deploy/ci/upgrade_secret_box_fixture.py',), ('static', 'upgrade')),
+            (('deploy/ai/tenant_schema.sql', 'deploy/ci/lib/ai-service-audit.sh'), ('static', 'ai-service')),
+            (('deploy/ai-egress/render.sh',), ('static', 'ai-service', 'image')),
+            (('deploy/ci/lib/tenancy-isolation.sh',), ('static', 'e2e-mock')),
+            (('deploy/proxy/Dockerfile', 'deploy/odoo-mail/relay.py', 'deploy/image_pins.py', 'deploy/production-images.json'),
+             ('static', 'image')),
+            (('deploy/ci/publish.sh', 'deploy/ci/main-alert.sh', 'deploy/ci/contract-fixtures.sh', 'deploy/ci/lib/ci_gate.py',
+              'deploy/test_alerts.py', 'deploy/test_ci_stages.py', 'deploy/host_checks.py', 'deploy/demo/seed_demo.py',
+              'deploy/loadtest/k6/x.js', 'deploy/db/init-runtime-role.sh', 'deploy/vendor-admin/env.example',
+              'deploy/control-plane-outage/compose.yml'), ('static',)),
+        ):
+            for path in paths:
+                self.assert_stages(path, expected)
+        for stage in ALL:
+            if stage not in ci_scope.ODOO_STAGES:
+                self.assert_stages(f'deploy/ci/{stage}.sh', [name for name in ALL if name in ('static', stage)])
+
+    def test_a_new_deploy_sub_folder_selects_every_stage(self):
+        self.assert_stages('deploy/new-folder/a.py', ALL)
+        self.assertEqual(ci_scope.matching_rule('deploy/new-folder/a.py')[0], 'deploy/*')
+
+    def test_tools_select_the_stages_that_run_them(self):
+        control_plane = ('static', 'control-plane')
+        for paths, expected in (
+            (('tools/oca_addons.py',), RELEASE_INSTALL),
+            # `catalog_check.py --release-modules` imports these three.
+            (('tools/liwan_cli/module_closure.py', 'tools/liwan_cli/cli.py', 'tools/liwan_cli/__init__.py'),
+             ('static', 'control-plane', *RELEASE_INSTALL[1:])),
+            (('tools/liwan_cli/managed_policy.py',), (*control_plane, 'image')),
+            (('tools/shared_saas_lifecycle/subscription_effect.py', 'tools/shared_saas_lifecycle/test_subscription_effect.py'),
+             control_plane),
+            # deploy/shared/test_dbselect.py takes its scratch PostgreSQL server from this test in the odoo stage.
+            (('tools/shared_saas_lifecycle/test_tenant_drop_effect.py',), (*control_plane, 'odoo')),
+            (('tools/shared_isolation_acceptance/isolation-matrix.test.mjs',), ('static', 'e2e-mock')),
+            (('tools/audit/audit.py', 'tools/perf/measure.py', 'tools/documents_acceptance/acceptance.py', 'tools/e2e_cron.py',
+              'tools/route_gate_policy.py', 'tools/retired_terms.txt', 'tools/npm_audit_gate.py', 'tools/contract_fixtures.py',
+              'tools/vendor_admin_local_check.mjs'), ('static',)),
+            (('vendor/odoo-addons/liwan_platform_center/models/access_service.py',), ('static', *ci_scope.ODOO_STAGES, 'image')),
+            (('vendor/web-layer/package.json',), ('static', 'image')),
+        ):
+            for path in paths:
+                self.assert_stages(path, expected)
+
+    def test_web_configuration_selects_the_stages_that_load_it(self):
+        for path in ('apps/web/nuxt.config.ts', 'apps/web/package.json', 'apps/web/tsconfig.json'):
+            self.assert_stages(path, WEB_CONFIG)
+        self.assert_stages('apps/web/vitest.config.ts', ('static',))
+        # rtl-stories also runs the Storybook specs of apps/web/e2e on the default configuration.
+        self.assert_stages('apps/web/playwright.config.ts', ('static', 'e2e-mock', 'e2e-odoo', 'rtl-stories'))
+        self.assert_stages('apps/web/playwright.rtl.config.ts', ('static', 'rtl-stories'))
 
     def test_telephony_changes_run_only_the_python_unit_tests(self):
         # apps/pbx-agent and deploy/telephony are covered by `python3 -m unittest` (the `policies` part of deploy/ci/static.sh and
@@ -114,20 +196,19 @@ class StagesForTest(unittest.TestCase):
         self.assertEqual(pbx, ('static',))
 
     def test_the_telephony_rules_do_not_widen_their_neighbours(self):
-        self.assert_stages('deploy/backup/cli.py', ALL)
         self.assert_stages('deploy/telephony_like.py', ALL)   # only the tree and the one effect file are mapped
-        self.assert_stages('tools/shared_saas_lifecycle/tenant_storage_effect.py', ALL)
+        self.assert_stages('tools/shared_saas_lifecycle/tenant_storage_effect.py', ('static', 'control-plane'))
 
     def test_root_only_patterns_do_not_match_nested_files(self):
-        self.assert_stages('apps/web/package.json', WEB)
+        self.assert_stages('apps/web/package.json', WEB_CONFIG)
         self.assert_stages('apps/web/.npmrc', WEB)
         self.assert_stages('apps/web/.gitignore', WEB)
 
-    def test_unmapped_path_runs_all_thirteen(self):
-        for path in ('plans/roadmap.txt', 'scripts/verify.py', 'packages/new-pkg/a.ts',
-                     'something-new.cfg'):
-            self.assert_stages(path, ALL)
-            self.assertEqual(ci_scope.matching_rule(path)[0], ci_scope.UNMAPPED)
+    def test_an_unmapped_path_is_refused_with_its_name(self):
+        ci_scope.require_rules(['docs/a.md', 'odoo-addons/x/a.py'])
+        with self.assertRaisesRegex(ci_scope.ScopeError, r'plans/roadmap\.txt, tools/brand_new_tool\.py.*add a rule to RULES') as caught:
+            ci_scope.require_rules(['docs/a.md', 'plans/roadmap.txt', 'tools/brand_new_tool.py'])
+        self.assertNotIn('docs/a.md', str(caught.exception))
 
     def test_mixed_paths_take_the_union_in_pipeline_order(self):
         self.assertEqual(ci_scope.stages_for(['apps/vendor-admin/a.ts', 'apps/ai-service/a.py', 'docs/a.md']),
@@ -178,7 +259,7 @@ class PullRequestTest(unittest.TestCase):
 
     def test_the_deferred_stages_never_run_on_a_pull_request(self):
         for paths in (['odoo-addons/liwan_crm/models/a.py'], ['.github/workflows/ci.yml'], ['deploy/ci/odoo.sh'],
-                      ['apps/web/app/a.vue'], ['apps/ai-service/a.py'], ['plans/unmapped.txt']):
+                      ['apps/web/app/a.vue'], ['apps/ai-service/a.py'], ['deploy/catalog/solutions/platform_v5.json']):
             with self.subTest(paths=paths):
                 stages = ci_scope.pull_request_stages(paths, self.affected(*paths))
                 self.assertFalse(set(stages) & set(self.DEFERRED))
@@ -238,7 +319,7 @@ class PullRequestTest(unittest.TestCase):
 
     def test_a_pull_request_keeps_the_other_stages_of_a_path(self):
         stages = ci_scope.pull_request_stages(['apps/web/app/a.vue'], None)
-        self.assertEqual(stages, ('static', 'control-plane', 'e2e-mock', 'e2e-odoo', 'rtl-stories'))
+        self.assertEqual(stages, ('static', 'e2e-mock', 'e2e-odoo', 'rtl-stories'))
 
     def test_a_ui_only_web_change_skips_real_odoo_and_control_plane_before_merge(self):
         for path in ('apps/web/app/pages/a.vue', 'apps/web/app/components/a/B.vue', 'apps/web/i18n/locales/ar/a.json'):
@@ -281,15 +362,43 @@ class PullRequestTest(unittest.TestCase):
         self.assertEqual(self.affected('odoo-addons/solo/a.py', 'odoo-addons/app_b/b.py'), ['a_b', 'app_b', 'solo'])
 
     def test_a_path_that_feeds_an_odoo_stage_outside_an_addon_affects_every_module(self):
-        for path in ('.github/workflows/ci.yml', 'deploy/ci/odoo.sh', 'tools/catalog_check.py', 'tools/odoo_shards.py',
-                     *ci_scope.ODOO_SIGNATURE_FILES, 'tools/app_isolation.py', 'tools/arch_layers.json', 'packages/contracts/src/a.ts', 'package.json',
-                     'odoo-addons/README.txt', 'plans/unmapped.txt'):
+        for path in ('.github/workflows/ci.yml', 'deploy/ci/odoo.sh', 'deploy/classification.py', 'deploy/catalog/solutions/platform_v5.json',
+                     'tools/catalog_check.py', 'tools/odoo_shards.py', *ci_scope.ODOO_SIGNATURE_FILES, 'tools/app_isolation.py',
+                     'tools/arch_layers.json', 'vendor/odoo-addons/liwan_platform_center/a.py', 'package.json', 'odoo-addons/README.txt'):
             with self.subTest(path=path):
                 self.assertIsNone(self.affected('odoo-addons/app_a/a.py', path))
 
     def test_a_path_no_odoo_stage_reads_does_not_widen_the_set(self):
         self.assertEqual(self.affected('odoo-addons/app_a/a.py', 'apps/web/app/a.vue', 'docs/a.md'), ['a_b', 'app_a'])
         self.assertEqual(self.affected('docs/a.md', 'apps/web/app/a.vue'), [])
+        self.assertEqual(self.affected('packages/contracts/src/a.ts', 'deploy/backup/cli.py', 'tools/liwan_cli/operator.py'), [])
+
+    def test_a_file_an_addon_test_reads_affects_that_addon_alone(self):
+        release = odoo_shards.tested_modules()
+        for path, modules in (
+            ('packages/contracts/fixtures/events/subscription.created.json', ['liwan_finance', 'liwan_integrations_sa', 'liwan_subscriptions']),
+            ('packages/contracts/fixtures/events/cases/workspace-slugs.json', ['liwan_finance', 'liwan_integrations_sa', 'liwan_subscriptions']),
+            ('packages/contracts/src/tasks/__tests__/personal-task.golden.json', ['liwan_tasks']),
+            ('packages/contracts/src/pmo/__tests__/task-summary.golden.json', ['liwan_pmo']),
+            ('packages/contracts/src/hr/__tests__/payroll-audit-actions.golden.json', ['liwan_hr']),
+            ('deploy/stack/odoo.conf.template', ['liwan_platform']),
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((REPO / path).is_file())
+                self.assertEqual(ci_scope.affected_modules([path], release), modules)
+                self.assertIn('odoo', ci_scope.pull_request_stages([path], modules))
+        both = ci_scope.affected_modules(['packages/contracts/src/tasks/__tests__/personal-task.golden.json',
+                                          'odoo-addons/liwan_healthcare/models/a.py'], release)
+        self.assertEqual(both, sorted({'liwan_tasks', *app_isolation.affected({'liwan_healthcare'}, release)}))
+
+    def test_every_addon_test_that_reads_outside_its_addon_is_listed(self):
+        # The path of the repository root from an addon's `tests/` folder, in the two spellings the tests use.
+        climb = re.compile(r"parents\[3\]|\['\.\.'\] \* 3")
+        # Not listed: the recorder of liwan_api opens its manifest only in the contract-fixtures jobs, which run on main alone.
+        listed = {'liwan_api', *(module for _pattern, modules in ci_scope.ODOO_TEST_INPUTS for module in modules)}
+        found = {path.relative_to(app_isolation.ADDONS).parts[0] for path in app_isolation.ADDONS.glob('*/tests/**/*.py')
+                 if climb.search(path.read_text(encoding='utf-8'))}
+        self.assertEqual(found, listed)
 
     def test_every_odoo_stage_runs_when_every_module_is_affected(self):
         stages = ci_scope.pull_request_stages(['.github/workflows/ci.yml'], None)
@@ -339,6 +448,185 @@ class PullRequestTest(unittest.TestCase):
         self.assertIn('odoo', stages)
         self.assertNotIn('odoo-app-standalone', stages)
         self.assertNotIn('odoo-bridge', stages)
+
+
+class ReplayTest(unittest.TestCase):
+    """What merged pull requests select, from their real file lists: the addons they changed and the stages that remain.
+
+    The isolation stages are left out: they follow the applications and bridges among the modules, which change with the tree.
+    """
+    PULL_REQUESTS = {
+        1489: ([], ('static', 'control-plane', 'e2e-mock', 'e2e-odoo', 'rtl-stories'), (
+            'apps/web/nuxt.config.ts',
+            'apps/web/tests/resource-demand.test.ts',
+        )),
+        1505: (['liwan_healthcare'], ('static', 'control-plane', 'odoo', 'upgrade', 'e2e-mock', 'e2e-odoo', 'rtl-stories'), (
+            'docs/agents/repository-layout.md',
+            'docs/api/openapi.json',
+            'docs/api/route-capabilities.json',
+            'odoo-addons/liwan_healthcare/__init__.py',
+            'odoo-addons/liwan_healthcare/__manifest__.py',
+            'odoo-addons/liwan_healthcare/controllers/__init__.py',
+            'odoo-addons/liwan_healthcare/controllers/branch_strictness.py',
+            'odoo-addons/liwan_healthcare/controllers/settings.py',
+            'odoo-addons/liwan_healthcare/data/healthcare_settings.xml',
+            'odoo-addons/liwan_healthcare/migrations/19.0.1.1.0/README.md',
+            'odoo-addons/liwan_healthcare/models/__init__.py',
+            'odoo-addons/liwan_healthcare/models/healthcare_settings.py',
+            'odoo-addons/liwan_healthcare/models/tenant_export.py',
+            'odoo-addons/liwan_healthcare/security/healthcare_rules.xml',
+            'odoo-addons/liwan_healthcare/security/ir.model.access.csv',
+            'odoo-addons/liwan_healthcare/serializers/__init__.py',
+            'odoo-addons/liwan_healthcare/serializers/settings.py',
+            'odoo-addons/liwan_healthcare/tests/test_branch_strictness_routes.py',
+            'odoo-addons/liwan_healthcare/tests/test_healthcare_settings.py',
+            'odoo-addons/liwan_healthcare/tests/test_tenant_export.py',
+            'packages/contracts/src/healthcare/__tests__/settings.test.ts',
+            'packages/contracts/src/healthcare/index.ts',
+            'packages/contracts/src/healthcare/settings.ts',
+            'packages/contracts/src/index.ts',
+        )),
+        1511: ([], ('static', 'control-plane'), (
+            'apps/control-plane/src/__tests__/admin-cli-manual-reconfigure.live.test.ts',
+            'apps/control-plane/src/__tests__/entitlement-manual.live.test.ts',
+            'apps/control-plane/src/admin-cli/entitlement-reconfigure-retry.ts',
+            'apps/control-plane/src/admin-cli/index.ts',
+            'apps/control-plane/src/admin.ts',
+            'apps/control-plane/src/entitlements/manual-sink.ts',
+            'apps/control-plane/src/entitlements/manual.ts',
+            'apps/control-plane/src/shared/job-store.ts',
+            'apps/control-plane/src/shared/manual-reconfigure-retry.ts',
+            'apps/control-plane/src/shared/subscription-reconfigure.ts',
+            'deploy/control-plane/OPERATIONS.md',
+        )),
+        1512: (['liwan_api', 'liwan_customers', 'liwan_document_service', 'liwan_documents', 'liwan_notify', 'liwan_platform'], ('static', 'control-plane', 'odoo', 'upgrade', 'e2e-odoo'), (
+            'deploy/odoo_sizing.py',
+            'deploy/stack/golden/deltas.json',
+            'deploy/test_odoo_sizing.py',
+            'docs/agents/odoo-rules.md',
+            'docs/operations/odoo-sizing.md',
+            'docs/superpowers/specs/2026-11-08-tenant-object-storage-design.md',
+            'odoo-addons/liwan_api/controllers/storage.py',
+            'odoo-addons/liwan_api/models/tenant_export.py',
+            'odoo-addons/liwan_api/tests/test_tenant_export.py',
+            'odoo-addons/liwan_customers/tests/test_customers_privacy.py',
+            'odoo-addons/liwan_document_service/models/document.py',
+            'odoo-addons/liwan_document_service/models/document_file.py',
+            'odoo-addons/liwan_documents/tests/test_file_concurrency.py',
+            'odoo-addons/liwan_notify/tests/test_storage_limit_notification.py',
+            'odoo-addons/liwan_platform/__manifest__.py',
+            'odoo-addons/liwan_platform/migrations/19.0.1.18.0/post-storage_ledger.py',
+            'odoo-addons/liwan_platform/models/__init__.py',
+            'odoo-addons/liwan_platform/models/entitlement_service.py',
+            'odoo-addons/liwan_platform/models/entitlement_service_seats.py',
+            'odoo-addons/liwan_platform/models/entitlement_service_storage.py',
+            'odoo-addons/liwan_platform/models/ir_attachment.py',
+            'odoo-addons/liwan_platform/models/storage_ledger.py',
+            'odoo-addons/liwan_platform/models/tenant_profile.py',
+            'odoo-addons/liwan_platform/security/ir.model.access.csv',
+            'odoo-addons/liwan_platform/tests/test_quotas.py',
+            'odoo-addons/liwan_platform/tests/test_storage_counter.py',
+            'odoo-addons/liwan_platform/tests/test_storage_lock_contention.py',
+            'odoo-addons/liwan_platform/tests/test_trial_storage.py',
+            'tools/arch_baseline.json',
+            'tools/arch_documented_sudo.json',
+        )),
+        1488: ([], ('static', 'control-plane'), (
+            'apps/control-plane/src/billing-source/__tests__/catalog-fixture.ts',
+            'apps/control-plane/src/billing-source/__tests__/example-mapping.test.ts',
+            'apps/control-plane/src/billing-source/__tests__/release-compiler.test.ts',
+            'deploy/control-plane/billing-source-mapping.example.json',
+        )),
+        1495: ([], ('static', 'control-plane'), (
+            'deploy/OPERATIONS.md',
+            'deploy/backup/schedule.py',
+            'deploy/test_backup_schedule_readiness.py',
+        )),
+        1499: ([], ('static', 'control-plane'), (
+            'apps/control-plane/src/__tests__/shared-restore-waiting.test.ts',
+            'apps/control-plane/src/billing-source/README.md',
+            'apps/control-plane/src/billing-source/__tests__/source-seam.live.test.ts',
+            'apps/control-plane/src/billing-source/release-sink.ts',
+            'apps/control-plane/src/entitlements/authority.ts',
+            'apps/control-plane/src/entitlements/manual-sink.ts',
+            'apps/control-plane/src/shared/job-quarantine.test.ts',
+            'apps/control-plane/src/shared/job-quarantine.ts',
+            'apps/control-plane/src/shared/job-worker.ts',
+            'apps/control-plane/src/shared/shared-backup.ts',
+            'apps/control-plane/src/shared/subscription-reconcile.ts',
+            'tools/shared_saas_lifecycle/subscription_effect.py',
+            'tools/shared_saas_lifecycle/test_subscription_effect.py',
+        )),
+    }
+
+    def test_each_pull_request_selects_what_reads_its_files(self):
+        release = odoo_shards.tested_modules()
+        for number, (addons, stages, paths) in self.PULL_REQUESTS.items():
+            with self.subTest(pull_request=number):
+                modules = ci_scope.affected_modules(list(paths), release)
+                self.assertEqual(modules, app_isolation.affected(set(addons), release))
+                selected = ci_scope.pull_request_stages(list(paths), modules)
+                self.assertEqual(tuple(stage for stage in selected if stage not in ci_scope.ISOLATION_STAGES), stages)
+
+
+class TreeTest(unittest.TestCase):
+    """Every tracked file has a rule of its own, so a pull request never selects a stage by accident."""
+
+    def test_every_tracked_file_matches_a_rule(self):
+        unmapped = [path for path in tracked_files() if ci_scope.matching_rule(path)[0] == ci_scope.UNMAPPED]
+        self.assertEqual(unmapped, [], 'add a rule to RULES in tools/ci_scope.py')
+
+    def test_no_tracked_file_reaches_the_deploy_catch_all(self):
+        reached = [path for path in tracked_files() if ci_scope.matching_rule(path)[0] == 'deploy/*']
+        self.assertEqual(reached, [], 'add a rule for the new deploy/ folder before the catch-all in tools/ci_scope.py')
+
+
+class ScriptChainTest(unittest.TestCase):
+    """A repository file that a stage's scripts name must select that stage."""
+    LITERAL = re.compile(r'(?:deploy|tools|packages)/[\w./*-]*\w')
+    SETUP = '.github/actions/setup/action.yml'
+
+    @staticmethod
+    def code(text):
+        """The text without its comments, which name files a script does not open."""
+        return re.sub(r'(?m)(^|\s)#.*$', '', text)
+
+    def job(self, stage):
+        workflow = (REPO / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        return self.code(re.search(rf'(?ms)^  {stage}:\n(.*?)(?=^  \S|\Z)', workflow).group(1))
+
+    def literals(self, stage):
+        """The files named by the stage's job, by the scripts it runs and, for a job that builds Odoo, by the setup action."""
+        job = self.job(stage)
+        texts = [job]
+        if "odoo: 'true'" in job:
+            texts.append(self.code((REPO / self.SETUP).read_text(encoding='utf-8')))
+        found = set()
+        while texts:
+            named = set(self.LITERAL.findall(texts.pop())) - found
+            found |= named
+            texts += [self.code((REPO / name).read_text(encoding='utf-8')) for name in named
+                      if name.endswith('.sh') and (REPO / name).is_file()]
+        return found
+
+    def test_the_chain_follows_the_scripts_and_the_setup_action(self):
+        self.assertLessEqual({'deploy/ci/control-plane.sh', 'deploy/control-plane/ci-test.sh', 'deploy/control-plane/vitest_skip_gate.py',
+                              'packages/commercial-contracts'}, self.literals('control-plane'))
+        self.assertLessEqual({'deploy/ci/lib/isolation-group.sh', 'deploy/ci/lib/odoo-isolation.sh', 'deploy/odoo/ODOO_COMMIT',
+                              'tools/app_isolation.py'}, self.literals('odoo-bridge'))
+        self.assertIn('deploy/ci/lib/tenancy-isolation.sh', self.literals('e2e-mock'))
+        self.assertNotIn('deploy/odoo/ODOO_COMMIT', self.literals('e2e-mock'))
+
+    def test_every_file_a_stage_names_selects_the_stage(self):
+        tracked = [path for path in tracked_files() if not path.endswith('.md')]
+        for stage in ALL:
+            if stage == 'static':
+                continue
+            for literal in sorted(self.literals(stage)):
+                for path in tracked:
+                    if path == literal or path.startswith(literal + '/'):
+                        with self.subTest(stage=stage, path=path):
+                            self.assertIn(stage, ci_scope.stages_for([path]))
 
 
 class ChangedPathsTest(unittest.TestCase):
@@ -458,6 +746,19 @@ class ChangedPathsTest(unittest.TestCase):
         head = self.commit()
         self.assertEqual(json.loads(self.run_main('--base', self.base, '--commit', head, '--stages')), list(ALL))
 
+    def test_a_changed_path_without_a_rule_fails_and_full_does_not(self):
+        self.write('docs/keep.md', 'changed\n')
+        self.write('plans/roadmap.txt', 'x\n')
+        head = self.commit()
+        base = ('--base', self.base, '--commit', head)
+        for argv in (base, (*base, '--stages'), (*base, '--pull-request', '--stages'), (*base, '--pull-request', '--modules')):
+            with self.subTest(argv=argv):
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error):
+                    self.assertEqual(self.run_main(*argv, exit_code=1), '')
+                self.assertRegex(error.getvalue(), r'^ci_scope: .*plans/roadmap\.txt.*add a rule to RULES')
+        self.assertEqual(json.loads(self.run_main('--full', '--stages')), list(ALL))
+
     def test_pull_request_flag_conflicts_are_refused(self):
         for argv in (['--full', '--pull-request'], ['--base', 'main', '--modules']):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -467,17 +768,16 @@ class ChangedPathsTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             ci_scope.main([])
 
-    def run_main(self, *argv):
+    def run_main(self, *argv, exit_code=0):
         out = io.StringIO()
         previous = Path.cwd()
         try:
             os.chdir(self.repo)
             with contextlib.redirect_stdout(out):
-                self.assertEqual(ci_scope.main(list(argv)), 0)
+                self.assertEqual(ci_scope.main(list(argv)), exit_code)
         finally:
             os.chdir(previous)
         return out.getvalue()
-
 
     def test_every_real_odoo_spec_is_either_run_or_named_as_excluded(self):
         """A new `E2E_REAL_ODOO` spec cannot be silently skipped.

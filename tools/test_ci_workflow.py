@@ -173,14 +173,21 @@ class ScopeBaseTest(unittest.TestCase):
             '  base="$(git rev-parse --verify \'HEAD^1\')"\n'
             'fi\n', self.script())
 
+    @staticmethod
+    def git(folder, *args):
+        identity = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+        return subprocess.check_output(['git', '-C', folder, *args], text=True,
+                                       env={'PATH': os.environ['PATH'], 'HOME': folder, **identity}).strip()
+
+    def resolved_base(self, folder, event, full, ref, bases):
+        env = {'PATH': os.environ['PATH'], 'HOME': folder, 'EVENT_NAME': event, 'FULL': full, 'GITHUB_REF': ref,
+               'GITHUB_REF_NAME': ref.split('/', 2)[2], 'PULL_REQUEST_BASE': '', 'PULL_REQUEST_HEAD': '',
+               'MERGE_GROUP_BASE': '', 'PUSH_BEFORE': '', **bases}
+        return subprocess.check_output(['bash', '-c', self.script() + 'echo "$base"'], cwd=folder, text=True, env=env).strip()
+
     def test_each_event_resolves_its_base(self):
         with tempfile.TemporaryDirectory() as folder:
-            identity = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
-            path = {'PATH': os.environ['PATH'], 'HOME': folder}
-
-            def git(*args):
-                return subprocess.check_output(['git', '-C', folder, *args], text=True, env={**path, **identity}).strip()
-
+            git = functools.partial(self.git, folder)
             git('init', '--quiet', '-b', 'main')
             tree = git('write-tree')
             root = git('commit-tree', tree, '-m', 'root')
@@ -197,17 +204,79 @@ class ScopeBaseTest(unittest.TestCase):
                 ('partial dispatch of main', dispatch, 'false', 'refs/heads/main', {}, 'origin/main'),
                 ('full dispatch of a branch', dispatch, 'true', 'refs/heads/feature', {}, 'origin/main'),
                 ('push to main', 'push', 'true', 'refs/heads/main', {'PUSH_BEFORE': root}, root),
-                ('pull request', 'pull_request', 'false', 'refs/pull/1/merge', {'PULL_REQUEST_BASE': root}, root),
+                # The event's base is main's tip from when the pull request was opened; main has moved since.
+                ('pull request', 'pull_request', 'false', 'refs/pull/1/merge',
+                 {'PULL_REQUEST_BASE': root, 'PULL_REQUEST_HEAD': branch}, previous),
                 ('merge-queue entry', 'merge_group', 'false', 'refs/heads/gh-readonly-queue/main/pr-1',
                  {'MERGE_GROUP_BASE': root}, root),
             )
             for name, event, full, ref, bases, expected in cases:
                 with self.subTest(name):
-                    env = {**path, 'EVENT_NAME': event, 'FULL': full, 'GITHUB_REF': ref,
-                           'GITHUB_REF_NAME': ref.split('/', 2)[2], 'PULL_REQUEST_BASE': '', 'MERGE_GROUP_BASE': '',
-                           'PUSH_BEFORE': '', **bases}
-                    base = subprocess.check_output(['bash', '-c', self.script() + 'echo "$base"'], cwd=folder, text=True, env=env)
-                    self.assertEqual(base.strip(), expected)
+                    self.assertEqual(self.resolved_base(folder, event, full, ref, bases), expected)
+
+    def test_a_pull_request_keeps_the_event_base_when_head_is_not_its_merge(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = functools.partial(self.git, folder)
+            git('init', '--quiet', '-b', 'main')
+            tree = git('write-tree')
+            root = git('commit-tree', tree, '-m', 'root')
+            previous = git('commit-tree', tree, '-p', root, '-m', 'previous head')
+            branch = git('commit-tree', tree, '-p', root, '-m', 'branch')
+            other = git('commit-tree', tree, '-p', root, '-m', 'other branch')
+            heads = {
+                'no parent': root,
+                'one parent': branch,
+                'second parent is not the pull request head': git('commit-tree', tree, '-p', previous, '-p', other, '-m', 'merge'),
+                'pull request head is the first parent': git('commit-tree', tree, '-p', branch, '-p', previous, '-m', 'merge'),
+                'three parents': git('commit-tree', tree, '-p', previous, '-p', branch, '-p', other, '-m', 'merge'),
+            }
+            for name, head in heads.items():
+                with self.subTest(name):
+                    git('update-ref', 'refs/heads/main', head)
+                    self.assertEqual(self.resolved_base(folder, 'pull_request', 'false', 'refs/pull/1/merge',
+                                                        {'PULL_REQUEST_BASE': root, 'PULL_REQUEST_HEAD': branch}), root)
+
+    def test_a_stale_event_base_leaves_only_the_pull_request_files_in_scope(self):
+        # The shape of run 52246555624: main gained other merges after the event's base, so a diff from that base
+        # held their files too and selected every stage.
+        changed = ['apps/web/nuxt.config.ts', 'apps/web/tests/resource-demand.test.ts']
+        with tempfile.TemporaryDirectory() as folder:
+            git = functools.partial(self.git, folder)
+
+            def commit(*paths):
+                for path in paths:
+                    file = Path(folder, path)
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(f'{path}\n', encoding='utf-8')
+                git('add', '--all')
+                git('commit', '--quiet', '-m', 'change')
+                return git('rev-parse', 'HEAD')
+
+            git('init', '--quiet', '-b', 'main')
+            stale = commit('README.md')
+            git('checkout', '--quiet', '-b', 'feature')
+            head = commit(*changed)
+            git('checkout', '--quiet', 'main')
+            current = commit('odoo-addons/liwan_core/models/a.py', 'deploy/ci/odoo.sh')
+            git('merge', '--quiet', '--no-ff', '-m', 'merge', head)
+            base = self.resolved_base(folder, 'pull_request', 'false', 'refs/pull/1/merge',
+                                      {'PULL_REQUEST_BASE': stale, 'PULL_REQUEST_HEAD': head})
+            self.assertEqual(base, current)
+            listing = subprocess.check_output([sys.executable, '-B', str(ROOT / 'tools/ci_scope.py'), '--base', base, '--pull-request'],
+                                              cwd=folder, text=True)
+            self.assertEqual(re.findall(r'(?m)^(\S+)  <-  ', listing), changed)
+
+    def test_the_event_values_reach_the_script_through_the_environment(self):
+        self.assertIn('          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}\n'
+                      '          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}\n', self.workflow)
+        self.assertNotIn('${{', self.script())
+
+    def test_the_static_profile_compares_with_the_resolved_base(self):
+        static = re.search(r'(?ms)^  static:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
+        self.assertIn('      CI_BASE_REF: ${{ needs.scope.outputs.base }}\n', static)
+        self.assertIn('tools/ci_static_profile.py --base "$CI_BASE_REF"', static)
+        # Only the scope job reads the event's base; every other job takes the one it resolved.
+        self.assertEqual(self.workflow.count('github.event.pull_request.base.sha'), 1)
 
 
 class StaticStageTest(unittest.TestCase):

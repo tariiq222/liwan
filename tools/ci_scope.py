@@ -1,4 +1,4 @@
-"""Choose the CI stages a change can affect; a path without a rule runs all thirteen.
+"""Choose the CI stages a change can affect; a changed path without a rule is an error.
 
     python3 -B tools/ci_scope.py --base <ref> [--commit <ref>] [--pull-request] [--stages | --modules]
     python3 -B tools/ci_scope.py --full [--stages]
@@ -6,14 +6,17 @@
 Prints the stages selected for the files changed between the two refs and the rule behind each
 changed path. With ``--stages`` it prints only the selected stage names as a JSON array, which
 the ``scope`` job of ``.github/workflows/ci.yml`` feeds to the stage jobs. ``--full`` selects every
-stage without reading a diff. This module is the only place the path-to-stage map lives.
+stage without reading a diff. This module is the only place the path-to-stage map lives. Every tracked
+file matches a rule of ``RULES`` (tools/test_ci_scope.py); a change to a path that matches none exits 1
+and names it, so a new folder or tool gets its rule in the change that adds it.
 
 ``--pull-request`` narrows the selection for a pull request: the ``DEFERRED_STAGES`` are left to the
 push to ``main`` and a full dispatch, except that ``image`` still runs when the change
 touches a file that decides how an image builds (``feeds_image_build``), ``upgrade`` still runs when it
 adds or edits a file under an addon ``migrations/`` directory (``feeds_upgrade``), and the Odoo stages reach only the release modules
-the change affects (the changed addons plus every addon depending on them, ``None`` meaning all of them
-when a changed path outside ``odoo-addons/`` feeds an Odoo stage). ``--modules`` prints that affected list
+the change affects (the changed addons plus every addon depending on them, and the addons whose tests read a
+changed file of ``ODOO_TEST_INPUTS``; ``None`` means all of them, when any other changed path outside
+``odoo-addons/`` feeds an Odoo stage). ``--modules`` prints that affected list
 as comma-separated names (empty means every release module).
 """
 from __future__ import annotations
@@ -31,19 +34,36 @@ import odoo_shards
 STAGES = ('static', 'ai-service', 'control-plane', 'vendor-admin', 'odoo',
           'odoo-app-standalone', 'odoo-bridge', 'upgrade',
           'restore-drill', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
-# Tools no non-static step runs and no application code executes (checked with rg across
-# `.github/`, deploy/, apps/, packages/ and odoo-addons/). Everything else under tools/,
-# including tools/liwan_cli/ and tools/shared_saas_lifecycle/ (run by the control-plane tests),
-# is unmapped on purpose, so a new tool runs all thirteen stages until it is listed here.
+# Tools no non-static step of a pull request runs and no application code executes (checked with rg across
+# `.github/`, deploy/, apps/, packages/ and odoo-addons/). The other tools have a rule of their own in RULES, and a new
+# tool is refused until it is listed here or there.
 STATIC_ONLY_TOOLS = (
     'tools/test_*', 'tools/ai_eval_catalog.py', 'tools/api_surface.py', 'tools/arch_baseline.json', 'tools/arch_documented_sudo.json',
-    'tools/arch_policy.py', 'tools/check_fast.py', 'tools/ci_not_run.json', 'tools/contracts_jsonschema.mjs',
-    'tools/docs_policy.py', 'tools/e2e_isolated.mjs', 'tools/e2e_scenario_coverage.py', 'tools/git_policy.py', 'tools/hooks.py',
-    'tools/jev_review.mjs', 'tools/migration_guard.py', 'tools/new_app.py',
-    'tools/new_app_templates/*', 'tools/no_external_refs.py', 'tools/odoo_test.py',
-    'tools/secret_guard.py', 'tools/semgrep_gate.py', 'tools/semgrep_rules.lock.json', 'tools/sudo_gate.py', 'tools/ts_loader.mjs',
-    'tools/ui_catalog.mjs', 'tools/ui_inventory.py', 'tools/ui_layer_baseline.mjs',
-    'tools/undeclared_imports.py', 'tools/ui_policy.py', 'tools/ui_templates.mjs', 'tools/worktree_lanes.py', 'tools/wt.py',
+    'tools/arch_facts.py', 'tools/arch_policy.py', 'tools/audit/*', 'tools/check_cp2_scratch.py', 'tools/check_fast.py',
+    'tools/ci_not_run.json', 'tools/contract_fixtures.py', 'tools/contracts_jsonschema.mjs', 'tools/dev_web.mjs',
+    'tools/docs_policy.py', 'tools/documents_acceptance/*', 'tools/e2e_cron.py', 'tools/e2e_isolated.mjs',
+    'tools/e2e_scenario_coverage.py', 'tools/e2e_scenario_readiness.py', 'tools/e2e_scenario_status.py', 'tools/e2e_tenant_state.py',
+    'tools/finance_close_race.py', 'tools/forbidden_terms.py', 'tools/foundation_acceptance/*', 'tools/frontend_benchmark.mjs',
+    'tools/git_policy.py', 'tools/hooks.py', 'tools/jev_review.mjs', 'tools/migration_guard.py', 'tools/new_app.py',
+    'tools/new_app_templates/*', 'tools/no_external_refs.py', 'tools/npm-audit-ignore.txt', 'tools/npm_audit_gate.py',
+    'tools/odoo_test.py', 'tools/perf/*', 'tools/project_readiness.py', 'tools/release_timings.py', 'tools/retired_terms.txt',
+    'tools/retired_terms_exceptions.txt', 'tools/route_gate_allowlist.json', 'tools/route_gate_policy.py', 'tools/saas_e12/*',
+    'tools/secret_guard.py', 'tools/semgrep_gate.py', 'tools/semgrep_rules.lock.json', 'tools/shared_acceptance_live/*',
+    'tools/sudo_gate.py', 'tools/ts_loader.mjs', 'tools/ui_catalog.mjs', 'tools/ui_inventory.py', 'tools/ui_layer_baseline.mjs',
+    'tools/undeclared_imports.py', 'tools/ui_policy.py', 'tools/ui_templates.mjs', 'tools/vendor_admin_local_check.mjs',
+    'tools/worktree_lanes.py', 'tools/wt.py',
+)
+# The same for deploy/: operator commands, examples and drills that only the deploy tests of the static job read.
+# `tools/catalog_check.py` also reads the release module lists of check_isolated.py, verification-checks.json and
+# control-plane-outage/ when a control-plane test runs it; the static job runs that same check on the same files.
+STATIC_ONLY_DEPLOY = (
+    'deploy/test_*.py', 'deploy/ci/contract-fixtures.sh', 'deploy/ci/main-alert.sh', 'deploy/ci/publish.sh', 'deploy/ci/static.sh',
+    'deploy/ci/lib/ci_gate.py', 'deploy/ci/lib/docs-static.sh', 'deploy/ci/lib/release_manifest.py',
+    'deploy/.env.example', 'deploy/branding.example.json', 'deploy/check_isolated.py', 'deploy/control-plane-outage/*', 'deploy/db/*',
+    'deploy/demo/*', 'deploy/edge_recover.py', 'deploy/host_checks.py', 'deploy/idle_stop.py', 'deploy/loadtest/*',
+    'deploy/recovery_bundle.py', 'deploy/rpo_rto_drill.py', 'deploy/seed_branding.py', 'deploy/seed_first_admin.py',
+    'deploy/seed_legacy_policy.py', 'deploy/tiktok_webhook.py', 'deploy/utf8_locale.py', 'deploy/vendor-admin/*',
+    'deploy/verification-checks.json',
 )
 # The recorded stock signatures of our private-method overrides are checked against the pinned Odoo checkout in the odoo
 # stage only (deploy/ci/odoo.sh, shard 1); the static stage skips that test. The tool, its record and its test change
@@ -54,6 +74,19 @@ ODOO_SIGNATURE_FILES = ('tools/odoo_override_signatures.py', 'tools/odoo_overrid
                         'tools/test_odoo_override_signatures.py')
 ISOLATION_STAGES = ('odoo-app-standalone', 'odoo-bridge')
 ODOO_STAGES = ('odoo', *ISOLATION_STAGES)
+# The stages that install LiwanOS on the pinned Odoo: its commit and Python packages, the pinned OCA addons, the
+# commercial classification and the release list of `tools/catalog_check.py --release-modules`.
+RELEASE_INSTALL_STAGES = (*ODOO_STAGES, 'upgrade', 'restore-drill', 'image', 'e2e-odoo')
+# Files outside `odoo-addons/` that the tests of an addon open, with those addons. Such a file affects the tests of these
+# addons alone, not of the addons that depend on them. The API recorder of `liwan_api` also opens the contract
+# fixtures, but only in the contract-fixtures jobs, which run on main and in a full dispatch.
+ODOO_TEST_INPUTS = (
+    ('packages/contracts/fixtures/events/*', ('liwan_finance', 'liwan_integrations_sa', 'liwan_subscriptions')),
+    ('packages/contracts/src/hr/__tests__/payroll-audit-actions.golden.json', ('liwan_hr',)),
+    ('packages/contracts/src/pmo/__tests__/task-summary.golden.json', ('liwan_pmo',)),
+    ('packages/contracts/src/tasks/__tests__/personal-task.golden.json', ('liwan_tasks',)),
+    ('deploy/stack/odoo.conf.template', ('liwan_platform',)),
+)
 # Slow, and about the merged result rather than one change: a pull request leaves them to the push to main.
 DEFERRED_STAGES = ('upgrade', 'restore-drill', 'image')
 # A pull request still builds and scans the images when it changes what decides how they build: a Dockerfile, a
@@ -70,6 +103,10 @@ AI_SERVICE_ADDON_INPUTS = ('odoo-addons/liwan_platform/outbound_terms.py', 'odoo
                            'odoo-addons/liwan_platform/data/sensitive_terms.json')
 # The web and vendor-admin images build from these packages, so `image` is selected with them.
 SHARED_PACKAGE_STAGES = ('control-plane', 'vendor-admin', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
+# The Nuxt application: its image, the mock build, the real-Odoo journeys and Storybook.
+WEB_STAGES = ('image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')
+# The web build and its mocks parse the contracts; the control-plane tests read the event fixtures.
+CONTRACT_STAGES = ('control-plane', *WEB_STAGES)
 # apps/web templates, styles, locale JSON and static assets: the image bundles them and the mock build and Storybook
 # render them. No control-plane test imports them. Real-Odoo journeys do render these templates; that coverage moves to
 # the push to `main` (owner decision 2026-11-21). TypeScript modules in the same trees are not here: composables and
@@ -83,7 +120,7 @@ WEB_E2E_STAGES = ('e2e-mock', 'e2e-odoo', 'rtl-stories')
 # deploy/production-images.json builds from these paths, so they never select `image` on a pull request.
 TELEPHONY_STATIC = ('apps/pbx-agent/*', 'deploy/telephony/*',
                     'tools/shared_saas_lifecycle/tenant_telephony_effect.py')
-UNMAPPED = '(no rule: all stages)'
+UNMAPPED = '(no rule)'
 
 # First match wins, so the paths that need every stage come first. `*` also crosses `/`, hence
 # `dir/*` covers a whole tree. `static` is added to every selection and is not repeated here.
@@ -91,25 +128,77 @@ RULES = (
     # CI machinery: the workflow, its composite action, and the repository-wide inputs of every stage.
     ('.github/*', STAGES),
     ('tools/ci_scope.py', STAGES),
+    ('tools/ci_stage_cache.py', STAGES),
+    ('tools/ci_static_profile.py', STAGES),
     ('tools/e2e_seed.py', ('e2e-odoo',)),
     ('tools/odoo_shards.py', ODOO_STAGES),   # splits the odoo stage into its shards and an application into its parts
-    *((path, ('odoo',)) for path in ODOO_SIGNATURE_FILES),  # before the static-only `tools/test_*`
+    # Before the static-only `tools/test_*`: the odoo stage runs these against its pinned Odoo checkout.
+    *((path, ('odoo',)) for path in ODOO_SIGNATURE_FILES),
+    ('tools/test_odoo_shards.py', ('odoo',)),
     ('tools/app_isolation.py', ISOLATION_STAGES),  # their matrices and isolation check
-    ('tools/arch_layers.json', ISOLATION_STAGES),  # its ranks name the applications and bridges of those matrices
+    # Its ranks name the applications and bridges of the isolation matrices, and odoo.sh takes the vendor root from it.
+    ('tools/arch_layers.json', ODOO_STAGES),
     ('tools/catalog_check.py', STAGES),      # odoo, upgrade, restore-drill and image read --release-modules
     ('tools/upgrade_baseline.py', STAGES),   # the upgrade step
     ('tools/upgrade_log_guard.py', STAGES),  # the upgrade step
-    ('deploy/ci/static.sh', ()),             # only the static job runs it (and the light profile below)
-    ('deploy/ci/lib/docs-static.sh', ()),
-    ('deploy/alerts.py', ()),                # the alert sender: read by deploy/test_alerts.py and OPERATIONS.md, no image, stage or app
-    ('deploy/test_*.py', ()),                # top-level deploy tests, run only by the deploy* parts of the static job
+    ('tools/oca_addons.py', RELEASE_INSTALL_STAGES),
+    # `catalog_check.py --release-modules` imports these three, so they come before the rest of the package.
+    *((f'tools/liwan_cli/{name}.py', ('control-plane', *RELEASE_INSTALL_STAGES)) for name in ('__init__', 'cli', 'module_closure')),
+    ('tools/liwan_cli/*', ('control-plane', 'image')),  # the control-plane image carries the package
     # The telephony package (apps/pbx-agent, deploy/telephony) and its tenant effect: `static` is the stage that runs
     # the Python unit tests (the `policies` part of deploy/ci/static.sh, and `npm test` in its `tests` part). Nothing here builds a telephony image,
-    # starts Odoo, builds the web app or drives a browser.
+    # starts Odoo, builds the web app or drives a browser. Before the lifecycle tools, which hold the effect.
     *((pattern, ()) for pattern in TELEPHONY_STATIC),
-    ('deploy/*', STAGES),                    # deploy/ci/*.sh, ci-test.sh, classification.py, the image Dockerfile
+    # deploy/shared/test_dbselect.py starts its scratch PostgreSQL server with the class of this test in the odoo stage.
+    ('tools/shared_saas_lifecycle/test_tenant_drop_effect.py', ('control-plane', 'odoo')),
+    ('tools/shared_saas_lifecycle/*', ('control-plane',)),
+    ('tools/shared_isolation_acceptance/*', ('e2e-mock',)),
+    # deploy/, by the stage that reads the file. The runbook a control-plane test quotes comes before the other documents,
+    # and a single file before its folder.
+    ('deploy/control-plane/OPERATIONS.md', ('control-plane',)),
+    ('deploy/*.md', ()),
+    *((pattern, ()) for pattern in STATIC_ONLY_DEPLOY),
+    ('deploy/ci/odoo*', ODOO_STAGES),
+    ('deploy/ci/lib/odoo-isolation.sh', ODOO_STAGES),
+    ('deploy/ci/lib/isolation-group.sh', ODOO_STAGES),
+    ('deploy/ci/lib/tenancy-isolation.sh', ('e2e-mock',)),
+    ('deploy/ci/lib/ai-service-audit.sh', ('ai-service',)),
+    ('deploy/ci/upgrade_*_fixture.py', ('upgrade',)),
+    *((f'deploy/ci/{stage}.sh', (stage,)) for stage in STAGES if stage != 'static' and stage not in ODOO_STAGES),
+    *((path, RELEASE_INSTALL_STAGES) for path in (
+        'deploy/classification.py', 'deploy/oca-addons.json', 'deploy/odoo/ODOO_COMMIT', 'deploy/odoo/requirements-python312-linux.txt')),
+    ('deploy/odoo/*', ('upgrade', 'image')),
+    ('deploy/security/*', (*ODOO_STAGES, 'image')),
+    # The newest solution is the release list of every install, and the vendor admin tests read its features.
+    ('deploy/catalog/solutions/*', ('control-plane', 'vendor-admin', *RELEASE_INSTALL_STAGES)),
+    ('deploy/catalog/*', ('control-plane', 'image')),
+    ('deploy/control-plane/*', ('control-plane', 'image')),
+    ('deploy/environments/*', ('control-plane', 'image')),
+    ('deploy/odoo_sizing.py', ('control-plane',)),  # imported by deploy/stack/render.py
+    ('deploy/stack/odoo.conf.template', ('control-plane', *ODOO_STAGES, 'image')),
+    ('deploy/stack/*', ('control-plane', 'image')),
+    ('deploy/shared/test_dbselect.py', ODOO_STAGES),
+    ('deploy/shared/backup-binding.mjs', ('control-plane', 'restore-drill', 'image')),
+    # The tenant isolation tests of e2e-mock put the guard in front of the built server.
+    ('deploy/shared/guard.mjs', ('control-plane', 'image', 'e2e-mock')),
+    ('deploy/shared/securityHeaders.mjs', ('control-plane', 'image', 'e2e-mock')),
+    ('deploy/shared/*', ('control-plane', 'image')),
+    # The effect gate the control-plane tests start imports these packages, and `python -m deploy.backup` is the restore drill.
+    ('deploy/release/tenant_postgres.py', ('ai-service', 'control-plane', 'restore-drill')),
+    *((pattern, ('control-plane', 'restore-drill')) for pattern in (
+        'deploy/__init__.py', 'deploy/alerts.py', 'deploy/s3_client.py', 'deploy/backup/*', 'deploy/release/*', 'deploy/restore/*')),
+    ('deploy/ai/*', ('ai-service',)),
+    ('deploy/ai-egress/*', ('ai-service', 'image')),
+    *((pattern, ('image',)) for pattern in (
+        'deploy/image_pins.py', 'deploy/production-images.json', 'deploy/odoo-mail/*', 'deploy/proxy/*')),
+    # Last of deploy/: a new sub-folder runs everything until it has a rule, and tools/test_ci_scope.py fails until then.
+    ('deploy/*', STAGES),
     ('odoo-addons/*', STAGES),               # the Odoo steps, the image and the static ruff run
-    ('packages/contracts/*', STAGES),
+    # The vendor addon's tests run in the odoo stage beside every release module; the Odoo image copies the folder.
+    ('vendor/odoo-addons/*', (*ODOO_STAGES, 'image')),
+    ('vendor/web-layer/*', ('image',)),      # the vendor stage of apps/web/Dockerfile
+    *((pattern, (*CONTRACT_STAGES, *ODOO_STAGES)) for pattern, _modules in ODOO_TEST_INPUTS if pattern.startswith('packages/')),
+    ('packages/contracts/*', CONTRACT_STAGES),
     ('package.json', STAGES),
     ('package-lock.json', STAGES),
     ('.npmrc', STAGES),
@@ -142,9 +231,14 @@ RULES = (
     ('apps/web/app/assets/*', WEB_UI_STAGES),
     ('apps/web/i18n/*.json', WEB_UI_STAGES),
     ('apps/web/public/*', WEB_UI_STAGES),
-    # Everything else (composables, middleware, plugins, shared, nuxt.config.ts, package.json): the control-plane
-    # tests import apps/web server code and nuxt.config.ts, and a composable reaches the real API.
-    ('apps/web/*', ('control-plane', 'image', 'e2e-mock', 'e2e-odoo', 'rtl-stories')),
+    # Configuration. The control-plane stage prepares the Nuxt types (deploy/control-plane/ci-test.sh) and a test reads
+    # nuxt.config.ts; rtl-stories also runs Storybook specs on the default Playwright configuration.
+    *((f'apps/web/{name}', ('control-plane', *WEB_STAGES)) for name in ('nuxt.config.ts', 'package.json', 'tsconfig.json')),
+    ('apps/web/vitest.config.ts', ()),
+    ('apps/web/playwright.config.ts', WEB_E2E_STAGES),
+    ('apps/web/playwright.rtl.config.ts', ('rtl-stories',)),
+    # Everything else (composables, middleware, plugins, shared): a composable reaches the real API.
+    ('apps/web/*', WEB_STAGES),
     # Other applications and the shared packages they build from.
     ('apps/vendor-admin/*', ('vendor-admin', 'image')),
     ('apps/control-plane/*', ('control-plane',)),
@@ -156,14 +250,24 @@ RULES = (
 
 
 class ScopeError(RuntimeError):
-    """The changed files could not be read."""
+    """The changed files could not be read, or one of them has no rule."""
 
 
 def matching_rule(path: str) -> tuple[str, tuple[str, ...]]:
+    """The first rule of a path. A path without one counts as an input of every stage for the pass cache
+    (tools/ci_stage_cache.py); a change to it is refused by ``require_rules``."""
     for pattern, stages in RULES:
         if fnmatchcase(path, pattern):
             return pattern, stages
     return UNMAPPED, STAGES
+
+
+def require_rules(paths: list[str]) -> None:
+    """Refuse a change to a path no rule covers, instead of guessing the stages it needs."""
+    unmapped = [path for path in paths if matching_rule(path)[0] == UNMAPPED]
+    if unmapped:
+        raise ScopeError(f'no rule matches {", ".join(unmapped)}; add a rule to RULES in tools/ci_scope.py '
+                         'that names the stages reading it')
 
 
 def stages_for(paths: list[str]) -> tuple[str, ...]:
@@ -172,21 +276,29 @@ def stages_for(paths: list[str]) -> tuple[str, ...]:
     return tuple(stage for stage in STAGES if stage in selected)
 
 
+def odoo_test_readers(path: str) -> tuple[str, ...]:
+    """The addons whose tests open this file from outside `odoo-addons/`."""
+    return next((modules for pattern, modules in ODOO_TEST_INPUTS if fnmatchcase(path, pattern)), ())
+
+
 def affected_modules(paths: list[str], release: list[str], addons: Path = app_isolation.ADDONS) -> list[str] | None:
     """The release modules the change can affect; None when it can affect all of them.
 
-    A path feeding an Odoo stage from outside `odoo-addons/<addon>/` (CI machinery, deploy scripts,
-    contracts, an unmapped file) may affect every module.
+    A path feeding an Odoo stage from outside `odoo-addons/<addon>/` (CI machinery, deploy scripts, the
+    release catalog) may affect every module, except a file only the tests of some addons read.
     """
-    changed = set()
+    changed, readers = set(), set()
     for path in paths:
         if not set(matching_rule(path)[1]) & set(ODOO_STAGES):
+            continue
+        if modules := odoo_test_readers(path):
+            readers.update(modules)
             continue
         parts = path.split('/')
         if parts[0] != 'odoo-addons' or len(parts) < 3:
             return None
         changed.add(parts[1])
-    return app_isolation.affected(changed, release, addons)
+    return sorted({*app_isolation.affected(changed, release, addons), *readers.intersection(release)})
 
 
 def feeds_image_build(path: str) -> bool:
@@ -276,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             # The merge brings in what commit changed since it left base, so preview from their merge base.
             paths = changed_paths(Path.cwd(), merge_base(Path.cwd(), args.base, args.commit), args.commit)
+            require_rules(paths)
         except ScopeError as error:
             print(f'ci_scope: {error}', file=sys.stderr)
             return 1
