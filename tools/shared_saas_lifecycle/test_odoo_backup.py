@@ -10,7 +10,6 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -44,7 +43,9 @@ class BackupBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             runner = object.__new__(odoo_effect.Runner)
             runner.root = Path(raw).resolve()
-            runner.request = {'attemptId':'one','fence':1,'payloadDigest':'a'*64}
+            runner.request = {'attemptId':'one','fence':1,'payloadDigest':'a'*64,'job':{'operation':'backup'}}
+            runner.database = 'liwan_scratch_' + 'a' * 32
+            runner.current_container = runner.child = None
             calls = []
             runner.assert_no_effect_containers = lambda **_: calls.append('drained')
             runner.apply = lambda: calls.append('effect')

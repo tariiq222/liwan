@@ -255,15 +255,54 @@ _FOUNDING = shape(
     {'supportAccount': shape({'name': _display_name, 'login': _team_login})},
     {'profile': shape({}, _FOUNDING_PROFILE),
      'logo': shape({'contentType': literal('image/png', 'image/jpeg'), 'dataBase64': logo_base64})})
+
+
+def founding_deadline(value):
+    pattern(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', 20)(value)
+    try:
+        datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ')
+    except ValueError:
+        raise SchemaError from None
+    return value
+
+
+FOUNDING_EXECUTION = shape({
+    'binding': shape({'subscription_id': integer(1), 'source_revision': integer(1), 'job_id': UUID,
+                      'request_id': UUID, 'control_tenant_id': UUID, 'attempt_id': UUID, 'fence': integer(1),
+                      'payload_digest': DIGEST, 'founding_digest': DIGEST, 'database': RESOURCE, 'filestore': RESOURCE, 'host': HOST}),
+    'grant': shape({'execution_id': UUID, 'generation': integer(1), 'deadline_at': nullable(founding_deadline)})})
+
+
+def require_founding_execution(request):
+    """Validate the source grant and its exact physical target, without accepting caller-derived authority."""
+    proof = request.get('foundingExecution')
+    FOUNDING_EXECUTION(proof)
+    binding, job = proof['binding'], request['job']
+    expected = {'request_id': job['requestId'], 'control_tenant_id': request['controlTenantId'],
+                'attempt_id': request['attemptId'], 'fence': request['fence'], 'payload_digest': request['payloadDigest'],
+                'founding_digest': job['foundingSha256'], 'database': job['binding']['database'],
+                'filestore': job['binding']['filestore'], 'host': request['host']}
+    if any(type(binding[key]) is not type(value) or binding[key] != value for key, value in expected.items()):
+        raise SchemaError
+    return proof
+
+
+_PROVISION_JOB = _job('provision', {'catalog': CATALOG, 'policy': POLICY}, {'foundingSha256': DIGEST})
 _PROVISION = shape(
     {'action': literal('observe', 'apply'), 'businessKey': BUSINESS_KEY, 'payloadDigest': DIGEST, 'admin': ADMIN,
      'companyName': free_text(1, 512), 'host': HOST, 'controlTenantId': UUID,
-     'job': _job('provision', {'catalog': CATALOG, 'policy': POLICY}, {'foundingSha256': DIGEST})},
-    {**ATTEMPT, 'founding': _FOUNDING})
+     'job': _PROVISION_JOB},
+    {**ATTEMPT, 'founding': _FOUNDING, 'foundingExecution': FOUNDING_EXECUTION})
+_CLOSE_FOUNDING = shape({'action': literal('close_founding'), **FIXED, **ATTEMPT, 'controlTenantId': UUID,
+                         'host': HOST, 'job': _PROVISION_JOB, 'foundingExecution': FOUNDING_EXECUTION})
 
 
 def odoo_effect(request):
     """`founding` and the job's digest of it travel together, and the team account never takes the administrator's login."""
+    if isinstance(request, dict) and request.get('action') == 'close_founding':
+        _CLOSE_FOUNDING(request)
+        require_founding_execution(request)
+        return request
     _PROVISION(request)
     if ('founding' in request) != ('foundingSha256' in request['job']):
         raise SchemaError
@@ -271,6 +310,11 @@ def odoo_effect(request):
         team_login = request['founding']['supportAccount']['login']
         if team_login.casefold() == request['admin']['login'].strip().casefold():
             raise SchemaError
+    source_apply = request['action'] == 'apply' and 'foundingSha256' in request['job']
+    if source_apply:
+        require_founding_execution(request)
+    elif 'foundingExecution' in request:
+        raise SchemaError
     return request
 
 
