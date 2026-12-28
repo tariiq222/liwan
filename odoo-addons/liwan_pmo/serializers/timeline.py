@@ -1,12 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.addons.liwan_api.serializers.common import iso, ref
+from odoo.addons.liwan_api.serializers.common import iso, readable_ref
 
 
 def dump_message(message):
-    author = message.author_id
     base = {
         'id': message.id,
-        'author': ref(author),
+        'author': readable_ref(message.author_id),
         'at': iso(message.date),
     }
     changes = message.env['liwan.tracking.history']._liwan_changes(message)

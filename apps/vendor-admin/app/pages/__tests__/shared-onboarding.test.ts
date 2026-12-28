@@ -1,12 +1,72 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import * as Vue from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sharedTenantLoginUrl, type SharedTenantProgress } from '../../composables/useSharedTenantOnboarding'
+import { mountPage } from '../../__tests__/pageHarness'
+import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
+import { cadenceKey, commercialErrorKey } from '../../utils/vendorCommercial'
+import { failureKey } from '../../composables/useStepUp'
+import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
+import { planRequestBody, planTenantCustomerBody, planTenantQuoteBody } from '../../utils/vendorTenantPlan'
+import { orderOutcomeUnknown } from '../../utils/vendorSubscriptions'
+import { publishedVersions } from '../../utils/vendorCatalogVersions'
+import { ownerOnlyAccess } from '../../utils/ownerOnly'
 
 const webRoot = resolve(import.meta.dirname, '../../..')
 const form = readFileSync(resolve(webRoot, 'app/pages/customers/new.vue'), 'utf8')
 const detail = ['app/components/vendor/WorkspacePanel.vue', 'app/composables/useWorkspaceProvisioning.ts'].map(file => readFileSync(resolve(webRoot, file), 'utf8')).join('\n')
 const ready: SharedTenantProgress = { tenant_id: 'tenant', job_id: 'job', status: 'active', host: 'tenant.liwan.test', admin_login: 'admin@example.test', stage: 'active', error_code: null }
+
+const mounted: { stop: () => void }[] = []
+afterEach(() => mounted.splice(0).forEach(page => page.stop()))
+
+const PLAN = {
+  id: 'plan-rev-1',
+  name: 'Business',
+  trial_days: 0,
+  audience: { kind: 'public' as const },
+  included_bundle_revision_ids: [],
+  included_users: 5,
+  included_storage_mb: 1024,
+  prices: [{ cadence: { count: 1, unit: 'month' as const }, amount: { amount_minor: 50000, currency: 'SAR' } }],
+}
+
+async function mountCustomerNew(over: {
+  sharedEnabled?: boolean
+  createCustomer?: () => Promise<{ id: string }>
+  changeQuote?: () => Promise<{ id: string }>
+  placeOrder?: () => Promise<unknown>
+  request?: (path: string) => Promise<unknown>
+} = {}) {
+  const shared = Vue.ref(over.sharedEnabled ?? true)
+  const createCustomer = vi.fn(over.createCustomer ?? (async () => ({ id: 'cust-1' })))
+  const changeQuote = vi.fn(over.changeQuote ?? (async () => ({ id: 'quote-1' })))
+  const placeOrder = vi.fn(over.placeOrder ?? (async () => ({ id: 'order-1' })))
+  const request = vi.fn(over.request ?? (async (path: string) => (path === 'targets' ? { items: [{ id: 'srv-1', kind: 'shared' }], total: 1 } : { id: 'ten-1' })))
+  const navigateTo = vi.fn(async () => undefined)
+  const modal = { next: vi.fn(), prev: vi.fn(), clearError: vi.fn(), jumpToStep: vi.fn(), reset: vi.fn() }
+  const page = await mountPage('customers/new.vue', {
+    safeReturnTo, cadenceKey, commercialErrorKey, failureKey, cadenceLabel, formatCommercialMoney,
+    planRequestBody, planTenantCustomerBody, planTenantQuoteBody, orderOutcomeUnknown, publishedVersions, ownerOnlyAccess,
+    useRoute: () => ({ query: {} }),
+    useVendorApi: () => ({ request }),
+    useVendorContext: () => ({ can: () => true, sharedOnboardingEnabled: shared, ready: Promise.resolve() }),
+    useVendorSubscriptions: () => ({ createCustomer, changeQuote, placeOrder }),
+    useVendorCommercial: () => ({ listPlans: async () => ({ items: [PLAN] }), releases: async () => [{ id: 'rel-1' }] }),
+    useVendorCatalogVersions: () => ({
+      load: async () => ({
+        data: Vue.ref([{ version: '1.0.0', status: 'published', solution: { tiers: [{ id: 'core', name: 'Core' }] } }]),
+        error: Vue.ref(null),
+        refresh: vi.fn(),
+      }),
+    }),
+    navigateTo,
+  })
+  page.state.modalRef.value = modal
+  mounted.push(page)
+  return { page, modal, createCustomer, changeQuote, placeOrder, request, navigateTo }
+}
 
 describe('shared tenant onboarding browser contract', () => {
   it('creates a shared tenant from a plan (customer, quote, order) and retains dedicated registration', () => {
@@ -73,5 +133,93 @@ describe('shared tenant onboarding browser contract', () => {
       expect(locale.failed).toBeTruthy()
       expect(locale.stages.pending).toBeTruthy()
     }
+  })
+
+  it('uses 2 steps (customer -> plan) in shared mode, validates each step, and submits on plan', async () => {
+    const { page, modal, createCustomer, changeQuote, placeOrder, navigateTo } = await mountCustomerNew({ sharedEnabled: true })
+    expect(page.state.steps.value.map((item: { id: string }) => item.id)).toEqual(['customer', 'plan'])
+    expect(page.state.validateStep('customer')).toBe(false)
+    expect(page.state.nameFieldError.value).toBe('vendor.errors.field.name')
+    expect(page.state.adminNameFieldError.value).toBe('vendor.errors.field.admin_name')
+    expect(page.state.adminLoginFieldError.value).toBe('vendor.errors.field.admin_login')
+
+    Object.assign(page.state.form, { name: 'Acme', admin_name: 'Noura', admin_login: 'noura@acme.test' })
+    expect(page.state.validateStep('customer')).toBe(true)
+
+    await page.state.onFormSubmit()
+    expect(modal.next).toHaveBeenCalledOnce()
+    expect(createCustomer).not.toHaveBeenCalled()
+
+    page.state.step.value = 'plan'
+    expect(page.state.validateStep('plan')).toBe(false)
+    expect(page.state.planFieldError.value).toBe('vendor.errors.field.plan_revision_id')
+
+    page.state.form.plan_revision_id = PLAN.id
+    await Vue.nextTick()
+    page.state.form.cadence = cadenceKey(PLAN.prices[0]!.cadence)
+    expect(page.state.validateStep('plan')).toBe(true)
+
+    await page.state.onFormSubmit()
+    expect(createCustomer).toHaveBeenCalledOnce()
+    expect(changeQuote).toHaveBeenCalledOnce()
+    expect(placeOrder).toHaveBeenCalledOnce()
+    expect(navigateTo).toHaveBeenCalledWith('/customers/cust-1')
+  })
+
+  it('uses 3 steps (customer -> hosting -> catalog) in legacy mode and jumps to owning step on server error', async () => {
+    const { page, modal } = await mountCustomerNew({
+      sharedEnabled: false,
+      request: async (path: string) => {
+        if (path === 'targets') return { items: [{ id: 'srv-1', kind: 'shared' }], total: 1 }
+        throw { data: { field: 'inventory_target' } }
+      },
+    })
+    expect(page.state.steps.value.map((item: { id: string }) => item.id)).toEqual(['customer', 'hosting', 'catalog'])
+    expect(page.state.validateStep('customer')).toBe(false)
+    page.state.form.name = 'Legacy Co'
+    expect(page.state.validateStep('customer')).toBe(true)
+
+    expect(page.state.validateStep('hosting')).toBe(false)
+    page.state.form.inventory_target = 'srv-1'
+    expect(page.state.validateStep('hosting')).toBe(true)
+
+    page.state.step.value = 'catalog'
+    page.state.form.catalog_version = '1.0.0'
+    await Vue.nextTick()
+    page.state.form.catalog_tier = 'core'
+    page.state.form.reason = 'Initial rollout'
+    expect(page.state.validateStep('catalog')).toBe(true)
+
+    await page.state.submit()
+    expect(modal.clearError).toHaveBeenCalledOnce()
+    expect(modal.jumpToStep).toHaveBeenCalledWith('hosting', { markAsError: true })
+    expect(page.state.step.value).toBe('hosting')
+  })
+
+  it('jumps back to customer on identity error before creation, and stays on plan once the customer exists', async () => {
+    const beforeCreate = await mountCustomerNew({
+      sharedEnabled: true,
+      createCustomer: async () => { throw { data: { field: 'admin_login' } } },
+    })
+    Object.assign(beforeCreate.page.state.form, { name: 'Acme', admin_name: 'Noura', admin_login: 'noura@acme.test', plan_revision_id: PLAN.id })
+    await Vue.nextTick()
+    beforeCreate.page.state.form.cadence = cadenceKey(PLAN.prices[0]!.cadence)
+    beforeCreate.page.state.step.value = 'plan'
+    await beforeCreate.page.state.submit()
+    expect(beforeCreate.modal.jumpToStep).toHaveBeenCalledWith('customer', { markAsError: true })
+    expect(beforeCreate.page.state.step.value).toBe('customer')
+
+    const afterCreate = await mountCustomerNew({
+      sharedEnabled: true,
+      changeQuote: async () => { throw { data: { field: 'admin_login' } } },
+    })
+    Object.assign(afterCreate.page.state.form, { name: 'Acme', admin_name: 'Noura', admin_login: 'noura@acme.test', plan_revision_id: PLAN.id })
+    await Vue.nextTick()
+    afterCreate.page.state.form.cadence = cadenceKey(PLAN.prices[0]!.cadence)
+    afterCreate.page.state.step.value = 'plan'
+    await afterCreate.page.state.submit()
+    expect(afterCreate.page.state.createdCustomer.value).toBe('cust-1')
+    expect(afterCreate.modal.jumpToStep).not.toHaveBeenCalled()
+    expect(afterCreate.page.state.step.value).toBe('plan')
   })
 })

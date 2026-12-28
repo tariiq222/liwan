@@ -86,7 +86,7 @@ export NUXT_SESSION_BUDGET_PER_MINUTE=60000
 # to `localhost`, so a socket opened at `127.0.0.1` connects as the public user, delivers no push and leaves
 # the realtime journeys to the polling fallback. Odoo answers on the loopback interface for both names.
 export NUXT_PUBLIC_WS_URL="ws://localhost:$ODOO_PORT/websocket"
-npx nuxt build
+NODE_OPTIONS=--max-old-space-size=4096 npx nuxt build
 PORT="$WEB_PORT" node .output/server/index.mjs > "$SCRATCH_ROOT/logs/nuxt.log" 2>&1 &
 WEB_PID=$!
 for _ in $(seq 1 60); do

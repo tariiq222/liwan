@@ -67,6 +67,8 @@ async function renderHrSettings(options: { visibleParts: string[]; activeTab?: s
     _defineComponent: Vue.defineComponent,
     ref: Vue.ref,
     computed: Vue.computed,
+    WorkWeekForm: stubComponent('WorkWeekForm'),
+    useHrWorkSchedule: () => query({ default_schedule: null, choices: [], other_schedule_employee_count: 0 }),
     LeaveSettingsForm: stubComponent('LeaveSettingsForm'),
     LeaveApprovalCard: stubComponent('LeaveApprovalCard'),
     ShiftSettingsForm: stubComponent('ShiftSettingsForm'),
@@ -172,16 +174,17 @@ describe('HR settings domain (Domain #8)', () => {
     expect(canEdit(await payroll([]), 'PayrollFinanceSettingsForm')).toBe(false)
   })
 
-  it('declares three calm tabs ending with settings while preserving all eight part definitions', () => {
+  it('declares three calm tabs ending with settings while preserving all nine part definitions', () => {
     const settings = hrManifest.settings!
     expect(settings.domain).toBe('hr')
     expect(settings.tint).toBe('coral')
     expect(settings.groups).toEqual([
-      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['leave', 'shifts'] },
+      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['work-week', 'leave', 'shifts'] },
       { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ])
     expect(settings.parts.map(part => [part.id, part.capability, part.to, part.feature])).toEqual([
+      ['work-week', 'hr.employees.manage', undefined, undefined],
       ['leave', 'hr.leave.config', undefined, 'hr.leave'],
       ['payroll', 'hr.payroll.read', undefined, undefined],
       ['audit', 'hr.payroll.audit.read', '/settings/apps/hr/audit', undefined],

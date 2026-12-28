@@ -272,4 +272,23 @@ describe('useActionSteps', () => {
     expect(state.activeStep.value).toBe('s2')
     expect(state.reached.value).toBe(1)
   })
+
+  it('returns declarative status="skipped" when explicitly provided while preserving default behavior when omitted', () => {
+    const steps: ActionStep[] = [
+      { id: 's1', title: 'Step 1', status: 'complete' },
+      { id: 's2', title: 'Step 2', status: 'skipped', testId: 'step-two' },
+      { id: 's3', title: 'Step 3' },
+    ]
+    const state = useActionSteps(steps, { initialStep: 's3', linear: true })
+
+    expect(state.stepStatus(steps[0]!, 0)).toBe('complete')
+    expect(state.stepStatus(steps[1]!, 1)).toBe('skipped')
+    expect(state.stepStatus(steps[2]!, 2)).toBe('current')
+
+    // Explicit skipped status still takes precedence even if step is active or marked error.
+    state.markError('s2')
+    expect(state.stepStatus(steps[1]!, 1)).toBe('skipped')
+    expect(state.goTo('s2', { force: true })).toBe(true)
+    expect(state.stepStatus(steps[1]!, 1)).toBe('skipped')
+  })
 })

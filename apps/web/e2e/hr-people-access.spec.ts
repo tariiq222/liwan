@@ -14,17 +14,17 @@ const DAY_MS = 86_400_000
 const isoDaysAgo = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString().slice(0, 10)
 
 /**
- * Records the employee's departure, which archiving requires while the tenant enables `hr.offboarding`: a fresh
+ * Records the employee's departure, which archiving requires in base HR: a fresh
  * employee is refused with 422 `departure_missing` (odoo-addons/liwan_hr/models/hr_employee.py:273-276), and
- * `departure_date` itself is not writable through PATCH /hr/employees, so the supported path is the departure register.
+ * `departure_date` itself is not writable through PATCH /hr/employees, so the supported path is the employee departure route.
  * A past date is the point: a future one is refused with `departure_future` until the day it names.
  */
 async function registerDeparture(page: Page, employeeId: number) {
   const started = await page.request.patch(`/api/v1/hr/employees/${employeeId}`, { data: { contract: { start_date: isoDaysAgo(5 * 365) } } })
   expect(started.status(), await started.text()).toBe(200)
-  const reasons = (await (await page.request.get('/api/v1/hr/offboarding/reasons')).json()).items as { id: number }[]
-  const departure = await page.request.post('/api/v1/hr/offboarding/departures', {
-    data: { employee_id: employeeId, departure_date: isoDaysAgo(365), departure_reason_id: reasons[0]!.id },
+  const reasons = (await (await page.request.get('/api/v1/hr/departure-reasons')).json()).items as { id: number }[]
+  const departure = await page.request.post(`/api/v1/hr/employees/${employeeId}/departure`, {
+    data: { departure_date: isoDaysAgo(365), departure_reason_id: reasons[0]!.id },
   })
   expect(departure.status(), await departure.text()).toBe(201)
 }

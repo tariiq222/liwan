@@ -168,7 +168,7 @@ and `contract-fixtures` (downloads the four recordings, merges and compares them
 requires successful recording and comparison, including when the comparison was skipped after a failed shard.
 
 The `static` stage is one job with six matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
-tests and the web type check), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
+tests and the web type check, for which the workflow first adds a 12 GB swapfile), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
 `deploy-restore`, `deploy-restore-upgrade` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm -w packages/contracts run build` and `npm test`).
 `deploy/ci/static.sh` lists the groups in `DEPLOY_RESTORE_TESTS` (a glob, so a new `deploy/test_workspace_restore_*.py` joins it unless its
 next letter is `u`), `DEPLOY_RESTORE_UPGRADE_TESTS` (the copy upgrade file alone) and `DEPLOY_SLOW_TESTS`; `deploy` runs every other file of

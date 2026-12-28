@@ -13,12 +13,11 @@ const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
 const forbidden = computed(() => !can('hr.offboarding.read'))
-const canManage = computed(() => can('hr.offboarding.manage'))
 // The list is this page's own screen and stays behind its create panel; the plan pages and the record
 // are full pages of their own, so the list is not drawn under them.
 const isListRoute = computed(() => {
   const path = route.path.replace(/\/+$/, '') || '/'
-  return path === '/hr/offboarding' || path === '/hr/offboarding/new'
+  return path === '/hr/offboarding'
 })
 const search = computed(() => typeof route.query.q === 'string' ? route.query.q : '')
 const cleared = computed<'true' | 'false' | undefined>(() => route.query.cleared === 'true' || route.query.cleared === 'false' ? route.query.cleared : undefined)
@@ -61,11 +60,6 @@ const clearedOptions = computed(() => [
   { value: 'true', label: t(`${NAMESPACE}.departures.clearedOnly`) },
   { value: 'false', label: t(`${NAMESPACE}.departures.unclearedOnly`) },
 ])
-const listQuery = computed(() => {
-  const { returnTo: _returnTo, ...rest } = route.query
-  return rest
-})
-const createTo = computed(() => canManage.value ? { path: '/hr/offboarding/new', query: listQuery.value } : undefined)
 const departureTo = (departure: { employee: { id: number } }) => ({ path: `/hr/offboarding/${departure.employee.id}`, query: returnToQuery(route.fullPath) })
 function syncQuery(next: { q?: string, cleared?: string, offset?: number }) {
   if (!isListRoute.value) return
@@ -90,9 +84,6 @@ function setPage(next: number) {
     v-if="isListRoute"
     data-testid="hr-offboarding-departures"
     :title="t(`${NAMESPACE}.departures.title`)"
-    :create-to="createTo"
-    :create-label="t(`${NAMESPACE}.departures.new`)"
-    create-test-id="hr-offboarding-new"
   >
     <template v-if="!forbidden" #kpis>
       <SharedKpiStrip :tiles="kpiTiles" :loading="kpiLoading" :label="t(`${NAMESPACE}.kpi.label`)" data-testid="hr-offboarding-kpi-strip" />
@@ -152,7 +143,7 @@ function setPage(next: number) {
         :empty-text="activeFilterCount > 0 ? t(`${NAMESPACE}.departures.emptyFiltered`) : t(`${NAMESPACE}.departures.empty`)"
         @retry="query.refetch"
       >
-        <template v-if="activeFilterCount > 0 || createTo" #emptyAction>
+        <template v-if="activeFilterCount > 0" #emptyAction>
           <UButton
             v-if="activeFilterCount > 0"
             type="button"
@@ -162,14 +153,6 @@ function setPage(next: number) {
             :disabled="!hydrated"
             :label="t('filterCard.clear')"
             @click="clearFilters"
-          />
-          <UButton
-            v-else-if="createTo"
-            color="primary"
-            icon="i-lucide-plus"
-            :to="createTo"
-            :disabled="!hydrated"
-            :label="t(`${NAMESPACE}.departures.new`)"
           />
         </template>
       </SharedPageState>

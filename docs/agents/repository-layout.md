@@ -154,6 +154,15 @@ Unmerged branches and local lanes are not tracked here; check live state with
   account when an employee is archived (the foundation account routes `/api/v1/admin/users` know no HR);
   the employee and department documents context of `/api/v1/document-contexts` over
   `liwan_document_service`; and leave approval on the central workflow of `liwan_approval_service`.
+  Base HR owns recording and correcting the employee's departure at
+  `/api/v1/hr/employees/<id>/departure` and the reason list at `/api/v1/hr/departure-reasons`.
+  The employee record hosts the final settlement for authorized payroll users. Offboarding
+  owns exit plans, their tasks and clearance. Neither recording the departure nor settling
+  it requires an offboarding plan.
+  Base HR also owns the company's default work week at `/api/v1/hr/work-schedule`.
+  Editing the current calendar changes that calendar for employees already using it.
+  Changing the default for new employees via `/api/v1/hr/work-schedule/default` preserves
+  existing assignments. The optional shifts module manages additional calendars and rosters.
   Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
@@ -460,7 +469,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
   - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the eleven
     `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
-    tests run on a database of their own (`deploy/ci/odoo.sh`).
+    tests run on a database of their own (`deploy/ci/odoo.sh`). It depends on `liwan_subscriptions` and overrides
+    `liwan.subscription._liwan_check_line_options`, the hook on the modules of a subscription line.
 - `deploy` holds per-customer Docker, Caddy, provisioning, and branding
   templates.
 
