@@ -122,7 +122,8 @@
         "targetHint": "How many hires this position targets.",
         "description": "Description",
         "active": "Active job position",
-        "requiredHint": "Fields marked with * are required."
+        "requiredHint": "Fields marked with * are required.",
+        "submit": "Add job"
       },
       "kpi": {
         "label": "Job position figures",
