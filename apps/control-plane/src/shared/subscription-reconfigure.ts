@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
@@ -11,7 +11,7 @@ import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { releaseSink } from '../entitlements/providers.js'
 import { completeRequiredFeatures } from '../entitlements/required-features.js'
 import { appliedRevision, customerOfTenant, markApplied, releaseOf } from '../entitlements/store.js'
-import { findBlockingJob, lockTenantJobs } from './job-store.js'
+import { findBlockingJob, lockTenantJobs, reconfigureJobIdentity } from './job-store.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
 
@@ -23,7 +23,6 @@ export interface SubscriptionAdapter {
   observeRestoreSubscription?: ObserveRunner
   observeUsage?: import('../commercial/usage-collector.js').UsageObserveRunner
 }
-function digest(job:SharedReconfigureJob) {return createHash('sha256').update(JSON.stringify(job)).digest('hex')}
 /** What an AI push that a newer revision overtook records instead of a tenant receipt. */
 type SupersededReceipt = Partial<SubscriptionReceipt> & { superseded: true; applied_revision_id: string | null }
 async function assertCurrentBinding(client:PoolClient,job:SharedReconfigureJob) {
@@ -86,7 +85,7 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     const row=found.rows[0]
     if(!row || (!recover && row.state!=='queued') || (recover && !(row.state==='needs_intervention' || (row.state==='running' && new Date(row.lease_until).getTime()<=Date.now()))))throw Error('shared_job_not_claimable')
     const queuedJob=sharedReconfigureJobSchema.parse(row.payload)
-    if(row.payload_digest!==digest(queuedJob))throw Error('shared_job_identity_corrupt')
+    if(row.payload_digest!==reconfigureJobIdentity(queuedJob).digest)throw Error('shared_job_identity_corrupt')
     const job=queuedJob
     await lockTenantJobs(client,job.controlTenantId)
     if(await findBlockingJob(client,job.controlTenantId,{id,aiPush:Boolean(job.authority.ai_push)}))throw Error('shared_reconciliation_required')

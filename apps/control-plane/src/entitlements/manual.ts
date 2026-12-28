@@ -128,7 +128,7 @@ async function prepare(client: PoolClient, input: ManualGrantInput): Promise<Pla
     if (flight) {
       const queued = await releaseOf(client, flight.releaseId)
       if (queued?.source === 'manual' && sameGrant(queued.entitlement, entitlement) && queued.authorized && flight.state !== 'needs_intervention') return { outcome: 'already_queued', digest: queued.entitlement.digest }
-      throw new Error(`a delivery to this tenant is ${flight.state}; finish or cancel it first (operation-retry, operation-cancel)`)
+      throw new Error(`a delivery to this tenant is ${flight.state}; wait for its worker; a quarantined ordinary manual grant can be retried with entitlement-reconfigure-retry`)
     }
     // Granted already only when nothing authorized waits behind it: an unapplied release left by a failed delivery is replaced by this grant.
     const unapplied = await client.query("SELECT 1 FROM entitlement_releases WHERE control_tenant_id=$1 AND source='manual' AND authorized AND applied_at IS NULL", [tenantId])

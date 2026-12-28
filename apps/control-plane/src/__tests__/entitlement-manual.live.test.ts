@@ -267,7 +267,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
   it('refuses a changed grant while the previous delivery is in flight', async () => {
     const tenant = await seedTenant(pool, 'manual')
     await grant(tenant, { apps: ['crm'] })
-    await expect(grant(tenant, { apps: ['people'] })).rejects.toThrow('a delivery to this tenant is queued; finish or cancel it first (operation-retry, operation-cancel)')
+    await expect(grant(tenant, { apps: ['people'] })).rejects.toThrow('a delivery to this tenant is queued; wait for its worker; a quarantined ordinary manual grant can be retried with entitlement-reconfigure-retry')
     expect(await releases(tenant)).toHaveLength(1)
   })
 

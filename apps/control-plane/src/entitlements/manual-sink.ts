@@ -22,7 +22,8 @@ async function applied(pool: Pool, input: { releaseId: string }): Promise<void> 
 
 /**
  * The team's own grants keep no bookkeeping of a delivery: the job row and its journal are the record, and the operator
- * retries or cancels a stuck job (`operation-retry`, `operation-cancel`). This source issues no recoverable predecessors.
+ * can requeue an ordinary quarantined manual grant with `entitlement-reconfigure-retry`, preserving its receipt identity.
+ * `operation-retry` and `operation-cancel` do not accept this receipt protocol. This source issues no recoverable predecessors.
  */
 export const manualReleaseSink: ReleaseSink = {
   async started() {},
