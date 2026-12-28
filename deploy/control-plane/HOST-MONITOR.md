@@ -3,7 +3,7 @@
 `host_monitor_grants.py` is an operator action for the existing dedicated
 `liwan_host_monitor` login on PostgreSQL 16. It supports the fixed probes in
 `deploy/alerts.py` without changing them. It never provisions a login or password,
-changes another role, changes PUBLIC, grants writes, or touches business rows.
+changes another role or PUBLIC, grants tenant-table writes, or touches business rows.
 
 The committed grants are `pg_read_all_stats`, CONNECT on `postgres` and the
 enabled, non-retired published workspace databases, USAGE on `public` and (when present) `liwan_ai`,
@@ -32,8 +32,20 @@ probe relations, missing required columns, and effective CONNECT to any
 database other than built-in template0/template1 outside `postgres` and the published registry. It preserves
 all other existing grants. A refusal requires inspecting the named condition;
 do not remove PUBLIC or another role's privileges merely to pass this helper.
-Existing TEMP through PUBLIC is preserved on maintenance and workspace databases. It permits temporary session objects; persistent writes remain denied. Any explicit TEMP grant to the monitor is refused. The helper sets only this monitor's role defaults to `default_transaction_read_only=on` and `search_path=pg_catalog,public`; read-only is defense in depth, not a replacement for ACLs (the monitor can override its session setting). PostgreSQL's
-built-in template databases are not treated as workspace databases.
+Existing TEMP through PUBLIC is preserved on maintenance and workspace databases;
+it permits temporary session objects. Any explicit TEMP grant to the monitor is
+refused. The helper sets only this monitor's role defaults to
+`default_transaction_read_only=on` and `search_path=pg_catalog,public`. The monitor
+can override that session default; tenant business-table ACLs enforce the tested
+table-read and table-write boundary.
+
+This is not a guarantee against every persistent write. PostgreSQL 16's default
+built-in large-object function privileges allow an ordinary login to create and
+read its own private persistent large objects after overriding the read-only
+default. The gate does not remove that built-in capability or audit every
+built-in privilege. It does not establish access to existing tenant business
+records. PUBLIC and unrelated roles remain unchanged. Built-in template databases
+are not treated as workspace databases.
 
 ## Staging operator procedure
 
@@ -61,7 +73,8 @@ built-in template databases are not treated as workspace databases.
    only after fixing its actual cause. Successful repetition is idempotent.
 6. Compare ACL evidence, then run the installed host-checks unit once with its
    existing monitor pgpass/environment. Confirm every registered workspace probe
-   succeeds, denied unrelated data/columns/writes remain denied, and no unknown
+   succeeds, unrelated tenant business-table/column reads and tenant table writes
+   remain denied, and no unknown
    database gained CONNECT. Observe the timer's following run before unfreezing.
    Report staging evidence separately from local test success. Production is
    outside this action's authorization.
