@@ -26,6 +26,8 @@ class QueueSettingsController(http.Controller):
     @requires_feature('queue.enabled', operation='read')
     @requires_capability(SETTINGS_MANAGE)
     def get_settings(self, **_):
+        # The capability must be held in the working company, whose row is read, not only in a branch of it.
+        request.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
         return dump_settings(request.env.company, request.env.user)
 
     @http.route('/api/v1/queue/settings', type='json2', auth='user', methods=['PATCH'])
@@ -33,6 +35,7 @@ class QueueSettingsController(http.Controller):
     @requires_feature('queue.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def patch_settings(self, **payload):
+        request.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
         model = request.env['liwan.queue.settings']
         parsed = parse_settings(payload, model)
         revision = parsed['revision']

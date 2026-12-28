@@ -134,6 +134,16 @@ class TestQueueConfigRoutes(LiwanQueueCase):
             self.assertEqual(self._call('PATCH', path, {field: value}, status=422)['field'], field)
             self.assertEqual(self._call('POST', resource, {**CREATE[resource], field: value}, status=422)['field'], field)
 
+    def test_a_nul_byte_in_a_text_is_422_on_the_field(self):
+        self._sign_in(self.manager)
+        refused = self._call('POST', 'queues', {**CREATE['queues'], 'name_ar': 'a\x00b'}, status=422)
+        self.assertEqual(refused['field'], 'name_ar')
+
+    def test_a_lone_surrogate_in_a_text_is_422_on_the_field(self):
+        self._sign_in(self.manager)
+        refused = self._call('PATCH', f'points/{self.point_1.id}', {'label': 'a\ud800'}, status=422)
+        self.assertEqual(refused['field'], 'label')
+
     def test_a_missing_required_field_is_422_on_it(self):
         self._sign_in(self.manager)
         for resource, values in CREATE.items():

@@ -51,6 +51,7 @@ SETTINGS_STEPS = (
         signature_methods='draw',
     )),
     ('liwan_purchase', '/api/v1/purchase/settings', revised(receipt_mode='manual')),
+    ('liwan_queue', '/api/v1/queue/settings', revised(recall_limit=4)),
     ('liwan_inventory', '/api/v1/inventory/settings', revised(negative_stock='allow')),
     ('liwan_inbox', '/api/v1/settings/inbox', lambda state: {'auto_close_hours': 24, 'retention_months': 36}),
     ('liwan_meetings', '/api/v1/meetings/settings', wrapped(reminder_hours=48, reference_prefix='MOM')),

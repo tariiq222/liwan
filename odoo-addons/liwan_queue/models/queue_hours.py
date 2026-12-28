@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 
+# Inclusive (min, max) of each column of an interval; the database CHECKs read it.
+HOURS_RANGES = {'weekday': (0, 6), 'from_minute': (0, 1439), 'to_minute': (1, 1440)}
+
 
 class LiwanQueueHours(models.Model):
     """A weekly issuing interval of a branch, or of one service of it; a night interval is two rows.
@@ -22,9 +25,11 @@ class LiwanQueueHours(models.Model):
     from_minute = fields.Integer(required=True)
     to_minute = fields.Integer(required=True)
 
-    _weekday_range = models.Constraint('CHECK(weekday BETWEEN 0 AND 6)', 'the weekday is 0 to 6')
+    _weekday_range = models.Constraint('CHECK(weekday BETWEEN %d AND %d)' % HOURS_RANGES['weekday'], 'the weekday is 0 to 6')
     _minute_range = models.Constraint(
-        'CHECK(from_minute BETWEEN 0 AND 1439 AND to_minute BETWEEN 1 AND 1440)', 'the minutes are within one day',
+        'CHECK(from_minute BETWEEN %d AND %d AND to_minute BETWEEN %d AND %d)'
+        % (*HOURS_RANGES['from_minute'], *HOURS_RANGES['to_minute']),
+        'the minutes are within one day',
     )
     _ends_after_start = models.Constraint('CHECK(to_minute > from_minute)', 'the interval must end after it starts')
 

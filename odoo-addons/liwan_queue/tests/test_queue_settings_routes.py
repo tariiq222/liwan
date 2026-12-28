@@ -1,10 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import timedelta
 
-from odoo.tests import tagged
+from odoo.fields import Command
+from odoo.tests import new_test_user, tagged
 
 from .common import LiwanQueueCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_queue.models.access_service import SETTINGS_MANAGE
 
 PATH = '/api/v1/queue/settings'
 KEYS = {
@@ -79,6 +81,22 @@ class TestQueueSettingsRoutes(LiwanQueueCase):
 
     def test_outsider_is_refused(self):
         self._sign_in(self.outsider)
+        self._call('GET', status=403)
+        self._call('PATCH', {'revision': 0}, status=403)
+
+    def test_a_grant_in_a_branch_does_not_open_the_settings_of_the_parent(self):
+        company = self.env.company
+        branch = self.env['res.company'].create({'name': 'Queue child branch', 'parent_id': company.id})
+        user = new_test_user(
+            self.env, login='queue_branch_manager', password='queue_branch_manager_pass_123',
+            groups='liwan_core.group_employee', company_id=company.id,
+            company_ids=[Command.set((company | branch).ids)],
+        )
+        self.env['liwan.access.assignment'].create({
+            'user_id': user.id, 'role_id': self.env.ref('liwan_queue.role_queue_manager').id, 'company_id': branch.id,
+        })
+        self.assertTrue(self.env['liwan.access.service']._liwan_has_capability(user, SETTINGS_MANAGE, company=branch))
+        self._sign_in(user)
         self._call('GET', status=403)
         self._call('PATCH', {'revision': 0}, status=403)
 

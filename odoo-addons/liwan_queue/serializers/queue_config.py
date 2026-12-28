@@ -3,6 +3,8 @@ import re
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
 from odoo.addons.liwan_api.serializers.common import iso, ref
+from odoo.addons.liwan_queue.models.queue_hours import HOURS_RANGES
+from odoo.addons.liwan_queue.models.queue_queue import PREFIX_PATTERN
 from odoo.addons.liwan_queue.models.queue_settings import INTEGER_RANGES
 from odoo.addons.liwan_queue.serializers.payload import (
     parse_choice,
@@ -14,9 +16,7 @@ from odoo.addons.liwan_queue.serializers.payload import (
     require_fields,
 )
 
-PREFIX_PATTERN = r'[A-Z]{1,3}'
 SEQUENCE_RANGE = (-2147483648, 2147483647)
-HOURS_RANGES = {'weekday': (0, 6), 'from_minute': (0, 1439), 'to_minute': (1, 1440)}
 
 SERVICE_REQUIRED = ('name_ar', 'name_en', 'public_label', 'prefix')
 SERVICE_OPTIONAL_TEXTS = ('point_word_custom_ar', 'point_word_custom_en')

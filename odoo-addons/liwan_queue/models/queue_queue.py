@@ -3,6 +3,8 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from .queue_settings import POINT_WORD_CHOICES, POINT_WORDS, _range_check
+from .queue_transitions import OPEN_STATES
+from odoo.addons.liwan_api.controllers.common import ApiError
 
 CALL_ORDERS = (
     ('promised_time', 'Promised time'),
@@ -11,6 +13,8 @@ CALL_ORDERS = (
     ('ratio', 'Ratio'),
     ('separate', 'Separate lists'),
 )
+# The database CHECK reads it.
+PREFIX_PATTERN = r'[A-Z]{1,3}'
 
 
 class LiwanQueueQueue(models.Model):
@@ -44,7 +48,7 @@ class LiwanQueueQueue(models.Model):
     long_wait_minutes = fields.Integer(required=True, default=0)
 
     _prefix_unique = models.Constraint('UNIQUE(company_id, prefix)', 'a prefix belongs to one service of a branch')
-    _prefix_format = models.Constraint("CHECK(prefix ~ '^[A-Z]{1,3}$')", 'the prefix is 1 to 3 of A-Z')
+    _prefix_format = models.Constraint("CHECK(prefix ~ '^%s$')" % PREFIX_PATTERN, 'the prefix is 1 to 3 of A-Z')
     _booked_ratio_range = _range_check('booked_ratio')
     _window_before_range = _range_check('window_before_minutes')
     _window_after_range = _range_check('window_after_minutes')
@@ -55,6 +59,34 @@ class LiwanQueueQueue(models.Model):
         for queue in self:
             if queue.point_word == 'custom' and not (queue.point_word_custom_ar and queue.point_word_custom_en):
                 raise ValidationError(self.env._('A custom point word needs both Arabic and English.'))
+
+    def _liwan_update(self, values):
+        """Write VALUES of a settings change, unless it would break a ticket of this service (409)."""
+        self.ensure_one()
+        archives = self.active and values.get('active') is False
+        renames = values.get('prefix', self.prefix) != self.prefix
+        if archives or renames:
+            self._liwan_check_tickets(archives, renames)
+        self.write(values)
+
+    def _liwan_check_tickets(self, archives, renames):
+        """Refuse to archive a service with an open step, and to change the prefix of a service with a ticket today.
+
+        A closed ticket counts for the prefix: the service that takes the old one would issue the same numbers again.
+        """
+        today = self.env['liwan.queue.settings']._liwan_today(self.company_id)
+        # Before the searches: they cannot see a ticket that a concurrent transaction is issuing.
+        self.env['liwan.queue.counter']._liwan_hold(self, today)
+        if archives and self.env['liwan.queue.ticket.step'].search_count(
+            [('queue_id', '=', self.id), ('state', 'in', OPEN_STATES)], limit=1,
+        ):
+            raise ApiError(409, 'conflict', self.env._('This service still has open tickets.'))
+        if renames and self.env['liwan.queue.ticket'].search_count(
+            [('company_id', '=', self.company_id.id), ('day', '=', today), ('step_ids.queue_id', '=', self.id)], limit=1,
+        ):
+            raise ApiError(
+                409, 'conflict', self.env._('This service has tickets today, so its prefix cannot change today.'), field='prefix',
+            )
 
     def _liwan_point_word(self):
         """``(ar, en)`` of what a point of this service is called: its own word, else the branch default."""

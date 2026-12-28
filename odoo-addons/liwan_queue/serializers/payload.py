@@ -23,6 +23,9 @@ def parse_text(value, field, *, required=True):
         return False
     if not isinstance(value, str):
         raise ApiError(422, 'invalid', 'must be text', field=field)
+    # PostgreSQL stores neither a NUL nor a lone surrogate, and JSON carries both.
+    if '\x00' in value or any('\ud800' <= char <= '\udfff' for char in value):
+        raise ApiError(422, 'invalid', 'must not contain a character that cannot be stored', field=field)
     value = value.strip()
     if required and not value:
         raise ApiError(422, 'invalid', 'must not be empty', field=field)
