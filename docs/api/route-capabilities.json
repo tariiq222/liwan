@@ -3668,6 +3668,30 @@
       "handler": "get_records_strictness",
       "no_capability_reason": null
     },
+    "GET /api/v1/healthcare/settings": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.patients.read",
+        "healthcare.patients.manage",
+        "healthcare.encounters.manage",
+        "healthcare.records.read",
+        "healthcare.records.write",
+        "healthcare.records.confidential",
+        "healthcare.records.break_glass",
+        "healthcare.records.export",
+        "healthcare.prescriptions.sign",
+        "healthcare.audit.read",
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "get_settings",
+      "no_capability_reason": null
+    },
     "GET /api/v1/helpdesk/intakes": {
       "addon": "liwan_helpdesk",
       "auth": "user",
@@ -10042,6 +10066,20 @@
         "healthcare.enabled"
       ],
       "handler": "patch_records_strictness",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/healthcare/settings": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "patch_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/helpdesk/intakes/{intake_id}": {
