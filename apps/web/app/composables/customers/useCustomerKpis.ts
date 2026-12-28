@@ -12,7 +12,7 @@ import { customerApiQuery, type CustomerListState } from './customerListParams'
  * only the opposite bucket with `limit: 1` under the `customers` list key root while KPIs are visible.
  */
 export function useCustomerKpis(
-  state: MaybeRefOrGetter<Pick<CustomerListState, 'q' | 'archived'>>,
+  state: MaybeRefOrGetter<Pick<CustomerListState, 'q' | 'archived' | 'owner'>>,
   listTotal: MaybeRefOrGetter<number | undefined>,
   enabled: MaybeRefOrGetter<boolean> = true,
 ) {
@@ -22,12 +22,12 @@ export function useCustomerKpis(
 
   const oppositeArchived = computed(() => !toValue(state).archived)
   const oppositeQuery = useQuery({
-    queryKey: computed(() => customerKeys.list({ kpi: true, q: toValue(state).q, archived: oppositeArchived.value })),
+    queryKey: computed(() => customerKeys.list({ kpi: true, q: toValue(state).q, owner: toValue(state).owner, archived: oppositeArchived.value })),
     enabled: computed(() => toValue(enabled) && can('customers.read')),
     queryFn: ({ signal }) => {
       const current = toValue(state)
       return $api('/api/v1/customers', {
-        query: { ...customerApiQuery({ q: current.q, archived: !current.archived }), limit: 1, offset: 0 },
+        query: { ...customerApiQuery({ ...current, archived: !current.archived }), limit: 1, offset: 0 },
         signal,
         schema: CustomerListSchema,
       })
@@ -38,7 +38,7 @@ export function useCustomerKpis(
     const current = toValue(state)
     const active = current.archived ? oppositeQuery.data.value?.total : toValue(listTotal)
     const archived = current.archived ? toValue(listTotal) : oppositeQuery.data.value?.total
-    return customerKpiTiles({ active, archived }, { q: current.q }, t)
+    return customerKpiTiles({ active, archived }, { q: current.q, owner: current.owner }, t)
   })
 
   const loading = computed(() => toValue(listTotal) === undefined || oppositeQuery.isLoading.value)
