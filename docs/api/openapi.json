@@ -14535,6 +14535,9 @@
               "can_quote": {
                 "type": "boolean"
               },
+              "company_name": {
+                "type": "string"
+              },
               "contact_name": {
                 "type": "string"
               },
@@ -14887,6 +14890,27 @@
                 ],
                 "type": "string"
               },
+              "tags": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "user": {
                 "anyOf": [
                   {
@@ -14930,6 +14954,8 @@
             "required": [
               "id",
               "contact_name",
+              "company_name",
+              "tags",
               "phone",
               "email",
               "notes",
@@ -17438,6 +17464,9 @@
                 "can_quote": {
                   "type": "boolean"
                 },
+                "company_name": {
+                  "type": "string"
+                },
                 "contact_name": {
                   "type": "string"
                 },
@@ -17790,6 +17819,27 @@
                   ],
                   "type": "string"
                 },
+                "tags": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "user": {
                   "anyOf": [
                     {
@@ -17833,6 +17883,8 @@
               "required": [
                 "id",
                 "contact_name",
+                "company_name",
+                "tags",
                 "phone",
                 "email",
                 "notes",
@@ -18100,6 +18152,9 @@
           },
           "can_quote": {
             "type": "boolean"
+          },
+          "company_name": {
+            "type": "string"
           },
           "contact_name": {
             "type": "string"
@@ -18453,6 +18508,27 @@
             ],
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "user": {
             "anyOf": [
               {
@@ -18496,6 +18572,8 @@
         "required": [
           "id",
           "contact_name",
+          "company_name",
+          "tags",
           "phone",
           "email",
           "notes",
@@ -26165,6 +26243,15 @@
                             }
                           ]
                         },
+                        "options": {
+                          "items": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
                         "product_code": {
                           "minLength": 1,
                           "type": "string"
@@ -26499,6 +26586,15 @@
                             }
                           ]
                         },
+                        "options": {
+                          "items": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
                         "product_code": {
                           "minLength": 1,
                           "type": "string"
@@ -26832,6 +26928,15 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "options": {
+                          "items": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
                         },
                         "product_code": {
                           "minLength": 1,
@@ -160085,6 +160190,22 @@
                     }
                   ]
                 },
+                "options": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "product_id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -160257,6 +160378,11 @@
             "type": "string"
           },
           "customer_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "expected_revision": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
@@ -160517,6 +160643,15 @@
                     }
                   ]
                 },
+                "options": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
                 "product_code": {
                   "minLength": 1,
                   "type": "string"
@@ -160612,6 +160747,16 @@
         ],
         "type": "object"
       },
+      "SubscriptionLineOptionsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 50,
+        "type": "array"
+      },
       "SubscriptionLineSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -160632,6 +160777,15 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "options": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
           },
           "product_code": {
             "type": [
@@ -160687,6 +160841,22 @@
                 "format": "date",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
               },
               {
                 "type": "null"
@@ -161551,6 +161721,15 @@
                           }
                         ]
                       },
+                      "options": {
+                        "items": {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "maxItems": 50,
+                        "type": "array"
+                      },
                       "product_code": {
                         "minLength": 1,
                         "type": "string"
@@ -161997,6 +162176,15 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "options": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
                 "product_code": {
                   "type": [
                     "string",
@@ -162276,6 +162464,22 @@
                       "format": "date",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                       "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "options": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
                     },
                     {
                       "type": "null"
@@ -162679,6 +162883,15 @@
                       "type": "null"
                     }
                   ]
+                },
+                "options": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
                 },
                 "product_code": {
                   "minLength": 1,
@@ -227478,7 +227691,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The pay-page path of a customer invoice the caller can read.",
+        "summary": "The pay-page path of a customer invoice the caller may name in a link.",
         "tags": [
           "liwan_payments"
         ],

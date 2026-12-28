@@ -72,34 +72,42 @@ DEFAULT_PSQL = 'psql'
 MAINTENANCE_DATABASE = 'postgres'
 PROBE_TIMEOUT_SECONDS = 30
 SECONDS_PER_DAY = 86400
-# Without pg_read_all_stats the backend_type of another role's session is NULL, so the count would miss it.
+# The runtime roles own the probed tables, so their code must not run in the probe: names resolve in pg_catalog only, a view or a
+# row policy in place of a table is refused, and nothing is written. An expression in an index or in extended statistics still
+# runs while the query is planned, and no option stops it, so the monitor role must hold nothing worth reading.
+PROBE_SESSION_OPTIONS = (
+    '-c search_path=pg_catalog,pg_temp -c row_security=off'
+    ' -c restrict_nonsystem_relation_kind=view,foreign-table -c default_transaction_read_only=on'
+)
+# Every role may read these two columns of another role's session; backend_type needs a privilege the monitor does not hold.
+# Background processes lack one of the two. Parallel workers have both and are counted, so the alert can only come slightly early.
 SQL_CONNECTIONS = (
     "SELECT count(*), current_setting('max_connections')::int"
-    " - current_setting('superuser_reserved_connections')::int,"
-    " pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')::int"
-    " FROM pg_stat_activity WHERE backend_type = 'client backend'"
+    " - current_setting('superuser_reserved_connections')::int"
+    ' FROM pg_stat_activity WHERE datid IS NOT NULL AND usesysid IS NOT NULL'
 )
 # A database without the AI service has no knowledge queue; that is the one absence that is not a failure.
 SQL_HAS_KNOWLEDGE_QUEUE = "SELECT (to_regclass('liwan_ai.ai_knowledge_queue') IS NOT NULL)::int"
 SQL_STUCK_KNOWLEDGE = (
-    'SELECT count(*) FROM liwan_ai.ai_knowledge_queue'
+    'SELECT count(*) FROM ONLY liwan_ai.ai_knowledge_queue'
     ' WHERE created_at < now() - make_interval(secs => {seconds})'
 )
 # Odoo stores naive UTC. An export writes its row at every step, so an old write_date means no progress.
 SQL_STUCK_EXPORTS = (
-    "SELECT count(*) FROM liwan_tenant_export WHERE state IN ('requested', 'running')"
+    "SELECT count(*) FROM ONLY public.liwan_tenant_export WHERE state IN ('requested', 'running')"
     " AND write_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
 )
 # Overdue is a cron nobody ran; a first failure this old is a cron that keeps failing and being rescheduled.
 SQL_STUCK_CRONS = (
-    'SELECT count(*) FROM ir_cron WHERE active AND LEAST(nextcall, first_failure_date)'
+    'SELECT count(*) FROM ONLY public.ir_cron WHERE active AND LEAST(nextcall, first_failure_date)'
     " < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
 )
 # A tenant database without the stock payment module has no checkouts; that is the other absence that is not a failure.
-SQL_HAS_PAYMENT_TRANSACTIONS = "SELECT (to_regclass('payment_transaction') IS NOT NULL)::int"
+SQL_HAS_PAYMENT_TRANSACTIONS = "SELECT (to_regclass('public.payment_transaction') IS NOT NULL)::int"
 # The gateway checkouts (Paymob and Moyasar) the reconciliation cron still asks about (liwan_payments), old enough to be unresolved.
 SQL_UNRESOLVED_CHECKOUTS = (
-    'SELECT count(*) FROM payment_transaction AS tx JOIN payment_provider AS provider ON provider.id = tx.provider_id'
+    'SELECT count(*) FROM ONLY public.payment_transaction AS tx'
+    ' JOIN ONLY public.payment_provider AS provider ON provider.id = tx.provider_id'
     " WHERE provider.code IN ('paymob', 'moyasar') AND tx.operation = 'online_redirect' AND tx.source_transaction_id IS NULL"
     " AND tx.provider_reference IS NOT NULL AND tx.state IN ('draft', 'pending', 'error')"
     " AND tx.create_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
@@ -528,7 +536,7 @@ def _run_query(psql: str, database: str, sql: str) -> str:
                '--set', 'ON_ERROR_STOP=1', '--dbname', database, '--command', sql]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
-                              check=False)
+                              check=False, env={**os.environ, 'PGOPTIONS': PROBE_SESSION_OPTIONS})
     except subprocess.TimeoutExpired as error:
         raise CheckTimeout(f'psql did not answer in {PROBE_TIMEOUT_SECONDS} seconds') from error
     except OSError as error:
@@ -913,9 +921,7 @@ def _query_numbers(probes: Probes, psql: str, database: str, sql: str, columns: 
 
 def check_db_connections(probes: Probes, *, host: str, psql: str, database: str, timestamp: datetime,
                          threshold_percent: float = DEFAULT_DB_CONNECTIONS_PERCENT) -> AlertMessage | None:
-    used, available, sees_all = _query_numbers(probes, psql, database, SQL_CONNECTIONS, columns=3)
-    if not sees_all:
-        raise CheckError('the role lacks pg_read_all_stats, so other sessions are not counted')
+    used, available = _query_numbers(probes, psql, database, SQL_CONNECTIONS, columns=2)
     if available <= 0:
         raise CheckError('PostgreSQL reports no available connections')
     return _evaluate_percent(AlertEvent.DB_CONNECTIONS_HIGH, target=host, used_percent=100 * used / available,

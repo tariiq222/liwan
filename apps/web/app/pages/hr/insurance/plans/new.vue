@@ -20,9 +20,9 @@ function saved(plan: HrInsurancePlan) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrInsurance.newPlan')" :back-to="backTo">
+  <SharedActionModal :title="t('hrInsurance.newPlan')" :back-to="backTo">
     <SharedPageState :loading="providers.isLoading.value" :error="providers.error.value" @retry="providers.refetch">
       <PlanForm :providers="providers.data.value?.items ?? []" :back-to="backTo" @saved="saved" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

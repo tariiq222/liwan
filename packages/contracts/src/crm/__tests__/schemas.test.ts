@@ -177,6 +177,8 @@ describe('CRM opportunity probability', () => {
     contact_name: 'Customer',
     phone: '+966501234567',
     email: '',
+    company_name: '',
+    tags: [],
     notes: '',
     stage: { id: 1, name: 'New' },
     user: null,

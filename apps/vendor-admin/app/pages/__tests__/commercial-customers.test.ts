@@ -23,9 +23,9 @@ describe('vendor commercial customers and invoices pages', () => {
     expect(existsSync(resolve(root, 'app/pages/tenants/index.vue'))).toBe(false)
     expect(existsSync(resolve(root, 'app/pages/tenants/new.vue'))).toBe(false)
   })
-  it('terms is a route-backed create panel that previews before vs after and requires a reason', () => {
+  it('terms is a route-backed action modal that previews before vs after and requires a reason', () => {
     const p = page('customers/[id]/terms/new.vue')
-    expect(p).toContain('SharedCreatePanel'); expect(p).toContain('customerQuote'); expect(p).toContain('terms.before'); expect(p).toContain('terms.after'); expect(p).toContain('SharedCommercePriceBreakdown')
+    expect(p).toContain('SharedActionModal'); expect(p).toContain('customerQuote'); expect(p).toContain('terms.before'); expect(p).toContain('terms.after'); expect(p).toContain('SharedCommercePriceBreakdown')
     expect(read('app/components/vendor/CustomerTermsForm.vue')).toMatch(/reasonRequired/); expect(read('app/components/vendor/CustomerTermsForm.vue')).toContain('SharedUnsavedChanges'); expect(read('app/components/vendor/CustomerTermsForm.vue')).toContain('terms.isolation')
   })
   it('change subscription quotes then orders with an idempotency key from server ids only', () => {

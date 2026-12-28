@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
+import { useI18n } from 'vue-i18n'
 import CustodyForm from '../../../app/components/hr/expenses/CustodyForm.vue'
-import CreatePanel from '@liwan/ui/app/components/shared/layout/CreatePanel.vue'
+import ActionModal from '@liwan/ui/app/components/shared/layout/ActionModal.vue'
 import { storyContext } from '../../support/context'
 import { custodyFixture } from './fixtures'
 
@@ -9,13 +10,13 @@ const meta = {
   component: CustodyForm,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/custody/new.vue:25', 'نموذج العهدة داخل `SharedCreatePanel`: الموظف والمبلغ والغرض، وتذييل واحد `SharedFormActions`.'),
+    ...storyContext('apps/web/app/pages/hr/custody/new.vue:25', 'نموذج العهدة داخل `SharedActionModal`: الموظف والمبلغ والغرض، وتذييل واحد `SharedFormActions`.'),
   },
   args: { currency: 'SAR', backTo: '/hr/custody' },
   render: args => ({
-    components: { CustodyForm, CreatePanel },
-    setup: () => ({ args }),
-    template: '<CreatePanel title="عهدة جديدة" back-to="/hr/custody"><CustodyForm v-bind="args" /></CreatePanel>',
+    components: { CustodyForm, ActionModal },
+    setup: () => ({ args, t: useI18n().t }),
+    template: '<ActionModal size="md" :title="t(\'hrExpenses.custody.new\')" back-to="/hr/custody"><CustodyForm v-bind="args" /></ActionModal>',
   }),
 } satisfies Meta<typeof CustodyForm>
 
