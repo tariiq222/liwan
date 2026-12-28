@@ -91,13 +91,14 @@ describe('InboxOrderCustomerStep', () => {
 })
 
 describe('InboxOrderActions', () => {
-  function mount(props: Record<string, unknown>, can = true, answer: (input: unknown) => Promise<unknown> = async () => ({})) {
+  function mount(props: Record<string, unknown>, can = true, answer: (input: unknown) => Promise<unknown> = async () => ({}), payments = true) {
     const checkout = vi.fn(answer)
     const cancel = vi.fn()
     const toasts: Array<{ title: string; color: string }> = []
     const state = run('InboxOrderActions.vue', {
       useToast: () => ({ add: (toast: { title: string; color: string }) => toasts.push(toast) }),
-      useAccess: () => ({ can: () => can }),
+      useAccess: () => ({ can: () => can }), useMe: () => ({ me: Vue.ref({ id: 1 }) }),
+      hasFeature: (_me: unknown, feature: string, write: boolean) => feature === 'payments.enabled' && write && payments,
       useInboxOrder: () => ({ data: Vue.ref(undefined), isPending: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       useCheckoutInboxOrder: () => ({ mutateAsync: checkout, isPending: Vue.ref(false) }),
       useCancelInboxOrder: () => ({ mutate: cancel, isPending: Vue.ref(false) }),
@@ -121,6 +122,16 @@ describe('InboxOrderActions', () => {
     await state.submitCheckout()
     expect(checkout).toHaveBeenCalledWith({ id: 7, body: { body: 'ادفع من هنا' } })
     expect(state.step).toBeNull()
+  })
+
+  it('offers no checkout and sends no pay link when the tenant cannot write payments', async () => {
+    const { state, checkout } = mount({}, true, undefined, false)
+    expect(state.manage).toBe(true)
+    expect(state.canCheckout).toBe(false)
+    state.open('checkout')
+    expect(state.step).toBeNull()
+    await state.submitCheckout()
+    expect(checkout).not.toHaveBeenCalled()
   })
 
   it('needs a pay-link template once the window has closed', async () => {

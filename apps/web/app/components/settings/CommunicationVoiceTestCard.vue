@@ -2,7 +2,7 @@
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import CommunicationCallStatus from '@/components/settings/CommunicationCallStatus.vue'
 import { ApiError } from '@/composables/useApi'
-import { useIntegrationSenders, usePlaceTestCall, useTestCall } from '@/composables/useIntegrationCommunications'
+import { useIntegrationSenderOptions, usePlaceTestCall, useTestCall } from '@/composables/useIntegrationCommunications'
 import { integrationErrorText, integrationServerMessage } from '@/utils/integrationLabels'
 import type { IntegrationVoiceTest } from '@liwan/contracts'
 import { callIsFinal } from '@/utils/integrationVoice'
@@ -17,7 +17,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const idBase = useId()
 
-const senders = useIntegrationSenders({ channel: 'voice', active: true, page: 1 }, () => props.canManage)
+const senders = useIntegrationSenderOptions({ channel: 'voice', active: true }, () => props.canManage)
 const senderItems = computed(() => (senders.data.value?.items ?? [])
   .map(sender => ({ label: sender.value, value: sender.id })))
 const place = usePlaceTestCall()
@@ -122,7 +122,7 @@ async function submit() {
           <SharedPageState :loading="result.isLoading.value && !call" :error="result.error.value" @retry="result.refetch()">
             <template v-if="call">
               <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <p class="min-w-0 text-sm text-highlighted"><bdi dir="ltr">{{ call.from_value }}</bdi> → <bdi dir="ltr">{{ call.to }}</bdi></p>
+                <p class="min-w-0 text-sm text-highlighted"><bdi dir="ltr">{{ call.from_value }}</bdi> → <span v-if="call.mode === 'bridge'">{{ t('integrations.communications.calls.agent') }}: </span><bdi dir="ltr">{{ call.to }}</bdi></p>
                 <p class="text-xs text-muted">{{ formatDateTime(call.created_at) }}</p>
               </div>
               <CommunicationCallStatus :call="call" />

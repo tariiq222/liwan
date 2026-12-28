@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { InboxFlow, InboxRule } from '@liwan/contracts'
 import * as helpers from '../../../composables/inbox/inboxAutomation'
 import { PRIORITIES } from '../../../composables/inbox/inboxPresentation'
+import { renderTemplate } from './scriptHarness'
 
 const filename = new URL('../InboxRuleForm.vue', import.meta.url).pathname
 const STORED: InboxRule = {
@@ -33,6 +34,7 @@ function mountForm(
   saveImpl?: () => Promise<unknown>,
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
   channels: FormChannel[] | Vue.Ref<{ items: FormChannel[]; total: number } | undefined> = [],
+  flowsOn = true,
 ) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -45,7 +47,7 @@ function mountForm(
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
     ...helpers, PRIORITIES, InboxAutoContentEditor: {}, InboxFlowPicker: {},
     useSaveInboxRule: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    useInboxCatalogEnabled: () => Vue.ref(true),
+    useInboxCatalogEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(flowsOn),
     useInboxFlow: (id: Vue.MaybeRefOrGetter<number | null>) => ({
       data: Vue.computed(() => {
         const value = Vue.toValue(id)
@@ -269,5 +271,22 @@ describe('InboxRuleForm', () => {
     const { state } = mountForm({ rule: saved }, undefined, {})
     expect(state.dirty).toBe(false)
     expect(state.flowFieldItems).toContainEqual({ value: 'service', label: 'service' })
+  })
+
+  it('does not offer a form-answer match when forms are unavailable', () => {
+    const { state } = mountForm({}, undefined, {}, [], false)
+    expect(state.matchItems.map((item: { value: string }) => item.value)).not.toContain('flow')
+  })
+
+  it('names the form of a stored form rule and saves it as the server does while the forms feature is unavailable', async () => {
+    const rule: InboxRule = { ...STORED, match_kind: 'flow', keywords: [], channel: { id: 3, name: 'واتساب' }, flow: { id: 9, name: 'Form' } }
+    const { state, save } = mountForm({ rule }, undefined, {}, [], false)
+    expect(state.matchItems.map((item: { value: string }) => item.value)).toContain('flow')
+    const markup = await renderTemplate(new URL('../InboxRuleForm.vue', import.meta.url), state, { rule, backTo: '/back' })
+    expect(markup).toMatch(/data-testid="inbox-rule-flow-name"[^>]*>Form</)
+    expect(markup).not.toContain('InboxFlowPicker')
+    state.draft.name = 'اسم جديد'
+    await state.submit()
+    expect(save).toHaveBeenCalledWith({ id: STORED.id, body: expect.objectContaining({ name: 'اسم جديد', match_kind: 'flow', flow_id: 9 }) })
   })
 })

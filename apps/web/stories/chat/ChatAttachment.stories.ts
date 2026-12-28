@@ -19,7 +19,7 @@ type Story = StoryObj<typeof meta>
 
 export const InMessage: Story = {
   name: 'داخل رسالة',
-  parameters: storyContext('apps/web/app/components/chat/MessageHistory.vue:433'),
+  parameters: storyContext('apps/web/app/components/chat/MessageHistory.vue:434'),
   render: () => ({
     components: { ChatAttachment },
     setup: () => ({ attachments }),

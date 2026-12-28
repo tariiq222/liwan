@@ -3,9 +3,9 @@ import type { TableColumn } from '@nuxt/ui'
 import { refDebounced } from '@vueuse/core'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import CommunicationCallStatus from '@/components/settings/CommunicationCallStatus.vue'
-import { COMMUNICATION_PAGE_SIZE, useIntegrationCalls, useIntegrationSenders, type CallFilters } from '@/composables/useIntegrationCommunications'
+import { COMMUNICATION_PAGE_SIZE, useIntegrationCalls, useIntegrationSenderOptions, type CallFilters } from '@/composables/useIntegrationCommunications'
 import type { IntegrationCall, IntegrationCallState } from '@liwan/contracts'
-import { CALL_STATES, callDuration, callStageTone } from '@/utils/integrationVoice'
+import { CALL_STATES, callDuration, callStageTone, callRecipient, callAgent } from '@/utils/integrationVoice'
 
 // The call log: every call the company placed through its communication accounts, newest first, with the state each
 // one reached, its length and, when recording is on, the recording reference (never a player: only the reference is
@@ -15,6 +15,8 @@ import { CALL_STATES, callDuration, callStageTone } from '@/utils/integrationVoi
 // deleted sender or account leaves its rows as they were.
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { can } = useAccess()
+const canReadSenders = computed(() => can('integrations.read'))
 const idBase = useId()
 
 // The filter chips hold strings: '' is "all".
@@ -43,7 +45,7 @@ const calls = useIntegrationCalls(filters)
 const rows = computed(() => calls.data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((calls.data.value?.total ?? 0) / COMMUNICATION_PAGE_SIZE)))
 // The sender filter offers the active voice senders.
-const senders = useIntegrationSenders({ channel: 'voice', active: true, page: 1 })
+const senders = useIntegrationSenderOptions({ channel: 'voice', active: true }, canReadSenders)
 const senderItems = computed(() => [{ value: '', label: t('integrations.communications.log.filters.all') }, ...(senders.data.value?.items ?? []).map(sender => ({ value: String(sender.id), label: sender.value }))])
 
 const openId = ref<number | null>(null)
@@ -70,7 +72,7 @@ const modeLabel = (mode: string) => t(`integrations.communications.voice.mode${m
           <UInput v-model="search" type="search" dir="ltr" icon="i-lucide-search" :placeholder="t('integrations.communications.calls.search')" :aria-label="t('integrations.communications.calls.search')" data-testid="communication-calls-search" />
         </template>
         <SharedFilterChoice v-model="state" :label="t('integrations.communications.log.filters.state')" :items="[{ value: '', label: t('integrations.communications.log.filters.all') }, ...CALL_STATES.map(item => ({ value: item, label: t(`integrations.communications.call.stage.${item}`) }))]" />
-        <SharedFilterChoice v-model="senderId" :label="t('integrations.communications.log.filters.sender')" :items="senderItems" />
+        <SharedFilterChoice v-if="canReadSenders" v-model="senderId" :label="t('integrations.communications.log.filters.sender')" :items="senderItems" />
         <SharedFilterField :label="t('integrations.communications.log.filters.from')" :for="`${idBase}-from`">
           <UInput :id="`${idBase}-from`" v-model="from" type="date" dir="ltr" :max="toDate || undefined" data-testid="communication-calls-from" />
         </SharedFilterField>
@@ -89,12 +91,12 @@ const modeLabel = (mode: string) => t(`integrations.communications.voice.mode${m
         <CommunicationCallStatus :call="opened" />
         <dl class="grid gap-2 text-sm sm:grid-cols-[max-content_1fr] sm:gap-x-6">
           <dt class="text-muted">{{ t('integrations.communications.calls.columns.to') }}</dt>
-          <dd><bdi dir="ltr">{{ opened.to }}</bdi></dd>
+          <dd><bdi dir="ltr">{{ callRecipient(opened) }}</bdi></dd>
           <dt class="text-muted">{{ t('integrations.communications.calls.columns.from') }}</dt>
           <dd><bdi dir="ltr">{{ opened.from_value }}</bdi></dd>
           <template v-if="opened.mode === 'bridge' && opened.bridge_to">
             <dt class="text-muted">{{ t('integrations.communications.calls.agent') }}</dt>
-            <dd><bdi dir="ltr">{{ opened.bridge_to }}</bdi></dd>
+            <dd><bdi dir="ltr">{{ callAgent(opened) }}</bdi></dd>
           </template>
           <template v-if="opened.speak_text">
             <dt class="text-muted">{{ t('integrations.communications.calls.spokenText') }}</dt>
@@ -129,7 +131,7 @@ const modeLabel = (mode: string) => t(`integrations.communications.voice.mode${m
       @update:page="page = $event" @retry="calls.refetch()"
     >
       <template #created_at-cell="{ row }">{{ formatDateTime(row.original.created_at) }}</template>
-      <template #to-cell="{ row }"><bdi dir="ltr">{{ row.original.to }}</bdi></template>
+      <template #to-cell="{ row }"><bdi dir="ltr">{{ callRecipient(row.original) }}</bdi></template>
       <template #mode-cell="{ row }">{{ modeLabel(row.original.mode) }}</template>
       <template #from_value-cell="{ row }"><bdi dir="ltr">{{ row.original.from_value }}</bdi></template>
       <template #state-cell="{ row }">
