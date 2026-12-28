@@ -1,9 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
-import math
 import os
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import requests
 
@@ -81,6 +80,32 @@ def _json_object(response):
         body = response.json()
     except ValueError:
         return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _authentica_balance_object(response):
+    """Decode balance evidence without duplicate keys, nonfinite numbers or float rounding."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError
+            result[key] = value
+        return result
+
+    def finite_number(value):
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            raise ValueError from None
+        if not number.is_finite():
+            raise ValueError
+        return number
+
+    body = response.json(
+        object_pairs_hook=unique_object,
+        parse_int=finite_number, parse_float=finite_number, parse_constant=finite_number,
+    )
     return body if isinstance(body, dict) else {}
 
 
@@ -204,7 +229,7 @@ class LiwanSmsGateway(models.AbstractModel):
                 stream=True,
                 hooks={'response': _authentica_balance_response},
             )
-            body = _json_object(response)
+            body = _authentica_balance_object(response)
         except SmsDeliveryError:
             return False
         except (requests.RequestException, ValueError) as error:
@@ -215,10 +240,8 @@ class LiwanSmsGateway(models.AbstractModel):
                 response.close()
         data = body.get('data')
         balance = data.get('balance') if isinstance(data, dict) else None
-        is_number = isinstance(balance, (int, float)) and not isinstance(balance, bool)
-        if isinstance(balance, float):
-            is_number = math.isfinite(balance)
-        elif isinstance(balance, str) and re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?', balance):
+        is_number = isinstance(balance, Decimal) and balance.is_finite()
+        if isinstance(balance, str) and re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?', balance):
             # The provider also returns decimal text; float conversion could round a tiny positive to zero.
             balance = Decimal(balance)
             is_number = True

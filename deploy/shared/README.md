@@ -136,6 +136,7 @@ once and uses the backup only when the answer confirms zero or less. The same co
 accepted it before timing out, or accepted it with an unreadable answer and spent the last credit on it, because the
 balance then reads zero. A confirmed balance is a finite JSON number or canonical ASCII integer/decimal text
 (optional minus, no leading zeros, exponent, whitespace or separators), with literal `success: true` and HTTP 200.
+The balance response must have unique object keys and finite numbers, decoded exactly without float rounding.
 A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
 limit), a refusal with a positive or unreadable balance, a certificate error or a missing primary configuration does
 not trigger a second provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS
