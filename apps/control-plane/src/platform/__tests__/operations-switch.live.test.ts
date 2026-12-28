@@ -1,3 +1,4 @@
+import { actorLabelFor } from './helpers.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -33,7 +34,7 @@ describe.skipIf(!url)('platform operations switch (live PostgreSQL)', () => {
     const workspace = await workspaceWith()
     const actor = await manager()
     const answer = (enabled: boolean, changed: boolean) => ({ status: 200, data: { workspace_id: workspace, enabled, changed } })
-    const off = { actor: `platform:${actor}`, action: 'tenant.operations.disabled', reason }
+    const off = { actor: (await actorLabelFor(pool, actor, 'operations.manage', false)), action: 'tenant.operations.disabled', reason }
     expect(await read(workspace)).toEqual({ workspace_id: workspace, enabled: true })
     expect(await set(actor, workspace, true)).toEqual(answer(true, false))
     expect(await written(workspace)).toEqual([])
@@ -44,7 +45,7 @@ describe.skipIf(!url)('platform operations switch (live PostgreSQL)', () => {
     expect(await written(workspace)).toEqual([off])
     expect(await set(actor, workspace, true)).toEqual(answer(true, true))
     expect(await stored(workspace)).toBe(true)
-    expect(await written(workspace)).toEqual([off, { actor: `platform:${actor}`, action: 'tenant.operations.enabled', reason }])
+    expect(await written(workspace)).toEqual([off, { actor: (await actorLabelFor(pool, actor, 'operations.manage', false)), action: 'tenant.operations.enabled', reason }])
   })
 
   it('reports the change to one of two calls made at once', async () => {

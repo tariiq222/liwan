@@ -1,3 +1,4 @@
+import { fixtureAuthority } from '../../__tests__/helpers.js'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -54,7 +55,7 @@ function stubPool(rows: { subscription?: object; releases?: object[] }): Pool {
 async function ask(pool: Pool, path: string | undefined = mappingPath) {
   const [route] = createSubscriptionRoutes(() => ({ billingSourceMappingPath: path }))
   const match = route!.pattern.exec('/v1/platform/subscriptions/41/state')!
-  return platformSubscriptionStateSchema.parse((await route!.handler({ pool, actor_user_id: 1, match, input: {} })).data)
+  return platformSubscriptionStateSchema.parse((await route!.handler({ pool, actor: fixtureAuthority(1), match, input: {} })).data)
 }
 
 describe('platform read: subscriptions.state', () => {

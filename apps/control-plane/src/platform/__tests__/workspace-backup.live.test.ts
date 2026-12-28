@@ -1,3 +1,4 @@
+import { actorLabelFor, identityOf, authorityFor, freshUser } from './helpers.js'
 // Real PostgreSQL and a fake gate behind a real unix socket: a Liwan user asks for a workspace's backup on the platform API, the shared
 // dispatcher picks the job and the worker runs it over the backup socket. Gated on CONTROL_TEST_DATABASE_URL.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,7 +35,6 @@ import { grantPlatformActor, platformJobActor, revokePlatformActor } from '../ac
 import { WORKSPACE_BACKUP_ROUTES } from '../workspace-backup.js'
 import { probeReadOnly } from '../read/__tests__/read-only-pool.js'
 import { askAs, auditRows, expectNoMarker, grantedActor } from '../read/__tests__/workspace-fixtures.js'
-import { freshUser } from './helpers.js'
 
 const reason = 'Before the customer imports its files'
 const CAPTURED_AT = '2026-12-23T09:30:00.000Z'
@@ -153,7 +153,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
   describe('the request', () => {
     it('is refused to a person who holds every other capability: 403, an audit row and no job', async () => {
       const tenant = await workspace(), actor = freshUser()
-      for (const capability of PLATFORM_CAPABILITIES) if (capability !== 'backups.start') await grantPlatformActor(pool, { user_id: actor, capability, by: 'test:operator', reason: 'All but one' })
+      for (const capability of PLATFORM_CAPABILITIES) if (capability !== 'backups.start') await grantPlatformActor(pool, { ...identityOf(actor), capability, by: 'test:operator', reason: 'All but one' })
       expect(await start(actor, tenant)).toEqual({ status: 403, data: { code: 'forbidden', message: 'Forbidden' } })
       expect(await auditRows(pool, actor)).toEqual([{ capability: 'backups.start', method: 'POST', route: 'workspaces.backup.start', target: tenant, result: 'refused', status: 403, code: 'forbidden' }])
       expect(await jobs()).toBe(0)
@@ -166,8 +166,8 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       expect(first).toEqual({ status: 202, data: { operation_id: job, state: 'queued', replay: false } })
       expect(await start(actor, tenant, request)).toEqual({ status: 200, data: { operation_id: job, state: 'queued', replay: true } })
       expect(await jobs()).toBe(1)
-      expect(await row(job)).toMatchObject({ issuer: 'platform', actor_uid: String(actor), reason, payload: { operation: 'capture', requestId: request } })
-      expect(await audited(job)).toEqual([{ actor: `platform:${actor}`, action: 'workspace_backup.requested', reason: 'requested' }])
+      expect(await row(job)).toMatchObject({ issuer: (await actorLabelFor(pool, actor, 'backups.start')), actor_uid: String(actor), reason, payload: { operation: 'capture', requestId: request } })
+      expect(await audited(job)).toEqual([{ actor: (await actorLabelFor(pool, actor, 'backups.start', true)), action: 'workspace_backup.requested', reason: 'requested' }])
     })
 
     it('makes one job of two calls made at once', async () => {
@@ -315,9 +315,9 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       expect(await tick()).toEqual(STARTED)
       const done = await row(job)
       expect(connections.map(connection => connection.lines)).toEqual([[{ effect: 'tenant_backup_effect' }, { schemaVersion: 1, tenantId: slug, requestId: done.payload.requestId }]])
-      expect(done).toMatchObject({ state: 'verified', issuer: 'platform', actor_uid: String(actor), lease_until: null, receipt: { operation: 'capture', status: 'verified', payloadDigest: done.payload_digest } })
+      expect(done).toMatchObject({ state: 'verified', issuer: (await actorLabelFor(pool, actor, 'backups.start')), actor_uid: String(actor), lease_until: null, receipt: { operation: 'capture', status: 'verified', payloadDigest: done.payload_digest } })
       expect(await audited(job)).toEqual([
-        { actor: `platform:${actor}`, action: 'workspace_backup.requested', reason: 'requested' }, { actor: 'shared-worker', action: 'workspace_backup.started', reason: 'started' },
+        { actor: (await actorLabelFor(pool, actor, 'backups.start', true)), action: 'workspace_backup.requested', reason: 'requested' }, { actor: 'shared-worker', action: 'workspace_backup.started', reason: 'started' },
         { actor: 'shared-worker', action: 'workspace_backup.finished', reason: 'captured' },
       ])
       expect((await sharedOperationDetail(pool, job))!.events.map((event: { stage: string }) => event.stage)).toEqual(['started', 'verified'])
@@ -329,7 +329,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
 
     it('closes a backup whose grant was revoked in the queue, and the other workspaces go on', async () => {
       const refused = await queued(), kept = await queued()
-      await revokePlatformActor(pool, { user_id: refused.actor, capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
+      await revokePlatformActor(pool, { ...identityOf(refused.actor), capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
       expect(await tick()).toEqual({ state: 'contended', reason: 'shared_job_forbidden' })
       await failedWith(refused.job, 'shared_job_forbidden')
       expect(connections).toEqual([])
@@ -356,7 +356,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     ])('closes a queued backup %s behind a job of its workspace that needs an operator', async (_name, revoked, code) => {
       const { tenant, actor, job } = await queued()
       const stuck = await stuckBackupJob(pool, tenant, vendorOperator)
-      if (revoked) await revokePlatformActor(pool, { user_id: actor, capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
+      if (revoked) await revokePlatformActor(pool, { ...identityOf(actor), capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
       expect(await tick()).toEqual({ state: 'contended', reason: code })
       await failedWith(job, code)
       expect((await row(stuck)).state).toBe('needs_intervention')
@@ -433,7 +433,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
     it('ends as failed when the grant is revoked while it runs, even with the copy already taken', async () => {
       const { actor, job } = await queued()
       await tick(captureBy(async () => {
-        await revokePlatformActor(pool, { user_id: actor, capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
+        await revokePlatformActor(pool, { ...identityOf(actor), capability: 'backups.start', by: 'test:operator', reason: 'Left the team' })
         return { capturedAt: CAPTURED_AT }
       }))
       await failedWith(job, 'shared_job_forbidden')
@@ -445,9 +445,9 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
       expect(await expireSharedLeases(pool)).toBe(1)
       await failedWith(job, 'lease_expired')
       expect((await audited(job)).map(event => event.action)).toContain('shared_job.lease_expired')
-      await grantPlatformActor(pool, { user_id: actor, capability: 'operations.manage', by: 'test:operator', reason: 'Recovery check' })
-      await expect(requestSharedJobRecovery(pool, tenant, job, platformJobActor(actor), reason)).rejects.toThrow('shared_job_not_recoverable')
-      await expect(requestSharedJobAbandon(pool, tenant, job, platformJobActor(actor), reason)).rejects.toThrow('shared_job_not_abandonable')
+      await grantPlatformActor(pool, { ...identityOf(actor), capability: 'operations.manage', by: 'test:operator', reason: 'Recovery check' })
+      await expect(requestSharedJobRecovery(pool, tenant, job, platformJobActor(await authorityFor(pool, actor, 'operations.manage')), reason)).rejects.toThrow('shared_job_not_recoverable')
+      await expect(requestSharedJobAbandon(pool, tenant, job, platformJobActor(await authorityFor(pool, actor, 'operations.manage')), reason)).rejects.toThrow('shared_job_not_abandonable')
       expect((await start(actor, tenant)).status).toBe(202)
     })
 
@@ -654,7 +654,7 @@ describe.skipIf(!url)('platform workspace backup (live PostgreSQL)', () => {
   describe('authority', () => {
     it('refuses the platform actor every other operation, though it holds backups.start', async () => {
       const tenant = await workspace()
-      const actor = platformJobActor(await starter())
+      const actor = platformJobActor(await authorityFor(pool, await starter(), 'backups.start'))
       const inside = (run: (client: PoolClient) => Promise<unknown>) => transaction(pool, run)
       const ask = (job: Record<string, unknown>) => enqueueSharedJob(pool, tenant, actor, { schemaVersion: 1, requestId: randomUUID(), ...job }, reason)
       for (const operation of ['provision', 'backup', 'capture']) await expect(ask({ operation }), operation).rejects.toThrow('shared_job_forbidden')

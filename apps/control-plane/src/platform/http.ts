@@ -5,7 +5,7 @@ import { AI_PROVIDER_ROOT } from '../ai-provider/http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { logCode } from '../log-text.js'
 import { claimServiceNonce } from '../service-nonces.js'
-import { actorHasCapability } from './actors.js'
+import { resolvePlatformActor } from './actors.js'
 import { recordPlatformCall, type PlatformCall } from './audit.js'
 import { platformAddressAllowed, type PlatformConfig } from './config.js'
 import { PLATFORM_ROUTES, type PlatformRoute } from './routes.js'
@@ -40,20 +40,22 @@ export async function platformHttp(pool: Pool, platform: PlatformConfig | undefi
   }
   const { route, match } = found
   const actor = verified.envelope.actor_user_id
+  const identity = { issuer: verified.issuer, subject: verified.envelope.actor_subject, user_id: actor }
+  const grant = await resolvePlatformActor(pool, identity, route.capability)
   const row = (result: PlatformCall['result'], status: number | null, code: string | null): PlatformCall =>
-    ({ actor_user_id: actor, capability: route.capability, method: input.method, route: route.name, target: route.target(match), result, status, code })
+    ({ issuer: identity.issuer, actor_subject: identity.subject, grant_id: grant?.grant_id ?? null, actor_user_id: actor, capability: route.capability, method: input.method, route: route.name, target: route.target(match), result, status, code })
   /** A refusal or an outcome: the audit row is written, and a row that cannot be written never changes the answer. */
   const answer = async (result: PlatformCall['result'], response: PlatformResponse, code: string | null): Promise<PlatformResponse> => {
     await recorded(pool, row(result, response.status, code))
     return response
   }
-  if (!await actorHasCapability(pool, actor, route.capability)) return answer('refused', FORBIDDEN, 'forbidden')
+  if (!grant) return answer('refused', FORBIDDEN, 'forbidden')
   const parsed = route.input.safeParse(verified.envelope.input)
   if (!parsed.success) return answer('refused', { status: 422, data: { code: 'invalid', message: 'Invalid request body', field: String(parsed.error.issues[0]?.path[0] ?? 'body') } }, 'invalid')
   // An action never runs unrecorded: without its `authorized` row the handler is not called.
   if (!await recorded(pool, row('authorized', null, null))) return UNAVAILABLE
   try {
-    return await answer('succeeded', await route.handler({ pool, actor_user_id: actor, match, input: parsed.data }), null)
+    return await answer('succeeded', await route.handler({ pool, actor: grant, match, input: parsed.data }), null)
   } catch (error) {
     const { result, response, code } = outcomeOf(route, error)
     return answer(result, response, code)

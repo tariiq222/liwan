@@ -32,4 +32,6 @@ class PlatformCenterCapabilitiesController(http.Controller):
         user = request.env.user
         return {
             'capabilities': [name for name, key in CAPABILITY_KEYS.items() if service._liwan_has_capability(user, key)],
+            'actor_subject': user.liwan_platform_actor_subject,
+            'actor_user_id': user.id,
         }

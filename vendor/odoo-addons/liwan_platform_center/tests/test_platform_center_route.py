@@ -4,6 +4,7 @@ from odoo.tests import tagged
 from .common import (
     ADMIN_ROLE_XMLID,
     CAPABILITIES_PATH,
+    HOLDER_PASSWORD,
     PLATFORM_API_CAPABILITIES,
     PlatformCenterCase,
     switch_center_feature,
@@ -48,17 +49,35 @@ class TestPlatformCenterRoute(PlatformCenterCase):
         switch_center_feature(self, True)
         response = self.read_as(self.center_admin)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'capabilities': list(PLATFORM_API_CAPABILITIES)})
+        self.assertEqual(response.json(), {
+            'capabilities': list(PLATFORM_API_CAPABILITIES),
+            'actor_subject': self.center_admin.liwan_platform_actor_subject,
+            'actor_user_id': self.center_admin.id,
+        })
 
     def test_a_partial_holder_gets_exactly_what_it_holds(self):
         switch_center_feature(self, True)
         response = self.read_as(self.partial_holder)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'capabilities': ['releases.read', 'audit.read']})
+        self.assertEqual(response.json(), {
+            'capabilities': ['releases.read', 'audit.read'],
+            'actor_subject': self.partial_holder.liwan_platform_actor_subject,
+            'actor_user_id': self.partial_holder.id,
+        })
+
+    def test_identity_query_parameters_never_choose_another_account(self):
+        switch_center_feature(self, True)
+        self.authenticate(self.partial_holder.login, HOLDER_PASSWORD)
+        response = self.api('GET', f'{CAPABILITIES_PATH}?actor_user_id={self.center_admin.id}&actor_subject=other')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['actor_subject'], self.partial_holder.liwan_platform_actor_subject)
+        self.assertEqual(response.json()['actor_user_id'], self.partial_holder.id)
 
     def test_a_user_with_no_grant_is_refused(self):
         switch_center_feature(self, True)
-        self.assert_refused(self.read_as(self.no_grant), 'forbidden')
+        response = self.read_as(self.no_grant)
+        self.assert_refused(response, 'forbidden')
+        self.assertNotIn('actor_subject', response.text)
 
     def test_a_user_with_no_session_is_refused(self):
         switch_center_feature(self, True)

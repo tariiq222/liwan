@@ -1,3 +1,4 @@
+import { platformActorLabel } from './actors.js'
 import type { Pool } from 'pg'
 import {
   platformOperationsSwitchChangeSchema, platformOperationsSwitchInputSchema, platformOperationsSwitchSchema, platformOperationsSwitchSetInputSchema, type PlatformOperationsSwitchSetInput,
@@ -30,9 +31,9 @@ const setSwitch: PlatformRoute<PlatformOperationsSwitchSetInput> = {
   capability: 'operations.manage',
   input: platformOperationsSwitchSetInputSchema,
   target: match => match[1]!,
-  async handler({ pool, actor_user_id, match, input }) {
+  async handler({ pool, actor, match, input }) {
     const workspaceId = match[1]!
-    const { changed } = await setOperationsSwitch(pool, { tenant_id: workspaceId, enabled: input.enabled, reason: input.reason, actor: `platform:${actor_user_id}` })
+    const { changed } = await setOperationsSwitch(pool, { tenant_id: workspaceId, enabled: input.enabled, reason: input.reason, actor: platformActorLabel(actor) })
     return recordAnswer(platformOperationsSwitchChangeSchema, { workspace_id: workspaceId, enabled: input.enabled, changed })
   },
 }

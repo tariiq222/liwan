@@ -6,7 +6,7 @@ import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
 import { onSharedRuntime } from '../entitlements/source.js'
-import { platformJobActor } from '../platform/actors.js'
+import { platformJobActor, type PlatformAuthority } from '../platform/actors.js'
 import { findBlockingJob, lockTenantJobs, requireCaptureGrant } from './job-store.js'
 import { bindJob, businessKey, payloadDigest } from './provisioning.js'
 import { resolveRegistryBinding } from './registry-store.js'
@@ -54,14 +54,14 @@ async function refusalOf(db: Db, tenantId: string, tenant: TenantFacts): Promise
 /** What the grant check and the deletion guard of the database raise by name, with the status the caller gets. */
 const RAISED = new Map([['shared_job_forbidden', 403], ['tenant_retiring', REFUSED_STATUS]])
 
-export type WorkspaceBackupRequest = { tenant_id: string; request_id: string; user_id: number; reason: string }
+export type WorkspaceBackupRequest = { tenant_id: string; request_id: string; actor: PlatformAuthority; reason: string }
 
 /**
  * Queues one backup of a workspace for the shared worker, as a Liwan user: the only job a person of the platform API can start. The same
  * `request_id` by the same person is answered with the backup it already made, whatever has changed since; a refusal queues nothing.
  */
 export async function requestWorkspaceBackup(pool: Pool, request: WorkspaceBackupRequest): Promise<{ id: string; state: PlatformWorkspaceBackupJobState; replay: boolean }> {
-  const actor = platformJobActor(request.user_id)
+  const actor = platformJobActor(request.actor)
   try {
     return await transaction(pool, async client => {
       await requireCaptureGrant(client, actor)

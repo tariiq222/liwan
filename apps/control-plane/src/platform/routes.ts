@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { platformActorLabel, type PlatformAuthority } from './actors.js'
 import { z, type ZodType } from 'zod'
 import { platformDeletionWithdrawInputSchema, type PlatformCapability } from '@liwan/commercial-contracts/platform'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
@@ -13,7 +14,7 @@ import { READ_ROUTES } from './read/index.js'
 import { WORKSPACE_BACKUP_ROUTES } from './workspace-backup.js'
 import { WORKSPACE_SUSPENSION_ROUTES } from './workspace-suspension.js'
 
-export type PlatformRouteContext<I> = { pool: Pool; actor_user_id: number; match: RegExpExecArray; input: I }
+export type PlatformRouteContext<I> = { pool: Pool; actor: PlatformAuthority; match: RegExpExecArray; input: I }
 
 /**
  * One route of the platform API. Every route is POST: the acting user travels in the signed body, so a read is a POST too.
@@ -37,10 +38,10 @@ const withdrawDeletionRoute: PlatformRoute<z.infer<typeof platformDeletionWithdr
   capability: 'workspaces.deletion.withdraw',
   input: platformDeletionWithdrawInputSchema,
   target: match => match[1]!,
-  async handler({ pool, actor_user_id, match, input }) {
+  async handler({ pool, actor, match, input }) {
     const customerId = match[1]!
     if (!z.uuid().safeParse(customerId).success || !(await pool.query('SELECT 1 FROM customers WHERE id=$1', [customerId])).rowCount) throw new CommercialHttpError('not_found', 404)
-    await withdrawDeletion(pool, { customer_id: customerId, by: 'vendor', actor: `platform:${actor_user_id}`, client_address: null, reason: input.reason })
+    await withdrawDeletion(pool, { customer_id: customerId, by: 'vendor', actor: platformActorLabel(actor), client_address: null, reason: input.reason })
     return { status: 200, data: { deletion: await latestTenantDeletionRequest(pool, customerId) } }
   },
 }
