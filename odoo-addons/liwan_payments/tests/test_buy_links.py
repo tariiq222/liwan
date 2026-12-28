@@ -2,7 +2,6 @@
 import json
 import os
 import re
-from copy import deepcopy
 from datetime import timedelta
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -265,37 +264,9 @@ class TestBuyLinks(LiwanOrderCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestBuyLinkConcurrency(CommittedChargeCase):
-    def _buy_snapshot_policy(self, context):
-        """Register our outer snapshot before the shared committed fixture can change policy."""
-        with self.registry.cursor() as cursor:
-            env = api.Environment(cursor, SUPERUSER_ID, context)
-            profile = env.ref('liwan_platform.tenant_profile')
-            pending = {'values': {key: deepcopy(profile[key]) for key in (
-                'status', 'suspension_reason', 'is_demo', 'demo_expires_at', 'valid_until', 'features',
-                'retained_read_features', 'terminology', 'support_access_enabled', 'policy_revision', 'quota_revision',
-            )}}
-        self.addCleanup(self._buy_restore_policy, context, pending)
-        return pending
-
-    def _buy_restore_policy(self, context, pending):
-        if pending['values'] is None:
-            return
-        with self.registry.cursor() as cursor:
-            env = api.Environment(cursor, SUPERUSER_ID, context)
-            values = deepcopy(pending['values'])
-            # Empty Json fields read as False; restore their null representation through the owning validator.
-            for key in ('features', 'retained_read_features', 'terminology'):
-                values[key] = values[key] or None
-            env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(values)
-            cursor.commit()
-        pending['values'] = None
-
     def _buy_committed_world(self):
-        context = {'allowed_company_ids': [self.env.ref('base.main_company').id]}
-        pending = self._buy_snapshot_policy(context)
-        world = None
+        world = self.committed_world()
         try:
-            world = self.committed_world()
             with self.registry.cursor() as cursor:
                 env = api.Environment(cursor, SUPERUSER_ID, world.context)
                 profile = env.ref('liwan_platform.tenant_profile')
@@ -304,23 +275,10 @@ class TestBuyLinkConcurrency(CommittedChargeCase):
                     **profile.features, 'payments.enabled': True, 'payments.buy_links': True,
                 }})
                 cursor.commit()
-            world.buy_policy_restore = pending
             return world
         except BaseException:
-            try:
-                if world is not None:
-                    self.discard(world)
-            finally:
-                self._buy_restore_policy(context, pending)
-            raise
-
-    def _buy_discard_world(self, world):
-        try:
             self.discard(world)
-        finally:
-            # The shared fixture may own its own policy snapshot after #1496;
-            # restore our original outer snapshot last, without overriding its helpers.
-            self._buy_restore_policy(world.context, world.buy_policy_restore)
+            raise
 
     def test_distinct_quote_tokens_retry_a_stale_snapshot_and_share_one_order(self):
         world = self._buy_committed_world()
@@ -372,7 +330,7 @@ class TestBuyLinkConcurrency(CommittedChargeCase):
                     orders.unlink()
                     env['product.product'].browse(product_id).product_tmpl_id.unlink()
                     cursor.commit()
-            self._buy_discard_world(world)
+            self.discard(world)
 
     def test_fresh_committed_price_rejects_inserted_and_recursive_rules_from_stale_snapshot(self):
         for recursive in (False, True):
@@ -432,4 +390,4 @@ class TestBuyLinkConcurrency(CommittedChargeCase):
                         env['product.pricelist'].browse(base_id).unlink()
                         env['product.product'].browse(product_id).product_tmpl_id.unlink()
                         cursor.commit()
-                self._buy_discard_world(world)
+                self.discard(world)
