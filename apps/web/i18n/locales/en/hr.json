@@ -512,7 +512,7 @@
       "timezone": "Timezone",
       "defaultSchedule": "Default work schedule",
       "defaultHint": "Changing the default applies only to new employees. Existing employees keep their schedules. Save work-week edits before changing the default.",
-      "otherSchedules": "No employees use another schedule | {count} employee uses another schedule | {count} employees use another schedule",
+      "otherSchedules": "{count} employee uses another schedule | {count} employees use another schedule",
       "defaultBadge": "Default",
       "editDefault": "Edit in work-week settings",
       "timeTab": "Time and work schedules"
