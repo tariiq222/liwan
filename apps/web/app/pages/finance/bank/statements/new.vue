@@ -15,9 +15,9 @@ const page = useBankCreatePage()
     </template>
     <BankStatementList background />
   </SharedListPage>
-  <SharedCreatePanel :title="page.title" :back-to="page.backTo">
+  <SharedActionModal size="xl" :title="page.title" :back-to="page.backTo">
     <BankImportForm v-if="page.allowed && page.importing" :back-to="page.backTo" @saved="page.saved" />
     <BankStatementForm v-else-if="page.allowed" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeBank.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

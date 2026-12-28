@@ -19,8 +19,8 @@ function saved(id: number) {
   <SharedListPage :title="t('finance.recurring.templates.title')" hide-header>
     <FinanceEntryTemplateList background />
   </SharedListPage>
-  <SharedCreatePanel size="wide" :title="t('finance.recurring.templates.new')" :back-to="backTo">
+  <SharedActionModal size="xl" :title="t('finance.recurring.templates.new')" :back-to="backTo">
     <FinanceEntryTemplateForm v-if="canManage" :back-to="backTo" @saved="saved" />
     <SharedForbiddenState v-else :description="t('financeAccounting.forbidden')" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

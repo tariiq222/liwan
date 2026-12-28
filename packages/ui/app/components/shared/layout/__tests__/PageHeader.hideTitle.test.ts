@@ -5,13 +5,13 @@ import { renderShared, type SharedRenderOptions } from '../../../../../test/help
 
 const registerTitle = vi.fn()
 const escapeTarget = vi.fn()
-function options(frameOwnsHeading = false, createPanelOpen = false): SharedRenderOptions {
+function options(frameOwnsHeading = false, actionModalOpen = false): SharedRenderOptions {
   return {
     globals: {
       usePageHeader: registerTitle,
       useEscapeBack: escapeTarget,
       useFrameOwnsHeading: () => Vue.ref(frameOwnsHeading),
-      useCreatePanelOpen: () => Vue.ref(createPanelOpen),
+      useActionModalOpen: () => Vue.ref(actionModalOpen),
     },
   }
 }
@@ -32,7 +32,7 @@ describe('SharedPageHeader hideTitle', () => {
     expect(html).not.toContain('<h1')
   })
 
-  it('steps down to h2 while a create panel is open and keeps the same look', async () => {
+  it('steps down to h2 while an action modal is open and keeps the same look', async () => {
     const open = clean(await renderShared('PageHeader', { title: 'Tasks' }, actions, options(false, true)))
     const closed = clean(await renderShared('PageHeader', { title: 'Tasks' }, actions, options()))
     expect(open).toMatch(/<h2[^>]*>Tasks<\/h2>/)

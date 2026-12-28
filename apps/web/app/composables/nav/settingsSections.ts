@@ -1,6 +1,6 @@
 // Relative imports: unit-tested directly under plain vitest.
 import type { IconTint } from '@liwan/ui/app/types/shell'
-import { activeManifests } from '../../modules/manifests'
+import { activeManifests, appManifests } from '../../modules/manifests'
 import type { AppIcon, AppSettingsGroup, AppSettingsPage, AppSettingsPart, SettingsDomainId } from '../../modules/types'
 
 export type SettingsPartTarget = string | { path: string; hash: string; query?: { tab: string } }
@@ -163,14 +163,17 @@ const BASE_SETTINGS_DOMAINS: readonly SettingsDomain[] = [
   { id: 'ai', group: 'apps', labelKey: 'settings.domains.ai.title', descriptionKey: 'settings.domains.ai.description', icon: 'i-lucide-sparkles', tint: 'ink', pageIds: ['ai'] },
 ]
 
+const FOUNDATION_SETTINGS_PAGES = [COMPANY, TEAM, MESSAGING, INTEGRATIONS, SYSTEM, BILLING]
+const appSettingsPage = (page: AppSettingsPage): SettingsPage => ({ ...page, within: page.to, group: APPS_GROUP })
+
 /** The applications' settings pages, from the active manifests' `settings`, in manifest order. */
 export function appSettingsPages(): SettingsPage[] {
-  return activeManifests().flatMap(manifest => (manifest.settings ? [{ ...manifest.settings, within: manifest.settings.to, group: APPS_GROUP }] : []))
+  return activeManifests().flatMap(manifest => manifest.settings ? [appSettingsPage(manifest.settings)] : [])
 }
 
 /** The settings pages in their fixed order: company, team, messaging, integrations, system, billing, then the applications. */
 export function settingsPages(): SettingsPage[] {
-  return [COMPANY, TEAM, MESSAGING, INTEGRATIONS, SYSTEM, BILLING, ...appSettingsPages()]
+  return [...FOUNDATION_SETTINGS_PAGES, ...appSettingsPages()]
 }
 
 /**
@@ -213,6 +216,41 @@ export function settingsDomainForPage(pageId: string): SettingsDomain | null {
 const pathnameOf = (path: string) => path.split(/[?#]/, 1)[0] ?? path
 const matchesPrefix = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`)
 
+interface SettingsPathIndex {
+  prefixes: Map<string, AppSettingsPage>
+  pagePaths: Set<string>
+}
+// Only static declarations are indexed, never access decisions. Mutable overrides
+// keep live scans, including mutations inside a frozen manifest or page.
+const settingsPathIndexes = new WeakMap<ReturnType<typeof activeManifests>, SettingsPathIndex | null>()
+function settingsPathIndex(): SettingsPathIndex | null {
+  const manifests = activeManifests()
+  if (settingsPathIndexes.has(manifests)) return settingsPathIndexes.get(manifests)!
+  const immutable = manifests === appManifests || manifests.every(manifest => Object.isFrozen(manifest)
+    && (!manifest.settings || (Object.isFrozen(manifest.settings) && Object.isFrozen(manifest.settings.parts)
+      && manifest.settings.parts.every(part => Object.isFrozen(part)))))
+  if (!immutable) {
+    settingsPathIndexes.set(manifests, null)
+    return null
+  }
+  const index: SettingsPathIndex = { prefixes: new Map(), pagePaths: new Set() }
+  const add = (prefix: string | undefined, page: AppSettingsPage) => {
+    if (prefix && !index.prefixes.has(prefix)) index.prefixes.set(prefix, page)
+  }
+  for (const manifest of manifests) {
+    const page = manifest.settings
+    if (!page) continue
+    index.pagePaths.add(page.to)
+    add(page.to, page)
+    for (const part of page.parts) {
+      add(part.within, page)
+      add(part.to, page)
+    }
+  }
+  settingsPathIndexes.set(manifests, index)
+  return index
+}
+
 /**
  * The page a path belongs to, or null for the overview and for paths outside Settings.
  * Checks both `page.within` and each part's `within`/`to`, preferring the longest matching prefix so a moved sub-page
@@ -228,14 +266,37 @@ export function settingsPageForPath(path: string): SettingsPage | null {
       bestLength = prefix.length
     }
   }
-  for (const page of settingsPages()) {
+  const index = settingsPathIndex()
+  for (const page of index ? FOUNDATION_SETTINGS_PAGES : settingsPages()) {
     consider(page, page.within)
     for (const part of page.parts) {
       consider(page, part.within)
       consider(page, part.to)
     }
   }
+  if (index) {
+    // Exact slash boundaries, longest first. Equal prefixes retain the earlier
+    // foundation page or the first application declaration, as the scan does.
+    let end = pathname.length
+    while (end > 0) {
+      const page = index.prefixes.get(pathname.slice(0, end))
+      if (page) {
+        if (end > bestLength) matched = appSettingsPage(page)
+        break
+      }
+      end = pathname.lastIndexOf('/', end - 1)
+    }
+  }
   return matched
+}
+
+/** A settings page opened by its own URL, preserving moved-part and prefix ownership. */
+export function settingsPageOpeningPath(path: string): SettingsPage | null {
+  const pathname = pathnameOf(path)
+  const index = settingsPathIndex()
+  if (index && !index.pagePaths.has(pathname) && !FOUNDATION_SETTINGS_PAGES.some(page => page.to === pathname)) return null
+  const page = settingsPageForPath(pathname)
+  return page?.to === pathname ? page : null
 }
 
 /** The settings domain a path belongs to, or null for the overview and for paths outside Settings. */

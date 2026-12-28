@@ -31,14 +31,32 @@ const globals = {
   useRouter: () => ({ afterEach: () => () => {} }),
 }
 
-async function renderTrigger() {
+async function renderTrigger(ownModules: Record<string, unknown> = modules) {
   const html = await renderShared(resolve(import.meta.dirname, '../GlobalSearch.vue'), {}, {}, {
-    modules, globals, messages: { 'nav.searchLiwan': label }, stubs: { ...DEFAULT_STUBS, UKbd, UModal },
+    modules: ownModules, globals, messages: { 'nav.searchLiwan': label }, stubs: { ...DEFAULT_STUBS, UKbd, UModal },
   })
   return html.replace(/<!--.*?-->/g, '')
 }
 
 describe('GlobalSearch trigger', () => {
+  it('only activates provider searches in the open command view', async () => {
+    const open = Vue.ref(false), view = Vue.ref('main')
+    let gate: Vue.MaybeRefOrGetter<boolean> = false
+    await renderTrigger({
+      ...modules,
+      '@/composables/usePalette': { usePalette: () => ({ open, view, term: Vue.ref('invoice') }) },
+      '@/composables/useAppSearch': { useAppSearch: (options: { gate: Vue.MaybeRefOrGetter<boolean> }) => { gate = options.gate; return [] } },
+    })
+    expect(Vue.toValue(gate)).toBe(false)
+    open.value = true
+    expect(Vue.toValue(gate)).toBe(true)
+    view.value = 'shortcuts'
+    expect(Vue.toValue(gate)).toBe(false)
+    open.value = false
+    view.value = 'main'
+    expect(Vue.toValue(gate)).toBe(false)
+  })
+
   it('takes its accessible name from one copy of the visible text', async () => {
     const html = await renderTrigger()
     expect(html).not.toContain('aria-label')

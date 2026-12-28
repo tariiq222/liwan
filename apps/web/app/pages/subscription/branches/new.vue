@@ -48,7 +48,7 @@ async function accept() {
 definePageMeta({ middleware: 'customer-commercial' })
 </script>
 <template>
-  <SharedCreatePanel :title="t('subscription.branches.newTitle')" :description="vendorSupport ? undefined : t('subscription.branches.newDescription')" back-to="/subscription/branches">
+  <SharedActionModal size="md" :title="t('subscription.branches.newTitle')" :description="vendorSupport ? undefined : t('subscription.branches.newDescription')" back-to="/subscription/branches">
     <SubscriptionSupportNotice v-if="vendorSupport" />
     <SharedForbiddenState v-else-if="!allowed" :description="t('subscription.branches.readOnly')" />
     <SharedPageState v-else :loading="pending" :error="error" @retry="refresh">
@@ -70,5 +70,5 @@ definePageMeta({ middleware: 'customer-commercial' })
       </form>
       <SharedUnsavedChanges :dirty="dirty" />
     </SharedPageState>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

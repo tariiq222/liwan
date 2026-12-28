@@ -37,9 +37,9 @@ export const demoStartSchema = z.strictObject({
   turnstile_token: z.string().min(1).max(2048),
 })
 export type DemoStart = z.infer<typeof demoStartSchema>
-export const demoResendSchema = z.strictObject({ challenge_id: z.uuid() })
+export const demoResendSchema = z.strictObject({ challenge_id: z.uuid(), channel: z.enum(['email', 'sms']) })
 export const demoVerifySchema = z.strictObject({
-  challenge_id: z.uuid(),
+  challenge_id: z.uuid(), channel: z.enum(['email', 'sms']),
   code: z.string().max(20).transform(value => asciiDigits(value.trim())).pipe(z.string().regex(/^[0-9]{6}$/)),
 })
 const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
@@ -49,6 +49,7 @@ export const demoQuoteSchema = z.strictObject({ message: multiline.trim().max(20
 
 export const demoChallengeAnswerSchema = z.strictObject({ challenge_id: z.uuid(), resend_after_seconds: z.number().int().positive() })
 export const demoVerifyAnswerSchema = z.discriminatedUnion('outcome', [
+  z.strictObject({ outcome: z.literal('sms_required'), challenge_id: z.uuid(), resend_after_seconds: z.number().int().positive(), sent: z.boolean() }),
   z.strictObject({ outcome: z.literal('preparing'), session_id: z.uuid(), status_secret: secret }),
   z.strictObject({ outcome: z.literal('cooldown') }),
   z.strictObject({ outcome: z.literal('busy') }),
