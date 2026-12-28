@@ -21,6 +21,12 @@ def ref(record, *, label='name'):
     return {'id': record.id, 'name': record[label]} if record else None
 
 
+def person_ref(user):
+    """The person shape of one item of ``/api/v1/people``, or None without a user: ``id`` and ``user_id`` are both the
+    ``res.users`` id."""
+    return {'id': user.id, 'name': user.name, 'user_id': user.id} if user else None
+
+
 def parse_iso_date(value, field):
     """A ``YYYY-MM-DD`` calendar day as a date; None stays None, anything else is a 422 ``invalid`` on ``field``."""
     if value is None:

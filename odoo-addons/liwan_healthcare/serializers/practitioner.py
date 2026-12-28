@@ -1,7 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_api.controllers.access_admin import require_exact
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
-from odoo.addons.liwan_api.serializers.common import parse_iso_date, ref
+from odoo.addons.liwan_api.serializers.common import (
+    parse_iso_date,
+    person_ref,
+    ref,
+)
 from odoo.addons.liwan_healthcare.models.practitioner import KINDS
 from odoo.addons.liwan_healthcare.serializers.practitioner_lists import parse_name
 
@@ -23,7 +27,7 @@ def dump_practitioner(practitioner, today):
     return {
         'id': practitioner.id,
         'name': practitioner.display_name,
-        'user': _dump_account(practitioner.user_id),
+        'user': person_ref(practitioner.user_id),
         'kind': practitioner.kind,
         'specialty': dump_link(practitioner.specialty_id),
         'grade': dump_link(practitioner.grade_id),
@@ -33,11 +37,6 @@ def dump_practitioner(practitioner, today):
         'license_expired': bool(expires_on and expires_on < today),
         'active': practitioner.active,
     }
-
-
-def _dump_account(user):
-    """The account in the shape of one item of ``/api/v1/people``."""
-    return {'id': user.id, 'name': user.name, 'user_id': user.id} if user else None
 
 
 def parse_practitioner(payload, *, creating):

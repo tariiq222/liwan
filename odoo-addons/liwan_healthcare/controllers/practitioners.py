@@ -12,6 +12,7 @@ from odoo.addons.liwan_healthcare.controllers.records import (
     READ_CAPABILITIES,
     dump_page,
     get_company_record,
+    require_settings_manager,
 )
 from odoo.addons.liwan_healthcare.models.access_service import SETTINGS_MANAGE
 from odoo.addons.liwan_healthcare.serializers.practitioner import (
@@ -42,6 +43,7 @@ class HealthcarePractitionersController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def create_practitioner(self, **payload):
+        require_settings_manager()
         Practitioner = request.env[PRACTITIONER]
         values = _checked(Practitioner, parse_practitioner(payload, creating=True))
         return _dump(Practitioner.create({**values, 'company_id': request.env.company.id}))
@@ -58,6 +60,7 @@ class HealthcarePractitionersController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def patch_practitioner(self, practitioner_id, **payload):
+        require_settings_manager()
         practitioner = get_company_record(PRACTITIONER, practitioner_id)
         return _write(practitioner, _checked(practitioner, parse_practitioner(payload, creating=False)))
 
@@ -66,6 +69,7 @@ class HealthcarePractitionersController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def archive_practitioner(self, practitioner_id, **_):
+        require_settings_manager()
         return _write(get_company_record(PRACTITIONER, practitioner_id), {'active': False})
 
     @http.route('/api/v1/healthcare/practitioners/<int:practitioner_id>/unarchive', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -73,6 +77,7 @@ class HealthcarePractitionersController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def unarchive_practitioner(self, practitioner_id, **_):
+        require_settings_manager()
         return _write(get_company_record(PRACTITIONER, practitioner_id), {'active': True})
 
 
@@ -106,9 +111,8 @@ def _checked(practitioner, values):
 
 def _require_free_account(user_id):
     """422 for an account outside the people of the company, 409 for one that already has a practitioner there."""
-    account = request.env['liwan.directory']._liwan_people([user_id])
-    # The directory accepts vendor support for a record that already names it; this is a new pick.
-    if not account or request.env['liwan.access.service']._liwan_is_vendor_support(account):
+    # The directory accepts vendor support, for a record that already names it; the model refuses it as a new account.
+    if not request.env['liwan.directory']._liwan_people([user_id]):
         raise ApiError(422, 'invalid', 'the account is not one of the people of this company', field='user_id')
     # An archived practitioner still holds its account.
     existing = request.env[PRACTITIONER].with_context(active_test=False).search([

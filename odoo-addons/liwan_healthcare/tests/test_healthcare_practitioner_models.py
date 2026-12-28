@@ -87,17 +87,45 @@ class TestHealthcarePractitionerModels(HealthcareBranchFixture, TransactionCase)
             self._practitioner(name='Foreign', specialty_id=self._specialty(self.branch).id)
         self.assertEqual((caught.exception.code, caught.exception.field), ('invalid', 'specialty_id'))
 
-    def test_an_account_is_a_member_of_the_company_of_the_practitioner(self):
-        outsider = new_test_user(self.env, login='hc_pract_outsider', company_id=self.branch.id, company_ids=[(6, 0, self.branch.ids)])
+    def _user(self, login, company=None, groups='base.group_user'):
+        company = company or self.parent
+        return new_test_user(self.env, login=login, groups=groups, company_id=company.id, company_ids=[(6, 0, company.ids)])
+
+    def _assert_account_refused(self, write):
+        with self.assertRaises(ValidationError) as caught, self.cr.savepoint():
+            write()
+        self.assertEqual((caught.exception.code, caught.exception.field), ('invalid', 'user_id'))
+
+    def test_an_account_is_one_of_the_people_of_the_company_of_the_practitioner(self):
+        outsider = self._user('hc_pract_outsider', self.branch)
+        inactive = self._user('hc_pract_inactive')
+        inactive.active = False
+        portal = self._user('hc_pract_portal', groups='base.group_portal')
+        support = self._user('hc_pract_support', groups='liwan_core.group_vendor_support')
         visitor = self._practitioner(name='Visitor')
-        for write in (
-            lambda: self._practitioner(user_id=outsider.id),
-            lambda: visitor.write({'user_id': outsider.id, 'name': False}),
-        ):
-            with self.assertRaises(ValidationError) as caught, self.cr.savepoint():
-                write()
-            self.assertEqual((caught.exception.code, caught.exception.field), ('invalid', 'user_id'))
+        for user in (outsider, inactive, portal, support):
+            with self.subTest(user=user.login):
+                self._assert_account_refused(lambda user=user: self._practitioner(user_id=user.id))
+                self._assert_account_refused(lambda user=user: visitor.write({'user_id': user.id, 'name': False}))
         self.assertEqual(self._practitioner(self.branch, user_id=outsider.id).user_id, outsider)
+
+    def test_a_practitioner_returns_from_the_archive_with_a_valid_account(self):
+        deactivated, departed = self._user('hc_pract_deactivated'), self._user('hc_pract_departed')
+        gone = [self._practitioner(user_id=user.id) for user in (deactivated, departed)]
+        deactivated.active = False
+        departed.write({'company_ids': [(6, 0, self.branch.ids)], 'company_id': self.branch.id})
+        for practitioner in gone:
+            with self.subTest(user=practitioner.user_id.login):
+                # Archiving and the other fields do not look at an account that is gone.
+                practitioner.write({'active': False, 'license_number': 'L-1'})
+                self._assert_account_refused(lambda practitioner=practitioner: practitioner.write({'active': True}))
+                self._assert_account_refused(practitioner.action_unarchive)
+                self.assertFalse(practitioner.active)
+                practitioner.write({'user_id': False, 'name': 'Visitor'})
+                practitioner.active = True
+        valid = self._practitioner(user_id=self.account.id, active=False)
+        valid.active = True
+        self.assertTrue(valid.active)
 
     def test_only_a_settings_manager_of_the_working_company_writes(self):
         rows = {

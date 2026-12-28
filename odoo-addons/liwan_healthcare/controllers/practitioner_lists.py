@@ -12,6 +12,7 @@ from odoo.addons.liwan_healthcare.controllers.records import (
     READ_CAPABILITIES,
     dump_page,
     get_company_record,
+    require_settings_manager,
 )
 from odoo.addons.liwan_healthcare.models.access_service import SETTINGS_MANAGE
 from odoo.addons.liwan_healthcare.serializers.practitioner_lists import (
@@ -38,6 +39,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def create_specialty(self, **payload):
+        require_settings_manager()
         values = parse_entry(payload, creating=True)
         return dump_entry(request.env[SPECIALTY].create({**values, 'company_id': request.env.company.id}))
 
@@ -46,6 +48,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def patch_specialty(self, specialty_id, **payload):
+        require_settings_manager()
         return _write(get_company_record(SPECIALTY, specialty_id), parse_entry(payload, creating=False))
 
     @http.route('/api/v1/healthcare/specialties/<int:specialty_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -53,6 +56,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def archive_specialty(self, specialty_id, **_):
+        require_settings_manager()
         return _write(get_company_record(SPECIALTY, specialty_id), {'active': False})
 
     @http.route('/api/v1/healthcare/specialties/<int:specialty_id>/unarchive', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -60,6 +64,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def unarchive_specialty(self, specialty_id, **_):
+        require_settings_manager()
         return _write(get_company_record(SPECIALTY, specialty_id), {'active': True})
 
     @http.route('/api/v1/healthcare/practitioner-grades', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -74,6 +79,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def create_grade(self, **payload):
+        request.env[GRADE]._liwan_require_writer(payload)
         return dump_entry(request.env[GRADE].create(parse_entry(payload, creating=True)))
 
     @http.route('/api/v1/healthcare/practitioner-grades/<int:grade_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -81,6 +87,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def patch_grade(self, grade_id, **payload):
+        request.env[GRADE]._liwan_require_writer(payload)
         return _write(get_record(GRADE, grade_id), parse_entry(payload, creating=False))
 
     @http.route('/api/v1/healthcare/practitioner-grades/<int:grade_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -88,6 +95,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def archive_grade(self, grade_id, **_):
+        request.env[GRADE]._liwan_require_writer(['active'])
         return _write(get_record(GRADE, grade_id), {'active': False})
 
     @http.route('/api/v1/healthcare/practitioner-grades/<int:grade_id>/unarchive', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -95,6 +103,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='write')
     @requires_capability(SETTINGS_MANAGE)
     def unarchive_grade(self, grade_id, **_):
+        request.env[GRADE]._liwan_require_writer(['active'])
         return _write(get_record(GRADE, grade_id), {'active': True})
 
 

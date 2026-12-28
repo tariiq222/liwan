@@ -1,7 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 
-from .access_service import SETTINGS_MANAGE
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 KINDS = (
@@ -13,13 +12,11 @@ class LiwanHealthcarePractitioner(models.Model):
     """A person who treats the patients of one company, with an account or, for a visitor, with a name only. Every clinical
     reference points here; archived, never deleted."""
     _name = 'liwan.healthcare.practitioner'
+    _inherit = 'liwan.healthcare.company.mixin'
     _description = 'LiwanOS healthcare practitioner'
     _rec_names_search = ('account_name', 'name')
     _liwan_scope = 'company'
 
-    company_id = fields.Many2one(
-        'res.company', required=True, index=True, ondelete='restrict', default=lambda self: self.env.company,
-    )
     user_id = fields.Many2one('res.users', index='btree_not_null', ondelete='restrict')
     # What a search by name matches. A non-stored related field is read and searched elevated (``related_sudo``), on the
     # practitioners the caller sees: through ``user_id`` the search would miss those whose account the record rules hide from
@@ -49,13 +46,24 @@ class LiwanHealthcarePractitioner(models.Model):
         for practitioner in self:
             practitioner.display_name = practitioner.user_id.name or practitioner.name
 
-    # Apart from the other links: an account that left the company since does not stop a change of the specialty.
+    # Apart from the other links: an account that is gone since does not stop a change of the specialty.
     @api.constrains('company_id', 'user_id')
     def _check_account(self):
-        for practitioner in self:
-            if practitioner.user_id and practitioner.company_id not in practitioner.user_id.company_ids:
-                code = 'invalid'
-                raise LiwanAccessRule(code, 'the account is not a member of this company', field='user_id')
+        self._liwan_require_valid_account()
+
+    # An archived practitioner whose account is gone returns with another account or with a name of its own.
+    @api.constrains('active')
+    def _check_account_on_return(self):
+        self.filtered('active')._liwan_require_valid_account()
+
+    def _liwan_require_valid_account(self):
+        """422 on ``user_id`` unless every account is one of the people of its practitioner's company: an active internal
+        member, never vendor support."""
+        code = 'invalid'
+        for practitioner in self.filtered('user_id'):
+            service = self.env['liwan.access.service'].with_company(practitioner.company_id)
+            if not practitioner.user_id.filtered_domain(service._liwan_people_domain()):
+                raise LiwanAccessRule(code, 'the account is not one of the people of this company', field='user_id')
 
     @api.constrains('company_id', 'specialty_id', 'supervisor_id')
     def _check_links(self):
@@ -67,18 +75,3 @@ class LiwanHealthcarePractitioner(models.Model):
                     raise LiwanAccessRule(code, 'the record belongs to another company', field=name)
         if self._has_cycle('supervisor_id'):
             raise LiwanAccessRule(code, 'a practitioner does not supervise itself, directly or not', field='supervisor_id')
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        if not self.env.is_superuser():
-            self.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
-        return super().create(vals_list)
-
-    def write(self, vals):
-        if not self.env.is_superuser():
-            self.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
-            # The record rule is checked before the write only, so it does not stop a move into another company.
-            if 'company_id' in vals:
-                code = 'forbidden'
-                raise LiwanAccessRule(code, 'a practitioner stays in its company', field='company_id', status=403)
-        return super().write(vals)

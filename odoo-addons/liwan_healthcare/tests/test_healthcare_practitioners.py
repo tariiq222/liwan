@@ -193,6 +193,22 @@ class TestHealthcarePractitioners(HealthcareRouteCase):
                     self.assertEqual(practitioner.read([field], load='')[0][field], value)
         self.assertEqual(self._stored(practitioner.id), (self.account, False))
 
+    def test_an_archived_practitioner_whose_account_is_gone_changes_it_before_it_returns(self):
+        practitioner = self._practitioner(user_id=self.account.id, active=False)
+        self.account.write({'company_ids': [(6, 0, self.branch.ids)], 'company_id': self.branch.id})
+        url = self._url(practitioner.id)
+        self._assert_refused(self.api('POST', f'{url}/unarchive', json={}), 422, 'invalid', 'user_id')
+        self.assertEqual((practitioner.active, practitioner.user_id), (False, self.account))
+        self.assertEqual(self.api('POST', f'{url}/archive', json={}).status_code, 200)
+        replacement = self._account('hc_pr_replacement', 'Replacement')
+        for change in ({'user_id': replacement.id}, {'user_id': None, 'name': 'Visitor'}):
+            with self.subTest(change=change):
+                practitioner.active = False
+                changed = self.api('PATCH', url, json=change)
+                self.assertEqual((changed.status_code, changed.json().get('active')), (200, False), changed.text)
+                restored = self.api('POST', f'{url}/unarchive', json={})
+                self.assertEqual((restored.status_code, restored.json().get('active')), (200, True), restored.text)
+
     def _sign_in_access_reader(self):
         """A manager who also holds ``access.users.read`` sees only the users homed in the working company; the account is a
         member of it, homed in the branch."""
@@ -279,16 +295,25 @@ class TestHealthcarePractitioners(HealthcareRouteCase):
     def test_reception_reads_and_only_a_manager_writes(self):
         practitioner = self._practitioner(user_id=self.account.id, license_expires_on='2000-01-31')
         shown = self.api('GET', self._url(practitioner.id)).json()
-        self._sign_in(self.reception)
-        self.assertEqual(self.api('GET', PRACTITIONERS).json(), {'items': [shown], 'total': 1})
-        self.assertEqual(self.api('GET', self._url(practitioner.id)).json(), shown)
-        writes = (('POST', PRACTITIONERS, {'name': 'New', 'kind': 'nurse'}), *self._requests(practitioner.id)[1:])
+        for user in (self.reception, self.two_roles):
+            self._sign_in(user)
+            self.assertEqual(self.api('GET', PRACTITIONERS).json(), {'items': [shown], 'total': 1})
+            self.assertEqual(self.api('GET', self._url(practitioner.id)).json(), shown)
+        new = {'name': 'New', 'kind': 'nurse'}
+        writes = (
+            ('POST', PRACTITIONERS, new), ('POST', PRACTITIONERS, {**new, 'specialty_id': self.specialty.id}),
+            *self._requests(practitioner.id)[1:],
+            # An invalid body is refused for the missing right first.
+            ('POST', PRACTITIONERS, {}), ('PATCH', self._url(practitioner.id), {'unknown': 1}),
+        )
         reads = (('GET', PRACTITIONERS, None), *self._requests(practitioner.id)[:1])
-        # The system administrator holds no healthcare capability, and the branch manager none in the parent.
-        for user, refused in ((self.reception, writes), (self.admin, writes + reads), (self.branch_manager, writes + reads)):
+        # The system administrator holds no healthcare capability, and the management of the branch gives none in the parent.
+        for user, refused in (
+            (self.reception, writes), (self.two_roles, writes), (self.admin, writes + reads), (self.branch_manager, writes + reads),
+        ):
             self._sign_in(user)
             for method, url, payload in refused:
-                with self.subTest(user=user.login, method=method, url=url):
+                with self.subTest(user=user.login, method=method, url=url, payload=payload):
                     self._assert_refused(self.api(method, url, json=payload), 403, 'forbidden')
         self.assertEqual(self.env[MODEL].search([]), practitioner)
         self.assertEqual((practitioner.active, practitioner.license_number), (True, False))

@@ -29,8 +29,10 @@ class TestHealthcarePractitionerLists(HealthcareRouteCase):
         )
 
     def _assert_writes_refused(self, path, record_id, status, code):
-        for method, url, payload in self._writes(path, record_id):
-            with self.subTest(method=method, url=url):
+        # An invalid body is refused for the missing right first.
+        invalid = (('POST', path, {}), ('PATCH', f'{path}/{record_id}', {'unknown': 1}))
+        for method, url, payload in (*self._writes(path, record_id), *invalid):
+            with self.subTest(method=method, url=url, payload=payload):
                 response = self.api(method, url, json=payload)
                 self.assertEqual((response.status_code, response.json()['code']), (status, code), response.text)
 
@@ -91,12 +93,14 @@ class TestHealthcarePractitionerLists(HealthcareRouteCase):
     def test_reception_reads_and_cannot_write(self):
         self._sign_in(self.manager)
         entries = {path: self._create(path, name='Entry') for path in MODELS}
-        self._sign_in(self.reception)
-        for path, entry in entries.items():
-            with self.subTest(path=path):
-                self.assertEqual(self.api('GET', path).json(), {'items': [entry], 'total': 1})
-                self._assert_writes_refused(path, entry['id'], 403, 'forbidden')
-                self.assertEqual(self._rows(path), [('Entry', 10, True)])
+        # The management of the branch gives nothing in the parent.
+        for user in (self.reception, self.two_roles):
+            self._sign_in(user)
+            for path, entry in entries.items():
+                with self.subTest(user=user.login, path=path):
+                    self.assertEqual(self.api('GET', path).json(), {'items': [entry], 'total': 1})
+                    self._assert_writes_refused(path, entry['id'], 403, 'forbidden')
+                    self.assertEqual(self._rows(path), [('Entry', 10, True)])
 
     def test_the_system_administrator_neither_reads_nor_writes(self):
         self._sign_in(self.manager)

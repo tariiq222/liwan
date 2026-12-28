@@ -83,7 +83,8 @@ class HealthcareBranchFixture:
 
 
 class HealthcareRouteCase(HealthcareBranchFixture, LiwanApiCase):
-    """The feature is open; one manager per company and a receptionist of the parent sign in over HTTP."""
+    """The feature is open; one manager per company, a receptionist of the parent and a receptionist of the parent who manages
+    the branch sign in over HTTP."""
 
     @classmethod
     def setUpClass(cls):
@@ -91,7 +92,12 @@ class HealthcareRouteCase(HealthcareBranchFixture, LiwanApiCase):
         cls.manager_role = cls.env.ref('liwan_healthcare.role_healthcare_manager')
         cls.manager = cls._member('hc_route_manager', cls.manager_role)
         cls.branch_manager = cls._member('hc_route_branch', cls.manager_role, granted_in=cls.branch)
-        cls.reception = cls._member('hc_route_reception', cls.env.ref('liwan_healthcare.role_healthcare_reception'))
+        reception_role = cls.env.ref('liwan_healthcare.role_healthcare_reception')
+        cls.reception = cls._member('hc_route_reception', reception_role)
+        cls.two_roles = cls._member('hc_route_two_roles', reception_role)
+        cls.env['liwan.access.assignment'].create({
+            'user_id': cls.two_roles.id, 'company_id': cls.branch.id, 'role_id': cls.manager_role.id,
+        })
 
     def setUp(self):
         super().setUp()

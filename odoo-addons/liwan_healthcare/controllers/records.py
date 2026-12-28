@@ -27,6 +27,12 @@ READ_CAPABILITIES = (
 )
 
 
+def require_settings_manager():
+    """403 ``forbidden`` unless the caller holds the settings capability in the working company. A write route starts with it:
+    ``requires_capability`` also lets through the holder of a descendant company, who would learn what the parent stores."""
+    request.env['liwan.access.service']._liwan_require_capability(SETTINGS_MANAGE)
+
+
 def get_company_record(model, rec_id):
     """The record the caller's record rules show, archived ones included; a hidden and a missing id are both not found.
 
