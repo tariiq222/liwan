@@ -177,6 +177,8 @@ describe('CRM opportunity probability', () => {
     contact_name: 'Customer',
     phone: '+966501234567',
     email: '',
+    company_name: '',
+    tags: [],
     notes: '',
     stage: { id: 1, name: 'New' },
     user: null,
@@ -199,6 +201,7 @@ describe('CRM opportunity probability', () => {
     needs_manager: false,
     active: true,
     created_at: '2026-10-28T09:00:00Z',
+    won_at: null,
     properties: [{ key: 'sector', label: 'القطاع', type: 'selection', options: [{ key: 'retail', label: 'تجزئة' }], value: 'retail' }],
     references: [],
   }

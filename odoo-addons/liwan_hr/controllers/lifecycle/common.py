@@ -1,14 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Shared helpers of the onboarding and offboarding area controllers.
 
-Both areas run the same engine (stock employee activity plans and the stock departure
-wizard); only the purpose, the capability keys and the URL prefix differ.
+Both areas run the same stock employee activity-plan engine; only the purpose,
+the capability keys and the URL prefix differ.
 """
 from odoo import Command, fields
 from odoo.exceptions import MissingError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError, require_capabilities
+from odoo.addons.liwan_hr.controllers.common import _is_own_employee
 from odoo.addons.liwan_hr.serializers.lifecycle.run import run_activities
 
 ONBOARDING = 'onboarding'
@@ -29,27 +30,6 @@ def _missing(model, record_id):
     raise MissingError(request.env._(
         '%(model)s %(id)s does not exist', model=model, id=record_id,
     ))
-
-
-def _employee(employee_id):
-    """The employee of the current company; another company's employee is a 404."""
-    employee = request.env[EMPLOYEE_MODEL].with_context(active_test=False).search([
-        ('id', '=', employee_id),
-        ('company_id', 'in', request.env.companies.ids),
-    ], limit=1)
-    if not employee:
-        _missing(EMPLOYEE_MODEL, employee_id)
-    return employee
-
-
-def _is_own_employee(employee):
-    """Whether EMPLOYEE is the caller's own employee record: the self-decision case."""
-    return bool(employee) and employee in request.env.user.employee_ids
-
-
-def _reject_self_decision(employee):
-    if _is_own_employee(employee):
-        raise ApiError(403, 'forbidden', 'the caller cannot decide on their own employee record')
 
 
 def _purpose_plan(area, plan_id):

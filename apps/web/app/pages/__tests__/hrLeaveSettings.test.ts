@@ -9,6 +9,7 @@ import { useHrPayrollSettings, useHrPayrollStructures, useHrGosiRates } from '..
 import { useHrBankProfiles } from '../../composables/useHrPayrollFiles'
 import { useHrEosCases } from '../../composables/useHrPayrollEos'
 import { useHrPayrollFinanceSettings } from '../../composables/useHrPayrollFinance'
+import { useHrWorkSchedule } from '../../composables/useHrWorkSchedule'
 import { useHrLeaveTypes } from '../../composables/useHrLeave'
 import { hrSettingsTextKeys } from '../../modules/hr/settingsTabs'
 import { usePayrollConflict } from '../../composables/usePayrollConflict'
@@ -29,11 +30,11 @@ describe('leave settings permission isolation',()=>{
     let enabled:any
     const bindings={
     useVisitedSettingsParts,_defineComponent:Vue.defineComponent,ref:Vue.ref,computed:Vue.computed,
-      LeaveSettingsForm:{},LeaveApprovalCard:{},ShiftSettingsForm:{},WarningSettingsForm:{},WarningTypesCard:{},ExpenseSettingsForm:{},ExpenseCategoriesCard:{},ExpenseFinanceSettingsForm:{},InsuranceSettingsForm:{},InsuranceProvidersCard:{},EosCaseMapTable:{},PayrollCostCenterTable:{},PayrollFinanceSettingsForm:{},BankProfileForm:{},BranchStrictCard:{},GosiRateTable:{},PayrollGeneralSettingsForm:{},
+      WorkWeekForm:{},LeaveSettingsForm:{},LeaveApprovalCard:{},ShiftSettingsForm:{},WarningSettingsForm:{},WarningTypesCard:{},ExpenseSettingsForm:{},ExpenseCategoriesCard:{},ExpenseFinanceSettingsForm:{},InsuranceSettingsForm:{},InsuranceProvidersCard:{},EosCaseMapTable:{},PayrollCostCenterTable:{},PayrollFinanceSettingsForm:{},BankProfileForm:{},BranchStrictCard:{},GosiRateTable:{},PayrollGeneralSettingsForm:{},
       useMe:()=>({me:Vue.ref(null)}),hrSettingsTextKeys,useI18n:()=>({t:String}),useRoute:()=>({query:{},hash:''}),useHydrated:()=>Vue.ref(true),useAccess:()=>({can}),
       useSettingsDomain:()=>({title:Vue.ref('settings.domains.hr.title'),description:Vue.ref('settings.domains.hr.description'),icon:Vue.ref('i-lucide-id-card'),tint:Vue.ref('coral')}),
       useSettingsPage:()=>({parts:Vue.ref([{id:'leave'}]),activeTab:Vue.ref('leave'),tabItems:Vue.ref([]),inTab:(id:string)=>id==='leave',shows:(id:string)=>id==='leave'}),
-      useHrLeaveSettings:(value:any)=>{enabled=value;return idle()},useHrShiftSettings:idle,useHrWarningSettings:idle,useHrWarningTypes:idle,useHrExpenseSettings:idle,useHrExpenseCategories:idle,useHrExpenseFinanceSettings:idle,useOperationProcesses:idle,useHrInsuranceSettings:idle,useHrInsuranceProviders:idle,useHrLeaveApprovalProcess:idle,
+      useHrWorkSchedule,useHrLeaveSettings:(value:any)=>{enabled=value;return idle()},useHrShiftSettings:idle,useHrWarningSettings:idle,useHrWarningTypes:idle,useHrExpenseSettings:idle,useHrExpenseCategories:idle,useHrExpenseFinanceSettings:idle,useOperationProcesses:idle,useHrInsuranceSettings:idle,useHrInsuranceProviders:idle,useHrLeaveApprovalProcess:idle,
       useHrPayrollSettings,useHrPayrollStructures,useHrGosiRates,useHrBankProfiles,useHrEosCases,useHrPayrollFinanceSettings,useHrLeaveTypes,
       useHrPayrollFinanceLookups:()=>({accounts:idle(),journals:idle(),analyticAccounts:idle()}),useHrPayrollCostCenters:idle,
       useSetHrPayrollCostCenter:()=>({mutateAsync:vi.fn()}),useSaveHrEosCase:()=>({mutateAsync:vi.fn()}),

@@ -16,8 +16,8 @@ const weekOf = (id: number, name: string, workdays: number[]) => ({
 })
 const weeks = [weekOf(2, 'سارة العتيبي', [0, 1, 2, 3, 4]), weekOf(3, 'خالد الحربي', [1, 2, 3, 4, 5])]
 const schedules = [
-  { id: 4, name: 'وردية الصباح', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 42.5, active: true, attendances: [] },
-  { id: 5, name: 'وردية مسائية', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, attendances: [] },
+  { id: 4, name: 'وردية الصباح', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 42.5, active: true, is_default: false, attendances: [] },
+  { id: 5, name: 'وردية مسائية', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: false, attendances: [] },
 ]
 
 const meta = {

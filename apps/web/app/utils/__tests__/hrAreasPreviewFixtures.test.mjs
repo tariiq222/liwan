@@ -6,7 +6,7 @@ import {
   HrDepartureListSchema, HrDepartureReasonListSchema, HrDepartureSchema, HrEquipmentListSchema, HrEquipmentSchema,
   HrPlanRunDetailSchema, HrPlanRunListSchema, HrRecruitmentJobListSchema, HrRecruitmentJobSchema,
   HrRecruitmentRefuseReasonListSchema, HrRecruitmentStageListSchema, HrShiftAssignmentListSchema, HrShiftScheduleListSchema,
-  HrShiftScheduleSchema,
+  HrShiftScheduleSchema, HrWorkScheduleSchema, HrEmployeeDepartureSchema,
 } from '@liwan/contracts'
 
 const at = (path, query = '') => new URL(`http://localhost${path}${query}`)
@@ -26,7 +26,8 @@ describe('the HR area preview fixtures match the production contracts', () => {
     ['/api/v1/hr/onboarding/runs', HrPlanRunListSchema], ['/api/v1/hr/onboarding/runs/1', HrPlanRunDetailSchema],
     ['/api/v1/hr/offboarding/plans', HrActivityPlanListSchema], ['/api/v1/hr/offboarding/plans/3', HrActivityPlanSchema],
     ['/api/v1/hr/offboarding/runs/21', HrPlanRunDetailSchema],
-    ['/api/v1/hr/offboarding/reasons', HrDepartureReasonListSchema], ['/api/v1/hr/offboarding/departures', HrDepartureListSchema],
+    ['/api/v1/hr/work-schedule', HrWorkScheduleSchema], ['/api/v1/hr/employees/2/departure', HrEmployeeDepartureSchema],
+    ['/api/v1/hr/departure-reasons', HrDepartureReasonListSchema], ['/api/v1/hr/offboarding/departures', HrDepartureListSchema],
     ['/api/v1/hr/offboarding/departures/2', HrDepartureSchema],
   ]) {
     it(path, () => {

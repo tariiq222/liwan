@@ -200,6 +200,22 @@ jobs:
           sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
             install -y -q --no-install-recommends postgresql-16-pgvector
+      # The web type check (policies part) needs more memory than Node's default heap and the runner's RAM and default swap
+      # give it, so a 12 GB swapfile adds headroom. free prints the memory and swap into the log.
+      - name: Swap for the web type check
+        if: matrix.part == 'policies' && steps.profile.outputs.mode != 'docs'
+        run: |
+          set -euo pipefail
+          size=$((12 * 1024 * 1024 * 1024))
+          if [ "$(stat -c %s /swapfile 2>/dev/null || echo 0)" -lt "$size" ]; then
+            if swapon --show=NAME --noheadings | grep -qx /swapfile; then sudo swapoff /swapfile; fi
+            sudo rm -f /swapfile
+            sudo fallocate -l "$size" /swapfile
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile
+          fi
+          free -g
       - run: deploy/ci/static.sh ${{ matrix.part }}
         if: steps.profile.outputs.mode != 'docs'
 

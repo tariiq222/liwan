@@ -535,7 +535,7 @@
     {
       "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner.py",
-      "line": 169,
+      "line": 170,
       "class": "ResPartner",
       "model": "res.partner",
       "method": "_fields_sync",
@@ -1765,7 +1765,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 189,
+      "line": 204,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_search",
@@ -1797,7 +1797,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 225,
+      "line": 240,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_has_field_access",
@@ -1827,7 +1827,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 237,
+      "line": 252,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_compute_leave_status",
@@ -1846,7 +1846,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 573,
+      "line": 588,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
       "method": "_search",

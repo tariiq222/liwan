@@ -57,6 +57,7 @@ test.describe('Liwan AI on the mock stack', () => {
     await expect(page.getByText('مسودة من ليوان AI', {exact:true})).toBeVisible()
     await expect(page.getByTestId('project-create-name')).toHaveValue('بوابة إرادة')
     await expect(page.getByTestId('charter-step-next')).toHaveCount(0)
+    await page.getByTestId('project-create-next').click()
     await expect(page.getByTestId('project-objective-0')).toHaveValue('إطلاق البوابة')
     await expect(page.getByTestId('project-create-submit')).toBeDisabled()
     await page.getByTestId('project-create-attestation').check()

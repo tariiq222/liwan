@@ -801,6 +801,8 @@
         "footer": "Footer text",
         "buttonsTitle": "Buttons",
         "buttonsHint": "Optional. Shown under the message.",
+        "messageStepTitle": "Message content",
+        "extrasStepTitle": "Footer and buttons",
         "saveChanges": "Save changes",
         "submit": "Save and send to Meta"
       },
@@ -2154,6 +2156,7 @@
       },
       "form": {
         "messageTitle": "Message and audience",
+        "contentStepTitle": "Content and preview",
         "channel": "Channel",
         "channelPlaceholder": "Choose a channel",
         "channelRequired": "Choose a channel",

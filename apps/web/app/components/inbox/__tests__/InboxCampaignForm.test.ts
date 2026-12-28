@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { InboxCampaign, InboxTemplate } from '@liwan/contracts'
 import * as params from '../../../composables/inbox/inboxCampaignParams'
+import { renderTemplate } from './scriptHarness'
 
 const filename = new URL('../campaigns/InboxCampaignForm.vue', import.meta.url).pathname
 const template = (id: number, rest: Partial<InboxTemplate> = {}): InboxTemplate => ({
@@ -19,12 +20,18 @@ const STORED = {
 } as unknown as InboxCampaign
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
-function mountForm(props: { campaign?: InboxCampaign } = {}, dailyCap = 100, channels = [{ id: 1, name: 'ق', state: 'connected' }]) {
+function mountForm(
+  props: { campaign?: InboxCampaign; activeStep?: 'basics' | 'content' | 'schedule' } = {},
+  dailyCap = 100,
+  channels = [{ id: 1, name: 'ق', state: 'connected' }],
+  saveImpl?: () => Promise<unknown>,
+) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-campaign-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
-  const save = vi.fn(async (_input: { id?: number; body: unknown }) => ({ ...STORED, id: 9 }))
+  const save = vi.fn(saveImpl ?? (async (_input: { id?: number; body: unknown }) => ({ ...STORED, id: 9 })))
   const previewCalls: unknown[] = []
   const emitted: Array<[string, unknown]> = []
+  const exposed: Record<string, unknown> = {}
   const bindings = {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: vi.fn() }),
@@ -40,10 +47,14 @@ function mountForm(props: { campaign?: InboxCampaign } = {}, dailyCap = 100, cha
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
-  const state = Vue.proxyRefs(Vue.effectScope().run(() => component.setup(Vue.reactive({ backTo: '/back', ...props }), { expose: () => {}, emit: (name: string, value: unknown) => { emitted.push([name, value]) } })))
+  const reactiveProps = Vue.reactive({ backTo: '/back', ...props })
+  const state = Vue.proxyRefs(Vue.effectScope().run(() => component.setup(reactiveProps, {
+    expose: (value?: Record<string, unknown>) => { if (value) Object.assign(exposed, value) },
+    emit: (name: string, value: unknown) => { emitted.push([name, value]) },
+  })))
   // The picker hands the chosen template to the form; with no render here the test does the same.
   const choose = (id: number) => { state.draft.templateId = id; state.selected = TEMPLATES.find(item => item.id === id) ?? null }
-  return { state, save, previewCalls, emitted, choose }
+  return { state, props: reactiveProps, exposed, save, previewCalls, emitted, choose }
 }
 
 describe('InboxCampaignForm', () => {
@@ -142,5 +153,134 @@ describe('InboxCampaignForm', () => {
     state.draft.dailyCap = 10
     await state.submit()
     expect(save).toHaveBeenCalledWith({ id: 7, body: { name: 'اسم جديد', send_within_hours: false, daily_cap: 10 } })
+  })
+
+  describe('stepped mode', () => {
+    const stepTag = (markup: string, step: 'basics' | 'content' | 'schedule') =>
+      markup.match(new RegExp(`<div[^>]*data-testid="inbox-campaign-step-${step}"[^>]*>`))?.[0] ?? ''
+
+    it('shows only the active step via v-show and keeps full-page mode unchanged when activeStep is omitted', async () => {
+      for (const activeStep of ['basics', 'content', 'schedule'] as const) {
+        const { state } = mountForm({ activeStep })
+        const markup = await renderTemplate(new URL('../campaigns/InboxCampaignForm.vue', import.meta.url), state, { backTo: '/back', activeStep })
+
+        for (const step of ['basics', 'content', 'schedule'] as const) {
+          const tag = stepTag(markup, step)
+          expect(tag, `${activeStep} -> ${step}`).toContain(`data-testid="inbox-campaign-step-${step}"`)
+          if (step === activeStep) expect(tag, `${activeStep} -> ${step}`).not.toContain('display:none')
+          else expect(tag, `${activeStep} -> ${step}`).toContain('display:none')
+        }
+
+        expect(markup).toContain('<SharedFormActions')
+        if (activeStep === 'basics') {
+          expect(markup).toContain('data-testid="inbox-campaign-cancel"')
+          expect(markup).not.toContain('data-testid="inbox-campaign-prev"')
+          expect(markup).toContain('data-testid="inbox-campaign-next"')
+          expect(markup).not.toContain('data-testid="inbox-campaign-submit"')
+        } else if (activeStep === 'content') {
+          expect(markup).toContain('data-testid="inbox-campaign-prev"')
+          expect(markup).toContain('data-testid="inbox-campaign-next"')
+          expect(markup).not.toContain('data-testid="inbox-campaign-submit"')
+        } else {
+          expect(markup).toContain('data-testid="inbox-campaign-prev"')
+          expect(markup).not.toContain('data-testid="inbox-campaign-next"')
+          expect(markup).toContain('data-testid="inbox-campaign-submit"')
+        }
+      }
+
+      const { state } = mountForm({ campaign: STORED })
+      const fullMarkup = await renderTemplate(new URL('../campaigns/InboxCampaignForm.vue', import.meta.url), state, { campaign: STORED, backTo: '/back' })
+      for (const step of ['basics', 'content', 'schedule'] as const) {
+        expect(stepTag(fullMarkup, step)).not.toContain('display:none')
+      }
+      expect(fullMarkup).not.toContain('<SharedFormActions')
+      expect(fullMarkup).not.toContain('data-testid="inbox-campaign-next"')
+      expect(fullMarkup).toContain('data-testid="inbox-campaign-submit"')
+    })
+
+    it('validates basics independently without tripping content or schedule errors', () => {
+      const { state, choose } = mountForm({ activeStep: 'basics' })
+      state.draft.scheduleMode = 'at'
+      expect(state.validateStep('basics')).toBe(false)
+      expect(state.nameError).toBe('inbox.settings.requiredName')
+      expect(state.channelError).toBe('inbox.campaigns.form.channelRequired')
+      expect(state.audienceError).toBe('inbox.campaigns.form.audienceRequired')
+      expect(state.scheduleError).toBeUndefined()
+      expect(state.headerError).toBeUndefined()
+
+      Object.assign(state.draft, { name: 'حملة', channelId: 1, audienceId: 2 })
+      expect(state.validateStep('basics')).toBe(false)
+      expect(state.templateError).toBe('inbox.campaigns.form.templateRequired')
+
+      choose(2)
+      expect(state.validateStep('basics')).toBe(true)
+    })
+
+    it('validates content step for required placeholders and media header', async () => {
+      const { state, choose } = mountForm({ activeStep: 'content' })
+      choose(1)
+      await Vue.nextTick()
+      expect(state.validateStep('content')).toBe(false)
+      state.draft.rows[0].value = 'أحمد'
+      state.draft.rows[1].value = 'الأحد'
+      expect(state.validateStep('content')).toBe(true)
+
+      choose(4)
+      await Vue.nextTick()
+      expect(state.validateStep('content')).toBe(false)
+      expect(state.headerError).toBe('inbox.campaigns.form.headerRequired')
+      state.draft.headerAttachmentId = 99
+      expect(state.validateStep('content')).toBe(true)
+    })
+
+    it('advances via next on steps 1-2, validates earlier steps on schedule, and submits on schedule', async () => {
+      const { state, props, save, emitted, choose } = mountForm({ activeStep: 'basics' })
+      Object.assign(state.draft, { name: 'حملة', channelId: 1, audienceId: 2 })
+      choose(2)
+      await Vue.nextTick()
+
+      await state.onFormSubmit()
+      expect(save).not.toHaveBeenCalled()
+      expect(emitted).toEqual([['next', undefined]])
+
+      props.activeStep = 'content'
+      await state.onFormSubmit()
+      expect(save).not.toHaveBeenCalled()
+      expect(emitted).toEqual([['next', undefined], ['next', undefined]])
+
+      props.activeStep = 'schedule'
+      await state.onFormSubmit()
+      expect(save).toHaveBeenCalledOnce()
+      expect(emitted).toContainEqual(['saved', expect.objectContaining({ id: 9 })])
+    })
+
+    it('emits error-step for mapped server fields and renders unmapped errors outside v-show blocks', async () => {
+      const basicsRefusal = Object.assign(new Error('القناة غير متاحة'), { field: 'channel_id' })
+      const basicsCase = mountForm({ activeStep: 'schedule' }, 100, [{ id: 1, name: 'ق', state: 'connected' }], async () => { throw basicsRefusal })
+      Object.assign(basicsCase.state.draft, { name: 'حملة', channelId: 1, audienceId: 2 })
+      basicsCase.choose(2)
+      await Vue.nextTick()
+      await basicsCase.state.submit()
+      expect(basicsCase.emitted).toEqual([['error-step', 'basics']])
+
+      const contentRefusal = Object.assign(new Error('المتغيرات ناقصة'), { field: 'params' })
+      const contentCase = mountForm({ activeStep: 'schedule' }, 100, [{ id: 1, name: 'ق', state: 'connected' }], async () => { throw contentRefusal })
+      Object.assign(contentCase.state.draft, { name: 'حملة', channelId: 1, audienceId: 2 })
+      contentCase.choose(2)
+      await Vue.nextTick()
+      await contentCase.state.submit()
+      expect(contentCase.emitted).toEqual([['error-step', 'content']])
+
+      const genericCase = mountForm({ activeStep: 'schedule' }, 100, [{ id: 1, name: 'ق', state: 'connected' }], async () => { throw new Error('تعذر الحفظ') })
+      Object.assign(genericCase.state.draft, { name: 'حملة', channelId: 1, audienceId: 2 })
+      genericCase.choose(2)
+      await Vue.nextTick()
+      await genericCase.state.submit()
+      expect(genericCase.emitted).toEqual([])
+      expect(genericCase.state.generalServerError).toBe('تعذر الحفظ')
+      const markup = await renderTemplate(new URL('../campaigns/InboxCampaignForm.vue', import.meta.url), genericCase.state, { backTo: '/back', activeStep: 'basics' })
+      expect(markup).toContain('data-testid="inbox-campaign-error"')
+      expect(markup.indexOf('data-testid="inbox-campaign-error"')).toBeLessThan(markup.indexOf('data-testid="inbox-campaign-step-basics"'))
+    })
   })
 })

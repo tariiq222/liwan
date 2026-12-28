@@ -77,7 +77,9 @@ def cell(record, name):
     if field.type == 'html':
         return html2plaintext(value or '').strip() or None
     if field.type in ('json', 'properties', 'properties_definition'):
-        return json.dumps(value, sort_keys=True, ensure_ascii=False) if value else None
+        # A json field reads false for null alone: an empty value that a field keeps apart from null is written out.
+        empty = value is False if field.type == 'json' else not value
+        return None if empty else json.dumps(value, sort_keys=True, ensure_ascii=False)
     if field.type == 'boolean':
         return bool(value)
     if value is False or value is None:

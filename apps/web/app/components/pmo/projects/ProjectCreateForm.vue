@@ -10,11 +10,15 @@ import { mayFinalizeCreate, projectBasicsFromAi, readAiDraft } from '@/utils/aiD
 import { parsePositiveId } from '@/utils/routeParams'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
-const emit = defineEmits<{ created: [id: number]; copied: [id: number]; cancel: [] }>()
+type ProjectCreateStep = 'basics' | 'goals'
+
+const props = defineProps<{ activeStep?: ProjectCreateStep }>()
+const emit = defineEmits<{ created: [id: number]; copied: [id: number]; cancel: []; next: []; prev: []; 'error-step': [step: ProjectCreateStep] }>()
 const { t } = useI18n()
 const route = useRoute()
 const hydrated = useHydrated()
 const { locked: supportLocked } = useApprovalSettingsLock()
+const isStepped = computed(() => props.activeStep !== undefined)
 const copyFrom = computed(() => parsePositiveId(route.query.copyFrom))
 const aiDraft = computed(() => hydrated.value && typeof route.query.aiDraft === 'string' ? readAiDraft(route.query.aiDraft) : null)
 const { me } = useMe()
@@ -59,18 +63,37 @@ function focusFirstError(field: 'name' | 'user_id' | 'date_end') {
     target?.focus?.()
   })
 }
+const BASICS_SERVER_FIELDS = new Set(['name', 'description', 'user_id', 'date_start', 'date_end'])
+const GOALS_SERVER_FIELDS = new Set(['objectives', 'success_criteria'])
+function stepForServerField(field: string | undefined): ProjectCreateStep | null {
+  if (!field) return null
+  if (BASICS_SERVER_FIELDS.has(field)) return 'basics'
+  if (GOALS_SERVER_FIELDS.has(field)) return 'goals'
+  return null
+}
+function validateStep(target: ProjectCreateStep): boolean {
+  if (target === 'basics') {
+    if (!defaults.value) return false
+    const nextErrors: { name?: string; user_id?: string; date_end?: string } = {}
+    if (!draft.value.name.trim()) nextErrors.name = t('projects.charter.errors.required')
+    if (defaults.value.require_manager_on_create && !supportLocked.value && !draft.value.user_id) nextErrors.user_id = t('projects.create.managerRequired')
+    if (defaults.value.require_end_date_on_create && !draft.value.date_end) nextErrors.date_end = t('projects.create.endDateRequired')
+    else if (draft.value.date_start && !draft.value.date_end) nextErrors.date_end = t('projects.charter.errors.pair')
+    fieldErrors.value = nextErrors
+    const firstInvalid = (['name', 'user_id', 'date_end'] as const).find(key => Boolean(nextErrors[key]))
+    if (firstInvalid) {
+      focusFirstError(firstInvalid)
+      return false
+    }
+    return true
+  }
+  return true
+}
 async function submit() {
   if (!hydrated.value || creating.value || !defaults.value || saved.value || !mayFinalizeCreate(!!aiDraft.value, attested.value)) return
   error.value = ''
-  const nextErrors: { name?: string; user_id?: string; date_end?: string } = {}
-  if (!draft.value.name.trim()) nextErrors.name = t('projects.charter.errors.required')
-  if (defaults.value.require_manager_on_create && !supportLocked.value && !draft.value.user_id) nextErrors.user_id = t('projects.create.managerRequired')
-  if (defaults.value.require_end_date_on_create && !draft.value.date_end) nextErrors.date_end = t('projects.create.endDateRequired')
-  else if (draft.value.date_start && !draft.value.date_end) nextErrors.date_end = t('projects.charter.errors.pair')
-  fieldErrors.value = nextErrors
-  const firstInvalid = (['name', 'user_id', 'date_end'] as const).find(key => Boolean(nextErrors[key]))
-  if (firstInvalid) {
-    focusFirstError(firstInvalid)
+  if (!validateStep('basics')) {
+    if (isStepped.value) emit('error-step', 'basics')
     return
   }
   const body: ProjectCreate = { name: draft.value.name.trim(), description: draft.value.description, ...(supportLocked.value ? {} : { user_id: draft.value.user_id }), objectives: draft.value.objectives.filter(row => row.goal.trim() || row.metric?.trim() || row.target?.trim()).map(row => ({...row})), success_criteria: draft.value.success_criteria, ...(draft.value.date_start ? {date_start:draft.value.date_start} : {}), ...(draft.value.date_end ? {date_end:draft.value.date_end} : {}) }
@@ -80,9 +103,27 @@ async function submit() {
     await nextTick()
     emit('created', result.id)
   } catch (failure) {
-    error.value = saveErrorMessage(failure, t('errors.generic'), t('errors.saveUncertain'))
+    const message = saveErrorMessage(failure, t('errors.generic'), t('errors.saveUncertain'))
+    const field = (failure as { field?: string } | null)?.field
+    if (field === 'name' || field === 'user_id' || field === 'date_end') {
+      fieldErrors.value = { ...fieldErrors.value, [field]: message }
+    }
+    error.value = message
+    if (isStepped.value) {
+      const targetStep = stepForServerField(field)
+      if (targetStep) emit('error-step', targetStep)
+    }
   }
 }
+function onFormSubmit() {
+  if (!hydrated.value || creating.value || !defaults.value || saved.value) return
+  if (isStepped.value && props.activeStep !== 'goals') {
+    emit('next')
+    return
+  }
+  return submit()
+}
+defineExpose({ validateStep, submit, isPending: creating })
 </script>
 <template>
   <SharedFormSection v-if="copyFrom" :title="t('projects.copy.title')" :description="t('projects.copy.description')">
@@ -97,12 +138,71 @@ async function submit() {
       :title="t('projects.create.defaultsError')"
       @retry="refetchDefaults()"
     />
-    <form v-else class="liwan-form" data-testid="project-create-form" novalidate @submit.prevent="submit">
+    <form v-else class="liwan-form" data-testid="project-create-form" novalidate @submit.prevent="onFormSubmit">
       <UAlert v-if="error" color="error" variant="subtle" :title="error" role="alert" data-testid="project-create-error" />
       <UBadge v-if="aiDraft" color="primary" variant="subtle">{{ t('projects.create.aiBadge') }}</UBadge>
-      <ProjectBasicsFields v-model="draft" :errors="fieldErrors" :disabled="!defaults || creating" :require-manager="defaults?.require_manager_on_create" :require-end-date="defaults?.require_end_date_on_create" :manager-name="defaultManagerName" />
-      <UCheckbox v-if="aiDraft" v-model="attested" :disabled="!hydrated || creating" :label="t('projects.create.aiAttest')" data-testid="project-create-attestation" />
-      <SharedFormActions>
+      <ProjectBasicsFields v-model="draft" :active-step="props.activeStep" :errors="fieldErrors" :disabled="!defaults || creating" :require-manager="defaults?.require_manager_on_create" :require-end-date="defaults?.require_end_date_on_create" :manager-name="defaultManagerName" />
+      <div v-show="!isStepped || props.activeStep === 'goals'">
+        <UCheckbox v-if="aiDraft" v-model="attested" :disabled="!hydrated || creating" :label="t('projects.create.aiAttest')" data-testid="project-create-attestation" />
+      </div>
+      <SharedFormActions v-if="isStepped">
+        <div class="flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="props.activeStep === 'basics'"
+            type="button"
+            color="neutral"
+            variant="outline"
+            :disabled="!hydrated || creating"
+            :label="t('app.cancel')"
+            data-testid="project-create-cancel"
+            @click="emit('cancel')"
+          />
+          <template v-else>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-arrow-left"
+              :ui="{ leadingIcon: 'rtl:rotate-180' }"
+              :disabled="!hydrated || creating"
+              :label="t('states.previous')"
+              data-testid="project-create-prev"
+              @click="emit('prev')"
+            />
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              :disabled="!hydrated || creating"
+              :label="t('app.cancel')"
+              data-testid="project-create-cancel"
+              @click="emit('cancel')"
+            />
+          </template>
+        </div>
+        <div class="ms-auto flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="props.activeStep !== 'goals'"
+            type="submit"
+            color="primary"
+            trailing-icon="i-lucide-arrow-right"
+            :ui="{ trailingIcon: 'rtl:rotate-180' }"
+            :disabled="!hydrated || !defaults || creating || saved"
+            :label="t('states.next')"
+            data-testid="project-create-next"
+          />
+          <UButton
+            v-else
+            type="submit"
+            icon="i-lucide-plus"
+            :disabled="!hydrated || !defaults || creating || saved || !!aiDraft && !attested"
+            :loading="creating"
+            :label="t('projects.create.createFinal')"
+            data-testid="project-create-submit"
+          />
+        </div>
+      </SharedFormActions>
+      <SharedFormActions v-else>
         <UButton type="button" color="neutral" variant="outline" :disabled="!hydrated || creating" :label="t('app.cancel')" @click="emit('cancel')" />
         <UButton type="submit" icon="i-lucide-plus" :disabled="!hydrated || !defaults || creating || saved || !!aiDraft && !attested" :loading="creating" :label="t('projects.create.createFinal')" data-testid="project-create-submit" />
       </SharedFormActions>

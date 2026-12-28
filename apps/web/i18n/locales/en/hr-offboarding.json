@@ -50,7 +50,6 @@
       "emptyFiltered": "No departures match the filters",
       "searchValue": "Search: {value}",
       "clearedChip": "Clearance: {state}",
-      "new": "Register departure",
       "employee": "Employee",
       "date": "Last working day",
       "reason": "Reason",
@@ -69,7 +68,8 @@
       "heldAssets": "The employee still holds {count} unreturned asset | The employee still holds {count} unreturned assets",
       "registered": "Departure registered",
       "noReason": "No reason recorded",
-      "startClearance": "Start clearance"
+      "startClearance": "Start clearance",
+      "employeeRecord": "Employee, departure and settlement"
     },
     "form": {
       "name": "Plan name",
@@ -104,13 +104,8 @@
       "employee": "Employee",
       "employeePlaceholder": "Choose the employee",
       "employeeRequired": "Choose an employee",
-      "departureDate": "Last working day",
-      "departureReason": "Departure reason",
-      "departureReasonRequired": "Choose a reason",
       "description": "Notes",
-      "setContractEnd": "Set the contract end date",
-      "clearancePlan": "Clearance plan",
-      "noClearancePlan": "No plan"
+      "clearancePlan": "Clearance plan"
     },
     "actions": {
       "complete": "Complete",

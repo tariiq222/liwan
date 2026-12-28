@@ -10,6 +10,7 @@ import {
   CustomerCreateSchema,
   CustomerFieldRemovalDetailsSchema,
   CustomerListSchema,
+  CustomerOwnerFilterSchema,
   CustomerPatchSchema,
   CustomerSchema,
   CustomerSettingsPatchSchema,
@@ -19,7 +20,8 @@ import { IMAGE_UPLOAD_LIMITS } from '../../common/imageUpload'
 
 const CUSTOMER = {
   id: 7, name: 'Mother', erased: false, phone: '+966501234567', email: null, is_company: false,
-  parent: { id: 3, name: 'Trading house' }, active: true, company: null,
+  parent: { id: 3, name: 'Trading house' }, owner: { id: 9, name: 'Sara', user_id: 9 }, active: true,
+  created_at: '2026-12-25T09:00:00Z', company: null,
   external_ref: 'C-001', legal_name: 'Mother Trading LLC', tax_number: '300000000000003', commercial_registration: null,
   address: { street: 'King Fahd Rd', street2: null, city: 'Riyadh', zip: null, country: { id: 194, name: 'Saudi Arabia' } },
   has_logo: true,
@@ -32,8 +34,8 @@ describe('CustomerSchema', () => {
     expect(CustomerSchema.parse(CUSTOMER)).toEqual(CUSTOMER)
     expect(Object.keys(CustomerSchema.shape).sort()).toEqual(
       [
-        'active', 'address', 'commercial_registration', 'company', 'email', 'erased', 'external_ref', 'has_logo', 'id',
-        'is_company', 'legal_name', 'name', 'parent', 'phone', 'properties', 'tax_number',
+        'active', 'address', 'commercial_registration', 'company', 'created_at', 'email', 'erased', 'external_ref',
+        'has_logo', 'id', 'is_company', 'legal_name', 'name', 'owner', 'parent', 'phone', 'properties', 'tax_number',
       ],
     )
     expect(() => CustomerSchema.parse({ ...CUSTOMER, properties: [{ key: 'tier', label: 'Tier', type: 'selection', value: 'gold' }] })).toThrow()
@@ -50,6 +52,15 @@ describe('CustomerSchema', () => {
     expect(CustomerSchema.parse({ ...CUSTOMER, phone: null, company: { id: 2, name: 'Branch A' } }).company).toEqual({ id: 2, name: 'Branch A' })
     expect(() => CustomerSchema.parse({ ...CUSTOMER, phone: '0501234567' })).toThrow()
     expect(() => CustomerSchema.parse({ ...CUSTOMER, parent: { id: 3 } })).toThrow()
+  })
+
+  it('names its owner by user id, or nobody, and its creation in UTC', () => {
+    expect(CustomerSchema.parse({ ...CUSTOMER, owner: null }).owner).toBeNull()
+    expect(() => CustomerSchema.parse({ ...CUSTOMER, owner: { id: 9, name: 'Sara' } })).toThrow()
+    expect(() => CustomerSchema.parse({ ...CUSTOMER, created_at: '2026-12-25 09:00:00' })).toThrow()
+    expect(CustomerOwnerFilterSchema.parse(9)).toBe(9)
+    expect(CustomerOwnerFilterSchema.parse('none')).toBe('none')
+    expect(() => CustomerOwnerFilterSchema.parse('me')).toThrow()
   })
 
   it('wraps customers in a list envelope', () => {
@@ -80,6 +91,12 @@ describe('customer writes', () => {
     expect(CustomerPatchSchema.parse({ phone: null })).toEqual({ phone: null })
     expect(() => CustomerPatchSchema.parse({})).toThrow()
     expect(() => CustomerPatchSchema.parse({ create_new: true })).toThrow()
+  })
+
+  it('sets the owner by user id, and null clears it', () => {
+    expect(CustomerCreateSchema.parse({ name: 'Son', owner_id: 9 }).owner_id).toBe(9)
+    expect(CustomerPatchSchema.parse({ owner_id: null })).toEqual({ owner_id: null })
+    expect(() => CustomerPatchSchema.parse({ owner_id: 0 })).toThrow()
   })
 
   it('takes the documents of a commercial party, bounded, and null clears one', () => {

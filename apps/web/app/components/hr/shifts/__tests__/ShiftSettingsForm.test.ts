@@ -11,8 +11,7 @@ import { formatTimezoneLabel } from '../../../../utils/timezones'
 // The shift reference is one SharedSettingsCard: its draft and revision come from useSettingsForm, and the card's `save`
 // (driven by the page's one save bar) runs the form's submit. It sends only the fields it changed, with the revision the
 // manager read; a save after someone else's answers 409, keeps the draft and locks the card until a reload.
-const initial = { day_reference: 'company', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh', today: '2026-10-23', default_schedule: { id: 7, name: 'Sun-Thu' }, revision: 0 }
-const schedules = { items: [{ id: 7, name: 'Sun-Thu' }, { id: 9, name: 'Every day' }] }
+const initial = { day_reference: 'company', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh', today: '2026-10-23', revision: 0 }
 const filename = resolve(import.meta.dirname, '../ShiftSettingsForm.vue')
 const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
 const code = ts.transpileModule(
@@ -32,7 +31,6 @@ function load(hydrated = true, canEdit = true) {
     useI18n: () => ({ t: (key: string) => timezoneMessages[key] ?? key, te: (key: string) => key in timezoneMessages, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(hydrated),
     usePatchHrShiftSettings: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    useHrShiftSchedules: () => ({ data: Vue.ref(schedules) }),
     useSettingsForm,
     formatTimezoneLabel,
   }
@@ -63,21 +61,6 @@ describe('shift settings draft', () => {
     await form.submit()
     expect(save).toHaveBeenCalledWith({ day_reference: 'user', revision: 2 })
     expect(form.state.value.dirty).toBe(false)
-  })
-
-  it('offers the active schedules and always keeps the current default selectable', () => {
-    const { form, props } = load()
-    expect(form.scheduleItems.value).toEqual([{ value: 7, label: 'Sun-Thu' }, { value: 9, label: 'Every day' }])
-    props.settings = { ...initial, default_schedule: { id: 3, name: 'Archived week' } }
-    expect(form.scheduleItems.value[0]).toEqual({ value: 3, label: 'Archived week' })
-  })
-
-  it('sends the default schedule only when it changed', async () => {
-    const { form, save } = load()
-    form.draft.value.defaultSchedule = 9
-    expect(form.state.value.dirty).toBe(true)
-    await form.submit()
-    expect(save).toHaveBeenCalledWith({ day_reference: 'company', default_schedule_id: 9, revision: 0 })
   })
 
   it('refreshes a clean form from server state', async () => {
