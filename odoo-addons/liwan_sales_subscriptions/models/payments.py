@@ -8,18 +8,6 @@ class AccountPayment(models.Model):
     # The subscription this payment prepays: money received on the quotation that opened it.
     liwan_subscription_id = fields.Many2one('liwan.subscription', 'Prepaid subscription', readonly=True, copy=False, index='btree_not_null')
 
-    def _liwan_invoices_keeping_money(self):
-        """What took money of these payments and gave back less than that on its own credit notes, by a payment or a bank
-        statement line: the invoices they settled."""
-        keeping = self.env['account.move']
-        settled = self.move_id.line_ids.matched_debit_ids.grouped(lambda partial: partial.debit_move_id.move_id)
-        for invoice, taken in settled.items():
-            credited = invoice.reversal_move_ids.line_ids.matched_debit_ids
-            returned = credited.filtered(lambda part: part.debit_move_id.statement_line_id or part.debit_move_id.payment_id.payment_type == 'outbound')
-            if invoice.company_currency_id.compare_amounts(sum(taken.mapped('amount')), sum(returned.mapped('amount'))) > 0:
-                keeping |= invoice
-        return keeping
-
 
 class PaymentTransaction(models.Model):
     _inherit = 'payment.transaction'
