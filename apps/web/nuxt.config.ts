@@ -1,7 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles.ts'
 
-const localeFiles = discoverLocaleFiles(fileURLToPath(new URL('./i18n/locales', import.meta.url)))
+// Validate discovered locale pairs. Application messages are loaded by the
+// route-locales module; only the shared foundation joins Nuxt's locale payload.
+discoverLocaleFiles(fileURLToPath(new URL('./i18n/locales', import.meta.url)))
 
 // Shared multi-tenant lane is opt-in. Dedicated (default) keeps the historical topology:
 // Nuxt talks to Odoo directly and routeRules proxy Odoo browser paths.
@@ -38,7 +40,7 @@ export default defineNuxtConfig({
     },
   },
   devtools: { enabled: process.env.NODE_ENV === 'development' && process.env.NUXT_DEVTOOLS_ENABLED === 'true' },
-  modules: ['@nuxt/ui', '@vueuse/nuxt', '@nuxtjs/i18n'],
+  modules: ['@nuxt/ui', '@vueuse/nuxt', '@nuxtjs/i18n', './i18n/module'],
   icon: {
     provider: 'none',
     fallbackToApi: false,
@@ -75,14 +77,12 @@ export default defineNuxtConfig({
   },
   i18n: {
     experimental: { prerenderMessages: true },
-    // One file per pillar namespace, merged by @nuxtjs/i18n into a single
-    // message object per locale — key paths are unchanged ($t('tasks.state.done')
-    // still resolves). A pillar owns its own namespace file: adding
-    // i18n/locales/{ar,en}/<name>.json is enough. The files list is discovered
-    // from the locale folders (common.json first); a missing ar/en pair fails the load.
+    // Common, UI and commercial layer messages remain Nuxt-managed. The local
+    // module discovers application namespaces and loads only matched route
+    // dependencies; adding a locale pair and its page needs no bootstrap edit.
     locales: [
-      { code: 'ar', language: 'ar-SA', dir: 'rtl', name: 'العربية', files: localeFiles.ar },
-      { code: 'en', language: 'en', dir: 'ltr', name: 'English', files: localeFiles.en },
+      { code: 'ar', language: 'ar-SA', dir: 'rtl', name: 'العربية', files: ['ar/common.json'] },
+      { code: 'en', language: 'en', dir: 'ltr', name: 'English', files: ['en/common.json'] },
     ],
     defaultLocale: 'ar',
     strategy: 'no_prefix',

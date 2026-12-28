@@ -6,7 +6,7 @@ export const LOCALE_CODES = ['ar', 'en'] as const
 
 export default defineNuxtPlugin({
   name: 'liwan-locale-preference',
-  dependsOn: ['i18n:plugin'],
+  dependsOn: ['i18n:plugin', 'liwan-route-locales'],
   async setup(nuxtApp) {
     const saved = useCookie<string | null>(LOCALE_COOKIE, { default: () => null, path: '/', sameSite: 'lax', maxAge: 60 * 60 * 24 * 365 })
     const i18n = nuxtApp.$i18n as { locale: { value: string }, setLocale: (code: string) => Promise<void> }
