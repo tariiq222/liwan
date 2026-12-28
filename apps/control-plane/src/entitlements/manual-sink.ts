@@ -8,11 +8,11 @@ import { markApplied } from './store.js'
 /** A manual release has no record of its own beside the seam's: there is nothing to lock before the engine's rows. */
 async function lock(): Promise<void> {}
 
-/** The tenant must still be fed by the team, and the job must deliver its newest authorized release (`assertNewestAuthorized`). */
+/** The tenant must still be fed by the team. A restore targets the applied release (checked by assertReleaseAuthority); other jobs deliver the newest authorized release. */
 async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   const fed = await client.query("SELECT 1 FROM entitlement_state WHERE control_tenant_id=$1 AND source='manual'", [job.controlTenantId])
   if (!fed.rowCount) throw Error('order_not_released')
-  await assertNewestAuthorized(client, job, 'manual')
+  if (!job.restore) await assertNewestAuthorized(client, job, 'manual')
 }
 
 /** The tenant confirmed the release: it becomes the applied release (the engine's completing transaction repeats this harmlessly). */

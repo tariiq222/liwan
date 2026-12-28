@@ -106,7 +106,7 @@ class TestTaskRead(LiwanPmoCase):
         self.assertIn('description_html', body)
         self.assertEqual(set(body), TASK_KEYS | {'description_html', 'allocated_hours', 'age_days',
                                                    'cycle_days', 'subtasks', 'depends_on', 'attachments',
-                                                   'planning_enabled', 'can_manage_dependencies', 'created_at', 'updated_at', 'milestone', 'allowed_actions',
+                                                   'planning_enabled', 'can_read_project', 'can_manage_dependencies', 'created_at', 'updated_at', 'milestone', 'allowed_actions',
                                                    'planned_start', 'deliverables', 'progress_method', 'percent_complete',
                                                    'completion_pending', 'completion_revision', 'completion_return_note',
                                                    'completion_policy', 'completion_approver', 'completion_blocked_reason'})
@@ -908,6 +908,7 @@ class TestTaskProjectScope(LiwanPmoCase):
         res = self.api('GET', f'/api/v1/tasks/{task.id}')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()['project'], {'id': private.id, 'name': 'Private HQ'})
+        self.assertFalse(res.json()['can_read_project'])
 
     def test_detail_includes_stage(self):
         self.authenticate('api_emp', 'api_emp_pass_123')

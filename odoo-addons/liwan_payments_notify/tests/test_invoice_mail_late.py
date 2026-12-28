@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The hourly run of ``liwan_payments`` mails what could not be mailed at once, and the credit note of each refund."""
+import random
 from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
@@ -10,9 +11,13 @@ from odoo.tools import mute_logger
 
 from .test_invoice_mail import PDF, InvoiceMailCase
 from odoo.addons.liwan_notify.models.mail_mail import MAX_ENCODED_BYTES
+from odoo.addons.liwan_payments.models import order_finish
 from odoo.addons.liwan_payments.models.access_service import ORDERS_READ
 from odoo.addons.liwan_payments.tests.invoice_mail_common import MailRuns
-from odoo.addons.liwan_payments_notify.models.unmailed_notice import TOO_LARGE_KIND
+from odoo.addons.liwan_payments_notify.models.unmailed_notice import (
+    KIND,
+    TOO_LARGE_KIND,
+)
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MAIL_LOGGER = 'odoo.addons.liwan_payments_notify.models.invoice_mail'
@@ -269,3 +274,117 @@ class TestCreditNoteMail(LateMailCase):
         self.env['ir.config_parameter'].set_param('sale.automatic_invoice', 'False')
         self.run_jobs()
         self.assert_not_mailed(note)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestUnpaidPartNoteMail(LateMailCase):
+    """The credit note of what nobody paid of a cancelled order, which no refund is linked to, reaches the customer like the others."""
+
+    def unpaid_note(self, post=True):
+        """The credit note of the 85 nobody paid of a cancelled order, made with no money to give back."""
+        order, final = self.beside_an_unpaid_invoice(self.pay)
+        note = order._liwan_credit_notes(0.0, {final: 85.0})
+        self.assertEqual((note.amount_total, note.reversed_entry_id, len(note.transaction_ids)), (85.0, final, 0))
+        if post:
+            self.service_api._liwan_post_order_documents(order, note)
+        return note
+
+    def test_the_note_of_an_unpaid_part_is_mailed_once_it_is_posted_and_never_again(self):
+        note = self.unpaid_note(post=False)
+        self.run_jobs()
+        self.assert_not_mailed(note)
+        note.action_post()
+        self.run_jobs()
+        mail = self.assert_mailed(note)
+        self.assertEqual((mail.subject, mail.attachment_ids.raw), (f'إشعار دائن {note.name} / Credit note {note.name}', self.pdf))
+        for state in ('outgoing', 'sent'):
+            mail.state = state
+            self.run_cron()
+            self.run_jobs()
+            self.assertEqual(self.assert_mailed(note), mail)
+
+    def test_a_note_reset_to_draft_is_mailed_again_only_once_it_is_posted_again(self):
+        note = self.unpaid_note()
+        self.run_jobs()
+        old = self.assert_mailed(note)
+        note.button_draft()
+        self.run_jobs()
+        self.assertEqual((self.mails(note), old.state, note.is_move_sent), (old, 'cancel', False))
+        note.action_post()
+        self.run_jobs()
+        self.run_jobs()
+        self.assertEqual(((self.mails(note) - old).mapped('state'), note.is_move_sent), (['outgoing'], True))
+
+    def test_the_notes_of_an_unpaid_part_and_of_the_refund_are_mailed_once_each_in_the_order_they_were_posted(self):
+        for batch in (order_finish.MAIL_BATCH, 1):
+            with self.subTest(batch=batch):
+                order, final = self.beside_an_unpaid_invoice(self.pay)
+                refund = self.env['payment.transaction'].browse(self.record(order, 30.0, f'BOTH-{batch}').ids)
+                unpaid, given_back = notes = self.credit_notes(order).sorted('id')
+                self.assertEqual((unpaid.reversed_entry_id, unpaid.amount_total, len(unpaid.transaction_ids)), (final, 85.0, 0))
+                self.assertEqual((given_back.amount_total, given_back.transaction_ids), (30.0, refund))
+                with (
+                    patch.object(order_finish, 'MAIL_BATCH', batch),
+                    patch.object(random, 'sample', lambda population, size: list(population)[::-1][:size]),
+                ):
+                    self.run_jobs()
+                    self.service_api._liwan_finish_refund(refund)
+                    self.run_jobs()
+                for note in notes:
+                    self.assert_mailed(note)
+                self.assertEqual(self.mails(notes).sorted('id').mapped('res_id'), notes.ids)
+
+    @mute_logger(MAIL_LOGGER)
+    def test_whatever_held_the_note_back_may_end_within_thirty_days_of_its_date_and_mails_it_once(self):
+        for holds in (self.no_sender, self.no_address, self.tenant_not_active, self.not_accepted_by_zatca):
+            for days, mailed in ((29, True), (31, False)):
+                with self.subTest(holds=holds.__name__, days=days):
+                    note = self.unpaid_note()
+                    with holds():
+                        self.run_jobs()
+                        self.age_documents(note, days)
+                        self.run_jobs()
+                        self.assert_not_mailed(note)
+                    self.run_jobs()
+                    self.run_jobs()
+                    if mailed:
+                        self.assert_mailed(note)
+                    else:
+                        self.assert_not_mailed(note)
+
+    @mute_logger(MAIL_LOGGER)
+    def test_a_note_that_cannot_be_mailed_rings_the_readers_once(self):
+        silent = self.unpaid_note()
+        with self.no_address():
+            self.run_jobs()
+            self.run_jobs()
+        # It is mailed now that there is an address, so only the next note meets the limit.
+        self.run_jobs()
+        self.assert_mailed(silent)
+        self.pdf = b'x' * MAX_ENCODED_BYTES
+        large = self.unpaid_note()
+        self.run_jobs()
+        self.run_jobs()
+        self.assert_not_mailed(large)
+        readers = self.env['liwan.access.service']._liwan_users_with_capability(large.company_id, ORDERS_READ)
+        for note, kind in ((silent, KIND), (large, TOO_LARGE_KIND)):
+            bells = self.bells(note, kind)
+            self.assertEqual((len(bells), bells.partner_ids), (len(readers), readers.partner_id))
+
+    def test_a_note_of_staff_is_not_mailed_by_itself(self):
+        """One of an invoice without an order, and one beside the finished refund of an online order that no refund took."""
+        plain = self.customer_invoice()
+        order, final = self.beside_an_unpaid_invoice(self.pay)
+        deposit = order.invoice_ids - final  # before the refund: the credit notes join the documents of the order
+        self.record(order, 10.0, 'STAFF-BESIDE')
+        by_flow = self.credit_notes(order)
+        self.assertEqual((len(deposit), sorted(by_flow.mapped('amount_total'))), (1, [10.0, 85.0]))
+        by_staff = self.env['account.move']
+        for invoice, amount in ((plain, 115.0), (deposit, 5.0)):
+            by_staff |= invoice._liwan_reversal(amount, by_flow.filtered(lambda note, invoice=invoice: note.reversed_entry_id == invoice))
+        by_staff.action_post()
+        self.run_jobs()
+        for note in by_flow:
+            self.assert_mailed(note)
+        self.assertFalse(by_staff.transaction_ids)
+        self.assert_not_mailed(by_staff)

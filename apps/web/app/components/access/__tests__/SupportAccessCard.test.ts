@@ -6,7 +6,7 @@ import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/h
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 import { ApiError } from '../../../composables/useApi'
 
-const access = (approval_settings: boolean) => ({ approval_settings, version: 'p1-v1' })
+const access = (approval_settings: boolean) => ({ support_access_enabled: true, approval_settings, version: 'p1-v1' })
 
 // The real card draws the footer; the stub shows what the form hands it and lets a test press «Save».
 const card = Vue.defineComponent({
@@ -22,7 +22,7 @@ const card = Vue.defineComponent({
 const toggle = Vue.defineComponent({
   inheritAttrs: false,
   props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
-  setup: (props, { emit }) => () => Vue.h('button', { 'data-switch': props.modelValue, 'data-disabled': props.disabled, onClick: () => emit('update:modelValue', !props.modelValue) }),
+  setup: (props, { emit, attrs }) => () => Vue.h('button', { ...attrs, 'data-switch': props.modelValue, 'data-disabled': props.disabled, onClick: () => emit('update:modelValue', !props.modelValue) }),
 })
 const row = Vue.defineComponent({ setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) })
 const stubs = { ...DEFAULT_STUBS, SharedSettingsCard: card, SharedSettingRow: row, USwitch: toggle }
@@ -46,8 +46,8 @@ function mount(canEdit: boolean, mutateAsync = vi.fn(async () => access(true))) 
   return {
     app, mutateAsync,
     card: () => findNode(root, n => n.props['data-card'] === 'support-access')!,
-    toggle: () => findNode(root, n => n.props['data-switch'] !== undefined)!,
-    flip: () => (findNode(root, n => n.props['data-switch'] !== undefined)!.props.onClick as () => void)(),
+    toggle: (id = 'support-approval-settings') => findNode(root, n => n.props['data-testid'] === id)!,
+    flip: (id = 'support-approval-settings') => (findNode(root, n => n.props['data-testid'] === id)!.props.onClick as () => void)(),
     save: () => (findNode(root, n => n.props['data-save'] === 'support-access')!.props.onClick as () => Promise<void>)(),
   }
 }
@@ -59,13 +59,26 @@ describe('support access card', () => {
     view.flip(); await settle()
     expect(view.card().props['data-dirty']).toBe(true)
     await view.save(); await settle()
-    expect(view.mutateAsync).toHaveBeenCalledWith({ approval_settings: true, expected_version: 'p1-v1' })
+    expect(view.mutateAsync).toHaveBeenCalledWith({ support_access_enabled: true, approval_settings: true, expected_version: 'p1-v1' })
+    view.app.unmount()
+  })
+  it('offers a distinct tenant-wide switch with its current state', () => {
+    const view = mount(true)
+    expect(view.toggle('support-access-enabled')?.props['data-switch']).toBe(true)
+    view.app.unmount()
+  })
+  it('saves a general-access revocation without granting approval settings', async () => {
+    const view = mount(true)
+    view.flip('support-access-enabled'); await settle()
+    await view.save(); await settle()
+    expect(view.mutateAsync).toHaveBeenCalledWith({ support_access_enabled: false, approval_settings: false, expected_version: 'p1-v1' })
     view.app.unmount()
   })
   it('support sees it read-only', () => {
     const view = mount(false)
     expect(view.card().props['data-can-edit']).toBe(false)
     expect(view.toggle().props['data-disabled']).toBe(true)
+    expect(view.toggle('support-access-enabled').props['data-disabled']).toBe(true)
     view.app.unmount()
   })
   it('a conflict locks the card', async () => {
@@ -74,6 +87,7 @@ describe('support access card', () => {
     await view.save(); await settle()
     expect(view.card().props['data-conflict']).toBe(true)
     expect(view.toggle().props['data-disabled']).toBe(true)
+    expect(view.toggle('support-access-enabled').props['data-disabled']).toBe(true)
     view.app.unmount()
   })
 })

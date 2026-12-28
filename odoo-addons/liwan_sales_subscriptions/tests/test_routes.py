@@ -26,6 +26,61 @@ class TestDealRoutes(DealCase):
             ('GET', self.contract_url(subscription, '/pdf'), None),
         )
 
+    def test_public_terms_match_the_pdf_without_provisioning_details(self):
+        for cycle, label in (('monthly', 'Monthly'), ('quarterly', 'Quarterly'), ('yearly', 'Yearly')):
+            order = self.deal(cycle=cycle, liwan_subscription_workspace_slug=f'rowad-{cycle}')
+            expected = {'cycle': cycle, 'founding_ends_on': '2025-03-24'}
+            with self.subTest(cycle=cycle):
+                response = self.public(order)
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertEqual(body['subscription_terms'], expected)
+                html = self.env['ir.actions.report']._render_qweb_html('sale.report_saleorder', order.ids)[0].decode()
+                for text in ('Billing Cycle', label, 'First Billing Day', '03/24/2025'):
+                    self.assertIn(text, html)
+                for private in ('admin_login', 'admin_name', 'workspace_slug', 'sara@rowad.example.sa'):
+                    self.assertNotIn(private, str(body))
+                accepted = self.accept(order)
+                self.assertEqual(accepted.status_code, 200, accepted.text)
+                self.assertEqual(accepted.json()['subscription_terms'], expected)
+                self.assertEqual((accepted.json()['state'], accepted.json()['answer']), ('confirmed', 'accepted'))
+                self.assertEqual(self.opened(order).cycle, cycle)
+
+    def test_public_terms_remain_readable_when_expired_or_subscriptions_are_off(self):
+        order = self.deal()
+        order.validity_date = fields.Date.today() - timedelta(days=1)
+        for enabled in (True, False):
+            self.feature(SUBSCRIPTIONS_FEATURE, enabled)
+            body = self.public(order).json()
+            self.assertEqual(body['subscription_terms'], {'cycle': 'monthly', 'founding_ends_on': '2025-03-24'})
+            self.assertTrue(body['expired'])
+            self.assertFalse(body['can_accept'])
+
+    def test_public_acceptance_cannot_change_agreed_terms_or_prices(self):
+        order = self.deal()
+        for field, value in (('subscription_terms', {'cycle': 'yearly'}), ('cycle', 'yearly'), ('founding_ends_on', '2027-01-01'), ('amount_total', 1), ('lines', [])):
+            with self.subTest(field=field):
+                self.refused(self.accept(order, {field: value}), 422, 'unknown_field', field)
+        order.invalidate_recordset()
+        self.assertEqual((order.liwan_subscription_cycle, order.liwan_founding_ends_on.isoformat(), order.amount_total), ('monthly', '2025-03-24', 300.0))
+        self.assertFalse(order.liwan_answer)
+
+    def test_inconsistent_stored_terms_are_refused_without_acceptance_or_sending(self):
+        order = self.deal()
+        order.liwan_founding_ends_on = False
+        self.assertEqual(order._liwan_subscription_problem()['reason'], 'founding_ends_on_missing')
+        self.refused(self.public(order), 422, 'invalid', 'founding_ends_on')
+        self.refused(self.api_as(self.seller, 'GET', self.terms_url(order)), 422, 'invalid', 'founding_ends_on')
+        self.refused(self.accept(order), 422, 'invalid', 'founding_ends_on')
+        order.invalidate_recordset()
+        self.assertEqual(order.state, 'sent')
+        self.assertFalse(order.liwan_answer or order.liwan_subscription_id)
+        draft = self.draft_deal()
+        draft.liwan_founding_ends_on = False
+        self.refused(self.api_as(self.seller, 'POST', f'/api/v1/sales/orders/{draft.id}/send'), 422, 'invalid', 'founding_ends_on')
+        draft.invalidate_recordset()
+        self.assertEqual(draft.state, 'draft')
+
     def test_the_terms_are_saved_read_and_removed(self):
         for mode in ('saas', 'non_saas'):
             with self.subTest(mode=mode):

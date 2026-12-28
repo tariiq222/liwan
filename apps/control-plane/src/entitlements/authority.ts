@@ -13,7 +13,7 @@ const sameExceptAi = (release: Snapshot, delivered: Snapshot) =>
   JSON.stringify(release.modules) === JSON.stringify(delivered.modules) && featuresWithoutAi(release.features) === featuresWithoutAi(delivered.features)
 
 /** The job's release and the tenant's seam state, locked against a change of authorization, applied release and status. */
-type Authority = Release & { status: string; tenant_source: string; applied_revision_id: string | null; applied_entitlement: ReleaseEntitlement | null }
+type Authority = Release & { status: string; tenant_source: string; applied_release_id: string | null; applied_revision_id: string | null; applied_entitlement: ReleaseEntitlement | null }
 
 /**
  * Locks the job's release, then the tenant's state row. The source takes its own locks first (`ReleaseSink.lock`): its
@@ -25,7 +25,7 @@ async function lockedRelease(client: PoolClient, job: SharedReconfigureJob): Pro
   if (!known) return undefined
   await releaseSink(known.source).lock(client, job)
   const release = (await client.query('SELECT * FROM entitlement_releases WHERE id=$1 AND control_tenant_id=$2 FOR SHARE', [job.authority.order_id, job.controlTenantId])).rows[0]
-  const state = release && (await client.query(`SELECT s.status,s.source AS tenant_source,a.revision_id AS applied_revision_id,a.entitlement AS applied_entitlement
+  const state = release && (await client.query(`SELECT s.status,s.source AS tenant_source,s.applied_release_id,a.revision_id AS applied_revision_id,a.entitlement AS applied_entitlement
     FROM entitlement_state s LEFT JOIN entitlement_releases a ON a.id=s.applied_release_id
     WHERE s.control_tenant_id=$1 FOR SHARE OF s`, [job.controlTenantId])).rows[0]
   return state ? { ...release, ...state } : undefined
@@ -84,6 +84,10 @@ export async function assertReleaseAuthority(client: PoolClient, job: SharedReco
   if (!row || (!row.authorized && !await isDerivedOnlyRestore(client, job, applied))) throw Error('order_not_released')
   if (row.status === 'ended' && !job.restore) throw Error('tenant_ended')
   const sink = releaseSink(row.source)
+  if (job.restore && row.source !== 'billing') {
+    // A pending release never replaces the applied source authority of an isolated restore.
+    if (row.id !== row.applied_release_id || !row.applied_at || row.applied_revision_id !== target) throw Error('stale_target')
+  }
   await sink.verifyTarget(client, job)
   if (targetEntitlement(row, target)?.digest !== job.authority.entitlement.digest) throw Error('observed_mismatch')
   if (job.authority.recoverable_predecessors) {

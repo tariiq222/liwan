@@ -19,7 +19,7 @@ const SUBSCRIPTION_EFFECT_CODES = [
 const GATE_CODES = ['config_forbidden', 'effect_scope_refused', 'effect_start_failed', 'effect_unknown', 'gate_internal', 'network_secrets_present', 'request_invalid', 'runtime_unconfigured', 'runtime_untrusted']
 /** The control plane's own refusals. `observed_<state>` is a read-back that does not prove the effect. */
 const WORKER_CODES = [
-  'catalog_mismatch', 'commercial_reconcile_failed', 'effect_conflict', 'effect_identity_mismatch', 'enrollment_authority_invalid', 'idempotency_conflict', 'lease_expired', 'observe_aborted',
+  'applied_order_missing', 'catalog_mismatch', 'commercial_lifecycle_authority_unavailable', 'commercial_reconcile_failed', 'effect_conflict', 'effect_identity_mismatch', 'enrollment_authority_invalid', 'idempotency_conflict', 'lease_expired', 'observe_aborted',
   'observed_absent', 'observed_partial', 'observed_present', 'observed_unknown', 'order_not_released', 'receipt_not_verified', 'recovery_predecessor_invalid',
   'restore_approval_unavailable', 'restore_readback_mismatch', 'restore_target_not_empty', 'restore_target_reserved', 'runtime_writer_contended',
   'shared_adapter_unavailable', 'shared_artifact_invalid', 'shared_artifact_mismatch', 'shared_claim_missing', 'shared_effect_authority_changed', 'shared_effect_unverified',
