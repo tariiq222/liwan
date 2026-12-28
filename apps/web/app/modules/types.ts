@@ -3,7 +3,7 @@ import type { ZodType } from 'zod'
 import type { CallChipSeam } from '@liwan/ui/app/composables/useCallChip'
 import type { IconTint } from '@liwan/ui/app/types/shell'
 
-/** The 14 top-level mental domains of Settings navigation (6 platform + 8 app domains). */
+/** The 15 top-level mental domains of Settings navigation (6 platform + 9 app domains). */
 export type SettingsDomainId =
   | 'company'
   | 'team'
@@ -18,6 +18,7 @@ export type SettingsDomainId =
   | 'telephony-appointments'
   | 'inventory-purchase'
   | 'work-projects'
+  | 'healthcare'
   | 'ai'
 
 /**
