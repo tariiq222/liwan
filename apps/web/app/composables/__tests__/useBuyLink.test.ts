@@ -35,6 +35,16 @@ describe('buy-link flow', () => {
     expect(api.mock.calls.filter(call => call[0].endsWith('/order'))).toHaveLength(1)
     expect(await flow.confirm()).toBe('/pay/order/9?access_token=order-token-1234567890')
   })
+  it('discards stale confirmation even when fetching the new price fails', async () => {
+    const { flow, api, verified } = fixture(); await verified()
+    api.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Changed', undefined, { reason: 'price_changed' }))
+      .mockRejectedValueOnce(new ApiError(0, 'http_error', 'Offline'))
+    expect(await flow.confirm()).toBeNull()
+    expect(flow.quote.value).toBeNull()
+    expect(flow.priceChanged.value).toBe(true)
+    expect(await flow.confirm()).toBeNull()
+    expect(api.mock.calls.filter(call => call[0].endsWith('/order'))).toHaveLength(1)
+  })
   it('removes confirmation when quantity changes and refuses values outside server bounds', async () => {
     const { flow, api, verified } = fixture(); await verified()
     flow.quantity.value = 3
