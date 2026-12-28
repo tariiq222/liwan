@@ -25,7 +25,7 @@ const activeCount = computed(() => Number(Boolean(filters.value.q)) + Number(Boo
 const rowTo = (customer: Customer) => profileRecordTo(customer.id, route.fullPath)
 const customerName = (customer: Customer) => customer.erased ? t('platformCenterCustomers.erased') : customer.name
 const columns = computed<TableColumn<Customer>[]>(() => [
-  { accessorKey: 'name', header: t('platformCenterCustomers.name'), meta: { title: true } },
+  { accessorKey: 'name', header: t('platformCenterCustomers.name') },
   { accessorKey: 'email', header: t('platformCenterCustomers.email') },
   { accessorKey: 'phone', header: t('platformCenterCustomers.phone') },
   { accessorKey: 'active', header: t('platformCenterCustomers.status') },

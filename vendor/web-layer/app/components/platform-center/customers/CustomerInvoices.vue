@@ -35,14 +35,14 @@ const invoiceTo = (row: FinanceInvoice) => `/finance/sales/invoices/${row.id}`
 const paymentTo = (row: FinancePayment) => `/finance/payments/${row.id}`
 const documentLabel = (name: string | null) => t('platformCenterCustomers.documentNewTab', { name: name ?? t('platformCenterCustomers.draft') })
 const invoiceColumns = computed<TableColumn<FinanceInvoice>[]>(() => [
-  { accessorKey: 'name', header: t('platformCenterCustomers.number'), meta: { title: true } },
+  { accessorKey: 'name', header: t('platformCenterCustomers.number') },
   { accessorKey: 'invoice_date', header: t('platformCenterCustomers.date') },
   { accessorKey: 'amount_total', header: t('platformCenterCustomers.amount') },
   { accessorKey: 'amount_residual', header: t('platformCenterCustomers.remaining') },
   { accessorKey: 'payment_state', header: t('platformCenterCustomers.status') },
 ])
 const paymentColumns = computed<TableColumn<FinancePayment>[]>(() => [
-  { accessorKey: 'name', header: t('platformCenterCustomers.number'), meta: { title: true } },
+  { accessorKey: 'name', header: t('platformCenterCustomers.number') },
   { accessorKey: 'date', header: t('platformCenterCustomers.date') },
   { accessorKey: 'amount', header: t('platformCenterCustomers.amount') },
   { accessorKey: 'state', header: t('platformCenterCustomers.status') },
