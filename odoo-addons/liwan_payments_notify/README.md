@@ -1,7 +1,8 @@
 # liwan_payments_notify
 
 Bridge (rank 5, `auto_install` on the shared services `liwan_payments` and `liwan_notify`). It mails a customer an invoice
-or a credit note, by itself only the invoice issued for an online payment and the credit note of its refund, and defines no model, route, capability or
+or a credit note, by itself only the invoice issued for an online payment, the credit note of its refund and the one of what nobody
+paid of a cancelled order, and defines no model, route, capability or
 setting.
 
 ## The shared entry
@@ -27,7 +28,7 @@ otherwise; the sent flag stays. A mail that failed for good keeps the flag too, 
 
 - `payment.transaction._send_invoice` is overridden without `super()`. Every stock path ends there: the post-processing
   of a payment, which wakes stock's cron, and that cron, `_cron_send_invoice`.
-- The hourly cron of `liwan_payments` mails the credit note of each refund, and what stock's cron left (below).
+- The hourly cron of `liwan_payments` mails the credit note of each refund and of each unpaid part, and what stock's cron left (below).
 - Only the invoices of a transaction of a confirmed order are mailed by `_send_invoice`, whoever calls. The payment of a statement, of a
   subscription or of an invoice link carries invoices too, and none of them is mailed here.
 - An invoice staff issued earlier is mailed too, once, when the online payment carries it. That holds for a staff

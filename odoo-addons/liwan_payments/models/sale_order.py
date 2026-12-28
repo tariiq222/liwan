@@ -357,7 +357,7 @@ class SaleOrder(models.Model):
                 raise OtherCurrency(message)
             if self.currency_id.compare_amounts(asked, 0.0) > 0:
                 note = invoice._liwan_reversal(asked, credited)
-                note.ref = self.env._("Unpaid part of %s", invoice.name)
+                note.write({'ref': self.env._("Unpaid part of %s", invoice.name), 'liwan_credits_unpaid': True})
                 credited |= note
                 drafts |= note
             if self.currency_id.compare_amounts(given_back, 0.0) > 0:
