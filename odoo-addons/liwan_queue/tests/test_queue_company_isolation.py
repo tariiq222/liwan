@@ -114,8 +114,8 @@ class TestQueueCompanyIsolation(CompanyIsolationCase):
     def test_calling_in_a_branch_does_not_add_to_issuing_in_the_parent(self):
         user = self._branch_agent('iso_branch_caller')
         permissions = self.env['liwan.access.permission'].search([('key', 'in', (BOARD_READ, TICKETS_ISSUE))])
-        role = self.env['liwan.access.role'].create({
-            'name_ar': 'استقبال', 'type': 'custom', 'company_id': self.company_p.id,
+        role = self.env['liwan.access.role'].with_company(self.company_p).create({
+            'name_ar': 'استقبال', 'type': 'custom',
             'permission_ids': [Command.set(permissions.ids)],
         })
         self.env['liwan.access.assignment'].create({

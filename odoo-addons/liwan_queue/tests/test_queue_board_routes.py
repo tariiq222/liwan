@@ -126,6 +126,15 @@ class TestQueueBoardRoutes(LiwanQueueRouteCase):
     def test_cursor_changes_when_the_branch_day_rolls_over(self):
         self.assertNotEqual(self._cursor_at(BEFORE_MIDNIGHT), self._cursor_at(AFTER_MIDNIGHT))
 
+    def test_cursor_changes_when_the_day_end_closes_a_ticket_of_yesterday(self):
+        with self.at(BEFORE_MIDNIGHT):
+            ticket = self.issue()
+        open_overnight = self._cursor_at(AFTER_MIDNIGHT)
+        with self.at(AFTER_MIDNIGHT):
+            self.service._liwan_tick()
+        self.assertEqual(ticket.state, 'closed')
+        self.assertNotEqual(self._cursor_at(AFTER_MIDNIGHT), open_overnight)
+
     def test_cursor_is_stable_while_nothing_changes(self):
         self.issue()
         self.sign_in(self.agent)

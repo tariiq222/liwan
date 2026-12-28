@@ -136,7 +136,8 @@ class LiwanQueueService(models.AbstractModel):
         """The capabilities, any one of which lets a user do ACTION on STEP."""
         if action == 'cancel':
             return frozenset({TICKETS_ISSUE})
-        if action == 'transfer' and step.state == 'waiting':
+        # A step that left is refused as 409, not for want of a capability.
+        if action == 'transfer' and step.state in ('waiting', 'left'):
             return frozenset({TICKETS_ISSUE, TICKETS_CALL})
         return frozenset({TICKETS_CALL})
 

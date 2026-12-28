@@ -2,7 +2,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
-from .queue_settings import POINT_WORD_CHOICES, POINT_WORDS, _range_check
+from .queue_settings import DEFAULTS, POINT_WORD_CHOICES, POINT_WORDS, _range_check
 from .queue_transitions import OPEN_STATES
 from odoo.addons.liwan_api.controllers.common import ApiError
 
@@ -91,12 +91,10 @@ class LiwanQueueQueue(models.Model):
     def _liwan_point_word(self):
         """``(ar, en)`` of what a point of this service is called: its own word, else the branch default."""
         self.ensure_one()
-        word, custom = self.point_word, (self.point_word_custom_ar, self.point_word_custom_en)
+        source, word = self, self.point_word
         if word == 'inherit':
-            Settings = self.env['liwan.queue.settings']
-            word = Settings._liwan_value(self.company_id, 'default_point_word')
-            custom = tuple(
-                Settings._liwan_value(self.company_id, name)
-                for name in ('point_word_custom_ar', 'point_word_custom_en')
-            )
-        return custom if word == 'custom' else POINT_WORDS[word]
+            source = self.env['liwan.queue.settings']._liwan_for(self.company_id) or DEFAULTS
+            word = source['default_point_word']
+        if word == 'custom':
+            return source['point_word_custom_ar'], source['point_word_custom_en']
+        return POINT_WORDS[word]

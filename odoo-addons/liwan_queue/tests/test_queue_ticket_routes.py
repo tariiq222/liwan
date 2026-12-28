@@ -221,6 +221,12 @@ class TestQueueTicketRoutes(LiwanQueueRouteCase):
         self._move(self.issue(), 'transfer', target)
         self._move(called, 'transfer', target)
 
+    def test_transfer_of_a_closed_ticket_is_409_for_who_issues_only(self):
+        ticket = self.issue()
+        self.env['liwan.queue.service']._liwan_cancel(ticket)
+        self.sign_in(self.user_with(BOARD_READ, TICKETS_ISSUE))
+        self.assertEqual(self._move(ticket, 'transfer', {'queue_id': self.queue_b.id}, status=409)['code'], 'conflict')
+
     def test_transfer_refuses_the_same_and_a_foreign_service(self):
         ticket = self.issue()
         self.sign_in(self.agent)

@@ -5,6 +5,7 @@ from odoo import api, fields, models
 
 from .queue_calling import OCCUPYING_STATES
 from .queue_settings import DEFAULTS
+from .queue_transitions import OPEN_STATES
 
 NEXT_LIMIT = 5
 # How many of today's last served tickets give the average service time of a service.
@@ -73,10 +74,14 @@ class LiwanQueueBoard(models.AbstractModel):
             of_points = [*in_company, ('queue_ids', 'in', queues.ids)]
             of_hours = [*in_company, ('queue_id', 'in', [False, *queues.ids])]
         Hours = self.env['liwan.queue.hours']
+        # An open step of an earlier day still waits, until the day end closes it.
         # By state and with the calls, because a write that started first may commit last: its older write_date then
         # changes no maximum, but it still moves a step or calls it again.
         steps = self.env['liwan.queue.ticket.step']._read_group(
-            [('queue_id', 'in', queues.ids), ('entered_at', '>=', self._liwan_day_start(company, day))],
+            [
+                ('queue_id', 'in', queues.ids),
+                '|', ('entered_at', '>=', self._liwan_day_start(company, day)), ('state', 'in', OPEN_STATES),
+            ],
             ['state'], ['write_date:max', '__count', 'call_count:sum'],
         )
         configuration = [
