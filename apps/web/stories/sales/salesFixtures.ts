@@ -80,7 +80,7 @@ export const orderInvoicing: SalesOrderInvoicing = {
 export const orderReadyToInvoice: SalesOrderInvoicing = { status: 'to_invoice', amount_invoiced: 0, amount_credited: 0, amount_drafted: 0, amount_to_invoice: 248.4, amount_paid: 0, invoices: [], can_invoice: true, can_down_payment: true }
 
 /** The settings of a tenant that has Inventory but makes no deliveries yet. */
-export const salesSettingsWithDelivery: SalesSettings = { ...salesSettings, delivery_mode: 'none', goods_invoice_policy_default: 'ordered' }
+export const salesSettingsWithDelivery: SalesSettings = { ...salesSettings, delivery_mode: 'none', goods_invoice_policy_default: 'ordered', can_manage_delivery: true }
 /** The deliveries of the confirmed order, asked for and half done: one delivery order ready, 4 of 10 pieces delivered. */
 export const orderDelivery: SalesOrderDelivery = {
   status: 'partial',
