@@ -9,6 +9,6 @@ export const entitlementReconfigureRetry: CliCommand = async ({ pool, out }, arg
   if (!parts || parts.length !== 5 || parts[0] !== tenantId || parts[1] !== jobId || !/^[1-9][0-9]*$/.test(parts[3]!) || !/^[a-f0-9]{64}$/.test(parts[4]!))
     throw Error('--confirm <tenant-id>/<job-id>/<attempt-id>/<fence>/<payload-digest> required for this exact target')
   const result = await retryManualReconfigure(pool, { tenantId, jobId, attemptId: uuid(parts[2]), fence: Number(parts[3]), payloadDigest: parts[4]!, ...parsed })
-  const prefix = result === 'queued' ? 'retry queued' : result === 'already_queued' ? 'already queued' : 'dry run: would retry'
-  out(`${prefix}: manual entitlement job ${jobId} for tenant ${tenantId}`)
+  const prefix = result === 'queued' ? 'retry queued:' : result === 'already_queued' ? 'already queued:' : 'dry run: would retry'
+  out(`${prefix} manual entitlement job ${jobId} for tenant ${tenantId}`)
 }

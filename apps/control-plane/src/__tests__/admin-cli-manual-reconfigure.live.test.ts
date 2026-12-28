@@ -133,8 +133,8 @@ suite('host manual reconfigure retry (private scratch PostgreSQL)', () => {
     if (change === 'operations') await pool.query('UPDATE tenants SET operations_enabled=false WHERE id=$1', [r.control_tenant_id])
     if (change === 'status') await pool.query("UPDATE tenants SET status='deleted' WHERE id=$1", [r.control_tenant_id])
     if (change === 'hosting') await pool.query("UPDATE tenants SET hosting_model='dedicated_managed' WHERE id=$1", [r.control_tenant_id])
-    if (change === 'binding') await pool.query('UPDATE shared_registry_bindings SET enabled=false WHERE control_tenant_id=$1', [r.control_tenant_id])
-    if (change === 'retired') await pool.query('UPDATE shared_registry_bindings SET enabled=false,retired=true WHERE control_tenant_id=$1', [r.control_tenant_id])
+    if (change === 'binding') await pool.query('UPDATE shared_registry_bindings SET enabled=false,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [r.control_tenant_id])
+    if (change === 'retired') await pool.query('UPDATE shared_registry_bindings SET enabled=false,retired=true,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [r.control_tenant_id])
     if (change === 'maintenance') await pool.query("INSERT INTO workspace_maintenance(id,control_tenant_id,operator,reason) VALUES($1,$2,'cli:bob','maintenance fixture')", [randomUUID(), r.control_tenant_id])
     if (change === 'deletion') {
       const customer = randomUUID()

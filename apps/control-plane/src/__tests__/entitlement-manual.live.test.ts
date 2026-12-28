@@ -276,7 +276,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     await grant(tenant, { apps: ['crm'] })
     await deliver(tenant)
     await grant(tenant, { apps: ['crm', 'people'] })
-    await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued; finish or cancel it first')
+    await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued; wait for its worker')
     expect(await releases(tenant)).toHaveLength(2)
     expect(await jobs(tenant)).toHaveLength(2)
   })
