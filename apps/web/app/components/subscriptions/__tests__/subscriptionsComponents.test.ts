@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { vueBindings } from '../../../../tests/vueBindings'
 import { activeSubscription, endedSubscription, foundingSubscription, overdueSubscription, subscriptionRows, suspendedSubscription } from '../../../../stories/subscriptions/subscriptionsFixtures'
+import { newSubscriptionLine, subscriptionLinesBody, subscriptionLinesDraft } from '../../../composables/subscriptions/subscriptionsDraft'
 import * as status from '../../../composables/subscriptions/subscriptionsStatus'
 
 // The compiled component with its script's imports supplied by name, so it runs without Nuxt's auto-imports.
@@ -184,5 +185,29 @@ describe('SubscriptionsLinesPanel', () => {
     expect(html).toContain('31/12/2026')
     expect(html).toContain('data-testid="subscriptions-amount"')
     expect(html).toContain('1300.00 SAR')
+  })
+
+  it.each<[string, string[] | undefined, string]>([
+    ['the whole application without a choice', undefined, 'wholeApplication'],
+    ['the base only for an empty choice', [], 'baseOnly'],
+    ['the chosen module keys in LTR isolates', ['hr.leave', 'hr.payroll'], 'modules'],
+  ])('shows %s', async (_name, options, shown) => {
+    const { options: _options, ...line } = activeSubscription.lines[1]!
+    const html = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [{ ...line, ...(options && { options }) }] } })
+    expect(html).toContain('data-testid="subscriptions-record-line-options-12"')
+    for (const key of ['wholeApplication', 'baseOnly', 'modules']) expect(html.includes(`subscriptions.record.${key}`), key).toBe(key === shown)
+    expect([...html.matchAll(/<bdi dir="ltr">(hr\.[^<]*)<\/bdi>/g)].map(match => match[1])).toEqual(options ?? [])
+  })
+})
+
+describe('SubscriptionsLinesEditPanel', () => {
+  it('builds the lines update body without an options key on any line', () => {
+    const draft = [
+      ...subscriptionLinesDraft(activeSubscription),
+      { ...newSubscriptionLine(), productId: 23, productName: 'تطبيق المشاريع' },
+    ]
+    const body = subscriptionLinesBody(draft)
+    expect(body).toHaveLength(3)
+    for (const line of body) expect('options' in line).toBe(false)
   })
 })
