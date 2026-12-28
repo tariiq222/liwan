@@ -3678,6 +3678,54 @@
       "handler": "list_grades",
       "no_capability_reason": null
     },
+    "GET /api/v1/healthcare/practitioners": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.patients.read",
+        "healthcare.patients.manage",
+        "healthcare.encounters.manage",
+        "healthcare.records.read",
+        "healthcare.records.write",
+        "healthcare.records.confidential",
+        "healthcare.records.break_glass",
+        "healthcare.records.export",
+        "healthcare.prescriptions.sign",
+        "healthcare.audit.read",
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "list_practitioners",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/healthcare/practitioners/{practitioner_id}": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.patients.read",
+        "healthcare.patients.manage",
+        "healthcare.encounters.manage",
+        "healthcare.records.read",
+        "healthcare.records.write",
+        "healthcare.records.confidential",
+        "healthcare.records.break_glass",
+        "healthcare.records.export",
+        "healthcare.prescriptions.sign",
+        "healthcare.audit.read",
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "get_practitioner",
+      "no_capability_reason": null
+    },
     "GET /api/v1/healthcare/records/branch-strictness": {
       "addon": "liwan_healthcare",
       "auth": "user",
@@ -10133,6 +10181,20 @@
       "handler": "patch_grade",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/healthcare/practitioners/{practitioner_id}": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "patch_practitioner",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/healthcare/records/branch-strictness": {
       "addon": "liwan_healthcare",
       "auth": "user",
@@ -14670,6 +14732,48 @@
         "healthcare.enabled"
       ],
       "handler": "unarchive_grade",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/healthcare/practitioners": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "create_practitioner",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/healthcare/practitioners/{practitioner_id}/archive": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "archive_practitioner",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/healthcare/practitioners/{practitioner_id}/unarchive": {
+      "addon": "liwan_healthcare",
+      "auth": "user",
+      "capability_keys": [
+        "healthcare.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "healthcare.enabled"
+      ],
+      "handler": "unarchive_practitioner",
       "no_capability_reason": null
     },
     "POST /api/v1/healthcare/specialties": {

@@ -87,6 +87,18 @@ class TestHealthcarePractitionerModels(HealthcareBranchFixture, TransactionCase)
             self._practitioner(name='Foreign', specialty_id=self._specialty(self.branch).id)
         self.assertEqual((caught.exception.code, caught.exception.field), ('invalid', 'specialty_id'))
 
+    def test_an_account_is_a_member_of_the_company_of_the_practitioner(self):
+        outsider = new_test_user(self.env, login='hc_pract_outsider', company_id=self.branch.id, company_ids=[(6, 0, self.branch.ids)])
+        visitor = self._practitioner(name='Visitor')
+        for write in (
+            lambda: self._practitioner(user_id=outsider.id),
+            lambda: visitor.write({'user_id': outsider.id, 'name': False}),
+        ):
+            with self.assertRaises(ValidationError) as caught, self.cr.savepoint():
+                write()
+            self.assertEqual((caught.exception.code, caught.exception.field), ('invalid', 'user_id'))
+        self.assertEqual(self._practitioner(self.branch, user_id=outsider.id).user_id, outsider)
+
     def test_only_a_settings_manager_of_the_working_company_writes(self):
         rows = {
             company: {
@@ -144,7 +156,8 @@ class TestHealthcarePractitionerModels(HealthcareBranchFixture, TransactionCase)
                         write()
         with self.assertRaises(AccessError) as caught:
             self._as(GRADE, self.branch_manager, self.branch).create({'name': 'New'})
-        self.assertEqual((caught.exception.code, caught.exception.field), ('forbidden', 'name'))
+        refusal = caught.exception
+        self.assertEqual((refusal.status, refusal.code, refusal.field), (403, 'forbidden', 'name'))
         self.assertEqual(self.env[GRADE].search([]).mapped('name'), ['Consultant'])
         seen = self._as(GRADE, self.root_manager, self.parent, self.branch)
         created = seen.create({'name': 'Specialist', 'sequence': 1})

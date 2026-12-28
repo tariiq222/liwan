@@ -2,6 +2,8 @@
 from odoo.fields import Command
 from odoo.tests import new_test_user
 
+from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
+
 # The approved role matrix, written out here on purpose: a change of the addon's constants must change it too.
 ROLES = {
     'healthcare_reception': {
@@ -78,3 +80,33 @@ class HealthcareBranchFixture:
         return cls.env['liwan.access.service'].with_user(user).with_context(
             allowed_company_ids=[cls.parent.id, cls.branch.id],
         )
+
+
+class HealthcareRouteCase(HealthcareBranchFixture, LiwanApiCase):
+    """The feature is open; one manager per company and a receptionist of the parent sign in over HTTP."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.manager_role = cls.env.ref('liwan_healthcare.role_healthcare_manager')
+        cls.manager = cls._member('hc_route_manager', cls.manager_role)
+        cls.branch_manager = cls._member('hc_route_branch', cls.manager_role, granted_in=cls.branch)
+        cls.reception = cls._member('hc_route_reception', cls.env.ref('liwan_healthcare.role_healthcare_reception'))
+
+    def setUp(self):
+        super().setUp()
+        set_probe_feature(self, key='healthcare.enabled')
+
+    def _sign_in(self, user, company=None):
+        """Open a session of USER that works in COMPANY, the parent by default."""
+        user.company_id = company or self.parent
+        self.authenticate(user.login, f'{user.login}_pw')
+
+    def _create(self, path, **values):
+        response = self.api('POST', path, json=values)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _assert_refused(self, response, status, code, field=None):
+        body = response.json()
+        self.assertEqual((response.status_code, body.get('code'), body.get('field')), (status, code, field), response.text)

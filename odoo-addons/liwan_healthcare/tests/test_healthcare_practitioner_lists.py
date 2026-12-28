@@ -1,40 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import tagged
 
-from .common import HealthcareBranchFixture
-from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
+from .common import HealthcareRouteCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 
 SPECIALTIES = '/api/v1/healthcare/specialties'
 GRADES = '/api/v1/healthcare/practitioner-grades'
 MODELS = {SPECIALTIES: 'liwan.healthcare.specialty', GRADES: 'liwan.healthcare.practitioner.grade'}
-MANAGER_ROLE = 'liwan_healthcare.role_healthcare_manager'
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestHealthcarePractitionerLists(HealthcareBranchFixture, LiwanApiCase):
+class TestHealthcarePractitionerLists(HealthcareRouteCase):
     """The specialties of one company and the grades of the tenant over HTTP."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        manager_role = cls.env.ref(MANAGER_ROLE)
-        cls.manager = cls._member('hc_lists_manager', manager_role)
-        cls.branch_manager = cls._member('hc_lists_branch', manager_role, granted_in=cls.branch)
-        cls.reception = cls._member('hc_lists_reception', cls.env.ref('liwan_healthcare.role_healthcare_reception'))
-
-    def setUp(self):
-        super().setUp()
-        set_probe_feature(self, key='healthcare.enabled')
-
-    def _sign_in(self, user, company=None):
-        """Open a session of USER that works in COMPANY, the parent by default."""
-        user.company_id = company or self.parent
-        self.authenticate(user.login, f'{user.login}_pw')
-
-    def _create(self, path, **values):
-        response = self.api('POST', path, json=values)
-        self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
 
     def _listed(self, path, query=''):
         response = self.api('GET', path + query)
@@ -50,10 +27,6 @@ class TestHealthcarePractitionerLists(HealthcareBranchFixture, LiwanApiCase):
             ('POST', f'{path}/{record_id}/archive', {}),
             ('POST', f'{path}/{record_id}/unarchive', {}),
         )
-
-    def _assert_refused(self, response, status, code, field=None):
-        body = response.json()
-        self.assertEqual((response.status_code, body.get('code'), body.get('field')), (status, code, field), response.text)
 
     def _assert_writes_refused(self, path, record_id, status, code):
         for method, url, payload in self._writes(path, record_id):
@@ -75,7 +48,8 @@ class TestHealthcarePractitionerLists(HealthcareBranchFixture, LiwanApiCase):
                 self.assertEqual(first['name'], 'Alpha')
                 self.assertEqual(self.api('GET', path).json(), {'items': [first, second], 'total': 2})
                 self.assertEqual(self._listed(path, '?limit=1&offset=1'), (['Beta'], 2))
-                self.assertEqual(self._listed(path, '?q=lph'), (['Alpha'], 1))
+                for query, names in (('lph', ['Alpha']), ('%20lph%20', ['Alpha']), ('%20', ['Alpha', 'Beta'])):
+                    self.assertEqual(self._listed(path, f'?q={query}'), (names, len(names)))
                 self.assertEqual(self.api('POST', f'{path}/{second["id"]}/archive', json={}).status_code, 200)
                 self.assertEqual(self._listed(path), (['Alpha'], 1))
                 self.assertEqual(self._listed(path, '?archived=false'), (['Alpha'], 1))
@@ -147,9 +121,9 @@ class TestHealthcarePractitionerLists(HealthcareBranchFixture, LiwanApiCase):
     def test_a_branch_session_reads_the_grades_and_cannot_write_them(self):
         self._sign_in(self.manager)
         grade = self._create(GRADES, name='Consultant')
-        both = self._member('hc_lists_both', self.env.ref(MANAGER_ROLE))
+        both = self._member('hc_lists_both', self.manager_role)
         self.env['liwan.access.assignment'].create({
-            'user_id': both.id, 'company_id': self.branch.id, 'role_id': self.env.ref(MANAGER_ROLE).id,
+            'user_id': both.id, 'company_id': self.branch.id, 'role_id': self.manager_role.id,
         })
         for user in (self.branch_manager, both):
             with self.subTest(user.login):
@@ -169,6 +143,12 @@ class TestHealthcarePractitionerLists(HealthcareBranchFixture, LiwanApiCase):
                 with self.subTest(method=method, url=url):
                     self._assert_refused(self.api(method, url, json=payload), 404, 'not_found')
         self.assertEqual(self._rows(SPECIALTIES), [('Elsewhere', 10, True)])
+
+    def test_a_missing_grade_is_not_found(self):
+        self._sign_in(self.manager)
+        for method, url, payload in self._writes(GRADES, 999999999)[1:]:
+            with self.subTest(method=method, url=url):
+                self._assert_refused(self.api(method, url, json=payload), 404, 'not_found')
 
     def test_a_branch_only_manager_reaches_nothing_of_the_parent(self):
         self._sign_in(self.manager)

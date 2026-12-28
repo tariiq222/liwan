@@ -16,16 +16,17 @@ def parse_entry(payload, *, creating):
     require_exact(payload, {'name', 'sequence'}, {'name'} if creating else ())
     values = {}
     if 'name' in payload:
-        values['name'] = _parse_name(payload['name'])
+        values['name'] = parse_name(payload['name'])
     if 'sequence' in payload:
         values['sequence'] = _parse_sequence(payload['sequence'])
     return values
 
 
-def _parse_name(value):
+def parse_name(value, max_length=NAME_MAX_LENGTH):
+    """The trimmed ``name`` of a body, from 1 to ``max_length`` characters, or a 422 naming the field."""
     name = value.strip() if isinstance(value, str) else ''
-    if not 1 <= len(name) <= NAME_MAX_LENGTH:
-        raise ApiError(422, 'invalid', f'must be 1 to {NAME_MAX_LENGTH} characters', field='name')
+    if not 1 <= len(name) <= max_length:
+        raise ApiError(422, 'invalid', f'must be 1 to {max_length} characters', field='name')
     return name
 
 

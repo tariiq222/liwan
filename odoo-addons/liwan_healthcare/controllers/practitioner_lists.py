@@ -5,13 +5,12 @@ from odoo.http import request
 from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     get_record,
-    parse_bool_arg,
-    parse_page,
     requires_capability,
     requires_feature,
 )
 from odoo.addons.liwan_healthcare.controllers.records import (
     READ_CAPABILITIES,
+    dump_page,
     get_company_record,
 )
 from odoo.addons.liwan_healthcare.models.access_service import SETTINGS_MANAGE
@@ -32,7 +31,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='read')
     @requires_capability(*READ_CAPABILITIES, match='any')
     def list_specialties(self, **_):
-        return _page(SPECIALTY, [('company_id', '=', request.env.company.id)])
+        return dump_page(SPECIALTY, [('company_id', '=', request.env.company.id)], dump_entry)
 
     @http.route('/api/v1/healthcare/specialties', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -68,7 +67,7 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_feature('healthcare.enabled', operation='read')
     @requires_capability(*READ_CAPABILITIES, match='any')
     def list_grades(self, **_):
-        return _page(GRADE, [])
+        return dump_page(GRADE, [], dump_entry)
 
     @http.route('/api/v1/healthcare/practitioner-grades', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -97,21 +96,6 @@ class HealthcarePractitionerListsController(http.Controller):
     @requires_capability(SETTINGS_MANAGE)
     def unarchive_grade(self, grade_id, **_):
         return _write(get_record(GRADE, grade_id), {'active': True})
-
-
-def _page(model, domain):
-    """One page of the active entries of ``domain``, or of the archived ones with ``?archived=true``, filtered by ``?q=``."""
-    request.env['liwan.access.service']._liwan_require_healthcare_reader()
-    args = request.httprequest.args
-    limit, offset = parse_page(args)
-    domain = [*domain, ('active', '=', not parse_bool_arg(args, 'archived'))]
-    if args.get('q'):
-        domain.append(('name', 'ilike', args['q']))
-    Model = request.env[model]
-    return {
-        'items': [dump_entry(entry) for entry in Model.search(domain, limit=limit, offset=offset)],
-        'total': Model.search_count(domain),
-    }
 
 
 def _write(entry, values):

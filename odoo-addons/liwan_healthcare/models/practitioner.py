@@ -14,12 +14,16 @@ class LiwanHealthcarePractitioner(models.Model):
     reference points here; archived, never deleted."""
     _name = 'liwan.healthcare.practitioner'
     _description = 'LiwanOS healthcare practitioner'
+    _rec_names_search = ('account_name', 'name')
     _liwan_scope = 'company'
 
     company_id = fields.Many2one(
         'res.company', required=True, index=True, ondelete='restrict', default=lambda self: self.env.company,
     )
     user_id = fields.Many2one('res.users', index='btree_not_null', ondelete='restrict')
+    # What a search by name matches: through ``user_id`` it would miss the practitioners whose account the record rules hide
+    # from the caller, although their names are shown (``rule_access_users_company``).
+    account_name = fields.Char(related='user_id.name')
     # Only for a practitioner without an account: the account carries the name of the others.
     name = fields.Char()
     kind = fields.Selection([(kind, kind) for kind in KINDS], required=True)
@@ -44,10 +48,12 @@ class LiwanHealthcarePractitioner(models.Model):
         for practitioner in self:
             practitioner.display_name = practitioner.user_id.name or practitioner.name
 
-    @api.constrains('company_id', 'specialty_id', 'supervisor_id')
+    @api.constrains('company_id', 'user_id', 'specialty_id', 'supervisor_id')
     def _check_links(self):
         code = 'invalid'
         for practitioner in self:
+            if practitioner.user_id and practitioner.company_id not in practitioner.user_id.company_ids:
+                raise LiwanAccessRule(code, 'the account is not a member of this company', field='user_id')
             for name in ('specialty_id', 'supervisor_id'):
                 linked = practitioner[name]
                 if linked and linked.company_id != practitioner.company_id:
