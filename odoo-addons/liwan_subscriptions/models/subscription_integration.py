@@ -51,6 +51,33 @@ def stamp(moment):
 class LiwanSubscriptionIntegration(models.Model):
     _inherit = 'liwan.subscription'
 
+    def _liwan_founding_retry_eligibility(self):
+        """A current read of the source's deadline, not authority to replay a workspace effect.
+
+        The control plane has neither this clock nor the refund mark in its snapshot. A pending retry retains the
+        first failure's deadline. Refuse at the deadline even when the hourly refund timer has not marked it yet;
+        reading this decision never starts, moves or clears the clock, marks a refund, or changes a revision.
+        """
+        self.ensure_one()
+        self.check_access('read')
+        now = self._liwan_now()
+        started = self.delivery_failed_at
+        deadline = started + timedelta(hours=DELIVERY_REFUND_HOURS) if started else None
+        reason = None
+        if self.status not in ('founding', 'active'):
+            reason = 'subscription_not_founding'
+        elif self.delivery_state == 'delivered':
+            reason = 'already_delivered'
+        elif self.refund_due_at:
+            reason = 'refund_due'
+        elif self.delivery_state not in ('pending', 'failed') or (not started and self.delivery_state == 'failed') or (started and started > now):
+            reason = 'delivery_failure_clock_invalid'
+        elif not started:
+            reason = 'delivery_failure_not_recorded'
+        elif now >= deadline:
+            reason = 'delivery_failure_expired'
+        return {'allowed': reason is None, 'reason': reason, 'checked_at': now, 'retry_before': deadline}
+
     # ---- the delivery report ----
 
     def _liwan_apply_delivery(self, state, reported_at, reason=None, workspace_url=None):

@@ -14,6 +14,7 @@ from odoo import fields, http
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError, requires_feature
+from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_integrations_sa.controllers.integration import integration_route
 from odoo.addons.liwan_integrations_sa.controllers.pull import (
     parse_pull_query,
@@ -126,6 +127,18 @@ def _subscription(subscription_id):
 
 
 class SubscriptionsIntegrationController(http.Controller):
+
+    @integration_route(f'{ITEM}/founding-retry-eligibility', scope=SCOPE_READ, methods=['GET'])
+    @requires_feature(FEATURE, operation='read')
+    def read_founding_retry_eligibility(self, subscription_id, **_):
+        refuse_bound_key()
+        subscription = _subscription(subscription_id)
+        decision = subscription._liwan_founding_retry_eligibility()
+        return request.make_json_response({
+            'subscription_id': subscription.id, 'revision': subscription.revision,
+            'allowed': decision['allowed'], 'reason': decision['reason'],
+            'checked_at': iso(decision['checked_at']), 'retry_before': iso(decision['retry_before']),
+        }, headers=[('Cache-Control', 'no-store')])
 
     @integration_route(f'{ITEM}/delivery', scope=SCOPE_DELIVERY, methods=['PUT'])
     @requires_feature(FEATURE, operation='write')

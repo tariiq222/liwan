@@ -26,6 +26,23 @@ export type UsageLine = { product_code: string; used: number; limit?: number }
 export type UsageBody = { lines: UsageLine[] }
 export type PullQuery = { updatedSince: string; afterId: number; limit: number }
 
+const foundingRetryRefusalSchema = z.enum([
+  'subscription_not_founding', 'already_delivered', 'refund_due', 'delivery_failure_expired',
+  'delivery_failure_not_recorded', 'delivery_failure_clock_invalid',
+])
+const foundingRetryDecisionFields = {
+  subscription_id: z.number().int().positive(), revision: z.number().int().positive(),
+  checked_at: z.iso.datetime(),
+}
+const foundingRetryEligibilitySchema = z.union([
+  z.strictObject({ ...foundingRetryDecisionFields, allowed: z.literal(true), reason: z.null(), retry_before: z.iso.datetime() }),
+  z.strictObject({ ...foundingRetryDecisionFields, allowed: z.literal(false), reason: foundingRetryRefusalSchema, retry_before: z.iso.datetime().nullable() }),
+])
+export type FoundingRetryEligibility = z.infer<typeof foundingRetryEligibilitySchema>
+/** A decision is a current read, never reusable authority to start an effect later. */
+const FOUNDING_RETRY_READ_MAX_AGE_MS = 30_000
+const FOUNDING_RETRY_CLOCK_SKEW_MS = 5_000
+
 export type SourceClient = {
   /** One keyset page, the items still unparsed: the pass decides what a bad item means. */
   pullPage(query: PullQuery): Promise<SourcePage>
@@ -37,6 +54,8 @@ export type SourceClient = {
   /** The customer's logo as the instance sent it. `address` is the snapshot's `logo_url`: data, so it is only compared with the
    *  logo route of this subscription, and the key never goes anywhere it names. */
   getLogo(subscriptionId: string, address: string): Promise<{ contentType: string | null; bytes: Buffer }>
+  /** Reads the source's current delivery/refund deadline; no workspace effect or source state is changed. */
+  getFoundingRetryEligibility(subscriptionId: string): Promise<FoundingRetryEligibility>
 }
 
 export type SourceClientOptions = { sourceUrl: string; key: string; signal?: AbortSignal; fetch?: typeof fetch }
@@ -123,7 +142,7 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     if (!parsed.success) throw new SourceError('invalid_body')
     return parsed.data
   }
-  const subscriptionPath = (subscriptionId: string, resource: 'delivery' | 'usage' | 'logo'): string => {
+  const subscriptionPath = (subscriptionId: string, resource: 'delivery' | 'usage' | 'logo' | 'founding-retry-eligibility'): string => {
     if (!SUBSCRIPTION_ID.test(subscriptionId)) throw new Error('billing_source_subscription_id_invalid')
     return `${API}/${subscriptionId}/${resource}`
   }
@@ -150,5 +169,12 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
     putDelivery: (subscriptionId, body, reportedAt) => write('delivery', subscriptionId, body, reportedAt),
     putUsage: (subscriptionId, body, reportedAt) => write('usage', subscriptionId, body, reportedAt),
     getLogo,
+    async getFoundingRetryEligibility(subscriptionId) {
+      const decision = parse(foundingRetryEligibilitySchema, await request('GET', subscriptionPath(subscriptionId, 'founding-retry-eligibility')))
+      const checked = Date.parse(decision.checked_at), now = Date.now()
+      if (String(decision.subscription_id) !== subscriptionId || now - checked > FOUNDING_RETRY_READ_MAX_AGE_MS || checked - now > FOUNDING_RETRY_CLOCK_SKEW_MS
+        || (decision.allowed && Date.parse(decision.retry_before) <= Math.max(now, checked))) throw new SourceError('invalid_body')
+      return decision
+    },
   }
 }

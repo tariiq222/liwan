@@ -294,6 +294,12 @@
       ]
     },
     {
+      "reason": "Machine read under /api/v1/integration (owner decision F): subscriptions.read integration key, dedicated machine ACLs and company rules, subscriptions.enabled, no sudo or session capability, and the single 404 on authentication or visibility refusal. It reads one subscription's current failed-delivery retry deadline and refund decision without changing its clock or executing a workspace effect.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:read_founding_retry_eligibility"
+      ]
+    },
+    {
       "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope finance.paid_invoices.read, run as the machine identity with ACL rows only (no sudo), feature-gated on finance.enabled, every refusal the single 404. A machine holds no session capability. It returns the stored paid-invoice announcements a receiver repairs lost finance.invoice.paid events with.",
       "routes": [
         "liwan_finance/controllers/integration.py:pull_paid_invoices"

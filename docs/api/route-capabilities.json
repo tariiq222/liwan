@@ -6383,6 +6383,18 @@
       "handler": "pull_subscriptions",
       "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with."
     },
+    "GET /api/v1/integration/subscriptions/{subscription_id}/founding-retry-eligibility": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_founding_retry_eligibility",
+      "no_capability_reason": "Machine read under /api/v1/integration (owner decision F): subscriptions.read integration key, dedicated machine ACLs and company rules, subscriptions.enabled, no sudo or session capability, and the single 404 on authentication or visibility refusal. It reads one subscription's current failed-delivery retry deadline and refund decision without changing its clock or executing a workspace effect."
+    },
     "GET /api/v1/integration/subscriptions/{subscription_id}/logo": {
       "addon": "liwan_subscriptions",
       "auth": "integration_key",

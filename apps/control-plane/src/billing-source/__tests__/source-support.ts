@@ -18,6 +18,7 @@ export function stubClient() {
     putDelivery: vi.fn<SourceClient['putDelivery']>(async () => true),
     putUsage: vi.fn<SourceClient['putUsage']>(async () => true),
     getLogo: vi.fn<SourceClient['getLogo']>(async () => { throw new SourceError('http_404') }),
+    getFoundingRetryEligibility: vi.fn<SourceClient['getFoundingRetryEligibility']>(async () => { throw new SourceError('http_404') }),
   }
   return client satisfies SourceClient
 }

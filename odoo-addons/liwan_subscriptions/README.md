@@ -199,6 +199,24 @@ All four are methods of `liwan.subscription` (`models/subscription_integration.p
   caller's record rule. `revised_at` is moved only by a revision bump, so a usage report never moves a subscription in the pull;
   the field carries an index on `(revised_at, id)`.
 
+### Reading the founding retry deadline
+
+`GET /api/v1/integration/subscriptions/<id>/founding-retry-eligibility` requires the existing secret-key
+`subscriptions.read` scope and `subscriptions.enabled`. A bound key, inaccessible company or missing subscription has
+the same 404 as a refused key. The response has `Cache-Control: no-store` and contains only `subscription_id`, `revision`,
+`allowed`, `reason`, `checked_at` and `retry_before` (UTC timestamps; the deadline is nullable on a refusal).
+
+The decision reads current source state and checks record read access. It allows only a founding or active subscription
+with a recorded failed-delivery clock, a pending or failed delivery, no refund mark, and a deadline still in the future.
+Refusals are `subscription_not_founding`, `already_delivered`, `refund_due`, `delivery_failure_expired`,
+`delivery_failure_not_recorded` or `delivery_failure_clock_invalid`. Exactly 72 hours after the original failure refuses
+even before the hourly timer runs. The read changes no subscription, clock, refund mark, log or revision.
+
+The typed control-plane source reader rejects a foreign subscription, unknown or inconsistent response, an expired allowed
+decision, or a response older than 30 seconds or more than 5 seconds ahead. This read is a recovery prerequisite, not an
+effect authorization: retrying still needs the original job identity, proven physical state and worker fencing. It does
+not queue, repeat or delete any workspace operation.
+
 ## Refund clock of a failed delivery
 
 Owner rule: a paid deal whose setup breaks is kept 72 hours with the team alerted, then refunded. This addon owns the clock and the
