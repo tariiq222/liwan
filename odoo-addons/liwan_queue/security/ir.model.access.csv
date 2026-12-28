@@ -1,1 +1,16 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_queue_settings_board,liwan.queue.settings.board,model_liwan_queue_settings,group_cap_queue_board_read,1,0,0,0
+access_queue_settings_reports,liwan.queue.settings.reports,model_liwan_queue_settings,group_cap_queue_reports_read,1,0,0,0
+access_queue_settings_manage,liwan.queue.settings.manage,model_liwan_queue_settings,group_cap_queue_settings_manage,1,1,1,0
+access_queue_queue_board,liwan.queue.queue.board,model_liwan_queue_queue,group_cap_queue_board_read,1,0,0,0
+access_queue_queue_reports,liwan.queue.queue.reports,model_liwan_queue_queue,group_cap_queue_reports_read,1,0,0,0
+access_queue_queue_manage,liwan.queue.queue.manage,model_liwan_queue_queue,group_cap_queue_settings_manage,1,1,1,0
+access_queue_priority_board,liwan.queue.priority.board,model_liwan_queue_priority,group_cap_queue_board_read,1,0,0,0
+access_queue_priority_reports,liwan.queue.priority.reports,model_liwan_queue_priority,group_cap_queue_reports_read,1,0,0,0
+access_queue_priority_manage,liwan.queue.priority.manage,model_liwan_queue_priority,group_cap_queue_settings_manage,1,1,1,0
+access_queue_hours_board,liwan.queue.hours.board,model_liwan_queue_hours,group_cap_queue_board_read,1,0,0,0
+access_queue_hours_manage,liwan.queue.hours.manage,model_liwan_queue_hours,group_cap_queue_settings_manage,1,1,1,1
+access_queue_point_board,liwan.queue.point.board,model_liwan_queue_point,group_cap_queue_board_read,1,0,0,0
+access_queue_point_call,liwan.queue.point.call,model_liwan_queue_point,group_cap_queue_tickets_call,1,1,0,0
+access_queue_point_reports,liwan.queue.point.reports,model_liwan_queue_point,group_cap_queue_reports_read,1,0,0,0
+access_queue_point_manage,liwan.queue.point.manage,model_liwan_queue_point,group_cap_queue_settings_manage,1,1,1,0

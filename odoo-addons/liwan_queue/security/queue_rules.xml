@@ -1,3 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <record id="rule_liwan_queue_settings_company" model="ir.rule">
+        <field name="name">Queue settings: current company</field>
+        <field name="model_id" ref="model_liwan_queue_settings"/>
+        <field name="global" eval="True"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_liwan_queue_queue_company" model="ir.rule">
+        <field name="name">Queue services: current company</field>
+        <field name="model_id" ref="model_liwan_queue_queue"/>
+        <field name="global" eval="True"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_liwan_queue_point_company" model="ir.rule">
+        <field name="name">Queue service points: current company</field>
+        <field name="model_id" ref="model_liwan_queue_point"/>
+        <field name="global" eval="True"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_liwan_queue_priority_company" model="ir.rule">
+        <field name="name">Queue priority categories: current company</field>
+        <field name="model_id" ref="model_liwan_queue_priority"/>
+        <field name="global" eval="True"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_liwan_queue_hours_company" model="ir.rule">
+        <field name="name">Queue issuing hours: current company</field>
+        <field name="model_id" ref="model_liwan_queue_hours"/>
+        <field name="global" eval="True"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
 </odoo>

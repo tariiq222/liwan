@@ -16,6 +16,17 @@ class LiwanQueueCase(LiwanApiCase):
             cls.env, login='queue_outsider', password='queue_outsider_pass_123',
             name='No Queue access', groups='base.group_user',
         )
+        Queue = cls.env['liwan.queue.queue']
+        cls.queue_a = Queue.create({'name_ar': 'الاستقبال', 'name_en': 'Reception', 'public_label': 'الاستقبال', 'prefix': 'A'})
+        cls.queue_b = Queue.create({'name_ar': 'الصيدلية', 'name_en': 'Pharmacy', 'public_label': 'الصيدلية', 'prefix': 'B'})
+        cls.point_1, cls.point_2 = cls.env['liwan.queue.point'].create([
+            {'label': label, 'queue_ids': [(6, 0, (cls.queue_a | cls.queue_b).ids)]} for label in ('1', '2')
+        ])
+        cls.other_company = cls.env['res.company'].create({'name': 'Queue other branch'})
+        cls.other_queue = Queue.create({
+            'company_id': cls.other_company.id, 'name_ar': 'فرع آخر', 'name_en': 'Other branch',
+            'public_label': 'فرع آخر', 'prefix': 'A',
+        })
 
     @classmethod
     def _create_queue_user(cls, login, name, role):
