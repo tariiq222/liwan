@@ -45,7 +45,7 @@ export function staleTestDocuments(cause: unknown): number | null {
 /** Where a refused switch is fixed: the company profile, or the waiting documents on the page itself. */
 const FIX_LINKS: Record<string, { to: string; labelKey: string }> = {
   company_profile_incomplete: { to: '/settings/company', labelKey: 'financeGovernance.zatca.environment.fix.company' },
-  zatca_backlog_pending: { to: '/settings/apps/finance?tab=zatca#zatca', labelKey: 'financeGovernance.zatca.environment.fix.backlog' },
+  zatca_backlog_pending: { to: '/settings/apps/finance?tab=compliance#zatca', labelKey: 'financeGovernance.zatca.environment.fix.backlog' },
 }
 
 export function modeErrorLink(cause: unknown): { to: string; labelKey: string } | null {

@@ -1,5 +1,5 @@
 # systemd unit that runs the host's measuring alert checks once per start (python3 -B -m deploy.host_checks): the certificate, the
-# inodes and the PostgreSQL connections once, and the stuck queues, stuck crons and unresolved Paymob checkouts for every tenant the
+# disk space, the inodes and the PostgreSQL connections once, and the stuck queues, stuck crons and unresolved Paymob checkouts for every tenant the
 # published registry still binds, each through deploy/alerts.py. The unit fails (non-zero exit, a line in the journal) when an alert was
 # not delivered, a check could not measure, or no alert channel is configured. A clean run calls the optional heartbeat address.
 # What was announced is kept in the unit's state directory (/var/lib/liwan-host-checks), so a standing problem is announced again only
@@ -18,7 +18,7 @@
 #   * `node` (the registry resolver) and `psql` on the host, and the database role of the monitoring grant in
 #     docs/operations/saas-commercial-runbook.md section 5. The checks only read.
 [Unit]
-Description=Liwan host alert checks (certificate, inodes, connections, queues, crons, checkouts)
+Description=Liwan host alert checks (certificate, disk, inodes, connections, queues, crons, checkouts)
 Documentation=file:///opt/liwan/current/deploy/OPERATIONS.md
 
 [Service]

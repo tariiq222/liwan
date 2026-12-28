@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { CustomerErasePreview, CustomerPrivacyIncomplete, CustomerPrivacyItem } from '@liwan/contracts'
-import { blockedByOwner, distinctReasons, groupPrivacyItems, knownPrivacyReason } from '@/composables/customers/customerPrivacyView'
+import type { CustomerErasePreview, CustomerPrivacyIncomplete } from '@liwan/contracts'
+import { blockedByOwner, distinctReasons, groupPrivacyItems, knownPrivacyReason, privacyKeyLabels } from '@/composables/customers/customerPrivacyView'
 
 // What an erase would do to one customer, in plain words: what is erased with counts, what stays and why, what the
 // erase cannot change, and, when something blocks it, exactly what and what to do. A key this build does not know is
@@ -11,9 +11,7 @@ const { t, te, locale } = useI18n()
 const groups = computed(() => groupPrivacyItems(props.preview.items))
 const blockers = computed(() => props.preview.incomplete)
 const minutes = computed(() => Math.max(1, Math.round(props.preview.expires_in / 60)))
-const label = (key: string) => te(`customers.privacy.items.${key}`) ? t(`customers.privacy.items.${key}`) : key
-const notCoveredLabel = (key: string) => te(`customers.privacy.notCoveredKeys.${key}`) ? t(`customers.privacy.notCoveredKeys.${key}`) : key
-const keptWhy = (item: CustomerPrivacyItem) => te(`customers.privacy.keptWhy.${item.key}`) ? t(`customers.privacy.keptWhy.${item.key}`) : t('customers.privacy.erase.keptWhyFallback')
+const { item: label, notCovered: notCoveredLabel, keptWhy } = privacyKeyLabels(t, te)
 function reasonCopy(reason: string) {
   return knownPrivacyReason(reason) ?? 'unknown'
 }
@@ -65,7 +63,7 @@ const blockedByApp = (reason: string) => blockedByOwner(blockers.value, reason).
             <span v-if="item.complete" class="tabular-nums">{{ item.count }}</span>
             <span v-else class="text-muted" :title="t('customers.privacy.erase.unavailableHint')" data-testid="customer-erase-count-unavailable">{{ t('customers.privacy.erase.unavailable') }}</span>
           </div>
-          <p class="text-sm text-muted">{{ keptWhy(item) }}</p>
+          <p class="text-sm text-muted">{{ keptWhy(item.key) }}</p>
         </li>
       </ul>
     </section>

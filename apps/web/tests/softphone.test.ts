@@ -6,12 +6,11 @@ import {
   normalizeDialTarget,
   useSoftphone,
   type AudioSinkLike,
-  type BroadcastChannelLike,
   type RingtonePlayer,
-  type StorageLike,
 } from '../app/composables/useSoftphone'
 import { createCallChip } from '../app/composables/telephony/createCallChip'
 import { useCallChipHost } from '../app/composables/useCallChipHost'
+import { FakeBroadcastHub, FakePhoneLocks, type FakeBroadcastChannel } from './phoneTabFakes'
 import { restoreSessionTeardown, runSessionTeardown } from '../app/utils/sessionTeardown'
 
 const SESSION_GRANT: TelephonySession = {
@@ -24,54 +23,6 @@ const SESSION_GRANT: TelephonySession = {
     { urls: ['turn:turn.example.sa:3478'], username: 'u1', credential: 'c1' },
   ],
   expiresInSeconds: 60,
-}
-
-class FakeStorage implements StorageLike {
-  map = new Map<string, string>()
-  getItem(key: string) { return this.map.get(key) ?? null }
-  setItem(key: string, value: string) { this.map.set(key, value) }
-  removeItem(key: string) { this.map.delete(key) }
-}
-
-class FakeBroadcastHub {
-  channels = new Map<string, Set<FakeBroadcastChannel>>()
-  open(name: string): FakeBroadcastChannel {
-    const ch = new FakeBroadcastChannel(name, this)
-    if (!this.channels.has(name)) this.channels.set(name, new Set())
-    this.channels.get(name)!.add(ch)
-    return ch
-  }
-  deliver(sender: FakeBroadcastChannel, name: string, data: unknown) {
-    for (const peer of this.channels.get(name) ?? []) {
-      if (peer !== sender && !peer.closed) peer.receive(data)
-    }
-  }
-  close(ch: FakeBroadcastChannel) {
-    this.channels.get(ch.name)?.delete(ch)
-  }
-}
-
-class FakeBroadcastChannel implements BroadcastChannelLike {
-  closed = false
-  listeners = new Set<(event: { data: unknown }) => void>()
-  constructor(public name: string, private hub: FakeBroadcastHub) {}
-  postMessage(message: unknown) {
-    if (this.closed) return
-    this.hub.deliver(this, this.name, JSON.parse(JSON.stringify(message)))
-  }
-  addEventListener(_type: 'message', listener: (event: { data: unknown }) => void) {
-    this.listeners.add(listener)
-  }
-  removeEventListener(_type: 'message', listener: (event: { data: unknown }) => void) {
-    this.listeners.delete(listener)
-  }
-  receive(data: unknown) {
-    for (const listener of [...this.listeners]) listener({ data })
-  }
-  close() {
-    this.closed = true
-    this.hub.close(this)
-  }
 }
 
 class FakeEmitter {
@@ -178,8 +129,7 @@ function createFakeRingtone(): RingtonePlayer & { starts: number; stops: number 
 }
 
 const flush = async () => {
-  await Promise.resolve()
-  await Promise.resolve()
+  for (let i = 0; i < 12; i += 1) await Promise.resolve()
   await Vue.nextTick()
 }
 
@@ -214,11 +164,311 @@ describe('useSoftphone', () => {
     vi.useFakeTimers()
   })
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
+  it('registers as the only tab when the browser has neither Web Locks nor BroadcastChannel', async () => {
+    const $api = vi.fn(async () => SESSION_GRANT)
+    const phone = useSoftphone({
+      $api, identity: { userId: 7, companyId: 1 }, locks: null, createChannel: () => null,
+      loadLibrary: async () => createFakeJsSip().lib,
+      ringtone: createFakeRingtone(),
+    })
+    await phone.register()
+    expect(phone.state).toMatchObject({ isLeader: true, phase: 'registered' })
+    expect($api).toHaveBeenCalledTimes(1)
+    await phone.stop({ revoke: false })
+  })
+
+  describe('commands from a follower tab', () => {
+    async function openTabs() {
+      const locks = new FakePhoneLocks()
+      const hub = new FakeBroadcastHub()
+      const jssip = createFakeJsSip()
+      const channels: FakeBroadcastChannel[] = []
+      const onCommandRefused = vi.fn()
+      const makeTab = (tabId: string) => useSoftphone({
+        $api: async () => SESSION_GRANT, identity: { userId: 7, companyId: 1 }, locks, tabId, onCommandRefused,
+        createChannel: (name) => { const channel = hub.open(name); channels.push(channel); return channel },
+        loadLibrary: async () => jssip.lib, ringtone: createFakeRingtone(),
+      })
+      const leader = makeTab('leader')
+      const follower = makeTab('follower')
+      await leader.register()
+      await follower.register()
+      const close = async () => {
+        await follower.stop({ revoke: false })
+        await leader.stop({ revoke: false })
+      }
+      return { leader, follower, leaderChannel: channels[0]!, agent: jssip.agents[0]!, onCommandRefused, close }
+    }
+
+    it('stays quiet when the leader carries the command out', async () => {
+      const { follower, agent, onCommandRefused, close } = await openTabs()
+      expect(follower.call('1002')).toBeNull()
+      agent.outgoingCalls[0]!.session.emit('confirmed')
+      follower.toggleMute()
+      follower.hangUp()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(agent.outgoingCalls).toHaveLength(1)
+      expect(onCommandRefused).not.toHaveBeenCalled()
+      await close()
+    })
+
+    it('reports a dial or an answer the leader refuses', async () => {
+      const { follower, agent, onCommandRefused, close } = await openTabs()
+      agent.registered = false
+      expect(follower.call('1002')).toBeNull()
+      expect(onCommandRefused).toHaveBeenCalledTimes(1)
+      follower.answer()
+      expect(onCommandRefused).toHaveBeenCalledTimes(2)
+      await close()
+    })
+
+    it('reports a dial no leader confirms, and the leader does not place it late when it wakes', async () => {
+      const { follower, leaderChannel, agent, onCommandRefused, close } = await openTabs()
+      leaderChannel.freeze()
+      expect(follower.call('1002')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1_900)
+      expect(onCommandRefused).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(onCommandRefused).toHaveBeenCalledTimes(1)
+      leaderChannel.wake()
+      expect(agent.outgoingCalls).toHaveLength(0)
+      await close()
+    })
+
+    it('carries out a command read in time, but not one read just before the sender reports it lost', async () => {
+      const { follower, leaderChannel, agent, onCommandRefused, close } = await openTabs()
+      leaderChannel.freeze()
+      follower.call('1002')
+      await vi.advanceTimersByTimeAsync(1_400)
+      leaderChannel.wake()
+      expect(agent.outgoingCalls).toHaveLength(1)
+      follower.hangUp()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(onCommandRefused).not.toHaveBeenCalled()
+
+      leaderChannel.freeze()
+      follower.call('1003')
+      await vi.advanceTimersByTimeAsync(1_900)
+      leaderChannel.wake()
+      expect(agent.outgoingCalls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(onCommandRefused).toHaveBeenCalledTimes(1)
+      await close()
+    })
+
+    it('does not restart the phone under a live call when a follower asks for a retry', async () => {
+      const { leader, follower, agent, close } = await openTabs()
+      const session = agent.simulateIncoming('1002')
+      leader.answer()
+      await follower.retry()
+      await flush()
+      expect(leader.state.phase).toBe('in-call')
+      expect(agent.stopped).toBe(false)
+      expect(session.terminate).not.toHaveBeenCalled()
+      await close()
+    })
+  })
+
+  it('replaces a frozen idle leader quickly, but waits much longer for one whose call is still up', async () => {
+    const locks = new FakePhoneLocks()
+    const hub = new FakeBroadcastHub()
+    const jssip = createFakeJsSip()
+    const channels: FakeBroadcastChannel[] = []
+    const makeTab = (tabId: string) => useSoftphone({
+      $api: async () => SESSION_GRANT, identity: { userId: 7, companyId: 1 }, locks, tabId,
+      createChannel: (name) => { const channel = hub.open(name); channels.push(channel); return channel },
+      loadLibrary: async () => jssip.lib, ringtone: createFakeRingtone(),
+    })
+    const a = makeTab('a')
+    const b = makeTab('b')
+    await a.register()
+    await b.register()
+    const session = jssip.agents[0]!.simulateIncoming('1002')
+    a.answer()
+    channels[0]!.freeze()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(a.state).toMatchObject({ isLeader: true, phase: 'in-call' })
+    expect(b.state.isLeader).toBe(false)
+
+    channels[0]!.wake()
+    session.emit('ended')
+    channels[0]!.freeze()
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(b.state).toMatchObject({ isLeader: true, phase: 'registered' })
+    channels[0]!.wake()
+    await flush()
+    expect(a.state).toMatchObject({ isLeader: false, phase: 'registered' })
+    expect(jssip.agents.map(agent => agent.stopped)).toEqual([true, false])
+    await b.stop({ revoke: false, releaseFailover: false })
+    await a.stop({ revoke: false })
+  })
+
+  it('uses an exclusive lock for simultaneous tabs and transfers commands and renewal after failover', async () => {
+    const locks = new FakePhoneLocks()
+    const hub = new FakeBroadcastHub()
+    const jssip = createFakeJsSip()
+    const $api = vi.fn(async () => SESSION_GRANT)
+    const makeTab = (tabId: string) => useSoftphone({
+      $api, identity: { userId: 7, companyId: 1 }, locks,
+      createChannel: name => hub.open(name), loadLibrary: async () => jssip.lib,
+      tabId, ringtone: createFakeRingtone(),
+    })
+    const a = makeTab('a')
+    const b = makeTab('b')
+    await Promise.all([a.register(), b.register()])
+    expect($api).toHaveBeenCalledTimes(1)
+    expect([a, b].filter(phone => phone.state.isLeader)).toHaveLength(1)
+    expect(b.state.phase).toBe('registered')
+    b.call('1002')
+    expect(jssip.agents[0]!.outgoingCalls).toHaveLength(1)
+    b.hangUp()
+    await a.stop({ revoke: false })
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(b.state.isLeader).toBe(true)
+    expect(jssip.agents).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(jssip.agents[1]!.registerCalls).toBe(1)
+    await b.stop({ revoke: false })
+  })
+
+  it('invalidates an in-flight leader and its callbacks on release before granting the follower', async () => {
+    const locks = new FakePhoneLocks()
+    const hub = new FakeBroadcastHub()
+    const jssip = createFakeJsSip()
+    let resolveFirst!: (value: TelephonySession) => void
+    const $api = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValue(SESSION_GRANT)
+    const a = useSoftphone({
+      $api, identity: { userId: 7, companyId: 1 }, locks,
+      tabId: 'a', createChannel: name => hub.open(name), loadLibrary: async () => jssip.lib,
+      ringtone: createFakeRingtone(),
+    })
+    const b = useSoftphone({
+      $api, identity: { userId: 7, companyId: 1 }, locks,
+      tabId: 'b', createChannel: name => hub.open(name), loadLibrary: async () => jssip.lib,
+      ringtone: createFakeRingtone(),
+    })
+    const starting = a.register()
+    await flush()
+    await b.register()
+    void a.stop({ revoke: false })
+    await vi.advanceTimersByTimeAsync(4_000)
+    resolveFirst(SESSION_GRANT)
+    await starting
+    await flush()
+    expect(a.state).toMatchObject({ isLeader: false, phase: 'idle' })
+    expect(b.state).toMatchObject({ isLeader: true, phase: 'registered' })
+    expect(jssip.agents).toHaveLength(1)
+    await b.stop({ revoke: false })
+  })
+
+  it('forwards retry from a follower that mirrors a leader failure', async () => {
+    const hub = new FakeBroadcastHub()
+    const locks = new FakePhoneLocks()
+    const jssip = createFakeJsSip()
+    const $api = vi.fn(async () => SESSION_GRANT)
+    const makeTab = (tabId: string) => useSoftphone({
+      $api, locks, tabId, identity: { userId: 7, companyId: 1 },
+      createChannel: name => hub.open(name), loadLibrary: async () => jssip.lib,
+      ringtone: createFakeRingtone(),
+    })
+    const a = makeTab('a')
+    const b = makeTab('b')
+    await a.register()
+    await b.register()
+    jssip.agents[0]!.emit('registrationFailed')
+    expect(b.state.phase).toBe('failed')
+    await b.retry()
+    await flush()
+    expect($api).toHaveBeenCalledTimes(2)
+    expect(a.state).toMatchObject({ isLeader: true, phase: 'registered' })
+    expect(b.state).toMatchObject({ isLeader: false, phase: 'registered' })
+    await a.stop({ revoke: false, releaseFailover: false })
+    await b.stop({ revoke: false })
+  })
+
+  it.each(['throw', 'reject'])('retries a failed Web Lock request (%s) without electing a leader another way', async (failure) => {
+    const locks = new FakePhoneLocks()
+    const request = vi.spyOn(locks, 'request')
+    if (failure === 'throw') request.mockImplementationOnce(() => { throw new Error('lock unavailable') })
+    else request.mockRejectedValueOnce(new Error('lock unavailable'))
+    const $api = vi.fn(async () => SESSION_GRANT)
+    const phone = useSoftphone({
+      $api, locks, identity: { userId: 7, companyId: 1 },
+      createChannel: () => null, loadLibrary: async () => createFakeJsSip().lib,
+      ringtone: createFakeRingtone(),
+    })
+    await phone.register()
+    expect(phone.state).toMatchObject({ isLeader: false, phase: 'failed' })
+    expect($api).not.toHaveBeenCalled()
+    await phone.retry()
+    expect(phone.state).toMatchObject({ isLeader: true, phase: 'registered' })
+    await phone.stop({ revoke: false })
+  })
+
+  it('binds ownership to the identity until stopped and rejects the previous identity grant after registering anew', async () => {
+    const locks = new FakePhoneLocks()
+    const hub = new FakeBroadcastHub()
+    const jssip = createFakeJsSip()
+    let identity = { userId: 7, companyId: 1 }
+    let resolveOld!: (grant: TelephonySession) => void
+    const $api = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValue(SESSION_GRANT)
+    const phone = useSoftphone({
+      $api, locks, identity: () => identity,
+      createChannel: name => hub.open(name), loadLibrary: async () => jssip.lib,
+      ringtone: createFakeRingtone(),
+    })
+    const oldStart = phone.register()
+    await flush()
+    identity = { userId: 7, companyId: 2 }
+    await phone.register()
+    resolveOld({ ...SESSION_GRANT, extension: '9999' })
+    await oldStart
+    await flush()
+    expect(phone.state).toMatchObject({ isLeader: true, registeredAs: '1001' })
+    expect(jssip.agents).toHaveLength(1)
+    expect([...locks.held.keys()]).toEqual(['liwan-softphone-leader:7:2'])
+    await phone.stop({ revoke: false })
+  })
+
+  it('ignores delayed renewal and audio callbacks after teardown', async () => {
+    const locks = new FakePhoneLocks()
+    const jssip = createFakeJsSip()
+    let resolveRenewal!: (grant: TelephonySession) => void
+    let renewalSignal: AbortSignal | undefined
+    const $api = vi.fn().mockResolvedValueOnce(SESSION_GRANT).mockImplementation((_path, opts) => {
+      renewalSignal = opts.signal
+      return new Promise(resolve => { resolveRenewal = resolve })
+    })
+    const audio: AudioSinkLike = { autoplay: false, srcObject: null, play: vi.fn() }
+    const phone = useSoftphone({
+      $api, identity: { userId: 7, companyId: 1 },
+      createChannel: () => null, loadLibrary: async () => jssip.lib, createAudio: () => audio,
+      ringtone: createFakeRingtone(),
+    })
+    await phone.register()
+    const session = jssip.agents[0]!.simulateIncoming('1002')
+    let track!: (event: unknown) => void
+    session.emit('peerconnection', { peerconnection: { addEventListener: (_type: string, callback: typeof track) => { track = callback } } })
+    await vi.advanceTimersByTimeAsync(40_000)
+    await phone.stop({ revoke: false })
+    expect(renewalSignal?.aborted).toBe(true)
+    resolveRenewal({ ...SESSION_GRANT, password: 'retired-session' })
+    track({ streams: [{}] })
+    jssip.agents[0]!.emit('registered')
+    await flush()
+    expect(phone.state).toMatchObject({ isLeader: false, phase: 'idle', registeredAs: null })
+    expect(audio.srcObject).toBeNull()
+    expect(jssip.agents[0]!.registerCalls).toBe(0)
+  })
+
   it('passes authUsername, password, register_expires and ICE servers to UA, call() and answer()', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const ringtone = createFakeRingtone()
@@ -236,11 +486,10 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone,
       createAudio: () => audioSink,
       tabId: 'tab-a',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -336,7 +585,7 @@ describe('useSoftphone', () => {
   })
 
   it('treats 404 (no extension) as quiet idle with hasExtension=false and never retries', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const loadLibrary = vi.fn()
     const $api = vi.fn(async () => { throw new ApiError(404, 'not_found', 'No extension') })
@@ -346,10 +595,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-no-ext',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -363,8 +611,8 @@ describe('useSoftphone', () => {
     await phone.stop()
   })
 
-  it('elects a single leader tab, mirrors state, forwards follower commands, and fails over on leader close or expiry', async () => {
-    const storage = new FakeStorage()
+  it('elects a single leader tab, mirrors state, forwards follower commands, and fails over on leader close', async () => {
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     let clock = 1_000_000
@@ -375,22 +623,20 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       now: () => clock,
       ringtone: createFakeRingtone(),
       tabId: 'tab-a',
-      registerUnload: () => () => {},
     })
     const tabB = useSoftphone({
       $api,
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       now: () => clock,
       ringtone: createFakeRingtone(),
       tabId: 'tab-b',
-      registerUnload: () => () => {},
     })
 
     await tabA.register()
@@ -427,30 +673,11 @@ describe('useSoftphone', () => {
     expect($api).toHaveBeenCalledTimes(2)
     expect(jssip.agents).toHaveLength(2)
 
-    // Lease expiry failover when a third tab sees an expired lease.
-    clock += 20_000
-    // Freeze tabB heartbeat by stopping it silently without releasing lease.
-    storage.setItem('liwan-softphone-leader:7:1', JSON.stringify({ tabId: 'crashed-tab', expiresAt: clock - 1 }))
-    const tabC = useSoftphone({
-      $api,
-      identity: { userId: 7, companyId: 1 },
-      loadLibrary: async () => jssip.lib,
-      createChannel: name => hub.open(name),
-      storage,
-      now: () => clock,
-      ringtone: createFakeRingtone(),
-      tabId: 'tab-c',
-      registerUnload: () => () => {},
-    })
-    await tabC.register()
-    expect(tabC.state.isLeader).toBe(true)
-
     await tabB.stop({ revoke: false })
-    await tabC.stop({ revoke: false })
   })
 
   it('renews short-lived session credentials before expiry', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     let grantSeq = 0
@@ -465,10 +692,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-renew',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -488,7 +714,7 @@ describe('useSoftphone', () => {
   })
 
   it('re-arms credential renewal when JsSIP auto-reconnects after a disconnect', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     let grantSeq = 0
@@ -508,10 +734,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-reconnect-renew',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -560,7 +785,7 @@ describe('useSoftphone', () => {
   })
 
   it('does not re-arm renewal if agent.start() synchronously triggers disconnected', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const agents: FakeUA[] = []
     let grantSeq = 0
@@ -589,10 +814,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-sync-disconnect',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -616,7 +840,7 @@ describe('useSoftphone', () => {
   })
 
   it('rejects a second incoming call with 486 while busy without disturbing the active call, and refuses concurrent call()', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const ringtone = createFakeRingtone()
@@ -627,10 +851,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone,
       tabId: 'tab-busy',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -662,7 +885,7 @@ describe('useSoftphone', () => {
   })
 
   it('ignores remote hold/unhold events, checks hold/unhold boolean returns, and guards refer() false & stale callbacks', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const $api = vi.fn(async (_path: string, opts?: any) => (opts?.method === 'DELETE' ? { revoked: true } : SESSION_GRANT))
@@ -672,10 +895,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-hold-refer',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -730,7 +952,7 @@ describe('useSoftphone', () => {
   })
 
   it('guards concurrent connectSession/retry with connectGeneration, terminates activeSession on disconnect/registrationFailed, and emits structured failure codes', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const pendingResolvers: Array<(grant: TelephonySession) => void> = []
@@ -744,13 +966,13 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-gen',
-      registerUnload: () => () => {},
     })
 
     const p1 = phone.register()
+    await flush()
     const p2 = phone.retry()
     expect(pendingResolvers).toHaveLength(2)
 
@@ -785,8 +1007,8 @@ describe('useSoftphone', () => {
     await phone.stop()
   })
 
-  it('releases lease silently without triggering sibling failover when receiving a remote teardown message', async () => {
-    const storage = new FakeStorage()
+  it('releases the lock silently without triggering sibling failover when receiving a remote teardown message', async () => {
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const $api = vi.fn(async (_path: string, opts?: any) => (opts?.method === 'DELETE' ? { revoked: true } : SESSION_GRANT))
@@ -796,10 +1018,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId,
-      registerUnload: () => () => {},
     })
 
     const leader = makeTab('tab-leader')
@@ -813,21 +1034,22 @@ describe('useSoftphone', () => {
     expect(leader.state.isLeader).toBe(true)
     expect(jssip.agents).toHaveLength(1)
 
-    // Follower initiates logout teardown -> leader must stop and release lease WITHOUT broadcasting leader-released.
+    // Follower initiates logout teardown -> leader must stop and release the lock WITHOUT broadcasting leader-released.
     await followerInitiator.stop({ revoke: true, notifyTeardown: true, releaseFailover: false })
     await flush()
 
     expect(leader.state.isLeader).toBe(false)
     expect(followerBystander.state.isLeader).toBe(false)
     expect(jssip.agents).toHaveLength(1)
-    expect(storage.getItem('liwan-softphone-leader:7:1')).toBeNull()
+    await flush()
+    expect(locks.held.size).toBe(0)
 
     await leader.stop({ revoke: false, notifyTeardown: false, releaseFailover: false })
     await followerBystander.stop({ revoke: false, notifyTeardown: false, releaseFailover: false })
   })
 
   it('revokes session on stop and swallows errors so logout is never blocked', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const $api = vi.fn(async (_path: string, opts?: any) => {
@@ -840,10 +1062,9 @@ describe('useSoftphone', () => {
       identity: { userId: 7, companyId: 1 },
       loadLibrary: async () => jssip.lib,
       createChannel: name => hub.open(name),
-      storage,
+      locks,
       ringtone: createFakeRingtone(),
       tabId: 'tab-stop',
-      registerUnload: () => () => {},
     })
 
     await phone.register()
@@ -852,13 +1073,106 @@ describe('useSoftphone', () => {
 
     expect(ua.stopped).toBe(true)
     expect($api).toHaveBeenCalledWith('/api/v1/telephony/session', expect.objectContaining({ method: 'DELETE' }))
-    expect(storage.getItem('liwan-softphone-leader:7:1')).toBeNull()
+    await flush()
+    expect(locks.held.size).toBe(0)
   })
 })
 
 describe('createCallChip & useCallChipHost lifecycle', () => {
+  it.each([{ otherCapabilities: [] }, { otherCapabilities: ['crm.leads.work'] }])('does not request caller lookup without customers.read ($otherCapabilities) while phone controls still work', async ({ otherCapabilities }) => {
+    const jssip = createFakeJsSip()
+    const $api = vi.fn(async (_path: string) => SESSION_GRANT)
+    const capabilities = ['telephony.use', ...otherCapabilities]
+    const handle = createCallChip({
+      $api, t: key => key,
+      me: Vue.ref({ id: 7, company: { id: 1 }, capabilities, platform: { readable_features: ['telephony.enabled'], writable_features: ['telephony.enabled'] } }),
+      can: capability => capabilities.includes(capability), currentPath: () => '/calls', notifyError: () => {},
+    }, {
+      createChannel: () => null,
+      loadLibrary: async () => jssip.lib, ringtone: createFakeRingtone(),
+    })
+    await flush()
+    jssip.agents[0]!.simulateIncoming('+966501234567')
+    await flush()
+    expect(handle.seam.state.value.phase).toBe('ringing')
+    expect(handle.seam.state.value.remote).toBe('+966501234567')
+    expect($api.mock.calls.some(([path]) => path === '/api/v1/telephony/lookup')).toBe(false)
+    handle.seam.actions.answer()
+    handle.seam.actions.toggleMute()
+    expect(handle.seam.state.value).toMatchObject({ phase: 'in-call', muted: true, callerCard: null })
+    handle.seam.actions.hangUp()
+    expect(handle.seam.state.value.phase).toBe('registered')
+    expect(handle.seam.actions.call('0501234567')).toBeNull()
+    await flush()
+    expect($api.mock.calls.some(([path]) => path === '/api/v1/telephony/lookup')).toBe(false)
+    expect(jssip.agents[0]!.outgoingCalls).toHaveLength(1)
+    await handle.stop({ revoke: false })
+  })
+
+  it('tells the user when the leader tab refuses a command from this tab', async () => {
+    const locks = new FakePhoneLocks()
+    const hub = new FakeBroadcastHub()
+    const jssip = createFakeJsSip()
+    const notifyError = vi.fn()
+    const mount = () => createCallChip({
+      $api: async () => SESSION_GRANT, t: key => key,
+      me: Vue.ref({ id: 7, company: { id: 1 } }), can: () => false, currentPath: () => '/calls', notifyError,
+    }, {
+      locks, createChannel: name => hub.open(name), loadLibrary: async () => jssip.lib,
+      ringtone: createFakeRingtone(),
+    })
+    const leader = mount()
+    await flush()
+    const follower = mount()
+    await flush()
+    jssip.agents[0]!.registered = false
+    follower.seam.actions.call('1002')
+    expect(notifyError).toHaveBeenCalledExactlyOnceWith('telephony.chip.commandNotDelivered')
+    await follower.stop({ revoke: false })
+    await leader.stop({ revoke: false })
+  })
+
+  it('clears and aborts caller lookup on read-capability loss and resumes lookup when read is restored', async () => {
+    const jssip = createFakeJsSip()
+    const canRead = Vue.ref(true)
+    let resolveLookup!: (value: unknown) => void
+    let signal: AbortSignal | undefined
+    const $api = vi.fn(async (path: string, opts?: any) => {
+      if (path === '/api/v1/telephony/lookup') {
+        signal = opts.signal
+        return new Promise(resolve => { resolveLookup = resolve })
+      }
+      return SESSION_GRANT
+    })
+    const handle = createCallChip({
+      $api, t: key => key,
+      me: Vue.ref({ id: 7, company: { id: 1 }, capabilities: ['telephony.use', 'customers.read'], platform: { readable_features: ['telephony.enabled'], writable_features: ['telephony.enabled'] } }),
+      can: capability => capability === 'customers.read' ? canRead.value : capability === 'telephony.use',
+      currentPath: () => '/calls', notifyError: () => {},
+    }, {
+      createChannel: () => null,
+      loadLibrary: async () => jssip.lib, ringtone: createFakeRingtone(),
+    })
+    await flush()
+    jssip.agents[0]!.simulateIncoming('+966501234567')
+    await flush()
+    expect(handle.seam.state.value.callerCardLoading).toBe(true)
+    canRead.value = false
+    await flush()
+    expect(signal?.aborted).toBe(true)
+    resolveLookup({ number: '+966501234567', partner: { id: 42, name: 'Retired customer', company: null }, calls: [] })
+    await flush()
+    expect(handle.seam.state.value).toMatchObject({ phase: 'ringing', callerCard: null, callerCardLoading: false })
+    canRead.value = true
+    await flush()
+    resolveLookup({ number: '+966501234567', partner: { id: 43, name: 'Current customer', company: null }, calls: [] })
+    await flush()
+    expect(handle.seam.state.value.callerCard?.partnerName).toBe('Current customer')
+    await handle.stop({ revoke: false })
+  })
+
   it('loads caller card via /api/v1/telephony/lookup and builds saveContactTo only for unknown callers with customers.manage', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const me = Vue.ref({
@@ -907,14 +1221,13 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
         t: key => key,
         me,
         can: cap => (cap === 'customers.manage' ? canManageCustomers : true),
-        currentPath: () => currentPath,
+        currentPath: () => currentPath, notifyError: () => {},
       },
       {
         loadLibrary: async () => jssip.lib,
         createChannel: name => hub.open(name),
-        storage,
+        locks,
         ringtone: createFakeRingtone(),
-        registerUnload: () => () => {},
       },
     )
 
@@ -991,7 +1304,7 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
   })
 
   it('clears callerCard immediately on remote change and ignores stale out-of-order lookup responses', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const me = Vue.ref({
@@ -1018,14 +1331,13 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
         t: key => key,
         me,
         can: () => true,
-        currentPath: () => '/calls',
+        currentPath: () => '/calls', notifyError: () => {},
       },
       {
         loadLibrary: async () => jssip.lib,
         createChannel: name => hub.open(name),
-        storage,
+        locks,
         ringtone: createFakeRingtone(),
-        registerUnload: () => () => {},
       },
     )
 
@@ -1077,7 +1389,7 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
   })
 
   it('tears down immediately on capability loss and on runSessionTeardown (logout/company switch)', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const $api = vi.fn(async (_path: string, opts?: any) => (opts?.method === 'DELETE' ? { revoked: true } : SESSION_GRANT))
@@ -1113,9 +1425,8 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
               createCallChip: ctx => createCallChip(ctx, {
                 loadLibrary: async () => jssip.lib,
                 createChannel: name => hub.open(name),
-                storage,
+                locks,
                 ringtone: createFakeRingtone(),
-                registerUnload: () => () => {},
               }),
             }),
           },
@@ -1124,7 +1435,7 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
             t: key => key,
             me,
             can: () => true,
-            currentPath: () => '/calls',
+            currentPath: () => '/calls', notifyError: () => {},
           },
           hydrated,
           client: true,
@@ -1165,7 +1476,7 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
   })
 
   it('layout unmount releases leadership to sibling tabs without revoking the server session or broadcasting teardown', async () => {
-    const storage = new FakeStorage()
+    const locks = new FakePhoneLocks()
     const hub = new FakeBroadcastHub()
     const jssip = createFakeJsSip()
     const $api = vi.fn(async (_path: string, opts?: any) => (opts?.method === 'DELETE' ? { revoked: true } : SESSION_GRANT))
@@ -1202,10 +1513,9 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
                 createCallChip: ctx => createCallChip(ctx, {
                   loadLibrary: async () => jssip.lib,
                   createChannel: name => hub.open(name),
-                  storage,
+                  locks,
                   tabId,
                   ringtone: createFakeRingtone(),
-                  registerUnload: () => () => {},
                 }),
               }),
             },
@@ -1214,7 +1524,7 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
               t: key => key,
               me,
               can: () => true,
-              currentPath: () => '/calls',
+              currentPath: () => '/calls', notifyError: () => {},
             },
             hydrated,
             client: true,
@@ -1246,5 +1556,103 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
 
     tabB.app.unmount()
     await flush()
+  })
+
+  describe('when the page leaves and returns', () => {
+    const userOf = (companyId: number) => ({
+      id: 7,
+      company: { id: companyId },
+      capabilities: ['telephony.use'],
+      platform: { readable_features: ['telephony.enabled'], writable_features: ['telephony.enabled'] },
+    })
+
+    /** This tab's host on a stubbed window, next to another open tab of the same user and company. */
+    async function openPage(meAfterRestore: ReturnType<typeof userOf>) {
+      const page = new EventTarget()
+      vi.stubGlobal('window', page)
+      const locks = new FakePhoneLocks()
+      const hub = new FakeBroadcastHub()
+      const jssip = createFakeJsSip()
+      const me = Vue.ref(userOf(1))
+      const $api = vi.fn(async (_path: string, _opts?: { method?: string }) => SESSION_GRANT)
+      const phoneOptions = {
+        locks, createChannel: (name: string) => hub.open(name), loadLibrary: async () => jssip.lib, ringtone: createFakeRingtone(),
+      }
+      let finishRefresh!: () => void
+      const refreshMe = vi.fn(() => new Promise<void>((resolve) => {
+        finishRefresh = () => { me.value = meAfterRestore; resolve() }
+      }))
+      const host = useCallChipHost({
+        surface: { capability: 'telephony.use', load: async () => ({ createCallChip: ctx => createCallChip(ctx, phoneOptions) }) },
+        context: { $api, t: key => key, me, can: () => true, currentPath: () => '/calls', notifyError: () => {} },
+        hydrated: Vue.ref(true),
+        client: true,
+        refreshMe,
+      })
+      await flush()
+      const other = useSoftphone({ ...phoneOptions, $api, identity: { userId: 7, companyId: 1 } })
+      await other.register()
+      const dispatch = async (type: string, fields = {}) => {
+        page.dispatchEvent(Object.assign(new Event(type), fields))
+        await flush()
+      }
+      const sessionPosts = () => $api.mock.calls.filter(([path, opts]) => path.endsWith('/session') && opts?.method === 'POST').length
+      return { host, other, locks, $api, refreshMe, finishRefresh: () => finishRefresh(), dispatch, sessionPosts }
+    }
+
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    it('ignores a cancelled unload, hands the phone over on pagehide and rejoins after a restore', async () => {
+      const { host, other, $api, refreshMe, finishRefresh, dispatch } = await openPage(userOf(1))
+      await dispatch('beforeunload')
+      expect(host.seam.value?.state.value).toMatchObject({ isLeader: true, phase: 'registered' })
+
+      await dispatch('pagehide')
+      expect(host.seam.value).toBeNull()
+      expect(other.state).toMatchObject({ isLeader: true, phase: 'registered' })
+      expect($api).not.toHaveBeenCalledWith('/api/v1/telephony/session', expect.objectContaining({ method: 'DELETE' }))
+
+      await dispatch('pageshow', { persisted: false })
+      expect(refreshMe).not.toHaveBeenCalled()
+      await dispatch('pageshow', { persisted: true })
+      finishRefresh()
+      await flush()
+      expect(host.seam.value?.state.value).toMatchObject({ isLeader: false, phase: 'registered' })
+
+      await host.dispose()
+      await dispatch('pageshow', { persisted: true })
+      expect(refreshMe).toHaveBeenCalledTimes(1)
+      await other.stop({ revoke: false })
+    })
+
+    it('registers for the session\'s current company when another tab switched it meanwhile', async () => {
+      const { host, other, locks, $api, finishRefresh, dispatch, sessionPosts } = await openPage(userOf(2))
+      await dispatch('pagehide')
+      await other.stop({ revoke: false, notifyTeardown: true })
+      const postsBefore = sessionPosts()
+
+      await dispatch('pageshow', { persisted: true })
+      expect(sessionPosts()).toBe(postsBefore)
+      expect(host.seam.value).toBeNull()
+
+      finishRefresh()
+      await flush()
+      expect(sessionPosts()).toBe(postsBefore + 1)
+      expect([...locks.held.keys()]).toEqual(['liwan-softphone-leader:7:2'])
+      expect($api).not.toHaveBeenCalledWith('/api/v1/telephony/session', expect.objectContaining({ method: 'DELETE' }))
+      await host.dispose()
+    })
+
+    it('stays off when the page leaves again before the identity is refreshed', async () => {
+      const { host, other, finishRefresh, dispatch } = await openPage(userOf(2))
+      await dispatch('pagehide')
+      await dispatch('pageshow', { persisted: true })
+      await dispatch('pagehide')
+      finishRefresh()
+      await flush()
+      expect(host.seam.value).toBeNull()
+      await host.dispose()
+      await other.stop({ revoke: false })
+    })
   })
 })
