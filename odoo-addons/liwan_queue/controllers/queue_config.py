@@ -38,7 +38,7 @@ def get_company_record(model, rec_id):
     return record
 
 
-def _require_services(ids, field):
+def require_services(ids, field):
     """422 on ``field`` unless every id of ``ids`` is a service of the current company."""
     found = company_model('liwan.queue.queue').search_count(
         [('id', 'in', ids), ('company_id', '=', request.env.company.id)],
@@ -57,7 +57,7 @@ def _require_free_prefix(values, queue):
 
 def _point_values(values):
     if 'queue_ids' in values:
-        _require_services(values['queue_ids'], 'queue_ids')
+        require_services(values['queue_ids'], 'queue_ids')
         values['queue_ids'] = [Command.set(values['queue_ids'])]
     return values
 
@@ -65,7 +65,7 @@ def _point_values(values):
 def _require_hours(values, hours):
     """The service is the current company's, and the interval (the saved row under the patch) ends after it starts."""
     if values.get('queue_id'):
-        _require_services([values['queue_id']], 'queue_id')
+        require_services([values['queue_id']], 'queue_id')
     start = values.get('from_minute', hours.from_minute)
     if values.get('to_minute', hours.to_minute) <= start:
         raise ApiError(422, 'invalid', 'the interval must end after it starts', field='to_minute')

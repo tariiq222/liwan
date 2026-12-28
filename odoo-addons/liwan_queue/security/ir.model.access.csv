@@ -30,3 +30,4 @@ access_queue_ticket_link_call,liwan.queue.ticket.link.call,model_liwan_queue_tic
 access_queue_ticket_link_reports,liwan.queue.ticket.link.reports,model_liwan_queue_ticket_link,group_cap_queue_reports_read,1,0,0,0
 access_queue_ticket_link_manage,liwan.queue.ticket.link.manage,model_liwan_queue_ticket_link,group_cap_queue_settings_manage,1,0,0,0
 access_queue_counter_manage,liwan.queue.counter.manage,model_liwan_queue_counter,group_cap_queue_settings_manage,1,0,0,0
+access_queue_device_manage,liwan.queue.device.manage,model_liwan_queue_device,group_cap_queue_settings_manage,1,1,0,1

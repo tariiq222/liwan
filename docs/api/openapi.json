@@ -153517,8 +153517,14 @@
               }
             ]
           },
-          "name": {
+          "name_ar": {
             "type": "string"
+          },
+          "name_en": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "no_show": {
             "maximum": 9007199254740991,
@@ -153538,7 +153544,8 @@
         },
         "required": [
           "id",
-          "name",
+          "name_ar",
+          "name_en",
           "issued",
           "called",
           "served",
@@ -153607,8 +153614,14 @@
                     }
                   ]
                 },
-                "name": {
+                "name_ar": {
                   "type": "string"
+                },
+                "name_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "no_show": {
                   "maximum": 9007199254740991,
@@ -153628,7 +153641,8 @@
               },
               "required": [
                 "id",
-                "name",
+                "name_ar",
+                "name_en",
                 "issued",
                 "called",
                 "served",
@@ -153695,8 +153709,14 @@
                     }
                   ]
                 },
-                "name": {
+                "name_ar": {
                   "type": "string"
+                },
+                "name_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "no_show": {
                   "maximum": 9007199254740991,
@@ -153716,7 +153736,8 @@
               },
               "required": [
                 "id",
-                "name",
+                "name_ar",
+                "name_en",
                 "issued",
                 "called",
                 "served",
@@ -153783,8 +153804,14 @@
                     }
                   ]
                 },
-                "name": {
+                "name_ar": {
                   "type": "string"
+                },
+                "name_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "no_show": {
                   "maximum": 9007199254740991,
@@ -153804,7 +153831,8 @@
               },
               "required": [
                 "id",
-                "name",
+                "name_ar",
+                "name_en",
                 "issued",
                 "called",
                 "served",
@@ -237599,6 +237627,68 @@
         }
       }
     },
+    "/api/v1/public/queue/pairing": {
+      "post": {
+        "operationId": "liwan_queue.QueuePairingController.create_pairing.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "create_pairing",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePairingController",
+          "feature_keys": [
+            "queue.kiosk",
+            "queue.display"
+          ],
+          "feature_operation": null,
+          "handler": "create_pairing",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/public/queue/pairing/status": {
+      "post": {
+        "operationId": "liwan_queue.QueuePairingController.pairing_status.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "pairing_status",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "QueuePairingController",
+          "feature_keys": [
+            "queue.kiosk",
+            "queue.display"
+          ],
+          "feature_operation": null,
+          "handler": "pairing_status",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/public/sales/quotations/{order_id}": {
       "get": {
         "operationId": "liwan_sales.SalesPublicController.get_quotation.get",
@@ -238557,6 +238647,190 @@
           "feature_operation": "read",
           "handler": "get_board",
           "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/devices": {
+      "get": {
+        "operationId": "liwan_queue.QueueDevicesController.list_devices.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_devices",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueDevicesController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_devices",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/devices/pair": {
+      "post": {
+        "operationId": "liwan_queue.QueueDevicesController.pair_device.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "pair_device",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueDevicesController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "pair_device",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/queue/devices/{device_id}": {
+      "delete": {
+        "operationId": "liwan_queue.QueueDevicesController.delete_device.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_device",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueDevicesController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_device",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_queue.QueueDevicesController.patch_device.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_device",
+        "tags": [
+          "liwan_queue"
+        ],
+        "x-liwan": {
+          "addon": "liwan_queue",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "queue",
+          "controller": "QueueDevicesController",
+          "feature_keys": [
+            "queue.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_device",
+          "readonly": null,
           "route_type": "json2"
         }
       }

@@ -3,6 +3,7 @@ from . import (
     payload,
     queue_board,
     queue_config,
+    queue_device,
     queue_report,
     queue_settings,
     queue_ticket,

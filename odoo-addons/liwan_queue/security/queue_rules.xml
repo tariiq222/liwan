@@ -54,4 +54,11 @@
         <field name="global" eval="True"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <!-- A pending pairing has no company: a manager of any branch may bind it. -->
+    <record id="rule_liwan_queue_device_company" model="ir.rule">
+        <field name="name">Queue devices: current company or pending</field>
+        <field name="model_id" ref="model_liwan_queue_device"/>
+        <field name="global" eval="True"/>
+        <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
+    </record>
 </odoo>

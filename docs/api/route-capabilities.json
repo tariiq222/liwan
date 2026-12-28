@@ -880,6 +880,20 @@
       "handler": "delete_stakeholder",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/queue/devices/{device_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "delete_device",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/queue/hours/{hours_id}": {
       "addon": "liwan_queue",
       "auth": "user",
@@ -8183,6 +8197,20 @@
       "handler": "get_board",
       "no_capability_reason": null
     },
+    "GET /api/v1/queue/devices": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_devices",
+      "no_capability_reason": null
+    },
     "GET /api/v1/queue/hours": {
       "addon": "liwan_queue",
       "auth": "user",
@@ -11550,6 +11578,20 @@
         "purchase.enabled"
       ],
       "handler": "write_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/devices/{device_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_device",
       "no_capability_reason": null
     },
     "PATCH /api/v1/queue/hours/{hours_id}": {
@@ -18474,6 +18516,32 @@
       "handler": "start_statement_payment",
       "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
     },
+    "POST /api/v1/public/queue/pairing": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.kiosk",
+        "queue.display"
+      ],
+      "handler": "create_pairing",
+      "no_capability_reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/pairing/status": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.kiosk",
+        "queue.display"
+      ],
+      "handler": "pairing_status",
+      "no_capability_reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies."
+    },
     "POST /api/v1/public/sales/quotations/{order_id}/accept": {
       "addon": "liwan_sales",
       "auth": "public",
@@ -18622,6 +18690,20 @@
         "purchase.enabled"
       ],
       "handler": "create_default_process",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/devices/pair": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "pair_device",
       "no_capability_reason": null
     },
     "POST /api/v1/queue/hours": {

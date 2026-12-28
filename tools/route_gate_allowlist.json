@@ -174,6 +174,13 @@
       ]
     },
     {
+      "reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies.",
+      "routes": [
+        "liwan_queue/controllers/public_pairing.py:create_pairing",
+        "liwan_queue/controllers/public_pairing.py:pairing_status"
+      ]
+    },
+    {
       "reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies.",
       "routes": [
         "liwan_payments/controllers/cards.py:begin_statement_card",

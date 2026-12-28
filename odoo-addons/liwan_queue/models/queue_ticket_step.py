@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, models
 
+from .queue_transitions import OPEN_STATES
+
 
 class LiwanQueueTicketStep(models.Model):
     """One pass of a ticket through one service.
@@ -40,6 +42,8 @@ class LiwanQueueTicketStep(models.Model):
     auto_closed = fields.Boolean(default=False)
 
     _queue_entered_at_idx = models.Index('(queue_id, entered_at)')
+    # The board's cursor reads the open steps of every day on each poll; the day end leaves few of them.
+    _open_queue_idx = models.Index('(queue_id) WHERE state IN %s' % (OPEN_STATES,))
     _occupied_point_unique = models.UniqueIndex(
         "(point_id) WHERE state IN ('called', 'serving')", 'a service point holds one called ticket',
     )
