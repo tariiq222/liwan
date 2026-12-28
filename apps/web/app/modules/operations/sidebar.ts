@@ -1,7 +1,5 @@
-import { OperationRequestListSchema } from '@liwan/contracts'
-import { operationRequestListParams } from '../../composables/operations/useOperations'
 import { normalizedPath } from '../../utils/routePath'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 
@@ -43,24 +41,12 @@ export const operationsSidebar: AppSidebarMenu = {
     {
       capability: 'operations.requests.read',
       queryKey: ['operations', 'requests', 'sidebar', 'counts', 'requests'],
-      async load(api: AppSearchApi) {
-        const [mine, pending] = await Promise.all([
-          api('/api/v1/operations/requests', { query: { ...operationRequestListParams('mine', false), limit: 1 }, schema: OperationRequestListSchema }),
-          api('/api/v1/operations/requests', { query: { ...operationRequestListParams('pending', false), limit: 1 }, schema: OperationRequestListSchema }),
-        ])
-        return {
-          'operation-mine': mine.total,
-          'operation-pending': pending.total,
-        }
-      },
+      load: async (...args) => (await import('./sidebarLoaders')).loadRequestCounts(...args),
     },
     {
       capability: 'operations.monitoring.read',
       queryKey: ['operations', 'requests', 'sidebar', 'counts', 'monitoring'],
-      async load(api: AppSearchApi) {
-        const monitoring = await api('/api/v1/operations/requests', { query: { ...operationRequestListParams('monitoring', false), limit: 1 }, schema: OperationRequestListSchema })
-        return { 'operation-monitoring': monitoring.total }
-      },
+      load: async (...args) => (await import('./sidebarLoaders')).loadMonitoringCount(...args),
     },
   ],
 }
