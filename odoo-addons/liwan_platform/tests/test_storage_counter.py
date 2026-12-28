@@ -15,6 +15,8 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MIB = 1048576
+# A wait on another cursor's lock would never end in one thread: fail instead.
+LOCK_TIMEOUT = '5s'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -259,6 +261,9 @@ class TestStorageCounterConcurrency(TransactionCase):
         """An environment on a connection of its own whose snapshot starts now."""
         cursor = self.registry.cursor()
         self.addCleanup(cursor.close)
+        # For the session, not the transaction: the tests reuse the cursor after a commit. The pool resets it on reuse.
+        cursor.execute('SELECT set_config(%s, %s, false)', ['lock_timeout', LOCK_TIMEOUT])
+        cursor.commit()
         env = api.Environment(cursor, SUPERUSER_ID, {})
         env['ir.attachment'].search_count([], limit=1)
         return env
