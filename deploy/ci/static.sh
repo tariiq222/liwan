@@ -151,7 +151,7 @@ policies() {
   python3 -B -m unittest discover -s deploy/telephony/edge -p 'test_*.py'
   # The web app type check (vue-tsc --build) over the Nuxt types that `nuxt prepare` generates.
   npm -w apps/web run postinstall
-  # The cold vue-tsc --build reached ~8.2 GB (heap out of memory, exit 250) at the old 8 GB cap on the 16 GB runner, so the cap is 12 GB, the value local lanes use.
+  # The cold vue-tsc --build reached ~8.2 GB (heap out of memory, exit 250) at the old 8 GB cap, so the cap is 12 GB, the value local lanes use; the workflow adds swap because the runner has less memory than that.
   NODE_OPTIONS=--max-old-space-size=12288 npm -w apps/web run lint
 }
 

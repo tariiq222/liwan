@@ -16,7 +16,7 @@ restore() {
 }
 mv apps/web/.output "$WORK/dedicated"
 trap restore EXIT
-LIWAN_TENANCY_MODE=shared npm -w apps/web exec -- nuxt build
+LIWAN_TENANCY_MODE=shared NODE_OPTIONS=--max-old-space-size=4096 npm -w apps/web exec -- nuxt build
 LIWAN_ACCEPTANCE_ARTIFACT="$PWD/apps/web/.output" LIWAN_ACCEPTANCE_DEDICATED_ARTIFACT="$WORK/dedicated" \
   node --test tools/shared_isolation_acceptance/isolation-matrix.test.mjs tools/shared_isolation_acceptance/operational-ssr.test.mjs \
   tools/shared_isolation_acceptance/build-mode.test.mjs

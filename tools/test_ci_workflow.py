@@ -283,6 +283,14 @@ class StaticStageTest(unittest.TestCase):
         self.assertEqual(re.findall(r"matrix\.part == '([a-z-]+)'", step), ['policies', 'deploy-restore-upgrade'])
         self.assertIn('postgresql-16-pgvector', step)
 
+    def test_swap_is_added_before_the_web_type_check(self):
+        job = self.static_job()
+        step = re.search(r'(?ms)^      - name: Swap for the web type check\n(.*?)(?=^      - )', job).group(1)
+        self.assertIn("if: matrix.part == 'policies' && steps.profile.outputs.mode != 'docs'", step)
+        self.assertIn('sudo swapon /swapfile', step)
+        self.assertIn('free -g', step)
+        self.assertLess(job.index('Swap for the web type check'), job.index('run: deploy/ci/static.sh'))
+
     def test_the_stage_stays_one_job_for_the_aggregate_and_the_cache(self):
         self.assertNotIn('stage-pass', self.static_job())
         aggregate = re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
@@ -292,7 +300,7 @@ class StaticStageTest(unittest.TestCase):
     def test_the_documentation_profile_runs_in_one_part_only(self):
         job = self.static_job()
         self.assertIn("if: steps.profile.outputs.mode == 'docs' && matrix.part == 'policies'", job)
-        self.assertEqual(job.count("steps.profile.outputs.mode != 'docs'"), 4)  # setup, Python tools, Semgrep rulesets, the script
+        self.assertEqual(job.count("steps.profile.outputs.mode != 'docs'"), 5)  # setup, Python tools, Semgrep rulesets, swap, the script
 
     def test_the_script_runs_one_part_or_all_and_refuses_an_unknown_one(self):
         result = subprocess.run(['bash', str(ROOT / 'deploy/ci/static.sh'), 'unknown'], capture_output=True, text=True, check=False)

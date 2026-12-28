@@ -45,7 +45,8 @@ AI_MOCK_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
 AI_USAGE_ROOT="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 # A production build also refuses the assistant without the key of its phone and email tokens.
 AI_MOCK_TOKEN_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-npx nuxt build
+# The default heap of the CI runner is about 2 GB and the build needs more.
+NODE_OPTIONS=--max-old-space-size=4096 npx nuxt build
 # The customer commercial pages (/subscription, /invite/accept) are switched on at runtime and read the mock's stub control plane.
 NUXT_CUSTOMER_COMMERCIAL_ENABLED=true NUXT_PUBLIC_CUSTOMER_COMMERCIAL_ENABLED=true \
   NUXT_CUSTOMER_COMMERCIAL_CONTROL_URL="http://127.0.0.1:$MOCK_PORT" NUXT_CUSTOMER_COMMERCIAL_SERVICE_KEY="mock-commercial-service-key-0123456789abcdef" \
