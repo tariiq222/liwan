@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 from odoo.exceptions import AccessError, ConcurrencyError
+from odoo.fields import Domain
 
 from odoo.addons.liwan_customers.models.privacy_hooks import (
     ACTION_ERASE,
@@ -20,6 +21,14 @@ ANNOUNCEMENT_RACE = 'an invoice of the customer was announced after this snapsho
 # The e-mail a draft document was received from is a copy of the person's address; a posted document keeps it.
 DRAFT_PERSONAL_FIELDS = ('invoice_source_email',)
 MANAGE_DRAFTS = 'finance.invoices.manage'
+# The capability that opens the records of a model on its finance route, asked in the company of each record. Stock groups
+# that other applications imply (salesman, purchase user) also read accounting documents, so the ACL is not the gate.
+READ_CAPABILITIES = {
+    'account.move': 'finance.invoices.read',
+    'account.move.line': 'finance.invoices.read',
+    'account.payment': 'finance.payments.read',
+    'account.bank.statement.line': 'finance.bank.read',
+}
 # The finance records that keep a party's declared tax residence after an erase.
 HOLDER_MODELS = ('account.move', 'account.move.line', 'account.payment', 'account.bank.statement.line')
 
@@ -53,9 +62,11 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
     lines; the invoice keeps its mark, is not announced again and leaves the pull.
 
     Reads, the draft write and the delete run as the caller; only whether a party keeps its declared tax residence is
-    decided over every company (``_liwan_subject_retained_tax_residence``). Without the finance read capabilities the ORM
-    hides every document (no ACL) and the service reports the preview incomplete; a caller who may read but not draft
-    refuses the erase.
+    decided over every company (``_liwan_subject_retained_tax_residence``). The caller reaches the documents, payments and
+    statement lines of the companies where they hold the finance capability that reads them (``READ_CAPABILITIES``),
+    whatever another application's groups let the ORM show. The rest is neither exported nor counted nor erased and the
+    service reports it incomplete, which refuses the erase; so does a caller who may read but not draft. The announcements
+    are opened by the privacy capabilities themselves.
     """
     _inherit = 'liwan.customers.privacy.hooks'
 
@@ -76,10 +87,22 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         return [*super()._liwan_subject_not_covered(), 'accounting_name_copies']
 
     @api.model
+    def _liwan_finance_reach(self, model_name, domain):
+        """``domain`` within the companies where the caller holds the capability that reads ``model_name``; unchanged for a
+        model no finance capability gates and for a superuser environment, as with record rules. What the hooks list and
+        what the service counts as visible both go through it, so they never differ."""
+        capability = READ_CAPABILITIES.get(model_name)
+        if not capability or self.env.su:
+            return domain
+        companies = self.env['liwan.access.service']._liwan_operation_capability_company_ids(capability)
+        return Domain(domain) & Domain('company_id', 'in', companies)
+
+    @api.model
     def _liwan_finance_search(self, model_name, domain):
-        """The records of ``model_name`` the domain finds as the caller (archived included); none without an ACL."""
+        """The records of ``model_name`` the domain finds within the caller's reach (archived included); none without an
+        ACL."""
         try:
-            return self.env[model_name].with_context(active_test=False).search(domain)
+            return self.env[model_name].with_context(active_test=False).search(self._liwan_finance_reach(model_name, domain))
         except AccessError:
             return self.env[model_name]
 
@@ -198,6 +221,12 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
 
 class LiwanFinancePrivacyService(models.AbstractModel):
     _inherit = 'liwan.customers.privacy.service'
+
+    @api.model
+    def _liwan_visible_count(self, model_name, domain):
+        """A finance record the hooks do not list to the caller is not visible to them, so the item is incomplete."""
+        reach = self.env['liwan.customers.privacy.hooks']._liwan_finance_reach(model_name, domain)
+        return super()._liwan_visible_count(model_name, reach)
 
     @api.model
     def _liwan_lock(self, customer):

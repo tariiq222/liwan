@@ -1717,6 +1717,15 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   step sent, unique on `(move_id, offset_days, due_date)`: two overlapping runs cannot send the same step twice, and a
   changed due date starts its steps again.
 
+## Customer privacy export and erase
+
+`models/privacy_hooks.py` lists, counts and erases as the caller, within the companies where they hold the capability that
+reads the data on its finance route: `finance.invoices.read` for documents, drafts and entry lines, `finance.payments.read`
+for payments, `finance.bank.read` for statement lines. The ACL is not the gate, because stock groups that other
+applications imply (`sales.read`, `crm.leads.assign`, `purchase.orders.read`) read accounting documents too. What the caller
+does not reach is on the export's "Not included" sheet and refuses the erase (409 `erase_incomplete`), both with
+`caller_cannot_reach_all_records`. The paid-invoice announcements (below) are opened by the privacy capabilities.
+
 ## Event `finance.invoice.paid`
 
 - Registered in the integrations event registry (`models/integration_registry.py`, feature `finance.enabled`) and emitted
