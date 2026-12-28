@@ -59,6 +59,12 @@ class LiwanHealthcareAccessService(models.AbstractModel):
                 'healthcare': ('healthcare.', CLINICAL_PREFIXES), 'healthcare_records': (CLINICAL_PREFIXES, ())}
 
     @api.model
+    def _liwan_branch_strict_default_scopes(self):
+        # An inheritance rule or preset is written by an access administrator, who holds no healthcare key: clinical content
+        # stays out of the branches until a holder of the settings capability opens it.
+        return super()._liwan_branch_strict_default_scopes() | {'healthcare_records'}
+
+    @api.model
     def _liwan_branch_strict_capabilities(self):
         # The application has one settings key: it reads and changes both switches.
         capabilities = BranchStrictCapabilities(SETTINGS_MANAGE, SETTINGS_MANAGE)
