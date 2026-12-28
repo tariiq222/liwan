@@ -55,7 +55,7 @@ export async function platformHttp(pool: Pool, platform: PlatformConfig | undefi
   // An action never runs unrecorded: without its `authorized` row the handler is not called.
   if (!await recorded(pool, row('authorized', null, null))) return UNAVAILABLE
   try {
-    return await answer('succeeded', await route.handler({ pool, actor: grant, match, input: parsed.data }), null)
+    return await answer('succeeded', await route.handler({ pool, actor: grant, match, input: parsed.data, platform }), null)
   } catch (error) {
     const { result, response, code } = outcomeOf(route, error)
     return answer(result, response, code)

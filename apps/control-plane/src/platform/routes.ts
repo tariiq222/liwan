@@ -12,10 +12,12 @@ import { DELETION_STATE_ROUTES } from './deletion-state.js'
 import { OPERATION_ACTION_ROUTES } from './operation-actions.js'
 import { OPERATIONS_SWITCH_ROUTES } from './operations-switch.js'
 import { READ_ROUTES } from './read/index.js'
+import { SUPPORT_ENTRY_ROUTES } from './support-entry.js'
+import type { PlatformConfig } from './config.js'
 import { WORKSPACE_BACKUP_ROUTES } from './workspace-backup.js'
 import { WORKSPACE_SUSPENSION_ROUTES } from './workspace-suspension.js'
 
-export type PlatformRouteContext<I> = { pool: Pool; actor: PlatformAuthority; match: RegExpExecArray; input: I }
+export type PlatformRouteContext<I> = { pool: Pool; actor: PlatformAuthority; match: RegExpExecArray; input: I; platform?: PlatformConfig }
 
 /**
  * One route of the platform API. Every route is POST: the acting user travels in the signed body, so a read is a POST too.
@@ -49,5 +51,5 @@ const withdrawDeletionRoute: PlatformRoute<z.infer<typeof platformDeletionWithdr
 
 /** The one place platform routes are mounted. */
 export const PLATFORM_ROUTES: readonly PlatformRoute[] = [
-  withdrawDeletionRoute, ...DEMO_ACTION_ROUTES, ...DELETION_STATE_ROUTES, ...OPERATION_ACTION_ROUTES, ...OPERATIONS_SWITCH_ROUTES, ...WORKSPACE_SUSPENSION_ROUTES, ...WORKSPACE_BACKUP_ROUTES, ...ADMIN_CONTACT_ROUTES, ...AI_PROVIDER_ROUTES, ...READ_ROUTES,
+  withdrawDeletionRoute, ...SUPPORT_ENTRY_ROUTES, ...DEMO_ACTION_ROUTES, ...DELETION_STATE_ROUTES, ...OPERATION_ACTION_ROUTES, ...OPERATIONS_SWITCH_ROUTES, ...WORKSPACE_SUSPENSION_ROUTES, ...WORKSPACE_BACKUP_ROUTES, ...ADMIN_CONTACT_ROUTES, ...AI_PROVIDER_ROUTES, ...READ_ROUTES,
 ]

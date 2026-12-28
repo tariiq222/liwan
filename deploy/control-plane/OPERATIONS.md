@@ -121,6 +121,29 @@ The wait covers every effect whose gate is alive. It does not cover an effect wh
    SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='<workspace database>' AND pid<>pg_backend_pid();
    ```
 
+## Private support visits
+
+The [vendor broker](../../vendor/web-layer/SUPPORT_BROKER.md) is off by default.
+Configure the control API with the matching `SUPPORT_ENTRY_SIGNING_KEY_ID` and
+`SUPPORT_ENTRY_SIGNING_KEY` as specified by the [entry contract](../../packages/commercial-contracts/src/support-entry.ts).
+Use a separate pair per environment. Only the control API needs the private seed. Provision the corresponding public keys
+in the [customer Odoo service](../../odoo-addons/liwan_platform/README.md). Never paste the seed into a public-key map.
+Install the protected account and the trusted customer database-to-workspace mapping before enabling issuance.
+
+The staff launch page lives at
+`/platform-center/workspaces/support/<workspace UUID>` in the vendor build. Require both the direct staff assignment
+and its matching platform grant. A fresh request obtains the trusted employee name and original assignment fingerprint.
+The control API checks the active binding and both original grant identifiers for each request. The ticket is redeemable
+once within 60 seconds. The visit ends within 30 minutes. Keep the source browser origin configured identically as
+`LIWAN_SUPPORT_BROKER_BROWSER_ORIGIN` on the vendor server and `LIWAN_SUPPORT_BROWSER_ORIGIN` on the customer web server.
+The browser handoff requires HTTPS, same-site navigation and a fresh target session. Use the registered primary host.
+The handoff refuses a cross-site custom domain, a demonstration, a restore host or a browser already signed into the target.
+
+Verify refusal after revoking either original grant and after switching customer support off and on. A failed live check
+ends the visit. To suspend the feature, first disable issuance and drain the broker, which discards its in-memory references.
+Do not reuse an old broker instance or session store across a replacement. Follow the replacement steps below, including
+revocation before the swap and explicit rematching. Verify denial with an old cookie before reopening admission.
+
 ## Replacing the Liwan instance
 
 A grant belongs to one trusted service issuer, one permanent account UUID and one capability. The signed user number must also match. A reused number cannot establish identity. Only the vendor instance issues account subjects. The authenticated capabilities response identifies the current account. An authorized administrator can check the subject on the corresponding user record. Obtain the service issuer from the trusted deployment configuration.
