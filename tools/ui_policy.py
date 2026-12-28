@@ -116,7 +116,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/layout/CreatePanel.vue',
     'shared/layout/StandalonePage.vue',
     'shared/data/DataTable.vue',
-    'shared/layout/ListPage.vue', 'shared/layout/ListCard.vue', 'shared/data/ViewSwitch.vue', 'shared/data/SegmentedControl.vue', 'shared/data/ListFooter.vue', 'shared/data/FollowUpTasks.vue',
+    'shared/layout/ListPage.vue', 'shared/layout/ListCard.vue', 'shared/data/ViewSwitch.vue', 'shared/data/SegmentedControl.vue', 'shared/data/ListFooter.vue', 'shared/data/FollowUpTasks.vue', 'shared/data/FlowTree.vue',
     'shared/layout/BrandWordmark.vue',
     'shared/layout/FormSection.vue', 'shared/form/FormActions.vue', 'shared/form/FormField.vue', 'shared/form/MoneyField.vue', 'shared/form/MoneyListField.vue', 'shared/form/ErrorSummary.vue', 'shared/data/RecordNumber.vue', 'shared/layout/SettingsPage.vue', 'shared/feedback/EmptyState.vue', 'shared/layout/RouteTabs.vue',
     'shared/data/FilterBar.vue', 'shared/form/DateField.vue', 'shared/form/DescriptionEditor.vue', 'meetings/MeetingProjectFilter.vue',

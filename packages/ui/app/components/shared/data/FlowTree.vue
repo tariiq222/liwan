@@ -29,7 +29,8 @@ import SubCard from '../layout/SubCard.vue'
  * collapses or goes back to the parent, Enter or Space opens the editor and Escape closes it and returns to the node.
  * It saves nothing: the caller owns the data, the fields of the editor and what `add` creates. Opening, switching and
  * closing only ask through `v-model:editing`: a caller guarding unsaved fields leaves the value alone, and the open
- * editor keeps its place and the focus. If it accepts later (after a confirm), focus moves then.
+ * editor keeps its place and the focus. If it accepts later (after a confirm), focus moves then. The caller may also
+ * write the model itself (to open the node it just added): collapsed ancestors open and focus enters the editor.
  *
  * Every level column has one width, so opening an editor changes only a node's height; a caller with a wider form
  * sets `--flow-column-width` on the component (16rem by default).
@@ -107,8 +108,14 @@ const canAdd = (item: Item) => Boolean(item.node.addLabel) && !props.readonly &&
 const itemElements = new Map<string, HTMLElement>()
 const cardElements = new Map<string, HTMLElement>()
 function keep(map: Map<string, HTMLElement>, id: string, element: unknown) {
-  if (element) map.set(id, element as HTMLElement)
-  else map.delete(id)
+  if (element) {
+    map.set(id, element as HTMLElement)
+    return
+  }
+  // A function ref gets `null` only when its element is removed.
+  const removed = map.get(id)
+  if (removed) observer?.unobserve(removed)
+  map.delete(id)
 }
 
 function focusNode(id: string) {
@@ -133,8 +140,10 @@ async function setExpanded(id: string, expanded: boolean) {
 }
 
 let lastEditorFocus: HTMLElement | undefined
-/** What the reader asked for and the caller has not accepted (yet). */
-let refused: { id: string | null; from: string | null } | undefined
+/** The id (`null`: close) the reader asked for and the model has not taken (yet); `undefined` when nothing is asked. */
+let asked: string | null | undefined
+/** The parent of the node last open, to give focus to when that node is gone. */
+let openParentId: string | null = null
 
 function onEditorFocusin(event: FocusEvent) {
   lastEditorFocus = event.target as HTMLElement
@@ -148,34 +157,55 @@ function focusEditor(id: string) {
   target?.focus()
 }
 
-/** Focus follows an accepted change: into the newly opened editor, or back to the node that was closed. */
-function follow(id: string | null, from: string | null) {
-  if (id === null) focusNode(from!)
-  else {
-    focusEditor(id)
-    emit('edit', id)
-  }
+/** After a close: the closed node, else (removed or hidden) its parent, else the node in the tab order. */
+function focusAfterClose(id: string) {
+  const target = [id, openParentId].find(candidate => find(candidate)) ?? activeId.value
+  if (target) focusNode(target)
 }
 
 /** Asks to open a node (or, with `null`, to close the editor) and says whether the caller accepted. */
 async function request(id: string | null) {
   const from = editingId.value
-  refused = undefined
+  asked = id
   editing.value = id
   await nextTick()
-  if (editingId.value === id) {
-    follow(id, from)
-    return true
-  }
-  refused = { id, from }
-  if (from) focusEditor(from)
-  return false
+  const accepted = editingId.value === id
+  if (!accepted && from) focusEditor(from)
+  return accepted
 }
 
-watch(editingId, (id) => {
-  if (refused && id === refused.id) follow(id, refused.from)
-  refused = undefined
-}, { flush: 'post' })
+/** The ids of a node's ancestors, searched in the whole tree: a collapsed node's children are not among `items`. */
+function ancestorsOf(id: string, nodes: N[] = props.nodes): string[] | undefined {
+  for (const node of nodes) {
+    if (node.id === id) return []
+    const below = node.children && ancestorsOf(id, node.children)
+    if (below) return [node.id, ...below]
+  }
+}
+
+// A caller may open a node under a collapsed one. (The reader's own collapse closes the editor first.)
+const concealing = computed(() => (editing.value ? ancestorsOf(editing.value) ?? [] : []).filter(id => collapsed.value.has(id)))
+watch(concealing, (ids) => {
+  if (ids.length) collapsed.value = new Set([...collapsed.value].filter(id => !ids.includes(id)))
+})
+
+watch(() => find(editingId.value), (item) => {
+  if (item) openParentId = item.parentId
+}, { immediate: true })
+
+// Runs before the DOM changes, while the editor being left still holds whatever focus it had.
+watch(editingId, async (id, previous) => {
+  const requested = asked === id
+  asked = undefined
+  const heldFocus = previous !== null && Boolean(itemElements.get(previous)?.contains(document.activeElement))
+  await nextTick()
+  if (id !== null) {
+    focusEditor(id)
+    if (requested) emit('edit', id)
+  }
+  // A close the caller made on its own never pulls focus from elsewhere on the page.
+  else if (requested || heldFocus) focusAfterClose(previous!)
+})
 
 function open(node: N) {
   if (props.readonly || node.disabled || !hydrated.value) return
@@ -341,6 +371,7 @@ onBeforeUnmount(() => observer?.disconnect())
                     tabindex="-1"
                     aria-hidden="true"
                     :disabled="!hydrated"
+                    @mousedown.prevent
                     @click.stop="setExpanded(item.node.id, !item.expanded)"
                   />
                 </div>

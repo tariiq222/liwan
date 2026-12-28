@@ -17,16 +17,31 @@ Object.assign(Object.getPrototypeOf(createHostNode()), {
   contains(this: HostNode, other: HostNode) {
     return findNode(this, node => node === other) !== undefined
   },
+  // Honours the selector's `:is(...)` tag list and its `:not([disabled])`.
   querySelector(this: HostNode, selector: string) {
-    if (!selector.startsWith('[data-slot="flow-editor"]')) return null
+    const match = selector.match(/^\[data-slot="flow-editor"\] :is\(([^)]+)\)(:not\(\[disabled\]\))?$/)
+    if (!match) return null
+    const [, list, skipsDisabled] = match
+    const tags = list!.split(', ')
     const editor = findNode(this, node => node.props['data-slot'] === 'flow-editor')
-    return (editor && findNode(editor, node => node.type === 'input')) ?? null
+    return (editor && findNode(editor, node => tags.includes(node.type!) && !(skipsDisabled && node.props.disabled))) ?? null
   },
   getBoundingClientRect(this: HostNode) {
     const column = (this.parent?.props.style as Record<string, number> | undefined)?.['--flow-column']
     if (this.props['data-slot'] !== 'flow-card' || !column) return { left: 0, right: 0, top: 0, height: 0 }
     const left = columnDirection * column * 300
     return { left, right: left + 200, top: 0, height: 40 }
+  },
+})
+
+// What the tree asks of the browser beyond its own elements.
+const observed = new Set<unknown>()
+Object.assign(globalThis, {
+  document: { get activeElement() { return focused } },
+  ResizeObserver: class {
+    observe(element: unknown) { observed.add(element) }
+    unobserve(element: unknown) { observed.delete(element) }
+    disconnect() { observed.clear() }
   },
 })
 
@@ -47,23 +62,39 @@ const button = Vue.defineComponent({
   setup: (props, { attrs }) => () => h('button', attrs, props.label),
 })
 
-function mount(props: Record<string, unknown> = {}, dir: 'rtl' | 'ltr' = 'rtl') {
+interface MountOptions {
+  dir?: 'rtl' | 'ltr'
+  hydrated?: boolean
+  /** The first control of every editor is disabled. */
+  lockedField?: boolean
+}
+
+function mount(props: Record<string, unknown> = {}, { dir = 'rtl', hydrated = true, lockedField = false }: MountOptions = {}) {
   columnDirection = dir === 'rtl' ? -1 : 1
   const emitted: unknown[][] = []
   const component = loadShared('FlowTree', {
+    hydrated,
     globals: { useI18n: () => ({ t: (key: string) => (key === 'app.list.archived' ? 'Archived' : key), localeProperties: Vue.ref({ dir }) }) },
   })
   const state = Vue.reactive<Record<string, unknown>>({ nodes: NODES, label: 'Services', editing: null, ...props })
-  const caller = { refuses: false }
+  const caller: { refuses: boolean, accept?: (id: string | null) => void } = { refuses: false }
   const root = createHostNode()
   const app = hostRenderer.createApp({
     render: () => h(component, {
       ...state,
-      'onUpdate:editing': (id: string | null) => { if (!caller.refuses) state.editing = id },
+      'onUpdate:editing': (id: string | null) => {
+        if (caller.refuses) return
+        state.editing = id
+        caller.accept?.(id)
+      },
       onEdit: (id: string) => emitted.push(['edit', id]),
       onAdd: (id: string | null) => emitted.push(['add', id]),
     }, {
-      editor: ({ node, close }: { node: { id: string }, close: () => void }) => [h('input', { 'data-field': node.id }), h('button', { 'data-done': '', onClick: close }, 'Done')],
+      editor: ({ node, close }: { node: { id: string }, close: () => void }) => [
+        lockedField ? h('input', { disabled: true }) : null,
+        h('input', { 'data-field': node.id }),
+        h('button', { 'data-done': '', onClick: close }, 'Done'),
+      ],
       empty: () => h('p', 'Nothing yet'),
     }),
   })
@@ -99,7 +130,16 @@ function mount(props: Record<string, unknown> = {}, dir: 'rtl' | 'ltr' = 'rtl') 
   return { caller, state, emitted, all, items, item, ids, tabStops, fields, slot, press, click, pressKeepsFocus, flush, focusedId }
 }
 
-beforeEach(() => { focused = undefined })
+beforeEach(() => {
+  focused = undefined
+  observed.clear()
+})
+
+/** `NODES` with a new price under the 60 minute duration. */
+const withNewPrice = () => NODES.map(node => node.id !== 'a' ? node : {
+  ...node,
+  children: node.children!.map(child => child.id !== 'a2' ? child : { ...child, children: [{ id: 'new', kind: 'price', label: 'New price' }] }),
+})
 
 describe('SharedFlowTree', () => {
   it('is one named tree with level, position, set size and expanded state, and one tab stop', () => {
@@ -122,7 +162,7 @@ describe('SharedFlowTree', () => {
     { dir: 'rtl' as const, inward: 'ArrowLeft', outward: 'ArrowRight' },
     { dir: 'ltr' as const, inward: 'ArrowRight', outward: 'ArrowLeft' },
   ])('moves focus with the arrows, Home and End following $dir', async ({ dir, inward, outward }) => {
-    const tree = mount({}, dir)
+    const tree = mount({}, { dir })
     tree.item('a').props.onFocusin()
     const walk = async (key: string) => {
       await tree.press(key, focused ?? tree.item('a'))
@@ -248,6 +288,89 @@ describe('SharedFlowTree', () => {
     expect(html).not.toMatch(/md:w-(?:\d|\[)/)
   })
 
+  it('moves focus into the editor of a node the caller adds and opens', async () => {
+    const tree = mount()
+    tree.item('a2').focus()
+    Object.assign(tree.state, { nodes: withNewPrice(), editing: 'new' })
+    await tree.flush()
+    expect(focused?.props['data-field']).toBe('new')
+    // `edit` answers the reader's own request only.
+    expect(tree.emitted).toEqual([])
+  })
+
+  it('opens the collapsed ancestors of a node the caller opens', async () => {
+    const tree = mount()
+    tree.item('a').focus()
+    await tree.press('ArrowRight')
+    expect(tree.ids()).toEqual(['a', 'b', 'c'])
+    tree.state.editing = 'a1x'
+    await tree.flush()
+    expect(tree.ids()).toContain('a1x')
+    expect(focused?.props['data-field']).toBe('a1x')
+  })
+
+  it('gives focus to the parent when a close removes the node', async () => {
+    const tree = mount({ nodes: withNewPrice(), editing: null })
+    tree.state.editing = 'new'
+    await tree.flush()
+    // The reader cancels; the caller accepts and drops the node it had added.
+    tree.caller.accept = () => { tree.state.nodes = NODES }
+    await tree.click(tree.all(node => 'data-done' in node.props)[0]!)
+    expect(tree.ids()).not.toContain('new')
+    expect(tree.focusedId()).toBe('a2')
+  })
+
+  it('refocuses the node when the caller closes the editor itself with focus inside', async () => {
+    const tree = mount()
+    tree.item('a2').focus()
+    await tree.press('Enter')
+    tree.state.editing = null
+    await tree.flush()
+    expect(tree.focusedId()).toBe('a2')
+  })
+
+  it('leaves focus alone when the caller closes an editor that does not hold it', async () => {
+    const tree = mount({ editing: 'a2' })
+    tree.item('b').focus()
+    tree.state.editing = null
+    await tree.flush()
+    expect(tree.focusedId()).toBe('b')
+  })
+
+  it('enters the editor at its first enabled control', async () => {
+    const tree = mount({}, { lockedField: true })
+    tree.item('a2').focus()
+    await tree.press('Enter')
+    expect(focused?.props['data-field']).toBe('a2')
+  })
+
+  it('opens nothing and keeps its buttons disabled before hydration', async () => {
+    const tree = mount({ addLabel: 'Add service' }, { hydrated: false })
+    const buttons = ['flow-add', 'flow-add-root', 'flow-toggle'].flatMap(name => tree.slot(name) as (HostNode & { props: Record<string, any> })[])
+    expect(buttons.every(node => node.props.disabled === true)).toBe(true)
+    tree.item('a2').focus()
+    await tree.press('Enter')
+    expect(tree.fields()).toEqual([])
+    expect(tree.emitted).toEqual([])
+  })
+
+  it('keeps focus where it is when the chevron is pressed', () => {
+    const tree = mount()
+    const toggle = tree.slot('flow-toggle')[0] as HostNode & { props: Record<string, any> }
+    let prevented = false
+    toggle.props.onMousedown({ preventDefault: () => { prevented = true } })
+    expect(prevented).toBe(true)
+  })
+
+  it('stops observing the card of a removed node', async () => {
+    const tree = mount()
+    const card = findNode(tree.item('c'), node => node.props['data-slot'] === 'flow-card')!
+    expect(observed.has(card)).toBe(true)
+    tree.state.nodes = NODES.slice(0, 2)
+    await tree.flush()
+    expect(observed.has(card)).toBe(false)
+  })
+
   it('hides a collapsed subtree, closes an editor inside it and keeps the tab stop visible', async () => {
     const tree = mount({ editing: 'a1x' })
     tree.item('a1x').focus()
@@ -292,7 +415,7 @@ describe('SharedFlowTree', () => {
   })
 
   it.each(['rtl' as const, 'ltr' as const])('joins each child to its parent with a curve from the reading-direction edge in %s', async (dir) => {
-    const tree = mount({}, dir)
+    const tree = mount({}, { dir })
     await nextTick()
     const paths = tree.all(node => node.type === 'path').map(node => node.props.d as string)
     expect(paths).toHaveLength(3)
