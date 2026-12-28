@@ -38,12 +38,13 @@ class FinanceReceiptCase(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
             'taxes_id': [Command.set(cls.sale_vat.ids)],
         })
 
-    def online_order(self, percent=1.0):
+    def online_order(self, percent=1.0, company=None):
         """An online order of 100 + 15% VAT = 115."""
+        company = company or self.company
         service = self.env['liwan.payments.service']
-        order = service._liwan_new_order(self.company, self.b2c_buyer, percent)
+        order = service._liwan_new_order(company, self.b2c_buyer, percent)
         service._liwan_add_line(order, self.visit)
-        order = self.env['sale.order'].with_company(self.company).browse(order.id)
+        order = self.env['sale.order'].with_company(company).browse(order.id)
         self.assertEqual(order.amount_total, 115.0)
         return order
 
@@ -467,6 +468,96 @@ class TestRefundCredits(FinanceReceiptCase):
         self.env['liwan.payments.service']._liwan_request_cancel(order)
         refund = self.record_refund(order, 115.0, 'FIN-R-1')
         self.assert_credited_once(order, invoice, refund)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestBranchReceipts(FinanceReceiptCase):
+    """What the payment flow makes of an online order of a branch lands in the branch's own sales journal, or waits for one:
+    the journal of its parent never stands in."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.branch = cls.env['res.company'].create({
+            'name': 'Online Branch', 'parent_id': cls.company.id, 'country_id': cls.company.country_id.id,
+            'currency_id': cls.company.currency_id.id,
+        })
+        cls.env.cr.flush()  # stock gives the branch its own journals here, and the ZATCA format with them
+        cls.branch_provider = cls.env['payment.provider'].search([('code', '=', 'paymob'), ('company_id', '=', cls.branch.id)])
+        cls.branch_provider.write({
+            **PAYMOB_CREDENTIALS, 'paymob_account_country_id': cls.env.ref('base.sa').id, 'state': 'test',
+        })
+        for company in cls.company | cls.branch:
+            cls._unlink_zatca(company)
+        cls.branch_journal = cls._journal(cls.branch, 'sale')
+
+    def branch_pays(self, order):
+        tx = self.receipt(115.0, provider_id=self.branch_provider.id, sale_order_ids=[Command.set(order.ids)])
+        tx.with_user(self.env.ref('base.public_user')).sudo()._liwan_post_process_now()
+        self.env.invalidate_all()
+        return tx
+
+    def assert_paid_in(self, journal, order, tx):
+        invoice = order.invoice_ids
+        self.assertEqual((invoice.state, invoice.company_id, invoice.journal_id), ('posted', order.company_id, journal))
+        self.assertEqual((invoice.amount_total, invoice.amount_residual, tx.liwan_invoice_cause), (115.0, 0.0, False))
+        self.assertEqual(invoice._get_reconciled_payments(), tx.payment_id)
+        return invoice
+
+    def test_a_branch_and_its_root_number_their_online_sales_apart(self):
+        branch_order, root_order = self.online_order(company=self.branch), self.online_order()
+        branch_tx, root_tx = self.branch_pays(branch_order), self.visitor_pays(root_order, 115.0)
+        branch_invoice = self.assert_paid_in(self.branch_journal, branch_order, branch_tx)
+        root_invoice = self.assert_paid_in(self.sale_journal, root_order, root_tx)
+        self.assertNotEqual(branch_invoice.name, root_invoice.name)
+        self.assertNotEqual(branch_invoice.sequence_prefix, root_invoice.sequence_prefix)
+        self.assertEqual(branch_tx.payment_id.journal_id.company_id, self.branch)
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_receipt_of_a_branch_without_its_own_journal_waits_for_one(self):
+        order = self.online_order(company=self.branch)
+        self.branch_journal.active = False
+        tx = self.branch_pays(order)
+        self.assert_waiting(order, tx, 115.0, cause='other')
+        self.finish_due()
+        self.assert_waiting(order, tx, 115.0, cause='other')
+        self.branch_journal.active = True
+        self.finish_due()
+        self.assert_paid_in(self.branch_journal, order, tx)
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_receipt_of_a_branch_whose_journal_is_not_linked_waits_although_the_root_is(self):
+        zatca = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        (self.sale_journal | self.branch_journal).edi_format_ids = [Command.link(zatca.id)]
+        self.onboarded_journal()
+        order = self.online_order(company=self.branch)
+        tx = self.branch_pays(order)
+        self.assert_waiting(order, tx, 115.0)
+        self.branch_journal.edi_format_ids = [Command.unlink(zatca.id)]
+        self.finish_due()
+        self.assert_paid_in(self.branch_journal, order, tx)
+
+    @mute_logger(RECEIPT_LOGGER)
+    def test_a_refund_of_an_older_invoice_in_the_journal_of_the_root_is_credited_in_the_branch_one(self):
+        order = self.online_order(company=self.branch)
+        # As a branch invoice was recorded before it took its branch's own journal.
+        with patch.object(type(self.env['account.move']), '_liwan_branch_journal', lambda *_args: self.sale_journal):
+            tx = self.branch_pays(order)
+        invoice = self.assert_paid_in(self.sale_journal, order, tx)
+        self.env['liwan.payments.service']._liwan_request_cancel(order)
+        self.branch_journal.active = False
+        refunder = self.user_with('branch_refunder', ['payments.orders.read', 'payments.refund'], self.branch)
+        refund = self.env['liwan.payments.service'].with_user(refunder)._liwan_record_refund(order, 115.0, 'BRANCH-R-1').sudo()
+        self.assertEqual((refund.payment_id.payment_type, refund.payment_id.amount), ('outbound', 115.0))
+        self.assertEqual((refund.payment_id.company_id, refund.payment_id.journal_id.company_id), (self.branch, self.branch))
+        self.assertIn(refund.payment_id.state, ('in_process', 'paid'))
+        self.assertEqual((refund.liwan_invoice_cause, order.liwan_refund_due_amount), ('other', 0.0))
+        self.assertFalse(self.credit_notes(invoice))
+        self.branch_journal.active = True
+        self.finish_due()
+        note = self.credit_notes(invoice)
+        self.assertEqual((note.state, note.company_id, note.journal_id), ('posted', self.branch, self.branch_journal))
+        self.assertEqual((note.amount_total, note.amount_residual, refund.liwan_invoice_cause), (115.0, 0.0, False))
 
 
 @tagged('post_install', '-at_install', 'liwan')

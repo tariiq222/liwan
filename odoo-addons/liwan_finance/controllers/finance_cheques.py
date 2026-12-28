@@ -66,6 +66,7 @@ from odoo.addons.liwan_finance.serializers.parsing import (
     reject_unknown,
     require_keys,
 )
+from odoo.addons.liwan_finance.serializers.payment import allocated_invoices
 
 READ = 'finance.payments.read'
 MANAGE = 'finance.payments.manage'
@@ -159,7 +160,8 @@ def _create_cheque(parsed):
     if immediate:
         payment.action_post()
     request.env['liwan.finance.audit.event']._liwan_log('payment_created', payment, outcome=payment.state)
-    return created_response(dump_cheque, payment)
+    # The register wizard's company would close a parent journal to who reads it.
+    return created_response(dump_cheque, payment.with_env(request.env))
 
 
 def _guard_cheque_delivery(body, **payload):
@@ -356,6 +358,7 @@ class FinanceChequeController(http.Controller):
         require_keys(payload, ('bounce_date', 'reason'))
         day = parse_day(payload['bounce_date'], 'bounce_date')
         reason = parse_text(payload['reason'], 'reason', required=True)
+        attempt(allocated_invoices(cheque)._liwan_require_open_journal)
         attempt(lambda: cheque._liwan_bounce_cheque(day, reason))
         return dump_cheque(cheque)
 

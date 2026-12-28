@@ -237,7 +237,7 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
 
     def test_support_reads_the_branch_switches_and_changes_neither(self):
         Strict = self.env['liwan.access.branch.strict']
-        before = Strict.search([]).mapped('scope')
+        before = [(row.scope, row.enabled) for row in Strict.search([])]
         # Both write capabilities are carried, so the fence is what refuses.
         self.assertLessEqual({'hr.employees.manage', 'hr.payroll.config'}, self.service._liwan_capability_keys(self.support))
         self.authenticate(self.support.login, SUPPORT_PASSWORD)
@@ -250,7 +250,7 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
                     (refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text,
                 )
         self.env.invalidate_all()
-        self.assertEqual(Strict.search([]).mapped('scope'), before)
+        self.assertEqual([(row.scope, row.enabled) for row in Strict.search([])], before)
 
     def test_support_redirects_no_sign_in_email(self):
         user = new_test_user(

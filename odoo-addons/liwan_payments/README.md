@@ -44,7 +44,7 @@ cancellation is recorded and makes the refund due; it is never refused or refund
 Money is never left in limbo. A payment the gateway reported as pending or authorized holds its
 order for a day. A received payment holds it until it is recorded, however long that takes, and is shown as
 needing attention after an hour. No pay link is offered for an order that could not be invoiced once paid (invoice when
-paid on, and no sales journal in the company), nor for one that its payment could not confirm
+paid on, and no sales journal of the company's own: a parent's never serves a branch), nor for one that its payment could not confirm
 (`sale.order._liwan_confirmation_held`, 422 `order_held` for the staff who ask for the link).
 
 "Invoice when paid" is one choice for the tenant. While a company is registered for VAT it cannot be switched off (422
