@@ -17,6 +17,9 @@ let activeOperations = 0
 
 const { t } = useI18n()
 const route = useRoute()
+const { can } = useAccess()
+// The server refuses a sub-task of an archived task, the state `unarchive` marks.
+const canCreate = computed(() => can('tasks.tasks.create') && !props.task.allowed_actions.unarchive && !props.disabled)
 const { mutateAsync: create } = useCreateMyTask()
 const { mutateAsync: transition } = useMyTaskTransition()
 
@@ -37,6 +40,7 @@ const items = computed(() => props.task.subtasks.map((sub) => {
 }))
 
 async function add(name: string) {
+  if (!canCreate.value) return false
   emit('pending-change', ++activeOperations > 0)
   error.value = ''
   try {
@@ -72,7 +76,7 @@ async function toggle(item: { id: number; done?: boolean }) {
       :add-label="t('myTasks.subtasks.add')"
       :add="add"
       :toggle="canWrite ? toggle : undefined"
-      :can-add="canWrite"
+      :can-add="canCreate"
       :done-label="t('myTasks.state.done')"
       :error="error"
     />

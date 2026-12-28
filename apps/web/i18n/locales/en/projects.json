@@ -268,7 +268,7 @@
       "deliverableDone": "Deliverable complete",
       "checklistOf": "Checklist: {done} of {total}",
       "taskProgress": "Task progress: {percent}%",
-      "openProjectFile": "Set project dates in the charter",
+      "openProjectFile": "Set project dates in the project settings",
       "deleteBlocked": "Delete (linked to {count} task) | Delete (linked to {count} tasks)",
       "deleteConfirm": "Delete milestone “{name}”?",
       "actionsNamed": "Actions for milestone {name}",

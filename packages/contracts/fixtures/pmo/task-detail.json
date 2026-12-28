@@ -23,18 +23,19 @@
       "mimetype": "text/plain",
       "name": "one.txt",
       "size": 7,
-      "url": "/api/v1/tasks/1030/attachments/2376/download"
+      "url": "/api/v1/tasks/40/attachments/743/download"
     },
     {
       "id": 10,
       "mimetype": "text/plain",
       "name": "two.txt",
       "size": 7,
-      "url": "/api/v1/tasks/1030/attachments/2377/download"
+      "url": "/api/v1/tasks/40/attachments/744/download"
     }
   ],
   "can_approve": false,
   "can_manage_dependencies": false,
+  "can_read_project": true,
   "can_write": true,
   "completion_approver": null,
   "completion_blocked_reason": null,
@@ -223,5 +224,5 @@
     }
   ],
   "tags": [],
-  "updated_at": "2026-01-01T00:00:00Z"
+  "updated_at": "2026-01-01T00:00:00.545019Z"
 }
