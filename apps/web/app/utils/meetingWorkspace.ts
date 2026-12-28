@@ -1,3 +1,5 @@
+import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
+
 export type MeetingWorkspaceMeeting = {
   id: number
   meeting_date?: string | null
@@ -213,4 +215,37 @@ export function resolutionActions(resolution: MeetingWorkspaceResolution): Resol
 export function calendarCoverage(total: number | null | undefined, limit: number) {
   if (total === null || total === undefined || !Number.isFinite(total)) return { status: 'unknown' as const, total: null }
   return { status: total > limit ? 'truncated' as const : 'complete' as const, total }
+}
+
+/**
+ * The days (YYYY-MM-DD) a meeting covers inside the shown month (`month` is 0-based). It starts on its
+ * `meeting_date`, the day the list and the record show; the start and end instants only say how many more days it
+ * runs, so a browser in another time zone than the company never moves it.
+ */
+export function meetingCalendarDays(
+  meeting: { meeting_date: string | null; start_datetime: string | null; end_datetime: string | null },
+  year: number,
+  month: number,
+): string[] {
+  const start = meeting.start_datetime ? new Date(meeting.start_datetime) : null
+  const end = meeting.end_datetime ? new Date(meeting.end_datetime) : null
+  const startTime = start?.getTime() ?? Number.NaN
+  const firstIso = meeting.meeting_date ?? (Number.isNaN(startTime) ? null : localIsoDay(start!))
+  if (!firstIso) return []
+  let extraDays = 0
+  if (start && end && end.getTime() >= startTime) {
+    const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate())
+    // Ending exactly at local midnight does not cover the day that begins there.
+    const endsAtMidnight = end.getTime() === endDay.getTime() && endDay > startDay
+    extraDays = Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) - (endsAtMidnight ? 1 : 0)
+  }
+  const [firstYear = 0, firstMonth = 1, firstDay = 1] = firstIso.split('-').map(Number)
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`
+  const days: string[] = []
+  for (let offset = 0; offset <= extraDays; offset++) {
+    const day = localIsoDay(new Date(firstYear, firstMonth - 1, firstDay + offset))
+    if (day.startsWith(monthPrefix)) days.push(day)
+  }
+  return days
 }
