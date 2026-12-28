@@ -18,6 +18,7 @@ Non-goals:
 - Integration with a queue vendor's closed system, or a local print agent.
 - SMS or WhatsApp. A ticket holds no phone number. A consumer that knows the person can send "your turn is near" later.
 - Physical call buttons.
+- An integration surface for external systems. If one is needed later (issue, read, call next, transfer, close, and an event subscription with reliable redelivery), it is built on the existing integration-key namespace (`/api/v1/integration/*`) over the same service contract of section 7. Nothing in the core is specific to one application, so no core change is expected for it.
 
 Anti-goals: no sector or customer-type condition in code (R6), no copy of the booking's attendance state, no staff session on a device.
 
@@ -71,8 +72,8 @@ All names are under `liwan.queue.*`. A branch is a `res.company`. A "service" in
 | `point` | A service point: `label` (for example "3"), `queue_ids`, `company_id`, `operator_id`, `opened_at`, `active`. |
 | `priority` | A priority category: `name_ar`, `name_en`, `weight`, `kiosk_selectable`, `company_id`. |
 | `hours` | Weekly issuing intervals: `company_id`, optional `queue_id`, weekday, from, to. No rows means always open. |
-| `ticket` | `company_id`, `number` (A-027), `day`, `priority_class` (`booked`, `walk_in`, `special`), `priority_id` for special, optional `display_label`, `source`, public token, `state` (`open`, `closed`). No customer and no phone. |
-| `ticket.step` | One pass through one service: `ticket_id`, `queue_id`, `entered_at` (never rewritten, for reports), `queued_at` (the ordering time), `sent_back`, `called_at`, `call_count`, `called_by_id`, `point_id` or `destination_label` (exactly one once called), `started_at`, `left_at`, `outcome`, `auto_closed`. |
+| `ticket` | `company_id`, `number` (A-027), `day`, `priority_class` (`booked`, `walk_in`, `special`), `priority_id` for special, optional `display_label`, `source`, public token, optional `request_key` (see "Idempotent issuing"), `state` (`open`, `closed`). No customer and no phone. |
+| `ticket.step` | One pass through one service: `ticket_id`, `queue_id`, `entered_at` (never rewritten, for reports), `queued_at` (the ordering time), `sent_back`, `called_at`, `call_count`, `called_by_id`, `point_id` or `destination_label` (exactly one once called), `started_at` (the queue's own service-time stamp, see "States"), `left_at`, `outcome`, `auto_closed`. |
 | `ticket.link` | `ticket_id`, `kind` (registered by a consumer), `ref` (opaque id). Unique per `(kind, ref)` among open tickets. |
 | `counter` | `queue_id`, `day`, `last`. |
 | `device` | `company_id`, `kind`, `queue_ids`, token hash, pairing code and expiry, `revoked`, `last_seen_at`, `voice_available`. |
@@ -83,15 +84,21 @@ All names are under `liwan.queue.*`. A branch is a `res.company`. A "service" in
 
 A step is `waiting`, `called`, `serving` or `left`. A left step has one outcome: `served`, `no_show`, `cancelled` or `transferred`. A ticket is `open` until its last step is left with no new step, or the day ends; closing erases `display_label`. A service point is occupied by its single step in `called` or `serving`.
 
+Three facts about a step are kept apart:
+
+- Its state. The event `service_started` fires once on every transition into `serving`, whoever triggers it (the agent's start or a consumer's answer).
+- Who owns the service timing. The queue owns it unless a consumer owns the step (section 7, "Ownership and links"). `started_at` is only the queue's own measurement: it is written when the queue times the service (the agent's start) and stays empty when a consumer does. Reports count service time only for steps with a `started_at`.
+- Its outcome. A ticket was served when one of its steps left with outcome `served`. Nothing else reads `started_at` to decide that.
+
 | Step before | Action | Result | Who |
 | --- | --- | --- | --- |
 | none | issue | waiting | reception, kiosk, phone, a bridge |
 | waiting | next | called | agent at an open point, or a consumer |
 | called | recall | called, `call_count` + 1, up to `recall_limit` | agent |
 | called | postpone | waiting, `queued_at` = now, `sent_back` | agent |
-| called | start (answered) | serving, `started_at` = now | agent |
-| waiting, called | answer by a consumer that owns the service | serving, no `started_at` | a bridge |
-| serving | finish, or the consumer's close | left, served | agent, or a bridge |
+| called | start (answered) | serving, `started_at` = now, `service_started` | agent |
+| waiting, called | answer by the consumer that owns the step | serving, no `started_at`, `service_started` | a bridge |
+| serving | finish, or the owning consumer's close | left, served | agent, or a bridge |
 | called | no-show | left, no_show; by `no_show_action` the ticket closes or a new waiting step opens with `queued_at` = now and `sent_back` | agent |
 | waiting, called, serving | transfer | left, transferred; new waiting step in another service, same number | agent; reception for waiting |
 | waiting, called | cancel | left, cancelled, ticket closed | reception, agent, visitor (waiting), a bridge |
@@ -101,6 +108,12 @@ A step is `waiting`, `called`, `serving` or `left`. A left step has one outcome:
 ### Numbering under concurrency
 
 The day is the calendar date in the branch time zone. Issuing runs one statement, `INSERT ... ON CONFLICT (queue_id, day) DO UPDATE SET last = last + 1 RETURNING last`, in the transaction that creates the ticket (same technique as `odoo-addons/liwan_api/models/public_limit.py:47`). Concurrent issuers serialise on the row and Odoo replays a serialisation failure. `(company_id, day, number)` is also unique. A prefix is unique within a company, archived services included, so numbers cannot collide. With `numbering_reset = never` the counter uses one fixed day key; a change of this setting applies from the next day. A number is never derived from a file or booking number.
+
+### Idempotent issuing
+
+A kiosk tap, a phone request or a reception click can be sent twice when the reply is lost. Every route that issues a ticket takes a client-generated `request_key` (16 to 64 characters of `A-Z a-z 0-9 _ -`). It is required on the public issuing routes (kiosk and phone) and optional on the staff route. The service stores it on the ticket as `request_key`, prefixed with the issuer (`user-<id>`, `device-<id>`, `entry-<company id>`), under a unique index on `(company_id, day, request_key)` for rows that have one. So a key cannot collide across issuers, it matters for the ticket's day only, and there is no second table. A repeat of the same key by the same issuer on the same day answers the first ticket again (same number, same access token) and creates nothing; the body of the repeat is not compared. Two concurrent duplicates meet on the counter row or on the index, Odoo replays the loser, and the replay finds the first ticket. The key is never serialized, exported or shown.
+
+Issuing through `_liwan_ensure_ticket` needs no key: it is idempotent by link, so a repeated booking check-in (at the kiosk or at reception) returns the open ticket of that booking.
 
 ### "Next" with two agents
 
@@ -137,15 +150,23 @@ Long wait: when a waiting step passes `long_wait_minutes`, holders of `queue.set
 
 The contract of section 26 stays neutral and lives in `liwan_queue`. Only bridges call it.
 
-- `liwan.queue.service`: `_liwan_ensure_ticket(queue, links, priority_class, display_label)` returns the open ticket holding any of the links or creates one; `_liwan_call_next(queues, point=None, destination_label=None)`; `_liwan_answer(link)`; `_liwan_close(link, outcome)`. The Appointments bridge passes no `display_label`, so with `display_identity = label` the screens fall back to the number. Only a consumer that owns an alias passes one.
+- `liwan.queue.service`: `_liwan_ensure_ticket(queue, links, priority_class, display_label)` returns the open ticket holding any of the links (and adds the links it lacks) or creates one; `_liwan_call_next(queues, point=None, destination_label=None)`; `_liwan_answer(link)`; `_liwan_close(link, outcome)`. The Appointments bridge passes no `display_label`, so with `display_identity = label` the screens fall back to the number. Only a consumer that owns an alias passes one.
 - `liwan.queue.links`, hooks on the pattern of `odoo-addons/liwan_meetings/models/meeting_links.py:19`:
 
 | Hook | Default in `liwan_queue` | Implemented in |
 | --- | --- | --- |
 | `_liwan_promised_times(tickets)` | none | `liwan_queue_appointments`: booking start |
-| `_liwan_service_owned(step)` | no | `liwan_queue_healthcare`, once encounters exist |
-| `_liwan_on_step_event(step, event)`, events including service start and ticket closed | nothing | `liwan_queue_appointments`: writes attendance |
+| `_liwan_service_owner(step)`: the link kind that owns the step's service, or none | none (the queue owns it) | `liwan_queue_healthcare`, once encounters exist |
+| `_liwan_on_step_event(step, event)`, events `issued`, `called`, `service_started`, `step_left`, `ticket_closed` | nothing | `liwan_queue_appointments`: writes attendance |
 | `_liwan_dump_link(link)` | kind only | each bridge for its own kind |
+
+Ownership and links:
+
+- Ownership is per step. A step is owned by the link kind that `_liwan_service_owner(step)` returns; with no answer it is the queue's. The hook is asked every time it is needed and its answer is never stored.
+- An owned step is answered and closed only through a link of the owning kind. `_liwan_answer` or `_liwan_close` through another consumer's link, and the agent's start or finish, are refused with 409 `service_owner_mismatch`; the agent screen offers neither button for it. On a step the queue owns, a consumer may only close it as cancelled while it waits or is called; its `_liwan_answer` or a close as served gets the same refusal.
+- `_liwan_ensure_ticket` with links that belong to two different open tickets is refused with 409 `link_conflict`, naming both tickets. Tickets are never merged silently.
+- When a consumer's feature is turned off or its bridge is uninstalled while it has open tickets, the queue keeps working. A bridge answers its hooks only while its application's feature is on, so the steps it owned become the queue's at the next read and the agent's start and finish appear. Its links stay as opaque references that serialize as their kind only. Only a new link of an unregistered kind is refused.
+- A booking cancelled after service began is the consumer's business rule: the bridge decides what it writes, and the queue only receives a close.
 
 Section 26's `_liwan_queue_links` was to be implemented by `liwan_healthcare_appointments`, which may not depend on the queue. Instead `liwan_healthcare` owns a neutral hook listing an encounter's links and its destination name, `liwan_healthcare_appointments` adds the booking link and the room, and `liwan_queue_healthcare` passes them to the queue. One visit therefore gets one number.
 
@@ -174,6 +195,8 @@ Staff routes are `type='json2'`, `auth='user'`, with `api_handler`, explicit met
 | `POST /api/v1/public/queue/kiosks/<id>/check-in` (bridge; `appointments.enabled`, `queue.enabled`, `queue.kiosk`) | public, device token; body is either the scanned booking link, or `reference` with `phone_last4` |
 | `POST /api/v1/public/queue/bookings/<id>/check-in-code` (bridge; same features) | public, the booking's own token; says whether to show the QR |
 
+The issuing routes (`POST /api/v1/queue/tickets`, `.../kiosks/<id>/tickets`, `.../entry/tickets`) take the `request_key` of section 5.
+
 ### Session-less authorisation
 
 Public routes use the existing public namespace exception (owner decision D3) with a token per device, ticket or branch. Tokens are sent in the request body or a URL fragment, never in a query string. The public user has no ACL, so one guest service compares the token in constant time and then returns the record elevated and pinned to its company, documented as `public_entry` like `odoo-addons/liwan_appointments/models/guest_service.py`. Rate limits use `liwan.api.public.limit`.
@@ -184,7 +207,7 @@ One proxy change remains: public routes share an admission pool with sign-in, so
 
 ### Realtime
 
-The bus is session based: the client connects only for a signed-in user (`apps/web/app/plugins/bus.client.ts:25`) and subscribes with no channel names (`apps/web/app/composables/useBus.ts:371-373`). The agent screen gets `liwan/queue` notifications sent to operators of open points, with `busFallbackInterval` (`useBus.ts:470`) while the socket is down. The overview polls every 10 seconds, displays and kiosks every 3 seconds with a revision cursor, and the phone page every 10 seconds while visible. The display announces each `(step, call_count)` it has not announced. Push to devices would need a token-authorised websocket channel and is not proposed.
+The bus is session based: the client connects only for a signed-in user (`apps/web/app/plugins/bus.client.ts:25`) and subscribes with no channel names (`apps/web/app/composables/useBus.ts:371-373`). The agent screen gets `liwan/queue` notifications sent to operators of open points, with `busFallbackInterval` (`useBus.ts:470`) while the socket is down. The overview polls every 10 seconds, displays and kiosks every 3 seconds with a revision cursor, and the phone page every 10 seconds while visible. The cursor is computed on each request and stored nowhere. It covers what the answer depends on: the newest write and the count of the day's steps, the configuration rows behind the answer (services, points, priorities, hours, settings and the device's own services), and the state that changes by time alone, which is the branch day and whether each service is issuing now. It is scoped to the caller's branch and, for a device, to its services, so the check is one indexed aggregate over the day's steps (index on `(queue_id, entered_at)`) plus a few configuration rows. Device pages back off when the network fails. The answer shapes do not depend on polling, so the transport can later become push without changing them. The display announces each `(step, call_count)` it has not announced. Push to devices would need a token-authorised websocket channel and is not proposed.
 
 ## 9. Screens and settings
 
@@ -344,13 +367,13 @@ Attendance for a booking-linked ticket, each write allowed by `ATTENDANCE_TRANSI
 
 | Queue event | Booking before | Written |
 | --- | --- | --- |
-| first service start | `arrived` | `in_service` |
-| later starts after a transfer | any | nothing |
-| ticket closes after it was served (some step has `started_at`) | `arrived` or `in_service` | `done`, once |
+| `service_started` (a step enters `serving`, by the agent's start or a consumer's answer) | `arrived` | `in_service` |
+| a later `service_started` after a transfer | any other value | nothing |
+| ticket closes after it was served (a step left with outcome `served`) | `arrived` or `in_service` | `done`, once |
 | ticket cancelled or closed at day end without service | any | nothing |
 | queue no-show | any | nothing (`arrived` cannot become `no_show`) |
 
-Any other current value (none, `no_show`, `done`) is left alone. The queue keeps its own times, because a booking stores none. Cancelling a booking or clearing its attendance (`resource_booking.py:129-135`) closes the ticket as cancelled.
+Any other current value (none, `no_show`, `done`) is left alone. The queue keeps its own times, because a booking stores none. A linked ticket that another consumer answered and closed as served therefore ends with the booking `done`, although no step has a `started_at`. Cancelling a booking or clearing its attendance (`resource_booking.py:129-135`) closes the ticket as cancelled when the queue owns the step; what the bridge writes when the booking is cancelled after service began is its own rule, and the queue only receives the close.
 
 Access has no new `sudo()`: ACL rows and company record rules let booking editors create tickets and queue agents write attendance. The builder proves this with tests and reports a failure instead of working around it.
 
@@ -360,7 +383,7 @@ On `main`, `liwan_healthcare` has capabilities, roles, features and branch stric
 
 First step: grant queue capabilities to healthcare roles. Reception, practitioner, prescriber and nursing get board, issue, call; the healthcare manager gets all five.
 
-With encounters (clinical design phases 1 and 17): add `waiting_source`, the default queue and the clinic's queue by extension; ensure a ticket when a visit opens; return true from `_liwan_service_owned` for linked steps, so the visit records service start and end and the queue shows no start or finish button for them; starting a visit calls `_liwan_answer` and finishing it `_liwan_close`; pass `patient.alias` as `display_label`, never the real name. The healthcare work owns `liwan_healthcare`, so this is coordinated with it.
+With encounters (clinical design phases 1 and 17): add `waiting_source`, the default queue and the clinic's queue by extension; ensure a ticket when a visit opens; return its link kind from `_liwan_service_owner` for linked steps while the Healthcare feature is on, so the visit records service start and end and the queue shows no start or finish button for them; starting a visit calls `_liwan_answer` and finishing it `_liwan_close`; pass `patient.alias` as `display_label`, never the real name. The healthcare work owns `liwan_healthcare`, so this is coordinated with it.
 
 Other consumers, such as Helpdesk, get their own bridge and link kind.
 
@@ -392,7 +415,7 @@ Web file ownership:
 - C: `pages/device`, `components/queue/device`, device composables.
 - E: new files only in the queue folder (booking check-in panel, appointment settings tab, kiosk check-in) and in Appointments (`components/appointments` ticket card, booking-type queue field, booking QR, `composables/useAppointmentQueue.ts`), plus the import lines in B's and C's pages and in `pages/appointments/[id].vue`, the type form and `pages/book/[id].vue`, and its keys in `appointments.json`. E's web work therefore starts after B and C land.
 
-Tests that matter: concurrent issuing gives distinct numbers; two agents get different tickets; one point cannot hold two; transfer keeps the number; each call order; revoked device and wrong token give 404; no `display_label` leaves when identity is `number`; a module that is off refuses its routes; each attendance row of section 11; kiosk check-in refuses a reference without matching phone digits; company isolation; Appointments works unchanged with `queue.enabled` off.
+Tests that matter: concurrent issuing gives distinct numbers; two agents get different tickets; one point cannot hold two; transfer keeps the number; each call order; revoked device and wrong token give 404; no `display_label` leaves when identity is `number`; a module that is off refuses its routes; each attendance row of section 11; kiosk check-in refuses a reference without matching phone digits; company isolation; Appointments works unchanged with `queue.enabled` off; a retried issue with the same `request_key` returns the same number, two keys give two numbers and concurrent duplicates give one ticket; a consumer-answered and consumer-closed linked ticket ends with the booking `done`; another consumer's answer or close on an owned step is refused; links of two open tickets are refused; the cursor changes when issuing hours open or close and when the day rolls over; the addon installs and passes alone, with neither Appointments nor Healthcare; a test-only consumer inside the addon's tests uses the contract with no change to its other files; two consumers on one ticket keep the served outcome; a consumer switched off leaves the queue working; a link grants no capability in either direction. Load (call latency, display response, database cost as branches and devices grow) is measured on staging before the devices part is accepted.
 
 ## 14. Coordinator's calls
 
@@ -413,6 +436,10 @@ Tests that matter: concurrent issuing gives distinct numbers; two agents get dif
 - Two built-in roles, agent and manager.
 - No `liwan_queue_notify` bridge; the application depends on `liwan_notify`.
 - No call bar inside other applications' pages in the first version.
+- `service_started` follows the state, "served" follows the outcome, and `started_at` is only the queue's own timing (architecture review, 2026-12-28).
+- A `request_key` makes issuing idempotent: required on the public issuing routes, optional for staff, stored on the ticket for its day. Check-in needs none because the booking link already is the key.
+- Step ownership is per link kind and read from the hook each time; a mismatch is 409 `service_owner_mismatch`, links of two open tickets are 409 `link_conflict`.
+- The refresh cursor also carries the branch day and whether each service is issuing.
 
 ## 15. Open decisions for the owner
 

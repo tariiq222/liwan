@@ -10,7 +10,7 @@ task bodies. A change to a frozen name or shape is made here first, then in the 
 | --- | --- | --- | --- |
 | A core | Addon `liwan_queue` whole: registration, models, state machine, numbering, next, ordering, cron and bell, every `liwan_queue` route (staff and public), consumer contract, zod contracts of the `queue` namespace | Nothing | `docs/superpowers/plans/2026-12-28-liwan-queue-core.md` |
 | B staff web | `/queue`, `/queue/issue`, `/queue/board`, `/queue/reports`, `/settings/apps/queue`, the bell entry, the `liwan/queue` bus listener | A's contracts (A task 7) to start; A's staff routes to finish | not written |
-| C devices web | `/device/queue` (pairing, kiosk, display), `/q` and `/q/ticket`, the proxy admission pool for queue polling, the QR library, print stylesheet, voice | A's contracts to start; A's public routes to finish; part 0 (hardware check on the customer's screen and printer) before acceptance | not written |
+| C devices web | `/device/queue` (pairing, kiosk, display), `/q` and `/q/ticket`, the proxy admission pool for queue polling, the QR library, print stylesheet, voice | A's contracts to start; A's public routes to finish; part 0 (hardware check on the customer's screen and printer) and the staging load measurement of section 8 before acceptance | not written |
 | E bridges | `liwan_queue_appointments` (addon, contracts, routes, then its web parts), `liwan_queue_healthcare` (role grants now, encounters later) | Odoo side after A; web side after B and C | not written |
 
 Order: A, then B and C in parallel, then E. E's Odoo side may start once A is merged.
@@ -41,6 +41,7 @@ Schema names are the zod exports with the `Schema` suffix.
 ```
 QueuePointWord      'window' | 'clinic' | 'room' | 'desk' | 'counter' | 'custom'
 QueueCallOrder      'promised_time' | 'arrival' | 'booked_first' | 'ratio' | 'separate'
+QueueRequestKey     string, 16..64 of [A-Za-z0-9_-]  made by the client, one per issuing attempt, never returned
 QueueUserRef        {id, name}                      id is a res.users id
 QueueServiceRef     {id, name_ar, name_en, public_label, prefix}
 QueueDestination    {ar, en}                        "عيادة 3" / "Clinic 3", or a consumer's label in both
@@ -101,9 +102,14 @@ QueuePublicTicket   {number, branch_name, queue_public_label, state: 'waiting'|'
                      label|null, destination|null, waiting_ahead|null, estimated_wait_minutes|null, can_cancel}
 ```
 
-`label` and `display_label` leave the server on a public route only when `display_identity` is `label`. `cursor` is an
-opaque string computed from the newest write of the day; nothing is stored for it. `check_in` is the answer of the hook
-`_liwan_kiosk_check_in` (false without a bridge).
+`label` and `display_label` leave the server on a public route only when `display_identity` is `label`. `check_in` is the
+answer of the hook `_liwan_kiosk_check_in` (false without a bridge). `service_owned` is true while a consumer owns the
+step (section 6); it is read from the hook on every answer.
+
+`cursor` is an opaque string, computed on each request and stored nowhere. It changes whenever the answer could: a write
+or a new row among the day's steps in scope, a change of the configuration behind the answer (services, points,
+priorities, hours, settings, the device's own services), the branch day rolling over, and a service's issuing hours
+opening or closing. The scope is the caller's branch, narrowed to the device's services on a device route.
 
 ## 4. Staff routes
 
@@ -121,21 +127,27 @@ otherwise) unless stated. Errors: 403 `forbidden`, 404 `not_found` (also for a r
 | PATCH `/settings` | `queue.settings.manage` | `{revision, ...subset}` | `QueueSettings`; 409 on a stale revision |
 | GET `/tickets` | `queue.board.read` | `?day&queue_id&step_state&open&limit&offset` (day defaults to today) | list of `QueueTicket` |
 | GET `/tickets/<id>` | `queue.board.read` | none | `QueueTicket` |
-| POST `/tickets` | `queue.tickets.issue` | `{queue_id, priority_id?}` | `QueueIssued` |
+| POST `/tickets` | `queue.tickets.issue` | `{queue_id, priority_id?, request_key?}` | `QueueIssued`; a repeated `request_key` answers the first ticket |
 | POST `/tickets/<id>/recall`, `/postpone`, `/start`, `/finish`, `/no-show` | `queue.tickets.call` | none | `QueueTicket` |
 | POST `/tickets/<id>/transfer` | `queue.tickets.call`, or `queue.tickets.issue` while the step waits | `{queue_id}` | `QueueTicket` |
 | POST `/tickets/<id>/cancel` | `queue.tickets.issue` | none | `QueueTicket` |
 | POST `/points/<id>/open`, `/close` | `queue.tickets.call` (`close` also by `queue.settings.manage`) | none | `QueuePoint` |
 | POST `/points/<id>/next` | `queue.tickets.call`, caller is the point's operator | `{pick?: 'booked'\|'walk_in'}` | `{ticket: QueueTicket\|null}` |
 | GET `/board` | `queue.board.read` | none | `QueueBoard` |
-| GET `/reports` | `queue.reports.read` | `?from&to` (at most 92 days) | `QueueReport` |
+| GET `/reports` | `queue.reports.read` | `?from&to` (both default to today; at most 92 days) | `QueueReport` |
 | GET `/devices` | `queue.settings.manage` | none | list of `QueueDevice` |
 | POST `/devices/pair` | `queue.settings.manage`; feature `queue.kiosk` or `queue.display` by `kind` | `{code, kind, name, queue_ids}` | `QueueDevice`; 404 for an unknown or expired code |
 | PATCH `/devices/<id>` | `queue.settings.manage` | `{name?, queue_ids?}` | `QueueDevice` |
 | DELETE `/devices/<id>` | `queue.settings.manage` | none | `{deleted: true, id}`; the device token stops working |
 
 Archiving replaces deletion for services, points and priorities because tickets refer to them. `pick` narrows the call to
-one class on a service whose order is `separate`; without it that service is called as `arrival`.
+one class on a service whose order is `separate`; without it that service is called as `arrival`. `start` and `finish` on
+a step a consumer owns answer 409 `service_owner_mismatch`.
+
+Idempotent issuing: the same `request_key` from the same issuer (the signed-in user, the device, or the branch entry) on
+the same branch day answers the first ticket again, with the same number and access, and creates nothing. The body of the
+repeat is not compared. The key is optional on the staff route and required on the two public issuing routes (422
+`invalid`, field `request_key`, when missing or malformed). A repeat still spends the public budget.
 
 ## 5. Public routes
 
@@ -150,16 +162,21 @@ and 429 `rate_limited` over its budget.
 | `/pairing/status` | same | `{device_id, secret}` | `QueuePairingStatus` |
 | `/displays/<id>/board` | `queue.enabled`, `queue.display` | `{token, cursor?, voice_available?}` | `QueueDisplayAnswer` |
 | `/kiosks/<id>/config` | `queue.enabled`, `queue.kiosk` | `{token, cursor?}` | `QueueKioskAnswer` |
-| `/kiosks/<id>/tickets` | `queue.enabled`, `queue.kiosk` | `{token, queue_id, priority_id?}` | `QueuePublicIssued`; 409 when walk-in is forbidden or issuing is closed |
+| `/kiosks/<id>/tickets` | `queue.enabled`, `queue.kiosk` | `{token, queue_id, priority_id?, request_key}` | `QueuePublicIssued`; 409 when walk-in is forbidden or issuing is closed |
 | `/entry` | `queue.enabled`, `queue.mobile` | `{branch_id, token}` | `QueueEntryConfig` |
-| `/entry/tickets` | `queue.enabled`, `queue.mobile` | `{branch_id, token, queue_id}` | `QueuePublicIssued` |
+| `/entry/tickets` | `queue.enabled`, `queue.mobile` | `{branch_id, token, queue_id, request_key}` | `QueuePublicIssued` |
 | `/tickets/<id>` | `queue.enabled`, `queue.mobile` | `{token}` | `QueuePublicTicket` |
 | `/tickets/<id>/cancel` | `queue.enabled`, `queue.mobile` | `{token}` | `QueuePublicTicket`; 409 unless waiting |
 
 Polling: displays and kiosks every 3 seconds with `cursor`, the ticket page every 10 seconds while visible. Budgets per
 minute on `liwan.api.public.limit`: 120 per device, 30 per ticket, 600 reads and 30 issued tickets per branch entry, 30 new
-pairing codes per tenant with at most 50 pending. Plan C must give these routes their own admission pool in the proxy
-(`apps/web/server/utils/publicApi.ts:20-22`) and check the edge's per-address limit with several screens behind one address.
+pairing codes per tenant with at most 50 pending.
+
+Requirements on plan C: give these routes their own admission pool in the proxy
+(`apps/web/server/utils/publicApi.ts:20-22`) and check the edge's per-address limit with several screens behind one
+address; send one fresh `request_key` per issuing attempt and reuse it on every retry of that attempt; back off when a
+poll fails on the network (the curve is plan C's call) and resume with the last cursor. The answers `{cursor, board}` and
+`{cursor, config}` do not depend on polling, so the transport can later be replaced by push without changing them.
 
 ## 6. Consumer contract (for plan E)
 
@@ -173,10 +190,13 @@ _liwan_call_next(queues, point=None, destination_label=None, pick=None)  # the c
 _liwan_answer(link)                                                      # waiting or called -> serving, no started_at
 _liwan_close(link, outcome)                                              # outcome: 'served' | 'cancelled'
 
+# liwan.queue.ticket
+_liwan_was_served()               -> bool                  a step left with outcome 'served'
+
 # liwan.queue.links (a bridge inherits and extends through super())
 _liwan_link_kinds()               -> frozenset[str]        default empty; `appointments.booking` is plan E's
 _liwan_promised_times(tickets)    -> {ticket_id: datetime} naive UTC; default {}
-_liwan_service_owned(step)        -> bool                  default False
+_liwan_service_owner(step)        -> str | None            the link kind that owns the step; default None
 _liwan_on_step_event(step, event) -> None                  events: 'issued', 'called', 'service_started',
                                                            'step_left', 'ticket_closed'
 _liwan_dump_link(link)            -> dict                  default {'kind': link.kind}
@@ -187,8 +207,25 @@ _liwan_device(device_id, token, kind)   # the paired device, elevated and pinned
 _liwan_ticket(ticket_id, token)         # today's ticket, same rule
 ```
 
-`'service_started'` fires once per step that gets a `started_at`; on `'ticket_closed'` the ticket was served when one of
-its steps has a `started_at`. An unknown link kind raises `ValueError`.
+Rules a bridge relies on:
+
+- `'service_started'` fires once on every transition into `serving`, by the agent's start or by `_liwan_answer`. On
+  `'ticket_closed'` the ticket was served when `_liwan_was_served()` is true. `started_at` is only the queue's own timing:
+  set by the agent's start, empty after `_liwan_answer`, and read by the reports alone.
+- `_liwan_ensure_ticket` is idempotent by link: it returns the open ticket that holds any of the links and adds the links
+  it lacks. Links that belong to two different open tickets raise 409 `link_conflict` with `details.ticket_ids`; nothing
+  is merged. A link of an unregistered kind raises `ValueError`. No request key is needed on a route that issues this way.
+- Ownership is per step and per link kind. A bridge returns its own kind from `_liwan_service_owner(step)` for its steps
+  and `super()` otherwise, and only while its application's feature is on. The answer is read every time and never
+  stored, so a consumer that is switched off or uninstalled hands its steps back to the queue at the next read: the
+  agent's start and finish appear, the links stay as opaque `{kind}` references, and nothing is stuck.
+- On an owned step, `_liwan_answer` and `_liwan_close` work only through a link of the owning kind; any other link, and
+  the agent's start or finish, get 409 `service_owner_mismatch`. On a step the queue owns, a consumer may only
+  `_liwan_close(link, 'cancelled')` while it waits or is called; `_liwan_answer` and a close as served get the same 409.
+- What a bridge writes when its record is cancelled after service began is the bridge's own rule. The queue only
+  receives a close.
+- A link gives no capability: the consumer's users get no `queue.*` key from it and queue users get none of the
+  consumer's. Plan E proves this for each bridge.
 
 ## 7. Owners of shared files
 
@@ -216,3 +253,6 @@ One writer per file. A plan that needs a line in another plan's file asks that p
   acceptance, not plan A.
 - The catalog tier is created unsold (`sellable: false`), as the scaffold does for every new application. Putting it on
   sale and pricing it is a sales step at release.
+- Load is not a task of plan A. Before plan C is accepted, measure on staging with a growing number of branches and
+  devices: the time from pressing next to the answer, the display's answer time on an unchanged and on a changed cursor,
+  and the database cost of the polling. Record the numbers with the acceptance.

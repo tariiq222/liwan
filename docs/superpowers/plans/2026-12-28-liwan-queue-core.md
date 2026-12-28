@@ -17,6 +17,10 @@
 - Routes: `type='json2'`, decorator order `route`, `api_handler`, `requires_feature`, `requires_capability` (`docs/agents/odoo-rules.md`), serializers whitelist fields, every write returns the full shape, records are looked up inside `request.env.company`.
 - Every Python file starts with the Odoo header; manifest `LGPL-3`, author `Tariq Alwalidi`, version `19.0.1.0.0`. Every concrete model sets `_liwan_scope = 'company'`, every abstract one `'global'`.
 - Schema: the addon is new, so it stays at `19.0.1.0.0` with no `migrations/` directory as long as plan A lands as one PR. If a part merges first, each later schema change bumps the version with its migration (`docs/migrations.md`).
+- Three facts about a step stay apart. State: `'service_started'` fires once on every transition into `serving`, by the agent or by a consumer. Timing: `started_at` is the queue's own measurement, written by the agent's start and empty after a consumer's answer; only reports and the wait estimate read it. Outcome: a ticket was served when a step left with outcome `served` (`ticket._liwan_was_served()`).
+- Ownership of a step is the link kind `_liwan_service_owner(step)` returns, asked on every read and never stored. Refusals: 409 `service_owner_mismatch`, 409 `link_conflict`.
+- Issuing is idempotent by `request_key` (roadmap §4): required on the public issuing routes, optional for staff, stored on the ticket for its day, never serialized or exported.
+- No file outside `tests/` names a consumer, and no test needs another application: the suite passes with `liwan_queue` installed alone.
 - A ticket stores no person and no phone. `display_label` leaves the server on a public route only when `display_identity` is `label`, and is erased when the ticket closes.
 - Tests: `LiwanApiCase` for HTTP, `@tagged('post_install', '-at_install', 'liwan')`, files discovered by `import_all_tests`. Only scratch databases, through `npm run test:odoo`. Never `liwan_dev` or `odoo19`.
 - Commits: `feat(queue): ...` (the scope is valid from task 1's registration commit, because `tools/git_policy.py:19-25` reads the rank-4 addons from the checked tree). The one earlier commit uses `refactor(api): ...`. The orchestrator commits; workers do not. Branch `queue-core`, one PR.
@@ -211,18 +215,19 @@ Layer: `liwan_queue` models. Sensitive: concurrency. Schema: four tables.
 **Files:**
 - Create: `models/queue_ticket.py`, `queue_ticket_step.py`, `queue_ticket_link.py`, `queue_counter.py`, `queue_links.py`, `queue_service.py`
 - Modify: `models/__init__.py`, `security/ir.model.access.csv`, `security/queue_rules.xml`, `tests/common.py`
-- Test: `tests/test_queue_issue.py`, `tests/test_queue_links.py`, `tests/test_queue_numbering_race.py`
+- Test: `tests/fake_consumer.py` (helper), `tests/test_queue_issue.py`, `tests/test_queue_links.py`, `tests/test_queue_numbering_race.py`
 
 **Interfaces:**
 - Consumes: `_liwan_today`, `_liwan_numbering_mode`, `_liwan_for` (task 2).
 - Produces:
-  - `liwan.queue.ticket`: `company_id`, `number`, `day`, `priority_class`, `priority_id`, `display_label`, `source`, `access_token`, `state`, `step_ids`, `link_ids`; `UNIQUE(company_id, day, number)`.
-  - `liwan.queue.ticket.step`: the fields of spec section 5 plus `state`; unique index on `point_id` where `state IN ('called', 'serving')`; `CHECK(called_at IS NULL OR (point_id IS NULL) <> (destination_label IS NULL))`.
+  - `liwan.queue.ticket`: `company_id`, `number`, `day`, `priority_class`, `priority_id`, `display_label`, `source`, `access_token`, `request_key`, `state`, `step_ids`, `link_ids`; `UNIQUE(company_id, day, number)`; unique index on `(company_id, day, request_key)` where `request_key IS NOT NULL`; `_liwan_was_served() -> bool`.
+  - `liwan.queue.ticket.step`: the fields of spec section 5 plus `state`; index on `(queue_id, entered_at)` (the cursor of tasks 9 and 12 reads the day's steps through it); unique index on `point_id` where `state IN ('called', 'serving')`; `CHECK(called_at IS NULL OR (point_id IS NULL) <> (destination_label IS NULL))`.
   - `liwan.queue.ticket.link`: `ticket_id`, `kind`, `ref`, stored related `ticket_state`; unique index on `(kind, ref)` where `ticket_state = 'open'`.
   - `liwan.queue.counter`: `queue_id`, `day`, `last`, `UNIQUE(queue_id, day)`; `NEVER_DAY = date(1970, 1, 1)`; `_liwan_next(queue, day) -> int`.
   - `liwan.queue.links`: the six hooks of roadmap §6 with their defaults, and `EVENTS = ('issued', 'called', 'service_started', 'step_left', 'ticket_closed')`.
-  - `liwan.queue.service`: `_liwan_issue(queue, *, source, priority_class='walk_in', priority=None, display_label=None, links=()) -> ticket`, `_liwan_ensure_ticket(queue, links, priority_class, display_label=None) -> ticket`, `_liwan_ticket_for(link) -> ticket`, `_liwan_writing()` (context manager), `_liwan_emit(step, event)`.
+  - `liwan.queue.service`: `_liwan_issue(queue, *, source, priority_class='walk_in', priority=None, display_label=None, links=(), issuer=None, request_key=None) -> ticket` (`issuer` is `'user-<id>'`, `'device-<id>'` or `'entry-<company id>'`), `_liwan_ensure_ticket(queue, links, priority_class, display_label=None) -> ticket`, `_liwan_ticket_for(link) -> ticket`, `_liwan_writing()` (context manager), `_liwan_emit(step, event)`.
   - `tests/common.py` gains `self.issue(queue=None, **kwargs) -> ticket` and `self.at(dt)` (frozen clock).
+  - `tests/fake_consumer.py`: `FakeConsumer(case, kind, owns=False)`, a test-only consumer that patches the six hooks on the registry class of `liwan.queue.links`, each wrapping the implementation before it as a bridge's `super()` would, so two can be stacked. Attributes: `enabled` (false makes every hook answer as if the consumer were not installed), `events` (the `(step id, event)` pairs it received), `promised` (ticket id to datetime). It changes no file outside `tests/`.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -236,9 +241,17 @@ def test_ticket_day_is_the_branch_date(self):                     # issued at 21
 def test_special_needs_a_priority_and_other_classes_refuse_one(self)
 def test_issue_refuses_an_archived_or_foreign_service(self)
 def test_token_is_random_and_at_least_32_characters(self)
+def test_same_key_and_issuer_on_the_same_day_answer_the_first_ticket(self):
+    # issue twice with issuer 'device-5', key K -> same id and number, counter.last == 1
+def test_two_keys_give_two_numbers(self)
+def test_the_same_key_from_another_issuer_or_on_the_next_day_is_a_new_ticket(self)
+def test_a_key_without_an_issuer_is_a_programming_error(self):    # ValueError
 def test_ensure_ticket_returns_the_open_ticket_of_any_link(self):
-    # two calls with ('test.kind', '7') -> same ticket, one step
+    # FakeConsumer('test.kind'): two calls with ('test.kind', '7') -> same ticket, one step
+def test_ensure_ticket_adds_the_links_the_ticket_lacks(self)
+def test_links_of_two_open_tickets_are_409_link_conflict(self):   # details.ticket_ids names both; nothing merged
 def test_ensure_ticket_refuses_an_unregistered_kind(self):        # ValueError
+def test_was_served_follows_the_outcome(self):                    # False while open; set by a step left 'served'
 def test_a_closed_ticket_frees_its_link(self)
 def test_direct_write_outside_the_service_is_refused(self):       # agent env: step.write({...}) -> AccessError
 def test_issued_event_reaches_the_links_hook(self)
@@ -247,6 +260,9 @@ def test_concurrent_issuers_get_distinct_consecutive_numbers(self):
     # 20 rounds: two cursors issue in one service; the second waits for the first commit, then returns or
     # raises a serialization failure that the test replays once in a new transaction, as Odoo's request retry does
     self.assertEqual(sorted(numbers), ['A-%03d' % n for n in range(1, 41)])
+def test_concurrent_duplicates_of_one_key_give_one_ticket(self):
+    # two cursors issue with the same issuer and key; the loser fails on the counter row or the key index,
+    # the test replays it once, and the replay returns the winner's ticket: one row, one number
 ```
 
 - [ ] **Step 2: Run** `npm run test:odoo -- --addons liwan_queue --no-dependents`. Expected: FAIL, unknown models.
@@ -258,7 +274,9 @@ INSERT INTO liwan_queue_counter (queue_id, day, last) VALUES (%s, %s, 1)
 ON CONFLICT (queue_id, day) DO UPDATE SET last = liwan_queue_counter.last + 1 RETURNING last
 ```
 
-The day key is the ticket's day, or `NEVER_DAY` when the numbering mode of that day is `never`. The number is `'%s-%03d' % (prefix, last)`. Tickets, steps and links refuse `create`, `write` and `unlink` unless a cursor-level marker set by `_liwan_writing()` is present (precommit data as in `odoo-addons/liwan_core/models/protected_write.py:13-27`, never the context). The race test follows `odoo-addons/liwan_appointments/tests/test_appointment_race.py:17-33`, including its hard gate on a `liwan_scratch_` database.
+The day key is the ticket's day, or `NEVER_DAY` when the numbering mode of that day is `never`. The number is `'%s-%03d' % (prefix, last)`. Tickets, steps and links refuse `create`, `write` and `unlink` unless a cursor-level marker set by `_liwan_writing()` is present (precommit data as in `odoo-addons/liwan_core/models/protected_write.py:13-27`, never the context). The race tests follow `odoo-addons/liwan_appointments/tests/test_appointment_race.py:17-33`, including the hard gate on a `liwan_scratch_` database.
+
+Request key: `_liwan_issue` first looks for today's ticket of the company whose `request_key` is `'<issuer>:<key>'` and returns it; otherwise it issues and stores that value. The unique index is the guarantee. A `UniqueViolation` on it is re-raised as `odoo.exceptions.ConcurrencyError`, which Odoo's request retry replays like the counter's serialization failure, and the replay takes the lookup path. `_liwan_ensure_ticket` takes no key: the link is its key.
 
 - [ ] **Step 4: Run** the same command. Expected: `0 failed, 0 error(s)`.
 
@@ -271,11 +289,11 @@ Layer: `liwan_queue` service. No schema change.
 **Files:**
 - Create: `models/queue_transitions.py` (`_inherit = 'liwan.queue.service'`)
 - Modify: `models/__init__.py`, `tests/common.py`
-- Test: `tests/test_queue_transitions.py`
+- Test: `tests/test_queue_transitions.py`, `tests/test_queue_consumer_contract.py`
 
 **Interfaces:**
 - Consumes: task 3's models, `_liwan_writing`, `_liwan_emit`; settings `recall_limit`, `transfer_position`; service field `no_show_action`.
-- Produces: `_liwan_mark_called(step, *, point=None, destination_label=None) -> step` (the waiting to called write: `called_at`, `call_count` 1, `called_by_id`, the destination, the `'called'` event; task 5 chooses and locks the step, then calls this); `_liwan_recall(step)`, `_liwan_postpone(step)`, `_liwan_start(step)`, `_liwan_finish(step)`, `_liwan_no_show(step)`, `_liwan_transfer(step, queue)`, `_liwan_cancel(ticket)`, `_liwan_answer(link)`, `_liwan_close(link, outcome)`, each returning the ticket's current step (or the ticket for cancel and close); `_liwan_locked_step(step, states) -> step`; `_liwan_allowed_actions(step) -> frozenset[str]` (state, recall limit and `_liwan_service_owned` only, no capability); `_liwan_notify_operators(queues)`. `tests/common.py` gains `self.call(ticket, point=None) -> step` over `_liwan_mark_called`.
+- Produces: `_liwan_mark_called(step, *, point=None, destination_label=None) -> step` (the waiting to called write: `called_at`, `call_count` 1, `called_by_id`, the destination, the `'called'` event; task 5 chooses and locks the step, then calls this); `_liwan_recall(step)`, `_liwan_postpone(step)`, `_liwan_start(step)`, `_liwan_finish(step)`, `_liwan_no_show(step)`, `_liwan_transfer(step, queue)`, `_liwan_cancel(ticket)`, `_liwan_answer(link)`, `_liwan_close(link, outcome)`, each returning the ticket's current step (or the ticket for cancel and close); `_liwan_locked_step(step, states) -> step`; `_liwan_allowed_actions(step) -> frozenset[str]` (state, recall limit and `_liwan_service_owner` only, no capability); `_liwan_notify_operators(queues)`. `tests/common.py` gains `self.call(ticket, point=None) -> step` over `_liwan_mark_called`.
 
 - [ ] **Step 1: Write the failing tests** (one per row of the state table in spec section 5).
 
@@ -284,6 +302,7 @@ def test_mark_called_needs_exactly_one_of_point_and_destination_label(self)
 def test_recall_counts_up_to_the_limit_then_conflicts(self):      # limit 3: call_count 1, 2, 3, then ApiError 409
 def test_postpone_requeues_at_now_and_marks_sent_back(self):      # queued_at moves, entered_at stays, point freed
 def test_start_sets_started_at_and_fires_service_started_once(self)
+def test_answer_fires_service_started_once_and_leaves_started_at_empty(self)
 def test_finish_serves_closes_the_ticket_and_erases_the_label(self)
 def test_no_show_close_closes_the_ticket(self)
 def test_no_show_back_of_line_opens_a_sent_back_step_with_the_same_number(self)
@@ -291,7 +310,7 @@ def test_transfer_keeps_the_number(self):                         # old step lef
 def test_transfer_position_keep_time_copies_queued_at_and_end_uses_now(self)
 def test_transfer_refuses_the_same_an_archived_or_a_foreign_service(self)   # ApiError 422, field 'queue_id'
 def test_cancel_closes_from_waiting_or_called_and_conflicts_from_serving(self)
-def test_answer_moves_waiting_or_called_to_serving_without_started_at(self)
+def test_answer_moves_waiting_or_called_to_serving(self)
 def test_close_by_link_leaves_served_or_cancelled(self)
 def test_every_action_from_a_wrong_state_is_409_and_changes_nothing(self)   # table-driven over all nine
 def test_allowed_actions_follow_state_limit_and_service_ownership(self):
@@ -299,11 +318,29 @@ def test_allowed_actions_follow_state_limit_and_service_ownership(self):
     # serving: {finish, transfer}; a service-owned step never offers 'start' or 'finish'
 def test_events_reach_the_links_hook_in_order(self):              # called, service_started, step_left, ticket_closed
 def test_a_change_notifies_the_operators_of_open_points(self):    # bus 'liwan/queue', {company_id, queue_ids}
+# tests/test_queue_consumer_contract.py (FakeConsumer only; no other application is installed)
+def test_a_test_only_consumer_registers_a_kind_and_drives_a_ticket(self):
+    # visit = FakeConsumer(self, 'test.visit', owns=True): ensure -> answer -> close 'served' through its link;
+    # visit.events == issued, service_started, step_left, ticket_closed
+def test_a_consumer_answered_and_closed_ticket_was_served_without_started_at(self):
+    # step.started_at is False, step.outcome == 'served', ticket._liwan_was_served() is True
+def test_a_no_show_or_cancelled_ticket_was_not_served(self)
+def test_another_consumers_answer_or_close_on_an_owned_step_is_refused(self):   # ApiError 409 'service_owner_mismatch'
+def test_agent_start_and_finish_on_an_owned_step_are_refused(self):             # same code
+def test_on_a_queue_owned_step_a_consumer_may_only_cancel(self):
+    # booking = FakeConsumer(self, 'test.booking'): answer and close 'served' -> 409; close 'cancelled' while waiting works
+def test_two_consumers_on_one_ticket_keep_the_served_outcome(self):
+    # links test.booking and test.visit (owner); the visit answers and closes; both consumers get ticket_closed
+    # with _liwan_was_served() True, and the booking consumer got service_started once
+def test_a_consumer_switched_off_hands_its_steps_back_to_the_queue(self):
+    # visit.enabled = False on a step it answered: allowed actions are {'finish', 'transfer'}, the agent finishes,
+    # the link dumps as {'kind': 'test.visit'}, the ticket was served
+def test_queues_without_links_work_while_a_consumer_is_switched_off(self)   # issue, next, start, finish
 ```
 
 - [ ] **Step 2: Run** `npm run test:odoo -- --addons liwan_queue --no-dependents`. Expected: FAIL, missing methods.
 
-- [ ] **Step 3: Implement.** Every transition calls `_liwan_locked_step` first: `step.lock_for_update()` then a state re-read. Odoo's lock does not wait; it raises `LockError` when another transaction holds the row (`/Users/tariq/code/odoo/odoo/orm/models.py:5587-5595`), and `api_handler` would answer that as 422, so the helper turns `LockError` and a wrong state into `ApiError(409, 'conflict', ...)`. A ticket closes when its last step is left and no new step opens. The bus send follows `odoo-addons/liwan_chat/models/chat_service.py:320-322`.
+- [ ] **Step 3: Implement.** Every transition calls `_liwan_locked_step` first: `step.lock_for_update()` then a state re-read. Odoo's lock does not wait; it raises `LockError` when another transaction holds the row (`/Users/tariq/code/odoo/odoo/orm/models.py:5587-5595`), and `api_handler` would answer that as 422, so the helper turns `LockError` and a wrong state into `ApiError(409, 'conflict', ...)`. A ticket closes when its last step is left and no new step opens. `'service_started'` is emitted in the one place that writes `state = 'serving'`; only `_liwan_start` also writes `started_at`. Ownership is decided by one helper that asks `_liwan_service_owner(step)` each time: `_liwan_answer` and `_liwan_close(link, 'served')` need the link's kind to be the owner; `_liwan_close(link, 'cancelled')` also works on a waiting or called step the queue owns; `_liwan_start` and `_liwan_finish` need no owner. Every other combination is `ApiError(409, 'service_owner_mismatch', ...)`. The bus send follows `odoo-addons/liwan_chat/models/chat_service.py:320-322`.
 
 - [ ] **Step 4: Run** the same command. Expected: `0 failed, 0 error(s)`.
 
@@ -409,7 +446,7 @@ Layer: `packages/contracts/src/queue/` only. Runs in parallel with tasks 2 to 6.
 - Modify: `index.ts` (re-export the eight files)
 
 **Interfaces:**
-- Produces: one strict schema and one inferred type per shape of roadmap §3, named `<Shape>Schema` and `<Shape>`; request schemas `QueueServiceCreateSchema`, `QueueServicePatchSchema` (same pair for point, priority, hours), `QueueSettingsPatchSchema`, `QueueIssueRequestSchema`, `QueueTransferRequestSchema`, `QueueNextRequestSchema`, `QueueDevicePairRequestSchema`, `QueueDevicePatchSchema`; list schemas `Queue<Shape>ListSchema`; `QueueBusEventSchema` (`{company_id, queue_ids}`).
+- Produces: one strict schema and one inferred type per shape of roadmap §3, named `<Shape>Schema` and `<Shape>`; request schemas `QueueServiceCreateSchema`, `QueueServicePatchSchema` (same pair for point, priority, hours), `QueueSettingsPatchSchema`, `QueueRequestKeySchema`, `QueueIssueRequestSchema` (key optional), `QueueKioskIssueRequestSchema` and `QueueEntryIssueRequestSchema` (key required), `QueueTransferRequestSchema`, `QueueNextRequestSchema`, `QueueDevicePairRequestSchema`, `QueueDevicePatchSchema`; list schemas `Queue<Shape>ListSchema`; `QueueBusEventSchema` (`{company_id, queue_ids}`).
 
 - [ ] **Step 1: Write the failing test.** For every response schema: one sample with exactly the keys of roadmap §3 parses, and the same sample with one extra key fails. Plus:
 
@@ -419,6 +456,11 @@ it('lets a ticket link carry a bridge\'s own keys', () => {
 })
 it('bounds the numeric settings', () => {
   expect(QueueSettingsPatchSchema.safeParse({ revision: 1, recall_limit: 6 }).success).toBe(false)
+})
+it('requires a well-formed request key on the public issuing requests only', () => {
+  expect(QueueKioskIssueRequestSchema.safeParse({ token: 't', queue_id: 1 }).success).toBe(false)
+  expect(QueueKioskIssueRequestSchema.safeParse({ token: 't', queue_id: 1, request_key: 'short' }).success).toBe(false)
+  expect(QueueIssueRequestSchema.safeParse({ queue_id: 1 }).success).toBe(true)
 })
 it('exports nothing outside the Queue prefix', () => {
   expect(Object.keys(queue).filter(name => !name.startsWith('Queue'))).toEqual([])
@@ -478,14 +520,21 @@ Layer: `liwan_queue` controllers, serializers, one read model. Sensitive: route 
 - Test: `tests/test_queue_ticket_routes.py`, `tests/test_queue_point_routes.py`, `tests/test_queue_board_routes.py`, `tests/test_queue_company_isolation.py`
 
 **Interfaces:**
-- Consumes: tasks 3 to 5 (service), `_liwan_allowed_actions` (task 4), the hooks `_liwan_dump_link`, `_liwan_promised_times`, `_liwan_service_owned` (task 3), `_liwan_issuing_open` (task 2), task 8's serializers.
-- Produces: the ticket, point-action and board rows of roadmap §4; `liwan.queue.board` with `_liwan_board(company, user) -> dict`, `_liwan_cursor(company, queues=None) -> str`, `_liwan_waiting_ahead(step) -> int`, `_liwan_estimated_wait_minutes(queue, ahead) -> int | None`, `_liwan_slip(ticket) -> dict`; `dump_ticket(ticket, capabilities)` (the `actions` list is `_liwan_allowed_actions` cut down to what the caller's capabilities allow); the AI read tool `queue.board` over `GET /api/v1/queue/board` behind `queue.board.read`, with `display_label` in `sensitive_fields`.
+- Consumes: tasks 3 to 5 (service), `_liwan_allowed_actions` (task 4), the hooks `_liwan_dump_link`, `_liwan_promised_times`, `_liwan_service_owner` and `FakeConsumer` (task 3), `_liwan_issuing_open` (task 2), task 8's serializers.
+- Produces: the ticket, point-action and board rows of roadmap §4; `liwan.queue.board` with `_liwan_board(company, user) -> dict`, `_liwan_cursor(company, queues=None, extra=()) -> str` (`queues` narrows the scope, `extra` adds values the caller's answer depends on), `_liwan_waiting_ahead(step) -> int`, `_liwan_estimated_wait_minutes(queue, ahead) -> int | None`, `_liwan_slip(ticket) -> dict`; `dump_ticket(ticket, capabilities)` (the `actions` list is `_liwan_allowed_actions` cut down to what the caller's capabilities allow); the AI read tool `queue.board` over `GET /api/v1/queue/board` behind `queue.board.read`, with `display_label` in `sensitive_fields`.
 
 - [ ] **Step 1: Write the failing tests.** For every route: the 200 key set of roadmap §3, 403 without the capability, the feature closed, 404 for another company's record. Plus:
 
 ```python
 def test_issue_answers_ticket_access_and_slip(self):
     # slip.number 'A-001', paper '80mm', output 'print', heading_ar and heading_en the company name by default
+def test_a_repeated_request_key_answers_the_first_ticket_and_no_key_issues_again(self):
+    # POST twice with request_key K -> same ticket.id, number and access.token; POST twice without -> two numbers
+def test_the_request_key_is_in_no_response(self)
+def test_start_on_a_step_a_consumer_owns_is_409_service_owner_mismatch(self):   # FakeConsumer(owns=True)
+def test_a_link_grants_no_queue_capability(self):
+    # a user with no queue capability whose consumer linked a ticket gets 403 on every queue route;
+    # the agent's capability keys are the same before and after the link
 def test_staff_issue_ignores_closed_hours(self)
 def test_a_board_reader_without_issue_cannot_issue_or_cancel(self)
 def test_transfer_of_a_waiting_ticket_needs_issue_or_call_and_of_a_called_one_needs_call(self)
@@ -494,6 +543,10 @@ def test_action_from_a_wrong_state_is_409_conflict(self)
 def test_next_returns_the_ticket_or_null(self)
 def test_board_counts_waiting_and_longest_wait_and_names_my_point(self)
 def test_board_next_lists_at_most_five_in_call_order(self)
+def test_cursor_changes_on_a_ticket_change_and_on_a_configuration_change(self)
+def test_cursor_changes_when_issuing_hours_open_or_close_with_no_write(self):   # clock moved across an interval edge
+def test_cursor_changes_when_the_branch_day_rolls_over(self)
+def test_cursor_is_stable_while_nothing_changes(self)
 def test_estimated_wait_is_null_when_the_setting_is_off_or_nothing_was_served(self)
 def test_list_filters_by_day_queue_and_step_state_and_pages(self)
 def test_archiving_a_service_with_open_steps_is_409(self)
@@ -504,7 +557,7 @@ def test_each_route_sees_only_the_working_company(self):          # CompanyIsola
 
 - [ ] **Step 2: Run** `npm run test:odoo -- --addons liwan_queue --no-dependents`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Estimated wait: the average `left_at - started_at` of the service's last 20 served steps today, times the steps ahead, divided by the open points serving it, in whole minutes; `None` when `show_estimated_wait` is off or there is no served step. The cursor is a string built from the newest `write_date` and the count of today's steps and of the company's service, point, priority and settings rows.
+- [ ] **Step 3: Implement.** Estimated wait: the average `left_at - started_at` of the service's last 20 served steps today, times the steps ahead, divided by the open points serving it, in whole minutes; `None` when `show_estimated_wait` is off or there is no served step. Only served steps with a `started_at` enter that average. The cursor is a digest, computed per request and stored nowhere, of: the branch day; for each service in scope whether it is issuing now; the newest `write_date` and the count of the steps in scope entered today (one aggregate on the `(queue_id, entered_at)` index); the newest `write_date` and the count of the service, point, priority, hours and settings rows in scope; and `extra`.
 
 - [ ] **Step 4: Run** the same command and `python3 -B tools/route_gate_policy.py`. Expected: `0 failed, 0 error(s)`; `route gate policy: ok`.
 
@@ -530,6 +583,7 @@ def test_rows_count_each_outcome_per_service_point_and_agent(self):
     # by_queue A: issued 3, served 1, no_show 1, cancelled 1, transferred 1; by_queue B: issued 0, served 1
 def test_average_wait_is_called_at_minus_entered_at(self)
 def test_service_time_counts_only_steps_with_started_at(self):    # a consumer-answered step is left out
+def test_from_and_to_default_to_today(self)
 def test_range_longer_than_92_days_is_422(self)
 def test_needs_reports_read_and_the_feature(self)
 def test_another_company_is_not_counted(self)
@@ -607,11 +661,17 @@ def test_no_label_leaves_when_identity_is_number(self):           # every call: 
 def test_label_shows_when_identity_is_label(self)
 def test_a_current_cursor_answers_no_board(self)
 def test_recall_changes_the_cursor_and_the_call_count(self)
+def test_a_ticket_of_a_service_outside_the_device_leaves_its_cursor_alone(self)
+def test_changing_the_devices_services_or_a_display_setting_changes_its_cursor(self)
+def test_kiosk_cursor_changes_when_issuing_opens_or_closes_with_no_write(self)
 def test_display_stores_voice_and_last_seen_at_most_once_a_minute(self)
 # kiosk
 def test_config_lists_only_the_devices_active_services(self)
 def test_a_device_with_no_active_service_gets_an_empty_list_and_issues_nothing(self)
 def test_kiosk_issues_a_walk_in_ticket_with_access_and_slip(self)
+def test_kiosk_retry_after_a_lost_reply_returns_the_same_number_and_access(self)
+def test_two_kiosks_with_the_same_key_get_two_tickets(self)
+def test_issue_without_a_request_key_is_422_on_request_key(self)
 def test_special_needs_a_kiosk_selectable_priority(self):         # another priority id -> 404
 def test_walk_in_forbidden_or_closed_hours_is_409(self)
 def test_a_service_outside_the_device_is_404(self)
@@ -619,6 +679,7 @@ def test_check_in_follows_the_links_hook(self):                   # False, True 
 # visitor
 def test_entry_needs_mobile_issuing_and_the_branch_token(self)    # setting off or wrong token -> 404
 def test_entry_issue_outside_the_issuing_hours_is_409(self)
+def test_entry_retry_with_the_same_key_returns_the_same_ticket(self)
 def test_entry_issue_is_capped_at_thirty_a_minute_per_branch(self)   # the 31st is 429
 def test_ticket_page_has_exactly_the_public_keys(self):           # roadmap QueuePublicTicket, no id, no called_by
 def test_visitor_cancels_only_while_waiting(self):                # called -> 409
@@ -633,7 +694,7 @@ def test_a_refused_request_still_spends_the_budget(self)
 
 - [ ] **Step 2: Run** `npm run test:odoo -- --addons liwan_queue --no-dependents`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Every handler: `route`, `api_handler`, `public_refusals`, `requires_feature`, then the guest lookup, the charge, and the work inside `answered`. Tokens are read from the body only. `last_seen_at` and `voice_available` are written when changed and at most once a minute. Add the seven handlers to the `no_capability` entry of `tools/route_gate_allowlist.json`.
+- [ ] **Step 3: Implement.** Every handler: `route`, `api_handler`, `public_refusals`, `requires_feature`, then the guest lookup, the charge, and the work inside `answered`. Tokens are read from the body only. The issuer is `'device-<id>'` on the kiosk route and `'entry-<company id>'` on the entry route; a missing or malformed `request_key` is 422. A device cursor is `_liwan_cursor(company, queues=device.queue_ids, extra=(the device's service ids, kind))`, so a change of its services changes it while its own `last_seen_at` write does not. `last_seen_at` and `voice_available` are written when changed and at most once a minute. Add the seven handlers to the `no_capability` entry of `tools/route_gate_allowlist.json`.
 
 - [ ] **Step 4: Run** the same command and `python3 -B tools/route_gate_policy.py`. Expected: `0 failed, 0 error(s)`; `route gate policy: ok`.
 
@@ -646,7 +707,7 @@ Layer: `liwan_queue` registrations and generated files.
 **Files:**
 - Create: `models/tenant_export.py`, `i18n/ar.po`
 - Modify: `models/__init__.py`, `docs/api/openapi.json`, `docs/api/route-capabilities.json`, `docs/agents/repository-layout.md`
-- Test: `tests/test_tenant_export.py`
+- Test: `tests/test_tenant_export.py`, `tests/test_queue_isolation.py`
 
 **Interfaces:**
 - Consumes: `model_dataset` and the reasons of `odoo-addons/liwan_api/models/tenant_export_hooks.py:30-36,90`.
@@ -657,6 +718,11 @@ Layer: `liwan_queue` registrations and generated files.
 def test_export_lists_services_points_priorities_hours_settings_tickets_and_steps(self)
 def test_export_never_carries_a_token_or_a_display_label(self):   # public_token, access_token, token_hash absent
 def test_counter_link_and_device_are_technical_models(self):      # runtime_state, runtime_state, credentials
+def test_request_key_is_never_exported(self)
+# tests/test_queue_isolation.py
+def test_the_addon_depends_on_the_foundation_and_notify_only(self):   # manifest depends == ['liwan_api', 'liwan_notify']
+def test_no_application_or_bridge_is_needed_by_the_suite(self):
+    # no file of this addon imports or names another rank-4 or rank-5 addon of tools/arch_layers.json
 ```
 
 - [ ] **Step 2: Run** `npm run test:odoo -- --addons liwan_queue --no-dependents`. Expected: FAIL.
@@ -678,6 +744,8 @@ python3 -B tools/docs_policy.py                                                #
 ruff check odoo-addons/liwan_queue && npm -w apps/web run lint                 # clean
 ```
 
+Alone-install acceptance: the PR's `odoo-app-standalone` job for `liwan_queue` must be green. It installs the addon with neither Appointments nor Healthcare, fails when any application or bridge came along, runs this suite and probes the parameterless GET routes (`docs/testing.md`, "Stage notes"). The same check runs locally as `python3 -B tools/test_slot.py -- deploy/ci/odoo-app-standalone.sh liwan_queue` with the environment of `deploy/ci/odoo.sh` plus `ISOLATION_PORT`.
+
 - [ ] **Step 5: Commit** `feat(queue): export queue data and document the API`.
 
 ---
@@ -690,29 +758,37 @@ ruff check odoo-addons/liwan_queue && npm -w apps/web run lint                 #
 | 3 Constraints (R2, R3, R4, R7, R8, R9, R10, public namespace) | 1 (R2, R4, R10), 3 (R9), 11 (R7, allowlist), 8 to 12 (R10 on every route) |
 | 4 Device linking: pairing, token, revoke | 11; printing, voice and the hardware check are plan C and part 0 |
 | 5 Data model | 2 (settings, queue, point, priority, hours), 3 (ticket, step, link, counter), 11 (device) |
-| 5 States | 4 (transitions), 6 (day end rows) |
+| 5 States, the three facts of a step | 4 (transitions, `service_started`), 3 (`_liwan_was_served`), 6 (day end rows), 10 (service time) |
 | 5 Numbering under concurrency | 3 |
+| 5 Idempotent issuing | 3 (service, index, race), 7 (request shapes), 9 and 12 (routes) |
 | 5 "Next" with two agents | 5 |
 | 6 Ordering, transfer position, multi-service point | 5 (order), 4 (transfer position) |
 | 6 Closing | 2 (hours), 6 (policy), 9 (staff may still issue), 12 (kiosk and phone stop) |
 | 6 Long wait | 6 |
 | 7 Consumer contract and hooks | 3 (hooks, ensure), 4 (answer, close, events), 5 (call next) |
+| 7 Ownership and links | 3 (link conflict, added links), 4 (owner mismatch, consumer switched off, two consumers) |
 | 8 Staff routes | 8, 9, 10, 11 |
 | 8 Session-less authorisation, rate limits | 11, 12; the proxy pool is plan C |
-| 8 Realtime | 4 (bus), 9 and 12 (cursor); the listeners are plans B and C |
+| 8 Realtime | 4 (bus), 3 (index), 9 and 12 (cursor with the time-derived state); the listeners and the back-off are plans B and C |
 | 9 Screens | plans B and C |
 | 9 Settings (non-bridge rows) | 2 (storage), 8 (API) |
 | 10 Features, capabilities, roles, names | 1 |
 | 11 Bridges | plan E; the hooks they need are in 3, 4, 5, 11, 12 |
 | 12 Tenant export, contracts, catalog | 13, 7, 1 |
-| 13 Tests that matter | concurrent issuing 3; two agents and one point 5; transfer keeps the number 4; each call order 5; deleted device and wrong token 11, 12; no label when identity is `number` 12; a module that is off 8 to 12; company isolation 2, 9; the attendance, kiosk check-in and "Appointments unchanged" tests are plan E |
+| 13 Tests that matter | concurrent issuing 3; two agents and one point 5; transfer keeps the number 4; each call order 5; deleted device and wrong token 11, 12; no label when identity is `number` 12; a module that is off 8 to 12; company isolation 2, 9; request key 3, 9, 12; ownership, two consumers, consumer switched off and the test-only consumer 4; link conflict 3; cursor by time 9, 12; a link grants no queue capability 9; alone install 13; the attendance (with the consumer-closed booking ending `done`), kiosk check-in, "Appointments unchanged" and the consumer-side capability tests are plan E; the load measurement is a staging step (roadmap §8) |
 | 16 Left to the builder | settled in tasks 2, 3, 5, 9, 11 and under "Planner's calls" |
 
 ## Planner's calls
 
 - The id `queue` is freed by renaming one local in `liwan_payments` (task 1 step 1); the approved names stay.
 - All `liwan_queue` routes, public ones included, are in this plan; spec section 13 had split them over parts C and D.
-- A second press on a busy point, and any action on a locked step, is answered 409 at once. Odoo 19's `lock_for_update` does not wait.
+- The ownership hook is `_liwan_service_owner(step)` and returns the owning link kind, because a yes or no cannot say which consumer owns the step.
+- One refusal code, 409 `service_owner_mismatch`, covers every caller that does not own the step's service. On a step the queue owns, a consumer may still close it as cancelled while it waits or is called.
+- The stored request key is `'<issuer>:<key>'` in one column, so the issuer scope needs no second column. A repeat's body is not compared with the first request.
+- The booking check-in routes take no request key: they issue through `_liwan_ensure_ticket`, where the booking link is the key. The amendment listed check-in among the routes that accept a key; this is the one place the plan differs from it.
+- `_liwan_ensure_ticket` adds the links the found ticket lacks, which is what gives one visit one number.
+- The cursor relies on a new index `(queue_id, entered_at)` on the steps, and a device's cursor ignores the device row's own `write_date` so its last-seen write does not resend the board.
+- `GET /reports` defaults `from` and `to` to today.
 - A closed feature on a public route answers the same 404 as a wrong token (`public_refusals`).
 - Services, points and priorities are archived through `PATCH active`, not deleted, and `priority` gains `active`. Hours are deleted.
 - Revoking a device deletes its row; there is no `revoked` column. The device gains `name`.
@@ -733,6 +809,5 @@ Nothing blocks this plan. Two points for later, both outside it: the customer-si
 ## Where the spec and the code disagree
 
 - Spec sections 10 and 12 say the names are free and to start from `tools/new_app.py`. The tool refuses `queue` today (R2 token collision with `odoo-addons/liwan_payments/models/payment_transaction.py:293-296`).
-- Spec section 5 says `point.lock_for_update()` makes two presses "run one after the other". In Odoo 19 it raises `LockError` instead of waiting (`odoo/orm/models.py:5587-5595`).
-- Spec section 8 lists `GET /api/v1/queue/points` twice, once for any session and once under "manage". The plan reads it with `queue.board.read` and writes with `queue.settings.manage`.
+- Two earlier points are now settled in the spec itself (commit `1114adacb`): a busy or locked point answers 409 at once, and the read routes need `queue.board.read`.
 - The local skill `liwan-new-app` says the scaffold writes an AI bridge `liwan_<app>_ai`; the tool and `docs/agents/odoo-rules.md:121-125` put the agent inside the addon. The skill's "eleven pinned foundation tests" are gone too; the pins that remain are the four files named in task 1.
