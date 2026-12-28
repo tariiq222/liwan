@@ -345,15 +345,13 @@ class TestCardChargeOutcomeGuard(SavedCardCase):
 class TestCommittedPaymentPolicy(CommittedChargeCase):
     """A later committed hold beats a warm active caller at the transport boundary."""
 
-    def assert_committed_hold(self, reason):
+    def assert_committed_hold(self, reason, fail_after_hold=False):
         world = self.committed_world()
-        original_policy = None
         gateway = FakeGateway()
         try:
             with self.registry.cursor() as setup:
                 env = api.Environment(setup, SUPERUSER_ID, world.context)
                 profile = env.ref('liwan_platform.tenant_profile')
-                original_policy = {key: profile[key] for key in ('status', 'suspension_reason', 'is_demo', 'features')}
                 profile.with_context(**{OPERATOR_CONTEXT: True}).write({
                     'status': 'active', 'suspension_reason': False, 'is_demo': False,
                     'features': {**profile.features, 'payments.enabled': True},
@@ -387,6 +385,8 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                         'status': 'suspended', 'suspension_reason': reason,
                     })
                     change.commit()
+                if fail_after_hold:
+                    self.fail('synthetic assertion after committed hold')
                 self.assertTrue(entitlement._liwan_may_act_outward(), 'the caller still holds its warm active policy')
                 with patch(TRANSPORT, side_effect=gateway):
                     with self.assertRaises(UserError):
@@ -400,15 +400,54 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                 self.assertEqual(gateway.sent, [])
                 cursor.rollback()
         finally:
-            if original_policy is not None:
-                with self.registry.cursor() as restore:
-                    env = api.Environment(restore, SUPERUSER_ID, world.context)
-                    env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(original_policy)
-                    restore.commit()
-            self.discard(world)
+            try:
+                self.restore_payment_policy(world.context, world.policy_restore)
+            finally:
+                self.discard(world)
 
     def test_a_committed_vendor_hold_refuses_a_warm_scoped_inquiry_and_payment_posts(self):
         self.assert_committed_hold('vendor')
 
     def test_a_committed_nonpayment_hold_refuses_posts_from_a_warm_active_caller(self):
         self.assert_committed_hold('non_payment')
+
+    def assert_policy_cleanup(self, initially_enabled, fail_after_hold):
+        context = {'allowed_company_ids': [self.env.ref('base.main_company').id]}
+        original = self.snapshot_payment_policy(context)
+        try:
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, context)
+                profile = env.ref('liwan_platform.tenant_profile')
+                profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
+                profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+                    'features': {**profile.features, 'payments.enabled': initially_enabled},
+                    'retained_read_features': [],
+                })
+                cursor.commit()
+            with self.registry.cursor() as cursor:
+                expected = self.payment_policy_values(api.Environment(cursor, SUPERUSER_ID, context))
+            if fail_after_hold:
+                with self.assertRaisesRegex(AssertionError, 'synthetic assertion after committed hold'):
+                    self.assert_committed_hold('vendor', fail_after_hold=True)
+            else:
+                self.assert_committed_hold('vendor')
+            with self.registry.cursor() as cursor:
+                self.assertEqual(self.payment_policy_values(api.Environment(cursor, SUPERUSER_ID, context)), expected)
+            # A repeated restoration must be a no-op, including its policy revision and retained fields.
+            pending = self.snapshot_payment_policy(context)
+            self.restore_payment_policy(context, pending)
+            self.restore_payment_policy(context, pending)
+            with self.registry.cursor() as cursor:
+                self.assertEqual(self.payment_policy_values(api.Environment(cursor, SUPERUSER_ID, context)), expected)
+        finally:
+            self.restore_payment_policy(context, original)
+
+    def test_committed_policy_cleanup_is_exact_from_either_initial_feature_state(self):
+        for initially_enabled in (True, False):
+            with self.subTest(initially_enabled=initially_enabled):
+                self.assert_policy_cleanup(initially_enabled, fail_after_hold=False)
+
+    def test_committed_policy_cleanup_is_exact_after_an_assertion_failure(self):
+        for initially_enabled in (True, False):
+            with self.subTest(initially_enabled=initially_enabled):
+                self.assert_policy_cleanup(initially_enabled, fail_after_hold=True)

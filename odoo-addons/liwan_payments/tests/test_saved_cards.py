@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import os
+from copy import deepcopy
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1540,6 +1541,21 @@ class TestProviderChangeWithCards(SavedCardCase):
 class CommittedChargeCase(TransactionCase):
     """Real cursors, as the reconciliation race tests use: what these runs commit stays committed until discarded."""
 
+    def payment_policy_values(self, env):
+        """Every policy field changed by committed payment fixture initialization or hold tests."""
+        profile = env.ref('liwan_platform.tenant_profile')
+        return {key: deepcopy(profile[key]) for key in (
+            'status', 'suspension_reason', 'is_demo', 'demo_expires_at', 'valid_until', 'features',
+            'retained_read_features', 'terminology', 'support_access_enabled', 'policy_revision', 'quota_revision',
+        )}
+
+    def snapshot_payment_policy(self, context):
+        """Register a complete, once-only restore before any fixture write can commit."""
+        with self.registry.cursor() as cursor:
+            pending = {'values': self.payment_policy_values(api.Environment(cursor, SUPERUSER_ID, context))}
+        self.addCleanup(self.restore_payment_policy, context, pending)
+        return pending
+
     def committed_world(self):
         """Commit a live Moyasar gateway, a customer with a saved card and a posted 115 SAR invoice."""
         self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'committed fixtures require a scratch database')
@@ -1549,17 +1565,12 @@ class CommittedChargeCase(TransactionCase):
         company_id = self.env.ref('base.main_company').id
         context = {'allowed_company_ids': [company_id]}
         label = f'Saved card committed {uuid4().hex}'
+        policy_restore = self.snapshot_payment_policy(context)
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, context)
             profile = env.ref('liwan_platform.tenant_profile')
             service = env['liwan.entitlement.service']
-            policy_restore = {'values': None}
             if not service._liwan_feature_included('payments.enabled'):
-                policy_restore['values'] = {key: profile[key] for key in (
-                    'status', 'suspension_reason', 'valid_until', 'features', 'retained_read_features', 'terminology',
-                    'support_access_enabled', 'policy_revision', 'quota_revision',
-                )}
-                self.addCleanup(self.restore_payment_policy, context, policy_restore)
                 profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
                 if not service._liwan_feature_included('payments.enabled'):
                     profile.with_context(**{OPERATOR_CONTEXT: True}).write({

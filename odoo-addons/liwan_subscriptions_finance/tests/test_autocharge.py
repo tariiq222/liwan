@@ -9,6 +9,7 @@ from odoo.tests import tagged
 from .common import SubscriptionsFinanceCase
 from .test_cheque_pause import PauseCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_payments.models.payment_token import CardRefused
 from odoo.addons.liwan_payments.models.payments_charge_service import (
     CRON_RESOLVE_AFTER,
 )
@@ -26,12 +27,14 @@ class RenewalCase(SavedCardCase, SubscriptionsFinanceCase):
         super().setUp()
         self.moment = fields.Datetime.now()  # An attempt is stamped by the database clock.
 
-    def renewal(self):
+    def renewal(self, close_outward=False):
         """An active subscription of a customer with a saved card, whose renewal the run has just invoiced."""
         subscription, first = self.billed()
         self.register_payment(first)
         self.assertEqual((subscription.status, subscription.charge_ids.autocharge_state), ('active', False))
         self.save_card(partner=subscription.partner_id)
+        if close_outward:
+            self.outward = False
         self.today = subscription.renewal_date
         self.run_billing()
         charge = subscription.charge_ids[-1]
@@ -197,9 +200,9 @@ class TestAutomaticRenewal(RenewalCase):
 class TestAutomaticRenewalWithACheque(RenewalCase, PauseCase):
     """The card is not charged for a renewal a cheque was given for, neither while it is collected nor after it bounced."""
 
-    def renewal_with_cheque(self):
+    def renewal_with_cheque(self, close_outward=False):
         """A renewal invoiced on day 31 whose cheque of day 45 arrives that day, before the card was tried."""
-        subscription, charge = self.renewal()
+        subscription, charge = self.renewal(close_outward=close_outward)
         cheque = self.cheque_of(self.env['account.move'].browse(charge.invoice_id), dated=45)
         self.assertEqual((self.today, charge.liwan_clock_resumes_on), (self.on_day(31), self.on_day(46)))
         return subscription, charge, cheque
@@ -220,12 +223,23 @@ class TestAutomaticRenewalWithACheque(RenewalCase, PauseCase):
         self.assertEqual((charge.settlement, subscription.paid_until), ('paid', charge.period_end))
         self.assertEqual(self.seller_notices(subscription, 'double_payment'), 0)
 
-    def assert_bounce_leaves_the_card(self):
-        subscription, charge, cheque = self.renewal_with_cheque()
+    def assert_bounce_leaves_the_card(self, close_outward=False):
+        subscription, charge, cheque = self.renewal_with_cheque(close_outward=close_outward)
+        if close_outward:
+            self.assertFalse(self.outward)
+            cards = self.env['payment.token'].search_count([('partner_id', '=', subscription.partner_id.id)])
+            with self.assertRaises(CardRefused) as refusal:
+                self.save_card(partner=subscription.partner_id, token_id='token_closed_cheque_fixture')
+            self.assertEqual(refusal.exception.reason, 'provider_disabled')
+            self.assertEqual(self.env['payment.token'].search_count([('partner_id', '=', subscription.partner_id.id)]), cards)
         self.run_autocharges()
+        self.assertEqual(self.gateway.posts(), [])
         self.go_to(40)
         cheque._liwan_bounce_cheque(self.today, 'Returned')
         self.env.invalidate_all()
+        if close_outward:
+            self.assertFalse(self.outward)
+            self.assertEqual(self.gateway.posts(), [])
         self.outward = True
         for offset in (40, 41):
             self.go_to(offset)
@@ -239,8 +253,7 @@ class TestAutomaticRenewalWithACheque(RenewalCase, PauseCase):
 
     def test_a_cheque_that_bounced_while_the_outward_door_was_closed_leaves_the_card_skipped(self):
         """The charge only waited all that time: it is not made when the door opens."""
-        self.outward = False
-        self.assert_bounce_leaves_the_card()
+        self.assert_bounce_leaves_the_card(close_outward=True)
 
     def test_a_cheque_beside_an_attempt_that_waits_does_not_end_the_attempt(self):
         _subscription, charge = self.renewal()
