@@ -25,6 +25,12 @@ beforeEach(() => {
 })
 
 describe('purchase reads', () => {
+  it('does not fetch the directory when its read gate is closed', () => {
+    const state = { q: '', state: null, receipt: null, billing: null, page: 1 }
+    expect(as(usePurchaseOrders(state, false)).enabled?.value).toBe(false)
+    expect(as(usePurchaseOrders(state, true)).enabled?.value).toBe(true)
+  })
+
   it('lists a page with its filters under the contract schema', async () => {
     const state = { q: 'x', state: 'confirmed' as const, receipt: null, billing: 'to_bill' as const, page: 2 }
     const query = as(usePurchaseOrders(state))
