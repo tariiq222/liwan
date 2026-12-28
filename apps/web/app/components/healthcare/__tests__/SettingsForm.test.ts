@@ -25,7 +25,7 @@ const settings: HealthcareSettings = {
   },
 }
 
-const t = (key: string) => key
+const t = vi.fn((key: string, _params?: Record<string, number>) => key)
 vi.stubGlobal('useI18n', () => ({ t }))
 
 const card = Vue.defineComponent({
@@ -33,7 +33,7 @@ const card = Vue.defineComponent({
   props: ['id', 'dirty', 'canEdit', 'message', 'conflict'],
   emits: ['save', 'reload'],
   setup: (props, { emit, slots }) => () => Vue.h('section', { 'data-card': props.id, 'data-dirty': props.dirty, 'data-conflict': props.conflict }, [
-    Vue.h('button', { 'data-save': true, onClick: () => emit('save') }), Vue.h('p', { 'data-message': props.message }), slots.default?.(),
+    Vue.h('button', { 'data-save': true, onClick: () => emit('save') }), Vue.h('button', { 'data-reload': true, onClick: () => emit('reload') }), Vue.h('p', { 'data-message': props.message }), slots.default?.(),
   ]),
 })
 const field = Vue.defineComponent({
@@ -53,11 +53,17 @@ const row = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => 
 const stubs = { ...DEFAULT_STUBS, SharedSettingsCard: card, SharedSettingRow: row, UFormField: field, USelect: control, UInput: control, UInputNumber: control, USwitch: control }
 const settle = async () => { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
 
-function mount(section: HealthcareSettingsSection, options: { canEdit?: boolean; inRootCompany?: boolean; refusal?: ApiError } = {}) {
+function mount(section: HealthcareSettingsSection, options: { canEdit?: boolean; inRootCompany?: boolean; refusal?: ApiError; current?: HealthcareSettings } = {}) {
   const source = Vue.ref(settings)
   const update = vi.fn(async (body: { revision: number; values: Record<string, unknown> }) => {
     if (options.refusal) throw options.refusal
-    return { ...source.value, values: { ...source.value.values, ...body.values }, revision: body.revision + 1 } as HealthcareSettings
+    // The answer replaces the cached settings, as the real mutation does.
+    source.value = { ...source.value, values: { ...source.value.values, ...body.values }, revision: body.revision + 1 } as HealthcareSettings
+    return source.value
+  })
+  const reload = vi.fn(async () => {
+    if (options.current) source.value = options.current
+    return source.value
   })
   const component = loadShared(resolve(import.meta.dirname, '../SettingsForm.vue'), {
     globals: { useI18n: () => ({ t }), useHydrated: () => Vue.ref(true) },
@@ -69,7 +75,7 @@ function mount(section: HealthcareSettingsSection, options: { canEdit?: boolean;
     },
   })
   const app = hostRenderer.createApp({ render: () => Vue.h(component, {
-    section, settings: source.value, canEdit: options.canEdit ?? true, inRootCompany: options.inRootCompany ?? true, reload: async () => source.value,
+    section, settings: source.value, canEdit: options.canEdit ?? true, inRootCompany: options.inRootCompany ?? true, reload,
   }) })
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
   const root = createHostNode(); app.mount(root)
@@ -82,6 +88,7 @@ function mount(section: HealthcareSettingsSection, options: { canEdit?: boolean;
     message: () => node(props => props['data-message'] !== undefined)!.props['data-message'],
     set: async (name: string, value: unknown) => { (input(name).props.onInput as (value: unknown) => void)(value); await settle() },
     save: async () => { (node(props => props['data-save'] === true)!.props.onClick as () => void)(); await settle() },
+    reload: async () => { (node(props => props['data-reload'] === true)!.props.onClick as () => void)(); await settle() },
     node,
   }
 }
@@ -148,6 +155,51 @@ describe('healthcare settings card', () => {
     expect(view.message()).toBe('app.settingsConflict')
     expect(view.input('expired_license_policy').props.disabled).toBe(true)
     view.app.unmount()
+  })
+
+  it('loads the current values after a stale revision and unlocks the card', async () => {
+    const current = { ...settings, values: { ...values, visiting_note_policy: 'account_required' as const }, revision: 9 }
+    const view = mount('practitioners', { refusal: new ApiError(409, 'conflict', 'raw'), current })
+    await view.set('expired_license_policy', 'blocked')
+    await view.save()
+    await view.reload()
+    expect(view.input('visiting_note_policy').props.value).toBe('account_required')
+    expect(view.input('expired_license_policy').props.value).toBe('warn')
+    expect(view.input('expired_license_policy').props.disabled).toBe(false)
+    expect(view.card().props['data-conflict']).toBe(false)
+    expect(view.message()).toBe('')
+    view.app.unmount()
+  })
+
+  it('sends the next save with the revision the previous one returned', async () => {
+    const view = mount('prescriptions')
+    await view.set('prescription_valid_days', 60)
+    await view.save()
+    await view.set('clinical_retention_years', 20)
+    await view.save()
+    expect(view.update.mock.calls.map(([body]) => body)).toEqual([
+      { revision: 4, values: { prescription_valid_days: 60 } },
+      { revision: 5, values: { clinical_retention_years: 20 } },
+    ])
+    view.app.unmount()
+  })
+
+  it('tells a refusal that names no field in the card', async () => {
+    const view = mount('prescriptions', { refusal: new ApiError(403, 'forbidden', 'raw') })
+    await view.set('prescription_valid_days', 60)
+    await view.save()
+    expect(view.message()).toBe('errors.forbidden')
+    expect(view.error('prescription_valid_days')).toBeUndefined()
+    view.app.unmount()
+  })
+
+  it('names the limits of the response in the help texts', () => {
+    const prefix = mount('patient-file')
+    const days = mount('prescriptions')
+    expect(t).toHaveBeenCalledWith('healthcare.settings.fields.file_number_prefix.help', { max: 10 })
+    expect(t).toHaveBeenCalledWith('healthcare.settings.fields.prescription_valid_days.help', { min: 1, max: 365 })
+    expect(t).toHaveBeenCalledWith('healthcare.settings.fields.clinical_retention_years.help', { min: 1, max: 50 })
+    prefix.app.unmount(); days.app.unmount()
   })
 
   it('keeps patient sharing read-only in a branch and says where it is changed', () => {

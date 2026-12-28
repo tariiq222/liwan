@@ -2,7 +2,7 @@
 // (`liwan_healthcare`). `mock_company=branch` works in a branch company, where `patient_sharing` is refused.
 // `mock_healthcare=conflict` answers every settings write with 409 and `mock_healthcare=invalid` with a 422 naming the
 // first field sent. POST `/api/v1/__mock/reset-healthcare` restores the never-saved state.
-import { capabilitiesForRequest } from './mock-capabilities.mjs'
+import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
 
 const SETTINGS_PATH = '/api/v1/healthcare/settings'
 const SWITCH_PATHS = {
@@ -44,9 +44,13 @@ export async function handleHealthcare(req, res, path, { json, readBody }) {
   }
   const scope = SWITCH_PATHS[path]
   if (path !== SETTINGS_PATH && !scope) return false
-  const manages = capabilitiesForRequest(req.headers.cookie, []).includes('healthcare.settings.manage')
+  const held = capabilitiesForRequest(req.headers.cookie, []).filter(key => key.startsWith('healthcare.'))
+  const enabled = Boolean(optInGrantForRequest(req.headers.cookie)?.features.includes('healthcare.enabled'))
+    && !featuresOffForRequest(req.headers.cookie).includes('healthcare.enabled')
+  const manages = held.includes('healthcare.settings.manage')
   const refuse = (status, code, message, field) => { json(res, status, { code, message, ...(field ? { field } : {}) }); return true }
-  if ((req.method !== 'GET' || scope) && !manages) return refuse(403, 'forbidden', 'forbidden')
+  // Any healthcare capability reads the settings; the switches and every write take the settings capability.
+  if (!enabled || !held.length || ((req.method !== 'GET' || scope) && !manages)) return refuse(403, 'forbidden', 'forbidden')
   const answer = (body) => { json(res, 200, body); return true }
   const settings = () => ({ values: state.values, defaults: DEFAULTS, options: OPTIONS, revision: state.revision })
   if (req.method === 'GET') return answer(scope ? { scope, enabled: state.strict[scope] } : settings())

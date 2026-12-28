@@ -60,10 +60,15 @@ const isChoice = (name: HealthcareSettingName): name is EnumName => Array.isArra
 const isNumber = (name: HealthcareSettingName): name is RangeName => typeof props.settings.values[name] === 'number'
 const choices = (name: EnumName): { value: string; label: string }[] => props.settings.options[name].map(value => ({ value, label: t(`healthcare.settings.options.${name}.${value}`) }))
 
+/** The limits the response states for a field, for the texts that name them. */
+function bounds(name: HealthcareSettingName): Record<string, number> {
+  if (isNumber(name)) return props.settings.options[name]
+  return name === 'file_number_prefix' ? { max: props.settings.options.file_number_prefix.max_length } : {}
+}
 /** The text of a value the server would refuse, told at its field before it is sent. */
 function invalidText(name: HealthcareSettingName): string {
-  if (isNumber(name)) return t('healthcare.settings.errors.range', props.settings.options[name])
-  if (name === 'file_number_prefix') return t('healthcare.settings.errors.prefix', { max: props.settings.options.file_number_prefix.max_length })
+  if (isNumber(name)) return t('healthcare.settings.errors.range', bounds(name))
+  if (name === 'file_number_prefix') return t('healthcare.settings.errors.prefix', bounds(name))
   return t('healthcare.settings.errors.invalid')
 }
 function clientError(name: HealthcareSettingName): string | undefined {
@@ -117,7 +122,7 @@ async function submit() {
       <div v-if="block === 'fields' && fields.length" class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
         <UFormField v-for="name in fields" :key="name" :name="name" :label="t(`healthcare.settings.fields.${name}.label`)" :error="fieldError(name)">
           <template #help>
-            <span class="block">{{ t(`healthcare.settings.fields.${name}.help`) }}</span>
+            <span class="block">{{ t(`healthcare.settings.fields.${name}.help`, bounds(name)) }}</span>
             <span v-if="rootOnly(name)" class="block font-medium" data-testid="healthcare-root-only">{{ t('healthcare.settings.rootOnly') }}</span>
           </template>
           <USelect
