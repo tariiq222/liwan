@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
-import { profileFilters, profileId, profileMetrics, profileRecordTo, profileOwnedRows } from '../app/components/platform-center/customers/profile'
+import { profileFilters, profileId, profileMetrics, profileRecordTo, profileOwnedRows, profileSourceStatus } from '../app/components/platform-center/customers/profile'
 
 describe('customer profile addresses', () => {
   it('rejects aliases and unsafe numeric ids rather than opening a different customer', () => {
@@ -40,8 +40,27 @@ describe('customer metrics', () => {
     expect(profileMetrics(subscriptions, [], true, [], false)).toEqual({ users: undefined, limit: undefined, applications: undefined, nextInvoice: '2026-12-30', unpaid: undefined })
     expect(profileMetrics(subscriptions, states, false, [], true)).toEqual({ users: undefined, limit: undefined, applications: undefined, nextInvoice: undefined, unpaid: 0 })
   })
+  it('keeps users and limits unknown without a live subscription while confirming no applications or next invoice', () => {
+    const empty = { users: undefined, limit: undefined, applications: 0, nextInvoice: null, unpaid: 0 }
+    expect(profileMetrics([], [], true, [], true)).toEqual(empty)
+    expect(profileMetrics(subscriptions.filter(row => row.status === 'ended'), states, true, [], true)).toEqual(empty)
+  })
   it('does not count another subscription state and preserves unlimited limits', () => {
     expect(profileMetrics(subscriptions, [{ ...states[0]!, subscription_id: 99 }], true, [], true).users).toBeUndefined()
     expect(profileMetrics(subscriptions, [{ ...states[0]!, applied: { features: { 'users.limit': null, 'crm.enabled': true } } }], true, [], true).limit).toBeNull()
+  })
+})
+
+describe('customer profile source status', () => {
+  it('does not confuse an initial pending source with a settled failure or incomplete answer', () => {
+    expect(profileSourceStatus(true, 'pending')).toEqual({ loading: true, partial: false })
+    expect(profileSourceStatus(true, 'error')).toEqual({ loading: false, partial: true })
+    expect(profileSourceStatus(true, 'success', false)).toEqual({ loading: false, partial: true })
+    expect(profileSourceStatus(true, 'success', true)).toEqual({ loading: false, partial: false })
+  })
+  it('does not leave a disabled query loading or expose its cached failure as a partial source', () => {
+    expect(profileSourceStatus(false, 'pending')).toEqual({ loading: false, partial: false })
+    expect(profileSourceStatus(false, 'error')).toEqual({ loading: false, partial: false })
+    expect(profileSourceStatus(false, 'success', false)).toEqual({ loading: false, partial: false })
   })
 })

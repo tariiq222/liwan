@@ -24,6 +24,11 @@ export function profileOwnedRows<T>(rows: T[], id: number, owner: (row: T) => nu
   return rows
 }
 
+/** A disabled read has no loading state; only a settled failure or incomplete answer is partial. */
+export function profileSourceStatus(enabled: boolean, status: 'pending' | 'error' | 'success', complete?: boolean) {
+  return { loading: enabled && status === 'pending', partial: enabled && (status === 'error' || status === 'success' && complete !== true) }
+}
+
 type MetricSubscription = { id: number; status: string; charges: { due_on: string; invoice_id: number | null; settlement: string | null }[] }
 type MetricState = {
   subscription_id: number
@@ -37,7 +42,7 @@ type MetricState = {
 export function profileMetrics(subscriptions: MetricSubscription[], states: MetricState[], complete: boolean, invoices: { state: string; amount_residual: number }[], invoicesComplete: boolean) {
   const live = subscriptions.filter(row => row.status === 'active' || row.status === 'founding')
   const matching = live.map(row => states.find(state => state.subscription_id === row.id))
-  const statesComplete = complete && matching.every(state => state?.applied && state.usage && typeof state.usage.metrics['users.limit'] === 'number' && (state.applied.features['users.limit'] === null || typeof state.applied.features['users.limit'] === 'number'))
+  const statesComplete = complete && live.length > 0 && matching.every(state => state?.applied && state.usage && typeof state.usage.metrics['users.limit'] === 'number' && (state.applied.features['users.limit'] === null || typeof state.applied.features['users.limit'] === 'number'))
   const applied = statesComplete ? matching as MetricState[] : []
   const users = statesComplete ? applied.reduce((sum, state) => sum + state.usage!.metrics['users.limit']!, 0) : undefined
   const limit = statesComplete ? applied.some(state => state.applied!.features['users.limit'] === null) ? null : applied.reduce((sum, state) => sum + Number(state.applied!.features['users.limit']), 0) : undefined

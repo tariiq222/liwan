@@ -44,7 +44,7 @@ export function moduleRows(line: ChoiceLine, modules: ModuleDefinition[], delive
   return modules.map(module => ({ ...module, chosen: choice.mode === 'unsupported' ? null : choice.mode === 'whole' || choice.keys.includes(module.key), delivered: typeof delivered?.[module.key] === 'boolean' ? delivered[module.key] as boolean : null }))
 }
 
-type SubscriptionGate = { id: number; revision: number; status: string; charges: { invoice_id: number | null }[] }
+type SubscriptionGate = { id: number; revision: number; status: string }
 type StateGate = { subscription_id: number; revision: number; source: string | null; mapping_available: boolean; module_catalog: unknown }
 export function moduleReadOnlyReason(subscription: SubscriptionGate, state: StateGate | null, authorized: boolean, supported: boolean) {
   if (!authorized) return 'permission'
@@ -53,7 +53,7 @@ export function moduleReadOnlyReason(subscription: SubscriptionGate, state: Stat
   if (state.source !== 'billing_source') return 'source'
   if (!state.mapping_available || !state.module_catalog) return 'unavailable'
   if (!supported) return 'contract'
-  if (subscription.status !== 'active' && !(subscription.status === 'founding' && !subscription.charges.some(charge => charge.invoice_id !== null))) return 'status'
+  if (subscription.status !== 'active' && subscription.status !== 'founding') return 'status'
   return null
 }
 

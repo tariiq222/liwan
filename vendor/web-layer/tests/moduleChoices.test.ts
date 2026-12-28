@@ -34,11 +34,18 @@ test('read-only gating rejects another subscription, revision mismatch, unavaila
   assert.equal(moduleReadOnlyReason(subscription, state, true, false), 'contract')
   assert.equal(moduleReadOnlyReason(subscription, null, true, true), 'unavailable')
 })
+test('founding module choices remain editable after an invoice while suspended and ended stay read-only', () => {
+  const subscription = { id: 4, revision: 2, status: 'founding', charges: [{ invoice_id: 19 }] }
+  const state = { subscription_id: 4, revision: 2, source: 'billing_source', mapping_available: true, module_catalog: {} }
+  assert.equal(moduleReadOnlyReason(subscription, state, true, true), null)
+  for (const status of ['suspended', 'ended']) assert.equal(moduleReadOnlyReason({ ...subscription, status }, state, true, true), 'status')
+})
 test('replacing lines preserves prices, trials and untouched existing choices including omitted options', () => {
-  const lines = [{ id: 1, product_id: 8, quantity: 2, unit_price: 14, free_until: '2026-12-31', options: ['test.a'] }, { id: 2, product_id: 9, quantity: 1, unit_price: 5, free_until: null }]
+  const lines = [{ id: 1, product_id: 8, quantity: 2, unit_price: 14, free_until: '2026-12-31', options: ['test.a'] }, { id: 2, product_id: 9, quantity: 1, unit_price: 5, free_until: null }, { id: 3, product_id: 10, quantity: 3, unit_price: 7.5, free_until: '2027-01-15', options: ['test.a', 'test.b'] }]
+  const original = structuredClone(lines)
   const result = moduleDraftLines(lines, new Map([[1, []]]))
-  assert.deepEqual(result, [{ product_id: 8, quantity: 2, unit_price: 14, free_until: '2026-12-31', options: [] }, { product_id: 9, quantity: 1, unit_price: 5, free_until: null }])
-  assert.deepEqual(lines[0]!.options, ['test.a'])
+  assert.deepEqual(result, [{ product_id: 8, quantity: 2, unit_price: 14, free_until: '2026-12-31', options: [] }, { product_id: 9, quantity: 1, unit_price: 5, free_until: null }, { product_id: 10, quantity: 3, unit_price: 7.5, free_until: '2027-01-15', options: ['test.a', 'test.b'] }])
+  assert.deepEqual(lines, original)
 })
 test('unknown pre-existing choices survive unrelated line changes', () => {
   const lines = [{ id: 1, product_id: 8, quantity: 1, unit_price: 0, free_until: null, options: ['future.option'] }]

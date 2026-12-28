@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chronologicalPage, readJourneyPages, type JourneyEvent } from '../app/components/platform-center/customers/customerTimeline'
-import { elapsedDays, ownerAt, ownershipSegments } from '../app/components/platform-center/customers/customerJourney'
+import { elapsedDays, ownerAt, ownershipSegments } from '../app/components/platform-center/customers/customerJourneyModel'
 
 const event = (id: string, at: string): JourneyEvent => ({ id, at, kind: 'payment', source: 'subscription', actor: null })
 const owner = { id: 9, name: 'Sara' }
@@ -68,7 +68,7 @@ describe('history admission', () => {
   })
 })
 
-import { journeyMilestones } from '../app/components/platform-center/customers/customerJourney'
+import { journeyMilestones } from '../app/components/platform-center/customers/customerJourneyModel'
 
 describe('milestone evidence', () => {
   it('never uses a last demo report as a demo start or a manual cover as payment', () => {
@@ -81,7 +81,7 @@ describe('milestone evidence', () => {
   })
 })
 
-import { journeyPresentation } from '../app/components/platform-center/customers/customerJourney'
+import { journeyPresentation } from '../app/components/platform-center/customers/customerJourneyModel'
 import type { Customer, Subscription } from '@liwan/contracts'
 import type { PlatformSubscriptionState } from '@liwan/commercial-contracts/platform/read'
 

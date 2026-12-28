@@ -7,7 +7,7 @@ import CustomerInvoices from './CustomerInvoices.vue'
 import CustomerJourney from './CustomerJourney.vue'
 import CustomerModules from './CustomerModules.vue'
 import CustomerOwner from './CustomerOwner.vue'
-import { profileMetrics } from './profile'
+import { profileMetrics, profileSourceStatus } from './profile'
 import { profileAuthorizationError, profileReadBatches, profileReadPages, type ProfileSource } from './profileData'
 
 const props = defineProps<{ customerId: number; backTo: string }>()
@@ -27,9 +27,10 @@ const customerQuery = useQuery({
 const customer = computed(() => customerQuery.error.value ? null : customerQuery.data.value ?? null)
 const subscriptionsAllowed = computed(() => can('subscriptions.read'))
 const stateAllowed = computed(() => can('platform_center.workspaces.read'))
+const subscriptionsEnabled = computed(() => Boolean(customer.value) && subscriptionsAllowed.value)
 const subscriptionQuery = useQuery({
   queryKey: computed(() => ['platform-center', 'customer-subscriptions', props.customerId, subscriptionsAllowed.value]),
-  enabled: computed(() => Boolean(customer.value) && subscriptionsAllowed.value),
+  enabled: subscriptionsEnabled,
   queryFn: async ({ signal }): Promise<ProfileSource<Subscription>> => {
     const source = await profileReadPages((path, query) => $api(path, { query, signal }), '/api/v1/subscriptions', SubscriptionListSchema, { customer_id: props.customerId }, props.customerId, row => row.customer.id)
     const items: Subscription[] = []
@@ -50,9 +51,11 @@ const subscriptionQuery = useQuery({
 })
 const subscriptions = computed(() => subscriptionsAllowed.value && !subscriptionQuery.error.value ? subscriptionQuery.data.value?.items ?? [] : [])
 const subscriptionsComplete = computed(() => subscriptionsAllowed.value && !subscriptionQuery.error.value && Boolean(subscriptionQuery.data.value?.complete))
+const subscriptionRead = computed(() => profileSourceStatus(subscriptionsEnabled.value, subscriptionQuery.status.value, subscriptionQuery.data.value?.complete))
+const stateEnabled = computed(() => stateAllowed.value && subscriptionsAllowed.value && subscriptions.value.length > 0)
 const stateQuery = useQuery({
   queryKey: computed(() => ['platform-center', 'customer-subscription-states', props.customerId, stateAllowed.value, subscriptions.value.map(row => [row.id, row.revision])]),
-  enabled: computed(() => stateAllowed.value && subscriptionsAllowed.value && subscriptions.value.length > 0),
+  enabled: stateEnabled,
   queryFn: async ({ signal }) => {
     const results = await profileReadBatches(subscriptions.value, async subscription => {
       const state = platformSubscriptionStateSchema.parse(await requestFetch(`/api/platform-center/subscriptions/${subscription.id}/state`, { signal }))
@@ -65,7 +68,10 @@ const stateQuery = useQuery({
   },
 })
 const states = computed<PlatformSubscriptionState[]>(() => stateAllowed.value && subscriptionsAllowed.value && !stateQuery.error.value ? stateQuery.data.value?.items ?? [] : [])
-const signedPartial = computed(() => subscriptions.value.length > 0 && (!stateQuery.data.value?.complete || Boolean(stateQuery.error.value) || states.value.some(state => !state.mapping_available)))
+const stateRead = computed(() => profileSourceStatus(stateEnabled.value, stateQuery.status.value, stateQuery.data.value?.complete))
+const signedPartial = computed(() => stateRead.value.partial || stateEnabled.value && stateQuery.status.value === 'success' && states.value.some(state => !state.mapping_available))
+const sourcesLoading = computed(() => subscriptionRead.value.loading || stateRead.value.loading)
+const sourcesPartial = computed(() => subscriptionRead.value.partial || signedPartial.value)
 const invoiceSource = ref<ProfileSource<FinanceInvoice> | null>(null)
 const metrics = computed(() => profileMetrics(subscriptions.value, states.value, subscriptionsComplete.value, can('finance.invoices.read') ? invoiceSource.value?.items ?? [] : [], can('finance.invoices.read') && Boolean(invoiceSource.value?.complete)))
 const unknown = computed(() => t('platformCenterCustomers.unknown'))
@@ -107,9 +113,9 @@ async function refreshSubscriptions() { await subscriptionQuery.refetch(); await
     </template>
     <template v-if="customer">
       <SharedRecordSection v-if="subscriptionsAllowed" :title="t('platformCenterCustomers.subscriptions')">
-        <SharedPageState :loading="subscriptionQuery.isPending.value" :error="subscriptionQuery.error.value" :empty="subscriptionsComplete && !subscriptions.length" :empty-text="t('platformCenterCustomers.noSubscriptions')" @retry="subscriptionQuery.refetch()">
+        <SharedPageState :loading="subscriptionRead.loading" :error="subscriptionQuery.error.value" :empty="subscriptionsComplete && !subscriptions.length" :empty-text="t('platformCenterCustomers.noSubscriptions')" @retry="subscriptionQuery.refetch()">
           <div class="space-y-4">
-            <UAlert v-if="!subscriptionsComplete || signedPartial" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" :description="t('platformCenterCustomers.partialDescription')"><template #actions><UButton color="neutral" variant="outline" :label="t('platformCenterCustomers.refresh')" :loading="subscriptionQuery.isFetching.value || stateQuery.isFetching.value" :disabled="!hydrated" @click="refreshSubscriptions" /></template></UAlert>
+            <UAlert v-if="sourcesPartial" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" :description="t('platformCenterCustomers.partialDescription')"><template #actions><UButton color="neutral" variant="outline" :label="t('platformCenterCustomers.refresh')" :loading="subscriptionQuery.isFetching.value || stateQuery.isFetching.value" :disabled="!hydrated" @click="refreshSubscriptions" /></template></UAlert>
             <div v-for="subscription in subscriptions" :key="subscription.id" class="space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-semibold text-highlighted"><bdi>{{ subscription.reference }}</bdi></h3></div>
               <SharedPropertiesPanel :title="t('platformCenterCustomers.subscriptionDetails')"><SharedPropertyRow :label="t('platformCenterCustomers.cycle')" :value="t(`platformCenterCustomers.cycles.${subscription.cycle}`)" /><SharedPropertyRow :label="t('platformCenterCustomers.workspace')"><bdi class="break-all">{{ subscription.workspace_url ?? unknown }}</bdi></SharedPropertyRow><SharedPropertyRow :label="t('platformCenterCustomers.renewal')" :value="subscription.renewal_date ? formatLiwanDate(subscription.renewal_date) : null" /></SharedPropertiesPanel>
@@ -119,7 +125,7 @@ async function refreshSubscriptions() { await subscriptionQuery.refetch(); await
         </SharedPageState>
       </SharedRecordSection>
       <CustomerInvoices :customer-id="customerId" @invoices="invoiceSource = $event" />
-      <CustomerJourney :customer="customer" :subscriptions="subscriptions" :states="states" :partial="subscriptionsAllowed && (!subscriptionsComplete || signedPartial)" />
+      <CustomerJourney :customer="customer" :subscriptions="subscriptions" :states="states" :loading="sourcesLoading" :partial="subscriptionsAllowed && (!subscriptionsComplete || stateRead.loading || signedPartial)" />
     </template>
   </SharedRecordPage>
 </template>
