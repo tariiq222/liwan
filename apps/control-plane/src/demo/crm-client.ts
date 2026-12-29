@@ -20,7 +20,9 @@ export class CrmError extends Error {
   }
 }
 
-export type LeadForm = { name: string; email: string; phone: string; company: string; message?: string; page_url?: string }
+export type RegistrationContact = { email: string; phone: string }
+type RegistrationLead = RegistrationContact & { name: 'طلب تجربة ليوان' }
+export type LeadForm = RegistrationLead | { name: string; email: string; phone: string; company: string; message?: string; page_url?: string }
 export type LeadReference = {
   kind: 'demo'; id: string; title: string; state: 'pending' | 'active' | 'ended' | 'failed' | 'refused'
   detail?: string; expires_at?: string; reported_at: string
@@ -31,6 +33,11 @@ export type CrmClient = {
   submitLead(key: string, form: LeadForm, signal?: AbortSignal): Promise<number>
   /** `false` when the workspace already holds a newer `reported_at`. */
   putReference(key: string, leadId: number, reference: LeadReference, signal?: AbortSignal): Promise<boolean>
+}
+
+/** Registration exports contact details only. The intake bound to `key` owns the source. */
+export function submitRegistrationLead(crm: CrmClient, key: string, contact: RegistrationContact, signal?: AbortSignal): Promise<number> {
+  return crm.submitLead(key, { name: 'طلب تجربة ليوان', email: contact.email, phone: contact.phone }, signal)
 }
 
 const leadAnswer = z.object({ lead_id: z.number().int().positive() })
