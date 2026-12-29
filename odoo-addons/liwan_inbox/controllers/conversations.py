@@ -25,6 +25,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     parse_ids,
     parse_text,
     reject,
+    require_team_for_department,
     unique_as_invalid,
     visible_conversation,
     visible_message,
@@ -146,6 +147,7 @@ def parse_assignment(conversation, payload):
             find_one('liwan.inbox.department', payload['department_id'], 'department_id', conversation.company_id).id
             if payload['department_id'] is not None else False
         )
+        require_team_for_department(values['department_id'], conversation.department_id.id)
     return values
 
 

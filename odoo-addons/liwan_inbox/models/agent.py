@@ -5,6 +5,8 @@ from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models
 from odoo.exceptions import ConcurrencyError
 
+from .constants import TEAM_FEATURE
+
 NOTE_RELEASED = 'أُلغي إسناد المحادثة من %s لأنه أصبح غير متاح'
 
 
@@ -30,8 +32,11 @@ class LiwanInboxAgent(models.Model):
         """{user id: (available, in shift)} of `users` in `company` at the UTC moment `at` (now).
 
         The one place that decides availability: an agent without a row is available and in shift; shifts count only
-        while the company's `agent_shifts_enabled` is on, and an agent without ranges is always in shift.
+        while the company's `agent_shifts_enabled` is on, and an agent without ranges is always in shift. While the team
+        module is not writable the stored rows are not read: everyone is available and in shift.
         """
+        if not self.env['liwan.entitlement.service']._liwan_feature_write(TEAM_FEATURE):
+            return {user.id: (True, True) for user in users}
         settings = self.env['liwan.inbox.settings']._liwan_read_for_company(company)
         at = at or fields.Datetime.now()
         hours = self.env['liwan.inbox.working.hours']

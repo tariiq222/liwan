@@ -43,28 +43,25 @@ class TestSettingsApi(LiwanInboxCase):
         self.assertEqual((agents.json()['agent_shifts_enabled'], agents.json()['unavailable_release']), (True, 'release'))
         self.assertEqual(self.get('/api/v1/settings/inbox').json()['unavailable_release'], 'release')
 
-    def test_the_automation_settings_need_the_automation_feature(self):
+    def test_the_first_response_alert_needs_the_automation_feature(self):
         self.login(self.manager)
         url = '/api/v1/settings/inbox'
         set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False)
-        for change in ({'assignment_policy': 'round_robin'}, {'first_response_alert_minutes': 30}):
-            refused = self.api('PATCH', url, change)
-            self.assertError(refused, 403, 'feature_not_included')
-            self.assertEqual(refused.json()['details']['feature'], AUTOMATION_FEATURE)
-        current = self.get(url).json()
-        self.assertEqual((current['assignment_policy'], current['first_response_alert_minutes']), ('manual', 0))
-        # The other settings, and the automation settings sent back unchanged, still save.
-        other = self.api('PATCH', url, {'auto_close_hours': 48, 'assignment_policy': 'manual', 'first_response_alert_minutes': 0})
-        self.assertEqual((other.status_code, other.json()['auto_close_hours']), (200, 48))
+        refused = self.api('PATCH', url, {'first_response_alert_minutes': 30})
+        self.assertError(refused, 403, 'feature_not_included')
+        self.assertEqual(refused.json()['details']['feature'], AUTOMATION_FEATURE)
+        self.assertEqual(self.get(url).json()['first_response_alert_minutes'], 0)
+        # The other settings, those of the team module included, and the alert sent back unchanged still save.
+        other = self.api('PATCH', url, {'auto_close_hours': 48, 'assignment_policy': 'round_robin', 'first_response_alert_minutes': 0})
+        self.assertEqual((other.status_code, other.json()['auto_close_hours'], other.json()['assignment_policy']), (200, 48, 'round_robin'))
         set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=True)
-        both = self.api('PATCH', url, {'assignment_policy': 'round_robin', 'first_response_alert_minutes': 30})
-        self.assertEqual((both.status_code, both.json()['assignment_policy'], both.json()['first_response_alert_minutes']), (200, 'round_robin', 30))
-        # A plan that lost the feature can still switch both off, and nothing else.
+        saved = self.api('PATCH', url, {'first_response_alert_minutes': 30})
+        self.assertEqual((saved.status_code, saved.json()['first_response_alert_minutes']), (200, 30))
+        # A plan that lost the feature can still switch the alert off, and nothing else.
         set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False)
-        self.assertError(self.api('PATCH', url, {'assignment_policy': 'least_open'}), 403, 'feature_not_included')
         self.assertError(self.api('PATCH', url, {'first_response_alert_minutes': 45}), 403, 'feature_not_included')
-        off = self.api('PATCH', url, {'assignment_policy': 'manual', 'first_response_alert_minutes': 0})
-        self.assertEqual((off.status_code, off.json()['assignment_policy'], off.json()['first_response_alert_minutes']), (200, 'manual', 0))
+        off = self.api('PATCH', url, {'first_response_alert_minutes': 0})
+        self.assertEqual((off.status_code, off.json()['first_response_alert_minutes']), (200, 0))
 
     def test_settings_need_the_settings_capability(self):
         for user in (self.agent, self.supervisor, self.outsider):
@@ -181,35 +178,14 @@ class TestSettingsApi(LiwanInboxCase):
         self.assertEqual(self.api('DELETE', path).status_code, 204)
         self.assertError(self.api('PATCH', path, {'name': 'Gone'}), 404, 'not_found')
 
-    def test_department_assignment_policy_requires_the_automation_feature(self):
+    def test_a_department_assignment_policy_does_not_need_the_automation_feature(self):
         self.login(self.manager)
-        url = '/api/v1/inbox/departments'
-        saved = self.api('POST', url, {'name': 'Auto', 'member_ids': [self.agent.id], 'assignment_policy': 'round_robin'}).json()
-        self.assertEqual(saved['assignment_policy'], 'round_robin')
-
         set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False)
-        for policy in ('round_robin', 'least_open'):
-            refused = self.api('POST', url, {'name': f'Blocked {policy}', 'member_ids': [], 'assignment_policy': policy})
-            self.assertError(refused, 403, 'feature_not_included')
-            self.assertEqual(refused.json()['details']['feature'], AUTOMATION_FEATURE)
-
-        # Creating with null or manual stays allowed without automation.
-        inherited = self.api('POST', url, {'name': 'Inherit', 'member_ids': [], 'assignment_policy': None})
-        manual = self.api('POST', url, {'name': 'Manual', 'member_ids': [], 'assignment_policy': 'manual'})
-        self.assertEqual((inherited.status_code, manual.status_code), (200, 200))
-        self.assertEqual((inherited.json()['assignment_policy'], manual.json()['assignment_policy']), (None, 'manual'))
-
-        # Patching an existing department with round_robin keeps it when editing name/members or resending unchanged.
-        saved_path = f'{url}/{saved["id"]}'
-        renamed = self.api('PATCH', saved_path, {'name': 'Auto renamed', 'member_ids': [self.agent.id, self.agent2.id]})
-        self.assertEqual((renamed.status_code, renamed.json()['assignment_policy']), (200, 'round_robin'))
-        same = self.api('PATCH', saved_path, {'assignment_policy': 'round_robin'})
-        self.assertEqual((same.status_code, same.json()['assignment_policy']), (200, 'round_robin'))
-        # Switching to another auto policy is refused, while switching off to manual or null is allowed.
-        self.assertError(self.api('PATCH', saved_path, {'assignment_policy': 'least_open'}), 403, 'feature_not_included')
-        self.assertError(self.api('PATCH', f'{url}/{inherited.json()["id"]}', {'assignment_policy': 'round_robin'}), 403, 'feature_not_included')
-        self.assertEqual(self.api('PATCH', saved_path, {'assignment_policy': 'manual'}).json()['assignment_policy'], 'manual')
-        self.assertEqual(self.api('PATCH', saved_path, {'assignment_policy': None}).json()['assignment_policy'], None)
+        url = '/api/v1/inbox/departments'
+        saved = self.api('POST', url, {'name': 'Auto', 'member_ids': [self.agent.id], 'assignment_policy': 'round_robin'})
+        self.assertEqual((saved.status_code, saved.json()['assignment_policy']), (200, 'round_robin'))
+        patched = self.api('PATCH', f'{url}/{saved.json()["id"]}', {'assignment_policy': 'least_open'})
+        self.assertEqual((patched.status_code, patched.json()['assignment_policy']), (200, 'least_open'))
 
     def test_departments_and_tags_can_be_read_by_agents_but_not_written(self):
         self.login(self.agent)

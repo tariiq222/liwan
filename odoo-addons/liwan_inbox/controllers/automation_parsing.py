@@ -20,6 +20,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     get_channel,
     parse_ids,
     reject,
+    require_team_for_department,
 )
 from odoo.addons.liwan_inbox.controllers.reply_parsing import (
     MAX_BODY,
@@ -269,8 +270,11 @@ def check_rule_state(state):
         reject('a rule needs at least one action')
 
 
-def parse_rule_references(payload, state):
-    """The channel, department, assignee and tag references of a rule body, as column values."""
+def parse_rule_references(payload, state, current_department_id):
+    """The channel, department, assignee and tag references of a rule body, as column values.
+
+    `current_department_id` is the department the stored rule names; naming another one needs the team module.
+    """
     values = {}
     if 'channel_id' in payload:
         values['channel_id'] = automation_channel(payload['channel_id']).id if payload['channel_id'] is not None else False
@@ -279,6 +283,7 @@ def parse_rule_references(payload, state):
             find_one('liwan.inbox.department', payload['department_id'], 'department_id', request.env.company).id
             if payload['department_id'] is not None else False
         )
+        require_team_for_department(values['department_id'], current_department_id)
     if 'assignee_id' in payload:
         values['assignee_id'] = find_agent(payload['assignee_id'], 'assignee_id') if payload['assignee_id'] is not None else False
     if 'tag_ids' in payload:
@@ -312,7 +317,7 @@ def parse_rule(payload, rule=None):
     """The validated ParsedRule of a create (every field) or patch (any) body; `rule` is the stored rule of a patch."""
     check_fields(payload, RULE_FIELDS, required=RULE_FIELDS if rule is None else ())
     state = rule_state(rule)
-    parsed = ParsedRule(values=parse_rule_references(payload, state))
+    parsed = ParsedRule(values=parse_rule_references(payload, state, rule.department_id.id if rule else False))
     values = parsed.values
     if 'name' in payload:
         values['name'] = parse_string(payload['name'], 'name', 128)

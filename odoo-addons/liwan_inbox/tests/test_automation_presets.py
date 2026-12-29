@@ -63,7 +63,7 @@ class TestAutomationPresets(AutomationCase):
         self.settings._liwan_seed_automation({'rules': [{
             'name': 'rule with a missing tag', 'option_id': 'menu_x', 'reply': {'body': 'Hi'}, 'department': None,
             'tags': ['missing tag', 'real tag'],
-        }]})
+        }]}, team=True)
         rule = self.rules().filtered(lambda row: row.name == 'rule with a missing tag')
         self.assertEqual(rule.tag_ids, tag)
 
