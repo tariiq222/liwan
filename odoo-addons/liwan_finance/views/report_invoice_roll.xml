@@ -59,6 +59,8 @@
                     .liwan-roll .roll-product-section { border-bottom: 1px solid #000; font-weight: 700; padding: 2mm 0 1mm; }
                     .liwan-roll .roll-note { font-size: 9px; white-space: pre-line; padding: 1.5mm 0; word-wrap: break-word; }
                     .liwan-roll .roll-item-net { font-weight: 700; }
+                    .liwan-roll .roll-closing { page-break-inside: avoid; }
+                    .liwan-roll .roll-note { page-break-inside: auto; }
                     .liwan-roll .roll-totals { padding: 2mm 0 0; page-break-inside: avoid; }
                     .liwan-roll .roll-total { border-top: 2px solid #000; border-bottom: 2px solid #000; margin-top: 2mm; padding: 2mm 0; text-align: center; page-break-inside: avoid; }
                     .liwan-roll .roll-total-label { font-size: 12px; font-weight: 700; }
@@ -144,45 +146,47 @@
                         <div t-foreach="line_values[line.id]['tax_reasons']" t-as="reason" class="roll-tax-reason">سبب المعاملة الضريبية: <span t-out="reason[1]"/><span t-if="secondary" class="roll-en">Tax treatment reason: <span t-out="reason[2]"/></span></div>
                     </div>
                 </t>
-                <div class="roll-totals">
-                    <table class="roll-pair">
-                        <t t-if="o.tax_totals" t-foreach="o.tax_totals['subtotals']" t-as="subtotal">
-                            <tr><td>المبلغ الخاضع للضريبة<span t-if="secondary" class="roll-en">Taxable amount</span></td><td><span t-out="subtotal['base_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
-                            <tr t-foreach="subtotal['tax_groups']" t-as="tax_group"><td><span t-out="'ضريبة القيمة المضافة' if tax_group['group_name'] in ('VAT', 'VAT Total Amount') else tax_group['group_name']"/><span t-if="secondary" class="roll-en" t-out="tax_group['group_name']"/></td><td><span t-out="tax_group['tax_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
-                        </t>
-                        <tr t-if="o.tax_totals and 'cash_rounding_base_amount_currency' in o.tax_totals"><td>التقريب<span t-if="secondary" class="roll-en">Rounding</span></td><td><span t-out="o.tax_totals['cash_rounding_base_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
-                    </table>
-                </div>
-                <div class="roll-total" name="liwan_roll_gross">
-                    <div class="roll-total-label">إجمالي الفاتورة شامل الضريبة<span t-if="secondary" class="roll-en">Invoice total incl. VAT</span></div>
-                    <div class="roll-total-amount" dir="ltr" t-field="o.amount_total"/>
-                </div>
-                <t t-set="payments" t-value="[payment for payment in (o.invoice_payments_widget and o.invoice_payments_widget['content'] or []) if not payment['is_exchange']] if print_with_payments and o.payment_state != 'invoicing_legacy' else []"/>
-                <div t-if="payments" name="liwan_roll_payments" class="roll-section">
-                    <table class="roll-pair">
-                        <tr t-foreach="payments" t-as="payment" t-if="not payment['is_exchange']"><td><span t-out="'معكوسة في' if payment['is_refund'] else 'دفعة بتاريخ'"/><span t-if="secondary" class="roll-en" t-out="'Reversed on' if payment['is_refund'] else 'Paid on'"/><span dir="ltr" t-out="payment['date']" t-options="{'widget': 'date', 'format': 'yyyy-MM-dd'}"/></td><td><span t-out="payment['amount']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
-                        <tr t-if="payments"><td>المبلغ المستحق<span t-if="secondary" class="roll-en">Amount due</span></td><td><span t-field="o.amount_residual"/></td></tr>
-                    </table>
-                </div>
-                <div t-if="o.fiscal_position_id.note and not is_html_empty(o.fiscal_position_id.note)" class="roll-note" t-field="o.fiscal_position_id.note"/>
-                <div t-if="o.taxes_legal_notes and not is_html_empty(o.taxes_legal_notes)" class="roll-note" t-field="o.taxes_legal_notes"/>
-                <div t-if="(o.payment_reference and o.payment_reference != o.name) or o.partner_bank_id" class="roll-section">
-                    <div t-if="o.payment_reference and o.payment_reference != o.name">مرجع السداد<span t-if="secondary"> / Payment reference</span>: <span dir="ltr" t-field="o.payment_reference"/></div>
-                    <div t-if="o.partner_bank_id">الحساب البنكي<span t-if="secondary"> / Bank account</span>: <span dir="ltr" t-field="o.partner_bank_id"/></div>
-                </div>
-                <t t-set="term_details" t-value="o.payment_term_details"/>
-                <div t-if="o.invoice_payment_term_id.display_on_invoice and term_details and o.show_payment_term_details" class="roll-section">
-                    <div t-if="o._is_eligible_for_early_payment_discount(o.currency_id, o.invoice_date)">خصم السداد المبكر<span t-if="secondary" class="roll-en">Early payment discount</span><span t-out="o.invoice_payment_term_id._get_amount_due_after_discount(o.amount_total, o.amount_tax)" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/> قبل <span dir="ltr" t-out="o.invoice_payment_term_id._get_last_discount_date_formatted(o.invoice_date)"/></div>
-                    <table t-if="len(term_details) &gt; 1" class="roll-pair"><tr t-foreach="term_details" t-as="term"><td>قسط<span t-if="secondary"> / Installment</span> <span dir="ltr" t-out="term.get('date')"/></td><td><span t-out="term.get('amount')" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr></table>
-                </div>
-                <div t-if="o.invoice_payment_term_id.note and not is_html_empty(o.invoice_payment_term_id.note)" class="roll-note" t-field="o.invoice_payment_term_id.note"/>
-                <div t-if="o.narration and not is_html_empty(o.narration)" class="roll-note" t-field="o.narration"/>
-                <div t-if="o._l10n_sa_is_legal() and o.l10n_sa_qr_code_str" class="roll-qr">
-                    <img name="liwan_roll_qr" t-att-src="o._liwan_zatca_qr_data_uri()" alt="رمز الاستجابة السريعة للفاتورة الضريبية"/>
-                </div>
-                <div class="roll-footer">
-                    <div t-if="secondary">يرجى الاحتفاظ بالفاتورة</div>
-                    <a href="urn:liwan:invoice-roll-end" style="color: #000; text-decoration: none; white-space: nowrap;" t-att-dir="'ltr' if secondary else 'rtl'" t-out="'Please retain this invoice' if secondary else 'يرجى الاحتفاظ بالفاتورة'"/>
+                <div class="roll-closing">
+                    <div class="roll-totals">
+                        <table class="roll-pair">
+                            <t t-if="o.tax_totals" t-foreach="o.tax_totals['subtotals']" t-as="subtotal">
+                                <tr><td>المبلغ الخاضع للضريبة<span t-if="secondary" class="roll-en">Taxable amount</span></td><td><span t-out="subtotal['base_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                                <tr t-foreach="subtotal['tax_groups']" t-as="tax_group"><td><span t-out="'ضريبة القيمة المضافة' if tax_group['group_name'] in ('VAT', 'VAT Total Amount') else tax_group['group_name']"/><span t-if="secondary" class="roll-en" t-out="tax_group['group_name']"/></td><td><span t-out="tax_group['tax_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                            </t>
+                            <tr t-if="o.tax_totals and 'cash_rounding_base_amount_currency' in o.tax_totals"><td>التقريب<span t-if="secondary" class="roll-en">Rounding</span></td><td><span t-out="o.tax_totals['cash_rounding_base_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                        </table>
+                    </div>
+                    <div class="roll-total" name="liwan_roll_gross">
+                        <div class="roll-total-label">إجمالي الفاتورة شامل الضريبة<span t-if="secondary" class="roll-en">Invoice total incl. VAT</span></div>
+                        <div class="roll-total-amount" dir="ltr" t-field="o.amount_total"/>
+                    </div>
+                    <t t-set="payments" t-value="[payment for payment in (o.invoice_payments_widget and o.invoice_payments_widget['content'] or []) if not payment['is_exchange']] if print_with_payments and o.payment_state != 'invoicing_legacy' else []"/>
+                    <div t-if="payments" name="liwan_roll_payments" class="roll-section">
+                        <table class="roll-pair">
+                            <tr t-foreach="payments" t-as="payment" t-if="not payment['is_exchange']"><td><span t-out="'معكوسة في' if payment['is_refund'] else 'دفعة بتاريخ'"/><span t-if="secondary" class="roll-en" t-out="'Reversed on' if payment['is_refund'] else 'Paid on'"/><span dir="ltr" t-out="payment['date']" t-options="{'widget': 'date', 'format': 'yyyy-MM-dd'}"/></td><td><span t-out="payment['amount']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                            <tr t-if="payments"><td>المبلغ المستحق<span t-if="secondary" class="roll-en">Amount due</span></td><td><span t-field="o.amount_residual"/></td></tr>
+                        </table>
+                    </div>
+                    <div t-if="o.fiscal_position_id.note and not is_html_empty(o.fiscal_position_id.note)" class="roll-note" t-field="o.fiscal_position_id.note"/>
+                    <div t-if="o.taxes_legal_notes and not is_html_empty(o.taxes_legal_notes)" class="roll-note" t-field="o.taxes_legal_notes"/>
+                    <div t-if="(o.payment_reference and o.payment_reference != o.name) or o.partner_bank_id" class="roll-section">
+                        <div t-if="o.payment_reference and o.payment_reference != o.name">مرجع السداد<span t-if="secondary"> / Payment reference</span>: <span dir="ltr" t-field="o.payment_reference"/></div>
+                        <div t-if="o.partner_bank_id">الحساب البنكي<span t-if="secondary"> / Bank account</span>: <span dir="ltr" t-field="o.partner_bank_id"/></div>
+                    </div>
+                    <t t-set="term_details" t-value="o.payment_term_details"/>
+                    <div t-if="o.invoice_payment_term_id.display_on_invoice and term_details and o.show_payment_term_details" class="roll-section">
+                        <div t-if="o._is_eligible_for_early_payment_discount(o.currency_id, o.invoice_date)">خصم السداد المبكر<span t-if="secondary" class="roll-en">Early payment discount</span><span t-out="o.invoice_payment_term_id._get_amount_due_after_discount(o.amount_total, o.amount_tax)" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/> قبل <span dir="ltr" t-out="o.invoice_payment_term_id._get_last_discount_date_formatted(o.invoice_date)"/></div>
+                        <table t-if="len(term_details) &gt; 1" class="roll-pair"><tr t-foreach="term_details" t-as="term"><td>قسط<span t-if="secondary"> / Installment</span> <span dir="ltr" t-out="term.get('date')"/></td><td><span t-out="term.get('amount')" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr></table>
+                    </div>
+                    <div t-if="o.invoice_payment_term_id.note and not is_html_empty(o.invoice_payment_term_id.note)" class="roll-note" t-field="o.invoice_payment_term_id.note"/>
+                    <div t-if="o.narration and not is_html_empty(o.narration)" class="roll-note" t-field="o.narration"/>
+                    <div t-if="o._l10n_sa_is_legal() and o.l10n_sa_qr_code_str" class="roll-qr">
+                        <img name="liwan_roll_qr" t-att-src="o._liwan_zatca_qr_data_uri()" alt="رمز الاستجابة السريعة للفاتورة الضريبية"/>
+                    </div>
+                    <div class="roll-footer">
+                        <div t-if="secondary">يرجى الاحتفاظ بالفاتورة</div>
+                        <a href="urn:liwan:invoice-roll-end" style="color: #000; text-decoration: none; white-space: nowrap;" t-att-dir="'ltr' if secondary else 'rtl'" t-out="'Please retain this invoice' if secondary else 'يرجى الاحتفاظ بالفاتورة'"/>
+                    </div>
                 </div>
             </div>
         </div>
