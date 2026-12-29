@@ -35,8 +35,8 @@ APP = {
 @tagged('post_install', '-at_install', 'liwan')
 class TestTikTokModuleGate(CampaignCase):
 
-    def off(self, key):
-        set_probe_feature(self, key=key, enabled=False)
+    def off(self, key, retained=False):
+        set_probe_feature(self, key=key, enabled=False, retained=retained)
 
     def test_tiktok_off_closes_its_doors_and_keeps_history(self):
         tiktok_channel = self.make_tiktok_channel()
@@ -120,7 +120,8 @@ class TestTikTokModuleGate(CampaignCase):
         self.make_contact()
         campaign = self.launched(scheduled_at=fields.Datetime.now() + timedelta(hours=1))
         campaign.scheduled_at = fields.Datetime.now() - timedelta(minutes=1)
-        self.off(WHATSAPP_FEATURE)
+        # The state of a real switch-off: the key stays readable, so only the crons' own check stops a Meta call.
+        self.off(WHATSAPP_FEATURE, retained=True)
         self.assertTrue(self.env['liwan.entitlement.service']._liwan_feature_write(CAMPAIGNS_FEATURE))
         channels = self.env['liwan.inbox.channel']
         with patch.object(requests, 'request') as request:
