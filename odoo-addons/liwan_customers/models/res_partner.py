@@ -8,10 +8,11 @@ from odoo.addons.liwan_core.models.res_partner import PARTNER_CREATE_MARKER
 
 # liwan.customers.service marks the parties it writes; the fields it may write through the marker.
 PARTY_MARKER = 'liwan_customers.party_partner_ids'
-# The identity of a party, which nobody else writes, and its documents (reference, legal name, tax and registry numbers,
+# The identity of a party and its owner (user_id), which nobody else writes, and its documents (reference, legal name, tax and registry numbers,
 # address, logo), which the service writes and an application may also write under its own marker (liwan_finance).
 PARTY_GUARDED_FIELDS = frozenset({
-    'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'liwan_party', 'properties', 'liwan_non_resident',
+    'name', 'phone', 'email', 'is_company', 'parent_id', 'user_id', 'active', 'liwan_party', 'properties',
+    'liwan_non_resident',
 })
 PARTY_DOCUMENT_FIELDS = frozenset({
     'ref', 'liwan_legal_name', 'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'state_id', 'country_id',

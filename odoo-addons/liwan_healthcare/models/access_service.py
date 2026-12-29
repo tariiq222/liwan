@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
+from odoo.exceptions import AccessError
 
 from odoo.addons.liwan_core.models.access_branch import BranchStrictCapabilities
 
@@ -50,6 +51,14 @@ ROLE_PERMISSIONS = {
 
 class LiwanHealthcareAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
+
+    @api.model
+    def _liwan_require_healthcare_reader(self):
+        """403 ``forbidden`` unless the caller holds a healthcare capability in the working company: the ACL groups are the
+        union of every company's grants, so they alone do not tell where a capability is held."""
+        if not any(self._liwan_has_capability(self.env.user, key) for key in PERMISSIONS):
+            msg = 'forbidden'
+            raise AccessError(msg)
 
     @api.model
     def _liwan_branch_strict_definitions(self):

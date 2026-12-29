@@ -27,6 +27,7 @@ class AppointmentsIsolationFixture:
         for tag, company in cls.by_tag.items():
             booking_type = cls.env['resource.booking.type'].create({
                 'name': f'Type {tag}', 'duration': 0.5, 'company_id': company.id,
+                'resource_calendar_id': company.resource_calendar_id.id,
             })
             resource = cls.env['resource.resource'].create({
                 'name': f'Room {tag}', 'company_id': company.id, 'calendar_id': company.resource_calendar_id.id,
@@ -79,10 +80,9 @@ class TestAppointmentsCompanyIsolation(AppointmentsIsolationFixture, CompanyIsol
     def test_slots_route_is_company_scoped(self):
         for current, company in self.by_tag.items():
             self.env_in(company)
-            # The engine's slot search reads working-time records of the stock fixtures, which a branch
-            # session cannot always open; the isolation question is only that the own type is not hidden.
+            # The own type is found: the bare call is refused only for naming no days.
             own = self.api('GET', f'/api/v1/appointments/types/{self.recs[current]["type"].id}/slots')
-            self.assertNotEqual(own.status_code, 404, own.text[:200])
+            self.assertEqual((own.status_code, own.json().get('field')), (422, 'from'), own.text[:200])
             for tag, rec in self.recs.items():
                 if tag != current:
                     self.assertHiddenEveryWay('GET', f'/api/v1/appointments/types/{rec["type"].id}/slots', self.by_tag[tag].id)

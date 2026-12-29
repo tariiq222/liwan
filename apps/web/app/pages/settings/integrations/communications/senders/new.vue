@@ -10,8 +10,8 @@ const forbidden = computed(() => !can('integrations.manage'))
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('integrations.communications.senderForm.title')" :back-to="BACK_TO">
+  <SharedActionModal size="md" :title="t('integrations.communications.senderForm.title')" :back-to="BACK_TO">
     <SharedForbiddenState v-if="forbidden" :description="t('integrations.errors.forbidden')" />
     <CommunicationSenderForm v-else :back-to="BACK_TO" @created="navigateTo(BACK_TO, { replace: true })" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

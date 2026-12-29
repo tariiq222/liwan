@@ -30,7 +30,9 @@
         "request_id": "The request identifier is invalid.",
         "page": "The selected page is invalid.",
         "admin_name": "Enter an administrator name.",
-        "admin_login": "Enter a valid administrator login."
+        "admin_login": "Enter a valid administrator login.",
+        "plan_revision_id": "Select a plan.",
+        "cadence": "Select a billing cycle."
       }
     },
     "pagination": {
@@ -334,7 +336,8 @@
         "telephony": "Telephony",
         "inventory": "Inventory",
         "subscriptions": "Subscriptions",
-        "healthcare": "Healthcare"
+        "healthcare": "Healthcare",
+        "queue": "Queue"
       },
       "tabs": "Liwan applications sections",
       "applications": "Applications",
@@ -1437,11 +1440,9 @@
         "helpdesk_portal": "Customer support portal",
         "helpdesk_reports": "Support reports",
         "hr_assets": "Employee assets",
-        "hr_custody": "Custody",
         "hr_enabled": "HR",
-        "hr_expenses": "Expense claims",
+        "hr_expenses": "Expenses and custody",
         "hr_insurance": "Medical insurance",
-        "hr_leave": "Leave",
         "hr_offboarding": "Employee offboarding",
         "hr_onboarding": "Employee onboarding",
         "hr_payroll": "Payroll",
@@ -1470,6 +1471,10 @@
         "pmo_enabled": "Projects and tasks",
         "pmo_evm": "Earned value management",
         "projects_max_projects": "Maximum projects",
+        "queue_display": "Display",
+        "queue_enabled": "Queue",
+        "queue_kiosk": "Kiosk",
+        "queue_mobile": "Mobile ticket",
         "sales_enabled": "Sales",
         "storage_limit_mb": "Counted attachment storage (MB)",
         "tasks_enabled": "Tasks",

@@ -53,6 +53,17 @@ const UAlert = Vue.defineComponent({
   setup(props, { attrs }) { return () => Vue.h('div', attrs, [props.title, props.description]) },
 })
 
+const UStepper = Vue.defineComponent({
+  inheritAttrs: false,
+  props: { items: Array },
+  setup(props, { attrs, slots }) {
+    return () => {
+      const items = (props.items ?? []) as Array<Record<string, unknown>>
+      return Vue.h('div', { ...attrs, 'data-stub': 'UStepper' }, items.map(item => slots.indicator?.({ item })))
+    }
+  },
+})
+
 function loadSfc(path: string, modules: Record<string, unknown>, globals: Record<string, unknown>): Vue.Component {
   const filename = resolve(app, path)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
@@ -62,7 +73,7 @@ function loadSfc(path: string, modules: Record<string, unknown>, globals: Record
   }).outputText
   const stubbedVue = {
     ...vueBindings,
-    resolveComponent: (name: string) => (name === 'UAlert' ? UAlert : Stub(name)),
+    resolveComponent: (name: string) => (name === 'UAlert' ? UAlert : name === 'UStepper' ? UStepper : Stub(name)),
   }
   const require = (specifier: string): unknown => {
     if (specifier === 'vue') return stubbedVue

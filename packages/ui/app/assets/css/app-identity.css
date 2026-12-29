@@ -104,6 +104,10 @@
 /* Settings and filters inside a paid application: an «on» toggle and the chosen segment take the application colour. */
 :is([data-app="crm"], [data-app="inbox"], [data-app="projects"], [data-app="hr"], [data-app="finance"], [data-app="appointments"], [data-app="helpdesk"], [data-app="telephony"], [data-app="sales"]) button[role="switch"][data-state="checked"] { background-color: var(--app-accent); }
 :is([data-app="crm"], [data-app="inbox"], [data-app="projects"], [data-app="hr"], [data-app="finance"], [data-app="appointments"], [data-app="helpdesk"], [data-app="telephony"], [data-app="sales"]) [data-slot="segmented-control"] [aria-pressed="true"] { color: var(--app-accent-text); }
+/* Stepper active indicators, completed separators and rail current-step badges inside a paid application take the application colour. */
+:is([data-app="crm"], [data-app="inbox"], [data-app="projects"], [data-app="hr"], [data-app="finance"], [data-app="appointments"], [data-app="helpdesk"], [data-app="telephony"], [data-app="sales"]) [data-slot="item"]:is([data-state="active"], [data-state="completed"]) [data-slot="trigger"]:not(.bg-status-danger-soft):not(.bg-status-success-soft):not(.bg-muted) { background-color: var(--app-accent); }
+:is([data-app="crm"], [data-app="inbox"], [data-app="projects"], [data-app="hr"], [data-app="finance"], [data-app="appointments"], [data-app="helpdesk"], [data-app="telephony"], [data-app="sales"]) [data-slot="item"][data-state="completed"] [data-slot="separator"] { background-color: var(--app-accent); }
+:is([data-app="crm"], [data-app="inbox"], [data-app="projects"], [data-app="hr"], [data-app="finance"], [data-app="appointments"], [data-app="helpdesk"], [data-app="telephony"], [data-app="sales"]) .liwan-action-modal-rail [data-slot="step-badge"][data-status="current"] { background-color: var(--app-accent); }
 
 /* Global shell chrome (account menu) keeps Liwan ink regardless of the open application. */
 .approved-account-menu {

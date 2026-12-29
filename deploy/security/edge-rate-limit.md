@@ -35,9 +35,10 @@ Known limits of the `/64` key:
 | `liwan_provider_hook` | `/api/v1/inbox/hooks/*` (Meta and TikTok deliveries) | 1200 | a provider's burst after an outage must not be refused with 429 |
 | `liwan_account` | `/api/v1/public/account/*` (forgot password, token check, reset, accept link) | 20 | anonymous reset-mail flooding across many accounts |
 | `liwan_integration` | `/api/v1/integration/*` (the integration API, singular; `/api/v1/integrations/` is the session settings API) | 600 | integration keys from servers and from browsers on other origins; a coarse outer bound, see below |
-| `liwan_api` | other `/api/v1/*` without the session cookie; `/api/v1/public/*`, `/api/v1/branding` and `/api/v1/admin/tenant-export/*` with or without it, except `/api/v1/public/account/*` and `/api/v1/public/appointments/*` | 300 | anonymous API calls and the paths that never pass the web server's session check |
+| `liwan_api` | other `/api/v1/*` without the session cookie; `/api/v1/public/*`, `/api/v1/branding` and `/api/v1/admin/tenant-export/*` with or without it, except `/api/v1/public/account/*`, `/api/v1/public/appointments/*` and `/api/v1/public/queue/pairing` | 300 | anonymous API calls and the paths that never pass the web server's session check |
 | `liwan_api_session` | other `/api/v1/*` with the session cookie | 750 per 15 seconds (3,000 a minute) | an office of signed-in staff behind one address, see "The two `/api/v1` budgets" |
 | `liwan_public_appointments_ip` | `/api/v1/public/appointments/*` | 60 | an invited requester's token routes (no session) |
+| `liwan_queue_pairing` | `/api/v1/public/queue/pairing`, with or without a final slash (not `/pairing/status`) | 4 | an unpaired queue screen asking for a code; see below |
 | `liwan_odoo_image` | `/web/image/*`, `/web/binary/company_logo` | 1200 | avatar grids must not starve the other Odoo paths |
 | `liwan_odoo` | other Odoo paths, including `/web/session/get_session_info` and `/web/health` | 600 | Odoo web client, assets, reports |
 | `liwan_public_site` | `/api/commercial/public/*` (the site's contact form, the widget settings) | 30 | anonymous forms on the common host |
@@ -64,6 +65,12 @@ The 30 of `liwan_demo` assumes the site polls `status` at most once every 5 seco
 visitors behind one address stay under it. The budgets that decide a demo (the form, the code, the mail, the number of live
 demos) are the control plane's. The edge writes `X-Liwan-Client-Ip` on every one of these paths and the guard decides which host
 serves which: the public calls on the common host, `enter` and `quote` on a demo host.
+
+The 4 of `liwan_queue_pairing` protects pairing, not Odoo. The caller has no secret yet and Odoo gets no client address on this path,
+so only the edge can tell one caller from another. A tenant gives out 30 codes a minute and keeps 50 waiting for 10 minutes each,
+the newest pushing out the oldest: at 4 a minute one address can neither use up the 30 nor push a waiting screen out before its
+code expires (40 requests in 10 minutes). Eight addresses together can use up the 30. The screens of one branch usually share an
+address, so the zone also bounds how fast a branch can pair new ones: a fifth in the same minute waits.
 
 These are abuse boundaries, not billing quotas.
 
@@ -163,7 +170,7 @@ Outside that bound are these paths of the web server, which reach Odoo without t
 - The payment gateway callbacks (`/payment/<code>/webhook` and `/payment/<code>/return`), forwarded without a cookie to Odoo's
   `/api/v1/public/payments/hooks/*`. The edge sees the `/payment/*` path, so they draw from the 600 a minute of `liwan_web`.
 - The other paths forwarded without a cookie, which ask Odoo about no session: `/api/v1/public/*` and `/api/v1/branding` (the 300 of
-  `liwan_api`, the 20 of `liwan_account` or the 60 of `liwan_public_appointments_ip`), `/api/v1/inbox/hooks/*` (the 1200 of
+  `liwan_api`, the 20 of `liwan_account`, the 60 of `liwan_public_appointments_ip` or the 4 of `liwan_queue_pairing`), `/api/v1/inbox/hooks/*` (the 1200 of
   `liwan_provider_hook`) and `/api/v1/integration/*` (the 600 of `liwan_integration`).
 
 Known limits of the check budget:

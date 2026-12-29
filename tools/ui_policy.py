@@ -48,13 +48,13 @@ COMPONENT_ROOTS = (COMPONENTS, UI_COMPONENTS, COMMERCIAL_COMPONENTS, VENDOR_ADMI
 LAYER_COMPONENTS = frozenset(
     ['shared/feedback/' + name + '.vue' for name in ('EmptyState', 'ErrorState', 'ForbiddenState', 'LoadingSkeleton', 'NotFoundState', 'PageState', 'SaduLoader')]
     + ['shared/layout/' + name + '.vue' for name in (
-        'BrandWordmark', 'ConversationLayout', 'CreatePanel', 'DashboardPage', 'FormSection', 'KpiStrip', 'KpiToggle', 'ListPage', 'PageContainer', 'SaduDivider',
+        'BrandWordmark', 'ConversationLayout', 'ActionModal', 'DashboardPage', 'FormSection', 'KpiStrip', 'KpiToggle', 'ListPage', 'PageContainer', 'SaduDivider',
         'PageHeader', 'ListCard', 'PropertiesPanel', 'PropertyRow', 'RecordHero', 'RecordPage', 'RecordSection', 'RecordWorkspace', 'RouteTabs', 'SettingRow', 'SettingsCard', 'SettingsSection', 'TimelineControls', 'SettingsList', 'SettingsListRow', 'SettingsNavList', 'SettingsNavRow', 'SettingsPage',
         'SettingsSaveBar',
         'StandalonePage', 'SubCard', 'TimelineFrame', 'LinkCard', 'IdentityCard', 'HeaderTags')]
     + ['shared/data/' + name + '.vue' for name in (
         'ChartPanel', 'DataTable', 'FilterBar', 'FilterChip', 'FilterChoice', 'FilterField', 'FilterPopover', 'MetricTile', 'Pagination',
-        'PersonAvatar', 'Progress', 'RecordNumber', 'RowActions', 'SegmentedControl', 'StatusBadge', 'ViewSwitch', 'ListFooter', 'FollowUpTasks')]
+        'PersonAvatar', 'Progress', 'RecordNumber', 'RowActions', 'SegmentedControl', 'StatusBadge', 'ViewSwitch', 'ListFooter', 'FollowUpTasks', 'FlowTree')]
     + ['shared/form/' + name + '.vue' for name in ('DateField', 'ErrorSummary', 'FileField', 'FormActions', 'FormField', 'InlineConfirm', 'InlineText', 'MoneyField', 'MoneyListField', 'OptionCards', 'RichText', 'UnsavedChanges')]
     + ['shell/' + name + '.vue' for name in ('ShellAppTile', 'ShellBreadcrumb', 'ShellCallChip', 'ShellCoreApps', 'ShellFooterBar', 'ShellFrame', 'ShellNavRow', 'ShellNavSection', 'ShellOrgCard', 'ShellPanelRow', 'ShellPanelStatus', 'ShellSidebar', 'ShellSlideOver', 'ShellTabBar', 'ShellTip', 'ShellToolButton', 'ShellTopBar')]
 )
@@ -91,7 +91,7 @@ LOCALE_ROOTS = (
 STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'access/branches/BranchRoleAssignments.vue',
     'auth/LoginCodeStep.vue',
-    'hr/shifts/ShiftSettingsForm.vue',
+    'hr/WorkWeekForm.vue', 'hr/DepartureForm.vue', 'hr/shifts/ShiftSettingsForm.vue',
     'hr/warnings/WarningSettingsForm.vue', 'hr/warnings/WarningTypesCard.vue',
     'hr/insurance/InsuranceSettingsForm.vue', 'hr/insurance/InsuranceProvidersCard.vue',
     'hr/LeaveSettingsForm.vue', 'hr/LeaveApprovalCard.vue',
@@ -113,10 +113,10 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/feedback/LoadingSkeleton.vue', 'shared/feedback/ErrorState.vue', 'shared/feedback/ForbiddenState.vue', 'shared/feedback/NotFoundState.vue',
     'shared/layout/RecordPage.vue', 'shared/layout/RecordWorkspace.vue', 'shared/layout/RecordHero.vue', 'shared/form/InlineText.vue', 'shared/layout/PropertiesPanel.vue', 'shared/layout/PropertyRow.vue', 'shared/layout/RecordSection.vue',
     'shared/data/StatusBadge.vue',
-    'shared/layout/CreatePanel.vue',
+    'shared/layout/ActionModal.vue',
     'shared/layout/StandalonePage.vue',
     'shared/data/DataTable.vue',
-    'shared/layout/ListPage.vue', 'shared/layout/ListCard.vue', 'shared/data/ViewSwitch.vue', 'shared/data/SegmentedControl.vue', 'shared/data/ListFooter.vue', 'shared/data/FollowUpTasks.vue',
+    'shared/layout/ListPage.vue', 'shared/layout/ListCard.vue', 'shared/data/ViewSwitch.vue', 'shared/data/SegmentedControl.vue', 'shared/data/ListFooter.vue', 'shared/data/FollowUpTasks.vue', 'shared/data/FlowTree.vue',
     'shared/layout/BrandWordmark.vue',
     'shared/layout/FormSection.vue', 'shared/form/FormActions.vue', 'shared/form/FormField.vue', 'shared/form/MoneyField.vue', 'shared/form/MoneyListField.vue', 'shared/form/ErrorSummary.vue', 'shared/data/RecordNumber.vue', 'shared/layout/SettingsPage.vue', 'shared/feedback/EmptyState.vue', 'shared/layout/RouteTabs.vue',
     'shared/data/FilterBar.vue', 'shared/form/DateField.vue', 'shared/form/DescriptionEditor.vue', 'meetings/MeetingProjectFilter.vue',
@@ -572,9 +572,7 @@ SEARCH_OVERLAY_OWNER = COMPONENTS + 'shell/GlobalSearch.vue'
 OVERLAY_OWNERS = {
     SEARCH_OVERLAY_OWNER,
     COMPONENTS + 'shell/AppDrawer.vue',
-    COMPONENTS + 'setup/SetupWizardModal.vue',
-    COMPONENTS + 'crm/opportunity/CrmOpportunityMoveSheet.vue',
-    UI_COMPONENTS + 'shared/layout/CreatePanel.vue',
+    UI_COMPONENTS + 'shared/layout/ActionModal.vue',
     UI_COMPONENTS + 'shared/form/UnsavedChanges.vue',
     VENDOR_ADMIN_COMPONENTS + 'AdminMobileNav.vue',
 }
@@ -642,7 +640,7 @@ def whole_tree(current: dict[str, str]) -> bool:
 # the official --ui-radius token, the Arabic font and the light/dark modes (DESIGN.md).
 ALLOWED_RECIPE_KEYS = frozenset((
     'colors', 'button', 'input', 'inputNumber', 'textarea', 'select', 'selectMenu', 'card', 'table', 'badge',
-    'tabs', 'progress', 'avatar', 'dropdownMenu', 'popover', 'tooltip', 'slideover', 'modal', 'checkbox',
+    'tabs', 'stepper', 'progress', 'avatar', 'dropdownMenu', 'popover', 'tooltip', 'slideover', 'modal', 'checkbox',
     'switch', 'formField', 'tv', 'contextMenu', 'toast', 'alert', 'pageCard', 'listbox', 'fileUpload', 'inputMenu',
     'inputTags', 'inputDate', 'inputTime', 'icons',
 ))
@@ -686,7 +684,7 @@ def theme_errors(current: dict[str, str]) -> list[str]:
 # Every internal page sits in one of the approved shells and fills the workspace
 # (owner decision 2026-11-04): no page width band and no ad-hoc max-width utility.
 # Equal-weight content tiles on the one shared auto grid.
-PAGE_SHELLS = ('SharedPageContainer', 'SharedCreatePanel', 'SharedSettingsPage',
+PAGE_SHELLS = ('SharedPageContainer', 'SharedActionModal', 'SharedSettingsPage',
                'ChatWorkspace', 'InboxWorkspace', 'TaskDetailPage',
                # Application-owned reusable pages compose the approved shared shells.
                'HrLeaveList', 'HrLeaveRecord', 'RequestCreate', 'RequestRecord', 'RequestEdit',
@@ -1070,7 +1068,7 @@ CONTRACT_TEMPLATES: tuple[str, ...] = tuple(component_file('shared/' + name + '.
     'feedback/LoadingSkeleton', 'feedback/ErrorState', 'feedback/ForbiddenState', 'feedback/NotFoundState', 'feedback/EmptyState', 'feedback/PageState',
     'data/StatusBadge', 'data/FilterBar', 'data/InvoiceLines', 'layout/RouteTabs', 'layout/SettingsPage', 'layout/SettingsSaveBar',
     'data/DataTable', 'data/ViewSwitch', 'layout/ListPage', 'layout/RecordPage', 'layout/RecordWorkspace', 'layout/PropertiesPanel', 'layout/PropertyRow', 'layout/RecordSection',
-    'layout/CreatePanel', 'layout/FormSection', 'form/UnsavedChanges',
+    'layout/ActionModal', 'layout/FormSection', 'form/UnsavedChanges',
     'layout/DashboardPage', 'data/ChartPanel', 'layout/TimelineFrame', 'layout/ConversationLayout', 'layout/StandalonePage',
 ))
 
@@ -1196,7 +1194,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     # --- finance setup records: chart of accounts, journals, taxes, payment terms, asset profiles ------------------
     (RECORD_LIST_PAGES, ('<SharedListPage', ':create-to="allowed && canManage ?', 'returnToQuery', '<SharedForbiddenState', "can('finance."),
      RECORD_PARTS + ('<SharedSettingsPage', '<SharedPageHeader')),
-    (RECORD_CREATE_PAGES, ('<SharedListPage', 'hide-header', 'background', '<SharedCreatePanel', '<SharedForbiddenState', 'safeReturnTo', "can('finance."),
+    (RECORD_CREATE_PAGES, ('<SharedListPage', 'hide-header', 'background', '<SharedActionModal', '<SharedForbiddenState', 'safeReturnTo', "can('finance."),
      RECORD_PARTS),
     (RECORD_EDIT_PAGES, ('<SharedPageContainer', '<SharedPageHeader', '<SharedPageState', '<SharedFormSection', 'panel', '<SharedForbiddenState', 'safeReturnTo',
                          "can('finance."), RECORD_PARTS),
@@ -1228,7 +1226,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
       "readPart('zatca')", '<SettingsPreviewCard', '<AuditPreview', "readPart('audit')", 'id="setup"', '<FiscalSetupCard', '<FiscalHardLockCard',
       '<FinanceCreditLimitCard', "shows('credit-limits')", ':can-edit="settings.data.value.can_manage"',
       "const canManage = computed(() => can('finance.setup.manage'))", ':can-edit="canManage"', ':key="financeSetupScopeToken(fiscalScope)"'),
-     GOVERNANCE_PARTS + (NO_KPI_STRIP, '<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal', 'id="credit-limits"')),
+     GOVERNANCE_PARTS + (NO_KPI_STRIP, '<SharedActionModal', 'SharedModal', '/settings/apps/finance/fiscal', 'id="credit-limits"')),
     # --- finance analytic plans and cost centers --------------------------------------------------------------
     ('components/finance/analytic/', (), RECORD_PARTS + ('SharedKpiStrip',)),
     ('components/finance/analytic/AnalyticPlansSection.vue',
@@ -1244,14 +1242,14 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('AnalyticAccountEditor',)),
     ('components/finance/analytic/AnalyticArchiveConfirm.vue', ('<SharedInlineConfirm',), ()),
     ('pages/settings/apps/finance/analytic-plans/new.vue',
-     ('<SharedCreatePanel', '<AnalyticPlanEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo'),
+     ('<SharedActionModal', '<AnalyticPlanEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo'),
      RECORD_PARTS + ('SharedKpiStrip',)),
     ('pages/settings/apps/finance/analytic-plans/[id]/edit.vue',
      ('<SharedPageContainer', '<SharedPageHeader', '<SharedFormSection', 'panel', '<AnalyticPlanEditor', '<SharedForbiddenState', 'canWritePlan(can',
       'useFinanceAnalyticPlan', 'safeReturnTo'),
      RECORD_PARTS + ('SharedKpiStrip',)),
     ('pages/settings/apps/finance/analytic-accounts/new.vue',
-     ('<SharedCreatePanel', '<AnalyticAccountEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo'),
+     ('<SharedActionModal', '<AnalyticAccountEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo'),
      RECORD_PARTS + ('SharedKpiStrip',)),
     ('pages/settings/apps/finance/analytic-accounts/[id]/edit.vue',
      ('<SharedPageContainer', '<SharedPageHeader', '<SharedFormSection', 'panel', '<AnalyticAccountEditor', '<SharedForbiddenState',
@@ -1264,7 +1262,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
       '!props.canEdit', 'FINANCE_FISCAL_LOCK_FIELDS', '<SharedDateField', 'v-model="draft[field]"',
       'financeFiscalDelta(values, financeFiscalDraftFromValues(latest.fiscal))', 'if (!delta) return latest', 'saveFiscal({ delta, scope: props.scope })',
       'sameFinanceSetupScope(props.scope, readScope())', 'onBeforeRouteLeave(() => !state.value.saving)'),
-     ('<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal', '<SharedPropertiesPanel', '<SharedFormActions', ':min-value=', 'hard_lock_date',
+     ('<SharedActionModal', 'SharedModal', '/settings/apps/finance/fiscal', '<SharedPropertiesPanel', '<SharedFormActions', ':min-value=', 'hard_lock_date',
       'company_id')),
     ('components/finance/FiscalHardLockCard.vue',
      ('id="setup-hard-lock"', '<SharedInlineConfirm', 'v-model="acknowledged"', ':disabled="!acknowledged"', ':max-value="today"', ':min-value="current"',
@@ -1272,11 +1270,11 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('SharedModal', 'UModal', 'company_id')),
     ('components/finance/settings/FinanceBankReconcileCard.vue',
      ('<SharedSettingsList', 'id="bank-reconcile"', '<SharedInlineConfirm', 'auto_match_scope', 'revision: props.settings.revision', 'app.settingsConflict'),
-     ('<SharedCreatePanel', '<UModal', 'SharedModal')),
+     ('<SharedActionModal', '<UModal', 'SharedModal')),
     ('components/finance/settings/FinanceCreditLimitCard.vue',
      ('<SharedSettingsCard', 'id="credit-limits"', '<SharedOptionCards', '<SharedMoneyField', ':can-edit="canEdit"', 'fieldErrors', '@save="saveChanges"',
       'credit_limit_mode', 'account_default_credit_limit'),
-     ('<SharedCreatePanel', '<UModal', '<USlideover', 'policy_inherited', 'policy_read_only')),
+     ('<SharedActionModal', '<UModal', '<USlideover', 'policy_inherited', 'policy_read_only')),
     ('composables/finance/useFinanceSetup.ts',
      ("'/api/v1/finance/setup/fiscal/lock'", 'confirm: true', 'financeExpectedContextHeaders(request.scope)', 'sameFinanceSetupScope(request.scope, scope.value)'),
      ('company_id', re.compile(r'tenant|authority', re.I))),
@@ -1294,19 +1292,19 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('pages/finance/partners/[partnerId]/credit-limit.vue',
      ('<SharedPageContainer', '<SharedPageHeader', '<SharedPageState', '<SharedForbiddenState', '<PartnerCreditLimitForm', 'const canRead = computed',
       "can('finance.partners.read') && can('finance.setup.read')", 'recordParentTo', 'validId'),
-     ('<SharedCreatePanel', '<USlideover', '<UModal', 'SharedModal', 'company_id')),
+     ('<SharedActionModal', '<USlideover', '<UModal', 'SharedModal', 'company_id')),
     ('components/finance/PartnerCreditLimitSection.vue',
      ('<SharedRecordSection', '<SharedPropertiesPanel', '<SharedPropertyRow', 'can_manage', 'data-testid="finance-partner-credit-limit-edit"', 'status === 404'),
-     ('<SharedCreatePanel', '<UModal', '<USlideover')),
+     ('<SharedActionModal', '<UModal', '<USlideover')),
     ('components/finance/PartnerCreditLimitForm.vue',
      ('<SharedUnsavedChanges', '<SharedFormSection', 'panel', '<SharedFormActions', '<SharedOptionCards', '<SharedMoneyField', 'record.value.can_manage',
       'buildCreditLimitPatch', 'isCreditLimitConflict', 'partnerCreditLimitFailure'),
-     ('<SharedCreatePanel', '<UModal', '<USlideover')),
+     ('<SharedActionModal', '<UModal', '<USlideover')),
     ('composables/finance/useFinancePartnerCreditLimit.ts',
      ('financePartnerCreditLimitKeys', 'financeSetupScopeToken', 'FinancePartnerCreditLimitSchema', 'FinancePartnerCreditLimitPatchSchema', 'useFinanceSetupScope',
       'invalidateQueries'),
      ('company_id', 'tenant')),
-    ('pages/finance/partners/new.vue', ('<SharedCreatePanel', "can('finance.partners.manage')"), ()),
+    ('pages/finance/partners/new.vue', ('<SharedActionModal', "can('finance.partners.manage')"), ()),
     ('pages/finance/partners.vue', ("'/finance/partners/new'", '<PartnerList v-if="isCreateRoute" />'), ()),
     ('components/finance/PartnerTable.vue', ('<SharedDataTable', ' bare', '#mobile-row', '<SharedRowActions', '<SharedStatusBadge'), PARTNER_PARTS),
     ('components/finance/PartnerProperties.vue', ('<SharedPropertiesPanel', '<SharedPropertyRow'), ()),
@@ -1351,8 +1349,8 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', "can('finance.payments.read')"), ()),
     ('components/finance/cheques/ChequeDepositList.vue',
      ('<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', "can('finance.payments.read')"), ()),
-    ('pages/finance/cheques/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<ChequeList background'), ()),
-    ('pages/finance/cheques/deposits/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<ChequeDepositList background'), ()),
+    ('pages/finance/cheques/new.vue', ('<SharedActionModal', '<SharedForbiddenState', '<ChequeList background'), ()),
+    ('pages/finance/cheques/deposits/new.vue', ('<SharedActionModal', '<SharedForbiddenState', '<ChequeDepositList background'), ()),
     ('components/finance/cheques/ChequeForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField'), ()),
     ('components/finance/settings/FinanceChequesSettingsCard.vue', ('<SharedSettingsList', '<SharedSettingRow', '<USwitch', 'data-testid="finance-cheques-postdated"'), ()),
     ('components/finance/settings/FinancePaymentRemindersCard.vue', ('<SharedSettingsCard', '<USwitch', '<UInputNumber', 'data-testid="finance-payment-reminders-enabled"'), ()),
@@ -1366,7 +1364,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter',
       '<SharedPageState', '<SharedEmptyState', "can('finance.budgets.read')"),
      ()),
-    ('pages/finance/budgets/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<BudgetList background'), ()),
+    ('pages/finance/budgets/new.vue', ('<SharedActionModal', '<SharedForbiddenState', '<SharedKpiStrip', '<BudgetList background'), ()),
     ('components/finance/budgets/BudgetForm.vue',
      ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField', 'color="error" variant="subtle"', ':error='), ()),
     (('pages/finance/budgets/[id].vue', 'pages/finance/accounting/entries/[id].vue', 'pages/finance/assets/[id]/index.vue'),
@@ -1394,7 +1392,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDateField', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge',
       '<SharedListFooter', '<SharedPageState', '<SharedEmptyState'),
      ()),
-    ('pages/finance/accounting/entries/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<EntryList background'), ()),
+    ('pages/finance/accounting/entries/new.vue', ('<SharedActionModal', '<SharedForbiddenState', '<SharedKpiStrip', '<EntryList background'), ()),
     ('components/finance/accounting/EntryForm.vue',
      ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', 'color="error" variant="subtle"', ':error='), ()),
     ('components/finance/accounting/useEntryRecord.ts', ("kind: 'category'", 'statusTag(', 'readFinanceActions('), ()),
@@ -1416,8 +1414,8 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
       '<SharedPageState', '<SharedEmptyState', '<AssetComputeSection', "can('finance.assets.read')"),
      ()),
     ('components/finance/assets/AssetComputeSection.vue', ('<SharedInlineConfirm', '<SharedDateField', '<UAlert'), ()),
-    ('pages/finance/assets/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<AssetList background'), ()),
-    ('pages/finance/assets/[id]/correct.vue', ('<SharedPageContainer', '<SharedPageHeader', '<AssetCorrectForm', '<SharedPageState'), ('<SharedCreatePanel', '<UModal', '<USlideover')),
+    ('pages/finance/assets/new.vue', ('<SharedActionModal', '<SharedForbiddenState', '<SharedKpiStrip', '<AssetList background'), ()),
+    ('pages/finance/assets/[id]/correct.vue', ('<SharedPageContainer', '<SharedPageHeader', '<AssetCorrectForm', '<SharedPageState'), ('<SharedActionModal', '<UModal', '<USlideover')),
     ('components/finance/assets/AssetCorrectForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedPropertiesPanel', '<SharedPropertyRow', ':error='), ('<UModal', '<USlideover')),
     ('components/finance/assets/AssetForm.vue',
      ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField', '<PartnerPicker', 'color="error" variant="subtle"', ':error='), ()),
@@ -1429,7 +1427,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     # --- finance bank statements --------------------------------------------------------------------------------
     (BANK_FILES, (), BANK_PARTS),
     ('pages/finance/bank/statements/index.vue', ('<SharedListPage', '<BankStatementList'), ()),
-    ('pages/finance/bank/statements/new.vue', ('<SharedListPage', '<SharedCreatePanel', 'background', '<SharedForbiddenState'), ()),
+    ('pages/finance/bank/statements/new.vue', ('<SharedListPage', '<SharedActionModal', 'background', '<SharedForbiddenState'), ()),
     ('pages/finance/bank/statements/[id]/index.vue', ('<SharedRecordPage', '#aside'), ()),
     ('pages/finance/bank/statements/[id]/lines/[lineId].vue', ('<SharedRecordPage', '<SharedForbiddenState'), ()),
     ('components/finance/bank/useBankListPage.ts', ("kind: 'count'", "can('finance.bank.manage')", 'returnTo'), ()),
@@ -1459,7 +1457,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('pages/settings/apps/finance/currencies/index.vue', ('<SharedListPage', '<CurrencyList', "t('financeCurrency.title')"), ()),
     ('pages/settings/apps/finance/currencies/[code]/index.vue', ('<SharedRecordPage', '#actions', '<CurrencyRecordActions', '<CurrencyRecordBody'), ()),
     ('pages/settings/apps/finance/currencies/[code]/rates/new.vue',
-     ('<SharedRecordPage', 'background', '<CurrencyRecordBody', '<SharedCreatePanel', '<SharedPageState', '<CurrencyRateForm', '<SharedForbiddenState'), ()),
+     ('<SharedRecordPage', 'background', '<CurrencyRecordBody', '<SharedActionModal', '<SharedPageState', '<CurrencyRateForm', '<SharedForbiddenState'), ()),
     ('pages/settings/apps/finance/currencies/[code]/rates/[id]/edit.vue',
      ('<SharedPageContainer', '<SharedPageHeader', '<SharedPageState', '<CurrencyRateForm', '<SharedForbiddenState'), ('<SharedFormSection',)),
     ('components/finance/settings/FinanceCurrencyCard.vue',
@@ -1484,7 +1482,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/finance/currency/FxRevaluationPreview.vue',
      ('<SharedFormSection panel', '<SharedFormActions', '<SharedDateField', '<SharedPageState', '<FxRevaluationSummary', '<FxRevaluationLines',
       'data-testid="finance-fx-blockers"', 'data-testid="finance-fx-post"'),
-     ('<SharedUnsavedChanges', '<SharedCreatePanel')),
+     ('<SharedUnsavedChanges', '<SharedActionModal')),
     ('components/finance/currency/FxRevaluationRecordActions.vue', ('record.canCancel', 'data-testid="finance-fx-cancel"', '<UButton'), ()),
     ('components/finance/currency/FxRevaluationRecordBody.vue',
      ('<SharedInlineConfirm', '<UAlert', '<FxRevaluationSummary', '<FxRevaluationLines', 'data-testid="finance-fx-stale-alert"',
@@ -1498,7 +1496,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('pages/finance/accounting/fx-revaluations/index.vue',
      ('<SharedListPage', 'create-test-id="finance-fx-new"', '<FxRevaluationList'), ()),
     ('pages/finance/accounting/fx-revaluations/new.vue',
-     ('<SharedCreatePanel', 'size="wide"', 'background', '<FxRevaluationPreview', '<SharedForbiddenState'), ()),
+     ('<SharedActionModal', 'size="xl"', 'background', '<FxRevaluationPreview', '<SharedForbiddenState'), ()),
     ('pages/finance/accounting/fx-revaluations/[id].vue',
      ('<SharedRecordPage', '#actions', '#aside', '<FxRevaluationRecordActions', '<FxRevaluationRecordBody', '<FxRevaluationRecordAside'), ()),
     # --- finance governance: closing, ZATCA and the audit log ---------------------------------------------------
@@ -1644,8 +1642,8 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '<LeaveAllocationForm'), ()),
     ('pages/hr/shifts/assignments/[assignmentId].vue',
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '<ShiftAssignmentForm'), ()),
-    ('pages/hr/onboarding/new.vue', ('<SharedCreatePanel', '<SharedUnsavedChanges :dirty="dirty"'), ()),
-    ('components/hr/lifecycle/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
+    ('pages/hr/onboarding/new.vue', ('<SharedActionModal', '<SharedUnsavedChanges :dirty="dirty"'), ()),
+    ('components/hr/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
     ('components/hr/lifecycle/RunCancel.vue', ('<SharedInlineConfirm', '<UTextarea', 'color="error"'), ()),
     ('pages/hr/departments/[departmentId].vue',
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '/hr/documents/department-'), (re.compile(r'<SharedDataTable\b'),)),
@@ -1659,7 +1657,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/hr/EmployeeGeneralForm.vue', ('<SharedFormSection panel', '<SharedFormActions'), HR_FORM_EDGES),
     ('components/hr/DepartmentForm.vue', ('<SharedFormSection panel', '<SharedFormActions'), HR_FORM_EDGES),
     (HR_AREA_PAGES, ('v-if="isListRoute"', '<NuxtPage'), ()),
-    (HR_CREATE_PAGES, ('<SharedCreatePanel',), ()),
+    (HR_CREATE_PAGES, ('<SharedActionModal',), ()),
 )
 
 

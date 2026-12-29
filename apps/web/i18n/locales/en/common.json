@@ -634,6 +634,9 @@
       },
       "healthcare": {
         "description": "Patient files, visits and clinical records."
+      },
+      "queue": {
+        "description": "Walk-in tickets, calling and branch reports."
       }
     }
   }

@@ -24,14 +24,15 @@ test.describe('Plan 6b: the employee record', () => {
   test.describe('desktop', () => {
     test.use({ viewport: { width: 1440, height: 900 } })
 
-    test('is the record template: one h1 with the job line in the identity card, two sections, the properties aside', async ({ page }) => {
+    test('is the record template: one h1 with the job line in the identity card, departure before account and compensation, the properties aside', async ({ page }) => {
       await open(page, '/hr/employees/1')
       await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('سارة محمد')
       await expect(page.locator('[data-template="record"]')).toHaveCount(1)
       await expect(page.locator('main')).toContainText('مديرة العمليات · إدارة العمليات')
-      const headings = await page.locator('main h2').allTextContents()
-      expect(headings.map(text => text.trim())).toEqual(['الحساب', 'التعويضات'])
+      await expect(page.locator('main h2')).toHaveText(['مغادرة الموظف', 'الحساب', 'التعويضات'])
+      const departure = page.getByRole('region', { name: 'مغادرة الموظف', exact: true })
+      await expect(departure.getByRole('link', { name: 'تسجيل المغادرة', exact: true })).toHaveAttribute('href', /\/hr\/employees\/1\/departure/)
       const aside = page.getByRole('complementary', { name: 'الخصائص' })
       await expect(aside.locator('[data-slot="property-row"]')).toHaveCount(5)
       await expect(aside.getByText('sara@example.test')).toBeVisible()
@@ -69,11 +70,14 @@ test.describe('Plan 6b: the employee record', () => {
       expect(new URL(page.url()).searchParams.get('q')).toBe('خالد')
     })
 
-    test('a reader sees the facts but no edit, archive or account link, and the account block follows its capability', async ({ page }) => {
+    test('a reader sees departure facts without edit or archive actions, and account management follows its capability', async ({ page }) => {
       await asReader(page)
       await open(page, '/hr/employees/1')
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('سارة محمد')
       await expect(page.getByRole('link', { name: 'تعديل', exact: true })).toHaveCount(0)
+      const departure = page.getByRole('region', { name: 'مغادرة الموظف', exact: true })
+      await expect(departure).toBeVisible()
+      await expect(departure.getByRole('link')).toHaveCount(0)
       // With a single action left the row-actions control shows it directly instead of a menu.
       await expect(page.getByTestId('row-actions-menu')).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'أرشفة الموظف' })).toHaveCount(0)

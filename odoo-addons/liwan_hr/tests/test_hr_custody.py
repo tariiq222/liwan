@@ -187,9 +187,9 @@ class TestHrCustody(LiwanHrCase):
             with self.subTest(route=f'{method} {path}'):
                 self.assert_status(self.call(self.officer, method, path, payload), 409, 'custody_off')
 
-    def test_every_route_is_refused_when_the_tenant_does_not_hold_custody(self):
+    def test_every_route_is_refused_when_the_tenant_does_not_hold_expenses(self):
         body = self.draft()
-        for key in ('hr.custody', 'hr.expenses', 'hr.enabled'):
+        for key in ('hr.expenses', 'hr.enabled'):
             set_hr_feature(self, key, False)
             for method, path, payload in (
                 ('GET', '', None), ('GET', f"/{body['id']}", None), ('POST', '', {}),
@@ -197,7 +197,7 @@ class TestHrCustody(LiwanHrCase):
             ):
                 with self.subTest(key=key, route=f'{method} {path}'):
                     self.assert_status(self.call(self.officer, method, path, payload), 403, 'feature_not_included')
-            set_hr_feature(self, 'hr.custody', True)
+            set_hr_feature(self, key, True)
 
     # --- who may do and read what -------------------------------------------------------------------------
 

@@ -1020,9 +1020,25 @@
       "name": "hr/departure-reason-list",
       "addon": "liwan_hr",
       "method": "GET",
-      "route": "/api/v1/hr/offboarding/reasons",
+      "route": "/api/v1/hr/departure-reasons",
       "status": 200,
       "schema": "HrDepartureReasonListSchema"
+    },
+    {
+      "name": "hr/employee-departure",
+      "addon": "liwan_hr",
+      "method": "GET",
+      "route": "/api/v1/hr/employees/{id}/departure",
+      "status": 200,
+      "schema": "HrEmployeeDepartureSchema"
+    },
+    {
+      "name": "hr/work-schedule",
+      "addon": "liwan_hr",
+      "method": "GET",
+      "route": "/api/v1/hr/work-schedule",
+      "status": 200,
+      "schema": "HrWorkScheduleSchema"
     },
     {
       "name": "hr/departure-list",

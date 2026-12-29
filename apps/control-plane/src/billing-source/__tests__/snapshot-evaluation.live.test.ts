@@ -474,18 +474,20 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       expect(await row(id)).toMatchObject({ hold: null })
       return newest
     }
-    /** A tenant that runs a delivered choice of the leave module alone. */
+    /** A tenant that runs a delivered choice of the maps module alone. */
     async function delivered() {
-      const subscription = await active({ lines: people(['hr.leave']) })
+      const subscription = await active({ lines: people(['fieldwork.maps']) })
       const release = await deliver(subscription.id, subscription.tenantId)
-      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.shifts': false })
+      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'fieldwork.maps': true, 'fieldwork.routes': false })
       return { ...subscription, release }
     }
 
     beforeAll(async () => {
       const modular = structuredClone(solution)
-      Object.assign(modular.tiers.find(tier => tier.id === 'people')!, { feature_modules: {
-        'hr.leave': { parent: 'hr.enabled' }, 'hr.shifts': { parent: 'hr.enabled' }, 'hr.payroll': { parent: 'hr.enabled', requires: ['hr.leave'] },
+      const peopleTier = modular.tiers.find(tier => tier.id === 'people')!
+      peopleTier.features.push('boolean:fieldwork.maps', 'boolean:fieldwork.routes', 'boolean:fieldwork.live')
+      Object.assign(peopleTier, { feature_modules: {
+        'fieldwork.maps': { parent: 'hr.enabled' }, 'fieldwork.routes': { parent: 'hr.enabled' }, 'fieldwork.live': { parent: 'hr.enabled', requires: ['fieldwork.maps'] },
       } })
       const version = `modules-${randomUUID()}`
       await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
@@ -495,12 +497,12 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     })
 
     it('are delivered, and a choice that cannot be granted is held with its fault in the issue', async () => {
-      const { id, tenantId } = await active({ lines: people(['hr.leave', 'hr.payroll']) })
+      const { id, tenantId } = await active({ lines: people(['fieldwork.maps', 'fieldwork.live']) })
       const [release] = await releases(tenantId)
-      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.payroll': true, 'hr.shifts': false })
-      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['hr.payroll']) }))
+      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'fieldwork.maps': true, 'fieldwork.live': true, 'fieldwork.routes': false })
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['fieldwork.live']) }))
       expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
-      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'fieldwork.live', needs: 'fieldwork.maps' })
       expect(await releases(tenantId)).toHaveLength(1)
     })
 
@@ -508,13 +510,13 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       const { id, tenantId, release } = await delivered()
       await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people() }))
       expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
-      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_choice_withdrawn', app: 'people', feature: expect.stringMatching(/^hr\.(shifts|payroll)$/) })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_choice_withdrawn', app: 'people', feature: expect.stringMatching(/^fieldwork\.(routes|live)$/) })
       expect(await releases(tenantId)).toHaveLength(1)
       expect(await appliedOf(tenantId)).toBe(release.id)
-      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: people(['hr.leave', 'hr.shifts']) }))
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: people(['fieldwork.maps', 'fieldwork.routes']) }))
       expect(await row(id)).toMatchObject({ revision: 3, hold: 'delivery_in_flight' })
       expect(await issueOf(id)).toBeUndefined()
-      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.leave': true, 'hr.shifts': true, 'hr.payroll': false })
+      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'fieldwork.maps': true, 'fieldwork.routes': true, 'fieldwork.live': false })
     })
 
     it('do not hold back a suspension or a reactivation that comes without the key', async () => {
@@ -532,18 +534,18 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       const { id, tenantId } = await delivered()
       await apply(snapshotOf({ id, revision: 2, status: 'active', lines: [crm] }))
       expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
-      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'crm.enabled': true, 'hr.enabled': false, 'hr.leave': false })
+      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'crm.enabled': true, 'hr.enabled': false, 'fieldwork.maps': false })
       await apply(snapshotOf({ id, revision: 3, status: 'active', lines: [crm, ...people()] }))
-      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.shifts': true })
+      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.enabled': true, 'fieldwork.maps': true, 'fieldwork.routes': true })
     })
 
     it('leave no trace when they were never delivered: a revision without the key compiles whole', async () => {
-      const { id, tenantId } = await active({ lines: people(['hr.leave']) })
+      const { id, tenantId } = await active({ lines: people(['fieldwork.maps']) })
       await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people() }))
       expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
       const all = await releases(tenantId)
       expect(all.map(release => release.authorized)).toEqual([false, true])
-      expect(all[1]!.entitlement.features).toMatchObject({ 'hr.leave': true, 'hr.shifts': true, 'hr.payroll': true })
+      expect(all[1]!.entitlement.features).toMatchObject({ 'fieldwork.maps': true, 'fieldwork.routes': true, 'fieldwork.live': true })
     })
 
     it('are not read from the applied release of another source', async () => {
@@ -561,7 +563,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       await bind(id, tenantId)
       await evaluate(id)
       expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
-      expect((await releases(tenantId)).at(-1)).toMatchObject({ source: 'billing_source', entitlement: { features: { 'hr.leave': true, 'hr.shifts': true } } })
+      expect((await releases(tenantId)).at(-1)).toMatchObject({ source: 'billing_source', entitlement: { features: { 'fieldwork.maps': true, 'fieldwork.routes': true } } })
     })
   })
 })

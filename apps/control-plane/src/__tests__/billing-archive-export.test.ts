@@ -171,7 +171,7 @@ suite('billing archive export', () => {
       { kind: 'ai', state: 'credited', count: 1, amount: '9007199254740993' }, { kind: 'ai', state: 'held', count: 1, amount: '0' },
       { kind: 'null', state: 'unmapped', count: 1, amount: '0' }, { kind: 'storage', state: 'credited', count: 1, amount: '10240' }])
     expect((await lines(dir, 'billing_source_issues')).map(r => r.detail)).toEqual([{ code: 'tenant_unreachable' }, { from: '206', to: '208' },
-      { hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' }, { fields: ['admin.login'] }])
+      { hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'fieldwork.routes', needs: 'fieldwork.maps' }, { fields: ['admin.login'] }])
     const audit = new Map((await lines(dir, 'audit_events')).map(r => [r.id, r]))
     expect(audit.get(ID.auditGrant)!.metadata).toEqual({ apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })
     expect(audit.get(ID.auditAdopted)!.metadata).toEqual({ subscription_id: '41', from_source: 'manual' })

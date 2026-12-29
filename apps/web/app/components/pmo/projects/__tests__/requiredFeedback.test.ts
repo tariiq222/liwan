@@ -7,7 +7,8 @@ import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { isDirtySnapshot } from '../../../../lib/formDirty'
 import { validateMilestoneDates, validateTaskDates } from '../../../../utils/projectDateBounds'
-import { buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy } from '../../../../utils/taskCreatePolicy'
+import { buildTaskCreatePayload, validateTaskCreatePolicy } from '../../../../utils/taskCreatePolicy'
+import { plainTextToHtml } from '../../../../utils/htmlText'
 import { buildMilestonePatch } from '../../../../utils/milestonePayload'
 import { deadlineFromDay, scheduledDeadlineFromDay } from '../../tasks/taskDeadline'
 
@@ -47,7 +48,7 @@ async function load(file: string, locale = 'ar', props: Record<string, unknown> 
     useCreateProjectRegister: () => mutation, useUpdateProjectRegister: () => ({ ...mutation, mutateAsync: update }),
     usePeople: () => ({ data: Vue.ref([]), isLoading: Vue.ref(false), error: Vue.ref(null) }),
     useTasks: () => ({ data: Vue.ref({ pages: [] }), isLoading: Vue.ref(false), error: Vue.ref(null), hasNextPage: Vue.ref(false) }),
-    useSsrQuerySeed: () => {}, isDirtySnapshot, validateMilestoneDates, buildMilestonePatch, validateTaskDates, buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy, deadlineFromDay, scheduledDeadlineFromDay,
+    useSsrQuerySeed: () => {}, isDirtySnapshot, validateMilestoneDates, buildMilestonePatch, validateTaskDates, buildTaskCreatePayload, plainTextToHtml, validateTaskCreatePolicy, deadlineFromDay, scheduledDeadlineFromDay,
     ApiError: class extends Error {}, DescriptionEditor: {},
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))

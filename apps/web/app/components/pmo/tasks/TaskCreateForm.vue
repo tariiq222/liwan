@@ -5,7 +5,8 @@ import { useMilestones } from '@/composables/useMilestones'
 import { useCreateTask, useTransitionTask, useUpdateTask } from '@/composables/useTasks'
 import { isDirtySnapshot } from '@/lib/formDirty'
 import { validateTaskDates } from '@/utils/projectDateBounds'
-import { buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy, type TaskCreatePreset, type TaskDeliverable } from '@/utils/taskCreatePolicy'
+import { buildTaskCreatePayload, validateTaskCreatePolicy, type TaskCreatePreset, type TaskDeliverable } from '@/utils/taskCreatePolicy'
+import { plainTextToHtml } from '@/utils/htmlText'
 import { deadlineFromDay, scheduledDeadlineFromDay } from './taskDeadline'
 
 const props = defineProps<{
@@ -212,7 +213,7 @@ async function submit() {
       // With planning on, the server checks the milestone and schedule bounds on the deadline's UTC date, while the
       // viewer reads the local one: the helper keeps the picked day in both. Without planning it is the local day's end.
       dateDeadline: !dateDeadline.value ? undefined : planningEnabled.value ? scheduledDeadlineFromDay(dateDeadline.value) : deadlineFromDay(dateDeadline.value),
-      description: descriptionText ? plainTextToTaskHtml(descriptionText) : undefined,
+      description: descriptionText ? plainTextToHtml(descriptionText) : undefined,
       deliverables: deliverables.value,
     }))
     submitted.value = true

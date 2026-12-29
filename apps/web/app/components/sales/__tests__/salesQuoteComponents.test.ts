@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { SALES_LIMITS, type SalesCustomerAnswer, type SalesPublicQuotation } from '@liwan/contracts'
 import * as quote from '../../../composables/sales/salesQuote'
+import * as companyDay from '../../../utils/companyDay'
 import { vueBindings } from '../../../../tests/vueBindings'
 
 // The compiled component with its script's imports supplied by name, so it runs without Nuxt's auto-imports.
@@ -21,7 +22,7 @@ function compile(file: string, inline: boolean) {
 
 const hydrated = Vue.ref(true)
 const globals = {
-  Vue, ...vueBindings, ...quote, SALES_LIMITS,
+  Vue, ...vueBindings, ...quote, ...companyDay, SALES_LIMITS,
   useI18n: () => ({ locale: Vue.ref('ar'), t: (key: string, params?: Record<string, string>) => params ? `${key} ${Object.values(params).join(' ')}` : key }),
   useHydrated: () => hydrated,
   formatDate: (value: string) => value.slice(0, 10),

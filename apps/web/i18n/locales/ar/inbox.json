@@ -801,6 +801,8 @@
         "footer": "نص التذييل",
         "buttonsTitle": "الأزرار",
         "buttonsHint": "اختيارية. تظهر تحت الرسالة.",
+        "messageStepTitle": "محتوى الرسالة",
+        "extrasStepTitle": "التذييل والأزرار",
         "saveChanges": "حفظ التعديلات",
         "submit": "حفظ وإرسال إلى ميتا"
       },
@@ -2154,6 +2156,7 @@
       },
       "form": {
         "messageTitle": "الرسالة والجمهور",
+        "contentStepTitle": "المحتوى والمعاينة",
         "channel": "القناة",
         "channelPlaceholder": "اختر القناة",
         "channelRequired": "اختر القناة",

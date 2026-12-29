@@ -10,7 +10,7 @@ const HttpsUrl = z.url({ protocol: /^https$/ })
 const Count = z.number().int().nonnegative()
 const Money = z.number()
 
-export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200 } as const
+export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200, optionKey: 64, options: 50 } as const
 
 export const SubscriptionCycleSchema = z.enum(['monthly', 'quarterly', 'yearly'])
 export const SubscriptionStatusSchema = z.enum(['founding', 'active', 'suspended', 'ended'])
@@ -24,12 +24,21 @@ export const WorkspaceSlugSchema = z.string().trim().toLowerCase().min(3).max(30
 /** A new or changed administrator login. Older rows may hold a login that is not an email, so answers stay plain strings. */
 export const AdminLoginSchema = z.string().trim().pipe(z.email().max(100))
 
-// ---- The snapshot (spec section 7): strict, every key always present ----
+/**
+ * The modules chosen for a line's application, as feature keys such as `hr.payroll`; `[]` is the base alone. A line without a choice has no
+ * `options` and is the whole application. The server stores the keys sorted and unique.
+ */
+export const SubscriptionLineOptionsSchema = z.array(
+  z.string().min(1).max(SUBSCRIPTION_LIMITS.optionKey).refine((key) => key === key.trim()),
+).max(SUBSCRIPTION_LIMITS.options).refine((keys) => new Set(keys).size === keys.length)
+
+// ---- The snapshot (spec section 7): strict, every key always present except `workspace_slug` and a line's `options` ----
 
 const SnapshotLineSchema = z.object({
   product_code: z.string().min(1),
   quantity: z.number().int().min(1),
   free_until: IsoDay.nullable(),
+  options: SubscriptionLineOptionsSchema.optional(),
 }).strict()
 
 const SnapshotAddressSchema = z.object({
@@ -123,6 +132,7 @@ export const SubscriptionLineSchema = z.object({
   free_until: IsoDay.nullable(),
   usage_used: z.number().min(0),
   usage_limit: z.number().min(0),
+  options: SubscriptionLineOptionsSchema.optional(),
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -240,12 +250,17 @@ export const SubscriptionListQuerySchema = z.object({
 
 const Reason = z.string()
 
-/** A line of a write: price and trial end are optional (the server prices from the product when it is absent). */
+/**
+ * A line of a write: price and trial end are optional (the server prices from the product when it is absent).
+ * `options` left out keeps what is stored for an existing product and is no choice (the whole application) for a new line. `null` is no choice:
+ * the server refuses it (422 on `lines`) for a line that already has a choice, `[]` included.
+ */
 export const SubscriptionLineWriteSchema = z.object({
   product_id: Id,
   quantity: z.number().int().min(1).max(SUBSCRIPTION_LIMITS.quantity),
   unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price).nullish(),
   free_until: IsoDay.nullish(),
+  options: SubscriptionLineOptionsSchema.nullish(),
 }).strict()
 
 export const SubscriptionCreateSchema = z.object({
@@ -260,9 +275,10 @@ export const SubscriptionCreateSchema = z.object({
   user_id: Id.nullish(),
 }).strict()
 
-/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. */
+/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. Administrator and address edits require the reviewed revision. */
 export const SubscriptionEditSchema = z.object({
   reason: Reason,
+  expected_revision: z.number().int().positive().optional(),
   admin_name: z.string().optional(),
   admin_login: z.string().optional(),
   workspace_slug: WorkspaceSlugSchema.nullable().optional(),
@@ -272,6 +288,9 @@ export const SubscriptionEditSchema = z.object({
 }).strict().refine(
   (body) => ['admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'].some((key) => key in body),
   { message: 'nothing to change' },
+).refine(
+  (body) => !['admin_name', 'admin_login', 'workspace_slug'].some((key) => key in body) || body.expected_revision !== undefined,
+  { message: 'the reviewed revision is required', path: ['expected_revision'] },
 )
 
 export const SubscriptionSetLinesSchema = z.object({

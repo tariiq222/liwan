@@ -2,6 +2,7 @@
 import type { SalesPublicQuotation } from '@liwan/contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import { COMPANY_TIME_ZONE } from '@/utils/companyDay'
 import { quoteView, type QuoteView } from '@/composables/sales/salesQuote'
 import { formatCurrency } from '@/utils/formatCurrency'
 import SalesOrderLinesPanel from './SalesOrderLinesPanel.vue'
@@ -22,7 +23,7 @@ const VIEW_TONE: Record<QuoteView, StatusTone> = {
 }
 const view = computed(() => quoteView(props.quote))
 const totalText = computed(() => formatCurrency(props.quote.amount_total, props.quote.currency.name, locale.value))
-const issuedDate = computed(() => formatDate(props.quote.date, 'Asia/Riyadh'))
+const issuedDate = computed(() => formatDate(props.quote.date, COMPANY_TIME_ZONE))
 </script>
 
 <template>

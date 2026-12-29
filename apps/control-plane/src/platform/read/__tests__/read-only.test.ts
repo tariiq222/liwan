@@ -22,6 +22,8 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   '../../billing-source/mapping.js': ['loadMapping'],
   '../../commercial/catalog-releases.js': ['latestPublishedRelease'],
   '../../commercial/lifecycle.js': ['CommercialHttpError'],
+  // Pure validation of supplied environment values; no database, filesystem or effect call. The demo list exposes only maxConcurrent.
+  '../../config.js': ['demoConfig'],
   '../../operation-feed.js': ['allOperationCounts', 'allOperations', 'sharedOperationDetail', 'withTenantLabels'],
   '../../service-health.js': ['readHealth'],
   '../../shared/backup-list.js': ['listSharedBackups'],

@@ -100,10 +100,7 @@ class TestAppointmentGuest(LiwanAppointmentsCase):
         self.assertEqual(body['company_name'], self.env.company.name)
         self.assertEqual(body['reference'], self.invited.liwan_reference)
         self.assertEqual(body['videocall_location'], self.booking_type.videocall_location or None)
-        self.assertEqual(
-            body['timezone'],
-            self.booking_type.resource_calendar_id.tz or self.env.company.partner_id.tz or 'Asia/Riyadh',
-        )
+        self.assertEqual(body['timezone'], self.booking_type.resource_calendar_id.tz)
         self.assertEqual(
             body['company_contact'],
             {'phone': self.env.company.phone or None, 'email': self.env.company.email or None},

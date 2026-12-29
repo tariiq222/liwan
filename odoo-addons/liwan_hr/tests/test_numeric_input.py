@@ -8,7 +8,7 @@ from odoo.addons.liwan_hr.serializers.hr_leave import (
     MAX_ALLOCATION_DAYS,
     parse_allocation,
 )
-from odoo.addons.liwan_hr.serializers.shifts.hr_shift import _attendance_vals
+from odoo.addons.liwan_hr.serializers.hr_work_schedule import _attendance_vals
 
 BAD_NUMBERS = (float('nan'), float('inf'), float('-inf'), True, '5', -1, [5])
 LINE = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12}

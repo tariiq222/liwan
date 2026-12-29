@@ -174,6 +174,17 @@ class LiwanChatService(models.AbstractModel):
         return last
 
     @api.model
+    def _liwan_unread_count(self, channel):
+        """Comments the caller has not read. The native counter also counts messages the thread never shows."""
+        member = channel.self_member_id
+        # The native counter is batched and never below the comment count, so zero needs no second query.
+        if not member.message_unread_counter:
+            return 0
+        return self.env['mail.message'].search_count(
+            self._liwan_comment_domain([channel.id]) + [('id', '>=', member.new_message_separator)],
+        )
+
+    @api.model
     def _liwan_list_channels(self, q=None, list_filter='all'):
         self._liwan_require_chat_access()
         if list_filter not in LIST_FILTERS:
@@ -189,10 +200,8 @@ class LiwanChatService(models.AbstractModel):
             domain &= Domain('name', 'ilike', q) | Domain('channel_partner_ids.name', 'ilike', q)
         channels = self.env['discuss.channel'].search(domain, order='last_interest_dt desc, id desc')
         if list_filter == 'unread':
-            # Unread is computed on the member. Filter before the caller pages.
-            channels = channels.filtered(
-                lambda channel: channel.self_member_id and channel.self_member_id.message_unread_counter > 0,
-            )
+            # Unread is computed per member. Filter before the caller pages.
+            channels = channels.filtered(self._liwan_unread_count)
         elif list_filter == 'starred':
             starred_ids = set(self.env['mail.message'].search([
                 *self._liwan_comment_domain(channels.ids),

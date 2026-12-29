@@ -8,6 +8,7 @@ import { MEETING_LIST_PATHS } from '../../../modules/meetings/navigation'
 import * as listFormat from '../../../utils/listFormat'
 import * as meetingEditorContext from '../../../utils/meetingEditorContext'
 import * as meetingMinutesForm from '../../../utils/meetingMinutesForm'
+import * as htmlText from '../../../utils/htmlText'
 import * as recordListOrigin from '../../../utils/recordListOrigin'
 import * as routeParams from '../../../utils/routeParams'
 
@@ -46,6 +47,7 @@ async function render(file: string, canPick: boolean) {
       '@/utils/listFormat': listFormat,
       '@/utils/meetingEditorContext': meetingEditorContext,
       '@/utils/meetingMinutesForm': meetingMinutesForm,
+      '@/utils/htmlText': htmlText,
       '@/utils/recordListOrigin': recordListOrigin,
       '@/utils/routeParams': routeParams,
     },
@@ -53,7 +55,7 @@ async function render(file: string, canPick: boolean) {
       ...DEFAULT_STUBS,
       SharedPageState: pageStateStub,
       UFormField: field,
-      ...Object.fromEntries(['SharedCreatePanel', 'SharedPageContainer', 'SharedFormSection', 'SharedRecordSection', 'SharedSubCard'].map(name => [name, box])),
+      ...Object.fromEntries(['SharedActionModal', 'SharedPageContainer', 'SharedFormSection', 'SharedRecordSection', 'SharedSubCard'].map(name => [name, box])),
     },
   })
 }

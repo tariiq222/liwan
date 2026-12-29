@@ -71,7 +71,7 @@ class TestDemoSeedMetadata(unittest.TestCase):
         self.assertEqual(set(resolved), set(registry))
         # All interactive apps enabled; external-only applications closed for writes.
         for key in (
-            'pmo.enabled', 'pmo.change_control', 'tasks.enabled', 'hr.enabled', 'hr.leave', 'hr.payroll', 'hr.expenses',
+            'pmo.enabled', 'pmo.change_control', 'tasks.enabled', 'hr.enabled', 'hr.payroll', 'hr.expenses',
             'crm.enabled', 'sales.enabled', 'finance.enabled', 'purchase.enabled', 'inventory.enabled',
             'helpdesk.enabled', 'meetings.enabled', 'appointments.enabled', 'chat.enabled', 'ai.enabled',
         ):

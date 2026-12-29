@@ -16,9 +16,10 @@ import { contactRefusalCode } from '../public-site/contact-requests.js'
 import type { HumanCheck } from '../public-site/human-check.js'
 import type { SignedNonce } from '../service-nonces.js'
 import { registryTenantIdSchema } from '../shared/registry-store.js'
-import { codeAnswerFloor, sendCode, spendAttempt, type CodeOutcome } from './codes.js'
+import { codeAnswerFloor, confirmEmail, sendCode, sendSmsCode, spendAttempt, type CodeOutcome } from './codes.js'
+import type { DemoSmsSender } from './sms.js'
 import type { CrmClient } from './crm-client.js'
-import { addressKey, demoKeys, emailKey, exactEmailKey } from './crypto.js'
+import { addressKey, demoKeys, emailKey, mobileKey } from './crypto.js'
 import { createRequest, submitIntake } from './intake.js'
 import { allocate, demoStatus, redeem, requestQuote } from './service.js'
 import { INTAKE_WINDOW_HOURS, type DemoSettings } from './settings.js'
@@ -31,7 +32,7 @@ export const DEMO_BODY_LIMIT = 8192
 /** Per signed visitor address, each route on its own. */
 export const DEMO_START_LIMIT = { max: 5, windowMs: 600_000 }
 export const DEMO_RESEND_LIMIT = { max: 5, windowMs: 600_000 }
-/** `start` and `resend` in flight at once; each one waits on outside services. */
+/** Forms, resends and verification in flight at once; email verification also waits on the SMS provider. */
 const MAX_IN_FLIGHT = 8
 const RESEND_AFTER_SECONDS = 60
 /** The routes a demo host asks: their signed request names the tenant. */
@@ -67,6 +68,7 @@ export type DemoHandlerOptions = {
   domainSuffix: () => string
   /** Undefined when the mail settings are wrong: every accepted form is still a lead, and no code is sent. */
   mail?: MailAdapter
+  sms?: DemoSmsSender
   overLimit: (key: string, limit: { max: number; windowMs: number }) => boolean; bucket: (address: string) => string
 }
 
@@ -112,19 +114,25 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
   }
 
   /** The request a code may still be asked for or typed against. */
-  async function openRequest(id: string): Promise<{ email: string; email_key: Buffer } | undefined> {
-    return (await pool.query<{ email: string; email_key: Buffer }>(
-      `SELECT email, email_key FROM demo_requests WHERE id=$1 AND intake_state='received' AND purged_at IS NULL
+  async function openRequest(id: string): Promise<{ email: string; email_key: Buffer; mobile: string; email_verified_at: Date | null } | undefined> {
+    return (await pool.query<{ email: string; email_key: Buffer; mobile: string; email_verified_at: Date | null }>(
+      `SELECT email, email_key, mobile, email_verified_at FROM demo_requests WHERE id=$1 AND intake_state='received' AND purged_at IS NULL AND verified_at IS NULL
        AND created_at > now() - make_interval(hours => $2)`, [id, INTAKE_WINDOW_HOURS])).rows[0]
   }
 
   async function mailCode(challengeId: string, email: string, key: Buffer, address: string): Promise<Answer | CodeAnswer> {
     const since = performance.now()
     const outcome: CodeOutcome = o.mail
-      ? await sendCode(pool, { keys, mail: o.mail, dailyLimit: o.settings.mailDailyLimit, emailKey: key, addressKey: addressKey(keys, o.bucket(address)), email })
+      ? await sendCode(pool, { keys, requestId: challengeId, mail: o.mail, dailyLimit: o.settings.mailDailyLimit, emailKey: key, addressKey: addressKey(keys, o.bucket(address)), email })
       : 'unavailable'
     if (outcome === 'rate_limited' || outcome === 'unavailable') return refuse(outcome)
     return { answer: { status: 200, data: { challenge_id: challengeId, resend_after_seconds: RESEND_AFTER_SECONDS } }, since }
+  }
+
+  async function smsCode(challengeId: string, mobile: string, address: string): Promise<CodeOutcome> {
+    if (!o.sms) return 'unavailable'
+    return sendSmsCode(pool, { keys, requestId: challengeId, sms: o.sms, recipient: mobile,
+      recipientKey: mobileKey(keys, mobile), addressKey: addressKey(keys, o.bucket(address)), dailyLimit: o.settings.mailDailyLimit })
   }
 
   const routes: Record<DemoAction, (raw: string, sender: Sender) => Promise<Answer>> = {
@@ -149,20 +157,35 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
         if ('refusal' in body) return body.refusal
         const request = await openRequest(body.input.challenge_id)
         if (!request) return refuse('not_found')
+        if (body.input.channel === 'sms') {
+          if (!request.email_verified_at) return refuse('invalid_code')
+          const outcome = await smsCode(body.input.challenge_id, request.mobile, address)
+          if (outcome === 'quiet') return refuse('rate_limited')
+          return outcome === 'unavailable' || outcome === 'rate_limited' ? refuse(outcome) : { status: 200, data: { challenge_id: body.input.challenge_id, resend_after_seconds: RESEND_AFTER_SECONDS } }
+        }
+        if (request.email_verified_at) return refuse('invalid_code')
         return mailCode(body.input.challenge_id, request.email, request.email_key, address)
       })
     },
-    async verify(raw) {
-      const body = parse(raw, demoVerifySchema)
-      if ('refusal' in body) return body.refusal
-      const request = await openRequest(body.input.challenge_id)
-      if (!request) return refuse('invalid_code')
-      const digest = await spendAttempt(pool, keys, exactEmailKey(keys, request.email), body.input.code)
-      if (!digest) return refuse('invalid_code')
-      const granted = await allocate(pool, { keys, settings: o.settings, domainSuffix: o.domainSuffix() },
-        { requestId: body.input.challenge_id, email: request.email, emailKey: request.email_key, codeDigest: digest })
-      if (granted.outcome === 'invalid_code') return refuse('invalid_code')
-      return { status: 200, data: granted.outcome === 'preparing' ? { outcome: granted.outcome, session_id: granted.sessionId, status_secret: granted.statusSecret } : granted }
+    async verify(raw, { address }) {
+      return limited(async () => {
+        const body = parse(raw, demoVerifySchema)
+        if ('refusal' in body) return body.refusal
+        const request = await openRequest(body.input.challenge_id)
+        if (!request || (body.input.channel === 'sms' ? !request.email_verified_at : request.email_verified_at)) return refuse('invalid_code')
+        const digest = await spendAttempt(pool, keys, body.input.challenge_id, body.input.channel,
+          body.input.channel === 'email' ? request.email : request.mobile, body.input.code)
+        if (!digest) return refuse('invalid_code')
+        if (body.input.channel === 'email') {
+          if (!await confirmEmail(pool, keys, body.input.challenge_id, request.email, digest)) return refuse('invalid_code')
+          const outcome = await smsCode(body.input.challenge_id, request.mobile, address)
+          return { status: 200, data: { outcome: 'sms_required', challenge_id: body.input.challenge_id, resend_after_seconds: RESEND_AFTER_SECONDS, sent: outcome === 'sent' } }
+        }
+        const granted = await allocate(pool, { keys, settings: o.settings, domainSuffix: o.domainSuffix() },
+          { requestId: body.input.challenge_id, email: request.email, mobile: request.mobile, emailKey: request.email_key, codeDigest: digest })
+        if (granted.outcome === 'invalid_code') return refuse('invalid_code')
+        return { status: 200, data: granted.outcome === 'preparing' ? { outcome: granted.outcome, session_id: granted.sessionId, status_secret: granted.statusSecret } : granted }
+      })
     },
     async status(raw) {
       const body = parse(raw, demoStatusSchema)

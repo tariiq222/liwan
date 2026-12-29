@@ -1,0 +1,9 @@
+{
+  "queue": {
+    "title": "Queue",
+    "empty": "No records yet",
+    "nav": {
+      "records": "Records"
+    }
+  }
+}

@@ -7,10 +7,8 @@ from .common import (
     OFFBOARDING,
     ONBOARDING,
     _can,
-    _employee,
     _launch_run,
     _purpose_plan,
-    _reject_self_decision,
     _require,
     _require_step_decision,
     _run,
@@ -23,6 +21,7 @@ from odoo.addons.liwan_api.controllers.common import (
     parse_positive_int,
     requires_feature,
 )
+from odoo.addons.liwan_hr.controllers.common import _employee, _reject_self_decision
 from odoo.addons.liwan_hr.serializers.lifecycle.run import (
     dump_run,
     dump_run_detail,

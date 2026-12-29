@@ -210,7 +210,7 @@ async function seedBillingSource(client: Client) {
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'delivery_failed','subscription:41',$2)", [ID.sourceIssue, JSON.stringify({ code: 'tenant_unreachable' })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail,resolved_at) VALUES($1,'event_gap','sequence:206-208',$2,now())", [ID.sourceIssueResolved, JSON.stringify({ from: '206', to: '208' })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'subscription_held','subscription:5',$2)",
-    [ID.sourceIssueModule, JSON.stringify({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })])
+    [ID.sourceIssueModule, JSON.stringify({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'fieldwork.routes', needs: 'fieldwork.maps' })])
   await q("INSERT INTO billing_source_issues(id,kind,subject,detail) VALUES($1,'founding_changed','subscription:41',$2)", [ID.sourceIssueChanged, JSON.stringify({ fields: ['admin.login'] })])
   const audit = (id: string, action: string, subject: string, metadata: unknown) => q("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'cli:fixture',$2,$3,'fixture',$4)", [id, action, subject, JSON.stringify(metadata)])
   await audit(ID.auditGrant, 'entitlement.manual_granted', ID.sourceTenant, { apps: ['crm'], digest: 'f'.repeat(64), replaced: 'billing', release_id: ID.sourceRelease, lifted_non_payment: true, ended_trial_ends_at: '2026-12-30T09:00:00.000Z' })

@@ -55,16 +55,16 @@ export default defineNuxtPlugin({
     }
 
     // Another tab switched the working company: this one still states the old company, so the server refused
-    // the request unwritten. Reload `me` (its new company disposes this tab's private views). A refused read says
-    // why, once for the burst of requests that fail together; a refused write already shows the mapped message
-    // in its own place. This tab's own switch is quiet: its in-flight requests still state the old company.
+    // the request unwritten. Reload `me` (its new company disposes this tab's private views) and say why, once for
+    // the burst of requests that fail together. A refused write says it in its own place unless that view is
+    // disposed with it: then this is the only message left. This tab's own switch is quiet: its in-flight requests still state the old company.
     let reconciling = false
     function onMaybeStaleCompany(generation: number, error: unknown, saying: boolean) {
       if (!identity || reconciling || companySwitching.value || queryScope.current.value.generation !== generation || !isRequestContextChanged(error)) return
       reconciling = true
       Promise.resolve(nuxt.runWithContext(async () => {
         await identity.refresh()
-        if (saying) useToast().add({ title: nuxt.$i18n.t('errors.codes.request_context_changed'), color: 'warning' })
+        if (saying || queryScope.current.value.generation !== generation) useToast().add({ title: nuxt.$i18n.t('errors.codes.request_context_changed'), color: 'warning' })
       })).finally(() => { reconciling = false })
     }
 
