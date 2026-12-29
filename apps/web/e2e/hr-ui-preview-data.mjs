@@ -76,6 +76,7 @@ export function hrPreviewData(path, url) {
     const archived = ['1', 'true'].includes(url.searchParams.get('archived') ?? '')
     return page(employees.filter(row => row.active !== archived && matches(row.name, q) && (!department || row.department?.id === department)), url)
   }
+  if (/^\/api\/v1\/hr\/employees\/\d+\/departure$/.test(route)) return hrAreasPreviewData(route, url)
   if (route.startsWith('/api/v1/hr/employees/')) return byId(employees, route, '/api/v1/hr/employees')
   if (route === '/api/v1/hr/saudization') return saudization
   if (route === '/api/v1/hr/expiring') {

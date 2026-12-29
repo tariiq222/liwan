@@ -8,17 +8,32 @@ import AccountPicker from '../AccountPicker.vue'
 import PartnerPicker from '../invoices/PartnerPicker.vue'
 import { canBookRuleLineTo } from '../bank/reconcileModel'
 import AssetAnalyticEditor from '../assets/AssetAnalyticEditor.vue'
-import { needsMax, needsMin, newRuleLine, RULE_MAX_LINES, ruleCreate, ruleDraft, rulePatch, ruleLineFieldName, ruleProblem, ruleServerProblem, type RuleLineDraft, type RuleRef } from './reconcileRuleForm'
+import { needsMax, needsMin, newRuleLine, patternProblem, RULE_MAX_LINES, ruleCreate, ruleDraft, rulePatch, ruleLineFieldName, ruleProblem, ruleServerProblem, type RuleLineDraft, type RuleRef } from './reconcileRuleForm'
 
 // The form of a bank reconciliation rule: when it fits a bank line (journals, partners, amount, label) and the entries it
 // books. A rule is always proposed for a person to confirm, so there is no "automatic" switch. Saving the lines replaces
 // them all, which the server does in one step.
-const props = defineProps<{ rule?: FinanceReconcileModel }>()
-const emit = defineEmits<{ done: []; cancel: [] }>()
+type ReconcileModelStep = 'conditions' | 'lines'
+
+const CONDITIONS_SERVER_FIELDS = new Set([
+  'name', 'sequence', 'match_journal_ids', 'match_partner_ids',
+  'match_amount', 'match_amount_min', 'match_amount_max',
+  'match_label', 'match_label_param',
+])
+
+const props = defineProps<{ rule?: FinanceReconcileModel; activeStep?: ReconcileModelStep }>()
+const emit = defineEmits<{
+  done: []
+  cancel: []
+  next: []
+  prev: []
+  'error-step': [step: ReconcileModelStep]
+}>()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
 const sections = useTenantSections()
+const isStepped = computed(() => props.activeStep !== undefined)
 const draft = reactive(ruleDraft(props.rule))
 const initial = JSON.stringify(draft)
 const submitted = ref(false)
@@ -37,6 +52,29 @@ const { mutateAsync: create, isPending: creating } = useCreateSetupReconcileMode
 const { mutateAsync: patch, isPending: patching } = usePatchSetupReconcileModel()
 const pending = computed(() => creating.value || patching.value)
 const problem = computed(() => ruleProblem(draft))
+const limitValue = (value: string) => value.trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value)
+const conditionsProblem = computed<string | null>(() => {
+  if (!draft.name.trim()) return 'name'
+  if (!(typeof draft.sequence === 'number' && Number.isInteger(draft.sequence) && draft.sequence >= 0)) return 'sequence'
+  if (!draft.partners.length && draft.amountMode === 'any' && draft.labelMode === 'any') return 'condition'
+  if (draft.labelMode !== 'any') {
+    if (!draft.labelParam.trim()) return 'labelParam'
+    if (draft.labelMode === 'match_regex') {
+      const pattern = patternProblem(draft.labelParam.trim(), false)
+      if (pattern) return pattern
+    }
+  }
+  const min = limitValue(draft.amountMin)
+  const max = limitValue(draft.amountMax)
+  if ((needsMin(draft.amountMode) && min === null) || (needsMax(draft.amountMode) && max === null)) return 'amountRange'
+  if (draft.amountMode === 'between' && min! > max!) return 'amountRange'
+  return null
+})
+const activeProblem = computed(() => (
+  isStepped.value && props.activeStep === 'conditions'
+    ? conditionsProblem.value
+    : problem.value
+))
 // An edit answers the refusal that was shown: the next save tells again.
 watch(() => JSON.stringify(draft), () => { failure.value = null })
 const analyticEnabled = computed(() => sections.value['finance.analytic'] !== false && (can('finance.analytic.read') || draft.lines.some(line => line.shares.length > 0)))
@@ -76,8 +114,32 @@ function removeLine(key: number) {
   draft.lines = draft.lines.filter(line => line.key !== key)
 }
 
+function stepForServerError(error: unknown): ReconcileModelStep | null {
+  const field = error && typeof error === 'object' && 'status' in error && error.status === 422 && 'field' in error && typeof error.field === 'string'
+    ? error.field
+    : null
+  if (!field) return null
+  if (CONDITIONS_SERVER_FIELDS.has(field)) return 'conditions'
+  if (field === 'lines' || field.startsWith('lines[')) return 'lines'
+  return null
+}
+
+function validateStep(target: ReconcileModelStep): boolean {
+  if (target === 'conditions') return conditionsProblem.value === null
+  if (conditionsProblem.value !== null) {
+    emit('error-step', 'conditions')
+    return false
+  }
+  return problem.value === null
+}
+
 async function submit() {
-  if (!hydrated.value || pending.value || problem.value) return
+  if (!hydrated.value || pending.value) return
+  if (isStepped.value) {
+    if (!validateStep('lines')) return
+  } else if (problem.value) {
+    return
+  }
   failure.value = null
   try {
     if (props.rule) {
@@ -89,15 +151,33 @@ async function submit() {
     submitted.value = true
     await nextTick()
     emit('done')
-  } catch (error) { failure.value = error }
+  } catch (error) {
+    failure.value = error
+    if (isStepped.value) {
+      const targetStep = stepForServerError(error)
+      if (targetStep) emit('error-step', targetStep)
+    }
+  }
 }
+
+function onFormSubmit() {
+  if (!hydrated.value || pending.value) return
+  if (isStepped.value && props.activeStep !== 'lines') {
+    emit('next')
+    return
+  }
+  return submit()
+}
+
+defineExpose({ validateStep, submit, isPending: pending })
 </script>
 
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
-  <UForm :state="draft" class="liwan-form" method="post" :loading-auto="false" novalidate data-testid="finance-record-reconcile-model-form" @submit="submit">
-    <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('financeRecords.saveError')" :description="failureText" />
-    <div class="liwan-auto-grid">
+  <UForm :state="draft" class="liwan-form" method="post" :loading-auto="false" novalidate data-testid="finance-record-reconcile-model-form" @submit="onFormSubmit">
+    <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('financeRecords.saveError')" :description="failureText" data-testid="finance-record-reconcile-model-error" />
+    <div v-show="!isStepped || props.activeStep === 'conditions'" class="liwan-form" data-testid="finance-record-reconcile-model-step-conditions">
+      <div class="liwan-auto-grid">
       <UFormField :label="t('financeRecords.reconcileModels.form.name')" name="finance-record-reconcile-model-name" :error="fieldError('finance-record-reconcile-model-name')" required class="liwan-span-full">
         <UInput id="finance-record-reconcile-model-name" v-model="draft.name" class="w-full" maxlength="255" :disabled="!hydrated" required />
       </UFormField>
@@ -154,9 +234,11 @@ async function submit() {
         <UFormField v-if="draft.labelMode !== 'any'" :label="t('financeRecords.reconcileModels.form.labelParam')" name="finance-record-reconcile-model-label-param" :error="fieldError('finance-record-reconcile-model-label-param')" required>
           <UInput id="finance-record-reconcile-model-label-param" v-model="draft.labelParam" class="w-full" maxlength="255" :dir="draft.labelMode === 'match_regex' ? 'ltr' : undefined" :disabled="!hydrated" />
         </UFormField>
-    </SharedFormSection>
+      </SharedFormSection>
+    </div>
 
-    <SharedFormSection :title="t('financeRecords.reconcileModels.form.linesTitle')" :description="t('financeRecords.reconcileModels.form.linesHint')">
+    <div v-show="!isStepped || props.activeStep === 'lines'" class="liwan-form" data-testid="finance-record-reconcile-model-step-lines">
+      <SharedFormSection :title="t('financeRecords.reconcileModels.form.linesTitle')" :description="t('financeRecords.reconcileModels.form.linesHint')">
       <div class="liwan-span-full grid gap-6">
         <fieldset v-for="(line, index) in draft.lines" :key="line.key" class="grid gap-4 border-t border-default pt-4 first:border-t-0 first:pt-0" :data-testid="`finance-record-reconcile-model-line-${index}`">
           <legend class="mb-3 flex w-full items-center justify-between gap-2 text-sm font-semibold text-highlighted">
@@ -204,9 +286,69 @@ async function submit() {
           <UButton type="button" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" :disabled="!hydrated || pending || draft.lines.length >= RULE_MAX_LINES" :label="t('financeRecords.reconcileModels.form.addLine')" data-testid="finance-record-reconcile-model-add-line" @click="addLine" />
         </div>
       </div>
-    </SharedFormSection>
+      </SharedFormSection>
+    </div>
 
-    <SharedFormActions>
+    <SharedFormActions v-if="isStepped">
+      <div class="flex flex-wrap items-center gap-2">
+        <UButton
+          v-if="props.activeStep === 'conditions'"
+          type="button"
+          color="neutral"
+          variant="outline"
+          :disabled="pending"
+          :label="t('app.cancel')"
+          data-testid="finance-record-reconcile-model-cancel"
+          @click="emit('cancel')"
+        />
+        <template v-else>
+          <UButton
+            type="button"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-arrow-left"
+            :ui="{ leadingIcon: 'rtl:rotate-180' }"
+            :disabled="pending"
+            :label="t('states.previous')"
+            data-testid="finance-record-reconcile-model-prev"
+            @click="emit('prev')"
+          />
+          <UButton
+            type="button"
+            color="neutral"
+            variant="ghost"
+            :disabled="pending"
+            :label="t('app.cancel')"
+            data-testid="finance-record-reconcile-model-cancel"
+            @click="emit('cancel')"
+          />
+        </template>
+      </div>
+      <p v-if="activeProblem" class="text-sm text-muted" role="status" data-testid="finance-record-reconcile-model-problem">{{ t(`financeRecords.reconcileModels.form.problems.${activeProblem}`) }}</p>
+      <div class="ms-auto flex items-center gap-2">
+        <UButton
+          v-if="props.activeStep !== 'lines'"
+          type="submit"
+          color="primary"
+          trailing-icon="i-lucide-arrow-right"
+          :ui="{ trailingIcon: 'rtl:rotate-180' }"
+          :disabled="!hydrated || pending"
+          :label="t('states.next')"
+          data-testid="finance-record-reconcile-model-next"
+        />
+        <UButton
+          v-else
+          type="submit"
+          color="primary"
+          icon="i-lucide-check"
+          :disabled="!hydrated || pending || !!problem"
+          :loading="pending"
+          :label="t(props.rule ? 'app.saveChanges' : 'app.create')"
+          data-testid="finance-record-reconcile-model-save"
+        />
+      </div>
+    </SharedFormActions>
+    <SharedFormActions v-else>
       <p v-if="problem" class="text-sm text-muted" role="status" data-testid="finance-record-reconcile-model-problem">{{ t(`financeRecords.reconcileModels.form.problems.${problem}`) }}</p>
       <div class="ms-auto flex items-center gap-2">
         <UButton type="button" color="neutral" variant="outline" :disabled="pending" :label="t('app.cancel')" @click="emit('cancel')" />

@@ -14535,6 +14535,9 @@
               "can_quote": {
                 "type": "boolean"
               },
+              "company_name": {
+                "type": "string"
+              },
               "contact_name": {
                 "type": "string"
               },
@@ -14887,6 +14890,27 @@
                 ],
                 "type": "string"
               },
+              "tags": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "user": {
                 "anyOf": [
                   {
@@ -14914,11 +14938,24 @@
               },
               "win_by_order": {
                 "type": "boolean"
+              },
+              "won_at": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "id",
               "contact_name",
+              "company_name",
+              "tags",
               "phone",
               "email",
               "notes",
@@ -14943,6 +14980,7 @@
               "needs_manager",
               "active",
               "created_at",
+              "won_at",
               "properties",
               "references"
             ],
@@ -17234,6 +17272,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "customer_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "due": {
             "type": "boolean"
           },
@@ -17274,6 +17317,134 @@
         },
         "type": "object"
       },
+      "CrmOpportunityHistorySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "author": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "changes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "new_id": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "old": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "old_id": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "label",
+                      "old",
+                      "new",
+                      "old_id",
+                      "new_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "author",
+                "at",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "CrmOpportunityListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -17292,6 +17463,9 @@
                 },
                 "can_quote": {
                   "type": "boolean"
+                },
+                "company_name": {
+                  "type": "string"
                 },
                 "contact_name": {
                   "type": "string"
@@ -17645,6 +17819,27 @@
                   ],
                   "type": "string"
                 },
+                "tags": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "user": {
                   "anyOf": [
                     {
@@ -17672,11 +17867,24 @@
                 },
                 "win_by_order": {
                   "type": "boolean"
+                },
+                "won_at": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "contact_name",
+                "company_name",
+                "tags",
                 "phone",
                 "email",
                 "notes",
@@ -17701,6 +17909,7 @@
                 "needs_manager",
                 "active",
                 "created_at",
+                "won_at",
                 "properties",
                 "references"
               ],
@@ -17943,6 +18152,9 @@
           },
           "can_quote": {
             "type": "boolean"
+          },
+          "company_name": {
+            "type": "string"
           },
           "contact_name": {
             "type": "string"
@@ -18296,6 +18508,27 @@
             ],
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "user": {
             "anyOf": [
               {
@@ -18323,11 +18556,24 @@
           },
           "win_by_order": {
             "type": "boolean"
+          },
+          "won_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "contact_name",
+          "company_name",
+          "tags",
           "phone",
           "email",
           "notes",
@@ -18352,6 +18598,7 @@
           "needs_manager",
           "active",
           "created_at",
+          "won_at",
           "properties",
           "references"
         ],
@@ -22096,6 +22343,18 @@
             "minLength": 1,
             "type": "string"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "parent_id": {
             "anyOf": [
               {
@@ -22743,6 +23002,11 @@
                     }
                   ]
                 },
+                "created_at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
                 "email": {
                   "type": [
                     "string",
@@ -22778,6 +23042,37 @@
                 "name": {
                   "minLength": 1,
                   "type": "string"
+                },
+                "owner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "user_id": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "user_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "parent": {
                   "anyOf": [
@@ -22910,7 +23205,9 @@
                 "email",
                 "is_company",
                 "parent",
+                "owner",
                 "active",
+                "created_at",
                 "company",
                 "external_ref",
                 "legal_name",
@@ -22935,6 +23232,20 @@
           "total"
         ],
         "type": "object"
+      },
+      "CustomerOwnerFilterSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          {
+            "const": "none",
+            "type": "string"
+          }
+        ]
       },
       "CustomerPartyKindsSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -23098,6 +23409,18 @@
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "parent_id": {
             "anyOf": [
@@ -23439,6 +23762,11 @@
               }
             ]
           },
+          "created_at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
           "email": {
             "type": [
               "string",
@@ -23474,6 +23802,37 @@
           "name": {
             "minLength": 1,
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "user_id"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "parent": {
             "anyOf": [
@@ -23606,7 +23965,9 @@
           "email",
           "is_company",
           "parent",
+          "owner",
           "active",
+          "created_at",
           "company",
           "external_ref",
           "legal_name",
@@ -25882,6 +26243,15 @@
                             }
                           ]
                         },
+                        "options": {
+                          "items": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
                         "product_code": {
                           "minLength": 1,
                           "type": "string"
@@ -26216,6 +26586,15 @@
                             }
                           ]
                         },
+                        "options": {
+                          "items": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
                         "product_code": {
                           "minLength": 1,
                           "type": "string"
@@ -26549,6 +26928,15 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "options": {
+                          "items": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
                         },
                         "product_code": {
                           "minLength": 1,
@@ -62958,6 +63346,758 @@
         ],
         "type": "string"
       },
+      "HealthcarePractitionerConflictDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "practitioner": {
+            "additionalProperties": false,
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "active"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "practitioner"
+        ],
+        "type": "object"
+      },
+      "HealthcarePractitionerCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "grade_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "physician",
+              "dentist",
+              "psychologist",
+              "social_worker",
+              "nurse",
+              "therapist",
+              "pharmacist",
+              "technician"
+            ],
+            "type": "string"
+          },
+          "license_expires_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "license_number": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specialty_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supervisor_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "HealthcarePractitionerGradeCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "HealthcarePractitionerGradeListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "sequence",
+                "active"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "HealthcarePractitionerGradePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "HealthcarePractitionerGradeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sequence",
+          "active"
+        ],
+        "type": "object"
+      },
+      "HealthcarePractitionerKindSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "physician",
+          "dentist",
+          "psychologist",
+          "social_worker",
+          "nurse",
+          "therapist",
+          "pharmacist",
+          "technician"
+        ],
+        "type": "string"
+      },
+      "HealthcarePractitionerListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "grade": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "active"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "physician",
+                    "dentist",
+                    "psychologist",
+                    "social_worker",
+                    "nurse",
+                    "therapist",
+                    "pharmacist",
+                    "technician"
+                  ],
+                  "type": "string"
+                },
+                "license_expired": {
+                  "type": "boolean"
+                },
+                "license_expires_on": {
+                  "anyOf": [
+                    {
+                      "format": "date",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "license_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "specialty": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "active"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "supervisor": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "active"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "user": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "user_id": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "user_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "user",
+                "kind",
+                "specialty",
+                "grade",
+                "supervisor",
+                "license_number",
+                "license_expires_on",
+                "license_expired",
+                "active"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "HealthcarePractitionerPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "grade_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "physician",
+              "dentist",
+              "psychologist",
+              "social_worker",
+              "nurse",
+              "therapist",
+              "pharmacist",
+              "technician"
+            ],
+            "type": "string"
+          },
+          "license_expires_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "license_number": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specialty_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supervisor_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "HealthcarePractitionerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "active"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "physician",
+              "dentist",
+              "psychologist",
+              "social_worker",
+              "nurse",
+              "therapist",
+              "pharmacist",
+              "technician"
+            ],
+            "type": "string"
+          },
+          "license_expired": {
+            "type": "boolean"
+          },
+          "license_expires_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "license_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "specialty": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "active"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supervisor": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "active"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "user_id"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "user",
+          "kind",
+          "specialty",
+          "grade",
+          "supervisor",
+          "license_number",
+          "license_expires_on",
+          "license_expired",
+          "active"
+        ],
+        "type": "object"
+      },
       "HealthcareRecordVisibilitySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -63682,6 +64822,119 @@
           "expired_license_policy",
           "prescription_valid_days",
           "clinical_retention_years"
+        ],
+        "type": "object"
+      },
+      "HealthcareSpecialtyCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "HealthcareSpecialtyListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "sequence",
+                "active"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "HealthcareSpecialtyPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "HealthcareSpecialtySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sequence",
+          "active"
         ],
         "type": "object"
       },
@@ -70347,29 +71600,11 @@
           "description": {
             "type": "string"
           },
-          "employee_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
-          "plan_id": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "set_contract_end": {
             "type": "boolean"
           }
         },
         "required": [
-          "employee_id",
           "departure_date",
           "departure_reason_id"
         ],
@@ -70909,6 +72144,84 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "HrEmployeeDepartureSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "departure_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "employee": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "employee",
+          "active",
+          "departure_date",
+          "reason",
+          "description"
         ],
         "type": "object"
       },
@@ -84703,6 +86016,9 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "is_default": {
+                  "type": "boolean"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -84720,7 +86036,8 @@
                 "two_weeks",
                 "hours_per_week",
                 "active",
-                "attendances"
+                "attendances",
+                "is_default"
               ],
               "type": "object"
             },
@@ -84891,6 +86208,9 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "is_default": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -84908,7 +86228,8 @@
           "two_weeks",
           "hours_per_week",
           "active",
-          "attendances"
+          "attendances",
+          "is_default"
         ],
         "type": "object"
       },
@@ -84922,11 +86243,6 @@
               "user"
             ],
             "type": "string"
-          },
-          "default_schedule_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
           },
           "revision": {
             "maximum": 9007199254740991,
@@ -84955,32 +86271,6 @@
             ],
             "type": "string"
           },
-          "default_schedule": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "effective_timezone": {
             "minLength": 1,
             "type": "string"
@@ -85001,7 +86291,6 @@
           "company_timezone",
           "effective_timezone",
           "today",
-          "default_schedule",
           "revision"
         ],
         "type": "object"
@@ -86058,6 +87347,346 @@
         "required": [
           "revision",
           "reason"
+        ],
+        "type": "object"
+      },
+      "HrWorkCalendarSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "attendances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "day_period": {
+                  "enum": [
+                    "morning",
+                    "lunch",
+                    "afternoon",
+                    "full_day"
+                  ],
+                  "type": "string"
+                },
+                "dayofweek": {
+                  "enum": [
+                    "0",
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6"
+                  ],
+                  "type": "string"
+                },
+                "hour_from": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "hour_to": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "week_type": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "0",
+                        "1"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "dayofweek",
+                "day_period",
+                "hour_from",
+                "hour_to",
+                "week_type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hours_per_week": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "two_weeks": {
+            "type": "boolean"
+          },
+          "tz": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "tz",
+          "two_weeks",
+          "hours_per_week",
+          "active",
+          "attendances"
+        ],
+        "type": "object"
+      },
+      "HrWorkScheduleDefaultSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "default_schedule_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default_schedule_id"
+        ],
+        "type": "object"
+      },
+      "HrWorkSchedulePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "attendances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "day_period": {
+                  "enum": [
+                    "morning",
+                    "lunch",
+                    "afternoon",
+                    "full_day"
+                  ],
+                  "type": "string"
+                },
+                "dayofweek": {
+                  "enum": [
+                    "0",
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6"
+                  ],
+                  "type": "string"
+                },
+                "hour_from": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "hour_to": {
+                  "maximum": 24,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "week_type": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "0",
+                        "1"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "dayofweek",
+                "day_period",
+                "hour_from",
+                "hour_to",
+                "week_type"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "default_schedule_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "tz": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_schedule_id"
+        ],
+        "type": "object"
+      },
+      "HrWorkScheduleSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "default_schedule": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "attendances": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "day_period": {
+                          "enum": [
+                            "morning",
+                            "lunch",
+                            "afternoon",
+                            "full_day"
+                          ],
+                          "type": "string"
+                        },
+                        "dayofweek": {
+                          "enum": [
+                            "0",
+                            "1",
+                            "2",
+                            "3",
+                            "4",
+                            "5",
+                            "6"
+                          ],
+                          "type": "string"
+                        },
+                        "hour_from": {
+                          "maximum": 24,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "hour_to": {
+                          "maximum": 24,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "week_type": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "0",
+                                "1"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "dayofweek",
+                        "day_period",
+                        "hour_from",
+                        "hour_to",
+                        "week_type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "hours_per_week": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "two_weeks": {
+                    "type": "boolean"
+                  },
+                  "tz": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "tz",
+                  "two_weeks",
+                  "hours_per_week",
+                  "active",
+                  "attendances"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "other_schedule_employee_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default_schedule",
+          "choices",
+          "other_schedule_employee_count"
         ],
         "type": "object"
       },
@@ -165212,6 +166841,22 @@
                     }
                   ]
                 },
+                "options": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "product_id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -165649,6 +167294,15 @@
                     }
                   ]
                 },
+                "options": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
                 "product_code": {
                   "minLength": 1,
                   "type": "string"
@@ -165744,6 +167398,16 @@
         ],
         "type": "object"
       },
+      "SubscriptionLineOptionsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 50,
+        "type": "array"
+      },
       "SubscriptionLineSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -165764,6 +167428,15 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "options": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
           },
           "product_code": {
             "type": [
@@ -165819,6 +167492,22 @@
                 "format": "date",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
               },
               {
                 "type": "null"
@@ -166683,6 +168372,15 @@
                           }
                         ]
                       },
+                      "options": {
+                        "items": {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "maxItems": 50,
+                        "type": "array"
+                      },
                       "product_code": {
                         "minLength": 1,
                         "type": "string"
@@ -167129,6 +168827,15 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "options": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
                 "product_code": {
                   "type": [
                     "string",
@@ -167408,6 +169115,22 @@
                       "format": "date",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                       "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "options": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
                     },
                     {
                       "type": "null"
@@ -167811,6 +169534,15 @@
                       "type": "null"
                     }
                   ]
+                },
+                "options": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
                 },
                 "product_code": {
                   "minLength": 1,
@@ -179470,6 +181202,304 @@
         ],
         "type": "object"
       },
+      "TrackedChangeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "new": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "new_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "old": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "old_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "field",
+          "label",
+          "old",
+          "new",
+          "old_id",
+          "new_id"
+        ],
+        "type": "object"
+      },
+      "TrackingHistoryItemSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "new": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "new_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "old": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "old_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "label",
+                "old",
+                "new",
+                "old_id",
+                "new_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "at",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "TrackingHistoryPageSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "author": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "changes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "new_id": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "old": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "old_id": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "label",
+                      "old",
+                      "new",
+                      "old_id",
+                      "new_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "author",
+                "at",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "UnknownNotificationSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": {},
@@ -187832,6 +189862,59 @@
         }
       }
     },
+    "/api/v1/crm/opportunities/{lead_id}/history": {
+      "get": {
+        "operationId": "liwan_crm.CrmOpportunitiesController.get_opportunity_history.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The stage and agent changes of the opportunity, newest first.",
+        "tags": [
+          "liwan_crm"
+        ],
+        "x-liwan": {
+          "addon": "liwan_crm",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "crm",
+          "controller": "CrmOpportunitiesController",
+          "feature_keys": [
+            "crm.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_opportunity_history",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/crm/opportunities/{lead_id}/lost": {
       "post": {
         "operationId": "liwan_crm.CrmSaleController.mark_lost.post",
@@ -189720,6 +191803,59 @@
           "feature_operation": "write",
           "handler": "archive_customer",
           "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/customers/{customer_id}/history": {
+      "get": {
+        "operationId": "liwan_customers.CustomersController.list_history.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The changes of who is responsible for the customer, newest first.",
+        "tags": [
+          "liwan_customers"
+        ],
+        "x-liwan": {
+          "addon": "liwan_customers",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CustomersController",
+          "feature_keys": [
+            "registry:liwan.customers.service"
+          ],
+          "feature_operation": "read",
+          "handler": "list_history",
+          "readonly": true,
           "route_type": "json2"
         }
       }
@@ -203885,6 +206021,531 @@
         }
       }
     },
+    "/api/v1/healthcare/practitioner-grades": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.list_grades.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_grades",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_grades",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.create_grade.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioner-grades/{grade_id}": {
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.patch_grade.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grade_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioner-grades/{grade_id}/archive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.archive_grade.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grade_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioner-grades/{grade_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.unarchive_grade.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grade_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_grade",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_grade",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioners": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcarePractitionersController.list_practitioners.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_practitioners",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionersController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_practitioners",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionersController.create_practitioner.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_practitioner",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionersController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_practitioner",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioners/{practitioner_id}": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcarePractitionersController.get_practitioner.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "practitioner_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_practitioner",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionersController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_practitioner",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcarePractitionersController.patch_practitioner.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "practitioner_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_practitioner",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionersController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_practitioner",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioners/{practitioner_id}/archive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionersController.archive_practitioner.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "practitioner_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_practitioner",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionersController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_practitioner",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/practitioners/{practitioner_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionersController.unarchive_practitioner.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "practitioner_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_practitioner",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionersController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_practitioner",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/healthcare/records/branch-strictness": {
       "get": {
         "operationId": "liwan_healthcare.HealthcareBranchStrictnessController.get_records_strictness.get",
@@ -204036,6 +206697,243 @@
           ],
           "feature_operation": "write",
           "handler": "patch_settings",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties": {
+      "get": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.list_specialties.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_specialties",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_specialties",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.create_specialty.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_specialty",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties/{specialty_id}": {
+      "patch": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.patch_specialty.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "specialty_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_specialty",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties/{specialty_id}/archive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.archive_specialty.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "specialty_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_specialty",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/healthcare/specialties/{specialty_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_healthcare.HealthcarePractitionerListsController.unarchive_specialty.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "specialty_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_specialty",
+        "tags": [
+          "liwan_healthcare"
+        ],
+        "x-liwan": {
+          "addon": "liwan_healthcare",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "healthcare",
+          "controller": "HealthcarePractitionerListsController",
+          "feature_keys": [
+            "healthcare.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_specialty",
           "readonly": false,
           "route_type": "json2"
         }
@@ -206706,6 +209604,46 @@
         }
       }
     },
+    "/api/v1/hr/departure-reasons": {
+      "get": {
+        "operationId": "liwan_hr.HrDepartureController.list_departure_reasons.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_departure_reasons",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_departure_reasons",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/hr/employees": {
       "get": {
         "operationId": "liwan_hr.HrEmployeeController.list_employees.get",
@@ -206936,6 +209874,161 @@
           ],
           "feature_operation": "write",
           "handler": "archive_employee",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/hr/employees/{employee_id}/departure": {
+      "get": {
+        "operationId": "liwan_hr.HrDepartureController.get_departure.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_departure",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_departure",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_hr.HrDepartureController.patch_departure.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_departure",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_departure",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_hr.HrDepartureController.register_departure.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "register_departure",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrDepartureController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "register_departure",
           "readonly": false,
           "route_type": "json2"
         }
@@ -210904,45 +213997,6 @@
           "readonly": true,
           "route_type": "json2"
         }
-      },
-      "post": {
-        "operationId": "liwan_hr.HrLifecycleDepartureController.register_departure.post",
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "register_departure",
-        "tags": [
-          "liwan_hr"
-        ],
-        "x-liwan": {
-          "addon": "liwan_hr",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "hr",
-          "controller": "HrLifecycleDepartureController",
-          "feature_keys": [
-            "hr.enabled",
-            "hr.offboarding"
-          ],
-          "feature_operation": "write",
-          "handler": "register_departure",
-          "readonly": false,
-          "route_type": "json2"
-        }
       }
     },
     "/api/v1/hr/offboarding/departures/{employee_id}": {
@@ -210995,58 +214049,6 @@
           "feature_operation": "read",
           "handler": "get_departure",
           "readonly": true,
-          "route_type": "json2"
-        }
-      },
-      "patch": {
-        "operationId": "liwan_hr.HrLifecycleDepartureController.patch_departure.patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "employee_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "patch_departure",
-        "tags": [
-          "liwan_hr"
-        ],
-        "x-liwan": {
-          "addon": "liwan_hr",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "hr",
-          "controller": "HrLifecycleDepartureController",
-          "feature_keys": [
-            "hr.enabled",
-            "hr.offboarding"
-          ],
-          "feature_operation": "write",
-          "handler": "patch_departure",
-          "readonly": false,
           "route_type": "json2"
         }
       }
@@ -211233,47 +214235,6 @@
           "feature_operation": "write",
           "handler": "patch_offboarding_plan",
           "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/hr/offboarding/reasons": {
-      "get": {
-        "operationId": "liwan_hr.HrLifecycleDepartureController.list_departure_reasons.get",
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "list_departure_reasons",
-        "tags": [
-          "liwan_hr"
-        ],
-        "x-liwan": {
-          "addon": "liwan_hr",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "hr",
-          "controller": "HrLifecycleDepartureController",
-          "feature_keys": [
-            "hr.enabled",
-            "hr.offboarding"
-          ],
-          "feature_operation": "read",
-          "handler": "list_departure_reasons",
-          "readonly": true,
           "route_type": "json2"
         }
       }
@@ -216303,6 +219264,124 @@
           ],
           "feature_operation": "write",
           "handler": "withdraw_warning",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/hr/work-schedule": {
+      "get": {
+        "operationId": "liwan_hr.HrWorkScheduleController.get_work_schedule.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_work_schedule",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrWorkScheduleController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_work_schedule",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_hr.HrWorkScheduleController.patch_work_schedule.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_work_schedule",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrWorkScheduleController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_work_schedule",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/hr/work-schedule/default": {
+      "put": {
+        "operationId": "liwan_hr.HrWorkScheduleController.put_default_work_schedule.put",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "put_default_work_schedule",
+        "tags": [
+          "liwan_hr"
+        ],
+        "x-liwan": {
+          "addon": "liwan_hr",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "hr",
+          "controller": "HrWorkScheduleController",
+          "feature_keys": [
+            "hr.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "put_default_work_schedule",
           "readonly": false,
           "route_type": "json2"
         }
@@ -232206,7 +235285,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The pay-page path of a customer invoice the caller can read.",
+        "summary": "The pay-page path of a customer invoice the caller may name in a link.",
         "tags": [
           "liwan_payments"
         ],

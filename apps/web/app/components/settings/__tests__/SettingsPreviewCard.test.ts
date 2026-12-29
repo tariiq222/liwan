@@ -156,7 +156,10 @@ describe('team settings overview page', () => {
           }),
         },
         modules: {
-          '@/components/access/branches/BranchStrictCard.vue': { __esModule: true, default: passthrough },
+          '@/components/access/branches/BranchStrictCard.vue': { __esModule: true, default: Vue.defineComponent({
+            props: ['scope', 'path', 'canRead', 'canEdit'],
+            setup: props => () => Vue.h('div', { 'data-switch': `${props.scope} ${props.path} read=${props.canRead} edit=${props.canEdit}` }),
+          }) },
           '@/components/settings/SettingsPreviewCard.vue': { __esModule: true, default: PreviewCard },
           '@/components/settings/SettingsPreviewList.vue': { __esModule: true, default: passthrough },
           '@/components/access/SelfGrantPolicyCard.vue': { __esModule: true, default: passthrough },
@@ -201,6 +204,15 @@ describe('team settings overview page', () => {
     const html = await renderTeam({ usersData: { items: [], total: 0 }, rolesData: { items: [], total: 0 } })
     expect(html).toMatch(/placeholder="access\.users\.filters\.searchNameLogin"[\s\S]*data-testid="team-users-search"/)
     expect(html).toMatch(/placeholder="access\.roles\.filters\.search"[\s\S]*data-testid="team-roles-search"/)
+  })
+
+  it('gives both healthcare branch switches to the healthcare settings manager only', async () => {
+    const manager = await renderTeam({ capabilities: ['healthcare.settings.manage'] })
+    expect(manager).toContain('data-switch="healthcare /api/v1/healthcare/branch-strictness read=true edit=true"')
+    expect(manager).toContain('data-switch="healthcare_records /api/v1/healthcare/records/branch-strictness read=true edit=true"')
+    const other = await renderTeam({ capabilities: ['access.users.read', 'hr.employees.manage'] })
+    expect(other).toContain('data-switch="healthcare /api/v1/healthcare/branch-strictness read=false edit=false"')
+    expect(other).toContain('data-switch="healthcare_records /api/v1/healthcare/records/branch-strictness read=false edit=false"')
   })
 
   it('hides create actions when the viewer lacks grant/manage capabilities', async () => {

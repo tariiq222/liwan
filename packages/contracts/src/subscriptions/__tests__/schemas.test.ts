@@ -11,9 +11,11 @@ import {
   SubscriptionChargeSchema,
   SubscriptionCreateSchema,
   SubscriptionEditSchema,
+  SUBSCRIPTION_LIMITS,
   WorkspaceSlugSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
+  SubscriptionLineWriteSchema,
   SubscriptionListQuerySchema,
   SubscriptionLogRowSchema,
   SubscriptionReasonBodySchema,
@@ -253,5 +255,39 @@ describe('the session record', () => {
       expect(SubscriptionListQuerySchema.safeParse({ customer_id: bad }).success, `customer_id ${bad}`).toBe(false)
       expect(SubscriptionListQuerySchema.safeParse({ seller_id: bad }).success, `seller_id ${bad}`).toBe(false)
     }
+  })
+})
+
+describe('the modules of a line', () => {
+  const snapshot = fixture('subscription.created')
+  const served = { id: 1, product_id: 2, product_code: 'APP-HR', product_name: 'HR', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
+  const write = { product_id: 2, quantity: 5 }
+  const shapes = {
+    snapshot: (line: object) => SubscriptionSnapshotSchema.safeParse({ ...snapshot, lines: [{ ...snapshot.lines[0], ...line }] }).success,
+    served: (line: object) => SubscriptionLineSchema.safeParse({ ...served, ...line }).success,
+    write: (line: object) => SubscriptionLineWriteSchema.safeParse({ ...write, ...line }).success,
+  }
+  const keys = (count: number) => Array.from({ length: count }, (_, index) => `hr.module_${index}`)
+
+  it.each(Object.entries(shapes))('the %s line takes a list of feature keys and refuses a bad one', (_name, accepts) => {
+    for (const options of [['hr.payroll', 'hr.attendance'], [], keys(SUBSCRIPTION_LIMITS.options), ['x'.repeat(SUBSCRIPTION_LIMITS.optionKey)]]) {
+      expect(accepts({ options }), JSON.stringify(options)).toBe(true)
+    }
+    for (const options of [
+      [''], [' hr.payroll'], ['hr.payroll '], ['x'.repeat(SUBSCRIPTION_LIMITS.optionKey + 1)], ['hr.payroll', 'hr.payroll'],
+      keys(SUBSCRIPTION_LIMITS.options + 1), 'hr.payroll', {}, [1],
+    ]) expect(accepts({ options }), JSON.stringify(options)).toBe(false)
+  })
+
+  it('is left out of a snapshot or served line without a choice, and never null there', () => {
+    expect(SubscriptionSnapshotSchema.parse(snapshot)).toEqual(snapshot)
+    expect(snapshot.lines[0]).not.toHaveProperty('options')
+    expect(SubscriptionLineSchema.parse(served)).toEqual(served)
+    expect(shapes.snapshot({ options: null })).toBe(false)
+    expect(shapes.served({ options: null })).toBe(false)
+  })
+
+  it('may be left out of a write, and null there is no choice', () => {
+    for (const line of [write, { ...write, options: null }, { ...write, options: [] }]) expect(SubscriptionLineWriteSchema.parse(line)).toEqual(line)
   })
 })

@@ -154,6 +154,15 @@ Unmerged branches and local lanes are not tracked here; check live state with
   account when an employee is archived (the foundation account routes `/api/v1/admin/users` know no HR);
   the employee and department documents context of `/api/v1/document-contexts` over
   `liwan_document_service`; and leave approval on the central workflow of `liwan_approval_service`.
+  Base HR owns recording and correcting the employee's departure at
+  `/api/v1/hr/employees/<id>/departure` and the reason list at `/api/v1/hr/departure-reasons`.
+  The employee record hosts the final settlement for authorized payroll users. Offboarding
+  owns exit plans, their tasks and clearance. Neither recording the departure nor settling
+  it requires an offboarding plan.
+  Base HR also owns the company's default work week at `/api/v1/hr/work-schedule`.
+  Editing the current calendar changes that calendar for employees already using it.
+  Changing the default for new employees via `/api/v1/hr/work-schedule/default` preserves
+  existing assignments. The optional shifts module manages additional calendars and rosters.
   Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
@@ -206,13 +215,18 @@ Unmerged branches and local lanes are not tracked here; check live state with
   officer, application manager), the only built-in holders of those capabilities. It owns two branch-strict scopes, for
   the application (off by default) and for clinical records (on by default). Its AI agent has no tool and declares every
   capability of the application
-  sensitive, so no tool or knowledge source can be registered behind one, and its tenant export hook keeps every
-  `liwan.healthcare.*` model out of the general export except the two settings models, which are exported as settings
-  datasets. It depends on the shared services `liwan_customers` and `liwan_directory`. Its settings are
+  sensitive, so no tool or knowledge source can be registered behind one. It depends on the shared services
+  `liwan_customers` and `liwan_directory`, and `healthcare.enabled` opens the people directory. Its settings are
   `liwan.healthcare.settings`, one row per company, and `liwan.healthcare.tenant.settings`,
-  the tenant's one record of `patient_sharing`. Its routes read and change the settings (`GET/PATCH /api/v1/healthcare/settings`)
-  and the two branch-strict switches (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`);
-  it has no clinical model yet, and `/healthcare` in `apps/web` is an empty page.
+  the tenant's one record of `patient_sharing`. Its administrative lists are `liwan.healthcare.specialty` (per company),
+  `liwan.healthcare.practitioner.grade` (tenant-wide) and `liwan.healthcare.practitioner` (per company); its tenant export
+  hook exports them as datasets beside the two settings models and keeps every other `liwan.healthcare.*` model out of the
+  general export. Its routes read and change the settings (`GET/PATCH /api/v1/healthcare/settings`)
+  and the two branch-strict switches (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`),
+  and serve `/api/v1/healthcare/specialties`, `/api/v1/healthcare/practitioner-grades` and
+  `/api/v1/healthcare/practitioners`: any healthcare capability reads them and `healthcare.settings.manage` writes them,
+  the grades only from the root company. It has no clinical model yet (a practitioner is not patient data), and
+  `/healthcare` in `apps/web` is an empty page.
 - `odoo-addons/liwan_queue` (application, rank 4) owns walk-in queues: `queue.enabled` with the sub-features
   `queue.kiosk`, `queue.display` and `queue.mobile`, the five `queue.*` capabilities with their groups and dependencies,
   and the built-in roles `queue_agent` and `queue_manager`. It depends on the foundation `liwan_api` and the shared
@@ -470,7 +484,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
   - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the eleven
     `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
-    tests run on a database of their own (`deploy/ci/odoo.sh`).
+    tests run on a database of their own (`deploy/ci/odoo.sh`). It depends on `liwan_subscriptions` and overrides
+    `liwan.subscription._liwan_check_line_options`, the hook on the modules of a subscription line.
 - `deploy` holds per-customer Docker, Caddy, provisioning, and branding
   templates.
 

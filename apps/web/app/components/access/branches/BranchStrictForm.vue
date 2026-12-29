@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { BranchStrictness } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
-import { useUpdateBranchStrictness } from '@/composables/useBranchStrictness'
+import { useUpdateBranchStrictness, type BranchStrictScope } from '@/composables/useBranchStrictness'
 import { accessSaveError } from '@/utils/accessErrors'
 
 // The draft of one strictness switch. The parent keys it by the signed-in user and company, so an unsaved edit never
 // outlives the identity it was made for.
-const props = defineProps<{ scope: 'hr' | 'payroll' | 'finance'; path: string; strictness: BranchStrictness; canEdit: boolean; reload: () => Promise<BranchStrictness> }>()
+const props = defineProps<{ scope: BranchStrictScope; path: string; strictness: BranchStrictness; canEdit: boolean; reload: () => Promise<BranchStrictness> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const update = useUpdateBranchStrictness(props.path)

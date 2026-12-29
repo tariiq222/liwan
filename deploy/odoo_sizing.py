@@ -78,6 +78,15 @@ PGBOUNCER_TRANSACTION_POOL_MODE = 'transaction'
 # The smallest PostgreSQL plan worth running: one backend per cron and worker
 # process plus the reserve, so a probe never asks for a pool nobody can hold.
 MIN_PG_BACKENDS = 20
+# The smallest reserve pool pgbouncer is given beside a per-database pool that leaves room for it under the ceiling.
+PGBOUNCER_MIN_RESERVE_POOL_SIZE = 2
+# The reserve pool is this fraction (one over it) of the per-database pool.
+PGBOUNCER_RESERVE_POOL_DIVISOR = 4
+# The connection of a tenant's pool left for a storage ledger writer while every other connection stays pinned.
+LEDGER_WRITER_PROGRESS_CONNECTIONS = 1
+# An Odoo cron thread pins two tenant connections for a whole job: `cron_cr`, which holds the job row lock, and `job_cr`
+# (`odoo/addons/base/models/ir_cron.py`).
+CRON_PINNED_CONNECTIONS = 2
 # Odoo's registry cache holds `limit_memory_soft / 15` registries per instance (`odoo/service/server.py:1556-1562`), so
 # one Odoo pool keeps at most that many tenant databases loaded without evicting one it must load again. This is the
 # per-pool ceiling and the single place the number exists: `deploy/release/pools.py` reads it for `LIWAN_TENANT_CAPACITY`
@@ -749,6 +758,17 @@ def compute_web_admission(workers: int) -> WebAdmission:
     )
 
 
+def pooled_processes(workers: int, max_cron_threads: int) -> int:
+    """The HTTP workers and cron threads: each opens its own pool of ``db_maxconn`` (the gevent process is apart)."""
+    return workers + max_cron_threads
+
+
+def pinned_connections(workers: int, max_cron_threads: int) -> int:
+    """The connections one tenant can have pinned at once: one per HTTP worker and ``CRON_PINNED_CONNECTIONS`` per cron
+    thread."""
+    return workers + CRON_PINNED_CONNECTIONS * max_cron_threads
+
+
 @dataclass(frozen=True)
 class Sizing:
     """A computed plan, with the invariants that were checked to accept it."""
@@ -766,6 +786,7 @@ class Sizing:
     pgbouncer_max_client_conn: int
     pgbouncer_max_db_connections: int
     pgbouncer_pool_size: int
+    pgbouncer_reserve_pool_size: int
     postgres_max_connections: int
     postgres_reserved_connections: int
     postgres_shared_buffers: str
@@ -806,7 +827,7 @@ class Sizing:
     @property
     def odoo_client_connections(self) -> int:
         """Every Odoo process opens its own pool: workers and cron threads at ``db_maxconn``, the gevent process at its own."""
-        return (self.workers + self.max_cron_threads) * self.db_maxconn + self.db_maxconn_gevent
+        return pooled_processes(self.workers, self.max_cron_threads) * self.db_maxconn + self.db_maxconn_gevent
 
     @property
     def odoo_burst_mib(self) -> int:
@@ -815,7 +836,7 @@ class Sizing:
 
     @property
     def odoo_processes(self) -> int:
-        return self.workers + self.max_cron_threads + ODOO_GEVENT_PROCESSES
+        return pooled_processes(self.workers, self.max_cron_threads) + ODOO_GEVENT_PROCESSES
 
     def odoo_fragment(self) -> str:
         """The ``[options]`` lines the production override passes to Odoo."""
@@ -852,7 +873,7 @@ class Sizing:
             'max_client_conn': self.pgbouncer_max_client_conn,
             'default_pool_size': self.pgbouncer_pool_size,
             'max_db_connections': self.pgbouncer_max_db_connections,
-            'reserve_pool_size': max(2, self.pgbouncer_pool_size // 4),
+            'reserve_pool_size': self.pgbouncer_reserve_pool_size,
         }
 
     def as_report(self) -> dict[str, object]:
@@ -1059,7 +1080,7 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     def pool_for(workers: int) -> tuple[int, int | None, int]:
         """The connections, the largest pgbouncer pool the database line affords (``None`` when not even the smallest
         does), and the pool the tenants ask for, for one worker count."""
-        connections = (workers + assumptions.max_cron_threads) * assumptions.db_maxconn_per_process \
+        connections = pooled_processes(workers, assumptions.max_cron_threads) * assumptions.db_maxconn_per_process \
             + assumptions.db_maxconn_gevent
         desired = max(MIN_PG_BACKENDS, _round_up(assumptions.tenants * assumptions.postgres_backends_per_tenant
                                                  + connections, 10))
@@ -1097,12 +1118,19 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     if pgbouncer_max_db_connections < desired_backends:
         caps.append('pool_memory_cap')
     postgres_max_connections = pgbouncer_max_db_connections + extra_sessions
-    pool_size = max(2, pgbouncer_max_db_connections // max(1, assumptions.tenants))
+    # Every worker and cron thread may have its connections on one tenant pinned at once; the pool keeps one more for a
+    # ledger writer. The guarantee is in the pool alone, never in the reserve.
+    pinned = pinned_connections(workers, assumptions.max_cron_threads)
+    pool_size = max(pgbouncer_max_db_connections // max(1, assumptions.tenants),
+                    pinned + LEDGER_WRITER_PROGRESS_CONNECTIONS)
+    # The reserve shrinks to what the ceiling has left beside the pool, never below zero.
+    reserve_pool_size = min(max(PGBOUNCER_MIN_RESERVE_POOL_SIZE, pool_size // PGBOUNCER_RESERVE_POOL_DIVISOR),
+                            max(0, pgbouncer_max_db_connections - pool_size))
     tenants_served = serves(pgbouncer_max_db_connections)
     if tenants_served < assumptions.tenants:
         caps.append('tenants_memory_cap')
 
-    odoo_processes = workers + assumptions.max_cron_threads + ODOO_GEVENT_PROCESSES
+    odoo_processes = pooled_processes(workers, assumptions.max_cron_threads) + ODOO_GEVENT_PROCESSES
     odoo_reservation_mib = odoo_processes * reservation_mib
     odoo_limit_mib = _round_up(odoo_processes * assumptions.worker_rss_hard_mib, 1024)
     postgres_mib = database_mib(pgbouncer_max_db_connections)
@@ -1145,6 +1173,13 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'detail': f'{pgbouncer_max_db_connections} + {session_connections} session + {ai_state_connections} AI '
                    f'+ {POSTGRES_RESERVED_CONNECTIONS} reserved + {POSTGRES_HEADROOM_CONNECTIONS} headroom '
                    f'= {postgres_max_connections}'},
+        {'name': 'ledger_writer_progress',
+         'holds': pool_size >= pinned + LEDGER_WRITER_PROGRESS_CONNECTIONS,
+         'detail': f'pool {pool_size} >= {workers} workers + {assumptions.max_cron_threads} cron threads x '
+                   f'{CRON_PINNED_CONNECTIONS} + {LEDGER_WRITER_PROGRESS_CONNECTIONS} ledger writer'},
+        {'name': 'tenant_pool_within_ceiling',
+         'holds': pool_size + reserve_pool_size <= pgbouncer_max_db_connections,
+         'detail': f'{pool_size} + {reserve_pool_size} reserve <= {pgbouncer_max_db_connections}'},
         {'name': 'memory_fits_box',
          'holds': overcommit_mib == 0 or (over_commit_allowed and overcommit_mib <= assumptions.swap_gib * 1024),
          'detail': f'{planned_mib} MiB reserved of {memory_total_mib} MiB, {free_mib} MiB free '
@@ -1199,6 +1234,7 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         pgbouncer_max_client_conn=pgbouncer_max_client_conn,
         pgbouncer_max_db_connections=pgbouncer_max_db_connections,
         pgbouncer_pool_size=pool_size,
+        pgbouncer_reserve_pool_size=reserve_pool_size,
         postgres_max_connections=postgres_max_connections,
         postgres_reserved_connections=POSTGRES_RESERVED_CONNECTIONS,
         postgres_shared_buffers=_mib_as_postgres_size(shared_buffers_mib),

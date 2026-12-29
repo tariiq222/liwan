@@ -8,20 +8,21 @@ test('creation uses its actual pixel width at the small font size', async ({ pag
   await enterFoundation(page, '/projects/new')
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
-  await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(576)
+  await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(864)
 })
 
 test('long simple creation keeps Create visible and submits its own form from the footer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await enterFoundation(page, '/projects/new')
-  const create = page.getByTestId('project-create-submit')
-  await expect(create).toBeEnabled()
   const name=`مشروع رحلة القالب ${Date.now()}`
   await page.getByTestId('project-create-name').fill(name)
+  await page.getByTestId('project-create-next').click()
+  const create = page.getByTestId('project-create-submit')
+  await expect(create).toBeEnabled()
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-objective-2').fill('هدف في نهاية النموذج الطويل')
-  await expect(page.locator('.liwan-create-panel-footer').getByTestId('project-create-submit')).toBeVisible()
+  await expect(page.locator('.liwan-action-modal-footer').getByTestId('project-create-submit')).toBeVisible()
   await expect.poll(async () => {
     const rect = await create.boundingBox()
     return rect ? rect.y + rect.height <= 844 : false
@@ -50,15 +51,15 @@ test.describe('touch controls', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
   test('creation actions have 44px touch targets after moving outside the shell', async ({ page }) => {
     await enterFoundation(page, '/projects/new')
-    const actions=[page.getByTestId('project-create-submit'),page.getByRole('button',{name:'إلغاء',exact:true})]
+    const actions=[page.getByTestId('project-create-next'),page.getByRole('button',{name:'إلغاء',exact:true})]
     for(const action of actions){
       await expect(action).toBeVisible()
-      const box=(await action.boundingBox())!
       const minimum=await action.evaluate(element=>({width:getComputedStyle(element).minWidth,height:getComputedStyle(element).minHeight}))
       expect(minimum).toEqual({width:'44px',height:'44px'})
-      // Tolerate only Chromium's fractional-pixel rounding.
-      expect(box.height+0.001).toBeGreaterThanOrEqual(44)
-      expect(box.width+0.001).toBeGreaterThanOrEqual(44)
+      // UModal animates scale-in over 200ms, so poll until the settled bounding box reaches 44px
+      // (tolerating only Chromium's fractional-pixel rounding).
+      await expect.poll(async () => ((await action.boundingBox())?.height ?? 0) + 0.001).toBeGreaterThanOrEqual(44)
+      await expect.poll(async () => ((await action.boundingBox())?.width ?? 0) + 0.001).toBeGreaterThanOrEqual(44)
     }
   })
 })
