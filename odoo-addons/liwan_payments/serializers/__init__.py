@@ -1,2 +1,2 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from . import payer, provider, settings
+from . import buy_link, payer, provider, settings
