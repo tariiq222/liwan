@@ -309,11 +309,17 @@ test.describe('icon strip axis', () => {
     })
     expect(centres.length).toBeGreaterThan(8)
     expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(1)
-    // Each flyout arrow stays inside its row, at least 4px from the strip's edge.
+    // Each flyout arrow sits vertically centred beside its row's icon, clear of the icon and at least 4px from the strip's edge.
     const edge = (await menu.boundingBox())!
-    for (const marker of await menu.locator('.liwan-side-marker').all()) {
-      const box = (await marker.boundingBox())!
+    const branchRows = await menu.locator('.liwan-side-row:has(.liwan-side-marker)').all()
+    expect(branchRows.length).toBeGreaterThan(0)
+    for (const row of branchRows) {
+      const rowBox = (await row.boundingBox())!
+      const iconBox = (await row.locator('.liwan-shell-icon').boundingBox())!
+      const box = (await row.locator('.liwan-side-marker').boundingBox())!
       expect(Math.min(box.x - edge.x, edge.x + edge.width - (box.x + box.width))).toBeGreaterThanOrEqual(4)
+      expect(Math.abs((box.y + box.height / 2) - (rowBox.y + rowBox.height / 2))).toBeLessThanOrEqual(2)
+      expect(box.x + box.width <= iconBox.x || box.x >= iconBox.x + iconBox.width).toBe(true)
     }
   })
 })

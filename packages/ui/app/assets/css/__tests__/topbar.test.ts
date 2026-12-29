@@ -152,3 +152,20 @@ describe('slide-over header controls', () => {
     expect(close).toContain('background: var(--ui-bg-muted);')
   })
 })
+
+describe('collapsed sidebar flyout marker', () => {
+  const rail = [...shell.matchAll(/@media \(min-width: 768px\) and \(max-width: 1099px\) \{([\s\S]*?)\n\}/g)].map(match => match[1]).join('\n')
+
+  it('centres the branch marker beside the icon instead of pinning it to the bottom corner', () => {
+    const marker = rail.match(/\.liwan-sidebar\[data-surface="sidebar"\] \.liwan-side-marker \{([^}]*)\}/)?.[1] ?? ''
+    expect(marker).toContain('inset-block-start: 50%;')
+    expect(marker).toContain('translate: 0 -50%;')
+    expect(marker).toContain('inset-inline-end: -11px;')
+    expect(marker).not.toContain('inset-block-end: 1px;')
+    expect(rail).toContain('.liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-active="true"] .liwan-side-marker { color: currentColor; }')
+  })
+
+  it('keeps the marker inside the 44px touch target on coarse pointers', () => {
+    expect(shell).toMatch(/@media \(pointer: coarse\) and \(min-width: 768px\) and \(max-width: 1099px\) \{\s*\.liwan-sidebar\[data-surface="sidebar"\] \.liwan-side-marker \{ inset-inline-end: 2px; \}\s*\}/)
+  })
+})
