@@ -18,7 +18,7 @@ A document change authorizes no deployment, resource creation, data movement or 
 | Standalone public 24-hour demo service | One complete visitor flow alongside the public Liwan website at OVH, in isolated services: signup, verification, temporary Odoo DB/files per trial, expiry and cleanup | Planned placement remains movable later. Exactly one destination accepts new admissions; existing sessions drain in place. Provider/cost, privacy/transfer, resource, purge and logging gates below precede deployment; no commercial or customer data moves out of Saudi Arabia. |
 | Existing Riyadh storage | Encrypted off-host backups for the three Saudi hosts, including databases, files, required configuration and CP recovery material | Encrypt before upload, use separate environment/customer scopes and scoped capture/read/prune credentials, preserve independent recovery keys and prove restores. This decision does not establish a provider, bucket, policy, usable artifact or current readiness. |
 
-Permanent backups of the three Saudi host roles remain in existing Riyadh storage. Staging backup scope covers required test/control recovery data and configuration; disposable public-demo DB/files remain excluded from retained backups. Do not clone or automatically transfer a demo database or preserve temporary sample edits as permanent recovery copies. Conversion always creates a brand-new clean paid workspace in Saudi Arabia. No demo content migrates. The approved CRM payload is registration email and mobile plus demo-source identification only; existing broader intake/lifecycle code is not acceptance of a wider payload.
+Permanent backups of the three Saudi host roles remain in existing Riyadh storage. Staging backup scope covers required test/control recovery data and configuration; disposable public-demo DB/files remain excluded from retained backups. Do not clone or automatically transfer a demo database or preserve temporary sample edits as permanent recovery copies. Conversion always creates a brand-new clean paid workspace in Saudi Arabia. No demo content migrates. The [sales delivery contract](#demo-sales-delivery) governs registration and explicit quote requests.
 
 Company, commercial, primary-CP and customer data and their permanent backups stay in Saudi Arabia. The standalone demo
 is the only bounded foreign-placement/provisioning exception in the design; this document authorizes no deployment or
@@ -46,10 +46,8 @@ The current co-located worker/registry settings do not implement standalone pack
 Before foreign deployment, obtain the owner's concrete provider/service and cost approval plus a documented privacy and
 transfer assessment, resource/concurrency/abuse limits, verification-secret scopes, purge guarantees and logging safeguards.
 Only the demo has this bounded foreign-placement/provisioning exception. Company, commercial and primary-CP/customer data,
-credentials and permanent backups remain in Saudi Arabia. Keep stable API delivery to the ARM CRM through a scoped server integration. The approved target sends only registration
-email and mobile with demo-source identification for sales, with no other profile, files, activity, quotes or free text.
-The existing intake/lifecycle mechanism carries broader information; it must not be presented as already narrowed to this
-minimum. No commercial data is sent outward. Conversion creates a brand-new clean paid workspace in Saudi Arabia, with
+credentials and permanent backups remain in Saudi Arabia. Keep stable API delivery to the ARM CRM through a scoped server integration. Verify the [sales delivery contract](#demo-sales-delivery) against both configured intakes.
+No commercial data is sent outward. Conversion creates a brand-new clean paid workspace in Saudi Arabia, with
 no demo-content migration, DB clone or automatic transfer.
 
 A future inside-Saudi destination is an alternative deployment, requiring separately resource-limited services and explicit
@@ -487,6 +485,36 @@ When the operator's address changes: edit `LIWAN_ADMIN_ALLOW` in the shared env 
 
 An SSH tunnel is not a supported method. It would pass the allowlist only if the `edge` network's gateway address were added to the list, which also lets any host-local process through. For the same reason never put the gateway address or `private_ranges` in `LIWAN_ADMIN_ALLOW`: behind the outer edge a request without `X-Forwarded-For` is seen as the gateway, a private address, so it would pass the list. The console also requires its `Origin` to be `https://<ADMIN_DOMAIN>` with `Secure` cookies, which a plain tunnel to the proxy's loopback port behind the outer edge does not provide.
 
+<a id="demo-sales-delivery"></a>
+
+### Saudi CRM delivery from the trial service
+
+Owner decision on 29 December 2026, limited to trial registration and an explicit quote request. Use two distinct
+server keys scoped to their respective CRM intakes in the same Liwan company. Verify configuration, permissions
+and delivery with synthetic data before activation. A paid workspace starts clean.
+
+In CRM settings, create separate server intakes for registration (`LIWAN_DEMO_CRM_KEY`) and sales requests
+(`LIWAN_DEMO_CRM_QUOTE_KEY`). Bind each secret to its intake with `crm.leads.create`, set the source to the demo
+and select `email_or_phone` matching. Enable «استقبال طلبات المبيعات» on the two dedicated intakes to route
+conflicting contact identities to authorized staff. Existing intakes default to off. Verify a public key and
+a server intake without this setting cannot promote a lead. Confirm an eligible agent or sales manager can
+receive internal notifications before admitting visitors.
+
+Before upgrading the trial database, close new admissions and let the existing worker finish pending
+`demo.intake` and `demo.quote` jobs. Migration 113 stops if any such job or registration is pending.
+Resolve the delivery issue on the current release. Do not delete pending rows or repurpose an older request.
+
+- After the human check, submit the visitor's name, company, email and mobile. The registration intake sets the
+  demo source. A registration can precede verification and is never proof of phone ownership.
+- Only an active visitor submitting the form at `/demo/quote` may request a quote. The service resends the original
+  registration fields for matching and adds a stable request ID, the requested company, business activity and
+  contact choice. Only the alternate choice includes a contact name and phone. Never replace the registered phone.
+- Confirm that both intakes match the same open lead. Route conflicts for authorized review. Verify that repeating
+  delivery after a lost response cannot create another alert or reactivate a completed follow-up.
+- Never send OTPs, page URLs, workspace records or files, session activity, historical messages or unrestricted
+  notes. Never replay historical forms under this decision. Limit retries and purge temporary fields on settlement
+  or expiry. Review the [sales workflow](../superpowers/specs/2026-12-29-demo-sales-interest-design.md) for acceptance.
+
 ### D8. Standalone public demo and isolated acceptance
 
 Use the [24-hour demo contract](../superpowers/specs/2026-12-21-disposable-24h-demo-design.md) and the
@@ -501,9 +529,8 @@ Record source/release, environment, time and outcome; never keys, codes, fragmen
 2. Verify the destination owns signup, verification, Odoo temporary DB/files, expiry and cleanup without staging or primary
    commercial CP uptime. Existing `LIWAN_DEMO_*` settings describe the co-located implementation, not a hosting selector or
    ready standalone transport. Independent packaging and admission/session routing remain implementation/acceptance gates.
-3. Keep stable scoped server-to-server API delivery into ARM CRM for registration email/mobile and demo-source
-   identification only. No other profile, files, activity, quotes or free text is copied. Current broader intake/lifecycle
-   code must be narrowed and verified before use; its existence is not evidence of this target. Keep keys server-side.
+3. Verify [Saudi CRM delivery](#demo-sales-delivery) for registration and explicit requests before admitting visitors.
+   Keep both intake keys on the server and test actual routing with authorized synthetic data.
    Conversion provisions a brand-new clean paid workspace in Saudi Arabia; no demo content, database or files migrate.
 4. Verify stable public entry, exactly one active destination for new admissions and stable CRM delivery. Close old
    admissions before an approved switch, let sessions expire and clean up at their original destination, then consider
@@ -514,18 +541,19 @@ Record source/release, environment, time and outcome; never keys, codes, fragmen
 
 | Integration boundary | Approved target | Implementation evidence required |
 | --- | --- | --- |
-| Demo registration to ARM CRM | Registration email and mobile with demo-source identification only, through scoped server API | Narrow and verify the current broader lead/intake/lifecycle mechanism; no extra profile, activity, quote, free text or files are copied. Existing reference-write and quote intakes are not the approved public-demo payload. |
+| Demo registration and quote to ARM CRM | [Two scoped intakes](#demo-sales-delivery) in the same company | Verify open-lead matching, one alert and follow-up, alternate contact isolation, and no lifecycle export. |
 | Conversion to paid customer | New clean paid workspace in Saudi Arabia | New customer identity and empty business content; no demo DB clone, file copy, automatic migration or import of visitor content. |
 
 | Test | Expected observation |
 | --- | --- |
-| Click جرّب الآن, provide a work email and valid mobile | On the standalone destination, verify email and mobile before opening a private trial. CRM receives only the registration email/mobile and demo-source identification; no extra profile/content. Verify code retry and human-check refusals without logging codes or contacts. Current broader intake code is not proof of this target. |
-| Start while CRM is unavailable | Check the separately reviewed admission/delivery behavior; bounded retries never broaden the approved registration-only payload, duplicate the lead or admit into customer workloads. Existing co-located behavior is not a standalone availability guarantee. |
+| Click جرّب الآن and submit registration | Verify name, company, email, mobile and demo source in CRM before the two codes. Require both codes for entry. Check retries and human-check refusals without logging codes or contacts. |
+| Submit a quote from an active trial | Test both contact options, retry a lost receipt, and record a call. Confirm one hot opportunity and one notification. Verify the original phone remains unchanged and history survives the follow-up. |
+| Start while CRM is unavailable | Check the separately reviewed admission/delivery behavior; bounded retries never broaden the approved registration payload, duplicate the lead or admit into customer workloads. Existing co-located behavior is not a standalone availability guarantee. |
 | Verify, enter and revisit | Private sample data, a 24-hour countdown from allocation, a single-use entry link, fresh email and SMS codes for the original pair without a second slot. A second visitor cannot see the first visitor's changes. External channels cannot send. |
-| Reach capacity or cooldown | The approved resource/concurrency/abuse limits refuse further admission without customer fallback. Held slots include sessions awaiting cleanup. Any sales contact carries registration email/mobile and demo source only; no quote or free text is copied. Verify actual standalone limits rather than assuming the current co-located defaults apply. |
-| Attempt to export content or use a broader quote/lifecycle intake | No demo profile, files, activity, quote or free-text payload is copied to company/customer systems. Existing broader intake capability is not authority to use it. |
+| Reach capacity or cooldown | The approved resource/concurrency/abuse limits refuse further admission without customer fallback. Held slots include sessions awaiting cleanup. No quote is submitted on behalf of the visitor. Verify actual standalone limits rather than assuming the current co-located defaults apply. |
+| Attempt to send workspace data or an unauthorized quote | Reject unknown fields, public-key promotion, expired trials and support impersonation. No activity or files leave the trial. |
 | Extend and end a test session | A reader cannot change it. A permitted operator supplies a reason. Verify the audit event and the worker's applied expiry. Clear the wait only when explicitly requested. |
-| Natural expiry and conversion | Access stops and temporary DB/files are purged on the original destination; the stable entry leads to expiry information. CRM keeps only the approved registration fields/source. Conversion creates a new clean paid Saudi workspace and imports no demo content. |
+| Natural expiry and conversion | Access stops and temporary DB/files are purged on the original destination; the stable entry leads to expiry information. CRM retains the submitted sales details under its own access policy. Conversion creates a new clean paid Saudi workspace and imports no demo content. |
 
 <a id="e-moving-the-liwan-workspace-to-its-own-host-plan-part-v5"></a>
 
@@ -547,7 +575,7 @@ The older plan remains historical context, not an executable instruction for the
 | Data preservation | Inventory of identities, record and attachment counts, subscriptions, paid invoices, pending callbacks/events and checksums; verified isolated restore | An operation would replace identities, empty a bucket used by the old copy or stop every customer to move one workspace. |
 | Continuity | Authorized isolated test: ordinary customer work at last authorized state during CP loss, administrative changes and privileged/revoked support refused; recovery reconciles once | Non-SaaS fixture results are used to claim a live SaaS outage drill. |
 | Backup/recovery | Encrypted off-host artifacts for the three Saudi roles including DB/files/config; CP restore, key recovery, freshness and scoped access checks, recorded RPO/RTO | Only database dumps or a configured bucket exist; required config/files/keys cannot be recovered. |
-| Staging and public demo | On-demand isolated staging acceptance; complete public visitor flow at the approved standalone destination; per-trial DB/files, 24-hour expiry/cleanup, stable registration-email/mobile-only scoped ARM CRM API delivery with demo source, placement/privacy/resource and admission/drain gates verified | Protected staging trials or old-destination sessions would be interrupted, admission could fall back into customers, or hosting settings are only assumed. |
+| Staging and public demo | On-demand isolated staging acceptance; complete public visitor flow at the approved standalone destination; per-trial DB/files, 24-hour expiry/cleanup, [scoped sales delivery](#demo-sales-delivery) to ARM CRM, placement/privacy/resource and admission/drain gates verified | Protected staging trials or old-destination sessions would be interrupted, admission could fall back into customers, or hosting settings are only assumed. |
 
 ### E1. Authorized execution sequence
 
