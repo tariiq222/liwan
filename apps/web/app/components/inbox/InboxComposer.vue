@@ -443,7 +443,7 @@ async function submit() {
             >
               <div class="flex flex-wrap items-center gap-2">
                 <SharedFileField :accept="HEADER_MEDIA_ACCEPT[headerNeeds.media]" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || headerUploading" data-testid="inbox-template-header-file" @change="onHeaderPicked" />
-                <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-lucide-loader-circle" class="size-3.5 animate-spin text-muted" aria-hidden="true" /></span>
+                <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin text-muted" aria-hidden="true" /></span>
                 <UButton v-if="headerUpload" type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardHeaderUpload" />
               </div>
             </UFormField>
@@ -489,7 +489,7 @@ async function submit() {
           <UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" />
           <span class="min-w-0 flex-1 truncate">{{ upload.name }}</span>
           <span class="shrink-0 text-xs text-muted">{{ inboxFileSize(upload.size, t) }}</span>
-          <span v-if="uploading" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
+          <span v-if="uploading" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
           <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardUpload" />
         </div>
         <p v-if="captionTooLong" class="text-xs text-error" role="alert" data-testid="inbox-caption-too-long">{{ t('inbox.composer.captionTooLong', { max: INBOX_CAPTION_MAX }) }}</p>

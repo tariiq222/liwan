@@ -146,9 +146,10 @@ const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(pl
 
     <!-- SaaS live catalog capacity & combined summary -->
     <template v-else>
-      <div v-if="loading && !plan" class="space-y-3" aria-busy="true" data-testid="setup-capacity-loading">
-        <USkeleton class="h-20 rounded-card" />
-        <USkeleton class="h-20 rounded-card" />
+      <div v-if="loading && !plan" class="relative grid gap-3" role="status" :aria-label="t('app.loading')" aria-busy="true" data-testid="setup-capacity-loading">
+        <div class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader decorative /></div>
+        <USkeleton aria-hidden="true" class="opacity-30 h-20 rounded-card" />
+        <USkeleton aria-hidden="true" class="opacity-30 h-20 rounded-card" />
       </div>
 
       <SharedErrorState

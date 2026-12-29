@@ -6,7 +6,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'Shared/LoadingSkeleton',
   component: LoadingSkeleton,
-  parameters: { layout: 'fullscreen', a11y: { test: 'error' }, ...storyContext('packages/ui/app/components/shared/feedback/PageState.vue:18', 'حالة التحميل الوحيدة: صفوف للقوائم، وسجل بعمود خصائص، وبطاقات للوحات.') },
+  parameters: { layout: 'fullscreen', a11y: { test: 'error' }, ...storyContext('packages/ui/app/components/shared/feedback/PageState.vue:18', 'علامة سدو واحدة وسط كل مساحة تحميل، مع هيكل هادئ يحفظ تخطيط القائمة أو السجل أو لوحة البطاقات.') },
   args: { variant: 'rows', count: 3 },
   render: args => ({
     components: { LoadingSkeleton, PageContainer },

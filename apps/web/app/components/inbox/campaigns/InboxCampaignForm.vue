@@ -294,7 +294,7 @@ defineExpose({ validateStep, submit, isPending })
           <p class="text-sm text-muted">{{ t('inbox.campaigns.form.headerHint') }}</p>
           <div class="flex flex-wrap items-center gap-2">
             <SharedFileField :accept="HEADER_MEDIA_ACCEPT[mediaKind]" :label="t('inbox.campaigns.form.headerUpload')" :show-file-name="false" :disabled="locked || upload.busy" data-testid="inbox-campaign-header" @change="onHeaderPicked" />
-            <span v-if="upload.busy" class="inline-flex items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
+            <span v-if="upload.busy" class="inline-flex items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
             <span v-else-if="headerName" class="inline-flex min-w-0 items-center gap-1.5 text-sm" data-testid="inbox-campaign-header-name"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerName }}</bdi></span>
           </div>
           <p v-if="upload.error" class="text-sm text-error" role="alert">{{ upload.error }}</p>

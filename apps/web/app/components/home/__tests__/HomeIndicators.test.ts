@@ -25,7 +25,7 @@ async function render({ available = true, pending = false, settled, failed = fal
   const hasAnswered = settled ?? !pending
   const grouped = Object.fromEntries(Object.entries(counts).map(([kind, count]) => [kind, Array.from({ length: count }, (_, index) => ({ id: `${kind}${index}` }))]))
   return renderShared(file, {}, {}, {
-    messages, stubs: { ...DEFAULT_STUBS, NuxtLink, SharedSaduLoader: Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('span', attrs) }) },
+    messages, stubs: { ...DEFAULT_STUBS, NuxtLink },
     modules: {
       '@/composables/nav/attentionModel': { WORK_KINDS, workCountLabel },
       '@/composables/useMyWork': { useMyWork: () => ({ available: Vue.computed(() => available), grouped: Vue.computed(() => grouped), pending: Vue.computed(() => pending), settled: Vue.computed(() => hasAnswered), failed: Vue.computed(() => failed), cappedKinds: Vue.computed(() => capped) }) },
@@ -62,6 +62,8 @@ describe('HomeIndicators', () => {
     const card = loading.match(/data-testid="home-indicator-execute"[\s\S]*?<\/a>/)![0]
     expect(card).toContain('data-slot="indicator-skeleton"')
     expect(card).not.toMatch(/<b[ >]/)
+    expect(loading.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(loading.match(/role="status"/g)).toHaveLength(1)
     expect(tile(await render({ failed: true }), 'decide')[0]).toBe('—')
   })
 
@@ -75,6 +77,8 @@ describe('HomeIndicators', () => {
     const partial = await render({ pending: true, settled: true, counts: { execute: 5, decide: 0, follow: 1 } })
     expect(tile(partial, 'execute')[0]).toBe('5')
     expect(partial).toContain('data-slot="indicator-updating"')
+    expect(partial.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(partial.match(/role="status"/g)).toHaveLength(1)
     expect(partial).not.toContain('data-slot="indicator-skeleton"')
   })
 
