@@ -8,6 +8,7 @@ import { useHelpdeskAttachments, useHelpdeskComment, useHelpdeskMessages } from 
 // ticket; the server decides that again.
 const props = defineProps<{ ticketId: number; attachments: HelpdeskAttachment[]; closed: boolean; canWrite: boolean; canRequest: boolean; canUpload: boolean }>()
 const { t } = useI18n()
+const { me } = useMe()
 // Nothing is typed into a field the server rendered a different value for: the composer opens once the page is
 // hydrated, the same rule every other form in the product follows.
 const hydrated = useHydrated()
@@ -31,7 +32,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const items = computed(() => messages.data.value?.items ?? [])
 const mayComment = computed(() => props.canWrite || props.canRequest)
-const mayUpload = computed(() => props.canWrite || props.canUpload)
+const mayUpload = computed(() => !me.value?.platform?.is_demo && (props.canWrite || props.canUpload))
 
 async function send() {
   const text = body.value.trim()
@@ -60,7 +61,7 @@ async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!mayUpload.value || !file) return
   failure.value = null
   try {
     await files.upload.mutateAsync({ name: file.name, mimetype: file.type || 'application/octet-stream', data: await readFile(file) })
@@ -72,6 +73,7 @@ async function upload(event: Event) {
 }
 
 async function removeAttachment(id: number) {
+  if (me.value?.platform?.is_demo) return
   failure.value = null
   try {
     await files.remove.mutateAsync(id)
@@ -118,7 +120,7 @@ const busy = computed(() => files.upload.isPending.value || files.remove.isPendi
       <ul v-else class="flex flex-col divide-y divide-default">
         <li v-for="attachment in attachments" :key="attachment.id" class="flex items-center justify-between gap-3 py-2">
           <a :href="downloadUrl(attachment)" class="min-w-0 truncate text-sm font-medium text-highlighted hover:underline" :data-testid="`helpdesk-attachment-${attachment.id}`">{{ attachment.name }}</a>
-          <UButton v-if="canWrite" color="neutral" variant="ghost" icon="i-lucide-trash-2" size="xs" :aria-label="t('helpdesk.attachments.remove')" :disabled="busy" @click="removeAttachment(attachment.id)" />
+          <UButton v-if="canWrite && !me?.platform?.is_demo" color="neutral" variant="ghost" icon="i-lucide-trash-2" size="xs" :aria-label="t('helpdesk.attachments.remove')" :disabled="busy" @click="removeAttachment(attachment.id)" />
         </li>
       </ul>
     </SharedRecordSection>

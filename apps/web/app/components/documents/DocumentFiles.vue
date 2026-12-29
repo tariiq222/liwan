@@ -5,16 +5,18 @@ import { formatFileSize } from '@/utils/fileSize'
 const props = defineProps<{ document: DocumentDetail; files?: DocumentFile[]; pending?: boolean; loading?: boolean; error?: unknown; page?: number; pages?: number; readonly?: boolean; duplicate?: File | null }>()
 const emit = defineEmits<{ upload: [file: File, options?: { name?: string; asVersion?: boolean }]; cancelDuplicate: []; action: [file: DocumentFile, action: 'archive' | 'restore' | 'lock' | 'unlock']; page: [value: number]; retry: [] }>()
 const { t } = useI18n(); const hydrated = useHydrated(); const uploadError = ref(''); const confirmArchive = ref<number | null>(null)
+const { me } = useMe()
+const mayUpload = computed(() => !props.readonly && props.document.allowed_actions.upload_file && !me.value?.platform?.is_demo)
 const fileField = ref<{ reset: () => void } | null>(null)
 const renaming = ref(false); const newName = ref('')
 watch(() => props.duplicate, file => { renaming.value = false; newName.value = file?.name ?? '' })
 const newNameValid = computed(() => { const name = newName.value.trim(); return !!name && name !== props.duplicate?.name && !/[\\/\0]/.test(name) && name !== '.' && name !== '..' })
-function uploadRenamed() { if (props.duplicate && newNameValid.value && !props.pending) emit('upload', props.duplicate, { name: newName.value.trim() }) }
-function uploadAsVersion() { if (props.duplicate && !props.pending) emit('upload', props.duplicate, { asVersion: true }) }
+function uploadRenamed() { if (mayUpload.value && props.duplicate && newNameValid.value && !props.pending) emit('upload', props.duplicate, { name: newName.value.trim() }) }
+function uploadAsVersion() { if (mayUpload.value && props.duplicate && !props.pending) emit('upload', props.duplicate, { asVersion: true }) }
 function upload(event: Event) {
   const input = event.target as HTMLInputElement; const file = input.files?.[0]
   uploadError.value = ''
-  if (!props.readonly && file && hydrated.value && !props.pending && props.document.allowed_actions.upload_file) {
+  if (mayUpload.value && file && hydrated.value && !props.pending) {
     if (file.size > 10 * 1024 * 1024) uploadError.value = t('documents.tooLarge')
     else if (!file.size) uploadError.value = t('documents.emptyFile')
     else emit('upload', file)
@@ -33,12 +35,12 @@ function actions(file: DocumentFile): RowAction[] {
 </script>
 <template>
   <SharedRecordSection variant="panel" :title="t('documents.files')">
-    <template v-if="!readonly && document.allowed_actions.upload_file" #actions>
+    <template v-if="mayUpload" #actions>
       <UFormField name="document-upload" :error="uploadError || undefined">
         <SharedFileField ref="fileField" id="document-upload" :label="t('documents.upload')" :aria-label="t('documents.upload')" aria-describedby="document-upload-help" :show-file-name="false" :disabled="!hydrated || pending" @change="upload" />
       </UFormField>
     </template>
-    <UAlert v-if="duplicate" class="mb-4" color="warning" variant="subtle" role="alert" :title="t('documents.duplicateName.title', { name: duplicate.name })" :description="t('documents.duplicateName.help')">
+    <UAlert v-if="duplicate && mayUpload" class="mb-4" color="warning" variant="subtle" role="alert" :title="t('documents.duplicateName.title', { name: duplicate.name })" :description="t('documents.duplicateName.help')">
       <template #actions>
         <div class="flex flex-wrap items-center gap-2">
           <template v-if="renaming">
@@ -69,6 +71,6 @@ function actions(file: DocumentFile): RowAction[] {
     </ul>
     <SharedPagination v-if="(pages ?? 1) > 1" class="mt-4" :page="page ?? 1" :pages="pages ?? 1" :disabled="loading || pending || !hydrated" @update:page="emit('page', $event)" />
     </SharedPageState>
-    <p v-if="!readonly && document.allowed_actions.upload_file" id="document-upload-help" class="mt-4 text-xs text-muted">{{ t('documents.uploadHelp') }}</p>
+    <p v-if="mayUpload" id="document-upload-help" class="mt-4 text-xs text-muted">{{ t('documents.uploadHelp') }}</p>
   </SharedRecordSection>
 </template>

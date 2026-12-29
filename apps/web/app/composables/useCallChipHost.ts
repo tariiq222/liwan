@@ -74,7 +74,7 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
   const seam = shallowRef<CallChipSeam | null>(null)
   provideCallChip(seam)
 
-  const canUse = computed(() => Boolean(surface && context.me.value && canReach(context.me.value, surface.capability)))
+  const canUse = computed(() => Boolean(surface && context.me.value && !context.me.value.platform?.is_demo && canReach(context.me.value, surface.capability)))
 
   let activeHandle: AppCallChipHandle | null = null
   let activeKey: string | null = null

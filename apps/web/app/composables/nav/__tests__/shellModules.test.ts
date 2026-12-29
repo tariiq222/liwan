@@ -13,6 +13,14 @@ const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
+  it('offers demo business navigation with no settings surfaces even with stale elevated capabilities', () => {
+    const identity = { ...full, platform: { is_demo: true, readable_features: ['pmo.enabled', 'meetings.enabled', 'hr.enabled', 'documents.enabled', 'chat.enabled'], writable_features: ['pmo.enabled', 'meetings.enabled', 'hr.enabled', 'documents.enabled', 'chat.enabled'] } }
+    expect(useNav(identity).some(item => item.to.startsWith('/settings'))).toBe(false)
+    expect(visibleSettingsPages(identity)).toEqual([])
+    expect(visibleShellModules(identity).map(item => item.id)).toEqual(expect.arrayContaining(['projects', 'meetings', 'hr', 'documents']))
+    expect(visibleShellModules(identity).map(item => item.id)).not.toContain('settings')
+  })
+
   it('keeps opposing commercial flags and capabilities isolated in interleaved navigation', async () => {
     const saas = { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage', 'mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
     const dedicated = { ...saas, customerCommercialEnabled: false }

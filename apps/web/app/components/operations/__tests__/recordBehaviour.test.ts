@@ -4,7 +4,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as forms from '../../../composables/operations/forms'
 import * as navigation from '../../../pages/__tests__/helpers/recordNavigation'
 import ar from '../../../../i18n/locales/ar/operations.json'
@@ -21,6 +21,7 @@ function load(file: string, extra: Record<string, unknown> = {}, props = { perso
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick, _defineComponent: Vue.defineComponent,
     useRoute: () => ({ params: { id: '7' }, query: {}, hash: '' }), useRouter: () => ({ resolve: () => ({ fullPath: '/operations' }) }),
     useAccess: () => ({ can: () => true }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref('') }),
+    useMe: () => ({ me: Vue.ref(null) }),
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useOperationProcess: emptyQuery, useOperationRequest: emptyQuery,
     useOperationProcessMutation: () => ({ mutateAsync: async () => {} }), useOperationRequestMutation: () => ({ mutateAsync: async () => {} }),
@@ -43,6 +44,18 @@ function load(file: string, extra: Record<string, unknown> = {}, props = { perso
 }
 
 describe('operations record boundaries', () => {
+  it('does not read or submit a file upload in a demo request record', async () => {
+    const mutateAsync = vi.fn()
+    const page = load('app/components/operations/RequestRecord.vue', {
+      useMe: () => ({ me: Vue.ref({ platform: { is_demo: true } }) }),
+      useOperationRequest: () => ({ ...emptyQuery(), data: Vue.ref({ allowed_actions: { edit: true } }) }),
+      useOperationRequestMutation: () => ({ mutateAsync }),
+    })
+    await page.state.upload({ target: { files: [{ name: 'sample.txt', size: 1 }] } })
+    expect(mutateAsync).not.toHaveBeenCalled()
+    page.stop()
+  })
+
   it.each([false, true])('requests manager-only kinds only when management capability is %s', (canManage) => {
     const requested: string[] = []
     const page = load('app/pages/settings/apps/operations/processes/[id]/index.vue', {
@@ -57,7 +70,8 @@ describe('operations record boundaries', () => {
     const request = { id: 7, name: 'Leave request', state: 'withdrawn', purpose: 'employee', process: { id: 2, name: 'Approval' }, requester: { id: 3, user_id: 3, name: 'Requester' }, created_at: '2026-12-26', description: '', steps: [], target: null, attachments: [], allowed_actions: {}, events: [{ id: 9, kind: 'closed_externally', actor: { id: 4, name: 'Manager' }, created_at: '2026-12-26', comment: 'Native decision' }] }
     const page = load('app/components/operations/RequestRecord.vue', {
       useOperationRequest: () => ({ ...emptyQuery(), data: Vue.ref(request) }),
-      useI18n: () => ({ t: (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], messages) ?? key }),
+      useMe: () => ({ me: Vue.ref(null) }),
+    useI18n: () => ({ t: (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], messages) ?? key }),
     })
     expect(await page.html()).toContain(expected)
     page.stop()

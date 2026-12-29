@@ -60,7 +60,7 @@ watch(() => order.value?.state, (state, previous) => {
 })
 const canShareLink = computed(() => {
   const current = order.value
-  if (!current || current.source !== 'staff' || current.state === 'cancelled' || current.support_refused) return false
+  if (me.value?.platform?.is_demo || !current || current.source !== 'staff' || current.state === 'cancelled' || current.support_refused) return false
   if (!can('sales.quotations.manage')) return false
   return can('sales.documents.assign') || current.salesperson?.user_id === me.value?.id
 })
@@ -187,7 +187,7 @@ const moveButtons = computed(() => {
   const actions = order.value?.actions
   if (!actions) return []
   // A draft is sent first; once it is sent, or cannot be, confirming is the main step.
-  const sendFirst = actions.send && order.value?.state === 'draft'
+  const sendFirst = !me.value?.platform?.is_demo && actions.send && order.value?.state === 'draft'
   const buttons: { name: SalesTransition; label: string; icon: `i-lucide-${string}`; primary?: boolean }[] = [
     { name: 'send', label: order.value?.state === 'draft' ? 'send' : 'sendAgain', icon: 'i-lucide-send', primary: sendFirst },
     { name: 'confirm', label: 'confirm', icon: 'i-lucide-check', primary: !sendFirst },
@@ -196,7 +196,7 @@ const moveButtons = computed(() => {
     { name: 'lock', label: 'lock', icon: 'i-lucide-lock' },
     { name: 'unlock', label: 'unlock', icon: 'i-lucide-lock-open' },
   ]
-  return buttons.filter(button => actions[button.name])
+  return buttons.filter(button => actions[button.name] && !(me.value?.platform?.is_demo && button.name === 'send'))
 })
 const editTo = computed(() => recordChildTo(`/sales/${id.value}/edit`, route.query, sourcePaths.value, route.hash))
 const primaryMove = computed(() => moveButtons.value.find(button => button.primary) ?? null)
