@@ -32,11 +32,12 @@ async function renderList(query: Record<string, string>, server = true) {
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value)
   const filename = resolve(import.meta.dirname, '../index.vue')
   const source = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'projects' }).content
+    // The compiler's own helpers come from 'vue' too: bind them from the module rather than naming internal ones.
+    .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?/gm, (_, names: string) => `const {${names.replaceAll(' as ', ': ')}} = Vue`)
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return').replaceAll('import.meta.server', String(server))
   const bindings = {
     ...globals, ...projects, ...chips, listFilterQuery, safeReturnTo, returnToQuery,
-    _defineComponent: Vue.defineComponent, _withAsyncContext: Vue.withAsyncContext, onScopeDispose: Vue.onScopeDispose,
-    onBeforeRouteLeave: () => {}, refDebounced: (value: unknown) => value,
+    Vue, onBeforeRouteLeave: () => {}, refDebounced: (value: unknown) => value,
     FilterBar: {}, ProjectTable: {}, ProjectCards: {}, ProjectKpiStrip: {}, ProjectListChips: {},
   }
   const page = new Function(...Object.keys(bindings), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText)(...Object.values(bindings))
