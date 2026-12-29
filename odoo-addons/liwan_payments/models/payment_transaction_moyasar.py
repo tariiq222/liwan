@@ -7,6 +7,7 @@ from odoo.exceptions import ValidationError
 from odoo.tools import urls
 
 from .payer_service import OPEN_CHECKOUT
+from .payment_provider import _MOYASAR_WEBHOOK_CONTEXT, _MOYASAR_WEBHOOK_TOKEN
 from .payment_provider_moyasar import is_text
 from odoo.addons.liwan_payments.controllers.moyasar import FETCH_FAILURES, RETURN_PATH
 from odoo.addons.payment import utils as payment_utils
@@ -167,6 +168,20 @@ class PaymentTransaction(models.Model):
         if self.provider_code != 'moyasar':
             return super()._liwan_settle_inquiry(data)
         return self._liwan_moyasar_settle(data)
+
+    def _liwan_moyasar_process_webhook(self, payment_id):
+        """Verify an authenticated webhook's existing checkout, including after non-payment suspension or expiry.
+
+        The controller checks the shared secret and account mode first. The untrusted browser return never calls
+        this method. Its private scope permits only this provider's GET of this existing hosted invoice.
+        """
+        self.ensure_one()
+        if (self.provider_code != 'moyasar' or self.operation != 'online_redirect'
+                or self.source_transaction_id or not self.provider_reference):
+            return 'invalid_response'
+        endpoint = f'/invoices/{quote(self.provider_reference, safe="")}'
+        scope = (_MOYASAR_WEBHOOK_TOKEN, self.provider_id.id, endpoint)
+        return self.with_context(**{_MOYASAR_WEBHOOK_CONTEXT: scope})._liwan_moyasar_fetch_and_settle(payment_id)
 
     def _liwan_moyasar_fetch_and_settle(self, payment_id=None):
         """Fetch this checkout's invoice with the tenant's secret key and settle from it.
