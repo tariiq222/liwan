@@ -2721,3 +2721,27 @@ msgid ""
 msgstr ""
 "لا يمكن استعادة دفتر اليومية هذا: ستأخذ مستنداته أرقام دفتر مبيعات آخر في "
 "هذه الشركة أو في فرع آخر. أنشئ دفتر مبيعات آخر بدلًا منه."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/invoice_print.py:0
+msgid "Invoice does not exist."
+msgstr "الفاتورة غير موجودة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/invoice_print.py:0
+msgid "Thermal printing is available only for posted Saudi customer invoices."
+msgstr "الطباعة الحرارية متاحة لفواتير العملاء السعودية المُرحّلة فقط."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/invoice_print.py:0
+msgid "Paper width must be 58 or 80 mm."
+msgstr "يجب أن يكون عرض الورق 58 أو 80 مم."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/invoice_print.py:0
+msgid "The thermal invoice could not be sized safely. Try again or use A4."
+msgstr "تعذّر ضبط طول الفاتورة الحرارية بأمان. أعد المحاولة أو استخدم مقاس A4."

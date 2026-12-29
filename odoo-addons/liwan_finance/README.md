@@ -1336,10 +1336,41 @@ gives the document (`_liwan_pdf_filename` of `liwan_payments`; Arabic is kept, R
 characters are replaced). The report lists the
 invoice's payments, so it is `account.account_invoices` only for a caller who also holds `finance.payments.read`;
 anyone else gets `account.account_invoices_without_payment`. For a Saudi company Odoo prints the `l10n_sa` tax
-invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
-language, or both languages when the company has `l10n_gcc_dual_language_invoice` on. A draft or cancelled invoice
+invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. Saudi customer invoices always print Arabic as the primary language and direction, with English accompanying
+non-Arabic customers automatically. Arabic customers also get English when `l10n_gcc_dual_language_invoice` is on.
+Other document types retain Odoo's native partner language. Saudi customer invoices
+use one LiwanOS presentation for standard and simplified tax invoices: a separate title and reference, clear seller
+and buyer blocks, a compact date strip, an ink table header and a prominent total, and an embedded ZATCA QR. Uploaded company
+logos appear; Odoo's default placeholder does not. Header, body and footer use the deployed Noto Arabic and Latin fonts. Every SAR monetary value uses the official Saudi
+riyal symbol to the left of Western digits in one isolated LTR group, including precise unit prices, discounts, tax totals,
+payments and remaining amounts. The symbol is an embedded local SVG, with no network request or currency-data change;
+other currencies and other document types retain their existing formatting.
+Known untranslated stock VAT captions have a scoped Arabic fallback; custom tax-group and fiscal-identifier labels remain data.
+Line unit prices and monetary discounts print excluding VAT, with the original discount percentage retained. Unit prices
+and discounts retain the least precision needed to reproduce the native subtotal through both the printed discount amount
+and percentage (up to 10 decimal places), with the currency shown separately. Gross and discount values also retain their
+native currency rounding. If no pair fits the bounded precision, both native projections print at full precision without a
+synthetic adjustment or refusing the report. Tax-treatment
+reasons accompany zero-rated or exempt lines. These print values come from Odoo's tax engine without changing the invoice. Ordinary sales-line VAT and VAT-inclusive
+amounts use the native allocation rounded against posted tax lines, as Saudi UBL does. Retention, special/prepayment
+lines and incompatible tax bases retain their stock display.
+This presentation does not change bills, credit notes, debit
+notes, the localization's monetary calculations, legal-document warnings or payment visibility. A draft or cancelled invoice
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
 failing `wkhtmltopdf` 503 `pdf_unavailable` (any other render error stays 422 `invalid`).
+
+The same route accepts `paper=a4|80|58`; omitted paper remains the ordinary A4 download.
+`inline=1` opens the PDF in the browser viewer, where the operator chooses a system printer or saves a PDF.
+Every other `inline` value keeps attachment disposition. Unknown paper values answer 422 `invalid` on `paper`.
+The thermal sizes are only for posted Saudi customer invoices, excluding debit notes, and share the invoice's
+standard or simplified tax type. Both sizes use a dedicated QWeb template and hidden report action, with physical
+58 or 80 mm paper and 3 mm print gutters. The native renderer lays out 600 mm sheets, then trims the final sheet
+of each receipt to its actual rendered footer with a 4 mm bottom gutter; long invoices paginate at the same width.
+An inert local footer annotation supplies that position and is removed from the finished PDF. Missing or malformed
+markers refuse generation instead of risking clipped content. Content streams and ordinary hyperlinks remain intact.
+No shared paperformat or attachment is updated. Direct native report access rechecks the finance feature,
+invoice capability, record access, supported document type and separate payments permission. Email attachments
+and A4 rendering remain on their existing report actions. These checks do not establish physical printer testing.
 
 - The route is the only `type='http'` finance route: a file download is not JSON (the same convention as the
   meeting minutes PDF). After authentication `api_handler` answers every refusal with the JSON error shape; an

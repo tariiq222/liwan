@@ -202278,7 +202278,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The stock invoice report of a posted document, rendered in the caller's own environment.",
+        "summary": "A posted document's PDF, optionally using a fixed thermal width and browser-viewer disposition.",
         "tags": [
           "liwan_finance"
         ],
